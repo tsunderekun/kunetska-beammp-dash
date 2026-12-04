@@ -821,6 +821,10 @@
           <span>Бомж-заезд</span>
           <span class="nav-badge" id="nav-events-badge">IDLE</span>
         </div>
+        <div class="nav-item" data-tab="telemetry" onclick="switchNavTab('telemetry')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+          <span>Радары и Стата</span>
+        </div>
 
         <div class="nav-section-title">Контент и моды</div>
         <div class="nav-item" data-tab="mods" onclick="switchNavTab('mods')">
@@ -1461,6 +1465,38 @@
         </div>
       </section>
 
+      <section id="pane-telemetry" class="tab-pane">
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="card-title">
+            <span>Статистика вечера и номинации (в игре: /stats)</span>
+            <button class="btn btn-sm btn-danger" onclick="resetTelemetryStats()">Сбросить стату</button>
+          </div>
+          <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
+          <div id="tel-stats-table" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:16px;">
+          <div class="card">
+            <div class="card-title">
+              <span>Радары скорости (в игре: /addradar Название)</span>
+            </div>
+            <div style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;">
+              <input type="text" id="tel-radar-name" placeholder="Название камеры" class="input-field" style="flex:1; min-width:130px; padding:5px 8px; font-size:12px;">
+              <input type="text" id="tel-radar-xyz" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
+              <button class="btn btn-primary btn-sm" onclick="addRadarManual()">+ Добавить</button>
+            </div>
+            <div id="tel-radars-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Килл-фид аварий и пролётов</span>
+            </div>
+            <div id="tel-feed-list" style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
+          </div>
+        </div>
+      </section>
+
       <section id="pane-config" class="tab-pane">
         <div class="card">
           <div class="card-title">
@@ -1548,6 +1584,7 @@
       if (tabId === 'config') { fetchConfig(); }
       if (tabId === 'time') { fetchChronosConfig(); }
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); }
+      if (tabId === 'telemetry') { fetchTelemetryStats(); }
     }
 
     function formatMapName(path) {
@@ -2721,6 +2758,118 @@
         if (sb) sb.classList.add('collapsed');
       }
     })();
+
+    // ================= RADARS & TELEMETRY =================
+    async function fetchTelemetryStats() {
+      try {
+        const res = await fetch('/api/telemetry/stats');
+        const d = await res.json();
+        const stats = d.stats || [];
+        const radars = d.radars || [];
+        const feed = d.feed || [];
+
+        const nomEl = document.getElementById('tel-nominations');
+        const tblEl = document.getElementById('tel-stats-table');
+        if (stats.length === 0) {
+          nomEl.innerHTML = '';
+          tblEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Пока нет данных за сессию — покатайтесь по карте!</div>';
+        } else {
+          const topSpd = [...stats].sort((a,b) => b.max_speed - a.max_speed)[0];
+          const topCrash = [...stats].sort((a,b) => b.crashes - a.crashes)[0];
+          const topDist = [...stats].sort((a,b) => b.dist_km - a.dist_km)[0];
+          nomEl.innerHTML = `
+            <div style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.3); padding:10px; border-radius:6px;">
+              <div style="font-size:11px; color:var(--text-muted);">⚡ Самый быстрый</div>
+              <div style="font-size:14px; font-weight:700;">${escapeHtml(topSpd.name)} — ${topSpd.max_speed} км/ч</div>
+            </div>
+            <div style="background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); padding:10px; border-radius:6px;">
+              <div style="font-size:11px; color:var(--text-muted);">💥 Главный крашер</div>
+              <div style="font-size:14px; font-weight:700;">${escapeHtml(topCrash.name)} — ${topCrash.crashes} аварий</div>
+            </div>
+            <div style="background:rgba(34,197,94,0.1); border:1px solid rgba(34,197,94,0.3); padding:10px; border-radius:6px;">
+              <div style="font-size:11px; color:var(--text-muted);">🛣 Дальнобойщик</div>
+              <div style="font-size:14px; font-weight:700;">${escapeHtml(topDist.name)} — ${topDist.dist_km.toFixed(2)} км</div>
+            </div>
+          `;
+          tblEl.innerHTML = [...stats].sort((a,b) => b.dist_km - a.dist_km).map(s => `
+            <div style="display:flex; justify-content:space-between; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
+              <strong>${escapeHtml(s.name)}</strong>
+              <span style="font-family:var(--mono); color:var(--text-muted);">${s.dist_km.toFixed(2)} км • макс ${s.max_speed} км/ч • ${s.crashes} авар.</span>
+            </div>
+          `).join('');
+        }
+
+        const rEl = document.getElementById('tel-radars-list');
+        if (radars.length === 0) {
+          rEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Камер пока нет. В игре напиши: <code>/addradar Название</code></div>';
+        } else {
+          rEl.innerHTML = radars.map(r => `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
+              <div>
+                <div style="font-weight:600;">#${r.id} ${escapeHtml(r.name)}</div>
+                <div style="font-size:11px; color:var(--text-muted); font-family:var(--mono);">
+                  ${r.best_speed > 0 ? `Рекорд: ${escapeHtml(r.best_player)} (${r.best_speed} км/ч)` : 'Рекордов пока нет'}
+                </div>
+              </div>
+              <button class="btn btn-sm btn-danger" onclick="deleteRadar(${r.id})">✕</button>
+            </div>
+          `).join('');
+        }
+
+        const fEl = document.getElementById('tel-feed-list');
+        if (feed.length === 0) {
+          fEl.innerHTML = '<div style="color:var(--text-muted);">Событий пока нет</div>';
+        } else {
+          fEl.innerHTML = feed.map(ev => `
+            <div style="padding:6px 8px; border-radius:6px; background:rgba(255,255,255,0.03); border-left:3px solid ${ev.type === 'crash' ? '#ef4444' : '#f59e0b'};">
+              <span style="color:var(--text-muted); font-family:var(--mono);">[${escapeHtml(ev.ts)}]</span> ${escapeHtml(ev.text)}
+            </div>
+          `).join('');
+        }
+      } catch (e) {}
+    }
+
+    async function addRadarManual() {
+      const name = document.getElementById('tel-radar-name').value.trim() || 'Камера';
+      const parts = document.getElementById('tel-radar-xyz').value.trim().split(/[\s,;]+/).map(Number);
+      if (parts.length < 3 || parts.some(isNaN)) {
+        showToast('Введи X, Y, Z (или поставь в игре через /addradar)', 'error');
+        return;
+      }
+      await fetch('/api/telemetry/action', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ action: 'add_radar', name, x: parts[0], y: parts[1], z: parts[2], radius: 18 })
+      });
+      showToast('Радар добавлен!', 'success');
+      setTimeout(fetchTelemetryStats, 500);
+    }
+
+    async function deleteRadar(id) {
+      await fetch('/api/telemetry/action', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ action: 'del_radar', id })
+      });
+      setTimeout(fetchTelemetryStats, 400);
+    }
+
+    async function resetTelemetryStats() {
+      await fetch('/api/telemetry/action', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ action: 'reset_stats' })
+      });
+      showToast('Статистика сброшена', 'success');
+      setTimeout(fetchTelemetryStats, 400);
+    }
+
+    setInterval(() => {
+      const pane = document.getElementById('pane-telemetry');
+      if (pane && pane.classList.contains('active')) {
+        fetchTelemetryStats();
+      }
+    }, 2500);
 
     // Dynamic server address
     (function() { const el = document.getElementById('sidebar-server-addr'); if (el && window.location.hostname) el.textContent = window.location.hostname + ':30814'; })();

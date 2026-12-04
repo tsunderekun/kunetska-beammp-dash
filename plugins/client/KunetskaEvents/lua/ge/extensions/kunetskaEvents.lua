@@ -499,7 +499,146 @@ local function onReqPos()
     end
 end
 
+
+-- ================= RADARS, TELEMETRY & CRASH KILL-FEED =================
+local radars = {}
+local radarCooldowns = {}
+local telTimer = 0
+local lastTelPos = nil
+local accDistMeters = 0
+local maxSpeedPeriod = 0
+
+local crashSampleTimer = 0
+local prevSampleVel = nil
+local prevSampleSpeed = 0
+local crashCooldown = 0
+
+local function onRadarsSync(rawData)
+    radars = {}
+    if type(rawData) ~= "string" or rawData == "" then return end
+    for entry in rawData:gmatch("([^|]+)") do
+        local id, name, x, y, z, rad = entry:match("([^;]+);([^;]*);([^;]+);([^;]+);([^;]+);([^;]+)")
+        x, y, z, rad = tonumber(x), tonumber(y), tonumber(z), tonumber(rad)
+        if id and x and y and z then
+            radars[#radars + 1] = {
+                id = id,
+                name = (name ~= "" and name or ("Камера #" .. id)),
+                pos = vec3(x, y, z),
+                radius = rad or 18
+            }
+        end
+    end
+end
+
+local function onReqRadarPos(radarName)
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then
+        showMsg("Сядь в машину, чтобы поставить радар!", 4)
+        return
+    end
+    local pos = veh:getPosition()
+    if pos and TriggerServerEvent then
+        TriggerServerEvent("ke_add_radar_pos", string.format("%s|%.2f|%.2f|%.2f", tostring(radarName or "Камера"), pos.x, pos.y, pos.z))
+    end
+end
+
+local function updateRadarsAndTelemetry(dt)
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then
+        lastTelPos = nil
+        prevSampleVel = nil
+        return
+    end
+    local pos = veh:getPosition()
+    local vel = veh:getVelocity()
+    if not pos or not vel then return end
+
+    local speedKmh = vel:length() * 3.6
+    if speedKmh > maxSpeedPeriod then
+        maxSpeedPeriod = speedKmh
+    end
+
+    if lastTelPos then
+        local stepD = pos:distance(lastTelPos)
+        if stepD < 150 and speedKmh > 3 then
+            accDistMeters = accDistMeters + stepD
+        end
+    end
+    lastTelPos = vec3(pos.x, pos.y, pos.z)
+
+    -- Radars check
+    for _, r in ipairs(radars) do
+        local cd = radarCooldowns[r.id] or 0
+        if cd > 0 then
+            radarCooldowns[r.id] = cd - dt
+        elseif speedKmh >= 60 and pos:distance(r.pos) <= r.radius then
+            radarCooldowns[r.id] = 10.0
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_radar_hit", string.format("%s|%.0f", r.id, speedKmh))
+            end
+        end
+    end
+
+    -- Hard crash detection (outside grace / cooldown)
+    if crashCooldown > 0 then
+        crashCooldown = crashCooldown - dt
+    else
+        crashSampleTimer = crashSampleTimer + dt
+        if crashSampleTimer >= 0.15 then
+            crashSampleTimer = 0
+            if prevSampleVel then
+                local dvKmh = (vel - prevSampleVel):length() * 3.6
+                if prevSampleSpeed >= 60 and dvKmh >= 52 then
+                    crashCooldown = 5.0
+                    local myId = veh:getID()
+                    local otherHit = ""
+                    pcall(function()
+                        local cnt = be:getObjectCount()
+                        for i = 0, cnt - 1 do
+                            local obj = be:getObject(i)
+                            if obj and obj:getID() ~= myId and obj:getClassName() == "BeamNGVehicle" then
+                                local isRemote = true
+                                if MPVehicleGE and MPVehicleGE.isOwn then
+                                    isRemote = not MPVehicleGE.isOwn(obj:getID())
+                                end
+                                if isRemote then
+                                    local op = obj:getPosition()
+                                    if op and op:distance(pos) < 7.0 then
+                                        otherHit = tostring(obj:getID())
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end)
+                    if TriggerServerEvent then
+                        TriggerServerEvent("ke_crash", string.format("%.0f|%s", prevSampleSpeed, otherHit))
+                    end
+                end
+            end
+            prevSampleVel = vec3(vel.x, vel.y, vel.z)
+            prevSampleSpeed = speedKmh
+        end
+    end
+
+    -- Periodic telemetry every 5s
+    telTimer = telTimer + dt
+    if telTimer >= 5.0 then
+        telTimer = 0
+        if (accDistMeters >= 5 or maxSpeedPeriod >= 20) and TriggerServerEvent then
+            TriggerServerEvent("ke_telemetry", string.format("%.1f|%.0f", accDistMeters, maxSpeedPeriod))
+        end
+        accDistMeters = 0
+        maxSpeedPeriod = 0
+    end
+end
+
 function M.onPreRender(dt)
+    if debugDrawer then
+        for _, r in ipairs(radars) do
+            debugDrawer:drawCylinder(r.pos, vec3(r.pos.x, r.pos.y, r.pos.z + 8), 0.35, ColorF(0.96, 0.62, 0.04, 0.35))
+        end
+    end
     if finishPos and debugDrawer then
         local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
         debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
@@ -508,6 +647,7 @@ function M.onPreRender(dt)
 end
 
 function M.onUpdate(dt)
+    updateRadarsAndTelemetry(dt)
     if pendingTeleport then
         teleportElapsed = teleportElapsed + dt
         teleportTimer = teleportTimer - dt
@@ -568,6 +708,8 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_req_pos", onReqPos)
         AddEventHandler("ke_pick_random_finish", onPickRandomFinish)
         AddEventHandler("ke_pick_random_start", onPickRandomStart)
+        AddEventHandler("ke_radars_sync", onRadarsSync)
+        AddEventHandler("ke_req_radar_pos", onReqRadarPos)
     end
 end
 
@@ -579,5 +721,7 @@ M.ke_penalty = onPenalty
 M.ke_req_pos = onReqPos
 M.ke_pick_random_finish = onPickRandomFinish
 M.ke_pick_random_start = onPickRandomStart
+M.ke_radars_sync = onRadarsSync
+M.ke_req_radar_pos = onReqRadarPos
 
 return M

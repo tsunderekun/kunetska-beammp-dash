@@ -1427,5 +1427,43 @@ def api_events_action():
     return jsonify({'error': 'Unknown action'}), 400
 
 
+
+RADAR_STATS_PATH = '/tmp/kunetska_radar_stats.json'
+
+@app.route('/api/telemetry/stats')
+def api_telemetry_stats():
+    data = {'radars': [], 'stats': [], 'feed': []}
+    if os.path.exists(RADAR_STATS_PATH):
+        try:
+            with open(RADAR_STATS_PATH, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception:
+            pass
+    return jsonify(data)
+
+@app.route('/api/telemetry/action', methods=['POST'])
+def api_telemetry_action():
+    data = request.json or {}
+    action = data.get('action', '')
+    if action == 'add_radar':
+        name = str(data.get('name', 'Камера')).replace('|', ' ').strip() or 'Камера'
+        try:
+            x = float(data.get('x', 0))
+            y = float(data.get('y', 0))
+            z = float(data.get('z', 0))
+            rad = float(data.get('radius', 18))
+            send_events_cmd(f"ADD_RADAR|{name}|{x}|{y}|{z}|{rad}")
+            return jsonify({'success': True})
+        except Exception as e:
+            return jsonify({'error': str(e)}), 400
+    elif action == 'del_radar':
+        rid = int(data.get('id', 0))
+        send_events_cmd(f"DEL_RADAR|{rid}")
+        return jsonify({'success': True})
+    elif action == 'reset_stats':
+        send_events_cmd("RESET_STATS")
+        return jsonify({'success': True})
+    return jsonify({'error': 'Unknown action'}), 400
+
 if __name__ == '__main__':
     app.run(host=DASHBOARD_HOST, port=DASHBOARD_PORT, debug=False, threaded=True)
