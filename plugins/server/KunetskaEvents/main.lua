@@ -942,6 +942,14 @@ function ke_onArrived(playerID, data)
     checkAllFinished()
 end
 
+function ke_onDebuffHit(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local title = tostring(data or "Ловушка")
+    broadcast(string.format("[ХАРДКОР] %s словил ловушку: %s!", p.name, title))
+end
+
 function ke_onPowerup(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -1379,6 +1387,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     MP.RegisterEvent("ke_powerup", "ke_onPowerup")
+    MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
     MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
     MP.RegisterEvent("ke_potato_tag", "ke_onPotatoTag")
     MP.RegisterEvent("ke_duel_finish", "ke_onDuelFinish")

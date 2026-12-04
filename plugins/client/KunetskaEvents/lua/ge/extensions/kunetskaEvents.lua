@@ -166,35 +166,42 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
     end
 end
 
+local function notifyDebuff(title, desc)
+    playEventSound("penalty")
+    showToast(title, desc, "error", 5)
+    pcall(function()
+        if ui_message then
+            ui_message("⚠ " .. title .. ": " .. desc, 5, "ke_deb_" .. tostring(math.floor((os.clock() or 0)*10)), "error")
+        end
+    end)
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_debuff_hit", title)
+    end
+end
+
 local function applyPowerup(pu)
     if pu.type == "fuel_leak" then
-        playEventSound("penalty")
         activeDebuffs.fuel_leak = true
-        showToast("ПРОТЕЧКА БАКА!", "Топливо вытекает на дорогу! Экономь газ!", "error", 5)
+        notifyDebuff("ПРОТЕЧКА БАКА", "Топливо вытекает на дорогу!")
         return
     elseif pu.type == "oil_burn" then
-        playEventSound("penalty")
         activeDebuffs.oil_burn = true
-        showToast("МАСЛОЖОР!", "Двигатель жрёт масло и греется!", "error", 5)
+        notifyDebuff("МАСЛОЖОР", "Масло горит, температура быстро растёт!")
         return
     elseif pu.type == "overheat" then
-        playEventSound("penalty")
         activeDebuffs.overheat = true
-        showToast("ПЕРЕГРЕВ!", "Проблемы с охлаждением, температура растёт!", "error", 5)
+        notifyDebuff("ПЕРЕГРЕВ", "Движок закипает!")
         return
     elseif pu.type == "high_fuel" then
-        playEventSound("penalty")
         activeDebuffs.high_fuel = true
-        showToast("ЖОР БЕНЗИНА!", "Форсунки льют в 3 раза больше при газе!", "warning", 5)
+        notifyDebuff("ЖОР БЕНЗИНА", "При газе топливо улетает в 3 раза быстрее!")
         return
     elseif pu.type == "misfire" then
-        playEventSound("penalty")
         activeDebuffs.misfire = true
-        showToast("ТРОИТ ДВИЖОК!", "Мотор периодически глохнет и дёргается!", "warning", 5)
+        notifyDebuff("ТРОИТ ДВИЖОК", "Пропуски зажигания, мотор дёргается!")
         return
     elseif pu.type == "flat_tire" then
-        playEventSound("penalty")
-        showToast("ПРОКОЛ КОЛЕСА!", "Минус одно колесо!", "error", 5)
+        notifyDebuff("ПРОКОЛ КОЛЕСА", "Минус одно колесо!")
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh and veh.queueLuaCommand then
@@ -289,19 +296,19 @@ local function updateActiveDebuffs(dt)
     if not veh or not veh.queueLuaCommand then return end
 
     if activeDebuffs.fuel_leak then
-        veh:queueLuaCommand("if energyStorage then for _, s in pairs(energyStorage.getStorages()) do if s.type == 'fuelTank' and s.remainingVolume > 0 then s:setRemainingVolume(math.max(0, s.remainingVolume - 0.35)) end end end")
+        veh:queueLuaCommand("if energyStorage then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 0.8); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
     end
     if activeDebuffs.high_fuel then
-        veh:queueLuaCommand("if energyStorage and electrics and (electrics.values.throttle or 0) > 0.25 then for _, s in pairs(energyStorage.getStorages()) do if s.type == 'fuelTank' and s.remainingVolume > 0 then s:setRemainingVolume(math.max(0, s.remainingVolume - 0.55 * (electrics.values.throttle or 0.5))) end end end")
+        veh:queueLuaCommand("if energyStorage and electrics and (electrics.values.throttle or 0) > 0.2 then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 1.2 * (electrics.values.throttle or 0.5)); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
     end
     if activeDebuffs.overheat then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.coolantTemperature = math.min(145, (d.thermals.coolantTemperature or 90) + 1.4) end end end")
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.coolantTemperature = math.min(140, (d.thermals.coolantTemperature or 95) + 5.5) end end end")
     end
     if activeDebuffs.oil_burn then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.oilTemperature = math.min(165, (d.thermals.oilTemperature or 95) + 1.8) end end end")
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.oilTemperature = math.min(165, (d.thermals.oilTemperature or 95) + 6.0) end end end")
     end
-    if activeDebuffs.misfire and math.random(1, 4) == 1 then
-        veh:queueLuaCommand("if input and input.event then input.event('throttle', 0, 1) end")
+    if activeDebuffs.misfire and math.random(1, 2) == 1 then
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.cutIgnition then d:cutIgnition(0.25) end end end")
     end
 end
 
