@@ -500,7 +500,7 @@ function M.onTotalled(reason)
 end
 
 local function checkPowertrainBroken(veh, dt)
-    if not dnfOnBroken or not raceActive or raceGoTime < 6.0 or pendingSwap or pendingRepairVel or pendingTeleport then
+    if not dnfOnBroken or not raceActive or raceGoTime < 10.0 or pendingSwap or pendingRepairVel or pendingTeleport then
         brokenStrikes = 0
         return
     end
@@ -516,34 +516,59 @@ local function checkPowertrainBroken(veh, dt)
     veh:queueLuaCommand([[
         if powertrain and powertrain.getDevicesByCategory and obj then
             local reason = nil
-            for _, d in pairs(powertrain.getDevicesByCategory('engine') or {}) do
-                if d.isBroken == true then reason = 'двигатель'; break end
+            local detail = nil
+            local speed = 0
+            if obj.getVelocity then
+                local v = obj:getVelocity()
+                if v then speed = v:length() end
             end
+
+            for _, d in pairs(powertrain.getDevicesByCategory('engine') or {}) do
+                if d.isBroken == true then
+                    reason = 'двигатель'
+                    detail = tostring(d.name or d.type or 'engine')
+                    break
+                end
+            end
+
             if not reason then
                 for _, d in pairs(powertrain.getDevicesByCategory('shaft') or {}) do
-                    if d.isBroken == true or d.mode == 'disconnected' then
-                        reason = 'кардан/полуось'
-                        break
+                    if d.isBroken == true then
+                        local nm = tostring(d.name or ''):lower()
+                        local isDummy = (nm == 'rangebox') or (nm:find('dummy', 1, true) ~= nil)
+                        local isDiff = d.deviceCategories and d.deviceCategories.differential
+                        -- Exclude placeholder/rangebox shafts (e.g. the Aria's
+                        -- "Dummy Shaft") and differential carriers. A real
+                        -- broken shaft also must not trigger while the car is
+                        -- still moving fast: wait until it slows down.
+                        if not isDummy and not isDiff and speed < 8.0 then
+                            reason = 'кардан/полуось'
+                            detail = tostring(d.name or d.type or 'shaft')
+                            break
+                        end
                     end
                 end
             end
+
             obj:queueGameEngineLua(string.format(
                 "local ke = (extensions and extensions.kunetskaEvents) or kunetskaEvents; " ..
-                "if ke and ke.reportBrokenTick then ke.reportBrokenTick(%s, %q) end",
-                tostring(reason ~= nil), reason or ""))
+                "if ke and ke.reportBrokenTick then ke.reportBrokenTick(%s, %q, %q) end",
+                tostring(reason ~= nil), reason or "", detail or ""))
         end
     ]])
 end
 
-function M.reportBrokenTick(isBroken, reason)
+function M.reportBrokenTick(isBroken, reason, detail)
     if not raceActive then return end
     if isBroken then
         brokenStrikes = brokenStrikes + 1
-        if brokenStrikes >= 2 then
+        print("[KunetskaEvents] broken tick " .. tostring(brokenStrikes) .. ": " .. tostring(reason) .. " / " .. tostring(detail))
+        if brokenStrikes >= 3 then
             brokenStrikes = 0
             local r = tostring(reason or "")
             if r == "" then r = "двигатель / кардан / полуоси" end
-            M.onTotalled("Сломан " .. r .. "!")
+            local extra = (detail and detail ~= "") and (" (" .. tostring(detail) .. ")") or ""
+            M.onTotalled("Сломан " .. r .. extra .. "!")
         end
     else
         brokenStrikes = 0
