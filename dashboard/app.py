@@ -1278,6 +1278,8 @@ def load_events_pool_config():
         'bomzh_filter': True,
         'collision_mode': 'off',
         'countdown_sec': 10,
+        'powerups_enabled': True,
+        'repair_mode': 'disq',
         'finish_radius': 15
     }
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -1298,6 +1300,10 @@ def load_events_pool_config():
                     cfg['collision_mode'] = saved['collision_mode']
                 if 'countdown_sec' in saved:
                     cfg['countdown_sec'] = max(3, min(30, int(saved['countdown_sec'])))
+                if 'powerups_enabled' in saved:
+                    cfg['powerups_enabled'] = bool(saved['powerups_enabled'])
+                if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'disq'):
+                    cfg['repair_mode'] = saved['repair_mode']
                 if 'finish_radius' in saved:
                     cfg['finish_radius'] = int(saved['finish_radius'])
         except Exception:
@@ -1354,6 +1360,8 @@ def api_events_pool():
             'bomzh_filter': cfg['bomzh_filter'],
             'collision_mode': cfg['collision_mode'],
             'countdown_sec': cfg['countdown_sec'],
+            'powerups_enabled': cfg['powerups_enabled'],
+            'repair_mode': cfg['repair_mode'],
             'finish_radius': cfg['finish_radius']
         })
     else:
@@ -1367,6 +1375,8 @@ def api_events_pool():
             'bomzh_filter': bool(data.get('bomzh_filter', True)),
             'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'disq') else 'off',
             'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
+            'powerups_enabled': bool(data.get('powerups_enabled', True)),
+            'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'disq') else 'disq',
             'finish_radius': int(data.get('finish_radius', 15))
         }
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
@@ -1377,6 +1387,8 @@ def api_events_pool():
         send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
         send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
         send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
+        send_events_cmd(f"SET_POWERUPS|{'1' if cfg['powerups_enabled'] else '0'}")
+        send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
         return jsonify({'success': True, 'active_count': len(cfg['enabled_vanilla']) + len(cfg['enabled_mods'])})
 
 @app.route('/api/events/action', methods=['POST'])

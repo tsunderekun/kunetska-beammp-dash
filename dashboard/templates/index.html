@@ -1385,9 +1385,17 @@
           </div>
 
           <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--border);">
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
+              <span>Ремонт (R / Insert):</span>
+              <select id="ev-repair-mode" class="input-field" style="width:auto; padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <option value="disq">Дисквалификация</option>
+                <option value="penalty">Штраф +15с</option>
+                <option value="allow">Разрешён</option>
+              </select>
+            </label>
             <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-              <input type="checkbox" id="ev-allow-repair" onchange="saveEventsPool(true)">
-              <span>Разрешить починку (R / Insert) во время заезда</span>
+              <input type="checkbox" id="ev-powerups" checked onchange="saveEventsPool(true)">
+              <span>Аркадные плюшки по маршруту</span>
             </label>
             <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
               <input type="checkbox" id="ev-random-start" checked onchange="saveEventsPool(true)">
@@ -2562,7 +2570,8 @@
         const res = await fetch('/api/events/pool');
         const d = await res.json();
         evPoolData = d;
-        document.getElementById('ev-allow-repair').checked = !!d.allow_repair;
+        document.getElementById('ev-repair-mode').value = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
+        document.getElementById('ev-powerups').checked = (d.powerups_enabled !== false);
         document.getElementById('ev-random-start').checked = (d.random_start !== false);
         document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
         document.getElementById('ev-collision-mode').value = d.collision_mode || 'off';
@@ -2634,7 +2643,9 @@
     async function saveEventsPool(silent) {
       const enabled_mods = Array.from(document.querySelectorAll('.ev-mod-chk:checked')).map(c => c.getAttribute('data-id'));
       const enabled_vanilla = Array.from(document.querySelectorAll('.ev-van-chk:checked')).map(c => c.getAttribute('data-model'));
-      const allow_repair = document.getElementById('ev-allow-repair').checked;
+      const repair_mode = document.getElementById('ev-repair-mode').value;
+      const allow_repair = (repair_mode === 'allow');
+      const powerups_enabled = document.getElementById('ev-powerups').checked;
       const random_start = document.getElementById('ev-random-start').checked;
       const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
       const collision_mode = document.getElementById('ev-collision-mode').value;
@@ -2645,7 +2656,7 @@
         const res = await fetch('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, random_start, bomzh_filter, collision_mode, countdown_sec, finish_radius })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerups_enabled, random_start, bomzh_filter, collision_mode, countdown_sec, finish_radius })
         });
         const d = await res.json();
         if (d.success && !silent) {
@@ -2658,7 +2669,9 @@
 
     async function triggerEventAction(action) {
       await saveEventsPool(true);
-      const allow_repair = document.getElementById('ev-allow-repair').checked;
+      const repair_mode = document.getElementById('ev-repair-mode').value;
+      const allow_repair = (repair_mode === 'allow');
+      const powerups_enabled = document.getElementById('ev-powerups').checked;
       const random_start = document.getElementById('ev-random-start').checked;
       const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
       const modeEl = document.getElementById('ev-rf-mode');
@@ -2723,7 +2736,7 @@
           box.style.display = 'block';
           parts.sort((a, b) => (a.place || 999) - (b.place || 999) || (a.dist ?? 99999) - (b.dist ?? 99999));
           listEl.innerHTML = parts.map(p => {
-            const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}с штраф)` : '';
+            const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}с штраф)` : ((p.penalty_sec && p.penalty_sec < 0) ? ` (${p.penalty_sec}с бонус)` : '');
             let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} м до финиша` : 'в пути') + penStr;
             if (p.finished) statusStr = `🏆 #${p.place} (${p.finish_time}с)${penStr}`;
             else if (p.disq) statusStr = '❌ Дисквалифицирован (ремонт)';

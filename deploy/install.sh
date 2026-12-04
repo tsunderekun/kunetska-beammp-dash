@@ -48,7 +48,7 @@ cp "$REPO_DIR/plugins/server/KunetskaEvents/main.lua" "$BEAMMP_DIR/Resources/Ser
 (
   cd "$REPO_DIR/plugins/client/KunetskaEvents"
   rm -f "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip"
-  zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" scripts lua
+  zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" scripts lua art
 )
 
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."

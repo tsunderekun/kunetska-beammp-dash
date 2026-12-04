@@ -28,26 +28,36 @@ local BAD_CFG_KEYWORDS = {
 local freezeActive = false
 local freezeReapplyTimer = 0
 
-local SOUND_PATHS = {
-    prepare  = { "event:>UI>Generic>Select_01", "event:>UI>Menu>Confirm" },
-    countdown= { "event:>UI>Scenario>Countdown_Beep", "event:>UI>Generic>Countdown_1", "event:>UI>Generic>Select_02" },
-    go       = { "event:>UI>Scenario>Countdown_Go", "event:>UI>Generic>Countdown_Go", "event:>UI>Generic>Confirm_01" },
-    finish   = { "event:>UI>Scenario>Finish", "event:>UI>Career>Buy_01", "event:>UI>Generic>Confirm_01" },
-    radar    = { "event:>UI>PhotoMode>TakePhoto", "event:>UI>Camera>Shutter", "event:>UI>Generic>Select_02" },
-    penalty  = { "event:>UI>Generic>Cancel_01", "event:>UI>Generic>Error_01" },
-    disq     = { "event:>UI>Generic>Error_01", "event:>UI>Generic>Cancel_01" },
-    crash    = { "event:>UI>Generic>Cancel_01", "event:>UI>Generic>Error_01" },
+local SOUND_FILES = {
+    prepare   = "art/sound/ke_prepare.wav",
+    countdown = "art/sound/ke_beep.wav",
+    go        = "art/sound/ke_go.wav",
+    finish    = "art/sound/ke_finish.wav",
+    radar     = "art/sound/ke_radar.wav",
+    penalty   = "art/sound/ke_alert.wav",
+    disq      = "art/sound/ke_alert.wav",
+    crash     = "art/sound/ke_alert.wav",
+    powerup   = "art/sound/ke_powerup.wav",
 }
 
 local function playEventSound(kind)
+    local path = SOUND_FILES[kind] or SOUND_FILES.prepare
     pcall(function()
-        if not (Engine and Engine.Audio and Engine.Audio.playOnce) then return end
-        local list = SOUND_PATHS[kind] or SOUND_PATHS.prepare
-        for _, evPath in ipairs(list) do
-            local ok, res = pcall(Engine.Audio.playOnce, "AudioGui", evPath)
-            if ok and res then
-                return
-            end
+        if Engine and Engine.Audio and Engine.Audio.playOnce then
+            Engine.Audio.playOnce("AudioGui", path)
+        end
+    end)
+end
+
+local function showToast(title, msg, toastType, ttl)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("toastrMsg", {
+                type = toastType or "info",
+                title = title or "Бомж-Заезд",
+                msg = tostring(msg or ""),
+                config = { timeOut = (ttl or 4) * 1000 }
+            })
         end
     end)
 end
@@ -80,11 +90,102 @@ local function showMsg(txt, ttl)
     end)
 end
 
+
+-- ================= ARCADE POWERUPS =================
+local powerups = {}
+local shieldUntil = 0
+
+local POWERUP_META = {
+    boost      = { label = "НИТРО БУСТ", color = ColorF(0.2, 0.6, 1.0, 0.55) },
+    shield     = { label = "ЩИТ (10с)",   color = ColorF(0.2, 0.95, 0.6, 0.55) },
+    time_bonus = { label = "-5 СЕК",      color = ColorF(1.0, 0.85, 0.1, 0.55) },
+}
+
+local function clearPowerups()
+    powerups = {}
+    shieldUntil = 0
+end
+
+local function generatePowerupsAlongRoute(startPos, fPos, seed)
+    powerups = {}
+    if not startPos or not fPos then return end
+    local nodesList = {}
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        local totalDist = startPos:distance(fPos)
+        local mid = (startPos + fPos) * 0.5
+        local maxR = math.max(400, totalDist * 0.65)
+        for _, node in pairs(mapData.nodes) do
+            if node.pos and node.links then
+                local okDr = false
+                for _, lk in pairs(node.links) do
+                    if (lk.drivability or 0) >= 0.35 then okDr = true break end
+                end
+                if okDr then
+                    local p = vec3(node.pos.x, node.pos.y, node.pos.z)
+                    if p:distance(mid) <= maxR and p:distance(startPos) > 120 and p:distance(fPos) > 120 then
+                        nodesList[#nodesList + 1] = p
+                    end
+                end
+            end
+        end
+    end)
+    if #nodesList == 0 then return end
+    math.randomseed(tonumber(seed) or os.time())
+    local types = { "boost", "shield", "time_bonus" }
+    local count = math.min(10, #nodesList)
+    for i = 1, count do
+        local p = nodesList[math.random(1, #nodesList)]
+        local t = types[((i - 1) % #types) + 1]
+        powerups[#powerups + 1] = { id = i, type = t, pos = vec3(p.x, p.y, p.z + 1.0), active = true }
+    end
+end
+
+local function applyPowerup(pu)
+    playEventSound("powerup")
+    if pu.type == "boost" then
+        showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
+        pcall(function()
+            local veh = be and be:getPlayerVehicle(0)
+            if veh then
+                local dir = veh:getDirectionVector()
+                if dir then
+                    dir:normalize()
+                    veh:applyClusterVelocityScaleAdd(veh:getID(), 1.0, dir.x * 16, dir.y * 16, dir.z * 2)
+                end
+            end
+        end)
+    elseif pu.type == "shield" then
+        shieldUntil = os.clock() + 10.0
+        showToast("ЩИТ АКТИВИРОВАН!", "Неуязвимость к штрафам на 10 сек", "info", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "shield") end
+    elseif pu.type == "time_bonus" then
+        showToast("БОНУС ВРЕМЕНИ!", "-5 секунд к итогу заезда!", "success", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "time_bonus") end
+    end
+end
+
+local function updatePowerups(dt)
+    if not raceActive or #powerups == 0 then return end
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return end
+    local vp = veh:getPosition()
+    if not vp then return end
+    for _, pu in ipairs(powerups) do
+        if pu.active and vp:distance(pu.pos) <= 5.0 then
+            pu.active = false
+            applyPowerup(pu)
+        end
+    end
+end
+
 local function clearMarkers()
     finishPos = nil
     raceActive = false
     pendingTeleport = nil
     setVehicleFreeze(false)
+    clearPowerups()
     lastVel = nil
     hitCooldown = 0
     pcall(function()
@@ -462,6 +563,7 @@ local function onPrepare(rawData)
     local slot = tonumber(parts[17]) or 0
     local bomzhFilter = (parts[18] ~= "0")
     collisionMode = parts[19] or "off"
+    local usePowerups = (parts[20] ~= "0")
 
     lastPreparedMode = mode
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
@@ -488,6 +590,12 @@ local function onPrepare(rawData)
             end
         end)
         setVehicleFreeze(true)
+        if usePowerups then
+            local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+            generatePowerupsAlongRoute(sp, finishPos, seed)
+        else
+            clearPowerups()
+        end
         playEventSound("prepare")
         local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
         showMsg("Бомж-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
@@ -534,12 +642,14 @@ end
 local function onDisq(reason)
     clearMarkers()
     playEventSound("disq")
-    showMsg(tostring(reason or "Дисквалификация!"), 6)
+    showToast("ДИСКВАЛИФИКАЦИЯ", tostring(reason or "Вы сняты с заезда!"), "error", 6)
+    pcall(function() if ui_message then ui_message(tostring(reason or "Дисквалификация!"), 6, "ke_alert", "error") end end)
 end
 
 local function onPenalty(reason)
     playEventSound("penalty")
-    showMsg(tostring(reason or "Штраф +10 сек за столкновение!"), 4)
+    showToast("ШТРАФ +10 СЕК!", tostring(reason or "Столкновение с игроком!"), "warning", 5)
+    pcall(function() if ui_message then ui_message(tostring(reason or "Штраф +10 сек!"), 4, "ke_alert", "warning") end end)
 end
 
 local function onReqPos()
@@ -695,6 +805,15 @@ function M.onPreRender(dt)
             debugDrawer:drawCylinder(r.pos, vec3(r.pos.x, r.pos.y, r.pos.z + 8), 0.35, ColorF(0.96, 0.62, 0.04, 0.35))
         end
     end
+    if raceActive and debugDrawer then
+        for _, pu in ipairs(powerups) do
+            if pu.active then
+                local meta = POWERUP_META[pu.type] or POWERUP_META.boost
+                debugDrawer:drawSphere(pu.pos, 1.4, meta.color)
+                debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
+            end
+        end
+    end
     if finishPos and debugDrawer then
         local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
         debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
@@ -738,7 +857,8 @@ function M.onUpdate(dt)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
 
-    checkPlayerCollision(veh, dt)
+    updatePowerups(dt)
+    if os.clock() > shieldUntil then checkPlayerCollision(veh, dt) end
 
     updateTimer = updateTimer + dt
     if updateTimer < 0.5 then return end

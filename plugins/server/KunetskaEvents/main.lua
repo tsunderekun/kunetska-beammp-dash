@@ -46,6 +46,8 @@ local state = {
     bomzh_filter = true,
     collision_mode = "off",
     countdown_sec = 10,
+    powerups_enabled = true,
+    repair_mode = "disq",
 }
 
 local tickCounter = 0
@@ -489,6 +491,7 @@ local function startRollOnly()
     state.car_config = cfg
     state.car_seed = seed
     local bomzhFlag = state.bomzh_filter and "1" or "0"
+    local puFlag = state.powerups_enabled and "1" or "0"
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off", model, cfg, seed, name, bomzhFlag)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast("Рулетка крутанулась! Всем выпало ведро: " .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
@@ -547,9 +550,9 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
             disq = false,
             dist = nil,
         }
-        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s",
+        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s",
             model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
-            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off")
+            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag)
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         slotIdx = slotIdx + 1
     end
@@ -708,7 +711,7 @@ function ke_onArrived(playerID, data)
 
     local rawElapsed = os.time() - state.race_start_time
     local pen = p.penalty_sec or 0
-    local totalTime = rawElapsed + pen
+    local totalTime = math.max(1, rawElapsed + pen)
     local place = #state.finish_order + 1
     p.finished = true
     p.finish_time = totalTime
@@ -725,10 +728,23 @@ function ke_onArrived(playerID, data)
 
     recordFinishInLeaderboard(p.name, place, totalTime)
     local medal = (place == 1 and "1 МЕСТО") or (place == 2 and "2 место") or (place == 3 and "3 место") or (place .. " место")
-    local penTxt = pen > 0 and string.format(" (вкл. +%dс штраф)", pen) or ""
+    local penTxt = pen > 0 and string.format(" (вкл. +%dс штраф)", pen) or (pen < 0 and string.format(" (бонус %dс)", pen) or "")
     broadcast(string.format("%s: %s! Время: %s%s", medal, p.name, formatTime(totalTime), penTxt))
     writeStateJson()
     checkAllFinished()
+end
+
+function ke_onPowerup(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local kind = tostring(data or "")
+    if kind == "shield" then
+        p.shield_until = os.time() + 10
+    elseif kind == "time_bonus" then
+        p.penalty_sec = (p.penalty_sec or 0) - 5
+        writeStateJson()
+    end
 end
 
 function ke_onPlayerHit(playerID, data)
@@ -736,6 +752,7 @@ function ke_onPlayerHit(playerID, data)
     if state.collision_mode == "off" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    if os.time() < (p.shield_until or 0) then return end
 
     if state.collision_mode == "disq" then
         p.disq = true
@@ -771,12 +788,19 @@ function ke_onVehicleReset(playerID, vehID, data)
     if not p or p.finished or p.disq then return end
 
     p.resets = (p.resets or 0) + 1
-    if not state.allow_repair then
+    if os.time() < (p.shield_until or 0) then return end
+    local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if rmode == "disq" then
         p.disq = true
         MP.TriggerClientEvent(playerID, "ke_disq", "Вы дисквалифицированы за ремонт/ресет!")
         broadcast(p.name .. " починился и выбыл из заезда!")
         writeStateJson()
         checkAllFinished()
+    elseif rmode == "penalty" then
+        p.penalty_sec = (p.penalty_sec or 0) + 15
+        MP.TriggerClientEvent(playerID, "ke_penalty", "Ремонт/ресет! Штраф +15 сек")
+        broadcast(string.format("%s починился! Штраф +15 сек (всего: +%dс)", p.name, p.penalty_sec))
+        writeStateJson()
     end
 end
 
@@ -906,6 +930,15 @@ local function processCommandLine(line)
     elseif line:match("^SET_COUNTDOWN|(%d+)") then
         local cs = tonumber(line:match("^SET_COUNTDOWN|(%d+)")) or 10
         state.countdown_sec = math.max(3, math.min(30, cs))
+    elseif line:match("^SET_POWERUPS|([01])") then
+        local pu = line:match("^SET_POWERUPS|([01])")
+        state.powerups_enabled = (pu == "1")
+    elseif line:match("^SET_REPAIR_MODE|(%a+)") then
+        local rm = line:match("^SET_REPAIR_MODE|(%a+)")
+        if rm == "allow" or rm == "penalty" or rm == "disq" then
+            state.repair_mode = rm
+            state.allow_repair = (rm == "allow")
+        end
     elseif line:match("^START_RANDOM_RACE") then
         local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_RACE|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
         if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
@@ -1002,6 +1035,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_pos", "ke_onSendPos")
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
+    MP.RegisterEvent("ke_powerup", "ke_onPowerup")
     MP.RegisterEvent("ke_add_radar_pos", "ke_onAddRadarPos")
     MP.RegisterEvent("ke_radar_hit", "ke_onRadarHit")
     MP.RegisterEvent("ke_crash", "ke_onCrash")
