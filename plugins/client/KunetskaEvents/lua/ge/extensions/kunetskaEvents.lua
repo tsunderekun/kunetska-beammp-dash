@@ -98,6 +98,8 @@ local shieldUntil = 0
 local tempFreezeTimer = 0
 
 local activeDebuffs = {}
+local pendingRepairVel = nil
+local pendingRepairTimer = 0
 local debuffTimer = 0
 local powerupMode = "arcade" -- off | arcade | hardcore
 
@@ -124,6 +126,8 @@ local function clearPowerups()
     shieldUntil = 0
     activeDebuffs = {}
     debuffTimer = 0
+    pendingRepairVel = nil
+    pendingRepairTimer = 0
 end
 
 local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
@@ -224,12 +228,19 @@ local function applyPowerup(pu)
         showToast("СТОПОР ЛИДЕРА!", "Лидер гонки заморожен на 2 сек!", "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "freeze_leader") end
     elseif pu.type == "field_repair" then
-        showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена без штрафа!", "success", 4)
+        showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена на ходу без штрафа!", "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "field_repair") end
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
-            if veh and veh.queueLuaCommand then
-                veh:queueLuaCommand("if recovery and recovery.recoverInPlace then recovery.recoverInPlace() end")
+            if veh then
+                local v = veh:getVelocity()
+                if v then
+                    pendingRepairVel = vec3(v.x, v.y, v.z)
+                    pendingRepairTimer = 0.15
+                end
+                if veh.queueLuaCommand then
+                    veh:queueLuaCommand("if recovery and recovery.recoverInPlace then recovery.recoverInPlace() end")
+                end
             end
         end)
     elseif pu.type == "swap_car" then
@@ -249,13 +260,24 @@ local function onFreezeTemp(secStr)
     showToast("СТОПОР!", "Соперник заморозил тебя на " .. tostring(sec) .. " сек!", "warning", sec + 1)
 end
 
+local pendingSwap = nil
+
 local function onSwapCar(rawData)
-    local model, cfg, seed, carName, bomzh = tostring(rawData or ""):match("([^|]+)|([^|]*)|([^|]+)|([^|]*)|?([01]?)")
-    if not model then return end
-    local chosenCfg = pickDeterministicConfig(model, cfg, tonumber(seed) or 1, bomzh ~= "0")
-    spawnOrReplaceCar(model, chosenCfg)
-    playEventSound("prepare")
-    showToast("НОВАЯ ТАЧКА!", "Тебе выпало: " .. tostring(carName or model), "info", 4)
+    if type(rawData) ~= "string" or rawData == "" then return end
+    local parts = {}
+    for token in (rawData .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local model = parts[1]
+    local cfg = parts[2] or "__random__"
+    local seed = tonumber(parts[3]) or 1
+    local carName = parts[4] or model
+    local bomzh = (parts[5] ~= "0")
+    if not model or model == "" then return end
+
+    local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzh)
+    pendingSwap = { model = model, cfg = chosenCfg, carName = carName }
+    print("[KunetskaEvents] Queued swap_car -> " .. tostring(model) .. " (" .. tostring(chosenCfg) .. ")")
 end
 
 local function updateActiveDebuffs(dt)
@@ -1046,6 +1068,39 @@ end
 
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
+    if pendingSwap then
+        local sw = pendingSwap
+        pendingSwap = nil
+        pcall(function()
+            local veh = be and be:getPlayerVehicle(0)
+            if veh then
+                local v = veh:getVelocity()
+                if v then
+                    pendingRepairVel = vec3(v.x, v.y, v.z)
+                    pendingRepairTimer = 1.2
+                end
+            end
+        end)
+        spawnOrReplaceCar(sw.model, sw.cfg)
+        playEventSound("prepare")
+        showToast("НОВАЯ ТАЧКА!", "Тебе выпало: " .. tostring(sw.carName or sw.model), "info", 4)
+    end
+    if pendingRepairVel then
+        pendingRepairTimer = pendingRepairTimer - dt
+        if pendingRepairTimer <= 0 then
+            local rv = pendingRepairVel
+            pendingRepairVel = nil
+            pcall(function()
+                local vObj = be and be:getPlayerVehicle(0)
+                if vObj then
+                    vObj:applyClusterVelocityScaleAdd(vObj:getID(), 0, rv.x, rv.y, rv.z)
+                    if vObj.queueLuaCommand then
+                        vObj:queueLuaCommand("if electrics and electrics.values and (electrics.values.gearIndex or 0) == 0 and controller and controller.mainController and controller.mainController.shiftToGearIndex then controller.mainController.shiftToGearIndex(1) end")
+                    end
+                end
+            end)
+        end
+    end
     updatePotato(dt)
     if tempFreezeTimer > 0 then
         tempFreezeTimer = tempFreezeTimer - dt
