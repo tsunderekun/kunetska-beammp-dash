@@ -45,6 +45,7 @@ local state = {
     pending_start_race = nil,
     bomzh_filter = true,
     collision_mode = "off",
+    countdown_sec = 10,
 }
 
 local tickCounter = 0
@@ -429,6 +430,7 @@ function ke_onCrash(playerID, data)
     else
         msg = string.format("%s жёстко разложился на %.0f км/ч!", pname, spd)
     end
+    MP.TriggerClientEvent(playerID, "ke_sound", "crash")
     MP.SendChatMessage(-1, "[Авария] " .. msg)
     pushFeed("crash", msg)
     writeRadarStatsJson()
@@ -517,7 +519,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     state.car_name = name
     state.car_config = cfg
     state.car_seed = seed
-    state.countdown_left = 14 -- 12 ticks = 6 seconds (time to spawn + teleport to grid + 3-2-1)
+    local cdSec = math.max(3, math.min(30, tonumber(state.countdown_sec) or 10))
+    state.countdown_left = cdSec * 2
     state.race_start_time = 0
     state.grace_until = 0
     state.participants = {}
@@ -552,9 +555,9 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     end
 
     if startInfo and startInfo.dist then
-        broadcast(string.format("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Старт через 6 сек...", math.floor(startInfo.dist), name))
+        broadcast(string.format("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Стопор %d сек...", math.floor(startInfo.dist), name, cdSec))
     else
-        broadcast("Всем выдана тачка: " .. name .. "! Грузимся, старт через 6 секунд...")
+        broadcast(string.format("Всем выдана тачка: %s! Грузимся, стопор %d сек...", name, cdSec))
     end
     if not state.allow_repair then
         broadcast("Внимание: ремонт (R/Insert) во время заезда ЗАПРЕЩЁН (дисквалификация)!")
@@ -900,6 +903,9 @@ local function processCommandLine(line)
     elseif line:match("^SET_COLLISION_MODE|(%a+)") then
         local cm = line:match("^SET_COLLISION_MODE|(%a+)")
         if cm == "off" or cm == "penalty" or cm == "disq" then state.collision_mode = cm end
+    elseif line:match("^SET_COUNTDOWN|(%d+)") then
+        local cs = tonumber(line:match("^SET_COUNTDOWN|(%d+)")) or 10
+        state.countdown_sec = math.max(3, math.min(30, cs))
     elseif line:match("^START_RANDOM_RACE") then
         local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_RACE|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
         if rs == "0" or rs == "1" then state.random_start = (rs == "1") end

@@ -24,6 +24,52 @@ local BAD_CFG_KEYWORDS = {
     "brabus", "mansory", "rs6", "rs7", "ttrs", "tt_rs", "m_competition", "competition"
 }
 
+
+local freezeActive = false
+local freezeReapplyTimer = 0
+
+local SOUND_PATHS = {
+    prepare  = { "event:>UI>Generic>Select_01", "event:>UI>Menu>Confirm" },
+    countdown= { "event:>UI>Scenario>Countdown_Beep", "event:>UI>Generic>Countdown_1", "event:>UI>Generic>Select_02" },
+    go       = { "event:>UI>Scenario>Countdown_Go", "event:>UI>Generic>Countdown_Go", "event:>UI>Generic>Confirm_01" },
+    finish   = { "event:>UI>Scenario>Finish", "event:>UI>Career>Buy_01", "event:>UI>Generic>Confirm_01" },
+    radar    = { "event:>UI>PhotoMode>TakePhoto", "event:>UI>Camera>Shutter", "event:>UI>Generic>Select_02" },
+    penalty  = { "event:>UI>Generic>Cancel_01", "event:>UI>Generic>Error_01" },
+    disq     = { "event:>UI>Generic>Error_01", "event:>UI>Generic>Cancel_01" },
+    crash    = { "event:>UI>Generic>Cancel_01", "event:>UI>Generic>Error_01" },
+}
+
+local function playEventSound(kind)
+    pcall(function()
+        if not (Engine and Engine.Audio and Engine.Audio.playOnce) then return end
+        local list = SOUND_PATHS[kind] or SOUND_PATHS.prepare
+        for _, evPath in ipairs(list) do
+            local ok, res = pcall(Engine.Audio.playOnce, "AudioGui", evPath)
+            if ok and res then
+                return
+            end
+        end
+    end)
+end
+
+local function setVehicleFreeze(state)
+    freezeActive = state
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if veh and veh.queueLuaCommand then
+            if state then
+                veh:queueLuaCommand("if controller and controller.setFreeze then controller.setFreeze(1) end")
+            else
+                veh:queueLuaCommand("if controller and controller.setFreeze then controller.setFreeze(0) end")
+            end
+        end
+    end)
+end
+
+local function onSound(kind)
+    playEventSound(tostring(kind or "prepare"))
+end
+
 local function showMsg(txt, ttl)
     pcall(function()
         if ui_message then
@@ -38,6 +84,7 @@ local function clearMarkers()
     finishPos = nil
     raceActive = false
     pendingTeleport = nil
+    setVehicleFreeze(false)
     lastVel = nil
     hitCooldown = 0
     pcall(function()
@@ -440,10 +487,13 @@ local function onPrepare(rawData)
                 core_groundMarkers.setPath(finishPos)
             end
         end)
+        setVehicleFreeze(true)
+        playEventSound("prepare")
         local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
         showMsg("Бомж-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
     else
         clearMarkers()
+        playEventSound("prepare")
         showMsg("Рулетка! Всем выпало: " .. tostring(carName), 5)
     end
 end
@@ -457,6 +507,8 @@ local function onCountdown(val)
                 pendingTeleport = nil
             end
         end
+        setVehicleFreeze(false)
+        playEventSound("go")
         raceActive = true
         raceGoTime = 0
         lastVel = nil
@@ -467,6 +519,7 @@ local function onCountdown(val)
         end)
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
     else
+        playEventSound("countdown")
         showMsg("Старт через " .. tostring(val) .. "...", 1.2)
     end
 end
@@ -480,10 +533,12 @@ end
 
 local function onDisq(reason)
     clearMarkers()
+    playEventSound("disq")
     showMsg(tostring(reason or "Дисквалификация!"), 6)
 end
 
 local function onPenalty(reason)
+    playEventSound("penalty")
     showMsg(tostring(reason or "Штраф +10 сек за столкновение!"), 4)
 end
 
@@ -573,6 +628,7 @@ local function updateRadarsAndTelemetry(dt)
             radarCooldowns[r.id] = cd - dt
         elseif speedKmh >= 60 and pos:distance(r.pos) <= r.radius then
             radarCooldowns[r.id] = 10.0
+            playEventSound("radar")
             if TriggerServerEvent then
                 TriggerServerEvent("ke_radar_hit", string.format("%s|%.0f", r.id, speedKmh))
             end
@@ -648,6 +704,13 @@ end
 
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
+    if freezeActive then
+        freezeReapplyTimer = freezeReapplyTimer + dt
+        if freezeReapplyTimer >= 0.5 then
+            freezeReapplyTimer = 0
+            setVehicleFreeze(true)
+        end
+    end
     if pendingTeleport then
         teleportElapsed = teleportElapsed + dt
         teleportTimer = teleportTimer - dt
@@ -687,6 +750,7 @@ function M.onUpdate(dt)
     local dist = pos:distance(finishPos)
     if dist <= finishRadius then
         clearMarkers()
+        playEventSound("finish")
         showMsg("ФИНИШ!", 5)
         if TriggerServerEvent then
             TriggerServerEvent("ke_arrived", "")
@@ -710,6 +774,7 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_pick_random_start", onPickRandomStart)
         AddEventHandler("ke_radars_sync", onRadarsSync)
         AddEventHandler("ke_req_radar_pos", onReqRadarPos)
+        AddEventHandler("ke_sound", onSound)
     end
 end
 
@@ -723,5 +788,6 @@ M.ke_pick_random_finish = onPickRandomFinish
 M.ke_pick_random_start = onPickRandomStart
 M.ke_radars_sync = onRadarsSync
 M.ke_req_radar_pos = onReqRadarPos
+M.ke_sound = onSound
 
 return M

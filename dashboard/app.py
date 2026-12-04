@@ -1277,6 +1277,7 @@ def load_events_pool_config():
         'random_start': True,
         'bomzh_filter': True,
         'collision_mode': 'off',
+        'countdown_sec': 10,
         'finish_radius': 15
     }
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -1295,6 +1296,8 @@ def load_events_pool_config():
                     cfg['bomzh_filter'] = bool(saved['bomzh_filter'])
                 if 'collision_mode' in saved and saved['collision_mode'] in ('off', 'penalty', 'disq'):
                     cfg['collision_mode'] = saved['collision_mode']
+                if 'countdown_sec' in saved:
+                    cfg['countdown_sec'] = max(3, min(30, int(saved['countdown_sec'])))
                 if 'finish_radius' in saved:
                     cfg['finish_radius'] = int(saved['finish_radius'])
         except Exception:
@@ -1350,6 +1353,7 @@ def api_events_pool():
             'random_start': cfg['random_start'],
             'bomzh_filter': cfg['bomzh_filter'],
             'collision_mode': cfg['collision_mode'],
+            'countdown_sec': cfg['countdown_sec'],
             'finish_radius': cfg['finish_radius']
         })
     else:
@@ -1362,6 +1366,7 @@ def api_events_pool():
             'random_start': bool(data.get('random_start', True)),
             'bomzh_filter': bool(data.get('bomzh_filter', True)),
             'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'disq') else 'off',
+            'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
             'finish_radius': int(data.get('finish_radius', 15))
         }
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
@@ -1371,6 +1376,7 @@ def api_events_pool():
         send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
         send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
         send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
+        send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
         return jsonify({'success': True, 'active_count': len(cfg['enabled_vanilla']) + len(cfg['enabled_mods'])})
 
 @app.route('/api/events/action', methods=['POST'])

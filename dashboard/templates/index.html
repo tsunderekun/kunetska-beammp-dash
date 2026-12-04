@@ -1409,6 +1409,10 @@
               <span>Радиус финиша (м):</span>
               <input type="number" id="ev-finish-radius" value="15" min="5" max="150" class="input-field" style="width:72px; padding:4px 8px;" onchange="saveEventsPool(true)">
             </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
+              <span>Стопор (сек):</span>
+              <input type="number" id="ev-countdown-sec" value="10" min="3" max="30" class="input-field" style="width:68px; padding:4px 8px;" onchange="saveEventsPool(true)">
+            </label>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               <span style="font-size:12px; color:var(--text-muted);">Рандом финиш:</span>
               <select id="ev-rf-mode" class="input-field" style="width:auto; padding:4px 8px; font-size:12px;">
@@ -2562,6 +2566,7 @@
         document.getElementById('ev-random-start').checked = (d.random_start !== false);
         document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
         document.getElementById('ev-collision-mode').value = d.collision_mode || 'off';
+        document.getElementById('ev-countdown-sec').value = d.countdown_sec || 10;
         document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
         renderEventsPool();
       } catch (e) {
@@ -2633,13 +2638,14 @@
       const random_start = document.getElementById('ev-random-start').checked;
       const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
       const collision_mode = document.getElementById('ev-collision-mode').value;
+      const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
       const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
 
       try {
         const res = await fetch('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, random_start, bomzh_filter, collision_mode, finish_radius })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, random_start, bomzh_filter, collision_mode, countdown_sec, finish_radius })
         });
         const d = await res.json();
         if (d.success && !silent) {
