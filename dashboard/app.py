@@ -1483,6 +1483,19 @@ def api_events_action():
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         send_events_cmd(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
         return jsonify({'success': True})
+    elif action == 'start_random_derby':
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rad = int(data.get('radius', cfg['finish_radius']))
+        mode = data.get('mode', 'auto')
+        if mode not in ('auto', 'road', 'poi'):
+            mode = 'auto'
+        mn = int(data.get('min_dist', 700))
+        mx = int(data.get('max_dist', 3200))
+        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
+        send_events_cmd(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
+        return jsonify({'success': True})
     elif action == 'stop_race':
         send_events_cmd("STOP_RACE")
         return jsonify({'success': True})

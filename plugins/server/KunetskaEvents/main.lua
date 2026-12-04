@@ -976,7 +976,7 @@ function ke_onSendPos(playerID, data)
     if state.pending_random_race then
         local pr = state.pending_random_race
         state.pending_random_race = nil
-        startRace(pr.allow_repair, pr.radius)
+        startRace(pr.allow_repair, pr.radius, nil, pr.derby)
     end
 end
 
@@ -1430,6 +1430,12 @@ function ke_onChatMessage(playerID, playerName, message)
     elseif low == "/derby" then
         startRace(nil, nil, nil, true)
         return 1
+    elseif low == "/randomderby" then
+        state.pending_random_race = { allow_repair = state.allow_repair, radius = state.finish_radius or 15, derby = true }
+        if not requestRandomFinish(playerID, "auto", 700, 3200) then
+            state.pending_random_race = nil
+        end
+        return 1
     elseif low == "/top" or low == "/records" or low == "/lb" then
         sendLeaderboardToChat(playerID)
         return 1
@@ -1629,6 +1635,13 @@ local function processCommandLine(line)
         if rm == "allow" or rm == "penalty" or rm == "disq" or rm == "freeze5" then
             state.repair_mode = rm
             state.allow_repair = (rm == "allow")
+        end
+    elseif line:match("^START_RANDOM_DERBY") then
+        local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_DERBY|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
+        if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
+        state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15, derby = true }
+        if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+            state.pending_random_race = nil
         end
     elseif line:match("^START_RANDOM_RACE") then
         local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_RACE|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
