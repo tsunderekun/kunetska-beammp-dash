@@ -50,6 +50,7 @@ local state = {
     powerups_enabled = true,
     powerup_mode = "arcade",
     repair_mode = "disq",
+    dnf_broken = true,
 }
 
 local tickCounter = 0
@@ -126,6 +127,7 @@ local function loadSettings()
             elseif k == "bomzh_filter" then state.bomzh_filter = (v == "1")
             elseif k == "collision_mode" then state.collision_mode = v
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
+            elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
             elseif k == "powerup_mode" then
                 state.powerup_mode = v
                 state.powerups_enabled = (v ~= "off")
@@ -661,6 +663,7 @@ local function startRollOnly()
     state.car_seed = seed
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
+    local dnfFlag = state.dnf_broken and "1" or "0"
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off", model, cfg, seed, name, bomzhFlag)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast("Рулетка крутанулась! Всем выпало ведро: " .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
@@ -721,9 +724,9 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
             disq = false,
             dist = nil,
         }
-        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s",
+        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s",
             model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
-            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag)
+            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag)
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         slotIdx = slotIdx + 1
     end
@@ -942,6 +945,17 @@ function ke_onArrived(playerID, data)
     checkAllFinished()
 end
 
+function ke_onDnf(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local reason = tostring(data or "Сошёл с дистанции")
+    p.disq = true
+    broadcast(string.format("%s выбыл из заезда (%s)!", p.name, reason))
+    writeStateJson()
+    checkAllFinished()
+end
+
 function ke_onDebuffHit(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -1092,6 +1106,19 @@ function ke_onChatMessage(playerID, playerName, message)
     elseif low == "/top all" then
         sendLeaderboardToChat(-1)
         return 1
+    elseif low == "/dnf" or low == "/surrender" or low == "/leave" then
+        if state.phase == "racing" and state.participants[playerID] and not state.participants[playerID].finished and not state.participants[playerID].disq then
+            state.participants[playerID].disq = true
+            MP.TriggerClientEvent(playerID, "ke_disq", "Вы сошли с дистанции!")
+            broadcast(tostring(playerName) .. " добровольно сошёл с дистанции!")
+            writeStateJson()
+            checkAllFinished()
+        elseif duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
+            stopDuel(tostring(playerName) .. " сдался в дуэли!")
+        else
+            MP.SendChatMessage(playerID, "[Бомж-Заезд] Ты сейчас не в активном заезде.")
+        end
+        return 1
     elseif low == "/stoprace" then
         stopRace("Заезд остановлен игроком " .. tostring(playerName))
         return 1
@@ -1179,7 +1206,7 @@ function ke_onChatMessage(playerID, playerName, message)
         sendSessionStatsToChat(playerID)
         return 1
     elseif low == "/rhelp" then
-        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /roll (просто выдать всем тачку), /top (рекорды), /stoprace (стоп)")
+        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /roll (просто выдать всем тачку), /top (рекорды), /dnf (сойти с дистанции), /stoprace (стоп)")
         return 1
     end
     return nil
@@ -1245,6 +1272,17 @@ local function processCommandLine(line)
         local pu = line:match("^SET_POWERUPS|([01])")
         state.powerups_enabled = (pu == "1")
         state.powerup_mode = (pu == "1") and "arcade" or "off"
+    elseif line:match("^SET_DNF_BROKEN|([01])") then
+        state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
+    elseif line:match("^DNF_PLAYER|(%d+)") then
+        local tPid = tonumber(line:match("^DNF_PLAYER|(%d+)"))
+        if tPid and state.participants[tPid] and not state.participants[tPid].finished and not state.participants[tPid].disq then
+            state.participants[tPid].disq = true
+            MP.TriggerClientEvent(tPid, "ke_disq", "Вы сняты с заезда администратором!")
+            broadcast(state.participants[tPid].name .. " снят с дистанции!")
+            writeStateJson()
+            checkAllFinished()
+        end
     elseif line:match("^SET_POWERUP_MODE|(%a+)") then
         local pm = line:match("^SET_POWERUP_MODE|(%a+)")
         if pm == "off" or pm == "arcade" or pm == "hardcore" then
@@ -1388,6 +1426,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     MP.RegisterEvent("ke_powerup", "ke_onPowerup")
     MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
+    MP.RegisterEvent("ke_dnf", "ke_onDnf")
     MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
     MP.RegisterEvent("ke_potato_tag", "ke_onPotatoTag")
     MP.RegisterEvent("ke_duel_finish", "ke_onDuelFinish")

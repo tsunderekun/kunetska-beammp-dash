@@ -327,6 +327,78 @@ local function updatePowerups(dt)
     end
 end
 
+
+local dnfOnBroken = true
+local brokenCheckTimer = 0
+local brokenStrikes = 0
+
+function M.onTotalled(reason)
+    if not raceActive then return end
+    clearMarkers()
+    playEventSound("disq")
+    local msg = tostring(reason or "Поломан двигатель / кардан / полуоси!")
+    showToast("ВЫБЫТИЕ (DNF)", msg, "error", 6)
+    pcall(function()
+        if ui_message then
+            ui_message("💥 ВЫБЫТИЕ: " .. msg, 6, "ke_dnf_" .. tostring(math.floor((os.clock() or 0)*10)), "error")
+        end
+    end)
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_dnf", msg)
+    end
+end
+
+local function checkPowertrainBroken(veh, dt)
+    if not dnfOnBroken or not raceActive or raceGoTime < 6.0 or pendingSwap or pendingRepairVel then
+        brokenStrikes = 0
+        return
+    end
+    brokenCheckTimer = brokenCheckTimer + dt
+    if brokenCheckTimer < 0.8 then return end
+    brokenCheckTimer = 0
+    if not veh or not veh.queueLuaCommand then return end
+
+    veh:queueLuaCommand([[
+        if powertrain then
+            local engines = powertrain.getDevicesByCategory('engine') or {}
+            if #engines > 0 then
+                local hasDrive = false
+                local function walk(dev)
+                    if not dev or dev.isBroken then return false end
+                    if dev.type == 'wheel' or (dev.name and tostring(dev.name):find('wheel')) then return true end
+                    if dev.children then
+                        for _, ch in pairs(dev.children) do
+                            if walk(ch) then return true end
+                        end
+                    end
+                    return false
+                end
+                for _, eng in pairs(engines) do
+                    if walk(eng) then hasDrive = true break end
+                end
+                if not hasDrive then
+                    obj:queueGameEngineLua("if kunetskaEvents and kunetskaEvents.reportBrokenTick then kunetskaEvents.reportBrokenTick(true) end")
+                else
+                    obj:queueGameEngineLua("if kunetskaEvents and kunetskaEvents.reportBrokenTick then kunetskaEvents.reportBrokenTick(false) end")
+                end
+            end
+        end
+    ]])
+end
+
+function M.reportBrokenTick(isBroken)
+    if not raceActive then return end
+    if isBroken then
+        brokenStrikes = brokenStrikes + 1
+        if brokenStrikes >= 2 then
+            brokenStrikes = 0
+            M.onTotalled("Сломан двигатель или привод (кардан/полуоси)!")
+        end
+    else
+        brokenStrikes = 0
+    end
+end
+
 local function clearMarkers()
     finishPos = nil
     raceActive = false
@@ -717,6 +789,8 @@ local function onPrepare(rawData)
     local bomzhFilter = (parts[18] ~= "0")
     collisionMode = parts[19] or "off"
     local rawPu = parts[20] or "arcade"
+    dnfOnBroken = (parts[21] ~= "0")
+    brokenStrikes = 0
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     else powerupMode = "arcade" end
@@ -1160,6 +1234,7 @@ function M.onUpdate(dt)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
 
+    checkPowertrainBroken(veh, dt)
     updatePowerups(dt)
     if os.clock() > shieldUntil then checkPlayerCollision(veh, dt) end
 

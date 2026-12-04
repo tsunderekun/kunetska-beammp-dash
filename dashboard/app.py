@@ -1281,6 +1281,7 @@ def load_events_pool_config():
         'powerups_enabled': True,
         'powerup_mode': 'arcade',
         'repair_mode': 'disq',
+        'dnf_broken': True,
         'finish_radius': 15
     }
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -1308,6 +1309,8 @@ def load_events_pool_config():
                     cfg['powerup_mode'] = saved['powerup_mode']
                 if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'disq'):
                     cfg['repair_mode'] = saved['repair_mode']
+                if 'dnf_broken' in saved:
+                    cfg['dnf_broken'] = bool(saved['dnf_broken'])
                 if 'finish_radius' in saved:
                     cfg['finish_radius'] = int(saved['finish_radius'])
         except Exception:
@@ -1320,6 +1323,7 @@ def write_events_settings_file(cfg):
     lines = [
         f"allow_repair={'1' if cfg.get('allow_repair') else '0'}",
         f"repair_mode={cfg.get('repair_mode', 'disq')}",
+        f"dnf_broken={'1' if cfg.get('dnf_broken', True) else '0'}",
         f"random_start={'1' if cfg.get('random_start', True) else '0'}",
         f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
         f"collision_mode={cfg.get('collision_mode', 'off')}",
@@ -1384,6 +1388,7 @@ def api_events_pool():
             'powerups_enabled': cfg['powerups_enabled'],
             'powerup_mode': cfg['powerup_mode'],
             'repair_mode': cfg['repair_mode'],
+            'dnf_broken': cfg['dnf_broken'],
             'finish_radius': cfg['finish_radius']
         })
     else:
@@ -1399,6 +1404,7 @@ def api_events_pool():
             'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
             'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
             'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore') else 'arcade',
+            'dnf_broken': bool(data.get('dnf_broken', True)),
             'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'disq') else 'disq',
             'finish_radius': int(data.get('finish_radius', 15))
         }
@@ -1412,6 +1418,7 @@ def api_events_pool():
         send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
         send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
         send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
+        send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
         return jsonify({'success': True, 'active_count': len(cfg['enabled_vanilla']) + len(cfg['enabled_mods'])})
 
 @app.route('/api/events/action', methods=['POST'])
@@ -1460,6 +1467,11 @@ def api_events_action():
         return jsonify({'success': True})
     elif action == 'stop_potato':
         send_events_cmd("STOP_POTATO")
+        return jsonify({'success': True})
+    elif action == 'dnf_player':
+        pid = int(data.get('pid', -1))
+        if pid >= 0:
+            send_events_cmd(f"DNF_PLAYER|{pid}")
         return jsonify({'success': True})
     elif action == 'set_finish':
         try:
