@@ -1277,6 +1277,7 @@ def load_events_pool_config():
         'random_start': True,
         'bomzh_filter': True,
         'collision_mode': 'off',
+        'collision_both': True,
         'countdown_sec': 10,
         'powerups_enabled': True,
         'powerup_mode': 'arcade',
@@ -1301,6 +1302,8 @@ def load_events_pool_config():
                     cfg['bomzh_filter'] = bool(saved['bomzh_filter'])
                 if 'collision_mode' in saved and saved['collision_mode'] in ('off', 'penalty', 'disq'):
                     cfg['collision_mode'] = saved['collision_mode']
+                if 'collision_both' in saved:
+                    cfg['collision_both'] = bool(saved['collision_both'])
                 if 'countdown_sec' in saved:
                     cfg['countdown_sec'] = max(3, min(30, int(saved['countdown_sec'])))
                 if 'powerups_enabled' in saved:
@@ -1331,6 +1334,7 @@ def write_events_settings_file(cfg):
         f"random_start={'1' if cfg.get('random_start', True) else '0'}",
         f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
         f"collision_mode={cfg.get('collision_mode', 'off')}",
+        f"collision_both={'1' if cfg.get('collision_both', True) else '0'}",
         f"countdown_sec={cfg.get('countdown_sec', 10)}",
         f"powerup_mode={cfg.get('powerup_mode', 'arcade')}",
         f"finish_radius={cfg.get('finish_radius', 15)}",
@@ -1388,6 +1392,7 @@ def api_events_pool():
             'random_start': cfg['random_start'],
             'bomzh_filter': cfg['bomzh_filter'],
             'collision_mode': cfg['collision_mode'],
+            'collision_both': cfg['collision_both'],
             'countdown_sec': cfg['countdown_sec'],
             'powerups_enabled': cfg['powerups_enabled'],
             'powerup_mode': cfg['powerup_mode'],
@@ -1406,6 +1411,7 @@ def api_events_pool():
             'random_start': bool(data.get('random_start', True)),
             'bomzh_filter': bool(data.get('bomzh_filter', True)),
             'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'disq') else 'off',
+            'collision_both': bool(data.get('collision_both', True)),
             'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
             'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
             'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore') else 'arcade',
@@ -1421,6 +1427,7 @@ def api_events_pool():
         send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
         send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
         send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
+        send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
         send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
         send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
         send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")

@@ -47,6 +47,7 @@ local state = {
     pending_start_race = nil,
     bomzh_filter = true,
     collision_mode = "off",
+    collision_both = true,
     countdown_sec = 10,
     powerups_enabled = true,
     powerup_mode = "arcade",
@@ -101,7 +102,7 @@ local function writeStateJson()
 
     local payload = string.format(
         '{"phase":"%s","mode":"%s","car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
-        '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","repair_mode":"%s","finish_radius":%.1f}',
+        '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","finish_radius":%.1f}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.car_model),
@@ -117,6 +118,7 @@ local function writeStateJson()
         tostring(state.checkpoints_enabled),
         tostring(state.dnf_broken),
         jsonEscape(state.collision_mode or "off"),
+        tostring(state.collision_both),
         jsonEscape(state.repair_mode or "disq"),
         tonumber(state.finish_radius) or 15
     )
@@ -138,6 +140,7 @@ local function loadSettings()
             elseif k == "random_start" then state.random_start = (v == "1")
             elseif k == "bomzh_filter" then state.bomzh_filter = (v == "1")
             elseif k == "collision_mode" then state.collision_mode = v
+            elseif k == "collision_both" then state.collision_both = (v == "1")
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
             elseif k == "checkpoints_enabled" then state.checkpoints_enabled = (v == "1")
@@ -1096,8 +1099,13 @@ function ke_onPlayerHit(playerID, data)
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
     if os.time() < (p.shield_until or 0) then return end
-    -- Both cars report the same bump; only act once per contact.
-    if os.time() - lastCollisionPenaltyAt < 3 then return end
+    -- Per-player cooldown prevents a client from spamming the same bump.
+    if os.time() - (p.last_hit_at or 0) < 3 then return end
+    -- In "both" mode each car's report penalises its own driver, so a real
+    -- two-car contact gives both drivers a penalty. In single mode only the
+    -- first report is handled (old behaviour).
+    if state.collision_both == false and os.time() - lastCollisionPenaltyAt < 3 then return end
+    p.last_hit_at = os.time()
     lastCollisionPenaltyAt = os.time()
 
     if state.collision_mode == "disq" then
@@ -1367,6 +1375,8 @@ local function processCommandLine(line)
     elseif line:match("^SET_COLLISION_MODE|(%a+)") then
         local cm = line:match("^SET_COLLISION_MODE|(%a+)")
         if cm == "off" or cm == "penalty" or cm == "disq" then state.collision_mode = cm end
+    elseif line:match("^SET_COLLISION_BOTH|([01])") then
+        state.collision_both = (line:match("^SET_COLLISION_BOTH|([01])") == "1")
     elseif line:match("^SET_COUNTDOWN|(%d+)") then
         local cs = tonumber(line:match("^SET_COUNTDOWN|(%d+)")) or 10
         state.countdown_sec = math.max(3, math.min(30, cs))

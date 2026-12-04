@@ -224,9 +224,88 @@ local function clearPowerups()
     pendingRepairTimer = 0
 end
 
-local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
+-- Build the actual road route start -> finish with the game's route planner.
+-- Returns {{pos=vec3, dist=meters}, ...}, totalLength.
+local function buildRoutePath(startPos, fPos)
+    local path = nil
+    pcall(function()
+        local rp = core_groundMarkers and core_groundMarkers.routePlanner
+        if rp and rp.setupPathMulti then
+            rp:setupPathMulti({ startPos, fPos })
+            path = rp.path
+        end
+    end)
+    if not path or #path < 2 then return nil end
+
+    local points = {}
+    for i = 1, #path do
+        local e = path[i]
+        local p = e and (e.pos or e) or nil
+        if p and p.x then
+            points[#points + 1] = vec3(p.x, p.y, p.z)
+        end
+    end
+    if #points < 2 then return nil end
+
+    -- The route planner may return target -> start; normalise to start -> target.
+    if points[1]:distance(fPos) < points[1]:distance(startPos) then
+        local reversed = {}
+        for i = #points, 1, -1 do reversed[#reversed + 1] = points[i] end
+        points = reversed
+    end
+
+    local route = {}
+    local total = 0
+    for i = 1, #points do
+        if i > 1 then total = total + points[i]:distance(points[i - 1]) end
+        route[i] = { pos = points[i], dist = total }
+    end
+    if total < 50 then return nil end
+    return route, total
+end
+
+local function pointAtDistance(route, dist)
+    if not route or #route == 0 then return nil end
+    if dist <= 0 then
+        local p = route[1].pos
+        return vec3(p.x, p.y, p.z)
+    end
+    for i = 2, #route do
+        local a, b = route[i - 1], route[i]
+        if b.dist >= dist then
+            local seg = b.dist - a.dist
+            local t = (seg > 0) and ((dist - a.dist) / seg) or 0
+            return a.pos + (b.pos - a.pos) * t
+        end
+    end
+    local p = route[#route].pos
+    return vec3(p.x, p.y, p.z)
+end
+
+local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen)
     powerups = {}
     if not startPos or not fPos then return end
+
+    route = route or buildRoutePath(startPos, fPos)
+    routeLen = routeLen or (route and route[#route].dist) or 0
+    if route and #route >= 2 and routeLen > 250 then
+        local types = (mode == "hardcore") and HARDCORE_DEBUFFS or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
+        local count = (mode == "hardcore") and 6 or 10
+        local from = math.min(200, routeLen * 0.25)
+        local to = math.max(from + 50, routeLen - 120)
+        count = math.min(count, math.max(1, math.floor((to - from) / 90)))
+        math.randomseed(tonumber(seed) or os.time())
+        for i = 1, count do
+            local d = from + (to - from) * ((i - 0.5) / count)
+            local p = pointAtDistance(route, d)
+            if p then
+                local t = types[((i - 1) % #types) + 1]
+                powerups[#powerups + 1] = { id = i, type = t, pos = vec3(p.x, p.y, p.z + 1.0), active = true }
+            end
+        end
+        if #powerups > 0 then return end
+    end
+
     local nodesList = {}
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
@@ -259,7 +338,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
     end)
     math.randomseed(tonumber(seed) or os.time())
     local types = (mode == "hardcore") and HARDCORE_DEBUFFS or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
-    local count = math.min(14, #nodesList)
+    local count = math.min((mode == "hardcore") and 6 or 10, #nodesList)
     -- Deterministic shuffle so we never place two pickups on the same node.
     local pool = {}
     for i = 1, #nodesList do pool[i] = nodesList[i] end
@@ -380,13 +459,13 @@ end
 local function maybeApplyDistanceDebuff()
     if powerupMode ~= "hardcore" or not raceActive then return end
     if nextDebuffDistance <= 0 then
-        nextDebuffDistance = 400 + math.random(0, 300)
+        nextDebuffDistance = 1000 + math.random(0, 400)
     end
     if raceDistance < nextDebuffDistance then return end
 
     local kind = HARDCORE_DEBUFFS[math.random(1, #HARDCORE_DEBUFFS)]
     applyTimedDebuff(kind, string.format("На %d м дистанции: ", math.floor(raceDistance)))
-    nextDebuffDistance = raceDistance + 450 + math.random(0, 450)
+    nextDebuffDistance = raceDistance + 1200 + math.random(0, 1200)
 end
 
 local function onFreezeTemp(secStr)
@@ -420,20 +499,41 @@ local function onSwapCar(rawData)
     print("[KunetskaEvents] Queued swap_car -> " .. tostring(model) .. " (" .. tostring(chosenCfg) .. ")")
 end
 
+local function resetDebuffEffects(kinds)
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh or not veh.queueLuaCommand then return end
+    local cmds = {}
+    if kinds.overheat then
+        cmds[#cmds + 1] = "if d.thermals then d.thermals.engineBlockTemperature = 90 end"
+    end
+    if kinds.oil_burn then
+        cmds[#cmds + 1] = "if d.thermals then d.thermals.oilTemperature = 90 end"
+    end
+    if #cmds == 0 then return end
+    veh:queueLuaCommand(
+        "if powertrain and powertrain.getDevicesByCategory then " ..
+        "for _, d in pairs(powertrain.getDevicesByCategory('engine')) do " ..
+        table.concat(cmds, "; ") .. " end end")
+end
+
 local function updateActiveDebuffs(dt)
     if not raceActive then return end
 
     -- Timed effects: always tick down, even when no effect is active this frame.
     local any = false
+    local expired = nil
     for kind, left in pairs(activeDebuffs) do
         local n = left - dt
         if n <= 0 then
             activeDebuffs[kind] = nil
+            expired = expired or {}
+            expired[kind] = true
         else
             activeDebuffs[kind] = n
             any = true
         end
     end
+    if expired then resetDebuffEffects(expired) end
     if not any then return end
 
     debuffTimer = debuffTimer + dt
@@ -628,9 +728,22 @@ local function clearCheckpoints()
     currentCpIdx = 1
 end
 
-local function generateCheckpoints(startPos, fPos, seed)
+local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     clearCheckpoints()
     if not startPos or not fPos then return end
+
+    route = route or buildRoutePath(startPos, fPos)
+    routeLen = routeLen or (route and route[#route].dist) or 0
+    if route and #route >= 2 and routeLen > 250 then
+        local cpCount = (routeLen > 1500) and 4 or 3
+        for i = 1, cpCount do
+            local p = pointAtDistance(route, routeLen * (i / (cpCount + 1)))
+            if p then checkpoints[#checkpoints + 1] = p end
+        end
+        currentCpIdx = 1
+        return
+    end
+
     local ab = fPos - startPos
     local totalLen = ab:length()
     if totalLen < 250 then return end
@@ -1150,9 +1263,13 @@ local function onPrepare(rawData)
         else
             pendingTeleport = nil
         end
+        local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+        local route, routeLen = nil, 0
+        if checkpointsEnabled or powerupMode ~= "off" then
+            route, routeLen = buildRoutePath(sp, finishPos)
+        end
         if checkpointsEnabled then
-            local spCp = hasStart and vec3(sx, sy, sz) or getOriginPos()
-            generateCheckpoints(spCp, finishPos, seed)
+            generateCheckpoints(sp, finishPos, seed, route, routeLen)
         else
             clearCheckpoints()
         end
@@ -1160,8 +1277,7 @@ local function onPrepare(rawData)
         preStartFreeze = true
         setVehicleFreeze(true)
         if powerupMode ~= "off" then
-            local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
-            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode)
+            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen)
         else
             clearPowerups()
         end
@@ -1192,7 +1308,7 @@ local function onCountdown(val)
         lastVel = nil
         raceDistance = 0
         lastDistancePos = nil
-        nextDebuffDistance = 400 + math.random(0, 300)
+        nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
     else
@@ -1581,7 +1697,9 @@ function M.onPreRender(dt)
 
         if potatoState and potatoState.pos then
             local pp = potatoState.pos
-            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 75), 1.2, ColorF(0.95, 0.15, 0.1, 0.45))
+            -- Small ground marker instead of a giant column that blocks the view.
+            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 0.4), 6.0, ColorF(0.95, 0.15, 0.1, 0.18))
+            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 9.0), 0.35, ColorF(0.95, 0.15, 0.1, 0.35))
             debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", ColorF(1,0.3,0.3,1), true, false, ColorI(0,0,0,190))
         end
 
