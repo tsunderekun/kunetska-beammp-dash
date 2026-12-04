@@ -1465,8 +1465,8 @@ local function onPotatoTpNear(rawData)
 
     local aPos = vec3(ax, ay, az)
     local slot = tonumber(slotStr) or 0
-    local roads = collectRoadCandidates(aPos, 240, 340)
-    if #roads == 0 then roads = collectRoadCandidates(aPos, 170, 420) end
+    local roads = collectRoadCandidates(aPos, 100, 140)
+    if #roads == 0 then roads = collectRoadCandidates(aPos, 70, 180) end
 
     if #roads > 0 then
         math.randomseed(os.time() + slot * 53)

@@ -571,7 +571,7 @@ local function startPotato(durationSec)
     potatoState.ends_at = os.time() + (durationSec or 45)
     potatoState.last_tag_at = os.time()
 
-    MP.SendChatMessage(-1, string.format("[Картошка] ГОРЯЧАЯ КАРТОШКА началась (%d сек)! Картошка у %s! Всех стягиваем в ~300м...", durationSec or 45, potatoState.holder_name))
+    MP.SendChatMessage(-1, string.format("[Картошка] ГОРЯЧАЯ КАРТОШКА началась (%d сек)! Картошка у %s! Всех стягиваем в ~120м...", durationSec or 45, potatoState.holder_name))
     MP.TriggerClientEvent(chosenPid, "ke_potato_req_arena", "")
     broadcastPotatoSync(true)
     return true
