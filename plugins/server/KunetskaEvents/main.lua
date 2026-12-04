@@ -866,24 +866,41 @@ function ke_onArrived(playerID, data)
     local rawElapsed = os.time() - state.race_start_time
     local pen = p.penalty_sec or 0
     local totalTime = math.max(1, rawElapsed + pen)
-    local place = #state.finish_order + 1
     p.finished = true
     p.finish_time = totalTime
-    p.place = place
     p.dist = 0
 
-    state.finish_order[place] = {
-        place = place,
-        name = p.name,
-        time = totalTime,
-        resets = p.resets or 0,
-        penalty_sec = pen,
-    }
+    -- Rebuild finish_order sorted by final adjusted time (with penalties & bonuses)
+    local finishedList = {}
+    for pid, part in pairs(state.participants) do
+        if part.finished then
+            finishedList[#finishedList + 1] = { pid = pid, part = part }
+        end
+    end
+    table.sort(finishedList, function(a, b)
+        return (a.part.finish_time or 999999) < (b.part.finish_time or 999999)
+    end)
 
-    recordFinishInLeaderboard(p.name, place, totalTime)
-    local medal = (place == 1 and "1 МЕСТО") or (place == 2 and "2 место") or (place == 3 and "3 место") or (place .. " место")
+    state.finish_order = {}
+    local myPlace = 1
+    for idx, item in ipairs(finishedList) do
+        item.part.place = idx
+        state.finish_order[idx] = {
+            place = idx,
+            name = item.part.name,
+            time = item.part.finish_time,
+            resets = item.part.resets or 0,
+            penalty_sec = item.part.penalty_sec or 0,
+        }
+        if item.pid == playerID then
+            myPlace = idx
+        end
+    end
+
+    recordFinishInLeaderboard(p.name, myPlace, totalTime)
+    local medal = (myPlace == 1 and "1 МЕСТО") or (myPlace == 2 and "2 место") or (myPlace == 3 and "3 место") or (myPlace .. " место")
     local penTxt = pen > 0 and string.format(" (вкл. +%dс штраф)", pen) or (pen < 0 and string.format(" (бонус %dс)", pen) or "")
-    broadcast(string.format("%s: %s! Время: %s%s", medal, p.name, formatTime(totalTime), penTxt))
+    broadcast(string.format("%s: %s! Итог: %s%s", medal, p.name, formatTime(totalTime), penTxt))
     writeStateJson()
     checkAllFinished()
 end
