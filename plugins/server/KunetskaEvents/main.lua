@@ -744,6 +744,35 @@ function ke_onPowerup(playerID, data)
     elseif kind == "time_bonus" then
         p.penalty_sec = (p.penalty_sec or 0) - 5
         writeStateJson()
+    elseif kind == "field_repair" then
+        p.ignore_reset_until = os.time() + 4
+    elseif kind == "clear_penalties" then
+        if (p.penalty_sec or 0) > 0 then
+            p.penalty_sec = 0
+            broadcast(p.name .. " подобрал снятие штрафов — все штрафы обнулены!")
+            writeStateJson()
+        end
+    elseif kind == "swap_car" then
+        p.ignore_reset_until = os.time() + 8
+        local model, name, cfg, seed = pickRandomCar()
+        local bomzhFlag = state.bomzh_filter and "1" or "0"
+        MP.TriggerClientEvent(playerID, "ke_swap_car", string.format("%s|%s|%d|%s|%s", model, cfg, seed, name, bomzhFlag))
+        broadcast(string.format("%s крутанул Свап-рулетку и пересел на %s!", p.name, name))
+    elseif kind == "freeze_leader" then
+        local leaderPid, leaderDist = nil, 999999999
+        for pid, part in pairs(state.participants) do
+            if pid ~= playerID and not part.finished and not part.disq and part.dist and part.dist < leaderDist then
+                leaderDist = part.dist
+                leaderPid = pid
+            end
+        end
+        if leaderPid then
+            local lp = state.participants[leaderPid]
+            MP.TriggerClientEvent(leaderPid, "ke_freeze_temp", "2")
+            broadcast(string.format("%s заморозил лидера (%s) на 2 секунды!", p.name, lp.name))
+        else
+            p.shield_until = os.time() + 5
+        end
     end
 end
 
@@ -773,6 +802,7 @@ function ke_onVehicleEdited(playerID, vehID, data)
     if os.time() < state.grace_until then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    if os.time() < (p.ignore_reset_until or 0) then return end
 
     p.disq = true
     MP.TriggerClientEvent(playerID, "ke_disq", "Дисквалификация за замену деталей / тюнинг!")
@@ -787,6 +817,7 @@ function ke_onVehicleReset(playerID, vehID, data)
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
 
+    if os.time() < (p.ignore_reset_until or 0) then return end
     p.resets = (p.resets or 0) + 1
     if os.time() < (p.shield_until or 0) then return end
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")

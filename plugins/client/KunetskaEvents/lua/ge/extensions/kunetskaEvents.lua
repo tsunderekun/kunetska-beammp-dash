@@ -95,10 +95,16 @@ end
 local powerups = {}
 local shieldUntil = 0
 
+local tempFreezeTimer = 0
+
 local POWERUP_META = {
-    boost      = { label = "НИТРО БУСТ", color = ColorF(0.2, 0.6, 1.0, 0.55) },
-    shield     = { label = "ЩИТ (10с)",   color = ColorF(0.2, 0.95, 0.6, 0.55) },
-    time_bonus = { label = "-5 СЕК",      color = ColorF(1.0, 0.85, 0.1, 0.55) },
+    boost           = { label = "НИТРО БУСТ",     color = ColorF(0.2, 0.6, 1.0, 0.55) },
+    shield          = { label = "ЩИТ (10с)",       color = ColorF(0.2, 0.95, 0.6, 0.55) },
+    time_bonus      = { label = "-5 СЕК",          color = ColorF(1.0, 0.85, 0.1, 0.55) },
+    freeze_leader   = { label = "СТОПОР ЛИДЕРА",   color = ColorF(0.55, 0.85, 1.0, 0.55) },
+    field_repair    = { label = "ПОЛЕВОЙ РЕМОНТ",  color = ColorF(0.3, 1.0, 0.3, 0.55) },
+    swap_car        = { label = "СВАП-РУЛЕТКА",    color = ColorF(0.85, 0.3, 1.0, 0.55) },
+    clear_penalties = { label = "СНЯТЬ ШТРАФЫ",    color = ColorF(0.95, 0.95, 0.95, 0.55) },
 }
 
 local function clearPowerups()
@@ -133,8 +139,8 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed)
     end)
     if #nodesList == 0 then return end
     math.randomseed(tonumber(seed) or os.time())
-    local types = { "boost", "shield", "time_bonus" }
-    local count = math.min(10, #nodesList)
+    local types = { "boost", "shield", "time_bonus", "freeze_leader", "field_repair", "swap_car", "clear_penalties" }
+    local count = math.min(14, #nodesList)
     for i = 1, count do
         local p = nodesList[math.random(1, #nodesList)]
         local t = types[((i - 1) % #types) + 1]
@@ -163,7 +169,42 @@ local function applyPowerup(pu)
     elseif pu.type == "time_bonus" then
         showToast("БОНУС ВРЕМЕНИ!", "-5 секунд к итогу заезда!", "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "time_bonus") end
+    elseif pu.type == "freeze_leader" then
+        showToast("СТОПОР ЛИДЕРА!", "Лидер гонки заморожен на 2 сек!", "info", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "freeze_leader") end
+    elseif pu.type == "field_repair" then
+        showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена без штрафа!", "success", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "field_repair") end
+        pcall(function()
+            local veh = be and be:getPlayerVehicle(0)
+            if veh and veh.queueLuaCommand then
+                veh:queueLuaCommand("if recovery and recovery.recoverInPlace then recovery.recoverInPlace() end")
+            end
+        end)
+    elseif pu.type == "swap_car" then
+        showToast("СВАП-РУЛЕТКА!", "Меняем твою тачку на случайную!", "warning", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "swap_car") end
+    elseif pu.type == "clear_penalties" then
+        showToast("СНЯТИЕ ШТРАФОВ!", "Все накопленные штрафы обнулены!", "success", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "clear_penalties") end
     end
+end
+
+local function onFreezeTemp(secStr)
+    local sec = tonumber(secStr) or 2.0
+    tempFreezeTimer = sec
+    setVehicleFreeze(true)
+    playEventSound("penalty")
+    showToast("СТОПОР!", "Соперник заморозил тебя на " .. tostring(sec) .. " сек!", "warning", sec + 1)
+end
+
+local function onSwapCar(rawData)
+    local model, cfg, seed, carName, bomzh = tostring(rawData or ""):match("([^|]+)|([^|]*)|([^|]+)|([^|]*)|?([01]?)")
+    if not model then return end
+    local chosenCfg = pickDeterministicConfig(model, cfg, tonumber(seed) or 1, bomzh ~= "0")
+    spawnOrReplaceCar(model, chosenCfg)
+    playEventSound("prepare")
+    showToast("НОВАЯ ТАЧКА!", "Тебе выпало: " .. tostring(carName or model), "info", 4)
 end
 
 local function updatePowerups(dt)
@@ -184,6 +225,7 @@ local function clearMarkers()
     finishPos = nil
     raceActive = false
     pendingTeleport = nil
+    tempFreezeTimer = 0
     setVehicleFreeze(false)
     clearPowerups()
     lastVel = nil
@@ -823,6 +865,13 @@ end
 
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
+    if tempFreezeTimer > 0 then
+        tempFreezeTimer = tempFreezeTimer - dt
+        if tempFreezeTimer <= 0 then
+            tempFreezeTimer = 0
+            setVehicleFreeze(false)
+        end
+    end
     if freezeActive then
         freezeReapplyTimer = freezeReapplyTimer + dt
         if freezeReapplyTimer >= 0.5 then
@@ -895,6 +944,8 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_radars_sync", onRadarsSync)
         AddEventHandler("ke_req_radar_pos", onReqRadarPos)
         AddEventHandler("ke_sound", onSound)
+        AddEventHandler("ke_freeze_temp", onFreezeTemp)
+        AddEventHandler("ke_swap_car", onSwapCar)
     end
 end
 
@@ -909,5 +960,7 @@ M.ke_pick_random_start = onPickRandomStart
 M.ke_radars_sync = onRadarsSync
 M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
+M.ke_freeze_temp = onFreezeTemp
+M.ke_swap_car = onSwapCar
 
 return M
