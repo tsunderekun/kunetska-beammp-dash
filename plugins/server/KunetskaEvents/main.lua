@@ -42,6 +42,8 @@ local state = {
     participants = {},      -- [pid] = { name=..., finished=false, finish_time=nil, place=nil, resets=0, disq=false, dist=nil }
     taken_powerups = {},    -- [powerupId] = pid (shared pickups per race)
     leader_pid = nil,       -- current first place (smallest distance to finish)
+    night_until = nil,      -- temporary ChronosMP night event end time
+    night_restore_time = nil, -- HH:MM to restore after the night event
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     last_winner = nil,
     pending_random_race = nil,
@@ -982,6 +984,56 @@ local function pickLeaderPid(excludePid)
     return bestPid
 end
 
+local CHRONOS_CMD_FILE = "/tmp/beammp_time_cmd.txt"
+local CHRONOS_STATUS_FILE = "/tmp/beammp_status.json"
+
+local function readChronosTime()
+    local f = io.open(CHRONOS_STATUS_FILE, "r")
+    if not f then return "12:00" end
+    local content = f:read("*all")
+    f:close()
+    local raw = tonumber(content and content:match('"raw_time"%s*:%s*([%-%d%.]+)'))
+    if raw then
+        local realHours = (raw * 24 + 12) % 24
+        local totalMin = math.floor(realHours * 60 + 0.5) % 1440
+        return string.format("%02d:%02d", math.floor(totalMin / 60), totalMin % 60)
+    end
+    return (content and content:match('"time"%s*:%s*"([^"]+)"')) or "12:00"
+end
+
+local function writeChronosCommand(cmd)
+    local f = io.open(CHRONOS_CMD_FILE, "w")
+    if not f then return false end
+    f:write(cmd .. "\n")
+    f:close()
+    return true
+end
+
+local function startNightEvent(seconds)
+    if not state.night_until then
+        state.night_restore_time = readChronosTime()
+    end
+    state.night_until = os.time() + (seconds or 25)
+    writeChronosCommand("settime 00:00")
+    broadcast(string.format("НОЧЬ НА ТРАССЕ! ChronosMP: %d сек, потом время вернётся на %s.",
+        seconds or 25, tostring(state.night_restore_time or "12:00")))
+end
+
+local function restoreNightNow()
+    if not state.night_until then return end
+    local restore = state.night_restore_time or "12:00"
+    state.night_until = nil
+    state.night_restore_time = nil
+    writeChronosCommand("settime " .. restore)
+    broadcast("Ночь закончилась. Время возвращено на " .. restore .. ".")
+end
+
+local function tickNightEvent()
+    if state.night_until and os.time() >= state.night_until then
+        restoreNightNow()
+    end
+end
+
 function ke_onPosUpdate(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -1109,6 +1161,9 @@ function ke_onPowerup(playerID, data)
         else
             p.shield_until = os.time() + 5
         end
+    elseif kind == "night" then
+        local duration = math.random(20, 30)
+        startNightEvent(duration)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "troll_boost" then
         -- Pick a random other active player and send the effect to their client.
@@ -1525,6 +1580,7 @@ end
 
 function ke_onTick()
     tickCounter = tickCounter + 1
+    tickNightEvent()
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
 
     -- Check dashboard command file every 500ms. Rename first so a command

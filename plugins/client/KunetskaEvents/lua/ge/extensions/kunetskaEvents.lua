@@ -197,6 +197,7 @@ local TARGET_PICKUPS = {
 local HARDCORE_PICKUPS = {
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "troll_boost",
+    "night",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
 local BUFF_TYPES = { "shield", "time_bonus", "freeze_leader", "clear_penalties", "cigarette", "disco", "confetti", "honk" }
@@ -230,6 +231,7 @@ local POWERUP_META = {
     target_misfire   = { label = "ПОРЧА: ТРОИТ",    color = ColorF(0.8, 0.2, 0.5, 0.6) },
     target_freeze    = { label = "ПОРЧА: СТОПОР",   color = ColorF(0.5, 0.8, 1.0, 0.6) },
     troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
+    night            = { label = "НОЧЬ",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
     fuel_leak       = { label = "ПРОТЕЧКА БАКА",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
     oil_burn        = { label = "МАСЛОЖОР",        color = ColorF(0.85, 0.35, 0.05, 0.6) },
     overheat        = { label = "ПЕРЕГРЕВ",        color = ColorF(1.0, 0.15, 0.05, 0.6) },
@@ -488,6 +490,11 @@ local function applyPowerup(pu)
     elseif pu.type == "honk" then
         playEventSound("powerup")
         showToast("БИ-БИП!", "Просто би-бип. Ни на что не влияет.", "info", 3)
+        return
+    elseif pu.type == "night" then
+        playEventSound("penalty")
+        showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "night") end
         return
     elseif DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
