@@ -167,11 +167,32 @@ local shieldTimer = 0
 
 local tempFreezeTimer = 0
 
-local activeDebuffs = {}
+local activeDebuffs = {} -- name -> seconds remaining (never permanent)
 local pendingRepairVel = nil
 local pendingRepairTimer = 0
 local debuffTimer = 0
 local powerupMode = "arcade" -- off | arcade | hardcore
+local raceDistance = 0
+local nextDebuffDistance = 0
+local lastDistancePos = nil
+
+local DEBUFF_DURATION = {
+    fuel_leak = 20,
+    oil_burn  = 18,
+    overheat  = 15,
+    high_fuel = 20,
+    misfire   = 12,
+}
+
+local HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
+
+local DEBUFF_INFO = {
+    fuel_leak = { title = "ПРОТЕЧКА БАКА", desc = "Топливо вытекает на дорогу!" },
+    oil_burn  = { title = "МАСЛОЖОР",      desc = "Масло горит, температура быстро растёт!" },
+    overheat  = { title = "ПЕРЕГРЕВ",      desc = "Движок закипает!" },
+    high_fuel = { title = "ЖОР БЕНЗИНА",   desc = "При газе топливо улетает в 3 раза быстрее!" },
+    misfire   = { title = "ТРОИТ ДВИЖОК",  desc = "Пропуски зажигания, мотор дёргается!" },
+}
 
 local POWERUP_META = {
     -- Arcade buffs
@@ -196,6 +217,9 @@ local function clearPowerups()
     shieldTimer = 0
     activeDebuffs = {}
     debuffTimer = 0
+    raceDistance = 0
+    nextDebuffDistance = 0
+    lastDistancePos = nil
     pendingRepairVel = nil
     pendingRepairTimer = 0
 end
@@ -218,7 +242,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
                 end
                 if okDr then
                     local p = vec3(node.pos.x, node.pos.y, node.pos.z)
-                    if p:distance(mid) <= maxR and p:distance(startPos) > 120 and p:distance(fPos) > 120 then
+                    if p:distance(mid) <= maxR and p:distance(startPos) > 200 and p:distance(fPos) > 120 then
                         nodesList[#nodesList + 1] = p
                     end
                 end
@@ -234,7 +258,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
         return a.z < b.z
     end)
     math.randomseed(tonumber(seed) or os.time())
-    local types = (mode == "hardcore") and { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire" } or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
+    local types = (mode == "hardcore") and HARDCORE_DEBUFFS or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
     local count = math.min(14, #nodesList)
     -- Deterministic shuffle so we never place two pickups on the same node.
     local pool = {}
@@ -258,26 +282,17 @@ local function notifyDebuff(title, desc)
     end
 end
 
+local function applyTimedDebuff(kind, prefix)
+    local info = DEBUFF_INFO[kind]
+    if not info then return end
+    local duration = DEBUFF_DURATION[kind] or 15
+    activeDebuffs[kind] = duration
+    notifyDebuff(info.title, (prefix or "") .. info.desc .. " (" .. duration .. " сек)")
+end
+
 local function applyPowerup(pu)
-    if pu.type == "fuel_leak" then
-        activeDebuffs.fuel_leak = true
-        notifyDebuff("ПРОТЕЧКА БАКА", "Топливо вытекает на дорогу!")
-        return
-    elseif pu.type == "oil_burn" then
-        activeDebuffs.oil_burn = true
-        notifyDebuff("МАСЛОЖОР", "Масло горит, температура быстро растёт!")
-        return
-    elseif pu.type == "overheat" then
-        activeDebuffs.overheat = true
-        notifyDebuff("ПЕРЕГРЕВ", "Движок закипает!")
-        return
-    elseif pu.type == "high_fuel" then
-        activeDebuffs.high_fuel = true
-        notifyDebuff("ЖОР БЕНЗИНА", "При газе топливо улетает в 3 раза быстрее!")
-        return
-    elseif pu.type == "misfire" then
-        activeDebuffs.misfire = true
-        notifyDebuff("ТРОИТ ДВИЖОК", "Пропуски зажигания, мотор дёргается!")
+    if DEBUFF_DURATION[pu.type] then
+        applyTimedDebuff(pu.type)
         return
     elseif pu.type == "flat_tire" then
         notifyDebuff("ПРОКОЛ КОЛЕСА", "Минус одно колесо!")
@@ -361,6 +376,19 @@ local function applyPowerup(pu)
     end
 end
 
+-- Hardcore random debuffs are awarded by distance, never at the start.
+local function maybeApplyDistanceDebuff()
+    if powerupMode ~= "hardcore" or not raceActive then return end
+    if nextDebuffDistance <= 0 then
+        nextDebuffDistance = 400 + math.random(0, 300)
+    end
+    if raceDistance < nextDebuffDistance then return end
+
+    local kind = HARDCORE_DEBUFFS[math.random(1, #HARDCORE_DEBUFFS)]
+    applyTimedDebuff(kind, string.format("На %d м дистанции: ", math.floor(raceDistance)))
+    nextDebuffDistance = raceDistance + 450 + math.random(0, 450)
+end
+
 local function onFreezeTemp(secStr)
     local sec = tonumber(secStr) or 2.0
     tempFreezeTimer = sec
@@ -393,7 +421,21 @@ local function onSwapCar(rawData)
 end
 
 local function updateActiveDebuffs(dt)
-    if not raceActive or next(activeDebuffs) == nil then return end
+    if not raceActive then return end
+
+    -- Timed effects: always tick down, even when no effect is active this frame.
+    local any = false
+    for kind, left in pairs(activeDebuffs) do
+        local n = left - dt
+        if n <= 0 then
+            activeDebuffs[kind] = nil
+        else
+            activeDebuffs[kind] = n
+            any = true
+        end
+    end
+    if not any then return end
+
     debuffTimer = debuffTimer + dt
     if debuffTimer < 0.6 then return end
     debuffTimer = 0
@@ -1145,14 +1187,12 @@ local function onCountdown(val)
         preStartFreeze = false
         setVehicleFreeze(false)
         playEventSound("go")
-        if powerupMode == "hardcore" then
-            local debList = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
-            local pickD = debList[math.random(1, #debList)]
-            applyPowerup({ type = pickD })
-        end
         raceActive = true
         raceGoTime = 0
         lastVel = nil
+        raceDistance = 0
+        lastDistancePos = nil
+        nextDebuffDistance = 400 + math.random(0, 300)
         updateActiveGpsTarget()
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
     else
@@ -1576,10 +1616,10 @@ function M.onPreRender(dt)
                     debugDrawer:drawSphere(vec3(vp.x, vp.y, vp.z + 1.0), 2.4, ColorF(0.2, 0.95, 0.6, 0.25))
                 end
                 local active = {}
-                for name, on in pairs(activeDebuffs) do
-                    if on then
+                for name, left in pairs(activeDebuffs) do
+                    if left and left > 0 then
                         local meta = POWERUP_META[name]
-                        active[#active + 1] = meta and meta.label or name
+                        active[#active + 1] = (meta and meta.label or name) .. " " .. math.ceil(left) .. "с"
                     end
                 end
                 if #active > 0 then
@@ -1672,6 +1712,24 @@ function M.onUpdate(dt)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
 
+    local pos = veh:getPosition()
+    if not pos then return end
+
+    -- Track real driven distance for hardcore distance-based debuffs. Skip
+    -- frozen/teleport/repair frames so a teleport cannot add hundreds of meters.
+    if freezeActive or pendingTeleport or pendingRepairVel then
+        lastDistancePos = vec3(pos.x, pos.y, pos.z)
+    else
+        if lastDistancePos then
+            local step = pos:distance(lastDistancePos)
+            if step > 0.05 and step < 80 then
+                raceDistance = raceDistance + step
+            end
+        end
+        lastDistancePos = vec3(pos.x, pos.y, pos.z)
+        maybeApplyDistanceDebuff()
+    end
+
     checkPowertrainBroken(veh, dt)
     updatePowerups(dt)
     if shieldTimer > 0 then
@@ -1683,9 +1741,6 @@ function M.onUpdate(dt)
     updateTimer = updateTimer + dt
     if updateTimer < 0.5 then return end
     updateTimer = 0
-
-    local pos = veh:getPosition()
-    if not pos then return end
 
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
         local cpPos = checkpoints[currentCpIdx]
