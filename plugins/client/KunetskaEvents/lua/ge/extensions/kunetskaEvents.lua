@@ -213,7 +213,7 @@ local function applyPowerup(pu)
                 local dir = veh:getDirectionVector()
                 if dir then
                     dir:normalize()
-                    veh:applyClusterVelocityScaleAdd(veh:getID(), 1.0, dir.x * 16, dir.y * 16, dir.z * 2)
+                    veh:applyClusterVelocityScaleAdd(0, 1.0, dir.x * 16, dir.y * 16, dir.z * 2)
                 end
             end
         end)
@@ -787,13 +787,13 @@ local function onDisq(reason)
     clearMarkers()
     playEventSound("disq")
     showToast("ДИСКВАЛИФИКАЦИЯ", tostring(reason or "Вы сняты с заезда!"), "error", 6)
-    pcall(function() if ui_message then ui_message(tostring(reason or "Дисквалификация!"), 6, "ke_alert", "error") end end)
+    pcall(function() if ui_message then ui_message("❌ " .. tostring(reason or "Дисквалификация!"), 6, "ke_disq_" .. tostring(math.floor((os.clock() or 0)*10)), "error") end end)
 end
 
 local function onPenalty(reason)
     playEventSound("penalty")
     showToast("ШТРАФ +10 СЕК!", tostring(reason or "Столкновение с игроком!"), "warning", 5)
-    pcall(function() if ui_message then ui_message(tostring(reason or "Штраф +10 сек!"), 4, "ke_alert", "warning") end end)
+    pcall(function() if ui_message then ui_message("⚠ " .. tostring(reason or "Штраф +10 сек!"), 5, "ke_pen_" .. tostring(math.floor((os.clock() or 0)*10)), "warning") end end)
 end
 
 local function onReqPos()
@@ -889,7 +889,12 @@ local function updateRadarsAndTelemetry(dt)
         end
     end
 
-    -- Hard crash detection (outside grace / cooldown)
+    -- Hard crash detection (outside teleport / freeze / cooldown)
+    if freezeActive or pendingTeleport or pendingRepairVel then
+        prevSampleVel = vec3(vel.x, vel.y, vel.z)
+        prevSampleSpeed = speedKmh
+        return
+    end
     if crashCooldown > 0 then
         crashCooldown = crashCooldown - dt
     else
@@ -898,7 +903,7 @@ local function updateRadarsAndTelemetry(dt)
             crashSampleTimer = 0
             if prevSampleVel then
                 local dvKmh = (vel - prevSampleVel):length() * 3.6
-                if prevSampleSpeed >= 60 and dvKmh >= 52 then
+                if prevSampleSpeed >= 60 and prevSampleSpeed <= 450 and dvKmh >= 52 and dvKmh <= 450 then
                     crashCooldown = 5.0
                     local myId = veh:getID()
                     local otherHit = ""
@@ -991,7 +996,7 @@ local function onPotatoBoom(msg)
             if veh.queueLuaCommand then
                 veh:queueLuaCommand("if fire and fire.igniteVehicle then fire.igniteVehicle() end")
             end
-            veh:applyClusterVelocityScaleAdd(veh:getID(), 1.0, 0, 0, 9.0)
+            veh:applyClusterVelocityScaleAdd(0, 1.0, 0, 0, 9.0)
         end
     end)
 end
@@ -1093,7 +1098,7 @@ function M.onUpdate(dt)
             pcall(function()
                 local vObj = be and be:getPlayerVehicle(0)
                 if vObj then
-                    vObj:applyClusterVelocityScaleAdd(vObj:getID(), 0, rv.x, rv.y, rv.z)
+                    vObj:applyClusterVelocityScaleAdd(0, 0, rv.x, rv.y, rv.z)
                     if vObj.queueLuaCommand then
                         vObj:queueLuaCommand("if electrics and electrics.values and (electrics.values.gearIndex or 0) == 0 and controller and controller.mainController and controller.mainController.shiftToGearIndex then controller.mainController.shiftToGearIndex(1) end")
                     end
