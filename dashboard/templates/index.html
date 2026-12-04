@@ -1414,6 +1414,10 @@
               <input type="checkbox" id="ev-dnf-broken" checked onchange="saveEventsPool(true)">
               <span>Выбытие при поломке (двигатель / кардан / полуоси)</span>
             </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="ev-checkpoints" onchange="saveEventsPool(true)">
+              <span>Гонка по чекпоинтам (3 точки)</span>
+            </label>
             <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
               <span>Столкновения:</span>
               <select id="ev-collision-mode" class="input-field" style="width:auto; padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
@@ -2598,6 +2602,7 @@
         document.getElementById('ev-random-start').checked = (d.random_start !== false);
         document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
         document.getElementById('ev-dnf-broken').checked = (d.dnf_broken !== false);
+        document.getElementById('ev-checkpoints').checked = !!d.checkpoints_enabled;
         document.getElementById('ev-collision-mode').value = d.collision_mode || 'off';
         document.getElementById('ev-countdown-sec').value = d.countdown_sec || 10;
         document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
@@ -2674,6 +2679,7 @@
       const random_start = document.getElementById('ev-random-start').checked;
       const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
       const dnf_broken = document.getElementById('ev-dnf-broken').checked;
+      const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
       const collision_mode = document.getElementById('ev-collision-mode').value;
       const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
       const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
@@ -2682,7 +2688,7 @@
         const res = await fetch('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, collision_mode, countdown_sec, finish_radius })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, countdown_sec, finish_radius })
         });
         const d = await res.json();
         if (d.success && !silent) {

@@ -157,7 +157,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
     end)
     if #nodesList == 0 then return end
     math.randomseed(tonumber(seed) or os.time())
-    local types = (mode == "hardcore") and { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire" } or { "boost", "shield", "time_bonus", "freeze_leader", "field_repair", "swap_car", "clear_penalties" }
+    local types = (mode == "hardcore") and { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire" } or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
     local count = math.min(14, #nodesList)
     for i = 1, count do
         local p = nodesList[math.random(1, #nodesList)]
@@ -296,16 +296,16 @@ local function updateActiveDebuffs(dt)
     if not veh or not veh.queueLuaCommand then return end
 
     if activeDebuffs.fuel_leak then
-        veh:queueLuaCommand("if energyStorage then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 0.8); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
+        veh:queueLuaCommand("if energyStorage then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 1.1); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
     end
     if activeDebuffs.high_fuel then
         veh:queueLuaCommand("if energyStorage and electrics and (electrics.values.throttle or 0) > 0.2 then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 1.2 * (electrics.values.throttle or 0.5)); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
     end
     if activeDebuffs.overheat then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.coolantTemperature = math.min(140, (d.thermals.coolantTemperature or 95) + 5.5) end end end")
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.coolantTemperature = math.min(140, (d.thermals.coolantTemperature or 95) + 6.5) end end end")
     end
     if activeDebuffs.oil_burn then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.oilTemperature = math.min(165, (d.thermals.oilTemperature or 95) + 6.0) end end end")
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.oilTemperature = math.min(165, (d.thermals.oilTemperature or 95) + 7.0) end end end")
     end
     if activeDebuffs.misfire and math.random(1, 2) == 1 then
         veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.cutIgnition then d:cutIgnition(0.25) end end end")
@@ -320,7 +320,7 @@ local function updatePowerups(dt)
     local vp = veh:getPosition()
     if not vp then return end
     for _, pu in ipairs(powerups) do
-        if pu.active and vp:distance(pu.pos) <= 5.0 then
+        if pu.active and vp:distance(pu.pos) <= 7.0 then
             pu.active = false
             applyPowerup(pu)
         end
@@ -399,6 +399,69 @@ function M.reportBrokenTick(isBroken)
     end
 end
 
+
+-- ================= CHECKPOINTS =================
+local checkpointsEnabled = false
+local checkpoints = {}
+local currentCpIdx = 1
+
+local function clearCheckpoints()
+    checkpoints = {}
+    currentCpIdx = 1
+end
+
+local function generateCheckpoints(startPos, fPos, seed)
+    clearCheckpoints()
+    if not startPos or not fPos then return end
+    local ab = fPos - startPos
+    local totalLen = ab:length()
+    if totalLen < 250 then return end
+
+    local roadNodes = {}
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        for _, node in pairs(mapData.nodes) do
+            if node.pos and node.links then
+                for _, lk in pairs(node.links) do
+                    if (lk.drivability or 0) >= 0.35 then
+                        roadNodes[#roadNodes + 1] = vec3(node.pos.x, node.pos.y, node.pos.z)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+
+    math.randomseed((tonumber(seed) or os.time()) + 77)
+    for i = 1, 3 do
+        local frac = i * 0.25 -- 25%, 50%, 75% along route
+        local targetApprox = startPos + ab * frac
+        local bestPos = targetApprox
+        local bestDist = 999999
+        for _, rn in ipairs(roadNodes) do
+            local d = rn:distance(targetApprox)
+            if d < bestDist then
+                bestDist = d
+                bestPos = rn
+            end
+        end
+        checkpoints[#checkpoints + 1] = bestPos
+    end
+    currentCpIdx = 1
+end
+
+local function updateActiveGpsTarget()
+    pcall(function()
+        if not (core_groundMarkers and core_groundMarkers.setPath) then return end
+        if checkpointsEnabled and currentCpIdx <= #checkpoints then
+            core_groundMarkers.setPath(checkpoints[currentCpIdx])
+        elseif finishPos then
+            core_groundMarkers.setPath(finishPos)
+        end
+    end)
+end
+
 local function clearMarkers()
     finishPos = nil
     raceActive = false
@@ -406,6 +469,7 @@ local function clearMarkers()
     tempFreezeTimer = 0
     setVehicleFreeze(false)
     clearPowerups()
+    clearCheckpoints()
     lastVel = nil
     hitCooldown = 0
     pcall(function()
@@ -790,6 +854,7 @@ local function onPrepare(rawData)
     collisionMode = parts[19] or "off"
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
+    checkpointsEnabled = (parts[22] == "1")
     brokenStrikes = 0
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
@@ -814,11 +879,13 @@ local function onPrepare(rawData)
         else
             pendingTeleport = nil
         end
-        pcall(function()
-            if core_groundMarkers and core_groundMarkers.setPath then
-                core_groundMarkers.setPath(finishPos)
-            end
-        end)
+        if checkpointsEnabled then
+            local spCp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+            generateCheckpoints(spCp, finishPos, seed)
+        else
+            clearCheckpoints()
+        end
+        updateActiveGpsTarget()
         setVehicleFreeze(true)
         if powerupMode ~= "off" then
             local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
@@ -847,14 +914,15 @@ local function onCountdown(val)
         end
         setVehicleFreeze(false)
         playEventSound("go")
+        if powerupMode == "hardcore" then
+            local debList = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
+            local pickD = debList[math.random(1, #debList)]
+            applyPowerup({ type = pickD })
+        end
         raceActive = true
         raceGoTime = 0
         lastVel = nil
-        pcall(function()
-            if finishPos and core_groundMarkers and core_groundMarkers.setPath then
-                core_groundMarkers.setPath(finishPos)
-            end
-        end)
+        updateActiveGpsTarget()
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
     else
         playEventSound("countdown")
@@ -1115,6 +1183,32 @@ local function updatePotato(dt)
     end
 end
 
+
+local function onPotatoReqArena()
+    local pos = getOriginPos()
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_potato_arena", string.format("%.2f|%.2f|%.2f", pos.x, pos.y, pos.z))
+    end
+end
+
+local function onPotatoTpNear(rawData)
+    local ax, ay, az, slotStr = tostring(rawData or ""):match("([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
+    ax, ay, az = tonumber(ax), tonumber(ay), tonumber(az)
+    if not ax or not ay or not az then return end
+    local aPos = vec3(ax, ay, az)
+    local slot = tonumber(slotStr) or 0
+    local roads = collectRoadCandidates(aPos, 180, 320)
+    if #roads == 0 then roads = collectRoadCandidates(aPos, 80, 500) end
+    if #roads > 0 then
+        math.randomseed(os.time() + slot * 53)
+        local pick = roads[math.random(1, #roads)]
+        local dir = aPos - pick.pos
+        dir.z = 0
+        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+        doTeleportToGrid({ pos = pick.pos, dx = dir.x, dy = dir.y, slot = 0 })
+    end
+end
+
 local function onDuelPickFinish()
     local origin = getOriginPos()
     math.randomseed(os.time() + math.floor((origin.x or 0) * 19))
@@ -1149,6 +1243,12 @@ function M.onPreRender(dt)
                 debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
             end
         end
+    end
+    if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints and debugDrawer then
+        local cp = checkpoints[currentCpIdx]
+        debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
+        debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
+        debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
     end
     if finishPos and debugDrawer then
         local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
@@ -1245,6 +1345,20 @@ function M.onUpdate(dt)
     local pos = veh:getPosition()
     if not pos then return end
 
+    if checkpointsEnabled and currentCpIdx <= #checkpoints then
+        local cpPos = checkpoints[currentCpIdx]
+        if pos:distance(cpPos) <= 22 then
+            playEventSound("powerup")
+            showToast("ЧЕКПОИНТ!", string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), "info", 3)
+            currentCpIdx = currentCpIdx + 1
+            updateActiveGpsTarget()
+        end
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_pos_update", string.format("%.1f", pos:distance(finishPos)))
+        end
+        return
+    end
+
     local dist = pos:distance(finishPos)
     if dist <= finishRadius then
         clearMarkers()
@@ -1279,6 +1393,8 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_potato_stop", onPotatoStop)
         AddEventHandler("ke_potato_boom", onPotatoBoom)
         AddEventHandler("ke_duel_pick_finish", onDuelPickFinish)
+        AddEventHandler("ke_potato_req_arena", onPotatoReqArena)
+        AddEventHandler("ke_potato_tp_near", onPotatoTpNear)
     end
 end
 
@@ -1299,5 +1415,7 @@ M.ke_potato_sync = onPotatoSync
 M.ke_potato_stop = onPotatoStop
 M.ke_potato_boom = onPotatoBoom
 M.ke_duel_pick_finish = onDuelPickFinish
+M.ke_potato_req_arena = onPotatoReqArena
+M.ke_potato_tp_near = onPotatoTpNear
 
 return M

@@ -51,6 +51,7 @@ local state = {
     powerup_mode = "arcade",
     repair_mode = "disq",
     dnf_broken = true,
+    checkpoints_enabled = false,
 }
 
 local tickCounter = 0
@@ -128,6 +129,7 @@ local function loadSettings()
             elseif k == "collision_mode" then state.collision_mode = v
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
+            elseif k == "checkpoints_enabled" then state.checkpoints_enabled = (v == "1")
             elseif k == "powerup_mode" then
                 state.powerup_mode = v
                 state.powerups_enabled = (v ~= "off")
@@ -552,7 +554,8 @@ local function startPotato(durationSec)
     potatoState.ends_at = os.time() + (durationSec or 45)
     potatoState.last_tag_at = os.time()
 
-    MP.SendChatMessage(-1, string.format("[Картошка] ГОРЯЧАЯ КАРТОШКА началась (%d сек)! Картошка у %s!", durationSec or 45, potatoState.holder_name))
+    MP.SendChatMessage(-1, string.format("[Картошка] ГОРЯЧАЯ КАРТОШКА началась (%d сек)! Картошка у %s! Всех стягиваем в ~300м...", durationSec or 45, potatoState.holder_name))
+    MP.TriggerClientEvent(chosenPid, "ke_potato_req_arena", "")
     broadcastPotatoSync(true)
     return true
 end
@@ -563,6 +566,24 @@ local function stopPotato(reason)
     potatoState.holder_pid = nil
     MP.TriggerClientEvent(-1, "ke_potato_stop", reason or "Горячая картошка завершена.")
     MP.SendChatMessage(-1, "[Картошка] " .. (reason or "Игра завершена."))
+end
+
+
+function ke_onPotatoArena(playerID, data)
+    if not potatoState.active or playerID ~= potatoState.holder_pid then return end
+    local ax, ay, az = tostring(data or ""):match("([^|]+)|([^|]+)|([^|]+)")
+    ax, ay, az = tonumber(ax), tonumber(ay), tonumber(az)
+    if not ax or not ay or not az then return end
+    potatoState.pos = { x = ax, y = ay, z = az }
+    local players = MP.GetPlayers() or {}
+    local slot = 0
+    for pid, _ in pairs(players) do
+        if pid ~= potatoState.holder_pid then
+            MP.TriggerClientEvent(pid, "ke_potato_tp_near", string.format("%.2f|%.2f|%.2f|%d", ax, ay, az, slot))
+            slot = slot + 1
+        end
+    end
+    broadcastPotatoSync(false)
 end
 
 function ke_onPotatoPos(playerID, data)
@@ -664,6 +685,7 @@ local function startRollOnly()
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
     local dnfFlag = state.dnf_broken and "1" or "0"
+    local cpFlag = state.checkpoints_enabled and "1" or "0"
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off", model, cfg, seed, name, bomzhFlag)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast("Рулетка крутанулась! Всем выпало ведро: " .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
@@ -724,9 +746,9 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
             disq = false,
             dist = nil,
         }
-        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s",
+        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
             model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
-            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag)
+            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         slotIdx = slotIdx + 1
     end
@@ -1274,6 +1296,8 @@ local function processCommandLine(line)
         state.powerup_mode = (pu == "1") and "arcade" or "off"
     elseif line:match("^SET_DNF_BROKEN|([01])") then
         state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
+    elseif line:match("^SET_CHECKPOINTS|([01])") then
+        state.checkpoints_enabled = (line:match("^SET_CHECKPOINTS|([01])") == "1")
     elseif line:match("^DNF_PLAYER|(%d+)") then
         local tPid = tonumber(line:match("^DNF_PLAYER|(%d+)"))
         if tPid and state.participants[tPid] and not state.participants[tPid].finished and not state.participants[tPid].disq then
@@ -1428,6 +1452,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
     MP.RegisterEvent("ke_dnf", "ke_onDnf")
     MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
+    MP.RegisterEvent("ke_potato_arena", "ke_onPotatoArena")
     MP.RegisterEvent("ke_potato_tag", "ke_onPotatoTag")
     MP.RegisterEvent("ke_duel_finish", "ke_onDuelFinish")
     MP.RegisterEvent("ke_add_radar_pos", "ke_onAddRadarPos")
