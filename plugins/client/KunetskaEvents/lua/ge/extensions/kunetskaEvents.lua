@@ -188,7 +188,7 @@ local DEBUFF_DURATION = {
 local HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
 -- Nitro was removed from pickups: a forward impulse without steering is a trap.
 local BUFF_TYPES = { "shield", "time_bonus", "freeze_leader", "clear_penalties" }
-local PICKUP_RADIUS = 6.0
+local PICKUP_RADIUS = 2.2
 
 local DEBUFF_INFO = {
     fuel_leak = { title = "ПРОТЕЧКА БАКА", desc = "Топливо вытекает на дорогу!" },
@@ -1836,7 +1836,7 @@ function M.onPreRender(dt)
             for _, pu in ipairs(powerups) do
                 if pu.active then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                    debugDrawer:drawSphere(pu.pos, 1.4, meta.color)
+                    debugDrawer:drawSphere(pu.pos, 1.1, meta.color)
                     debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
                 end
             end
