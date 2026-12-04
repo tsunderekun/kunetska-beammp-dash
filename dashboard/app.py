@@ -1314,6 +1314,22 @@ def load_events_pool_config():
             pass
     return cfg, mod_vehicles
 
+EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
+
+def write_events_settings_file(cfg):
+    lines = [
+        f"allow_repair={'1' if cfg.get('allow_repair') else '0'}",
+        f"repair_mode={cfg.get('repair_mode', 'disq')}",
+        f"random_start={'1' if cfg.get('random_start', True) else '0'}",
+        f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
+        f"collision_mode={cfg.get('collision_mode', 'off')}",
+        f"countdown_sec={cfg.get('countdown_sec', 10)}",
+        f"powerup_mode={cfg.get('powerup_mode', 'arcade')}",
+        f"finish_radius={cfg.get('finish_radius', 15)}",
+    ]
+    with open(EVENTS_SETTINGS_PATH, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
 def write_active_pool_file(cfg, mod_vehicles):
     enabled_v = set(cfg.get('enabled_vanilla', []))
     enabled_m = set(cfg.get('enabled_mods', []))
@@ -1329,6 +1345,7 @@ def write_active_pool_file(cfg, mod_vehicles):
             lines.append(f"{mv['model']}|{safe_name}|{cfgs}")
     with open(EVENTS_ACTIVE_POOL_PATH, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
+    write_events_settings_file(cfg)
 
 def send_events_cmd(line):
     with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:

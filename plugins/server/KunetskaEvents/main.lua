@@ -6,6 +6,7 @@
 
 local PLUGIN_DIR = "Resources/Server/KunetskaEvents"
 local POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
+local SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
 local LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
 local RADARS_FILE = PLUGIN_DIR .. "/radars.txt"
 local RADAR_STATS_FILE = "/tmp/kunetska_radar_stats.json"
@@ -108,6 +109,29 @@ local function writeStateJson()
         table.concat(orderArr, ",")
     )
     f:write(payload)
+    f:close()
+end
+
+
+local function loadSettings()
+    local f = io.open(SETTINGS_FILE, "r")
+    if not f then return end
+    for line in f:lines() do
+        line = line:gsub("\r", "")
+        local k, v = line:match("^([^=]+)=(.+)$")
+        if k and v then
+            if k == "allow_repair" then state.allow_repair = (v == "1")
+            elseif k == "repair_mode" then state.repair_mode = v
+            elseif k == "random_start" then state.random_start = (v == "1")
+            elseif k == "bomzh_filter" then state.bomzh_filter = (v == "1")
+            elseif k == "collision_mode" then state.collision_mode = v
+            elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
+            elseif k == "powerup_mode" then
+                state.powerup_mode = v
+                state.powerups_enabled = (v ~= "off")
+            end
+        end
+    end
     f:close()
 end
 
@@ -622,6 +646,7 @@ local function broadcast(msg)
 end
 
 local function startRollOnly()
+    loadSettings()
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for roll.")
@@ -639,6 +664,7 @@ local function startRollOnly()
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off", model, cfg, seed, name, bomzhFlag)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast("Рулетка крутанулась! Всем выпало ведро: " .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
+    loadSettings()
     loadRadars()
     writeRadarStatsJson()
     writeStateJson()
@@ -646,6 +672,7 @@ local function startRollOnly()
 end
 
 local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
+    loadSettings()
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
@@ -706,8 +733,18 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     else
         broadcast(string.format("Всем выдана тачка: %s! Грузимся, стопор %d сек...", name, cdSec))
     end
-    if not state.allow_repair then
-        broadcast("Внимание: ремонт (R/Insert) во время заезда ЗАПРЕЩЁН (дисквалификация)!")
+    local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if rmode == "disq" then
+        broadcast("Внимание: ремонт (R/Insert) ЗАПРЕЩЁН (дисквалификация)!")
+    elseif rmode == "penalty" then
+        broadcast("Внимание: за ремонт (R/Insert) штраф +15 сек!")
+    elseif rmode == "freeze5" then
+        broadcast("Внимание: за ремонт (R/Insert) стопор на 5 сек!")
+    end
+    if state.powerup_mode == "hardcore" then
+        broadcast("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)")
+    elseif state.powerup_mode == "arcade" then
+        broadcast("Режим трассы: АРКАДА (собирай баффы по пути!)")
     end
     writeStateJson()
     return true
