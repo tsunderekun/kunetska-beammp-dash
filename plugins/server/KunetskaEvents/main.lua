@@ -36,6 +36,7 @@ local state = {
     finish = nil,           -- { x = 0, y = 0, z = 0, radius = 15 }
     allow_repair = false,
     countdown_left = 0,
+    countdown_announced = {},
     race_start_time = 0,
     grace_until = 0,
     participants = {},      -- [pid] = { name=..., finished=false, finish_time=nil, place=nil, resets=0, disq=false, dist=nil }
@@ -52,6 +53,7 @@ local state = {
     repair_mode = "disq",
     dnf_broken = true,
     checkpoints_enabled = false,
+    finish_radius = 15,
 }
 
 local tickCounter = 0
@@ -63,7 +65,8 @@ local function jsonEscape(s)
 end
 
 local function writeStateJson()
-    local f = io.open(STATE_FILE, "w")
+    local tmpFile = STATE_FILE .. ".tmp"
+    local f = io.open(tmpFile, "w")
     if not f then return end
 
     local finishJson = "null"
@@ -97,7 +100,8 @@ local function writeStateJson()
     end
 
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s]}',
+        '{"phase":"%s","mode":"%s","car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","repair_mode":"%s","finish_radius":%.1f}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.car_model),
@@ -108,10 +112,17 @@ local function writeStateJson()
         elapsed,
         finishJson,
         table.concat(partsArr, ","),
-        table.concat(orderArr, ",")
+        table.concat(orderArr, ","),
+        jsonEscape(state.powerup_mode or "arcade"),
+        tostring(state.checkpoints_enabled),
+        tostring(state.dnf_broken),
+        jsonEscape(state.collision_mode or "off"),
+        jsonEscape(state.repair_mode or "disq"),
+        tonumber(state.finish_radius) or 15
     )
     f:write(payload)
     f:close()
+    os.rename(tmpFile, STATE_FILE)
 end
 
 
@@ -130,6 +141,7 @@ local function loadSettings()
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
             elseif k == "checkpoints_enabled" then state.checkpoints_enabled = (v == "1")
+            elseif k == "finish_radius" then state.finish_radius = tonumber(v) or state.finish_radius
             elseif k == "powerup_mode" then
                 state.powerup_mode = v
                 state.powerups_enabled = (v ~= "off")
@@ -137,6 +149,9 @@ local function loadSettings()
         end
     end
     f:close()
+    if state.finish and state.finish_radius then
+        state.finish.radius = state.finish_radius
+    end
 end
 
 local function loadPool()
@@ -371,7 +386,8 @@ local function ensurePlayerStat(name)
 end
 
 local function writeRadarStatsJson()
-    local f = io.open(RADAR_STATS_FILE, "w")
+    local tmpFile = RADAR_STATS_FILE .. ".tmp"
+    local f = io.open(tmpFile, "w")
     if not f then return end
 
     local rArr = {}
@@ -401,6 +417,7 @@ local function writeRadarStatsJson()
     f:write(string.format('{"radars":[%s],"stats":[%s],"feed":[%s]}',
         table.concat(rArr, ","), table.concat(sArr, ","), table.concat(fArr, ",")))
     f:close()
+    os.rename(tmpFile, RADAR_STATS_FILE)
 end
 
 function ke_onAddRadarPos(playerID, data)
@@ -650,12 +667,15 @@ function ke_onDuelFinish(playerID, data)
     local model, name, cfg, seed = pickRandomCar()
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local puFlag = state.powerup_mode or "off"
+    local dnfFlag = state.dnf_broken and "1" or "0"
+    local cpFlag = state.checkpoints_enabled and "1" or "0"
     duelState.phase = "countdown"
     duelState.countdown_left = 12 -- 6 sec freeze
+    duelState.countdown_announced = {}
     duelState.car_name = name
 
-    local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|15|1|race|0|0|0|0|0|1|0|%s|off|%s",
-        model, cfg, seed, name, fx, fy, fz, bomzhFlag, puFlag)
+    local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|15|1|race|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
+        model, cfg, seed, name, fx, fy, fz, bomzhFlag, puFlag, dnfFlag, cpFlag)
     MP.TriggerClientEvent(duelState.p1, "ke_prepare", payload)
     MP.TriggerClientEvent(duelState.p2, "ke_prepare", payload)
 
@@ -682,11 +702,15 @@ local function startRollOnly()
     state.car_name = name
     state.car_config = cfg
     state.car_seed = seed
+    state.participants = {}
+    state.finish_order = {}
+    state.pending_start_race = nil
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
     local dnfFlag = state.dnf_broken and "1" or "0"
     local cpFlag = state.checkpoints_enabled and "1" or "0"
-    local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off", model, cfg, seed, name, bomzhFlag)
+    local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
+        model, cfg, seed, name, bomzhFlag, puFlag, dnfFlag, cpFlag)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast("Рулетка крутанулась! Всем выпало ведро: " .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
     loadSettings()
@@ -698,6 +722,10 @@ end
 
 local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     loadSettings()
+    if not state.finish then
+        broadcast("Точка финиша не задана. Поставь её в дашборде или командой /setfinish.")
+        return false
+    end
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
@@ -707,7 +735,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     if allowRepair ~= nil then
         state.allow_repair = allowRepair
     end
-    if radiusOverride and radiusOverride > 0 then
+    if radiusOverride and radiusOverride > 0 and state.finish then
         state.finish.radius = radiusOverride
     end
 
@@ -720,6 +748,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     state.car_seed = seed
     local cdSec = math.max(3, math.min(30, tonumber(state.countdown_sec) or 10))
     state.countdown_left = cdSec * 2
+    state.countdown_announced = {}
     state.race_start_time = 0
     state.grace_until = 0
     state.participants = {}
@@ -729,10 +758,16 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local hasStartFlag = startInfo and "1" or "0"
     local sx = startInfo and startInfo.x or 0
-    local sy = startInfo.y or 0
-    local sz = startInfo.z or 0
+    local sy = startInfo and startInfo.y or 0
+    local sz = startInfo and startInfo.z or 0
     local dx = startInfo and startInfo.dx or 0
     local dy = startInfo and startInfo.dy or 1
+    -- These were previously undefined file-locals from startRollOnly(), so the
+    -- client received the literal string "nil": hardcore/off, DNF and
+    -- checkpoints settings were silently ignored for every race.
+    local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
+    local dnfFlag = state.dnf_broken and "1" or "0"
+    local cpFlag = state.checkpoints_enabled and "1" or "0"
 
     local slotIdx = 0
     for pid, pname in pairs(players) do
@@ -776,6 +811,10 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
 end
 
 local function startRace(allowRepair, radiusOverride, useRandomStart)
+    if duelState.active then
+        broadcast("Сейчас идёт дуэль 1x1 — дождитесь её окончания.")
+        return false
+    end
     if not state.finish then
         broadcast("Точка финиша ещё не задана! Встань в нужное место и напиши /setfinish (или задай в дашборде).")
         return false
@@ -790,8 +829,13 @@ local function startRace(allowRepair, radiusOverride, useRandomStart)
     if useRandomStart ~= nil then doRandStart = useRandomStart end
 
     if doRandStart then
-        state.pending_start_race = { allow_repair = allowRepair, radius = radiusOverride }
         local pid = next(players)
+        state.pending_start_race = {
+            allow_repair = allowRepair,
+            radius = radiusOverride,
+            asked_pid = pid,
+            deadline = os.time() + 8,
+        }
         MP.TriggerClientEvent(pid, "ke_pick_random_start", string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
         return true
     else
@@ -802,6 +846,7 @@ end
 function ke_onSendStart(playerID, data)
     local pr = state.pending_start_race
     if not pr then return end
+    if pr.asked_pid and playerID ~= pr.asked_pid then return end
     state.pending_start_race = nil
 
     local raw = tostring(data or "")
@@ -824,8 +869,13 @@ local function stopRace(reason)
     local wasActive = (state.phase ~= "idle")
     state.phase = "idle"
     state.countdown_left = 0
+    state.pending_start_race = nil
+    state.pending_random_race = nil
     state.participants = {}
     state.finish_order = {}
+    if duelState.active then
+        stopDuel(reason or "Заезд остановлен")
+    end
     MP.TriggerClientEvent(-1, "ke_stop", reason or "Заезд остановлен")
     if wasActive then
         broadcast(reason or "Заезд завершён.")
@@ -869,6 +919,10 @@ local function requestRandomFinish(targetPid, mode, minDist, maxDist)
 end
 
 function ke_onSendPos(playerID, data)
+    if state.phase == "racing" and not state.pending_random_race then
+        MP.SendChatMessage(playerID, "[Бомж-Заезд] Нельзя менять финиш во время заезда.")
+        return
+    end
     local parts = {}
     for token in (tostring(data or "") .. "|"):gmatch("([^|]*)|") do
         parts[#parts + 1] = token
@@ -880,7 +934,7 @@ function ke_onSendPos(playerID, data)
         state.pending_random_race = nil
         return
     end
-    local r = (state.finish and state.finish.radius) or 15
+    local r = (state.finish and state.finish.radius) or state.finish_radius or 15
     if state.pending_random_race and state.pending_random_race.radius then
         r = state.pending_random_race.radius
     end
@@ -907,6 +961,7 @@ function ke_onPosUpdate(playerID, data)
     local d = tonumber(data)
     if d then
         p.dist = d
+        p.last_pos_at = os.time()
     end
 end
 
@@ -968,6 +1023,11 @@ function ke_onArrived(playerID, data)
 end
 
 function ke_onDnf(playerID, data)
+    if duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
+        local name = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+        stopDuel(name .. " выбыл из дуэли (" .. tostring(data or "поломка") .. ").")
+        return
+    end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -994,7 +1054,7 @@ function ke_onPowerup(playerID, data)
     if kind == "shield" then
         p.shield_until = os.time() + 10
     elseif kind == "time_bonus" then
-        p.penalty_sec = (p.penalty_sec or 0) - 5
+        p.penalty_sec = math.max(-30, (p.penalty_sec or 0) - 5)
         writeStateJson()
     elseif kind == "field_repair" then
         p.ignore_reset_until = os.time() + 4
@@ -1028,12 +1088,17 @@ function ke_onPowerup(playerID, data)
     end
 end
 
+local lastCollisionPenaltyAt = 0
+
 function ke_onPlayerHit(playerID, data)
     if state.phase ~= "racing" then return end
     if state.collision_mode == "off" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
     if os.time() < (p.shield_until or 0) then return end
+    -- Both cars report the same bump; only act once per contact.
+    if os.time() - lastCollisionPenaltyAt < 3 then return end
+    lastCollisionPenaltyAt = os.time()
 
     if state.collision_mode == "disq" then
         p.disq = true
@@ -1064,6 +1129,11 @@ function ke_onVehicleEdited(playerID, vehID, data)
 end
 
 function ke_onVehicleReset(playerID, vehID, data)
+    if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
+        MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
+        MP.SendChatMessage(playerID, "[Дуэль] Ремонт/ресет — стопор на 5 секунд.")
+        return
+    end
     if state.phase ~= "racing" then return end
     if os.time() < state.grace_until then return end
     local p = state.participants[playerID]
@@ -1091,6 +1161,15 @@ function ke_onVehicleReset(playerID, vehID, data)
 end
 
 function ke_onPlayerDisconnect(playerID)
+    if state.pending_start_race and state.pending_start_race.asked_pid == playerID then
+        local pr = state.pending_start_race
+        state.pending_start_race = nil
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil)
+    end
+    duelInvites[playerID] = nil
+    for pid, inv in pairs(duelInvites) do
+        if inv.from_pid == playerID then duelInvites[pid] = nil end
+    end
     if potatoState.active and playerID == potatoState.holder_pid then
         stopPotato("Держатель картошки вышел с сервера.")
     end
@@ -1243,7 +1322,8 @@ local function processCommandLine(line)
     elseif line == "STOP_RACE" then
         stopRace("Заезд остановлен из дашборда.")
     elseif line:match("^RANDOM_FINISH") then
-        local m, mn, mx = line:match("^RANDOM_FINISH|([^|]+)|([%d%.]+)|([%d%.]+)")
+        local m, mn, mx, rad = line:match("^RANDOM_FINISH|([^|]+)|([%d%.]+)|([%d%.]+)|?([%d%.]+)")
+        if tonumber(rad) then state.finish_radius = tonumber(rad) end
         state.pending_random_race = nil
         requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200)
     elseif line:match("^SET_RANDOM_START|([01])") then
@@ -1336,13 +1416,14 @@ local function processCommandLine(line)
         local x, y, z, r = line:match("^SET_FINISH|([%-%.%d]+)|([%-%.%d]+)|([%-%.%d]+)|([%d%.]+)")
         x, y, z, r = tonumber(x), tonumber(y), tonumber(z), tonumber(r)
         if x and y and z then
-            state.finish = { x = x, y = y, z = z, radius = r or 15 }
+            state.finish = { x = x, y = y, z = z, radius = r or state.finish_radius or 15 }
             broadcast(string.format("Точка финиша обновлена из дашборда (%.1f, %.1f, %.1f, радиус %dм).", x, y, z, state.finish.radius))
             writeStateJson()
         end
     elseif line:match("^SET_REPAIR|([01])") then
         local rep = line:match("^SET_REPAIR|([01])")
         state.allow_repair = (rep == "1")
+        state.repair_mode = state.allow_repair and "allow" or "disq"
         writeStateJson()
     end
 end
@@ -1366,18 +1447,21 @@ function ke_onTick()
     tickCounter = tickCounter + 1
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
 
-    -- Check dashboard command file every 500ms
-    local f = io.open(CMD_FILE, "r")
-    if f then
-        local content = f:read("*all")
-        f:close()
-        if content and content ~= "" then
-            local wf = io.open(CMD_FILE, "w")
-            if wf then wf:close() end
-            for line in content:gmatch("[^\n]+") do
-                processCommandLine(line)
+    -- Check dashboard command file every 500ms. Rename first so a command
+    -- appended by the dashboard right now is not lost by our truncation.
+    local processingFile = CMD_FILE .. ".processing"
+    if os.rename(CMD_FILE, processingFile) then
+        local f = io.open(processingFile, "r")
+        if f then
+            local content = f:read("*all")
+            f:close()
+            if content and content ~= "" then
+                for line in content:gmatch("[^\n]+") do
+                    processCommandLine(line)
+                end
             end
         end
+        os.remove(processingFile)
     end
 
 
@@ -1395,16 +1479,16 @@ function ke_onTick()
 
     if duelState.active and duelState.phase == "countdown" then
         duelState.countdown_left = duelState.countdown_left - 1
-        if duelState.countdown_left == 6 then
-            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "3")
-            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "3")
-        elseif duelState.countdown_left == 4 then
-            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "2")
-            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "2")
-        elseif duelState.countdown_left == 2 then
-            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "1")
-            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "1")
-        elseif duelState.countdown_left <= 0 then
+        duelState.countdown_announced = duelState.countdown_announced or {}
+        local dRemaining = duelState.countdown_left / 2
+        for _, n in ipairs({ 3, 2, 1 }) do
+            if dRemaining <= n and not duelState.countdown_announced[n] then
+                duelState.countdown_announced[n] = true
+                MP.TriggerClientEvent(duelState.p1, "ke_countdown", tostring(n))
+                MP.TriggerClientEvent(duelState.p2, "ke_countdown", tostring(n))
+            end
+        end
+        if duelState.countdown_left <= 0 then
             duelState.phase = "racing"
             duelState.start_time = os.time()
             MP.TriggerClientEvent(duelState.p1, "ke_countdown", "GO")
@@ -1413,18 +1497,26 @@ function ke_onTick()
         end
     end
 
+    if state.pending_start_race and state.pending_start_race.deadline
+        and os.time() > state.pending_start_race.deadline then
+        local pr = state.pending_start_race
+        state.pending_start_race = nil
+        MP.SendChatMessage(-1, "[Бомж-Заезд] Клиент не ответил на выбор старта — стартуем с текущих позиций.")
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil)
+    end
+
     if state.phase == "countdown" then
         state.countdown_left = state.countdown_left - 1
-        if state.countdown_left == 6 then
-            MP.TriggerClientEvent(-1, "ke_countdown", "3")
-            broadcast("3...")
-        elseif state.countdown_left == 4 then
-            MP.TriggerClientEvent(-1, "ke_countdown", "2")
-            broadcast("2...")
-        elseif state.countdown_left == 2 then
-            MP.TriggerClientEvent(-1, "ke_countdown", "1")
-            broadcast("1...")
-        elseif state.countdown_left <= 0 then
+        state.countdown_announced = state.countdown_announced or {}
+        local remaining = state.countdown_left / 2
+        for _, n in ipairs({ 3, 2, 1 }) do
+            if remaining <= n and not state.countdown_announced[n] then
+                state.countdown_announced[n] = true
+                MP.TriggerClientEvent(-1, "ke_countdown", tostring(n))
+                broadcast(tostring(n) .. "...")
+            end
+        end
+        if state.countdown_left <= 0 then
             state.phase = "racing"
             state.race_start_time = os.time()
             state.grace_until = os.time() + 12
@@ -1433,13 +1525,36 @@ function ke_onTick()
         end
         writeStateJson()
     elseif state.phase == "racing" then
-        if tickCounter % 2 == 0 then
+        -- Drop clients that never report after the start (crashed/left client
+        -- side) and hard-stop a race that runs for over an hour.
+        local now = os.time()
+        local changed = false
+        for pid, p in pairs(state.participants) do
+            if not p.finished and not p.disq then
+                local lastSeen = p.last_pos_at or state.race_start_time
+                if lastSeen and now - lastSeen > 300 then
+                    p.disq = true
+                    changed = true
+                    MP.TriggerClientEvent(pid, "ke_disq", "Нет данных от клиента более 5 минут.")
+                    broadcast((p.name or ("ID " .. tostring(pid))) .. " выбыл: нет данных от клиента.")
+                end
+            end
+        end
+        if changed then
+            writeStateJson()
+            checkAllFinished()
+        end
+        if now - (state.race_start_time or now) > 3600 then
+            stopRace("Время заезда истекло (1 час).")
+        elseif tickCounter % 2 == 0 then
             writeStateJson()
         end
     end
 end
 
 function ke_onInit()
+    loadSettings()
+    loadRadars()
     MP.RegisterEvent("onChatMessage", "ke_onChatMessage")
     MP.RegisterEvent("onConsoleInput", "ke_onConsoleInput")
     MP.RegisterEvent("onVehicleReset", "ke_onVehicleReset")

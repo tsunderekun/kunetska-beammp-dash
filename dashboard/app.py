@@ -1446,12 +1446,14 @@ def api_events_action():
         send_events_cmd("ROLL_CAR")
         return jsonify({'success': True})
     elif action == 'random_finish':
+        cfg, mod_vehicles = load_events_pool_config()
         mode = data.get('mode', 'auto')
         if mode not in ('auto', 'road', 'poi'):
             mode = 'auto'
         mn = int(data.get('min_dist', 700))
         mx = int(data.get('max_dist', 3200))
-        send_events_cmd(f"RANDOM_FINISH|{mode}|{mn}|{mx}")
+        rad = int(data.get('radius', cfg['finish_radius']))
+        send_events_cmd(f"RANDOM_FINISH|{mode}|{mn}|{mx}|{rad}")
         return jsonify({'success': True})
     elif action == 'start_random_race':
         cfg, mod_vehicles = load_events_pool_config()

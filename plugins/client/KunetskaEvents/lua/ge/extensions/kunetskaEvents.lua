@@ -11,10 +11,12 @@ local pendingTeleport = nil
 local teleportAttempts = 0
 local teleportTimer = 0
 local teleportElapsed = 0
+local pendingPotatoTp = nil
 
 local collisionMode = "off" -- off | penalty | disq
 local raceGoTime = 0
 local lastVel = nil
+local lastOtherDist = nil
 local hitCooldown = 0
 
 local BAD_CFG_KEYWORDS = {
@@ -40,26 +42,94 @@ local SOUND_FILES = {
     powerup   = "art/sound/ke_powerup.wav",
 }
 
+-- Game-owned FMOD events are used as a guaranteed fallback: raw .wav playback
+-- via Engine.Audio.playOnce is version dependent, while event: sounds always work.
+local SOUND_FALLBACK_EVENTS = {
+    prepare   = "event:>UI>Missions>Info_Open",
+    countdown = "event:UI_Countdown1",
+    go        = "event:UI_CountdownGo",
+    finish    = "event:UI_Checkpoint",
+    radar     = "event:>UI>Career>Speedcam_Snapshot",
+    penalty   = "event:>UI>Career>Buy_02",
+    disq      = "event:>UI>Career>Buy_02",
+    crash     = "event:>UI>Career>Buy_02",
+    powerup   = "event:UI_Checkpoint",
+}
+
+local failedSoundKinds = {}
+
+local function soundFileExists(path)
+    local ok, res = pcall(function()
+        return FS and FS.fileExists and FS:fileExists(path)
+    end)
+    return ok and res or false
+end
+
+local function playRawSound(path)
+    if not path then return false end
+    for _, candidate in ipairs({ path, "/" .. path }) do
+        if soundFileExists(candidate) then
+            local ok, res = pcall(function()
+                return Engine.Audio.playOnce("AudioGui", candidate, { volume = 1.0 })
+            end)
+            if ok and res then return true end
+        end
+    end
+    return false
+end
+
 local function playEventSound(kind)
-    local path = SOUND_FILES[kind] or SOUND_FILES.prepare
+    kind = tostring(kind or "prepare")
+    if not (Engine and Engine.Audio and Engine.Audio.playOnce) then return end
+
+    if playRawSound(SOUND_FILES[kind]) then return end
+
+    local eventName = SOUND_FALLBACK_EVENTS[kind] or SOUND_FALLBACK_EVENTS.prepare
+    local ok, src = pcall(function()
+        return Engine.Audio.playOnce("AudioGui", eventName, { volume = 1.0 })
+    end)
+    if (not ok or not src) and not failedSoundKinds[kind] then
+        failedSoundKinds[kind] = true
+        print("[KunetskaEvents] Could not play sound for '" .. kind .. "' (" .. eventName .. ")")
+    end
+end
+
+local toastSeq = 0
+
+local function showScreenMessage(txt, ttl, icon)
+    toastSeq = toastSeq + 1
     pcall(function()
-        if Engine and Engine.Audio and Engine.Audio.playOnce then
-            Engine.Audio.playOnce("AudioGui", path)
+        if ui_message then
+            ui_message(tostring(txt or ""), ttl or 4, "ke_msg_" .. tostring(toastSeq), icon or "info")
+        elseif guihooks and guihooks.trigger then
+            guihooks.trigger("Message", {
+                msg = tostring(txt or ""),
+                ttl = ttl or 4,
+                category = "kunetskaEvents",
+                icon = icon or "info"
+            })
         end
     end)
 end
 
 local function showToast(title, msg, toastType, ttl)
+    local titleStr = tostring(title or "Бомж-Заезд")
+    local msgStr = tostring(msg or "")
+    local t = ttl or 4
     pcall(function()
-        if guihooks and guihooks.trigger then
+        if ui_toast then
+            ui_toast(msgStr, titleStr, toastType or "info", { timeOut = t * 1000 })
+        elseif guihooks and guihooks.trigger then
             guihooks.trigger("toastrMsg", {
                 type = toastType or "info",
-                title = title or "Бомж-Заезд",
-                msg = tostring(msg or ""),
-                config = { timeOut = (ttl or 4) * 1000 }
+                title = titleStr,
+                msg = msgStr,
+                config = { timeOut = t * 1000 }
             })
         end
     end)
+    -- The in-game Message hook is much more reliable than toasts during driving.
+    showScreenMessage(titleStr .. ": " .. msgStr, t, (toastType == "error") and "error" or "info")
 end
 
 local function setVehicleFreeze(state)
@@ -93,7 +163,7 @@ end
 
 -- ================= ARCADE POWERUPS =================
 local powerups = {}
-local shieldUntil = 0
+local shieldTimer = 0
 
 local tempFreezeTimer = 0
 
@@ -123,7 +193,7 @@ local POWERUP_META = {
 
 local function clearPowerups()
     powerups = {}
-    shieldUntil = 0
+    shieldTimer = 0
     activeDebuffs = {}
     debuffTimer = 0
     pendingRepairVel = nil
@@ -156,11 +226,25 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
         end
     end)
     if #nodesList == 0 then return end
+    -- pairs() iteration order is not stable, so sort first: every client must
+    -- generate the same powerup layout for the same seed.
+    table.sort(nodesList, function(a, b)
+        if a.x ~= b.x then return a.x < b.x end
+        if a.y ~= b.y then return a.y < b.y end
+        return a.z < b.z
+    end)
     math.randomseed(tonumber(seed) or os.time())
     local types = (mode == "hardcore") and { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire" } or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
     local count = math.min(14, #nodesList)
+    -- Deterministic shuffle so we never place two pickups on the same node.
+    local pool = {}
+    for i = 1, #nodesList do pool[i] = nodesList[i] end
+    for i = #pool, 2, -1 do
+        local j = math.random(1, i)
+        pool[i], pool[j] = pool[j], pool[i]
+    end
     for i = 1, count do
-        local p = nodesList[math.random(1, #nodesList)]
+        local p = pool[i]
         local t = types[((i - 1) % #types) + 1]
         powerups[#powerups + 1] = { id = i, type = t, pos = vec3(p.x, p.y, p.z + 1.0), active = true }
     end
@@ -169,11 +253,6 @@ end
 local function notifyDebuff(title, desc)
     playEventSound("penalty")
     showToast(title, desc, "error", 5)
-    pcall(function()
-        if ui_message then
-            ui_message("⚠ " .. title .. ": " .. desc, 5, "ke_deb_" .. tostring(math.floor((os.clock() or 0)*10)), "error")
-        end
-    end)
     if TriggerServerEvent then
         TriggerServerEvent("ke_debuff_hit", title)
     end
@@ -205,8 +284,20 @@ local function applyPowerup(pu)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh and veh.queueLuaCommand then
-                local wIdx = math.random(0, 3)
-                veh:queueLuaCommand(string.format("if beamstate and beamstate.deflateTire then beamstate.deflateTire(%d) end", wIdx))
+                -- Pick a real wheel id from vehicle data instead of hardcoding 0..3:
+                -- mod vehicles can have a different wheel count/ids.
+                veh:queueLuaCommand([[
+                    if beamstate and beamstate.deflateTire and v and v.data and v.data.wheels then
+                        local ids = {}
+                        for id in pairs(v.data.wheels) do
+                            local ww = wheels and wheels.wheels and wheels.wheels[id]
+                            if ww and not ww.isTireDeflated then ids[#ids + 1] = id end
+                        end
+                        if #ids > 0 then
+                            beamstate.deflateTire(ids[math.random(1, #ids)])
+                        end
+                    end
+                ]])
             end
         end)
         return
@@ -220,12 +311,14 @@ local function applyPowerup(pu)
                 local dir = veh:getDirectionVector()
                 if dir then
                     dir:normalize()
-                    veh:applyClusterVelocityScaleAdd(0, 1.0, dir.x * 16, dir.y * 16, dir.z * 2)
+                    -- Cluster 0 does not exist on most vehicles; use the ref node.
+                    local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * 16, dir.y * 16, dir.z * 2.5)
                 end
             end
         end)
     elseif pu.type == "shield" then
-        shieldUntil = os.clock() + 10.0
+        shieldTimer = 10.0
         showToast("ЩИТ АКТИВИРОВАН!", "Неуязвимость к штрафам на 10 сек", "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "shield") end
     elseif pu.type == "time_bonus" then
@@ -245,9 +338,18 @@ local function applyPowerup(pu)
                     pendingRepairVel = vec3(v.x, v.y, v.z)
                     pendingRepairTimer = 0.15
                 end
-                if veh.queueLuaCommand then
-                    veh:queueLuaCommand("if recovery and recovery.recoverInPlace then recovery.recoverInPlace() end")
-                end
+                -- recovery.recoverInPlace() only moves the car to the last
+                -- recovery point; it does not repair damage. safeTeleport with
+                -- resetVehicle=true is the game's own "repair vehicle here".
+                pcall(function()
+                    local vp = veh:getPosition()
+                    if vp and spawn and spawn.safeTeleport then
+                        local rot = quatFromDir(veh:getDirectionVector())
+                        spawn.safeTeleport(veh, vp, rot, nil, nil, nil, nil, true)
+                    elseif veh.queueLuaCommand then
+                        veh:queueLuaCommand("if beamstate and beamstate.reset then beamstate.reset() end")
+                    end
+                end)
             end
         end)
     elseif pu.type == "swap_car" then
@@ -268,6 +370,9 @@ local function onFreezeTemp(secStr)
 end
 
 local pendingSwap = nil
+
+-- Forward declaration: onSwapCar is defined before pickDeterministicConfig.
+local pickDeterministicConfig
 
 local function onSwapCar(rawData)
     if type(rawData) ~= "string" or rawData == "" then return end
@@ -296,19 +401,66 @@ local function updateActiveDebuffs(dt)
     if not veh or not veh.queueLuaCommand then return end
 
     if activeDebuffs.fuel_leak then
-        veh:queueLuaCommand("if energyStorage then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 1.1); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
+        veh:queueLuaCommand([[
+            if energyStorage and energyStorage.getStorages then
+                for _, s in pairs(energyStorage.getStorages()) do
+                    local fuel = (s.type == 'fuelTank') or (s.energyType == 'gasoline') or (s.energyType == 'diesel')
+                    if fuel and (s.remainingVolume or 0) > 0 then
+                        local nv = math.max(0, s.remainingVolume - 0.55)
+                        if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end
+                    end
+                end
+            end
+        ]])
     end
     if activeDebuffs.high_fuel then
-        veh:queueLuaCommand("if energyStorage and electrics and (electrics.values.throttle or 0) > 0.2 then for _, s in pairs(energyStorage.getStorages()) do if (s.type == 'fuelTank' or s.energyType == 'gasoline' or s.energyType == 'diesel') and (s.remainingVolume or 0) > 0 then local nv = math.max(0, s.remainingVolume - 1.2 * (electrics.values.throttle or 0.5)); if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end end end end")
+        veh:queueLuaCommand([[
+            if energyStorage and energyStorage.getStorages and electrics then
+                local thr = electrics.values and (electrics.values.throttle or 0) or 0
+                if thr > 0.2 then
+                    for _, s in pairs(energyStorage.getStorages()) do
+                        local fuel = (s.type == 'fuelTank') or (s.energyType == 'gasoline') or (s.energyType == 'diesel')
+                        if fuel and (s.remainingVolume or 0) > 0 then
+                            local nv = math.max(0, s.remainingVolume - 0.9 * thr)
+                            if s.setRemainingVolume then s:setRemainingVolume(nv) else s.remainingVolume = nv end
+                        end
+                    end
+                end
+            end
+        ]])
     end
     if activeDebuffs.overheat then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.coolantTemperature = math.min(140, (d.thermals.coolantTemperature or 95) + 6.5) end end end")
+        veh:queueLuaCommand([[
+            if powertrain and powertrain.getDevicesByCategory then
+                for _, d in pairs(powertrain.getDevicesByCategory('engine')) do
+                    if d.thermals then
+                        -- coolantTemperature is re-derived/nil in the game's
+                        -- thermal update; engineBlockTemperature is persistent.
+                        d.thermals.engineBlockTemperature = math.min(160, (d.thermals.engineBlockTemperature or 90) + 8.0)
+                    end
+                end
+            end
+        ]])
     end
     if activeDebuffs.oil_burn then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.oilTemperature = math.min(165, (d.thermals.oilTemperature or 95) + 7.0) end end end")
+        veh:queueLuaCommand([[
+            if powertrain and powertrain.getDevicesByCategory then
+                for _, d in pairs(powertrain.getDevicesByCategory('engine')) do
+                    if d.thermals then
+                        d.thermals.oilTemperature = math.min(160, (d.thermals.oilTemperature or 95) + 2.5)
+                    end
+                end
+            end
+        ]])
     end
     if activeDebuffs.misfire and math.random(1, 2) == 1 then
-        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.cutIgnition then d:cutIgnition(0.25) end end end")
+        veh:queueLuaCommand([[
+            if powertrain and powertrain.getDevicesByCategory then
+                for _, d in pairs(powertrain.getDevicesByCategory('engine')) do
+                    if type(d.cutIgnition) == 'function' then d:cutIgnition(0.25) end
+                end
+            end
+        ]])
     end
 end
 
@@ -331,6 +483,10 @@ end
 local dnfOnBroken = true
 local brokenCheckTimer = 0
 local brokenStrikes = 0
+local preStartFreeze = false
+
+-- Forward declaration: M.onTotalled is defined before the real function.
+local clearMarkers
 
 function M.onTotalled(reason)
     if not raceActive then return end
@@ -338,18 +494,13 @@ function M.onTotalled(reason)
     playEventSound("disq")
     local msg = tostring(reason or "Поломан двигатель / кардан / полуоси!")
     showToast("ВЫБЫТИЕ (DNF)", msg, "error", 6)
-    pcall(function()
-        if ui_message then
-            ui_message("💥 ВЫБЫТИЕ: " .. msg, 6, "ke_dnf_" .. tostring(math.floor((os.clock() or 0)*10)), "error")
-        end
-    end)
     if TriggerServerEvent then
         TriggerServerEvent("ke_dnf", msg)
     end
 end
 
 local function checkPowertrainBroken(veh, dt)
-    if not dnfOnBroken or not raceActive or raceGoTime < 6.0 or pendingSwap or pendingRepairVel then
+    if not dnfOnBroken or not raceActive or raceGoTime < 6.0 or pendingSwap or pendingRepairVel or pendingTeleport then
         brokenStrikes = 0
         return
     end
@@ -358,41 +509,41 @@ local function checkPowertrainBroken(veh, dt)
     brokenCheckTimer = 0
     if not veh or not veh.queueLuaCommand then return end
 
+    -- A powertrain device tree has engine -> ... -> shaft -> wheel.  Wheels are
+    -- NOT children of a shaft (shaft.wheel is a direct reference), so the old
+    -- "walk the tree looking for a wheel" check always reported the car broken.
+    -- Check the real damage flags on engines and all shaft devices instead.
     veh:queueLuaCommand([[
-        if powertrain then
-            local engines = powertrain.getDevicesByCategory('engine') or {}
-            if #engines > 0 then
-                local hasDrive = false
-                local function walk(dev)
-                    if not dev or dev.isBroken then return false end
-                    if dev.type == 'wheel' or (dev.name and tostring(dev.name):find('wheel')) then return true end
-                    if dev.children then
-                        for _, ch in pairs(dev.children) do
-                            if walk(ch) then return true end
-                        end
+        if powertrain and powertrain.getDevicesByCategory and obj then
+            local reason = nil
+            for _, d in pairs(powertrain.getDevicesByCategory('engine') or {}) do
+                if d.isBroken == true then reason = 'двигатель'; break end
+            end
+            if not reason then
+                for _, d in pairs(powertrain.getDevicesByCategory('shaft') or {}) do
+                    if d.isBroken == true or d.mode == 'disconnected' then
+                        reason = 'кардан/полуось'
+                        break
                     end
-                    return false
-                end
-                for _, eng in pairs(engines) do
-                    if walk(eng) then hasDrive = true break end
-                end
-                if not hasDrive then
-                    obj:queueGameEngineLua("if kunetskaEvents and kunetskaEvents.reportBrokenTick then kunetskaEvents.reportBrokenTick(true) end")
-                else
-                    obj:queueGameEngineLua("if kunetskaEvents and kunetskaEvents.reportBrokenTick then kunetskaEvents.reportBrokenTick(false) end")
                 end
             end
+            obj:queueGameEngineLua(string.format(
+                "local ke = (extensions and extensions.kunetskaEvents) or kunetskaEvents; " ..
+                "if ke and ke.reportBrokenTick then ke.reportBrokenTick(%s, %q) end",
+                tostring(reason ~= nil), reason or ""))
         end
     ]])
 end
 
-function M.reportBrokenTick(isBroken)
+function M.reportBrokenTick(isBroken, reason)
     if not raceActive then return end
     if isBroken then
         brokenStrikes = brokenStrikes + 1
         if brokenStrikes >= 2 then
             brokenStrikes = 0
-            M.onTotalled("Сломан двигатель или привод (кардан/полуоси)!")
+            local r = tostring(reason or "")
+            if r == "" then r = "двигатель / кардан / полуоси" end
+            M.onTotalled("Сломан " .. r .. "!")
         end
     else
         brokenStrikes = 0
@@ -433,19 +584,32 @@ local function generateCheckpoints(startPos, fPos, seed)
         end
     end)
 
-    math.randomseed((tonumber(seed) or os.time()) + 77)
+    -- Stable ordering is important: the same seed must give the same CPs.
+    table.sort(roadNodes, function(a, b)
+        if a.x ~= b.x then return a.x < b.x end
+        if a.y ~= b.y then return a.y < b.y end
+        return a.z < b.z
+    end)
+
+    local used = {}
     for i = 1, 3 do
         local frac = i * 0.25 -- 25%, 50%, 75% along route
         local targetApprox = startPos + ab * frac
         local bestPos = targetApprox
+        local bestKey = nil
         local bestDist = 999999
         for _, rn in ipairs(roadNodes) do
-            local d = rn:distance(targetApprox)
-            if d < bestDist then
-                bestDist = d
-                bestPos = rn
+            local key = string.format("%.1f|%.1f|%.1f", rn.x, rn.y, rn.z)
+            if not used[key] then
+                local d = rn:distance(targetApprox)
+                if d < bestDist then
+                    bestDist = d
+                    bestPos = rn
+                    bestKey = key
+                end
             end
         end
+        if bestKey then used[bestKey] = true end
         checkpoints[#checkpoints + 1] = bestPos
     end
     currentCpIdx = 1
@@ -455,14 +619,19 @@ local function updateActiveGpsTarget()
     pcall(function()
         if not (core_groundMarkers and core_groundMarkers.setPath) then return end
         if checkpointsEnabled and currentCpIdx <= #checkpoints then
-            core_groundMarkers.setPath(checkpoints[currentCpIdx])
+            -- setPath accepts a single waypoint, but a table is safest across
+            -- game versions (vec3 can be a table or userdata).
+            core_groundMarkers.setPath({ checkpoints[currentCpIdx] })
         elseif finishPos then
-            core_groundMarkers.setPath(finishPos)
+            core_groundMarkers.setPath({ finishPos })
+        else
+            core_groundMarkers.setPath(nil)
         end
     end)
 end
 
-local function clearMarkers()
+clearMarkers = function()
+    preStartFreeze = false
     finishPos = nil
     raceActive = false
     pendingTeleport = nil
@@ -471,11 +640,11 @@ local function clearMarkers()
     clearPowerups()
     clearCheckpoints()
     lastVel = nil
+    lastOtherDist = nil
     hitCooldown = 0
     pcall(function()
-        if core_groundMarkers then
-            if core_groundMarkers.resetAll then core_groundMarkers.resetAll() end
-            if core_groundMarkers.setPath then core_groundMarkers.setPath(nil) end
+        if core_groundMarkers and core_groundMarkers.setPath then
+            core_groundMarkers.setPath(nil)
         end
     end)
 end
@@ -490,7 +659,7 @@ local function isBadConfigName(name)
     return false
 end
 
-local function pickDeterministicConfig(model, requestedCfg, seed, bomzhFilter)
+pickDeterministicConfig = function(model, requestedCfg, seed, bomzhFilter)
     if requestedCfg and requestedCfg ~= "" and requestedCfg ~= "__random__" then
         return requestedCfg
     end
@@ -546,7 +715,6 @@ local function spawnOrReplaceCar(model, cfg)
     local r = math.random(5, 95) / 100
     local g = math.random(5, 95) / 100
     local b = math.random(5, 95) / 100
-    opts.color = string.format("%.3f %.3f %.3f 1", r, g, b)
     pcall(function()
         if createVehiclePaint then
             local met = math.random(0, 70) / 100
@@ -576,7 +744,7 @@ local function collectPoiCandidates(origin, minDist, maxDist)
     local fallback = {}
     pcall(function()
         if scenetree and scenetree.findClassObjects then
-            local names = scenetree.findClassObjects("SpawnPoint")
+            local names = scenetree.findClassObjects("SpawnSphere")
             if names then
                 for _, objName in ipairs(names) do
                     local obj = scenetree.findObject(objName)
@@ -584,7 +752,7 @@ local function collectPoiCandidates(origin, minDist, maxDist)
                         local pos = obj:getPosition()
                         if pos then
                             local d = pos:distance(origin)
-                            local label = obj.uiName or obj.internalName or objName
+                            local label = obj.uiName or obj.internalName or obj.name or objName
                             if type(label) ~= "string" or label == "" then label = objName end
                             local item = { pos = pos, dist = d, label = label }
                             fallback[#fallback + 1] = item
@@ -751,13 +919,12 @@ local function doTeleportToGrid(tp)
     local targetPos = tp.pos + right * side - dir * (row * 6.5)
 
     local ok = false
-    pcall(function()
-        if spawn and spawn.safeTeleport then
-            local rot = quatFromDir(dir, vec3(0, 0, 1))
-            spawn.safeTeleport(veh, targetPos, rot, nil, nil, nil, nil, false)
-            ok = true
-        end
-    end)
+    if spawn and spawn.safeTeleport then
+        local rot = quatFromDir(dir, vec3(0, 0, 1))
+        local called = pcall(spawn.safeTeleport, veh, targetPos, rot, nil, nil, nil, nil, false)
+        local pose = (called and spawn.takeLastSafeTeleportPose) and spawn.takeLastSafeTeleportPose(veh:getID()) or nil
+        ok = pose ~= nil
+    end
     if not ok then
         pcall(function()
             local rot = quatFromDir(dir, vec3(0, 0, 1))
@@ -796,8 +963,9 @@ local function checkPlayerCollision(veh, dt)
     local myPos = veh:getPosition()
     if not myPos then return end
 
-    local minOtherDist = 999
+    local hitId = nil
     pcall(function()
+        local hasObb = overlapsOBB_OBB and veh.getSpawnWorldOOBB
         local cnt = be:getObjectCount()
         for i = 0, cnt - 1 do
             local obj = be:getObject(i)
@@ -807,21 +975,43 @@ local function checkPlayerCollision(veh, dt)
                     isRemotePlayer = not MPVehicleGE.isOwn(obj:getID())
                 end
                 if isRemotePlayer then
-                    local op = obj:getPosition()
-                    if op then
-                        local d = op:distance(myPos)
-                        if d < minOtherDist then minOtherDist = d end
+                    local relSpeed = 0
+                    local ov = obj:getVelocity()
+                    if ov then relSpeed = (vel - ov):length() end
+
+                    local contact = false
+                    if hasObb then
+                        local A = veh:getSpawnWorldOOBB()
+                        local B = obj:getSpawnWorldOOBB()
+                        if A and B then
+                            contact = overlapsOBB_OBB(
+                                A:getCenter(),
+                                A:getAxis(0) * A:getHalfExtents().x,
+                                A:getAxis(1) * A:getHalfExtents().y,
+                                A:getAxis(2) * A:getHalfExtents().z,
+                                B:getCenter(),
+                                B:getAxis(0) * B:getHalfExtents().x,
+                                B:getAxis(1) * B:getHalfExtents().y,
+                                B:getAxis(2) * B:getHalfExtents().z)
+                        end
+                    else
+                        local op = obj:getPosition()
+                        contact = op and op:distance(myPos) < 3.2 or false
+                    end
+
+                    if contact and relSpeed > 2.5 then
+                        hitId = obj:getID()
+                        break
                     end
                 end
             end
         end
     end)
 
-    -- Trigger on bump (dv >= 2.2 m/s within 6m) OR direct body contact (< 2.9m while moving)
-    if (dv >= 2.2 and minOtherDist < 6.0) or (minOtherDist < 2.9 and spd > 4.0) then
+    if hitId then
         hitCooldown = 4.0
         if TriggerServerEvent then
-            TriggerServerEvent("ke_player_hit", "")
+            TriggerServerEvent("ke_player_hit", tostring(hitId))
         end
     end
 end
@@ -856,6 +1046,22 @@ local function onPrepare(rawData)
     dnfOnBroken = (parts[21] ~= "0")
     checkpointsEnabled = (parts[22] == "1")
     brokenStrikes = 0
+    brokenCheckTimer = 0
+    colSampleTimer = 0
+    lastVel = nil
+    lastOtherDist = nil
+    hitCooldown = 0
+    crashCooldown = 0
+    crashSampleTimer = 0
+    prevSampleVel = nil
+    prevSampleSpeed = 0
+    tempFreezeTimer = 0
+    debuffTimer = 0
+    activeDebuffs = {}
+    shieldTimer = 0
+    pendingRepairVel = nil
+    pendingRepairTimer = 0
+    pendingPotatoTp = nil
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     else powerupMode = "arcade" end
@@ -869,8 +1075,6 @@ local function onPrepare(rawData)
         finishRadius = radius
         raceActive = false
         raceGoTime = 0
-        lastVel = nil
-        hitCooldown = 0
         if hasStart then
             pendingTeleport = { pos = vec3(sx, sy, sz), dx = dx, dy = dy, slot = slot }
             teleportAttempts = 0
@@ -886,6 +1090,7 @@ local function onPrepare(rawData)
             clearCheckpoints()
         end
         updateActiveGpsTarget()
+        preStartFreeze = true
         setVehicleFreeze(true)
         if powerupMode ~= "off" then
             local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
@@ -912,6 +1117,7 @@ local function onCountdown(val)
                 pendingTeleport = nil
             end
         end
+        preStartFreeze = false
         setVehicleFreeze(false)
         playEventSound("go")
         if powerupMode == "hardcore" then
@@ -941,13 +1147,11 @@ local function onDisq(reason)
     clearMarkers()
     playEventSound("disq")
     showToast("ДИСКВАЛИФИКАЦИЯ", tostring(reason or "Вы сняты с заезда!"), "error", 6)
-    pcall(function() if ui_message then ui_message("❌ " .. tostring(reason or "Дисквалификация!"), 6, "ke_disq_" .. tostring(math.floor((os.clock() or 0)*10)), "error") end end)
 end
 
 local function onPenalty(reason)
     playEventSound("penalty")
     showToast("ШТРАФ +10 СЕК!", tostring(reason or "Столкновение с игроком!"), "warning", 5)
-    pcall(function() if ui_message then ui_message("⚠ " .. tostring(reason or "Штраф +10 сек!"), 5, "ke_pen_" .. tostring(math.floor((os.clock() or 0)*10)), "warning") end end)
 end
 
 local function onReqPos()
@@ -1017,6 +1221,16 @@ local function updateRadarsAndTelemetry(dt)
     if not pos or not vel then return end
 
     local speedKmh = vel:length() * 3.6
+
+    -- During freeze/teleport a vehicle can report absurd velocities. Do not
+    -- feed those frames into max speed, distance, radars or crash detection.
+    if freezeActive or pendingTeleport or pendingRepairVel or pendingPotatoTp then
+        lastTelPos = vec3(pos.x, pos.y, pos.z)
+        prevSampleVel = vec3(vel.x, vel.y, vel.z)
+        prevSampleSpeed = speedKmh
+        return
+    end
+
     if speedKmh > maxSpeedPeriod then
         maxSpeedPeriod = speedKmh
     end
@@ -1044,11 +1258,6 @@ local function updateRadarsAndTelemetry(dt)
     end
 
     -- Hard crash detection (outside teleport / freeze / cooldown)
-    if freezeActive or pendingTeleport or pendingRepairVel then
-        prevSampleVel = vec3(vel.x, vel.y, vel.z)
-        prevSampleSpeed = speedKmh
-        return
-    end
     if crashCooldown > 0 then
         crashCooldown = crashCooldown - dt
     else
@@ -1107,6 +1316,9 @@ end
 local potatoState = nil -- { isMe=bool, name=str, pos=vec3, timeLeft=num }
 local potatoSendTimer = 0
 local potatoTagCooldown = 0
+local potatoTpTimer = 0
+local potatoArenaReqUntil = 0
+local potatoArenaReqTimer = 0
 
 local function onPotatoSync(rawData)
     local isMeStr, tName, x, y, z, tLeft, announced = tostring(rawData or ""):match("([^|]+)|([^|]*)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
@@ -1117,7 +1329,9 @@ local function onPotatoSync(rawData)
     potatoState = {
         isMe = isMe,
         name = tName or "Игрок",
-        pos = vec3(x, y, z),
+        -- The server sends 0,0,0 before the holder reports an arena position.
+        -- Do not treat world origin as a real potato position.
+        pos = ((x ~= 0) or (y ~= 0) or (z ~= 0)) and vec3(x, y, z) or nil,
         timeLeft = tonumber(tLeft) or 0
     }
     if announced == "1" then
@@ -1135,6 +1349,8 @@ end
 
 local function onPotatoStop(msg)
     potatoState = nil
+    pendingPotatoTp = nil
+    potatoArenaReqUntil = 0
     if msg and msg ~= "" then
         showToast("Горячая картошка", tostring(msg), "info", 4)
     end
@@ -1150,7 +1366,8 @@ local function onPotatoBoom(msg)
             if veh.queueLuaCommand then
                 veh:queueLuaCommand("if fire and fire.igniteVehicle then fire.igniteVehicle() end")
             end
-            veh:applyClusterVelocityScaleAdd(0, 1.0, 0, 0, 9.0)
+            local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+            veh:applyClusterVelocityScaleAdd(refNode, 1.0, 0, 0, 9.0)
         end
     end)
 end
@@ -1173,7 +1390,7 @@ local function updatePotato(dt)
                 TriggerServerEvent("ke_potato_pos", string.format("%.2f|%.2f|%.2f", vp.x, vp.y, vp.z))
             end
         end
-    else
+    elseif potatoState.pos then
         if potatoTagCooldown <= 0 and vp:distance(potatoState.pos) <= 5.2 then
             potatoTagCooldown = 3.5
             if TriggerServerEvent then
@@ -1183,11 +1400,60 @@ local function updatePotato(dt)
     end
 end
 
-
-local function onPotatoReqArena()
-    local pos = getOriginPos()
+local function sendPotatoArena()
+    local veh = be and be:getPlayerVehicle(0)
+    local pos = veh and veh:getPosition()
+    if not pos then return false end
     if TriggerServerEvent then
         TriggerServerEvent("ke_potato_arena", string.format("%.2f|%.2f|%.2f", pos.x, pos.y, pos.z))
+    end
+    return true
+end
+
+local function updatePotatoTeleport(dt)
+    -- The holder may receive ke_potato_req_arena before their car is spawned.
+    -- Retry for a few seconds instead of silently sending 0,0,0.
+    if potatoArenaReqUntil > 0 then
+        if os.time() > potatoArenaReqUntil then
+            potatoArenaReqUntil = 0
+            showToast("ГОРЯЧАЯ КАРТОШКА", "Сядь в машину, чтобы игра началась!", "warning", 4)
+        else
+            potatoArenaReqTimer = potatoArenaReqTimer + dt
+            if potatoArenaReqTimer >= 0.5 then
+                potatoArenaReqTimer = 0
+                if sendPotatoArena() then potatoArenaReqUntil = 0 end
+            end
+        end
+    end
+
+    if not pendingPotatoTp then return end
+    potatoTpTimer = potatoTpTimer + dt
+    if potatoTpTimer < 0.4 then return end
+    potatoTpTimer = 0
+
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return end
+    local vp = veh:getPosition()
+    if not vp then return end
+
+    local target = pendingPotatoTp
+    local dist = vp:distance(target.pos)
+    if dist > 28 and target.attempts < 10 then
+        target.attempts = target.attempts + 1
+        doTeleportToGrid(target)
+    else
+        pendingPotatoTp = nil
+        -- Let the car settle for a moment, then release the freeze.
+        tempFreezeTimer = 0.8
+        setVehicleFreeze(true)
+    end
+end
+
+local function onPotatoReqArena()
+    potatoArenaReqUntil = os.time() + 12
+    potatoArenaReqTimer = 0
+    if not sendPotatoArena() then
+        showToast("ГОРЯЧАЯ КАРТОШКА", "Сядь в машину — жду появления авто...", "warning", 4)
     end
 end
 
@@ -1195,17 +1461,34 @@ local function onPotatoTpNear(rawData)
     local ax, ay, az, slotStr = tostring(rawData or ""):match("([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
     ax, ay, az = tonumber(ax), tonumber(ay), tonumber(az)
     if not ax or not ay or not az then return end
+    if ax == 0 and ay == 0 and az == 0 then return end
+
     local aPos = vec3(ax, ay, az)
     local slot = tonumber(slotStr) or 0
-    local roads = collectRoadCandidates(aPos, 180, 320)
-    if #roads == 0 then roads = collectRoadCandidates(aPos, 80, 500) end
+    local roads = collectRoadCandidates(aPos, 240, 340)
+    if #roads == 0 then roads = collectRoadCandidates(aPos, 170, 420) end
+
     if #roads > 0 then
         math.randomseed(os.time() + slot * 53)
         local pick = roads[math.random(1, #roads)]
         local dir = aPos - pick.pos
         dir.z = 0
         if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-        doTeleportToGrid({ pos = pick.pos, dx = dir.x, dy = dir.y, slot = 0 })
+
+        pendingPotatoTp = {
+            pos = pick.pos,
+            dx = dir.x,
+            dy = dir.y,
+            slot = slot,
+            attempts = 0
+        }
+        potatoTpTimer = 0
+        tempFreezeTimer = 4.0
+        setVehicleFreeze(true)
+        doTeleportToGrid(pendingPotatoTp)
+        showToast("ГОРЯЧАЯ КАРТОШКА", string.format("Ты в ~%d м от картошки!", math.floor(pick.dist or 0)), "info", 3)
+    else
+        showToast("ГОРЯЧАЯ КАРТОШКА", "Не нашёл дорогу рядом — оставайся на месте!", "warning", 4)
     end
 end
 
@@ -1225,36 +1508,61 @@ local function onDuelPickFinish()
 end
 
 function M.onPreRender(dt)
-    if debugDrawer then
+    if not debugDrawer then return end
+    pcall(function()
         for _, r in ipairs(radars) do
             debugDrawer:drawCylinder(r.pos, vec3(r.pos.x, r.pos.y, r.pos.z + 8), 0.35, ColorF(0.96, 0.62, 0.04, 0.35))
         end
-    end
-    if potatoState and debugDrawer then
-        local pp = potatoState.pos
-        debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 75), 1.2, ColorF(0.95, 0.15, 0.1, 0.45))
-        debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", ColorF(1,0.3,0.3,1), true, false, ColorI(0,0,0,190))
-    end
-    if raceActive and debugDrawer then
-        for _, pu in ipairs(powerups) do
-            if pu.active then
-                local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                debugDrawer:drawSphere(pu.pos, 1.4, meta.color)
-                debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
+
+        if potatoState and potatoState.pos then
+            local pp = potatoState.pos
+            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 75), 1.2, ColorF(0.95, 0.15, 0.1, 0.45))
+            debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", ColorF(1,0.3,0.3,1), true, false, ColorI(0,0,0,190))
+        end
+
+        if raceActive then
+            for _, pu in ipairs(powerups) do
+                if pu.active then
+                    local meta = POWERUP_META[pu.type] or POWERUP_META.boost
+                    debugDrawer:drawSphere(pu.pos, 1.4, meta.color)
+                    debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
+                end
             end
         end
-    end
-    if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints and debugDrawer then
-        local cp = checkpoints[currentCpIdx]
-        debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
-        debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
-        debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
-    end
-    if finishPos and debugDrawer then
-        local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
-        debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
-        debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
-    end
+
+        if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints then
+            local cp = checkpoints[currentCpIdx]
+            debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
+            debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
+            debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
+        end
+
+        if finishPos then
+            local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
+            debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
+            debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
+        end
+
+        if raceActive then
+            local veh = be and be:getPlayerVehicle(0)
+            local vp = veh and veh:getPosition()
+            if vp then
+                if shieldTimer > 0 then
+                    debugDrawer:drawSphere(vec3(vp.x, vp.y, vp.z + 1.0), 2.4, ColorF(0.2, 0.95, 0.6, 0.25))
+                end
+                local active = {}
+                for name, on in pairs(activeDebuffs) do
+                    if on then
+                        local meta = POWERUP_META[name]
+                        active[#active + 1] = meta and meta.label or name
+                    end
+                end
+                if #active > 0 then
+                    debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 3.2), "ДЕБАФФ: " .. table.concat(active, ", "), ColorF(1, 0.35, 0.25, 1), true, false, ColorI(0, 0, 0, 190))
+                end
+            end
+        end
+    end)
 end
 
 function M.onUpdate(dt)
@@ -1284,7 +1592,8 @@ function M.onUpdate(dt)
             pcall(function()
                 local vObj = be and be:getPlayerVehicle(0)
                 if vObj then
-                    vObj:applyClusterVelocityScaleAdd(0, 0, rv.x, rv.y, rv.z)
+                    local refNode = (vObj.getRefNodeId and vObj:getRefNodeId()) or 0
+                    vObj:applyClusterVelocityScaleAdd(refNode, 0, rv.x, rv.y, rv.z)
                     if vObj.queueLuaCommand then
                         vObj:queueLuaCommand("if electrics and electrics.values and (electrics.values.gearIndex or 0) == 0 and controller and controller.mainController and controller.mainController.shiftToGearIndex then controller.mainController.shiftToGearIndex(1) end")
                     end
@@ -1293,11 +1602,15 @@ function M.onUpdate(dt)
         end
     end
     updatePotato(dt)
+    updatePotatoTeleport(dt)
     if tempFreezeTimer > 0 then
         tempFreezeTimer = tempFreezeTimer - dt
         if tempFreezeTimer <= 0 then
             tempFreezeTimer = 0
-            setVehicleFreeze(false)
+            -- Do not cancel the race-start freeze with a temporary freeze.
+            if not preStartFreeze then
+                setVehicleFreeze(false)
+            end
         end
     end
     if freezeActive then
@@ -1336,7 +1649,11 @@ function M.onUpdate(dt)
 
     checkPowertrainBroken(veh, dt)
     updatePowerups(dt)
-    if os.clock() > shieldUntil then checkPlayerCollision(veh, dt) end
+    if shieldTimer > 0 then
+        shieldTimer = math.max(0, shieldTimer - dt)
+    else
+        checkPlayerCollision(veh, dt)
+    end
 
     updateTimer = updateTimer + dt
     if updateTimer < 0.5 then return end
@@ -1347,7 +1664,7 @@ function M.onUpdate(dt)
 
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
         local cpPos = checkpoints[currentCpIdx]
-        if pos:distance(cpPos) <= 22 then
+        if pos:distance(cpPos) <= 30 then
             playEventSound("powerup")
             showToast("ЧЕКПОИНТ!", string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), "info", 3)
             currentCpIdx = currentCpIdx + 1
@@ -1417,5 +1734,9 @@ M.ke_potato_boom = onPotatoBoom
 M.ke_duel_pick_finish = onDuelPickFinish
 M.ke_potato_req_arena = onPotatoReqArena
 M.ke_potato_tp_near = onPotatoTpNear
+
+function M.onExtensionUnloaded()
+    pcall(function() clearMarkers() end)
+end
 
 return M
