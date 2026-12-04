@@ -47,6 +47,7 @@ local state = {
     collision_mode = "off",
     countdown_sec = 10,
     powerups_enabled = true,
+    powerup_mode = "arcade",
     repair_mode = "disq",
 }
 
@@ -491,7 +492,7 @@ local function startRollOnly()
     state.car_config = cfg
     state.car_seed = seed
     local bomzhFlag = state.bomzh_filter and "1" or "0"
-    local puFlag = state.powerups_enabled and "1" or "0"
+    local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off", model, cfg, seed, name, bomzhFlag)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast("Рулетка крутанулась! Всем выпало ведро: " .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
@@ -964,6 +965,13 @@ local function processCommandLine(line)
     elseif line:match("^SET_POWERUPS|([01])") then
         local pu = line:match("^SET_POWERUPS|([01])")
         state.powerups_enabled = (pu == "1")
+        state.powerup_mode = (pu == "1") and "arcade" or "off"
+    elseif line:match("^SET_POWERUP_MODE|(%a+)") then
+        local pm = line:match("^SET_POWERUP_MODE|(%a+)")
+        if pm == "off" or pm == "arcade" or pm == "hardcore" then
+            state.powerup_mode = pm
+            state.powerups_enabled = (pm ~= "off")
+        end
     elseif line:match("^SET_REPAIR_MODE|(%a+)") then
         local rm = line:match("^SET_REPAIR_MODE|(%a+)")
         if rm == "allow" or rm == "penalty" or rm == "disq" then

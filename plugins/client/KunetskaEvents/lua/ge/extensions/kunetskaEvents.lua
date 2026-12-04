@@ -97,7 +97,12 @@ local shieldUntil = 0
 
 local tempFreezeTimer = 0
 
+local activeDebuffs = {}
+local debuffTimer = 0
+local powerupMode = "arcade" -- off | arcade | hardcore
+
 local POWERUP_META = {
+    -- Arcade buffs
     boost           = { label = "НИТРО БУСТ",     color = ColorF(0.2, 0.6, 1.0, 0.55) },
     shield          = { label = "ЩИТ (10с)",       color = ColorF(0.2, 0.95, 0.6, 0.55) },
     time_bonus      = { label = "-5 СЕК",          color = ColorF(1.0, 0.85, 0.1, 0.55) },
@@ -105,14 +110,23 @@ local POWERUP_META = {
     field_repair    = { label = "ПОЛЕВОЙ РЕМОНТ",  color = ColorF(0.3, 1.0, 0.3, 0.55) },
     swap_car        = { label = "СВАП-РУЛЕТКА",    color = ColorF(0.85, 0.3, 1.0, 0.55) },
     clear_penalties = { label = "СНЯТЬ ШТРАФЫ",    color = ColorF(0.95, 0.95, 0.95, 0.55) },
+    -- Hardcore debuffs
+    fuel_leak       = { label = "ПРОТЕЧКА БАКА",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
+    oil_burn        = { label = "МАСЛОЖОР",        color = ColorF(0.85, 0.35, 0.05, 0.6) },
+    overheat        = { label = "ПЕРЕГРЕВ",        color = ColorF(1.0, 0.15, 0.05, 0.6) },
+    high_fuel       = { label = "ЖОР БЕНЗИНА",     color = ColorF(0.9, 0.45, 0.1, 0.6) },
+    misfire         = { label = "ТРОИТ ДВИЖОК",    color = ColorF(0.75, 0.15, 0.45, 0.6) },
+    flat_tire       = { label = "ПРОКОЛ КОЛЕСА",   color = ColorF(0.6, 0.1, 0.1, 0.6) },
 }
 
 local function clearPowerups()
     powerups = {}
     shieldUntil = 0
+    activeDebuffs = {}
+    debuffTimer = 0
 end
 
-local function generatePowerupsAlongRoute(startPos, fPos, seed)
+local function generatePowerupsAlongRoute(startPos, fPos, seed, mode)
     powerups = {}
     if not startPos or not fPos then return end
     local nodesList = {}
@@ -139,7 +153,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed)
     end)
     if #nodesList == 0 then return end
     math.randomseed(tonumber(seed) or os.time())
-    local types = { "boost", "shield", "time_bonus", "freeze_leader", "field_repair", "swap_car", "clear_penalties" }
+    local types = (mode == "hardcore") and { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire" } or { "boost", "shield", "time_bonus", "freeze_leader", "field_repair", "swap_car", "clear_penalties" }
     local count = math.min(14, #nodesList)
     for i = 1, count do
         local p = nodesList[math.random(1, #nodesList)]
@@ -149,6 +163,43 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed)
 end
 
 local function applyPowerup(pu)
+    if pu.type == "fuel_leak" then
+        playEventSound("penalty")
+        activeDebuffs.fuel_leak = true
+        showToast("ПРОТЕЧКА БАКА!", "Топливо вытекает на дорогу! Экономь газ!", "error", 5)
+        return
+    elseif pu.type == "oil_burn" then
+        playEventSound("penalty")
+        activeDebuffs.oil_burn = true
+        showToast("МАСЛОЖОР!", "Двигатель жрёт масло и греется!", "error", 5)
+        return
+    elseif pu.type == "overheat" then
+        playEventSound("penalty")
+        activeDebuffs.overheat = true
+        showToast("ПЕРЕГРЕВ!", "Проблемы с охлаждением, температура растёт!", "error", 5)
+        return
+    elseif pu.type == "high_fuel" then
+        playEventSound("penalty")
+        activeDebuffs.high_fuel = true
+        showToast("ЖОР БЕНЗИНА!", "Форсунки льют в 3 раза больше при газе!", "warning", 5)
+        return
+    elseif pu.type == "misfire" then
+        playEventSound("penalty")
+        activeDebuffs.misfire = true
+        showToast("ТРОИТ ДВИЖОК!", "Мотор периодически глохнет и дёргается!", "warning", 5)
+        return
+    elseif pu.type == "flat_tire" then
+        playEventSound("penalty")
+        showToast("ПРОКОЛ КОЛЕСА!", "Минус одно колесо!", "error", 5)
+        pcall(function()
+            local veh = be and be:getPlayerVehicle(0)
+            if veh and veh.queueLuaCommand then
+                local wIdx = math.random(0, 3)
+                veh:queueLuaCommand(string.format("if beamstate and beamstate.deflateTire then beamstate.deflateTire(%d) end", wIdx))
+            end
+        end)
+        return
+    end
     playEventSound("powerup")
     if pu.type == "boost" then
         showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
@@ -207,7 +258,33 @@ local function onSwapCar(rawData)
     showToast("НОВАЯ ТАЧКА!", "Тебе выпало: " .. tostring(carName or model), "info", 4)
 end
 
+local function updateActiveDebuffs(dt)
+    if not raceActive or next(activeDebuffs) == nil then return end
+    debuffTimer = debuffTimer + dt
+    if debuffTimer < 0.6 then return end
+    debuffTimer = 0
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh or not veh.queueLuaCommand then return end
+
+    if activeDebuffs.fuel_leak then
+        veh:queueLuaCommand("if energyStorage then for _, s in pairs(energyStorage.getStorages()) do if s.type == 'fuelTank' and s.remainingVolume > 0 then s:setRemainingVolume(math.max(0, s.remainingVolume - 0.35)) end end end")
+    end
+    if activeDebuffs.high_fuel then
+        veh:queueLuaCommand("if energyStorage and electrics and (electrics.values.throttle or 0) > 0.25 then for _, s in pairs(energyStorage.getStorages()) do if s.type == 'fuelTank' and s.remainingVolume > 0 then s:setRemainingVolume(math.max(0, s.remainingVolume - 0.55 * (electrics.values.throttle or 0.5))) end end end")
+    end
+    if activeDebuffs.overheat then
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.coolantTemperature = math.min(145, (d.thermals.coolantTemperature or 90) + 1.4) end end end")
+    end
+    if activeDebuffs.oil_burn then
+        veh:queueLuaCommand("if powertrain then for _, d in pairs(powertrain.getDevicesByCategory('engine')) do if d.thermals then d.thermals.oilTemperature = math.min(165, (d.thermals.oilTemperature or 95) + 1.8) end end end")
+    end
+    if activeDebuffs.misfire and math.random(1, 4) == 1 then
+        veh:queueLuaCommand("if input and input.event then input.event('throttle', 0, 1) end")
+    end
+end
+
 local function updatePowerups(dt)
+    updateActiveDebuffs(dt)
     if not raceActive or #powerups == 0 then return end
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
@@ -605,7 +682,10 @@ local function onPrepare(rawData)
     local slot = tonumber(parts[17]) or 0
     local bomzhFilter = (parts[18] ~= "0")
     collisionMode = parts[19] or "off"
-    local usePowerups = (parts[20] ~= "0")
+    local rawPu = parts[20] or "arcade"
+    if rawPu == "0" or rawPu == "off" then powerupMode = "off"
+    elseif rawPu == "hardcore" then powerupMode = "hardcore"
+    else powerupMode = "arcade" end
 
     lastPreparedMode = mode
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
@@ -632,9 +712,9 @@ local function onPrepare(rawData)
             end
         end)
         setVehicleFreeze(true)
-        if usePowerups then
+        if powerupMode ~= "off" then
             local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
-            generatePowerupsAlongRoute(sp, finishPos, seed)
+            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode)
         else
             clearPowerups()
         end
