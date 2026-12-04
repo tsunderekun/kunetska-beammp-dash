@@ -1,0 +1,566 @@
+-- KunetskaEvents Client Extension
+local M = {}
+
+local finishPos = nil
+local finishRadius = 15
+local raceActive = false
+local updateTimer = 0
+local lastPreparedMode = "roll"
+
+local pendingTeleport = nil
+local teleportAttempts = 0
+local teleportTimer = 0
+
+local collisionMode = "off" -- off | penalty | disq
+local raceGoTime = 0
+local lastVel = nil
+local hitCooldown = 0
+
+local BAD_CFG_KEYWORDS = {
+    "drag", "race", "track", "drift", "rally", "hillclimb", "timeattack", "time_attack",
+    "gt3", "gt4", "jato", "jet", "rocket", "81v8", "496", "turbine", "prostock",
+    "supercar", "hyper", "tuned", "stage3", "stage_3", "biturbo", "twinturbo",
+    "brabus", "mansory", "rs6", "rs7", "ttrs", "tt_rs", "m_competition", "competition"
+}
+
+local function showMsg(txt, ttl)
+    pcall(function()
+        if ui_message then
+            ui_message(txt, ttl or 4, "kunetskaEvents", "info")
+        elseif guihooks then
+            guihooks.trigger("Message", { msg = txt, ttl = ttl or 4, category = "kunetskaEvents" })
+        end
+    end)
+end
+
+local function clearMarkers()
+    finishPos = nil
+    raceActive = false
+    pendingTeleport = nil
+    lastVel = nil
+    hitCooldown = 0
+    pcall(function()
+        if core_groundMarkers then
+            if core_groundMarkers.resetAll then core_groundMarkers.resetAll() end
+            if core_groundMarkers.setPath then core_groundMarkers.setPath(nil) end
+        end
+    end)
+end
+
+local function isBadConfigName(name)
+    local low = tostring(name or ""):lower()
+    for _, kw in ipairs(BAD_CFG_KEYWORDS) do
+        if low:find(kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function pickDeterministicConfig(model, requestedCfg, seed, bomzhFilter)
+    if requestedCfg and requestedCfg ~= "" and requestedCfg ~= "__random__" then
+        return requestedCfg
+    end
+    local ok, modelData = pcall(function()
+        return core_vehicles and core_vehicles.getModel and core_vehicles.getModel(model)
+    end)
+    if ok and modelData and modelData.configs then
+        local allKeys = {}
+        local cleanKeys = {}
+        local lowPowerKeys = {}
+        for k, cfgData in pairs(modelData.configs) do
+            if type(k) == "string" and k ~= "" then
+                allKeys[#allKeys + 1] = k
+                local cfgName = (type(cfgData) == "table" and cfgData.Name) or ""
+                local cfgType = (type(cfgData) == "table" and cfgData["Config Type"]) or ""
+                local pwr = (type(cfgData) == "table" and tonumber(cfgData.Power)) or nil
+                local badByText = isBadConfigName(k) or isBadConfigName(cfgName) or isBadConfigName(cfgType)
+                if not badByText then
+                    cleanKeys[#cleanKeys + 1] = k
+                    if not pwr or pwr <= 220 then
+                        lowPowerKeys[#lowPowerKeys + 1] = k
+                    end
+                end
+            end
+        end
+        local pool = allKeys
+        if bomzhFilter then
+            if #lowPowerKeys > 0 then
+                pool = lowPowerKeys
+            elseif #cleanKeys > 0 then
+                pool = cleanKeys
+            end
+        end
+        if #pool > 0 then
+            table.sort(pool)
+            local idx = ((tonumber(seed) or 1) % #pool) + 1
+            return pool[idx]
+        end
+    end
+    return nil
+end
+
+local function spawnOrReplaceCar(model, cfg)
+    if not core_vehicles then return end
+    local veh = be and be:getPlayerVehicle(0)
+    local opts = {}
+    if cfg and cfg ~= "" then
+        opts.config = cfg
+    end
+
+    -- Random paint color per player
+    math.randomseed(os.time() + math.floor((os.clock() or 0) * 1000))
+    local r = math.random(5, 95) / 100
+    local g = math.random(5, 95) / 100
+    local b = math.random(5, 95) / 100
+    opts.color = string.format("%.3f %.3f %.3f 1", r, g, b)
+    pcall(function()
+        if createVehiclePaint then
+            local met = math.random(0, 70) / 100
+            local rgh = math.random(10, 60) / 100
+            opts.paint = createVehiclePaint({ x = r, y = g, z = b, w = 1 }, { met, rgh, 0.6, 0.15 })
+        end
+    end)
+
+    if veh then
+        pcall(core_vehicles.replaceVehicle, model, opts)
+    else
+        pcall(core_vehicles.spawnNewVehicle, model, opts)
+    end
+end
+
+local function getOriginPos()
+    local veh = be and be:getPlayerVehicle(0)
+    if veh then
+        local p = veh:getPosition()
+        if p then return p end
+    end
+    return vec3(0, 0, 0)
+end
+
+local function collectPoiCandidates(origin, minDist, maxDist)
+    local candidates = {}
+    local fallback = {}
+    pcall(function()
+        if scenetree and scenetree.findClassObjects then
+            local names = scenetree.findClassObjects("SpawnPoint")
+            if names then
+                for _, objName in ipairs(names) do
+                    local obj = scenetree.findObject(objName)
+                    if obj and obj.getPosition then
+                        local pos = obj:getPosition()
+                        if pos then
+                            local d = pos:distance(origin)
+                            local label = obj.uiName or obj.internalName or objName
+                            if type(label) ~= "string" or label == "" then label = objName end
+                            local item = { pos = pos, dist = d, label = label }
+                            fallback[#fallback + 1] = item
+                            if d >= minDist and d <= maxDist then
+                                candidates[#candidates + 1] = item
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    if #candidates > 0 then return candidates end
+    local farFallback = {}
+    for _, item in ipairs(fallback) do
+        if item.dist >= 250 then farFallback[#farFallback + 1] = item end
+    end
+    if #farFallback > 0 then return farFallback end
+    return fallback
+end
+
+local function collectRoadCandidates(origin, minDist, maxDist)
+    local candidates = {}
+    local relaxed = {}
+    local anyRoad = {}
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        for _, node in pairs(mapData.nodes) do
+            if node.pos and node.links then
+                local hasDrivable = false
+                local neighborPos = nil
+                for linkId, link in pairs(node.links) do
+                    if (link.drivability or 0) >= 0.35 then
+                        hasDrivable = true
+                        local nb = mapData.nodes[linkId]
+                        if nb and nb.pos then
+                            neighborPos = vec3(nb.pos.x, nb.pos.y, nb.pos.z)
+                        end
+                        break
+                    end
+                end
+                if hasDrivable then
+                    local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
+                    local d = pos:distance(origin)
+                    local item = { pos = pos, dist = d, neighbor = neighborPos }
+                    anyRoad[#anyRoad + 1] = item
+                    if d >= minDist and d <= maxDist then
+                        candidates[#candidates + 1] = item
+                    elseif d >= 250 then
+                        relaxed[#relaxed + 1] = item
+                    end
+                end
+            end
+        end
+    end)
+    if #candidates > 0 then return candidates end
+    if #relaxed > 0 then return relaxed end
+    return anyRoad
+end
+
+local function onPickRandomFinish(rawData)
+    local mode, minDist, maxDist = "auto", 700, 3200
+    if type(rawData) == "string" and rawData ~= "" then
+        local m, mn, mx = rawData:match("([^|]+)|([^|]+)|([^|]+)")
+        if m then mode = m end
+        if tonumber(mn) then minDist = tonumber(mn) end
+        if tonumber(mx) then maxDist = tonumber(mx) end
+    end
+
+    local origin = getOriginPos()
+    math.randomseed(os.time() + math.floor((origin.x or 0) * 13))
+
+    local chosen = nil
+    local chosenLabel = ""
+
+    if mode == "poi" then
+        local pois = collectPoiCandidates(origin, minDist, maxDist)
+        if #pois > 0 then
+            local pick = pois[math.random(1, #pois)]
+            chosen = pick.pos
+            chosenLabel = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist) .. "м)"
+        end
+    elseif mode == "road" then
+        local roads = collectRoadCandidates(origin, minDist, maxDist)
+        if #roads > 0 then
+            local pick = roads[math.random(1, #roads)]
+            chosen = pick.pos
+            chosenLabel = "случайная дорога (~" .. math.floor(pick.dist) .. "м)"
+        end
+    else
+        local pois = collectPoiCandidates(origin, minDist, maxDist)
+        local roads = collectRoadCandidates(origin, minDist, maxDist)
+        if #pois >= 2 and (#roads == 0 or math.random(1, 2) == 1) then
+            local pick = pois[math.random(1, #pois)]
+            chosen = pick.pos
+            chosenLabel = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist) .. "м)"
+        elseif #roads > 0 then
+            local pick = roads[math.random(1, #roads)]
+            chosen = pick.pos
+            chosenLabel = "случайная дорога (~" .. math.floor(pick.dist) .. "м)"
+        elseif #pois > 0 then
+            local pick = pois[math.random(1, #pois)]
+            chosen = pick.pos
+            chosenLabel = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist) .. "м)"
+        end
+    end
+
+    if chosen and TriggerServerEvent then
+        TriggerServerEvent("ke_send_pos", string.format("%.2f|%.2f|%.2f|%s", chosen.x, chosen.y, chosen.z, chosenLabel))
+    else
+        showMsg("Не удалось найти точку финиша на этой карте!", 4)
+    end
+end
+
+local function onPickRandomStart(rawData)
+    local fx, fy, fz, mn, mx = 0, 0, 0, 1000, 4000
+    if type(rawData) == "string" and rawData ~= "" then
+        local a, b, c, d, e = rawData:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
+        fx, fy, fz = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
+        mn, mx = tonumber(d) or 1000, tonumber(e) or 4000
+    end
+
+    local fPos = vec3(fx, fy, fz)
+    math.randomseed(os.time() + math.floor((fx or 0) * 17))
+    local roads = collectRoadCandidates(fPos, mn, mx)
+    if #roads == 0 then
+        roads = collectPoiCandidates(fPos, mn, mx)
+    end
+
+    if #roads > 0 then
+        local pick = roads[math.random(1, #roads)]
+        local dir = fPos - pick.pos
+        if pick.neighbor then
+            local nDir = pick.neighbor - pick.pos
+            if nDir:length() > 0.1 then
+                if nDir:dot(dir) < 0 then nDir = -nDir end
+                dir = nDir
+            end
+        end
+        dir.z = 0
+        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_send_start", string.format("%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%.0f",
+                pick.pos.x, pick.pos.y, pick.pos.z, dir.x, dir.y, dir.z, pick.dist))
+        end
+    else
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_send_start", "NONE")
+        end
+    end
+end
+
+local function doTeleportToGrid(tp)
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return false end
+
+    local dir = vec3(tp.dx, tp.dy, 0)
+    if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+    local right = vec3(dir.y, -dir.x, 0)
+
+    local row = math.floor(tp.slot / 2)
+    local side = ((tp.slot % 2) == 0) and -2.2 or 2.2
+    local targetPos = tp.pos + right * side - dir * (row * 6.5)
+
+    local ok = false
+    pcall(function()
+        if spawn and spawn.safeTeleport then
+            local rot = quatFromDir(dir, vec3(0, 0, 1))
+            spawn.safeTeleport(veh, targetPos, rot, nil, nil, nil, nil, false)
+            ok = true
+        end
+    end)
+    if not ok then
+        pcall(function()
+            local rot = quatFromDir(dir, vec3(0, 0, 1))
+            veh:setPositionRotation(targetPos.x, targetPos.y, targetPos.z + 0.8, rot.x, rot.y, rot.z, rot.w)
+        end)
+    end
+    return true
+end
+
+local function checkPlayerCollision(veh, dt)
+    if collisionMode == "off" then return end
+    if hitCooldown > 0 then
+        hitCooldown = hitCooldown - dt
+        return
+    end
+    if raceGoTime < 4.5 then return end
+
+    local vel = veh:getVelocity()
+    if not vel then return end
+    if not lastVel then
+        lastVel = vec3(vel.x, vel.y, vel.z)
+        return
+    end
+
+    local dv = (vel - lastVel):length()
+    lastVel = vec3(vel.x, vel.y, vel.z)
+
+    -- Sudden velocity change (~18+ km/h impulse)
+    if dv < 5.0 then return end
+
+    local myId = veh:getID()
+    local myPos = veh:getPosition()
+    if not myPos then return end
+
+    local nearOtherPlayer = false
+    pcall(function()
+        local cnt = be:getObjectCount()
+        for i = 0, cnt - 1 do
+            local obj = be:getObject(i)
+            if obj and obj:getID() ~= myId and obj:getClassName() == "BeamNGVehicle" then
+                local isRemotePlayer = true
+                if MPVehicleGE and MPVehicleGE.isOwn then
+                    isRemotePlayer = not MPVehicleGE.isOwn(obj:getID())
+                end
+                if isRemotePlayer then
+                    local op = obj:getPosition()
+                    if op and op:distance(myPos) < 5.8 then
+                        nearOtherPlayer = true
+                        break
+                    end
+                end
+            end
+        end
+    end)
+
+    if nearOtherPlayer then
+        hitCooldown = 3.5
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_player_hit", "")
+        end
+    end
+end
+
+local function onPrepare(rawData)
+    if type(rawData) ~= "string" then return end
+    local parts = {}
+    for token in (rawData .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local model = parts[1]
+    local cfg = parts[2]
+    local seed = tonumber(parts[3]) or 1
+    local carName = parts[4] or model
+    local fx = tonumber(parts[5]) or 0
+    local fy = tonumber(parts[6]) or 0
+    local fz = tonumber(parts[7]) or 0
+    local radius = tonumber(parts[8]) or 15
+    local allowRepair = (parts[9] == "1")
+    local mode = parts[10] or "race"
+
+    local hasStart = (parts[11] == "1")
+    local sx = tonumber(parts[12]) or 0
+    local sy = tonumber(parts[13]) or 0
+    local sz = tonumber(parts[14]) or 0
+    local dx = tonumber(parts[15]) or 0
+    local dy = tonumber(parts[16]) or 1
+    local slot = tonumber(parts[17]) or 0
+    local bomzhFilter = (parts[18] ~= "0")
+    collisionMode = parts[19] or "off"
+
+    lastPreparedMode = mode
+    local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
+    spawnOrReplaceCar(model, chosenCfg)
+
+    if mode == "race" then
+        finishPos = vec3(fx, fy, fz)
+        finishRadius = radius
+        raceActive = false
+        raceGoTime = 0
+        lastVel = nil
+        hitCooldown = 0
+        if hasStart then
+            pendingTeleport = { pos = vec3(sx, sy, sz), dx = dx, dy = dy, slot = slot }
+            teleportAttempts = 0
+            teleportTimer = 0.8
+        else
+            pendingTeleport = nil
+        end
+        pcall(function()
+            if core_groundMarkers and core_groundMarkers.setPath then
+                core_groundMarkers.setPath(finishPos)
+            end
+        end)
+        local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
+        showMsg("Бомж-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
+    else
+        clearMarkers()
+        showMsg("Рулетка! Всем выпало: " .. tostring(carName), 5)
+    end
+end
+
+local function onCountdown(val)
+    if val == "GO" then
+        pendingTeleport = nil
+        raceActive = true
+        raceGoTime = 0
+        lastVel = nil
+        pcall(function()
+            if finishPos and core_groundMarkers and core_groundMarkers.setPath then
+                core_groundMarkers.setPath(finishPos)
+            end
+        end)
+        showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
+    else
+        showMsg("Старт через " .. tostring(val) .. "...", 1.2)
+    end
+end
+
+local function onStop(reason)
+    clearMarkers()
+    if reason and reason ~= "" then
+        showMsg(tostring(reason), 5)
+    end
+end
+
+local function onDisq(reason)
+    clearMarkers()
+    showMsg(tostring(reason or "Дисквалификация!"), 6)
+end
+
+local function onPenalty(reason)
+    showMsg(tostring(reason or "Штраф +10 сек за столкновение!"), 4)
+end
+
+local function onReqPos()
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then
+        showMsg("Сядь в машину, чтобы поставить финиш!", 4)
+        return
+    end
+    local pos = veh:getPosition()
+    if pos and TriggerServerEvent then
+        TriggerServerEvent("ke_send_pos", string.format("%.2f|%.2f|%.2f|вручную", pos.x, pos.y, pos.z))
+    end
+end
+
+function M.onPreRender(dt)
+    if finishPos and debugDrawer then
+        local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
+        debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
+        debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
+    end
+end
+
+function M.onUpdate(dt)
+    if pendingTeleport and not raceActive then
+        teleportTimer = teleportTimer - dt
+        if teleportTimer <= 0 then
+            teleportTimer = 1.0
+            teleportAttempts = teleportAttempts + 1
+            doTeleportToGrid(pendingTeleport)
+            if teleportAttempts >= 3 then
+                pendingTeleport = nil
+            end
+        end
+    end
+
+    if not raceActive or not finishPos then return end
+    raceGoTime = raceGoTime + dt
+
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return end
+
+    checkPlayerCollision(veh, dt)
+
+    updateTimer = updateTimer + dt
+    if updateTimer < 0.5 then return end
+    updateTimer = 0
+
+    local pos = veh:getPosition()
+    if not pos then return end
+
+    local dist = pos:distance(finishPos)
+    if dist <= finishRadius then
+        clearMarkers()
+        showMsg("ФИНИШ!", 5)
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_arrived", "")
+        end
+    else
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_pos_update", string.format("%.1f", dist))
+        end
+    end
+end
+
+function M.onExtensionLoaded()
+    if AddEventHandler then
+        AddEventHandler("ke_prepare", onPrepare)
+        AddEventHandler("ke_countdown", onCountdown)
+        AddEventHandler("ke_stop", onStop)
+        AddEventHandler("ke_disq", onDisq)
+        AddEventHandler("ke_penalty", onPenalty)
+        AddEventHandler("ke_req_pos", onReqPos)
+        AddEventHandler("ke_pick_random_finish", onPickRandomFinish)
+        AddEventHandler("ke_pick_random_start", onPickRandomStart)
+    end
+end
+
+M.ke_prepare = onPrepare
+M.ke_countdown = onCountdown
+M.ke_stop = onStop
+M.ke_disq = onDisq
+M.ke_penalty = onPenalty
+M.ke_req_pos = onReqPos
+M.ke_pick_random_finish = onPickRandomFinish
+M.ke_pick_random_start = onPickRandomStart
+
+return M

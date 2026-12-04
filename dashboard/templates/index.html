@@ -1,0 +1,2733 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BeamMP Server Control Panel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --sidebar-bg: #111317;
+      --card-bg: #15171d;
+      --card-inner: #101116;
+      --card-border: #242731;
+      --card-border-light: #2f3340;
+      --surface-hover: #1c1e26;
+      --surface-active: #242732;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --text: #f4f4f6;
+      --text-muted: #8b8f9e;
+      --text-dim: #5c6070;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: 'JetBrains Mono', monospace;
+    }
+
+    /* STRICT GRAPHITE NO-ROUNDING RULES */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      border-radius: 0 !important;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      min-height: 100vh;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+    }
+
+    /* SVG icon utility */
+    .icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      stroke-width: 2;
+      stroke: currentColor;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    .icon-lg { width: 20px; height: 20px; }
+    .icon-xl { width: 26px; height: 26px; }
+    .icon-sm { width: 13px; height: 13px; }
+
+    /* LAYOUT: SIDEBAR + MAIN */
+    .app-layout {
+      display: flex;
+      width: 100vw;
+      min-height: 100vh;
+    }
+
+    /* SIDEBAR COLLAPSIBLE */
+    .sidebar { transition: width 0.2s ease; overflow-x: hidden; }
+    .sidebar-brand { padding: 16px 12px !important; gap: 10px !important; }
+    .brand-info { min-width: 0; flex: 1; overflow: hidden; }
+    #header-server-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand-sub { flex-wrap: wrap; gap: 4px; }
+    .sidebar-toggle-btn {
+      margin-left: auto;
+      background: transparent;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+    .sidebar-toggle-btn:hover { color: #fff; border-color: var(--accent); background: rgba(255,255,255,0.05); }
+    .sidebar.collapsed { width: 64px; overflow-x: hidden; }
+    .sidebar.collapsed .sidebar-brand { padding: 12px 10px !important; flex-direction: column; align-items: center; gap: 8px !important; }
+    .sidebar.collapsed .brand-icon { width: 36px; height: 36px; }
+    .sidebar.collapsed .brand-info,
+    .sidebar.collapsed .nav-section-title,
+    .sidebar.collapsed .nav-badge,
+    .sidebar.collapsed .nav-item > span,
+    .sidebar.collapsed .sidebar-footer { display: none !important; }
+    .sidebar.collapsed .sidebar-toggle-btn { margin-left: 0; width: 36px; height: 24px; }
+    .sidebar.collapsed .sidebar-toggle-btn svg { transform: rotate(180deg); }
+    .sidebar.collapsed .sidebar-actions { display: flex !important; flex-direction: column; align-items: center; padding: 8px; gap: 6px; }
+    .sidebar.collapsed .sidebar-actions .btn { width: 38px; height: 32px; justify-content: center; padding: 0; font-size: 0; gap: 0; }
+    .sidebar.collapsed .sidebar-actions .btn svg { margin: 0; width: 14px; height: 14px; }
+    .sidebar.collapsed .nav-item { justify-content: center; padding: 12px 0; }
+    .sidebar.collapsed .nav-item .icon { width: 18px; height: 18px; }
+
+    /* SIDEBAR */
+    .sidebar {
+      width: 280px;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--card-border);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      z-index: 100;
+    }
+
+    .sidebar-brand {
+      padding: 20px 18px;
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: #14161c;
+    }
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      background: #1c1e26;
+      border: 1px solid var(--card-border-light);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .brand-info h1 {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+      text-transform: uppercase;
+      color: #ffffff;
+    }
+
+    .brand-info .brand-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    /* Sidebar Power Actions */
+    .sidebar-actions {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--card-border);
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+      background: #121419;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--card-border);
+      background: #1e2028;
+      color: var(--text);
+      text-decoration: none;
+      transition: all 0.15s ease;
+      font-family: var(--font);
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--card-border-light);
+    }
+    .btn:active {
+      background: var(--surface-active);
+    }
+
+    .btn-primary {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #1d4ed8; border-color: #60a5fa; }
+
+    .btn-success {
+      background: #15803d;
+      border-color: #22c55e;
+      color: #ffffff;
+    }
+    .btn-success:hover { background: #16a34a; }
+
+    .btn-warning {
+      background: #b45309;
+      border-color: #f59e0b;
+      color: #ffffff;
+    }
+    .btn-warning:hover { background: #d97706; }
+
+    .btn-danger {
+      background: #b91c1c;
+      border-color: #ef4444;
+      color: #ffffff;
+    }
+    .btn-danger:hover { background: #dc2626; }
+
+    .btn-sm {
+      padding: 5px 9px;
+      font-size: 11px;
+    }
+
+    /* Navigation Menu */
+    .sidebar-nav {
+      flex: 1;
+      padding: 12px 0;
+      overflow-y: auto;
+    }
+
+    .nav-section-title {
+      padding: 10px 18px 4px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      border-left: 3px solid transparent;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+
+    .nav-item:hover {
+      color: #ffffff;
+      background: var(--surface-hover);
+    }
+
+    .nav-item.active {
+      color: #ffffff;
+      background: #1c1f28;
+      border-left-color: var(--accent);
+      font-weight: 700;
+    }
+
+    .nav-badge {
+      margin-left: auto;
+      font-size: 10px;
+      font-family: var(--mono);
+      padding: 1px 6px;
+      background: #242732;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+    }
+
+    /* Sidebar Footer Vitals */
+    .sidebar-footer {
+      padding: 14px 18px;
+      border-top: 1px solid var(--card-border);
+      background: #101216;
+      font-size: 11px;
+    }
+
+    .vital-row {
+      margin-bottom: 8px;
+    }
+    .vital-row:last-child { margin-bottom: 0; }
+
+    .vital-header {
+      display: flex;
+      justify-content: space-between;
+      color: var(--text-muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      margin-bottom: 3px;
+    }
+
+    .vital-bar {
+      height: 4px;
+      background: #20232c;
+      overflow: hidden;
+    }
+
+    .vital-fill {
+      height: 100%;
+      background: var(--accent);
+      width: 0%;
+      transition: width 0.3s;
+    }
+    .vital-fill.danger { background: var(--danger); }
+    .vital-fill.warning { background: var(--warning); }
+
+    /* MAIN CONTENT */
+    .content-area {
+      flex: 1;
+      padding: 24px;
+      overflow-y: auto;
+      height: 100vh;
+    }
+
+    .tab-pane {
+      display: none;
+      animation: fadeIn 0.15s ease;
+    }
+    .tab-pane.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+    /* Cards */
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #e4e4e7;
+      border-bottom: 1px solid var(--card-border);
+      padding-bottom: 10px;
+    }
+
+    /* Hero Grid Stats */
+    .hero-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .stat-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      padding: 16px 18px;
+      position: relative;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .stat-val {
+      font-size: 22px;
+      font-weight: 700;
+      font-family: var(--mono);
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .stat-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      font-family: var(--mono);
+      margin-top: 4px;
+    }
+
+    .badge-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 7px;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: var(--mono);
+      border: 1px solid transparent;
+      text-transform: uppercase;
+    }
+    .badge-online { background: rgba(34, 197, 94, 0.12); color: #4ade80; border-color: rgba(34, 197, 94, 0.3); }
+    .badge-offline { background: rgba(239, 68, 68, 0.12); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+
+    .status-led { width: 6px; height: 6px; background: currentColor; }
+
+    /* 2-col Overview Row */
+    .grid-2col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 1024px) {
+      .grid-2col { grid-template-columns: 1fr; }
+    }
+
+    /* Inputs */
+    .input-field {
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      padding: 8px 12px;
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      outline: none;
+      width: 100%;
+    }
+    .input-field:focus { border-color: var(--accent); }
+    select.input-field { cursor: pointer; }
+
+    /* Tables */
+    .table-container {
+      overflow-x: auto;
+      border: 1px solid var(--card-border);
+      background: #111317;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 12.5px;
+    }
+
+    th {
+      background: #181b22;
+      padding: 9px 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--card-border);
+      border-right: 1px solid rgba(255, 255, 255, 0.04);
+      user-select: none;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    th.sortable { cursor: pointer; }
+    th.sortable:hover { background: #20242e; color: #ffffff; }
+    th.sortable.active-sort { color: #ffffff; background: #222632; border-bottom: 2px solid var(--accent); }
+
+    .th-content {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    td {
+      padding: 8px 12px;
+      border-bottom: 1px solid #1a1d24;
+      border-right: 1px solid rgba(255, 255, 255, 0.02);
+      vertical-align: middle;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    tr:hover td { background: #161820; }
+
+    /* Checkbox & Selection */
+    .custom-check {
+      cursor: pointer;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+      vertical-align: middle;
+    }
+
+    /* Badges */
+    .badge-mod-act {
+      background: rgba(34, 197, 94, 0.12);
+      color: #4ade80;
+      border: 1px solid rgba(34, 197, 94, 0.3);
+      padding: 2px 6px;
+      font-size: 10px;
+      font-family: var(--mono);
+      text-transform: uppercase;
+    }
+    .badge-mod-dis {
+      background: rgba(148, 163, 184, 0.12);
+      color: #94a3b8;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 2px 6px;
+      font-size: 10px;
+      font-family: var(--mono);
+      text-transform: uppercase;
+    }
+
+    /* Filter Toolbar */
+    .filter-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .filter-tabs {
+      display: flex;
+      gap: 2px;
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      padding: 2px;
+    }
+
+    .filter-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-family: var(--font);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    .filter-btn:hover { color: #ffffff; background: var(--surface-hover); }
+    .filter-btn.active { background: #242732; color: #ffffff; font-weight: 700; }
+
+    .bulk-actions-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: #191b22;
+      border: 1px solid var(--card-border-light);
+      margin-bottom: 10px;
+    }
+
+    /* Time Dial & Advanced Controls */
+    .time-hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 24px 30px;
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    .time-digits-box {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .time-clock-large {
+      font-size: 58px;
+      font-weight: 800;
+      font-family: var(--mono);
+      letter-spacing: 2px;
+      color: #93c5fd;
+    }
+
+    .time-phase-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--mono);
+      background: #1a1e28;
+      border: 1px solid var(--card-border-light);
+      color: #60a5fa;
+      text-transform: uppercase;
+    }
+
+    .time-step-btn-group {
+      display: flex;
+      gap: 4px;
+    }
+
+    .time-presets-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .time-preset-card {
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      padding: 12px 10px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s;
+    }
+    .time-preset-card:hover {
+      background: #1d202a;
+      border-color: var(--accent);
+    }
+    .time-preset-card .preset-name {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #ffffff;
+      margin-bottom: 2px;
+    }
+    .time-preset-card .preset-time {
+      font-size: 12px;
+      font-family: var(--mono);
+      color: var(--text-muted);
+    }
+
+    .time-slider-wrap {
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .time-slider {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 8px;
+      background: linear-gradient(90deg, #1e1b4b 0%, #d97706 25%, #38bdf8 50%, #ea580c 75%, #1e1b4b 100%);
+      outline: none;
+      cursor: pointer;
+      border: 1px solid #3a3d4a;
+    }
+    .time-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px;
+      height: 24px;
+      background: #ffffff;
+      border: 2px solid #2563eb;
+      cursor: pointer;
+    }
+
+    /* Terminal */
+    .terminal {
+      background: #090a0d;
+      border: 1px solid var(--card-border);
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      height: 480px;
+      overflow-y: auto;
+      color: #a1a1aa;
+    }
+    .terminal.compact { height: 160px; }
+
+    .log-line { margin-bottom: 2px; word-break: break-all; white-space: pre-wrap; }
+    .log-info { color: #38bdf8; }
+    .log-lua { color: #c084fc; }
+    .log-chat { color: #4ade80; }
+    .log-warn { color: #facc15; }
+    .log-err { color: #f87171; }
+
+    /* Modal / Popup */
+    .modal-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.75);
+      z-index: 999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border-light);
+      max-width: 700px;
+      width: 100%;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 13px;
+    }
+    .modal-body {
+      padding: 18px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .modal-footer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--card-border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      background: #111317;
+    }
+
+    /* Toast */
+    #toast-container {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toast {
+      padding: 10px 16px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #ffffff;
+      background: #1a1d24;
+      border: 1px solid var(--card-border);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .toast-success { border-left: 4px solid var(--success); }
+    .toast-error { border-left: 4px solid var(--danger); }
+    .toast-info { border-left: 4px solid var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="app-layout">
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar" id="mainSidebar">
+      <div class="sidebar-brand">
+        <div class="brand-icon">
+          <svg class="icon icon-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8"></rect><rect x="2" y="14" width="20" height="8"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+        </div>
+        <div class="brand-info">
+          <h1 id="header-server-name">Kunetska BeamMP</h1>
+          <div class="brand-sub">
+            <span id="sidebar-server-addr">localhost:30814</span>
+            <span id="sidebar-status-badge" class="badge-status badge-offline">
+              <span class="status-led"></span> <span id="sidebar-status-text">OFFLINE</span>
+            </span>
+          </div>
+        </div>
+        <button class="sidebar-toggle-btn" id="sidebar-toggle-btn" title="Свернуть/развернуть панель" onclick="toggleSidebar()">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+      </div>
+
+      <!-- Power Controls in Sidebar -->
+      <div class="sidebar-actions">
+        <button class="btn btn-warning btn-sm" title="Перезагрузить сервер" onclick="serverAction('restart')">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+          РЕСТАРТ
+        </button>
+        <button class="btn btn-danger btn-sm" title="Остановить сервер" onclick="serverAction('stop')">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
+          СТОП
+        </button>
+        <button class="btn btn-success btn-sm" title="Запустить сервер" onclick="serverAction('start')">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          СТАРТ
+        </button>
+      </div>
+
+      <!-- Navigation Links -->
+      <nav class="sidebar-nav">
+        <div class="nav-section-title">Основное</div>
+        <div class="nav-item active" data-tab="status" onclick="switchNavTab('status')">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"></rect><rect x="14" y="3" width="7" height="5"></rect><rect x="14" y="12" width="7" height="9"></rect><rect x="3" y="16" width="7" height="5"></rect></svg>
+          <span>Статус сервера</span>
+        </div>
+        <div class="nav-item" data-tab="time" onclick="switchNavTab('time')">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Время суток</span>
+          <span class="nav-badge" id="nav-time-badge">12:00</span>
+        </div>
+        <div class="nav-item" data-tab="maps" onclick="switchNavTab('maps')">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+          <span>Выбор карты</span>
+        </div>
+        <div class="nav-item" data-tab="events" onclick="switchNavTab('events')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+          <span>Бомж-заезд</span>
+          <span class="nav-badge" id="nav-events-badge">IDLE</span>
+        </div>
+
+        <div class="nav-section-title">Контент и моды</div>
+        <div class="nav-item" data-tab="mods" onclick="switchNavTab('mods')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <span>Клиентские моды</span>
+          <span class="nav-badge" id="nav-mods-count">0</span>
+        </div>
+        <div class="nav-item" data-tab="server-mods" onclick="switchNavTab('server-mods')">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span>Серверные плагины</span>
+          <span class="nav-badge" id="nav-server-mods-count">2</span>
+        </div>
+
+        <div class="nav-section-title">Управление</div>
+        <div class="nav-item" data-tab="chat" onclick="switchNavTab('chat')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Игровой чат</span>
+        </div>
+        <div class="nav-item" data-tab="logs" onclick="switchNavTab('logs')">
+          <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span>Консоль и логи</span>
+        </div>
+        <div class="nav-item" data-tab="config" onclick="switchNavTab('config')">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Конфигурация</span>
+        </div>
+      </nav>
+
+      <!-- Sidebar Vitals Footer -->
+      <div class="sidebar-footer">
+        <div class="vital-row">
+          <div class="vital-header">
+            <span>ПРОЦЕССОР</span>
+            <span id="sb-cpu-text">0%</span>
+          </div>
+          <div class="vital-bar"><div class="vital-fill" id="sb-cpu-bar"></div></div>
+        </div>
+        <div class="vital-row">
+          <div class="vital-header">
+            <span>ОЗУ СЕРВЕРА</span>
+            <span id="sb-ram-text">0 MB</span>
+          </div>
+          <div class="vital-bar"><div class="vital-fill" id="sb-ram-bar"></div></div>
+        </div>
+        <div class="vital-row">
+          <div class="vital-header">
+            <span>ДИСК</span>
+            <span id="sb-disk-text">-- free</span>
+          </div>
+          <div class="vital-bar"><div class="vital-fill" id="sb-disk-bar"></div></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT AREA -->
+    <main class="content-area">
+
+      <!-- ================= TAB: STATUS (MAIN / DEFAULT) ================= -->
+      <section id="pane-status" class="tab-pane active">
+        <!-- Hero Metrics -->
+        <div class="hero-stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">
+              <span>ИГРОКИ ОНЛАЙН</span>
+              <span id="stat-online-pill" class="badge-status badge-offline">
+                <span class="status-led"></span> <span id="stat-status-text">OFFLINE</span>
+              </span>
+            </div>
+            <div class="stat-val" id="overview-players">0 / 10</div>
+            <div class="stat-sub">Порт: 30814 (TCP/UDP)</div>
+          </div>
+
+          <div class="stat-card" style="cursor: pointer;" onclick="switchNavTab('maps')">
+            <div class="stat-label">
+              <span>АКТИВНАЯ КАРТА</span>
+              <span style="font-size: 11px; color: var(--accent);">СМЕНИТЬ →</span>
+            </div>
+            <div class="stat-val" id="overview-map" style="font-size: 17px; color: #93c5fd;">Загрузка...</div>
+            <div class="stat-sub" id="overview-map-sub">/levels/...</div>
+          </div>
+
+          <div class="stat-card" style="cursor: pointer;" onclick="switchNavTab('time')">
+            <div class="stat-label">
+              <span>ВРЕМЯ В ИГРЕ</span>
+              <span id="overview-frozen-label" style="font-size: 10px; font-family: var(--mono); color: #60a5fa;">СИНХРОНИЗИРОВАНО</span>
+            </div>
+            <div class="stat-val" id="overview-time" style="color: #60a5fa;">12:00</div>
+            <div class="stat-sub" id="overview-time-sub">ChronosMP Time-Sync</div>
+          </div>
+
+          <div class="stat-card" style="cursor: pointer;" onclick="switchNavTab('mods')">
+            <div class="stat-label">
+              <span>МОДЫ И ПЛАГИНЫ</span>
+              <span style="font-size: 11px; color: var(--accent);">ОБЗОР →</span>
+            </div>
+            <div class="stat-val" id="overview-mods">--</div>
+            <div class="stat-sub" id="overview-mods-sub">-- серверных плагинов</div>
+          </div>
+        </div>
+
+        <!-- 2-Column Row: Quick Controls + Hardware/Storage -->
+        <div class="grid-2col">
+          <!-- Quick Server Controls -->
+          <div class="card">
+            <div class="card-title">
+              <span>Быстрое управление</span>
+            </div>
+            
+            <div style="display: flex; flex-direction: column; gap: 14px;">
+              <div>
+                <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Быстрая установка времени:</div>
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;">
+                  <button class="btn btn-sm" onclick="setTimeVal('06:00')">06:00 УТРО</button>
+                  <button class="btn btn-sm" onclick="setTimeVal('12:00')">12:00 ДЕНЬ</button>
+                  <button class="btn btn-sm" onclick="setTimeVal('18:30')">18:30 ЗАКАТ</button>
+                  <button class="btn btn-sm" onclick="setTimeVal('00:00')">00:00 НОЧЬ</button>
+                </div>
+              </div>
+
+              <div>
+                <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Быстрый анонс в чат сервера:</div>
+                <div style="display: flex; gap: 6px;">
+                  <input type="text" id="quickChatInput" class="input-field" placeholder="Сообщение игрокам..." onkeydown="if(event.key==='Enter') sendQuickChatFromStatus()">
+                  <button class="btn btn-primary btn-sm" onclick="sendQuickChatFromStatus()">Отправить</button>
+                </div>
+              </div>
+
+              <div style="display: flex; gap: 8px; margin-top: 4px;">
+                <button class="btn btn-sm" id="btn-quick-freeze" onclick="toggleFreeze()">Заморозить время</button>
+                <button class="btn btn-sm" onclick="syncTimeNow()">Синхронизировать всех</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Server Vitals & Storage -->
+          <div class="card">
+            <div class="card-title">
+              <span>Системные ресурсы & Накопитель</span>
+              <span id="overview-uptime" style="font-size: 11px; font-family: var(--mono); color: var(--text-muted);">Uptime: 0m</span>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 14px;">
+              <div>
+                <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); margin-bottom: 4px;">
+                  <span>Нагрузка процессора:</span>
+                  <span id="stat-cpu-val" style="font-weight: 700;">0%</span>
+                </div>
+                <div style="height: 6px; background: #1a1d24;"><div id="stat-cpu-bar-fill" style="height: 100%; background: #3b82f6; width: 0%;"></div></div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); margin-bottom: 4px;">
+                  <span>Память RAM процесса:</span>
+                  <span id="stat-ram-val" style="font-weight: 700;">0 MB</span>
+                </div>
+                <div style="height: 6px; background: #1a1d24;"><div id="stat-ram-bar-fill" style="height: 100%; background: #10b981; width: 0%;"></div></div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); margin-bottom: 4px;">
+                  <span>Дисковое пространство:</span>
+                  <span id="stat-disk-val" style="font-weight: 700;">--</span>
+                </div>
+                <div style="height: 6px; background: #1a1d24;"><div id="stat-disk-bar-fill" style="height: 100%; background: #6366f1; width: 0%;"></div></div>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px; font-family: var(--mono);" id="stat-disk-detail">--</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Terminal Preview -->
+        <div class="card">
+          <div class="card-title">
+            <span>Последние события сервера (Live Log)</span>
+            <button class="btn btn-sm" onclick="switchNavTab('logs')">Открыть полную консоль →</button>
+          </div>
+          <div class="terminal compact" id="statusLogPreview">Загрузка логов...</div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: TIME OF DAY (UPGRADED) ================= -->
+      <section id="pane-time" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>Управление временем суток (ChronosMP)</span>
+            <div style="display: flex; gap: 8px;">
+              <button class="btn btn-sm" id="btn-time-freeze-toggle" onclick="toggleFreeze()">Заморозить время</button>
+              <button class="btn btn-sm" onclick="syncTimeNow()">Синхронизировать всех</button>
+            </div>
+          </div>
+
+          <!-- Time Hero Display -->
+          <div class="time-hero">
+            <div class="time-digits-box">
+              <svg class="icon icon-xl" style="width: 44px; height: 44px; color: #60a5fa;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <div>
+                <div class="time-clock-large" id="time-hero-clock">12:00</div>
+                <div id="time-phase-badge" class="time-phase-badge">ПОЛДЕНЬ</div>
+              </div>
+            </div>
+
+            <!-- Step Buttons -->
+            <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Точный шаг времени:</div>
+              <div class="time-step-btn-group">
+                <button class="btn btn-sm" onclick="stepTimeMinutes(-60)">-1 ЧАС</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(-15)">-15 МИН</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(15)">+15 МИН</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(60)">+1 ЧАС</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Presets -->
+          <div class="time-presets-grid">
+            <div class="time-preset-card" onclick="setTimeVal('00:00')">
+              <div class="preset-name">Полночь</div>
+              <div class="preset-time">00:00</div>
+            </div>
+            <div class="time-preset-card" onclick="setTimeVal('06:00')">
+              <div class="preset-name">Рассвет</div>
+              <div class="preset-time">06:00</div>
+            </div>
+            <div class="time-preset-card" onclick="setTimeVal('09:00')">
+              <div class="preset-name">Утро</div>
+              <div class="preset-time">09:00</div>
+            </div>
+            <div class="time-preset-card" onclick="setTimeVal('12:00')">
+              <div class="preset-name">Полдень</div>
+              <div class="preset-time">12:00</div>
+            </div>
+            <div class="time-preset-card" onclick="setTimeVal('18:30')">
+              <div class="preset-name">Закат</div>
+              <div class="preset-time">18:30</div>
+            </div>
+            <div class="time-preset-card" onclick="setTimeVal('21:00')">
+              <div class="preset-name">Сумерки</div>
+              <div class="preset-time">21:00</div>
+            </div>
+          </div>
+
+          <!-- Slider -->
+          <div class="time-slider-wrap">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin-bottom: 8px;">
+              <span>00:00 (НОЧЬ)</span>
+              <span>06:00 (РАССВЕТ)</span>
+              <span>12:00 (ДЕНЬ)</span>
+              <span>18:30 (ЗАКАТ)</span>
+              <span>23:59</span>
+            </div>
+            <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" oninput="onSliderChange(this.value)">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px;">
+              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Выбрано: 12:00</span>
+              <button class="btn btn-primary" onclick="applySliderTime()">Применить выбранное время</button>
+            </div>
+          </div>
+
+          <!-- ChronosMP Config Editor -->
+          <div class="card-title" style="margin-top: 24px;">
+            <span>Настройки цикла суток (config.lua)</span>
+            <button class="btn btn-sm btn-primary" onclick="saveChronosConfig()">Сохранить настройки Chronos</button>
+          </div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
+            Параметры длительности дня (<code style="color:#93c5fd;">dayLength</code>) и ночи (<code style="color:#93c5fd;">nightLength</code>) в секундах. Применяются мгновенно без перезапуска сервера через hot-reload!
+          </div>
+          <textarea id="chronosConfigText" class="input-field" style="height: 180px; font-family: var(--mono); font-size: 12px;"></textarea>
+        </div>
+      </section>
+
+      <!-- ================= TAB: MAPS ================= -->
+      <section id="pane-maps" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>Выбор активной карты сервера</span>
+          </div>
+
+          <div class="hero-stats-grid" style="grid-template-columns: 1fr; margin-bottom: 16px;">
+            <div class="stat-card">
+              <div class="stat-label">ТЕКУЩАЯ УСТАНОВЛЕННАЯ КАРТА:</div>
+              <div class="stat-val" id="maps-current-display" style="color: #93c5fd;">Загрузка...</div>
+              <div class="stat-sub" id="maps-current-path">--</div>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 14px;">
+            <div>
+              <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
+                Выберите карту из списка (стандартные и моды):
+              </label>
+              <select id="mapSelect" class="input-field" onchange="onMapSelectChange(this.value)" style="padding: 10px 12px; font-size: 13px;">
+                <option value="">Загрузка карт...</option>
+              </select>
+            </div>
+
+            <div>
+              <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
+                Или укажите произвольный путь к info.json:
+              </label>
+              <input type="text" id="customMapInput" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" id="restartAfterMapChange" class="custom-check" checked>
+              <label for="restartAfterMapChange" style="font-size: 13px; cursor: pointer;">Автоматически перезагрузить сервер после смены карты</label>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; margin-top: 6px;">
+              <button class="btn btn-primary" onclick="applySelectedMap()">
+                Применить выбранную карту
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: CLIENT MODS (WITH BULK ACTIONS) ================= -->
+      <section id="pane-mods" class="tab-pane">
+        <div class="card">
+          <!-- Folder Sync Block -->
+          <div class="card-title">
+            <span>Синхронизация папки с ПК</span>
+          </div>
+
+          <div style="background: var(--card-inner); border: 1px solid var(--card-border); padding: 16px; margin-bottom: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+              <div>
+                <div style="font-weight: 700; font-size: 13px;">Быстрая синхронизация всей папки модов BeamNG</div>
+                <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
+                  Сравнивает локальные архивы с сервером и загружает только новые и обновлённые файлы.
+                </div>
+              </div>
+              <div>
+                <input type="file" id="folderSyncInput" webkitdirectory directory multiple style="display: none;" onchange="onSyncFolderSelected(this.files)">
+                <button class="btn btn-primary btn-sm" onclick="document.getElementById('folderSyncInput').click()">
+                  Выбрать папку на ПК
+                </button>
+              </div>
+            </div>
+
+            <!-- Sync Diff Panel -->
+            <div id="syncDiffPanel" style="display: none; margin-top: 14px; border-top: 1px solid var(--card-border); padding-top: 14px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px;">
+                <div>
+                  <strong id="syncDiffSummary" style="font-size: 13px; color: #ffffff;">Сравнение завершено</strong>
+                  <div id="syncDiskInfo" style="font-size: 11px; color: var(--text-muted);"></div>
+                </div>
+                <div style="display: flex; gap: 6px;">
+                  <button class="btn btn-success btn-sm" id="btnStartSync" onclick="startSyncProcess()">Начать загрузку</button>
+                  <button class="btn btn-sm" onclick="cancelSyncDiff()">Отмена</button>
+                </div>
+              </div>
+
+              <!-- Progress bar -->
+              <div id="syncProgressContainer" style="display: none; margin: 10px 0;">
+                <div style="display: flex; justify-content: space-between; font-size: 11px; font-family: var(--mono); color: var(--text-muted); margin-bottom: 4px;">
+                  <span id="syncCurrentFile">Передача...</span>
+                  <span id="syncProgressStats">0%</span>
+                </div>
+                <div style="height: 6px; background: #20232c;"><div id="syncProgressFill" style="height: 100%; background: #2563eb; width: 0%;"></div></div>
+              </div>
+
+              <div class="table-container" style="max-height: 200px; overflow-y: auto;">
+                <table>
+                  <thead>
+                    <tr><th>Файл для передачи</th><th style="width: 130px;">Размер</th><th style="width: 140px;">Статус</th></tr>
+                  </thead>
+                  <tbody id="syncDiffTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Client Mods Management with BULK ACTIONS -->
+          <div class="card-title">
+            <span>Клиентские моды (<span id="mods-count-total-header">0</span>)</span>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <a href="/api/mods/cleanup-script?format=bat" class="btn btn-warning btn-sm" download="clean_beammp_mods.bat" title="Сгенерировать и скачать готовый .BAT скрипт очистки старых/удалённых модов из кэша BeamMP на клиенте">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: -2px; margin-right: 4px;"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2M10 11v6M14 11v6"/></svg>
+                Скачать .BAT очистки клиента
+              </a>
+              <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
+              <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">+ Загрузить .zip</button>
+            </div>
+          </div>
+
+          <!-- Client Cache Cleanup Banner -->
+          <div style="background: var(--card-inner); border: 1px solid var(--card-border); padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div style="font-weight: 700; font-size: 13px; color: #f59e0b; display: flex; align-items: center; gap: 6px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2M10 11v6M14 11v6"/></svg>
+                Очистка кэша модов на клиенте (%APPDATA%\BeamMP-Launcher\Resources)
+              </div>
+              <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
+                Генерирует готовый <code>.bat</code> скрипт для Windows: сравнивает кэш клиента с актуальными модами сервера методом исключения (с учётом суффиксов <code>-хэш</code>) и удаляет старые или удалённые файлы.
+              </div>
+            </div>
+            <a href="/api/mods/cleanup-script?format=bat" class="btn btn-warning btn-sm" download="clean_beammp_mods.bat" style="white-space: nowrap;">
+              ⬇ Скачать clean_beammp_mods.bat
+            </a>
+          </div>
+
+          <!-- Filter Toolbar -->
+          <div class="filter-toolbar">
+            <div class="filter-tabs">
+              <button class="filter-btn active" id="filter-btn-all" onclick="setModsFilter('all')">Все (<span id="fc-all">0</span>)</button>
+              <button class="filter-btn" id="filter-btn-active" onclick="setModsFilter('active')">Активные (<span id="fc-active">0</span>)</button>
+              <button class="filter-btn" id="filter-btn-disabled" onclick="setModsFilter('disabled')">Отключенные (<span id="fc-disabled">0</span>)</button>
+              <button class="filter-btn" id="filter-btn-backup" onclick="setModsFilter('backup')">Бэкапы (<span id="fc-backup">0</span>)</button>
+            </div>
+
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <input type="text" id="modSearch" placeholder="Поиск по имени..." class="input-field" style="width: 220px; padding: 5px 10px; font-size: 12px;" oninput="onModSearchInput(this.value)">
+            </div>
+          </div>
+
+          <!-- BULK ACTIONS TOOLBAR -->
+          <div class="bulk-actions-bar" id="bulkActionsBar">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" id="selectAllCheckbox" class="custom-check" onchange="toggleSelectAllMods(this.checked)">
+              <span style="font-size: 12px; font-weight: 700; color: #ffffff;">Выбрано: <span id="selectedModsCount">0</span></span>
+            </div>
+
+            <div style="margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap;">
+              <button class="btn btn-sm" onclick="batchAction('disable')" title="Переместить в Client_Disabled">⏸ Отключить</button>
+              <button class="btn btn-sm btn-success" onclick="batchAction('enable')" title="Переместить в активные">▶ Включить</button>
+              <button class="btn btn-sm" onclick="batchAction('backup')" title="Переместить в бэкап">📁 В бэкап</button>
+              <button class="btn btn-sm btn-danger" onclick="batchAction('delete')" title="Удалить навсегда">🗑 Удалить</button>
+            </div>
+          </div>
+
+          <!-- Mods Table -->
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 40px; text-align: center;"></th>
+                  <th class="sortable" id="th-mod-name" onclick="setSortCol('name')">
+                    <div class="th-content"><span>Имя файла</span><span id="sort-ind-name">↕</span></div>
+                  </th>
+                  <th class="sortable" id="th-mod-size" onclick="setSortCol('size')" style="width: 120px;">
+                    <div class="th-content"><span>Размер</span><span id="sort-ind-size">↕</span></div>
+                  </th>
+                  <th class="sortable" id="th-mod-mtime" onclick="setSortCol('mtime')" style="width: 160px;">
+                    <div class="th-content"><span>Дата изменения</span><span id="sort-ind-mtime">↕</span></div>
+                  </th>
+                  <th style="width: 110px;">Статус</th>
+                  <th style="width: 160px; text-align: right;">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="modsTableBody">
+                <tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка списка модов...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: SERVER PLUGINS ================= -->
+      <section id="pane-server-mods" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>Серверные плагины (Resources/Server)</span>
+            <div style="display: flex; gap: 8px;">
+              <input type="file" id="serverPluginFileInput" accept=".zip,.lua" style="display: none;" onchange="uploadServerPlugin(this.files[0])">
+              <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">+ Загрузить плагин (.zip / .lua)</button>
+            </div>
+          </div>
+
+          <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">
+            Серверные моды выполняются на стороне сервера BeamMP (Lua 5.3) и управляют синхронизацией времени, музыкой, командами и игровым процессом.
+          </div>
+
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Имя плагина</th>
+                  <th>Описание</th>
+                  <th style="width: 110px;">Размер</th>
+                  <th style="width: 110px;">Статус</th>
+                  <th style="width: 220px; text-align: right;">Управление</th>
+                </tr>
+              </thead>
+              <tbody id="serverPluginsTableBody">
+                <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка серверных плагинов...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: CHAT ================= -->
+      <section id="pane-chat" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>Отправка сообщений в игровой чат</span>
+          </div>
+          <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+            <input type="text" id="chatInput" placeholder="Введите сообщение от имени Сервера..." class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
+            <button class="btn btn-primary" onclick="sendChatMessage()">Отправить</button>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')">Рестарт через 5 мин</button>
+            <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')">Рестарт через 1 мин</button>
+            <button class="btn btn-sm" onclick="sendQuickChat('Добро пожаловать на сервер!')">Приветствие</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: LOGS ================= -->
+      <section id="pane-logs" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>Консоль сервера (Live Server.log)</span>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <label style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; user-select: none;">
+                <input type="checkbox" id="autoScroll" class="custom-check" checked> Автопрокрутка
+              </label>
+              <button class="btn btn-sm" onclick="fetchLogs()">Обновить</button>
+            </div>
+          </div>
+
+          <div class="terminal" id="terminalLog">Загрузка логов...</div>
+
+          <div style="display: flex; gap: 8px; margin-top: 12px;">
+            <input type="text" id="consoleCmdInput" placeholder="Команда консоли BeamMP (say, kick, status, help...)" class="input-field" style="font-family: var(--mono);" onkeydown="if(event.key==='Enter') sendConsoleCmd()">
+            <button class="btn btn-primary" onclick="sendConsoleCmd()">Отправить</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: CONFIG ================= -->
+      <section id="pane-events" class="tab-pane">
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="card-title">
+            <span>Бомж-заезд / Ивент-рулетка (одна тачка на всех)</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="triggerEventAction('start_race')">🚀 Старт (текущий финиш)</button>
+              <button class="btn" style="background: rgba(16,185,129,0.2); color: #34d399; border-color: rgba(16,185,129,0.4);" onclick="triggerEventAction('start_random_race')">🎯 Рандом-финиш + Старт</button>
+              <button class="btn" style="background: rgba(59,130,246,0.18); color: #60a5fa; border-color: rgba(59,130,246,0.35);" onclick="triggerEventAction('roll_car')">🎲 Только тачку</button>
+              <button class="btn btn-danger" onclick="triggerEventAction('stop_race')">⏹ Стоп</button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:14px;">
+            <div style="background: rgba(255,255,255,0.03); padding:10px 12px; border-radius:8px; border:1px solid var(--border);">
+              <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px;">Статус заезда</div>
+              <div id="ev-phase-text" style="font-size:14px; font-weight:600;">Ожидание</div>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); padding:10px 12px; border-radius:8px; border:1px solid var(--border);">
+              <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px;">Выпавшая тачка</div>
+              <div id="ev-car-text" style="font-size:14px; font-weight:600; color:#60a5fa;">—</div>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); padding:10px 12px; border-radius:8px; border:1px solid var(--border);">
+              <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px;">Точка финиша (в игре: /setfinish)</div>
+              <div id="ev-finish-text" style="font-size:13px; font-family:var(--mono);">Не задана</div>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--border);">
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="ev-allow-repair" onchange="saveEventsPool(true)">
+              <span>Разрешить починку (R / Insert) во время заезда</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="ev-random-start" checked onchange="saveEventsPool(true)">
+              <span>Общий рандом-старт (1–4 км от финиша)</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="ev-bomzh-filter" checked onchange="saveEventsPool(true)">
+              <span>Только базовые / убитые (без drag/race/мощных)</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
+              <span>Столкновения:</span>
+              <select id="ev-collision-mode" class="input-field" style="width:auto; padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <option value="off">Выкл</option>
+                <option value="penalty">Штраф +10с</option>
+                <option value="disq">Дисквалификация</option>
+              </select>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
+              <span>Радиус финиша (м):</span>
+              <input type="number" id="ev-finish-radius" value="15" min="5" max="150" class="input-field" style="width:72px; padding:4px 8px;" onchange="saveEventsPool(true)">
+            </label>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <span style="font-size:12px; color:var(--text-muted);">Рандом финиш:</span>
+              <select id="ev-rf-mode" class="input-field" style="width:auto; padding:4px 8px; font-size:12px;">
+                <option value="auto">Авто (Дороги + Места)</option>
+                <option value="road">Только на дороге</option>
+                <option value="poi">Только места карты</option>
+              </select>
+              <button class="btn btn-sm" onclick="triggerEventAction('random_finish')">📍 Выбрать рандом</button>
+            </div>
+            <div style="margin-left:auto; display:flex; gap:6px; align-items:center;">
+              <input type="text" id="ev-manual-xyz" placeholder="X, Y, Z вручную" class="input-field" style="width:155px; padding:4px 8px; font-size:12px;">
+              <button class="btn btn-sm" onclick="setFinishManual()">Задать</button>
+            </div>
+          </div>
+
+          <div id="ev-participants-box" style="margin-top:12px; display:none;">
+            <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Участники и результаты:</div>
+            <div id="ev-participants-list" style="display:flex; flex-direction:column; gap:4px; font-size:13px;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано)</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-primary btn-sm" onclick="saveEventsPool(false)">💾 Сохранить пул</button>
+            </div>
+          </div>
+          <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
+            Тяжёлая техника, грузовики, автобусы и прицепы исключены. Выбери галочками, какие модовые и стоковые машины могут выпадать в рулетке.
+          </p>
+
+          <div style="margin-bottom:18px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <strong style="font-size:13px;">Модовые машины с сервера</strong>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm" onclick="toggleAllModsPool(true, true)">Только легковые моды</button>
+                <button class="btn btn-sm" onclick="toggleAllModsPool(false, false)">Снять все моды</button>
+              </div>
+            </div>
+            <div id="ev-mods-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap:8px;"></div>
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <strong style="font-size:13px;">Стоковые машины BeamNG (курируемый список)</strong>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm" onclick="toggleAllVanillaPool(true)">Выбрать все стоковые</button>
+                <button class="btn btn-sm" onclick="toggleAllVanillaPool(false)">Снять все стоковые</button>
+              </div>
+            </div>
+            <div id="ev-vanilla-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:8px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pane-config" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>Редактор ServerConfig.toml</span>
+            <button class="btn btn-primary" onclick="saveConfig()">Сохранить и перезагрузить</button>
+          </div>
+          <textarea id="configTextarea" class="input-field" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- PLUGIN FILE EDITOR MODAL -->
+  <div class="modal-overlay" id="pluginEditorModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span id="modalEditorTitle">Редактирование плагина</span>
+        <button class="btn btn-sm" onclick="closePluginEditorModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <span style="font-size: 11px; color: var(--text-muted); font-family: var(--mono);" id="modalEditorPath">file</span>
+          <select id="modalFileSelect" class="input-field" style="width: auto; padding: 3px 8px; font-size: 11px;" onchange="loadPluginFile(this.value)">
+          </select>
+        </div>
+        <textarea id="modalEditorContent" class="input-field" style="height: 380px; font-family: var(--mono); font-size: 12px; line-height: 1.4;"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm" onclick="closePluginEditorModal()">Отмена</button>
+        <button class="btn btn-primary btn-sm" onclick="saveCurrentPluginFile()">Сохранить изменения</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container"></div>
+
+  <script>
+    // State
+    let isFrozen = false;
+    let currentInGameTime = '12:00';
+    let currentServerMap = '';
+    
+    // Mods State
+    let rawActiveMods = [];
+    let rawDisabledMods = [];
+    let rawBackupMods = [];
+    let currentFilter = 'all'; // 'all', 'active', 'disabled', 'backup'
+    let selectedMods = new Set();
+    let sortCol = 'name';
+    let sortDir = 'asc';
+
+    // Server Plugins State
+    let serverPlugins = [];
+    let currentEditingPlugin = null;
+
+    // Folder Sync State
+    let syncSelectedFiles = [];
+    let syncFilesToUpload = [];
+
+    function toast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const t = document.createElement('div');
+      t.className = `toast toast-${type}`;
+      t.innerText = msg;
+      container.appendChild(t);
+      setTimeout(() => { t.remove(); }, 3500);
+    }
+
+    // Navigation Switcher
+    function switchNavTab(tabId) {
+      document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
+
+      const navEl = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
+      if (navEl) navEl.classList.add('active');
+
+      const paneEl = document.getElementById(`pane-${tabId}`);
+      if (paneEl) paneEl.classList.add('active');
+
+      if (tabId === 'status') { fetchStatusLogs(); }
+      if (tabId === 'maps') { fetchMaps(); }
+      if (tabId === 'mods') { fetchMods(); }
+      if (tabId === 'server-mods') { fetchServerPlugins(); }
+      if (tabId === 'logs') { fetchLogs(); }
+      if (tabId === 'config') { fetchConfig(); }
+      if (tabId === 'time') { fetchChronosConfig(); }
+      if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); }
+    }
+
+    function formatMapName(path) {
+      if (!path) return 'Не выбрана';
+      const m = path.match(/\/levels\/([^/]+)\//);
+      if (m && m[1]) {
+        return m[1].replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+      }
+      return path;
+    }
+
+    // Status Polling
+    async function updateStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const d = await res.json();
+
+        // Online / Offline
+        const sbBadge = document.getElementById('sidebar-status-badge');
+        const sbText = document.getElementById('sidebar-status-text');
+        const statPill = document.getElementById('stat-online-pill');
+        const statText = document.getElementById('stat-status-text');
+
+        if (d.online) {
+          sbBadge.className = 'badge-status badge-online';
+          sbText.innerText = 'ONLINE';
+          statPill.className = 'badge-status badge-online';
+          statText.innerText = 'ONLINE';
+        } else {
+          sbBadge.className = 'badge-status badge-offline';
+          sbText.innerText = 'OFFLINE';
+          statPill.className = 'badge-status badge-offline';
+          statText.innerText = 'OFFLINE';
+        }
+
+        // Server name & Players
+        document.getElementById('header-server-name').innerText = d.server_name;
+        document.getElementById('overview-players').innerText = `${d.players} / ${d.max_players}`;
+
+        // Map
+        currentServerMap = d.map;
+        const mapName = formatMapName(d.map);
+        document.getElementById('overview-map').innerText = mapName;
+        document.getElementById('overview-map-sub').innerText = d.map;
+
+        // Time
+        currentInGameTime = d.time;
+        isFrozen = d.frozen;
+        document.getElementById('nav-time-badge').innerText = d.time;
+        document.getElementById('overview-time').innerText = d.time;
+        document.getElementById('time-hero-clock').innerText = d.time;
+        
+        const frLabel = d.frozen ? 'ЗАМОРОЖЕНО' : 'СИНХРОНИЗИРОВАНО';
+        document.getElementById('overview-frozen-label').innerText = frLabel;
+        document.getElementById('btn-time-freeze-toggle').innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
+        document.getElementById('btn-quick-freeze').innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
+
+        updatePhaseBadge(d.time);
+
+        // Mods counts
+        const actCount = d.active_mods_count || 0;
+        const disCount = d.disabled_mods_count || 0;
+        const srvCount = d.active_server_mods || 0;
+
+        document.getElementById('nav-mods-count').innerText = actCount;
+        document.getElementById('nav-server-mods-count').innerText = srvCount;
+        document.getElementById('overview-mods').innerText = `${actCount} активных`;
+        document.getElementById('overview-mods-sub').innerText = `${disCount} отключено • ${srvCount} плагинов`;
+
+        // Hardware Vitals
+        document.getElementById('sb-cpu-text').innerText = `${d.cpu}%`;
+        document.getElementById('sb-cpu-bar').style.width = `${Math.min(d.cpu, 100)}%`;
+        document.getElementById('stat-cpu-val').innerText = `${d.cpu}% CPU`;
+        document.getElementById('stat-cpu-bar-fill').style.width = `${Math.min(d.cpu, 100)}%`;
+
+        document.getElementById('sb-ram-text').innerText = `${d.memory_mb} MB`;
+        document.getElementById('sb-ram-bar').style.width = `${Math.min((d.memory_mb / 2048) * 100, 100)}%`;
+        document.getElementById('stat-ram-val').innerText = `${d.memory_mb} MB RAM`;
+        document.getElementById('stat-ram-bar-fill').style.width = `${Math.min((d.memory_mb / 2048) * 100, 100)}%`;
+
+        if (d.disk) {
+          document.getElementById('sb-disk-text').innerText = `${d.disk.free_str} free`;
+          document.getElementById('sb-disk-bar').style.width = `${d.disk.percent}%`;
+          if (d.disk.percent > 85) document.getElementById('sb-disk-bar').className = 'vital-fill danger';
+          else if (d.disk.percent > 70) document.getElementById('sb-disk-bar').className = 'vital-fill warning';
+
+          document.getElementById('stat-disk-val').innerText = `${d.disk.free_str} свободно`;
+          document.getElementById('stat-disk-bar-fill').style.width = `${d.disk.percent}%`;
+          document.getElementById('stat-disk-detail').innerText = `Использовано: ${d.disk.used_str} из ${d.disk.total_str} (${d.disk.percent}%)`;
+        }
+
+        document.getElementById('overview-uptime').innerText = `Uptime: ${d.uptime}`;
+
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function updatePhaseBadge(timeStr) {
+      if (!timeStr) return;
+      const parts = timeStr.split(':');
+      const h = parseInt(parts[0], 10);
+      let phase = 'ДЕНЬ';
+      if (h >= 0 && h < 5) phase = 'ПОЛНОЧЬ';
+      else if (h >= 5 && h < 8) phase = 'РАССВЕТ';
+      else if (h >= 8 && h < 17) phase = 'ПОЛДЕНЬ';
+      else if (h >= 17 && h < 20) phase = 'ЗАКАТ';
+      else if (h >= 20) phase = 'СУМЕРКИ';
+
+      const badge = document.getElementById('time-phase-badge');
+      if (badge) badge.innerText = isFrozen ? `${phase} (ЗАМОРОЖЕНО)` : phase;
+    }
+
+    setInterval(updateStatus, 2000);
+    updateStatus();
+
+    // Server Actions
+    async function serverAction(action) {
+      if (!confirm(`Вы действительно хотите выполнить действие: ${action.toUpperCase()}?`)) return;
+      toast(`Команда: ${action}...`, 'info');
+      try {
+        const res = await fetch('/api/server/action', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action})
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast(`Сервер: ${action} выполнен успешно!`, 'success');
+          setTimeout(updateStatus, 1500);
+        } else {
+          toast(`Ошибка: ${d.error}`, 'error');
+        }
+      } catch (e) {
+        toast('Ошибка соединения', 'error');
+      }
+    }
+
+    // ================= TIME LOGIC =================
+    async function setTimeVal(val) {
+      toast(`Установка времени: ${val}...`, 'info');
+      try {
+        const res = await fetch('/api/time', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action: 'settime', value: val})
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast(`Время установлено: ${val}`, 'success');
+          updateStatus();
+        }
+      } catch (e) {
+        toast('Ошибка установки времени', 'error');
+      }
+    }
+
+    async function toggleFreeze() {
+      const action = isFrozen ? 'unfreeze' : 'freeze';
+      toast(isFrozen ? 'Разморозка времени...' : 'Заморозка времени...', 'info');
+      try {
+        await fetch('/api/time', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action})
+        });
+        updateStatus();
+      } catch (e) {
+        toast('Ошибка хода времени', 'error');
+      }
+    }
+
+    function stepTimeMinutes(minsToAdd) {
+      if (!currentInGameTime) return;
+      const parts = currentInGameTime.split(':');
+      let totalMins = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10) + minsToAdd;
+      totalMins = (totalMins % 1440 + 1440) % 1440;
+      const h = Math.floor(totalMins / 60).toString().padStart(2, '0');
+      const m = (totalMins % 60).toString().padStart(2, '0');
+      setTimeVal(`${h}:${m}`);
+    }
+
+    function onSliderChange(mins) {
+      const h = Math.floor(mins / 60).toString().padStart(2, '0');
+      const m = (mins % 60).toString().padStart(2, '0');
+      document.getElementById('slider-preview-time').innerText = `Выбрано: ${h}:${m}`;
+      document.getElementById('time-hero-clock').innerText = `${h}:${m}`;
+    }
+
+    function applySliderTime() {
+      const mins = document.getElementById('timeSlider').value;
+      const h = Math.floor(mins / 60).toString().padStart(2, '0');
+      const m = (mins % 60).toString().padStart(2, '0');
+      setTimeVal(`${h}:${m}`);
+    }
+
+    async function syncTimeNow() {
+      toast('Синхронизация отправлена игрокам', 'info');
+      await fetch('/api/console', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({command: 'chronos-sync'})
+      });
+    }
+
+    async function fetchChronosConfig() {
+      try {
+        const res = await fetch('/api/time/config');
+        const d = await res.json();
+        document.getElementById('chronosConfigText').value = d.content;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function saveChronosConfig() {
+      const content = document.getElementById('chronosConfigText').value;
+      toast('Сохранение конфигурации Chronos...', 'info');
+      try {
+        const res = await fetch('/api/time/config', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({content})
+        });
+        const d = await res.json();
+        if (d.success) toast('Настройки времени применены!', 'success');
+      } catch (e) {
+        toast('Ошибка сохранения настроек времени', 'error');
+      }
+    }
+
+    // ================= MAPS LOGIC =================
+    async function fetchMaps() {
+      try {
+        const res = await fetch('/api/maps');
+        const d = await res.json();
+        currentServerMap = d.current_map;
+        document.getElementById('maps-current-display').innerText = formatMapName(d.current_map);
+        document.getElementById('maps-current-path').innerText = d.current_map;
+        document.getElementById('customMapInput').value = d.current_map;
+
+        const sel = document.getElementById('mapSelect');
+        sel.innerHTML = '';
+
+        if (d.mod_maps && d.mod_maps.length > 0) {
+          const modGroup = document.createElement('optgroup');
+          modGroup.label = 'КАРТЫ ИЗ УСТАНОВЛЕННЫХ МОДОВ';
+          d.mod_maps.forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m.path;
+            opt.innerText = m.name;
+            if (m.path === d.current_map) opt.selected = true;
+            modGroup.appendChild(opt);
+          });
+          sel.appendChild(modGroup);
+        }
+
+        const stockGroup = document.createElement('optgroup');
+        stockGroup.label = 'СТАНДАРТНЫЕ КАРТЫ BEAMNG';
+        d.stock_maps.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = m.path;
+          opt.innerText = m.name;
+          if (m.path === d.current_map) opt.selected = true;
+          stockGroup.appendChild(opt);
+        });
+        sel.appendChild(stockGroup);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function onMapSelectChange(val) {
+      if (val) document.getElementById('customMapInput').value = val;
+    }
+
+    async function applySelectedMap() {
+      const mapPath = document.getElementById('customMapInput').value.trim();
+      if (!mapPath) return toast('Укажите путь к карте', 'error');
+      const restart = document.getElementById('restartAfterMapChange').checked;
+      if (!confirm(`Установить карту "${formatMapName(mapPath)}"${restart ? ' и перезагрузить сервер' : ''}?`)) return;
+
+      toast('Применение новой карты...', 'info');
+      try {
+        const res = await fetch('/api/maps/set', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({map: mapPath, restart})
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast('Карта успешно установлена!', 'success');
+          fetchMaps();
+          setTimeout(updateStatus, 1500);
+        }
+      } catch (e) {
+        toast('Ошибка применения карты', 'error');
+      }
+    }
+
+    // ================= CLIENT MODS & BULK ACTIONS =================
+    async function fetchMods() {
+      try {
+        const res = await fetch('/api/mods');
+        const d = await res.json();
+        rawActiveMods = d.active_mods || [];
+        rawDisabledMods = d.disabled_mods || [];
+        rawBackupMods = d.backups || [];
+
+        document.getElementById('fc-all').innerText = rawActiveMods.length + rawDisabledMods.length;
+        document.getElementById('fc-active').innerText = rawActiveMods.length;
+        document.getElementById('fc-disabled').innerText = rawDisabledMods.length;
+        document.getElementById('fc-backup').innerText = rawBackupMods.length;
+        document.getElementById('mods-count-total-header').innerText = rawActiveMods.length + rawDisabledMods.length;
+
+        renderCurrentModsView();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function setModsFilter(f) {
+      currentFilter = f;
+      document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById(`filter-btn-${f}`).classList.add('active');
+      renderCurrentModsView();
+    }
+
+    function onModSearchInput() {
+      renderCurrentModsView();
+    }
+
+    function getFilteredModsList() {
+      let list = [];
+      if (currentFilter === 'all') {
+        list = [...rawActiveMods, ...rawDisabledMods];
+      } else if (currentFilter === 'active') {
+        list = [...rawActiveMods];
+      } else if (currentFilter === 'disabled') {
+        list = [...rawDisabledMods];
+      } else if (currentFilter === 'backup') {
+        list = [...rawBackupMods];
+      }
+
+      const q = (document.getElementById('modSearch').value || '').trim().toLowerCase();
+      if (q) {
+        list = list.filter(m => m.name.toLowerCase().includes(q));
+      }
+
+      // Sort
+      list.sort((a, b) => {
+        let valA, valB;
+        if (sortCol === 'name') {
+          return sortDir === 'asc' 
+            ? a.name.localeCompare(b.name, undefined, {numeric: true}) 
+            : b.name.localeCompare(a.name, undefined, {numeric: true});
+        } else if (sortCol === 'size') {
+          valA = a.size || 0; valB = b.size || 0;
+          return sortDir === 'asc' ? valA - valB : valB - valA;
+        } else if (sortCol === 'mtime') {
+          valA = a.mtime_ts || 0; valB = b.mtime_ts || 0;
+          return sortDir === 'asc' ? valA - valB : valB - valA;
+        }
+        return 0;
+      });
+
+      return list;
+    }
+
+    function setSortCol(col) {
+      if (sortCol === col) {
+        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortCol = col;
+        sortDir = (col === 'mtime' || col === 'size') ? 'desc' : 'asc';
+      }
+      updateSortHeaderUI();
+      renderCurrentModsView();
+    }
+
+    function updateSortHeaderUI() {
+      ['name', 'size', 'mtime'].forEach(c => {
+        const th = document.getElementById(`th-mod-${c}`);
+        const ind = document.getElementById(`sort-ind-${c}`);
+        if (!th || !ind) return;
+        if (sortCol === c) {
+          th.classList.add('active-sort');
+          ind.innerText = sortDir === 'asc' ? '▲' : '▼';
+        } else {
+          th.classList.remove('active-sort');
+          ind.innerText = '↕';
+        }
+      });
+    }
+
+    function renderCurrentModsView() {
+      const list = getFilteredModsList();
+      const tbody = document.getElementById('modsTableBody');
+
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 18px;">Моды не найдены</td></tr>';
+        updateSelectionUI();
+        return;
+      }
+
+      tbody.innerHTML = list.map(m => {
+        const isChecked = selectedMods.has(m.name);
+        const isBackup = currentFilter === 'backup';
+        const isAct = m.enabled === true;
+
+        const statusBadge = isBackup
+          ? '<span class="badge-mod-dis">БЭКАП</span>'
+          : (isAct ? '<span class="badge-mod-act">АКТИВЕН</span>' : '<span class="badge-mod-dis">ОТКЛЮЧЕН</span>');
+
+        const toggleBtn = isBackup 
+          ? `<button class="btn btn-sm btn-success" onclick="restoreBackup('${escapeJs(m.name)}')">Восстановить</button>`
+          : `<button class="btn btn-sm ${isAct ? '' : 'btn-success'}" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct})">${isAct ? '⏸ Отключить' : '▶ Включить'}</button>`;
+
+        return `
+          <tr>
+            <td style="text-align: center;">
+              <input type="checkbox" class="custom-check row-mod-check" data-name="${escapeHtml(m.name)}" ${isChecked ? 'checked' : ''} onchange="onRowCheckChange('${escapeJs(m.name)}', this.checked)">
+            </td>
+            <td><strong style="color: #ffffff;">${escapeHtml(m.name)}</strong></td>
+            <td style="color: #a1a1aa;">${m.size_str}</td>
+            <td style="color: var(--text-dim);">${m.mtime}</td>
+            <td>${statusBadge}</td>
+            <td style="text-align: right; display: flex; justify-content: flex-end; gap: 5px;">
+              ${toggleBtn}
+              <a href="/api/mods/download/${encodeURIComponent(m.name)}" class="btn btn-sm" title="Скачать">⬇</a>
+              <button class="btn btn-danger btn-sm" onclick="deleteSingleMod('${escapeJs(m.name)}')">✕</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      updateSelectionUI();
+    }
+
+    // Selection Logic
+    function onRowCheckChange(name, checked) {
+      if (checked) selectedMods.add(name);
+      else selectedMods.delete(name);
+      updateSelectionUI();
+    }
+
+    function toggleSelectAllMods(checked) {
+      const list = getFilteredModsList();
+      if (checked) {
+        list.forEach(m => selectedMods.add(m.name));
+      } else {
+        list.forEach(m => selectedMods.delete(m.name));
+      }
+      renderCurrentModsView();
+    }
+
+    function updateSelectionUI() {
+      const cnt = selectedMods.size;
+      document.getElementById('selectedModsCount').innerText = cnt;
+      const list = getFilteredModsList();
+      const allCheck = document.getElementById('selectAllCheckbox');
+      if (list.length > 0 && list.every(m => selectedMods.has(m.name))) {
+        allCheck.checked = true;
+      } else {
+        allCheck.checked = false;
+      }
+    }
+
+    // Single Toggle
+    async function toggleSingleMod(filename, enable) {
+      try {
+        const res = await fetch('/api/mods/toggle', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({filename, enable, restart: true})
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast(`Мод ${filename}: ${enable ? 'включен' : 'отключен'}`, 'success');
+          fetchMods();
+        }
+      } catch (e) {
+        toast('Ошибка переключения мода', 'error');
+      }
+    }
+
+    // Batch Action
+    async function batchAction(action) {
+      if (selectedMods.size === 0) {
+        toast('Выберите хотя бы один мод чекбоксом', 'warning');
+        return;
+      }
+
+      const names = Array.from(selectedMods);
+      const isBackup = currentFilter === 'backup';
+      const actionLabels = {
+        'enable': 'включить',
+        'disable': 'отключить',
+        'delete': isBackup ? 'удалить из бэкапов (активные моды затронуты не будут)' : 'безвозвратно удалить',
+        'backup': 'переместить в бэкап'
+      };
+
+      if (!confirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`)) return;
+
+      toast(`Обработка ${names.length} модов...`, 'info');
+      try {
+        const res = await fetch('/api/mods/batch-action', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            action, 
+            filenames: names, 
+            location: isBackup ? 'backup' : 'client',
+            restart: !isBackup
+          })
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast(`Успешно обработано: ${d.processed} модов!`, 'success');
+          selectedMods.clear();
+          fetchMods();
+        }
+      } catch (e) {
+        toast('Ошибка групповой операции', 'error');
+      }
+    }
+
+    async function deleteSingleMod(filename) {
+      const isBackup = currentFilter === 'backup';
+      const promptText = isBackup 
+        ? `Удалить бэкап "${filename}"? (активный мод на сервере затронут НЕ будет)` 
+        : `Удалить мод "${filename}" с сервера?`;
+
+      if (!confirm(promptText)) return;
+      try {
+        await fetch('/api/mods/delete-permanent', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            filename, 
+            location: isBackup ? 'backup' : 'client', 
+            restart: !isBackup
+          })
+        });
+        selectedMods.delete(filename);
+        toast(`${isBackup ? 'Бэкап' : 'Мод'} ${filename} удален`, 'success');
+        fetchMods();
+      } catch (e) {
+        toast('Ошибка удаления', 'error');
+      }
+    }
+
+    async function restoreBackup(filename) {
+      try {
+        await fetch('/api/mods/restore', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({filename, restart: true})
+        });
+        toast(`${filename} восстановлен!`, 'success');
+        fetchMods();
+      } catch (e) {
+        toast('Ошибка восстановления', 'error');
+      }
+    }
+
+    async function uploadSingleMod(file) {
+      if (!file) return;
+      toast(`Загрузка ${file.name}...`, 'info');
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('restart', 'true');
+      try {
+        const res = await fetch('/api/mods/upload', {method: 'POST', body: formData});
+        const d = await res.json();
+        if (d.success) {
+          toast(`Мод ${d.filename} загружен!`, 'success');
+          fetchMods();
+        }
+      } catch (e) {
+        toast('Ошибка загрузки', 'error');
+      }
+    }
+
+    // Folder Sync
+    async function onSyncFolderSelected(fileList) {
+      if (!fileList || fileList.length === 0) return;
+      const filesInfo = [];
+      syncSelectedFiles = [];
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i];
+        if (file.name.endsWith('.zip')) {
+          syncSelectedFiles.push(file);
+          filesInfo.push({name: file.name, size: file.size, mtime: Math.floor(file.lastModified / 1000)});
+        }
+      }
+
+      if (filesInfo.length === 0) return toast('В папке нет .zip модов', 'warning');
+      toast(`Сравнение ${filesInfo.length} модов...`, 'info');
+
+      try {
+        const res = await fetch('/api/mods/sync-diff', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({files: filesInfo})
+        });
+        const diff = await res.json();
+        renderSyncDiff(diff);
+      } catch (e) {
+        toast('Ошибка сравнения', 'error');
+      }
+    }
+
+    function renderSyncDiff(diff) {
+      const panel = document.getElementById('syncDiffPanel');
+      panel.style.display = 'block';
+      syncFilesToUpload = diff.to_upload;
+
+      const summary = document.getElementById('syncDiffSummary');
+      summary.innerHTML = diff.to_upload.length > 0 
+        ? `К передаче: <span style="color: #60a5fa;">${diff.to_upload.length} модов</span> (${diff.to_upload_size_str}) • Актуально: ${diff.already_synced.length}`
+        : `Все ${diff.already_synced.length} модов уже синхронизированы!`;
+
+      document.getElementById('syncDiskInfo').innerHTML = `Свободно на сервере: <strong>${diff.disk_free_str}</strong>`;
+      document.getElementById('btnStartSync').style.display = diff.to_upload.length > 0 ? 'inline-flex' : 'none';
+
+      const tbody = document.getElementById('syncDiffTableBody');
+      if (diff.to_upload.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--text-muted); padding: 12px;">Все файлы актуальны</td></tr>';
+        return;
+      }
+      tbody.innerHTML = diff.to_upload.map(item => `
+        <tr>
+          <td><strong style="color: #ffffff;">${escapeHtml(item.name)}</strong></td>
+          <td style="color: #a1a1aa;">${item.size_str}</td>
+          <td><span class="badge-mod-act">${item.status_label}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    function cancelSyncDiff() {
+      document.getElementById('syncDiffPanel').style.display = 'none';
+      document.getElementById('folderSyncInput').value = '';
+      syncFilesToUpload = [];
+      syncSelectedFiles = [];
+    }
+
+    async function startSyncProcess() {
+      if (syncFilesToUpload.length === 0) return;
+      const fileMap = {};
+      for (const f of syncSelectedFiles) fileMap[f.name] = f;
+
+      document.getElementById('syncProgressContainer').style.display = 'block';
+      document.getElementById('btnStartSync').disabled = true;
+
+      const total = syncFilesToUpload.length;
+      for (let i = 0; i < total; i++) {
+        const item = syncFilesToUpload[i];
+        const fileObj = fileMap[item.name];
+        if (!fileObj) continue;
+
+        document.getElementById('syncCurrentFile').innerText = `[${i + 1}/${total}] ${item.name} (${item.size_str})`;
+        const pct = Math.round((i / total) * 100);
+        document.getElementById('syncProgressFill').style.width = `${pct}%`;
+        document.getElementById('syncProgressStats').innerText = `${pct}%`;
+
+        const formData = new FormData();
+        formData.append('file', fileObj);
+        formData.append('restart', (i === total - 1) ? 'true' : 'false');
+        try {
+          await fetch('/api/mods/upload', {method: 'POST', body: formData});
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
+      document.getElementById('syncProgressFill').style.width = '100%';
+      document.getElementById('syncProgressStats').innerText = '100%';
+      toast(`Синхронизировано ${total} модов!`, 'success');
+      setTimeout(() => { cancelSyncDiff(); fetchMods(); }, 1500);
+    }
+
+    // ================= SERVER PLUGINS =================
+    async function fetchServerPlugins() {
+      try {
+        const res = await fetch('/api/server-plugins');
+        const d = await res.json();
+        serverPlugins = d.plugins || [];
+        renderServerPluginsTable();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function renderServerPluginsTable() {
+      const tbody = document.getElementById('serverPluginsTableBody');
+      if (serverPlugins.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Серверные плагины не найдены</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = serverPlugins.map(p => {
+        const isAct = p.enabled === true;
+        const statusBadge = isAct 
+          ? '<span class="badge-mod-act">ВКЛЮЧЕН</span>' 
+          : '<span class="badge-mod-dis">ОТКЛЮЧЕН</span>';
+
+        return `
+          <tr>
+            <td><strong style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
+            <td style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(p.desc)}</td>
+            <td style="color: #a1a1aa;">${p.size_str}</td>
+            <td>${statusBadge}</td>
+            <td style="text-align: right; display: flex; justify-content: flex-end; gap: 6px;">
+              <button class="btn btn-sm ${isAct ? '' : 'btn-success'}" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})">
+                ${isAct ? '⏸ Отключить' : '▶ Включить'}
+              </button>
+              <button class="btn btn-sm" onclick="openPluginEditorModal('${escapeJs(p.name)}')">⚙ Файлы</button>
+              <button class="btn btn-danger btn-sm" onclick="deleteServerPlugin('${escapeJs(p.name)}')">✕</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function toggleServerPlugin(name, enable) {
+      try {
+        const res = await fetch('/api/server-plugins/toggle', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({name, enable, restart: true})
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast(`Плагин ${name}: ${enable ? 'включен' : 'отключен'}`, 'success');
+          fetchServerPlugins();
+          updateStatus();
+        }
+      } catch (e) {
+        toast('Ошибка изменения статуса плагина', 'error');
+      }
+    }
+
+    async function deleteServerPlugin(name) {
+      if (!confirm(`Безвозвратно удалить плагин "${name}" с сервера?`)) return;
+      try {
+        await fetch('/api/server-plugins/batch', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action: 'delete', names: [name], restart: true})
+        });
+        toast(`Плагин ${name} удален`, 'success');
+        fetchServerPlugins();
+      } catch (e) {
+        toast('Ошибка удаления плагина', 'error');
+      }
+    }
+
+    async function uploadServerPlugin(file) {
+      if (!file) return;
+      toast(`Загрузка плагина ${file.name}...`, 'info');
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('restart', 'true');
+      try {
+        const res = await fetch('/api/server-plugins/upload', {method: 'POST', body: formData});
+        const d = await res.json();
+        if (d.success) {
+          toast(`Плагин ${d.name} установлен!`, 'success');
+          fetchServerPlugins();
+        }
+      } catch (e) {
+        toast('Ошибка загрузки плагина', 'error');
+      }
+    }
+
+    // Server Plugin Editor Modal
+    function openPluginEditorModal(pluginName) {
+      currentEditingPlugin = pluginName;
+      const p = serverPlugins.find(x => x.name === pluginName);
+      if (!p) return;
+
+      document.getElementById('modalEditorTitle').innerText = `Редактор плагина: ${pluginName}`;
+      const sel = document.getElementById('modalFileSelect');
+      sel.innerHTML = p.files.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
+
+      const defaultFile = p.files.includes('config.lua') ? 'config.lua' : (p.files[0] || 'main.lua');
+      sel.value = defaultFile;
+      loadPluginFile(defaultFile);
+
+      document.getElementById('pluginEditorModal').style.display = 'flex';
+    }
+
+    function closePluginEditorModal() {
+      document.getElementById('pluginEditorModal').style.display = 'none';
+      currentEditingPlugin = null;
+    }
+
+    async function loadPluginFile(filename) {
+      if (!currentEditingPlugin) return;
+      document.getElementById('modalEditorPath').innerText = `${currentEditingPlugin}/${filename}`;
+      try {
+        const res = await fetch(`/api/server-plugins/file?plugin=${encodeURIComponent(currentEditingPlugin)}&file=${encodeURIComponent(filename)}`);
+        const d = await res.json();
+        document.getElementById('modalEditorContent').value = d.content || '';
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function saveCurrentPluginFile() {
+      if (!currentEditingPlugin) return;
+      const filename = document.getElementById('modalFileSelect').value;
+      const content = document.getElementById('modalEditorContent').value;
+      toast('Сохранение файла плагина...', 'info');
+      try {
+        const res = await fetch('/api/server-plugins/file', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({plugin: currentEditingPlugin, file: filename, content, restart: true})
+        });
+        const d = await res.json();
+        if (d.success) {
+          toast(`Файл ${filename} сохранен и применен!`, 'success');
+          closePluginEditorModal();
+        }
+      } catch (e) {
+        toast('Ошибка сохранения файла', 'error');
+      }
+    }
+
+    // ================= STATUS LOGS & CHAT =================
+    async function fetchStatusLogs() {
+      try {
+        const res = await fetch('/api/logs?lines=20');
+        const d = await res.json();
+        const el = document.getElementById('statusLogPreview');
+        el.innerHTML = d.lines.slice(-14).map(formatLogLine).join('');
+        el.scrollTop = el.scrollHeight;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function sendQuickChatFromStatus() {
+      const inp = document.getElementById('quickChatInput');
+      const msg = inp.value.trim();
+      if (!msg) return;
+      try {
+        await fetch('/api/chat', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({message: msg})
+        });
+        toast('Сообщение отправлено в чат', 'success');
+        inp.value = '';
+      } catch (e) {
+        toast('Ошибка отправки сообщения', 'error');
+      }
+    }
+
+    async function sendChatMessage() {
+      const inp = document.getElementById('chatInput');
+      const msg = inp.value.trim();
+      if (!msg) return;
+      try {
+        await fetch('/api/chat', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({message: msg})
+        });
+        toast('Сообщение отправлено в чат', 'success');
+        inp.value = '';
+      } catch (e) {
+        toast('Ошибка отправки', 'error');
+      }
+    }
+
+    function sendQuickChat(msg) {
+      document.getElementById('chatInput').value = msg;
+      sendChatMessage();
+    }
+
+    // Full Console & Logs
+    async function fetchLogs() {
+      try {
+        const res = await fetch('/api/logs?lines=150');
+        const d = await res.json();
+        const term = document.getElementById('terminalLog');
+        term.innerHTML = d.lines.map(formatLogLine).join('');
+        if (document.getElementById('autoScroll').checked) {
+          term.scrollTop = term.scrollHeight;
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function formatLogLine(line) {
+      let cls = 'log-line';
+      if (line.includes('[INFO]')) cls += ' log-info';
+      else if (line.includes('[LUA]')) cls += ' log-lua';
+      else if (line.includes('[CHAT]')) cls += ' log-chat';
+      else if (line.includes('[WARN]')) cls += ' log-warn';
+      else if (line.includes('[ERROR]')) cls += ' log-err';
+      return `<div class="${cls}">${escapeHtml(line)}</div>`;
+    }
+
+    setInterval(() => {
+      if (document.getElementById('pane-logs').classList.contains('active')) fetchLogs();
+      if (document.getElementById('pane-status').classList.contains('active')) fetchStatusLogs();
+    }, 2500);
+
+    async function sendConsoleCmd() {
+      const inp = document.getElementById('consoleCmdInput');
+      const cmd = inp.value.trim();
+      if (!cmd) return;
+      try {
+        await fetch('/api/console', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({command: cmd})
+        });
+        toast(`Команда "${cmd}" отправлена`, 'info');
+        inp.value = '';
+        setTimeout(fetchLogs, 500);
+      } catch (e) {
+        toast('Ошибка отправки команды', 'error');
+      }
+    }
+
+    // Config
+    async function fetchConfig() {
+      try {
+        const res = await fetch('/api/config');
+        const d = await res.json();
+        document.getElementById('configTextarea').value = d.content;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function saveConfig() {
+      const content = document.getElementById('configTextarea').value;
+      toast('Сохранение конфигурации...', 'info');
+      try {
+        const res = await fetch('/api/config', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({content, restart: true})
+        });
+        const d = await res.json();
+        if (d.success) toast('Конфигурация сохранена! Сервер перезагружается.', 'success');
+      } catch (e) {
+        toast('Ошибка сохранения', 'error');
+      }
+    }
+
+    function escapeHtml(text) {
+      return (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function escapeJs(text) {
+      return (text || '').replace(/'/g, "\\'").replace(/"/g, '\\"');
+    }
+
+    // ================= BOMZH-ZAEZD / EVENTS =================
+    let evPoolData = { vanilla: [], mods: [] };
+
+    async function fetchEventsPool() {
+      try {
+        const res = await fetch('/api/events/pool');
+        const d = await res.json();
+        evPoolData = d;
+        document.getElementById('ev-allow-repair').checked = !!d.allow_repair;
+        document.getElementById('ev-random-start').checked = (d.random_start !== false);
+        document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
+        document.getElementById('ev-collision-mode').value = d.collision_mode || 'off';
+        document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
+        renderEventsPool();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function renderEventsPool() {
+      const modsGrid = document.getElementById('ev-mods-grid');
+      const vanGrid = document.getElementById('ev-vanilla-grid');
+
+      if (!evPoolData.mods || evPoolData.mods.length === 0) {
+        modsGrid.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Отдельных модовых машин не найдено</div>';
+      } else {
+        modsGrid.innerHTML = evPoolData.mods.map((m, idx) => `
+          <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid ${m.enabled ? 'rgba(34,197,94,0.4)' : 'var(--border)'}; cursor:pointer;">
+            <input type="checkbox" class="ev-mod-chk" data-id="${escapeHtml(m.id)}" ${m.enabled ? 'checked' : ''} onchange="updatePoolCounter()" style="margin-top:3px;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
+              <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                ${escapeHtml(m.zip)} • ${m.config_count} конф. ${m.is_heavy ? '<span style="color:#f59e0b;">[Тяжёлая]</span>' : ''}
+              </div>
+            </div>
+          </label>
+        `).join('');
+      }
+
+      vanGrid.innerHTML = (evPoolData.vanilla || []).map(v => `
+        <label style="display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid ${v.enabled ? 'rgba(59,130,246,0.4)' : 'var(--border)'}; cursor:pointer;">
+          <input type="checkbox" class="ev-van-chk" data-model="${escapeHtml(v.model)}" ${v.enabled ? 'checked' : ''} onchange="updatePoolCounter()">
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:13px;">${escapeHtml(v.name)}</div>
+            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)}</div>
+          </div>
+        </label>
+      `).join('');
+
+      updatePoolCounter();
+    }
+
+    function updatePoolCounter() {
+      const mCnt = document.querySelectorAll('.ev-mod-chk:checked').length;
+      const vCnt = document.querySelectorAll('.ev-van-chk:checked').length;
+      document.getElementById('ev-pool-count').textContent = (mCnt + vCnt);
+    }
+
+    function toggleAllModsPool(checked, skipHeavy) {
+      document.querySelectorAll('.ev-mod-chk').forEach(chk => {
+        const id = chk.getAttribute('data-id');
+        const item = (evPoolData.mods || []).find(x => x.id === id);
+        if (skipHeavy && item && item.is_heavy) {
+          chk.checked = false;
+        } else {
+          chk.checked = checked;
+        }
+      });
+      updatePoolCounter();
+    }
+
+    function toggleAllVanillaPool(checked) {
+      document.querySelectorAll('.ev-van-chk').forEach(chk => { chk.checked = checked; });
+      updatePoolCounter();
+    }
+
+    async function saveEventsPool(silent) {
+      const enabled_mods = Array.from(document.querySelectorAll('.ev-mod-chk:checked')).map(c => c.getAttribute('data-id'));
+      const enabled_vanilla = Array.from(document.querySelectorAll('.ev-van-chk:checked')).map(c => c.getAttribute('data-model'));
+      const allow_repair = document.getElementById('ev-allow-repair').checked;
+      const random_start = document.getElementById('ev-random-start').checked;
+      const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
+      const collision_mode = document.getElementById('ev-collision-mode').value;
+      const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+
+      try {
+        const res = await fetch('/api/events/pool', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, random_start, bomzh_filter, collision_mode, finish_radius })
+        });
+        const d = await res.json();
+        if (d.success && !silent) {
+          showToast(`Пул сохранён! Активно машин: ${d.active_count}`, 'success');
+        }
+      } catch (e) {
+        if (!silent) showToast('Ошибка сохранения пула', 'error');
+      }
+    }
+
+    async function triggerEventAction(action) {
+      await saveEventsPool(true);
+      const allow_repair = document.getElementById('ev-allow-repair').checked;
+      const random_start = document.getElementById('ev-random-start').checked;
+      const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+      const modeEl = document.getElementById('ev-rf-mode');
+      const mode = modeEl ? modeEl.value : 'auto';
+      try {
+        const res = await fetch('/api/events/action', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ action, allow_repair, random_start, radius, mode })
+        });
+        const d = await res.json();
+        if (d.success) {
+          showToast('Команда отправлена на сервер!', 'success');
+          setTimeout(fetchEventsStatus, 400);
+        } else {
+          showToast(d.error || 'Ошибка команды', 'error');
+        }
+      } catch (e) {
+        showToast('Ошибка сети', 'error');
+      }
+    }
+
+    async function setFinishManual() {
+      const raw = document.getElementById('ev-manual-xyz').value.trim();
+      const parts = raw.split(/[\s,;]+/).map(Number);
+      if (parts.length < 3 || parts.some(isNaN)) {
+        showToast('Введи координаты X, Y, Z (или напиши /setfinish в игре)', 'error');
+        return;
+      }
+      const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+      await fetch('/api/events/action', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ action: 'set_finish', x: parts[0], y: parts[1], z: parts[2], radius })
+      });
+      showToast('Точка финиша обновлена!', 'success');
+      setTimeout(fetchEventsStatus, 400);
+    }
+
+    async function fetchEventsStatus() {
+      try {
+        const res = await fetch('/api/events/status');
+        const d = await res.json();
+        const st = d.state || {};
+        const phaseMap = { idle: 'Ожидание', countdown: 'Отсчёт...', racing: 'Идёт заезд!', finished: 'Финиш!' };
+        const phaseTxt = phaseMap[st.phase] || st.phase || 'Ожидание';
+        document.getElementById('ev-phase-text').textContent = phaseTxt + (st.phase === 'racing' && st.elapsed ? ` (${st.elapsed}с)` : '');
+        document.getElementById('nav-events-badge').textContent = (st.phase || 'IDLE').toUpperCase();
+        document.getElementById('ev-car-text').textContent = st.car_name ? `${st.car_name}${st.car_config && st.car_config !== '__random__' ? ' (' + st.car_config + ')' : ''}` : '—';
+
+        if (st.finish) {
+          const lbl = st.finish.label ? ` • ${st.finish.label}` : '';
+          document.getElementById('ev-finish-text').textContent = `${st.finish.x}, ${st.finish.y}, ${st.finish.z} (r=${st.finish.radius}м)${lbl}`;
+        } else {
+          document.getElementById('ev-finish-text').textContent = 'Не задана (в игре: /setfinish)';
+        }
+
+        const box = document.getElementById('ev-participants-box');
+        const listEl = document.getElementById('ev-participants-list');
+        const parts = st.participants || [];
+        if (parts.length > 0) {
+          box.style.display = 'block';
+          parts.sort((a, b) => (a.place || 999) - (b.place || 999) || (a.dist ?? 99999) - (b.dist ?? 99999));
+          listEl.innerHTML = parts.map(p => {
+            const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}с штраф)` : '';
+            let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} м до финиша` : 'в пути') + penStr;
+            if (p.finished) statusStr = `🏆 #${p.place} (${p.finish_time}с)${penStr}`;
+            else if (p.disq) statusStr = '❌ Дисквалифицирован (ремонт)';
+            return `<div style="display:flex; justify-content:space-between; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
+              <span>${escapeHtml(p.name)}</span>
+              <span style="font-family:var(--mono); color:${p.finished ? '#4ade80' : (p.disq ? '#f87171' : 'var(--text-muted)')};">${statusStr}</span>
+            </div>`;
+          }).join('');
+        } else {
+          box.style.display = 'none';
+        }
+      } catch (e) {}
+    }
+
+    setInterval(() => {
+      const pane = document.getElementById('pane-events');
+      if (pane && pane.classList.contains('active')) {
+        fetchEventsStatus();
+      }
+    }, 2000);
+
+    function toggleSidebar() {
+      const sb = document.getElementById('mainSidebar');
+      if (!sb) return;
+      const collapsed = sb.classList.toggle('collapsed');
+      localStorage.setItem('sidebar_collapsed', collapsed ? '1' : '0');
+    }
+
+    (function initSidebarState() {
+      document.querySelectorAll('.nav-item').forEach(el => {
+        const sp = el.querySelector('span');
+        if (sp && !el.getAttribute('title')) {
+          el.setAttribute('title', sp.textContent.trim());
+        }
+      });
+      if (localStorage.getItem('sidebar_collapsed') === '1') {
+        const sb = document.getElementById('mainSidebar');
+        if (sb) sb.classList.add('collapsed');
+      }
+    })();
+
+    // Dynamic server address
+    (function() { const el = document.getElementById('sidebar-server-addr'); if (el && window.location.hostname) el.textContent = window.location.hostname + ':30814'; })();
+
+    // Initial load
+    fetchStatusLogs();
+    fetchMods();
+  </script>
+</body>
+</html>

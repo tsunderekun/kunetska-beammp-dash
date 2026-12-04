@@ -1,0 +1,2 @@
+load("kunetskaEvents")
+registerCoreModule("kunetskaEvents")

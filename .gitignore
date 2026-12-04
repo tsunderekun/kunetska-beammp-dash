@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.bak*
+pool_config.json
+active_pool.txt

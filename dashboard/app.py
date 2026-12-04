@@ -1,0 +1,1431 @@
+import os
+import re
+import sys
+import json
+import time
+import hashlib
+import subprocess
+import shutil
+import zipfile
+from datetime import datetime
+from flask import Flask, render_template, request, jsonify, send_from_directory, Response
+def safe_clean_filename(name):
+    if not name:
+        return ''
+    name = str(name).strip()
+    name = os.path.basename(name.replace('\\', '/'))
+    if '..' in name or '/' in name or '\\' in name:
+        return ''
+    name = re.sub(r'[\x00-\x1f\x7f]', '', name)
+    return name
+
+secure_filename = safe_clean_filename
+
+app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024 * 1024  # 2 GB max upload
+
+BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
+BEAMMP_SERVICE = os.environ.get('BEAMMP_SERVICE', 'beammp')
+BEAMMP_SCREEN = os.environ.get('BEAMMP_SCREEN', 'beammp')
+DASHBOARD_HOST = os.environ.get('DASHBOARD_HOST', '0.0.0.0')
+DASHBOARD_PORT = int(os.environ.get('DASHBOARD_PORT', '8080'))
+
+def run_beammp_service(action, check=False):
+    if action not in ('start', 'stop', 'restart'):
+        raise ValueError('Invalid service action')
+    cmd = ['systemctl', action, BEAMMP_SERVICE] if hasattr(os, 'geteuid') and os.geteuid() == 0 else ['sudo', '-n', 'systemctl', action, BEAMMP_SERVICE]
+    return subprocess.run(cmd, check=check)
+MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client')
+DISABLED_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client_Disabled')
+SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server')
+DISABLED_SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server_Disabled')
+BACKUP_DIR = os.path.join(BEAMMP_DIR, 'mods_backup_old')
+CONFIG_PATH = os.path.join(BEAMMP_DIR, 'ServerConfig.toml')
+CHRONOS_CONFIG_PATH = os.path.join(SERVER_MODS_DIR, 'ChronosMP/config.lua')
+LOG_PATH = os.path.join(BEAMMP_DIR, 'Server.log')
+STATUS_JSON_PATH = '/tmp/beammp_status.json'
+CMD_TXT_PATH = '/tmp/beammp_time_cmd.txt'
+
+_hash_cache = {}
+def get_file_sha256_short(path):
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime, st.st_size)
+        if key in _hash_cache:
+            return _hash_cache[key]
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            while chunk := f.read(262144):
+                h.update(chunk)
+        digest = h.hexdigest()[:8]
+        _hash_cache[key] = digest
+        return digest
+    except Exception:
+        return ''
+
+for d in [BACKUP_DIR, MODS_DIR, DISABLED_MODS_DIR, SERVER_MODS_DIR, DISABLED_SERVER_MODS_DIR]:
+    os.makedirs(d, exist_ok=True)
+
+STOCK_MAPS = [
+    {"name": "West Coast, USA", "path": "/levels/west_coast_usa/info.json", "type": "stock"},
+    {"name": "East Coast, USA", "path": "/levels/east_coast_usa/info.json", "type": "stock"},
+    {"name": "Utah, USA", "path": "/levels/utah/info.json", "type": "stock"},
+    {"name": "Italy", "path": "/levels/italy/info.json", "type": "stock"},
+    {"name": "Gridmap v2", "path": "/levels/gridmap_v2/info.json", "type": "stock"},
+    {"name": "Jungle Rock Island", "path": "/levels/jungle_rock_island/info.json", "type": "stock"},
+    {"name": "Industrial Site", "path": "/levels/industrial/info.json", "type": "stock"},
+    {"name": "Johnson Valley", "path": "/levels/johnson_valley/info.json", "type": "stock"},
+    {"name": "Small Island, USA", "path": "/levels/small_island/info.json", "type": "stock"},
+    {"name": "Hirochi Raceway", "path": "/levels/hirochi_raceway/info.json", "type": "stock"},
+    {"name": "Automation Test Track", "path": "/levels/automation_test_track/info.json", "type": "stock"},
+    {"name": "Derby Arenas", "path": "/levels/driver_training/info.json", "type": "stock"}
+]
+
+def format_size(bytes_sz):
+    for unit in ['B', 'KB', 'MB', 'GB']:
+        if bytes_sz < 1024.0:
+            return f"{bytes_sz:.1f} {unit}"
+        bytes_sz /= 1024.0
+    return f"{bytes_sz:.1f} TB"
+
+def get_server_process():
+    try:
+        out = subprocess.check_output(['ps', '-eo', 'pid,%cpu,rss,etimes,args'], text=True)
+        for line in out.splitlines():
+            if 'BeamMP-Server' in line and 'SCREEN' not in line and 'grep' not in line:
+                parts = line.strip().split(None, 4)
+                if len(parts) >= 5:
+                    pid = int(parts[0])
+                    cpu = float(parts[1])
+                    rss_kb = int(parts[2])
+                    etime_sec = int(parts[3])
+                    hrs = etime_sec // 3600
+                    mins = (etime_sec % 3600) // 60
+                    uptime_str = f"{hrs}h {mins}m"
+                    return {
+                        'running': True,
+                        'pid': pid,
+                        'cpu': cpu,
+                        'memory_mb': round(rss_kb / 1024, 1),
+                        'uptime': uptime_str
+                    }
+    except Exception:
+        pass
+    return {'running': False, 'pid': None, 'cpu': 0, 'memory_mb': 0, 'uptime': '0m'}
+
+def get_chronos_state():
+    if os.path.exists(STATUS_JSON_PATH):
+        try:
+            with open(STATUS_JSON_PATH, 'r') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {'time': '12:00', 'raw_time': 0, 'frozen': False, 'players': 0}
+
+def send_chronos_cmd(line):
+    try:
+        with open(CMD_TXT_PATH, 'w') as f:
+            f.write(line.strip() + '\n')
+        return True
+    except Exception:
+        return False
+
+def parse_toml_simple(filepath):
+    data = {}
+    if not os.path.exists(filepath):
+        return data
+    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('#') or not line or '=' not in line:
+                continue
+            k, v = line.split('=', 1)
+            k = k.strip()
+            v = v.strip().strip('"\'')
+            data[k] = v
+    return data
+
+def set_toml_key(filepath, key, value):
+    if not os.path.exists(filepath):
+        return False
+    with open(filepath, 'r', encoding='utf-8') as f:
+        content = f.read()
+    pattern = rf'^{key}\s*=.*$'
+    new_line = f'{key} = "{value}"'
+    if re.search(pattern, content, flags=re.MULTILINE):
+        new_content = re.sub(pattern, new_line, content, flags=re.MULTILINE)
+    else:
+        new_content = content + f'\n{new_line}\n'
+    with open(filepath, 'w', encoding='utf-8') as f:
+        f.write(new_content)
+    return True
+
+def scan_mod_maps():
+    mod_maps = []
+    dirs_to_check = [MODS_DIR, DISABLED_MODS_DIR]
+    for d in dirs_to_check:
+        if not os.path.exists(d):
+            continue
+        for f in os.listdir(d):
+            if f.endswith('.zip'):
+                try:
+                    with zipfile.ZipFile(os.path.join(d, f)) as zf:
+                        for n in zf.namelist():
+                            if n.startswith('levels/') and n.endswith('/info.json') and n.count('/') == 2:
+                                folder_name = n.split('/')[1]
+                                clean_name = folder_name.replace('_', ' ').title()
+                                mod_maps.append({
+                                    'name': f"{clean_name} ({f})",
+                                    'path': '/' + n,
+                                    'type': 'mod',
+                                    'mod_file': f
+                                })
+                except Exception:
+                    pass
+    return mod_maps
+
+def get_disk_info():
+    usage = shutil.disk_usage(BEAMMP_DIR)
+    total = usage.total
+    used = usage.used
+    free = usage.free
+    pct = round((used / total) * 100, 1) if total else 0
+    return {
+        'total': total,
+        'used': used,
+        'free': free,
+        'total_str': format_size(total),
+        'used_str': format_size(used),
+        'free_str': format_size(free),
+        'percent': pct
+    }
+
+# ----------------- ROUTES ----------------- #
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/api/status')
+def api_status():
+    proc = get_server_process()
+    chronos = get_chronos_state()
+    config = parse_toml_simple(CONFIG_PATH)
+    disk = get_disk_info()
+    
+    active_mods_count = len([f for f in os.listdir(MODS_DIR) if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']]) if os.path.exists(MODS_DIR) else 0
+    disabled_mods_count = len([f for f in os.listdir(DISABLED_MODS_DIR) if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']]) if os.path.exists(DISABLED_MODS_DIR) else 0
+    
+    active_server_mods = len([f for f in os.listdir(SERVER_MODS_DIR) if os.path.isdir(os.path.join(SERVER_MODS_DIR, f)) and not f.startswith('.')]) if os.path.exists(SERVER_MODS_DIR) else 0
+    disabled_server_mods = len([f for f in os.listdir(DISABLED_SERVER_MODS_DIR) if os.path.isdir(os.path.join(DISABLED_SERVER_MODS_DIR, f)) and not f.startswith('.')]) if os.path.exists(DISABLED_SERVER_MODS_DIR) else 0
+
+    return jsonify({
+        'online': proc['running'],
+        'pid': proc['pid'],
+        'cpu': proc['cpu'],
+        'memory_mb': proc['memory_mb'],
+        'uptime': proc['uptime'],
+        'time': chronos.get('time', '12:00'),
+        'raw_time': chronos.get('raw_time', 0),
+        'frozen': chronos.get('frozen', False),
+        'players': chronos.get('players', 0),
+        'server_name': config.get('Name', 'BeamMP Server'),
+        'map': config.get('Map', '/levels/gridmap_v2/info.json'),
+        'port': config.get('Port', '30814'),
+        'max_players': config.get('MaxPlayers', '10'),
+        'disk': disk,
+        'active_mods_count': active_mods_count,
+        'disabled_mods_count': disabled_mods_count,
+        'active_server_mods': active_server_mods,
+        'disabled_server_mods': disabled_server_mods
+    })
+
+@app.route('/api/server/action', methods=['POST'])
+def api_server_action():
+    data = request.json or {}
+    action = data.get('action')
+    if action not in ['start', 'stop', 'restart']:
+        return jsonify({'error': 'Invalid action'}), 400
+    try:
+        run_beammp_service(action, check=True)
+        return jsonify({'success': True, 'action': action})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/maps')
+def api_maps():
+    config = parse_toml_simple(CONFIG_PATH)
+    return jsonify({
+        'current_map': config.get('Map', ''),
+        'stock_maps': STOCK_MAPS,
+        'mod_maps': scan_mod_maps()
+    })
+
+@app.route('/api/maps/set', methods=['POST'])
+def api_maps_set():
+    data = request.json or {}
+    map_path = data.get('map', '').strip()
+    if not map_path:
+        return jsonify({'error': 'Map path required'}), 400
+    set_toml_key(CONFIG_PATH, 'Map', map_path)
+    if data.get('restart', True):
+        run_beammp_service('restart')
+    return jsonify({'success': True, 'current_map': map_path})
+
+@app.route('/api/time', methods=['POST'])
+def api_time():
+    data = request.json or {}
+    action = data.get('action')
+    val = data.get('value', '')
+    if action == 'settime':
+        send_chronos_cmd(f"settime {val}")
+    elif action == 'freeze':
+        send_chronos_cmd("freeze")
+    elif action == 'unfreeze':
+        send_chronos_cmd("unfreeze")
+    else:
+        return jsonify({'error': 'Unknown action'}), 400
+    time.sleep(0.3)
+    return jsonify({'success': True, 'state': get_chronos_state()})
+
+@app.route('/api/time/config', methods=['GET', 'POST'])
+def api_time_config():
+    if request.method == 'GET':
+        cfg_text = ""
+        if os.path.exists(CHRONOS_CONFIG_PATH):
+            with open(CHRONOS_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                cfg_text = f.read()
+        return jsonify({'content': cfg_text})
+    else:
+        data = request.json or {}
+        content = data.get('content', '')
+        with open(CHRONOS_CONFIG_PATH, 'w', encoding='utf-8') as f:
+            f.write(content)
+        # issue chronos-reload via console
+        try:
+            subprocess.run(['screen', '-S', BEAMMP_SCREEN, '-X', 'stuff', "chronos-reload\n"], check=True)
+        except Exception:
+            pass
+        return jsonify({'success': True})
+
+@app.route('/api/chat', methods=['POST'])
+def api_chat():
+    data = request.json or {}
+    msg = data.get('message', '').strip()
+    if not msg:
+        return jsonify({'error': 'Empty message'}), 400
+    send_chronos_cmd(f"say {msg}")
+    return jsonify({'success': True})
+
+# ----------------- CLIENT MODS & BULK ACTIONS ----------------- #
+
+def list_mods_in_dir(directory, is_enabled=True):
+    items = []
+    if os.path.exists(directory):
+        for f in sorted(os.listdir(directory)):
+            if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']:
+                p = os.path.join(directory, f)
+                st = os.stat(p)
+                items.append({
+                    'name': f,
+                    'size': st.st_size,
+                    'size_str': format_size(st.st_size),
+                    'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M'),
+                    'mtime_ts': st.st_mtime,
+                    'enabled': is_enabled
+                })
+    return items
+
+@app.route('/api/mods')
+def api_mods():
+    active_mods = list_mods_in_dir(MODS_DIR, is_enabled=True)
+    disabled_mods = list_mods_in_dir(DISABLED_MODS_DIR, is_enabled=False)
+    
+    backups = []
+    total_backup_bytes = 0
+    if os.path.exists(BACKUP_DIR):
+        for f in sorted(os.listdir(BACKUP_DIR)):
+            if f.endswith('.zip'):
+                p = os.path.join(BACKUP_DIR, f)
+                st = os.stat(p)
+                total_backup_bytes += st.st_size
+                backups.append({
+                    'name': f,
+                    'size': st.st_size,
+                    'size_str': format_size(st.st_size),
+                    'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M'),
+                    'mtime_ts': st.st_mtime
+                })
+
+    return jsonify({
+        'active_mods': active_mods,
+        'disabled_mods': disabled_mods,
+        'all_mods': active_mods + disabled_mods,
+        'backups': backups,
+        'count_active': len(active_mods),
+        'count_disabled': len(disabled_mods),
+        'count_total': len(active_mods) + len(disabled_mods),
+        'backup_count': len(backups),
+        'backup_total_size': format_size(total_backup_bytes)
+    })
+
+@app.route('/api/mods/batch-action', methods=['POST'])
+def api_mods_batch_action():
+    data = request.json or {}
+    action = data.get('action') # 'enable', 'disable', 'delete', 'backup'
+    filenames = data.get('filenames', [])
+    restart = data.get('restart', True)
+    
+    if not action or not isinstance(filenames, list) or len(filenames) == 0:
+        return jsonify({'error': 'Action and filenames required'}), 400
+    
+    processed = 0
+    for fname in filenames:
+        fname = secure_filename(fname)
+        if not fname.endswith('.zip'):
+            continue
+        
+        src_active = os.path.join(MODS_DIR, fname)
+        src_disabled = os.path.join(DISABLED_MODS_DIR, fname)
+        src_backup = os.path.join(BACKUP_DIR, fname)
+
+        if action == 'disable':
+            if os.path.exists(src_active):
+                shutil.move(src_active, os.path.join(DISABLED_MODS_DIR, fname))
+                processed += 1
+        elif action == 'enable':
+            if os.path.exists(src_disabled):
+                shutil.move(src_disabled, os.path.join(MODS_DIR, fname))
+                processed += 1
+            elif os.path.exists(src_backup):
+                shutil.copy2(src_backup, os.path.join(MODS_DIR, fname))
+                processed += 1
+        elif action == 'delete':
+            target_location = data.get('location', 'client')
+            if target_location == 'backup':
+                if os.path.exists(src_backup):
+                    os.remove(src_backup)
+                    processed += 1
+            else:
+                if os.path.exists(src_active):
+                    os.remove(src_active)
+                    processed += 1
+                if os.path.exists(src_disabled):
+                    os.remove(src_disabled)
+                    processed += 1
+        elif action == 'backup':
+            # Move to backup
+            src = src_active if os.path.exists(src_active) else (src_disabled if os.path.exists(src_disabled) else None)
+            if src:
+                shutil.move(src, os.path.join(BACKUP_DIR, fname))
+                processed += 1
+
+    if restart and processed > 0:
+        run_beammp_service('restart')
+
+    return jsonify({'success': True, 'processed': processed, 'action': action})
+
+@app.route('/api/mods/toggle', methods=['POST'])
+def api_mods_toggle():
+    data = request.json or {}
+    fname = secure_filename(data.get('filename', ''))
+    target_state = data.get('enable') # True = enable, False = disable
+    restart = data.get('restart', True)
+    
+    if not fname.endswith('.zip') or target_state is None:
+        return jsonify({'error': 'Invalid arguments'}), 400
+
+    src_active = os.path.join(MODS_DIR, fname)
+    src_disabled = os.path.join(DISABLED_MODS_DIR, fname)
+
+    if target_state: # wants enabled
+        if os.path.exists(src_disabled):
+            shutil.move(src_disabled, src_active)
+    else: # wants disabled
+        if os.path.exists(src_active):
+            shutil.move(src_active, src_disabled)
+
+    if restart:
+        run_beammp_service('restart')
+
+    return jsonify({'success': True, 'filename': fname, 'enabled': target_state})
+
+@app.route('/api/mods/sync-diff', methods=['POST'])
+def api_mods_sync_diff():
+    data = request.json or {}
+    client_files = data.get('files', [])
+    
+    server_mods = {}
+    for d in [MODS_DIR, DISABLED_MODS_DIR]:
+        if os.path.exists(d):
+            for f in os.listdir(d):
+                if f.endswith('.zip'):
+                    p = os.path.join(d, f)
+                    st = os.stat(p)
+                    server_mods[f] = {'size': st.st_size, 'mtime': st.st_mtime}
+    
+    to_upload = []
+    already_synced = []
+    
+    for cf in client_files:
+        name = os.path.basename(cf.get('name', ''))
+        if not name.endswith('.zip') or name in ['BeamMP.zip', 'ChronosMP.zip']:
+            continue
+        c_size = int(cf.get('size', 0))
+        c_mtime = float(cf.get('mtime', 0))
+        
+        if name not in server_mods:
+            to_upload.append({
+                'name': name,
+                'size': c_size,
+                'size_str': format_size(c_size),
+                'status': 'new',
+                'status_label': 'Новый мод'
+            })
+        else:
+            s = server_mods[name]
+            if s['size'] != c_size or (c_mtime and c_mtime > s['mtime'] + 2):
+                to_upload.append({
+                    'name': name,
+                    'size': c_size,
+                    'size_str': format_size(c_size),
+                    'status': 'update',
+                    'status_label': 'Обновление'
+                })
+            else:
+                already_synced.append({
+                    'name': name,
+                    'size': c_size,
+                    'size_str': format_size(c_size)
+                })
+    
+    disk_free = shutil.disk_usage(BEAMMP_DIR).free
+    return jsonify({
+        'to_upload': to_upload,
+        'already_synced': already_synced,
+        'to_upload_bytes': sum(x['size'] for x in to_upload),
+        'to_upload_size_str': format_size(sum(x['size'] for x in to_upload)),
+        'disk_free_bytes': disk_free,
+        'disk_free_str': format_size(disk_free)
+    })
+
+@app.route('/api/mods/upload', methods=['POST'])
+def api_mods_upload():
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file part'}), 400
+    file = request.files['file']
+    if not file or file.filename == '':
+        return jsonify({'error': 'No selected file'}), 400
+    fname = secure_filename(file.filename)
+    if not fname.endswith('.zip'):
+        return jsonify({'error': 'Only .zip mod files allowed'}), 400
+    dest_path = os.path.join(MODS_DIR, fname)
+    if os.path.exists(dest_path):
+        shutil.copy2(dest_path, os.path.join(BACKUP_DIR, fname))
+    file.save(dest_path)
+    if request.form.get('restart') == 'true':
+        run_beammp_service('restart')
+    return jsonify({'success': True, 'filename': fname})
+
+@app.route('/api/mods/delete', methods=['POST'])
+def api_mods_delete():
+    data = request.json or {}
+    fname = secure_filename(data.get('filename', ''))
+    src = os.path.join(MODS_DIR, fname)
+    if not os.path.exists(src):
+        src = os.path.join(DISABLED_MODS_DIR, fname)
+    if os.path.exists(src):
+        shutil.move(src, os.path.join(BACKUP_DIR, fname))
+        if data.get('restart'):
+            run_beammp_service('restart')
+        return jsonify({'success': True})
+    return jsonify({'error': 'File not found'}), 404
+
+@app.route('/api/mods/delete-permanent', methods=['POST'])
+def api_mods_delete_permanent():
+    data = request.json or {}
+    fname = safe_clean_filename(data.get('filename', ''))
+    location = data.get('location')  # 'backup' or 'client'
+    
+    if not fname:
+        return jsonify({'error': 'Filename required'}), 400
+
+    deleted = False
+    if location == 'backup':
+        dirs_to_check = [BACKUP_DIR]
+    elif location == 'client':
+        dirs_to_check = [MODS_DIR, DISABLED_MODS_DIR]
+    else:
+        # If unspecified, prioritize active/disabled client mods so backups are never deleted accidentally
+        dirs_to_check = [MODS_DIR, DISABLED_MODS_DIR]
+        if not any(os.path.exists(os.path.join(d, fname)) for d in dirs_to_check):
+            dirs_to_check = [BACKUP_DIR]
+
+    for d in dirs_to_check:
+        p = os.path.join(d, fname)
+        if os.path.exists(p):
+            os.remove(p)
+            deleted = True
+
+    if deleted:
+        if data.get('restart') and location != 'backup':
+            run_beammp_service('restart')
+        return jsonify({'success': True, 'deleted_from': location or 'client'})
+    return jsonify({'error': 'File not found'}), 404
+
+@app.route('/api/mods/backup/delete', methods=['POST'])
+def api_mods_backup_delete():
+    data = request.json or {}
+    fname = secure_filename(data.get('filename', ''))
+    src = os.path.join(BACKUP_DIR, fname)
+    if os.path.exists(src):
+        os.remove(src)
+        return jsonify({'success': True})
+    return jsonify({'error': 'Backup not found'}), 404
+
+@app.route('/api/mods/backup/purge', methods=['POST'])
+def api_mods_backup_purge():
+    count = 0
+    if os.path.exists(BACKUP_DIR):
+        for f in os.listdir(BACKUP_DIR):
+            if f.endswith('.zip'):
+                try:
+                    os.remove(os.path.join(BACKUP_DIR, f))
+                    count += 1
+                except Exception:
+                    pass
+    return jsonify({'success': True, 'deleted_count': count})
+
+@app.route('/api/mods/restore', methods=['POST'])
+def api_mods_restore():
+    data = request.json or {}
+    fname = secure_filename(data.get('filename', ''))
+    src = os.path.join(BACKUP_DIR, fname)
+    if not os.path.exists(src):
+        src = os.path.join(DISABLED_MODS_DIR, fname)
+    if os.path.exists(src):
+        shutil.copy2(src, os.path.join(MODS_DIR, fname))
+        if data.get('restart'):
+            run_beammp_service('restart')
+        return jsonify({'success': True})
+    return jsonify({'error': 'Backup not found'}), 404
+
+@app.route('/api/mods/cleanup-manifest')
+def api_mods_cleanup_manifest():
+    server_name = "Kunetska BeamMP"
+    try:
+        cfg = get_server_config()
+        server_name = cfg.get('General', {}).get('Name', 'Kunetska BeamMP').strip('\"\'')
+    except Exception:
+        pass
+
+    active_mods_dict = {}
+    if os.path.exists(MODS_DIR):
+        for f in sorted(os.listdir(MODS_DIR)):
+            if f.endswith('.zip'):
+                p = os.path.join(MODS_DIR, f)
+                base = f[:-4]
+                h = get_file_sha256_short(p)
+                active_mods_dict[base] = h
+
+    return jsonify({
+        'server_name': server_name,
+        'count': len(active_mods_dict),
+        'mods': active_mods_dict
+    })
+
+@app.route('/api/mods/cleanup-script')
+def api_mods_cleanup_script():
+    fmt = request.args.get('format', 'bat')
+    
+    server_name = "Kunetska BeamMP"
+    try:
+        cfg = get_server_config()
+        server_name = cfg.get('General', {}).get('Name', 'Kunetska BeamMP').strip('\"\'')
+    except Exception:
+        pass
+
+    active_mods_dict = {}
+    if os.path.exists(MODS_DIR):
+        for f in sorted(os.listdir(MODS_DIR)):
+            if f.endswith('.zip'):
+                p = os.path.join(MODS_DIR, f)
+                base = f[:-4]
+                h = get_file_sha256_short(p)
+                active_mods_dict[base] = h
+
+    mods_json = json.dumps(active_mods_dict, ensure_ascii=False)
+    manifest_url = request.host_url.rstrip('/') + '/api/mods/cleanup-manifest'
+
+    ps_code = f'''$serverName = "{server_name}"
+$manifestUrl = "{manifest_url}"
+$modsJson = '{mods_json}'
+$serverMods = $modsJson | ConvertFrom-Json
+
+try {{
+    $liveManifest = Invoke-RestMethod -Uri $manifestUrl -TimeoutSec 3 -ErrorAction Stop
+    if ($liveManifest -and $liveManifest.mods) {{
+        $serverMods = $liveManifest.mods
+        $liveCount = $serverMods.psobject.properties.name.Count
+        Write-Host "[СИНХРОНИЗАЦИЯ] Получен актуальный список модов с сервера ($liveCount шт.)" -ForegroundColor Green
+    }}
+}} catch {{
+    Write-Host "[ОФФЛАЙН] Не удалось связаться с сервером, используется встроенный список" -ForegroundColor Yellow
+}}
+
+$serverBaseSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$serverHashes = @{{}}
+
+foreach ($p in $serverMods.psobject.properties) {{
+    $null = $serverBaseSet.Add($p.Name)
+    if ($p.Value) {{
+        $serverHashes[$p.Name.ToLower()] = $p.Value.ToString().ToLower()
+    }}
+}}
+
+Write-Host "==========================================================" -ForegroundColor Cyan
+Write-Host "   $serverName - ОЧИСТКА УСТАРЕВШИХ МОДОВ КЛИЕНТА" -ForegroundColor Cyan
+Write-Host "==========================================================" -ForegroundColor Cyan
+Write-Host "Актуальных модов сервера: $($serverBaseSet.Count)" -ForegroundColor Gray
+Write-Host ""
+
+# Автоматический поиск папки кэша модов лаунчера
+$candidatePaths = @(
+    (Join-Path $env:APPDATA 'BeamMP-Launcher\\Resources'),
+    (Join-Path $env:LOCALAPPDATA 'BeamMP-Launcher\\Resources'),
+    (Join-Path $env:USERPROFILE 'Desktop\\BeamMP-Launcher\\Resources'),
+    (Join-Path $env:USERPROFILE 'Downloads\\BeamMP-Launcher\\Resources'),
+    'C:\\BeamMP-Launcher\\Resources',
+    'D:\\BeamMP-Launcher\\Resources',
+    'E:\\BeamMP-Launcher\\Resources'
+)
+
+if ($env:SCRIPT_FILE) {{
+    $scriptDir = Split-Path $env:SCRIPT_FILE -Parent
+    $candidatePaths += (Join-Path $scriptDir 'Resources')
+    $candidatePaths += $scriptDir
+}}
+
+$target = $null
+foreach ($p in $candidatePaths) {{
+    if ($p -and (Test-Path $p)) {{
+        if ((Split-Path $p -Leaf) -eq 'Resources') {{
+            $target = $p
+            break
+        }}
+        $resSub = Join-Path $p 'Resources'
+        if (Test-Path $resSub) {{
+            $target = $resSub
+            break
+        }}
+    }}
+}}
+
+if (-not $target -or -not (Test-Path $target)) {{
+    Write-Host "[!] Папка кэша BeamMP не найдена автоматически." -ForegroundColor Yellow
+    Write-Host "    Обычно она находится в: AppData\\Roaming\\BeamMP-Launcher\\Resources," -ForegroundColor Gray
+    Write-Host "    либо в папке, куда установлен/распакован BeamMP-Launcher." -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "👉 Перетащите папку Resources сюда мышкой (Drag-and-Drop) или вставьте путь вручную:" -ForegroundColor Cyan
+    $userPath = Read-Host "Путь"
+    $userPath = $userPath.Trim('\"', \"'\", ' ')
+    if ($userPath -and (Test-Path $userPath)) {{
+        if (Test-Path (Join-Path $userPath 'Resources')) {{
+            $target = Join-Path $userPath 'Resources'
+        }} else {{
+            $target = $userPath
+        }}
+    }}
+}}
+
+if (-not $target -or -not (Test-Path $target)) {{
+    Write-Host "[ОШИБКА] Папка с модами не указана или не существует. Завершение работы." -ForegroundColor Red
+    return
+}}
+
+Write-Host "Папка поиска: $target" -ForegroundColor Green
+Write-Host ""
+
+$allFiles = Get-ChildItem -Path $target -Filter *.zip -File -ErrorAction SilentlyContinue
+if (-not $allFiles -or $allFiles.Count -eq 0) {{
+    Write-Host "[OK] В папке кэша нет .zip файлов. Чистить нечего." -ForegroundColor Green
+    return
+}}
+
+$regex = [regex]'^(.*?)(?:-([0-9a-fA-F]{{8}}))?\\.zip$'
+$toKeep = @()
+$toDelete = @()
+
+foreach ($f in $allFiles) {{
+    $m = $regex.Match($f.Name)
+    if ($m.Success) {{
+        $base = $m.Groups[1].Value.Trim()
+        $hash = $m.Groups[2].Value.Trim().ToLower()
+        
+        if (-not $serverBaseSet.Contains($base)) {{
+            $toDelete += [pscustomobject]@{{
+                Item = $f
+                Name = $f.Name
+                Base = $base
+                Size = $f.Length
+                Reason = "Мод удален с сервера"
+            }}
+        }} elseif ($hash -and $serverHashes.ContainsKey($base.ToLower()) -and $serverHashes[$base.ToLower()] -and ($serverHashes[$base.ToLower()] -ne $hash)) {{
+            $toDelete += [pscustomobject]@{{
+                Item = $f
+                Name = $f.Name
+                Base = $base
+                Size = $f.Length
+                Reason = "Устаревшая версия (на сервере: $($serverHashes[$base.ToLower()]))"
+            }}
+        }} else {{
+            $toKeep += $f
+        }}
+    }} else {{
+        $toKeep += $f
+    }}
+}}
+
+Write-Host "Всего файлов в кэше клиента: $($allFiles.Count)" -ForegroundColor White
+Write-Host "Актуальных модов сервера:    $($toKeep.Count)" -ForegroundColor Green
+
+if ($toDelete.Count -eq 0) {{
+    Write-Host ""
+    Write-Host "[ОТЛИЧНО] Все моды в кэше актуальны! Лишних или старых версий не найдено." -ForegroundColor Green
+    return
+}}
+
+$totalBytes = ($toDelete | Measure-Object -Property Size -Sum).Sum
+$mb = [math]::Round($totalBytes / 1MB, 2)
+$gb = [math]::Round($totalBytes / 1GB, 2)
+$sizeStr = if ($gb -ge 1) {{ "$gb ГБ" }} else {{ "$mb МБ" }}
+
+Write-Host ""
+Write-Host "Найдено кандидатов на удаление: $($toDelete.Count) (освободится $sizeStr)" -ForegroundColor Yellow
+Write-Host "----------------------------------------------------------------------" -ForegroundColor DarkGray
+foreach ($item in $toDelete) {{
+    $itemMb = [math]::Round($item.Size / 1MB, 1)
+    Write-Host " [X УДАЛИТЬ] $($item.Name) ($itemMb МБ) -> $($item.Reason)" -ForegroundColor Red
+}}
+Write-Host "----------------------------------------------------------------------" -ForegroundColor DarkGray
+Write-Host ""
+
+$confirm = Read-Host "Удалить эти $($toDelete.Count) файлов и освободить $sizeStr? (Y/N, Enter = Y)"
+if ($confirm -eq '' -or $confirm -match '^(y|yes|д|да)$') {{
+    $deletedCount = 0
+    $freedBytes = 0
+    foreach ($item in $toDelete) {{
+        try {{
+            Remove-Item -Path $item.Item.FullName -Force -ErrorAction Stop
+            $deletedCount++
+            $freedBytes += $item.Size
+        }} catch {{
+            Write-Host "[ОШИБКА] Не удалось удалить $($item.Name): $_" -ForegroundColor Red
+        }}
+    }}
+    $freedMb = [math]::Round($freedBytes / 1MB, 2)
+    Write-Host ""
+    Write-Host "[УСПЕХ] Удалено файлов: $deletedCount. Освобождено места: $freedMb МБ!" -ForegroundColor Green
+}} else {{
+    Write-Host "[ОТМЕНА] Удаление отменено пользователем." -ForegroundColor Cyan
+}}
+'''
+
+    if fmt == 'ps1':
+        return Response(
+            ps_code,
+            mimetype='text/plain; charset=utf-8',
+            headers={'Content-Disposition': 'attachment; filename=clean_beammp_mods.ps1'}
+        )
+
+    import base64
+    b64 = base64.b64encode(ps_code.encode('utf-16le')).decode('ascii')
+
+    bat_code = f"""@echo off
+chcp 65001 >nul
+title {server_name} - Очистка кэша модов
+powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {b64}
+pause
+exit /b %errorlevel%
+"""
+
+    return Response(
+        bat_code,
+        mimetype='application/x-bat; charset=utf-8',
+        headers={'Content-Disposition': 'attachment; filename=clean_beammp_mods.bat'}
+    )
+
+@app.route('/api/mods/download/<filename>')
+def api_mods_download(filename):
+    fname = secure_filename(filename)
+    if os.path.exists(os.path.join(MODS_DIR, fname)):
+        return send_from_directory(MODS_DIR, fname, as_attachment=True)
+    if os.path.exists(os.path.join(DISABLED_MODS_DIR, fname)):
+        return send_from_directory(DISABLED_MODS_DIR, fname, as_attachment=True)
+    return jsonify({'error': 'File not found'}), 404
+
+# ----------------- SERVER PLUGINS MANAGEMENT ----------------- #
+
+def get_plugin_info(plugin_dir, is_enabled=True):
+    name = os.path.basename(plugin_dir)
+    files = []
+    total_sz = 0
+    desc = ""
+    has_config = False
+    
+    if os.path.isdir(plugin_dir):
+        for root, dirs, fnames in os.walk(plugin_dir):
+            for fn in fnames:
+                fp = os.path.join(root, fn)
+                rel = os.path.relpath(fp, plugin_dir).replace('\\', '/')
+                sz = os.path.getsize(fp)
+                total_sz += sz
+                files.append(rel)
+                if fn == 'config.lua':
+                    has_config = True
+                if (fn == 'main.lua' or fn.endswith('.lua')) and not desc:
+                    try:
+                        with open(fp, 'r', encoding='utf-8', errors='ignore') as mf:
+                            lines = [mf.readline() for _ in range(10)]
+                            for l in lines:
+                                l = l.strip()
+                                if l.startswith('--') and len(l) > 3 and not l.startswith('-- Note'):
+                                    desc = l.lstrip('- ').strip()
+                                    break
+                    except Exception:
+                        pass
+    return {
+        'name': name,
+        'enabled': is_enabled,
+        'size': total_sz,
+        'size_str': format_size(total_sz),
+        'files': sorted(files),
+        'has_config': has_config,
+        'desc': desc or 'Серверный плагин Lua'
+    }
+
+def get_safe_plugin_file_path(plugin_name, relative_path):
+    plugin_name = safe_clean_filename(plugin_name)
+    if not plugin_name:
+        return None
+    
+    base = os.path.join(SERVER_MODS_DIR, plugin_name)
+    if not os.path.isdir(base):
+        base = os.path.join(DISABLED_SERVER_MODS_DIR, plugin_name)
+    if not os.path.isdir(base):
+        return None
+
+    rel = str(relative_path).replace('\\', '/').strip()
+    norm = os.path.normpath(rel)
+    if norm.startswith('..') or norm.startswith('/') or os.path.isabs(norm):
+        return None
+        
+    full_path = os.path.abspath(os.path.join(base, norm))
+    if not full_path.startswith(os.path.abspath(base)):
+        return None
+    return full_path
+
+def extract_server_plugin_zip(zip_path, default_name):
+    with zipfile.ZipFile(zip_path, 'r') as zf:
+        namelist = [n for n in zf.namelist() if not n.endswith('/') and not n.startswith('__MACOSX')]
+        if not namelist:
+            return default_name
+
+        lua_files = [f for f in namelist if f.endswith('.lua')]
+        plugin_name = default_name
+        prefix_to_strip = ''
+
+        if lua_files:
+            first_lua = lua_files[0]
+            parts = first_lua.replace('\\', '/').split('/')
+            if len(parts) > 1:
+                parent_dir = '/'.join(parts[:-1])
+                if all(f.replace('\\', '/').startswith(parent_dir + '/') for f in namelist if not f.endswith('/')):
+                    prefix_to_strip = parent_dir + '/'
+                    plugin_name = parts[-2]
+
+        plugin_name = safe_clean_filename(plugin_name) or safe_clean_filename(default_name)
+        dest_dir = os.path.join(SERVER_MODS_DIR, plugin_name)
+        os.makedirs(dest_dir, exist_ok=True)
+
+        for member in zf.infolist():
+            if member.is_dir() or member.filename.startswith('__MACOSX'):
+                continue
+            filename = member.filename.replace('\\', '/')
+            if prefix_to_strip and filename.startswith(prefix_to_strip):
+                rel_path = filename[len(prefix_to_strip):]
+            else:
+                rel_path = filename
+
+            rel_path = os.path.normpath(rel_path)
+            if rel_path.startswith('..') or os.path.isabs(rel_path) or rel_path == '.':
+                continue
+
+            dest_file = os.path.join(dest_dir, rel_path)
+            os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+            with zf.open(member) as src_f, open(dest_file, 'wb') as dst_f:
+                shutil.copyfileobj(src_f, dst_f)
+
+        try:
+            top_files = os.listdir(dest_dir)
+            has_main = 'main.lua' in top_files or 'init.lua' in top_files
+            lua_top = [f for f in top_files if f.endswith('.lua')]
+            if not has_main and len(lua_top) == 1:
+                shutil.copy2(os.path.join(dest_dir, lua_top[0]), os.path.join(dest_dir, 'main.lua'))
+        except Exception:
+            pass
+
+        return plugin_name
+
+@app.route('/api/server-plugins')
+def api_server_plugins():
+    plugins = []
+    if os.path.exists(SERVER_MODS_DIR):
+        for d in sorted(os.listdir(SERVER_MODS_DIR)):
+            p = os.path.join(SERVER_MODS_DIR, d)
+            if os.path.isdir(p) and not d.startswith('.'):
+                plugins.append(get_plugin_info(p, is_enabled=True))
+    if os.path.exists(DISABLED_SERVER_MODS_DIR):
+        for d in sorted(os.listdir(DISABLED_SERVER_MODS_DIR)):
+            p = os.path.join(DISABLED_SERVER_MODS_DIR, d)
+            if os.path.isdir(p) and not d.startswith('.'):
+                plugins.append(get_plugin_info(p, is_enabled=False))
+    return jsonify({
+        'plugins': plugins,
+        'count': len(plugins)
+    })
+
+@app.route('/api/server-plugins/toggle', methods=['POST'])
+def api_server_plugins_toggle():
+    data = request.json or {}
+    name = safe_clean_filename(data.get('name', ''))
+    target_state = data.get('enable') # True = enable, False = disable
+    restart = data.get('restart', True)
+    
+    if not name or target_state is None:
+        return jsonify({'error': 'Invalid arguments'}), 400
+
+    src_active = os.path.join(SERVER_MODS_DIR, name)
+    src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
+
+    if target_state:
+        if os.path.exists(src_disabled):
+            shutil.move(src_disabled, src_active)
+    else:
+        if os.path.exists(src_active):
+            shutil.move(src_active, src_disabled)
+
+    if restart:
+        run_beammp_service('restart')
+
+    return jsonify({'success': True, 'name': name, 'enabled': target_state})
+
+@app.route('/api/server-plugins/batch', methods=['POST'])
+def api_server_plugins_batch():
+    data = request.json or {}
+    action = data.get('action') # 'enable', 'disable', 'delete'
+    names = data.get('names', [])
+    restart = data.get('restart', True)
+    
+    if not action or not isinstance(names, list):
+        return jsonify({'error': 'Invalid parameters'}), 400
+
+    processed = 0
+    for name in names:
+        name = safe_clean_filename(name)
+        if not name:
+            continue
+        src_active = os.path.join(SERVER_MODS_DIR, name)
+        src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
+        
+        if action == 'disable':
+            if os.path.exists(src_active):
+                shutil.move(src_active, src_disabled)
+                processed += 1
+        elif action == 'enable':
+            if os.path.exists(src_disabled):
+                shutil.move(src_disabled, src_active)
+                processed += 1
+        elif action == 'delete':
+            p = src_active if os.path.exists(src_active) else (src_disabled if os.path.exists(src_disabled) else None)
+            if p:
+                shutil.rmtree(p)
+                processed += 1
+
+    if restart and processed > 0:
+        run_beammp_service('restart')
+
+    return jsonify({'success': True, 'processed': processed})
+
+@app.route('/api/server-plugins/file', methods=['GET', 'POST'])
+def api_server_plugins_file():
+    if request.method == 'GET':
+        plugin = request.args.get('plugin', '')
+        filename = request.args.get('file', 'config.lua')
+        
+        target = get_safe_plugin_file_path(plugin, filename)
+        if not target or not os.path.exists(target):
+            return jsonify({'error': f'Файл не найден ({plugin}/{filename})', 'content': ''}), 404
+        
+        try:
+            with open(target, 'r', encoding='utf-8', errors='replace') as f:
+                content = f.read()
+            return jsonify({'content': content, 'plugin': plugin, 'file': filename, 'size': len(content)})
+        except Exception as e:
+            return jsonify({'error': str(e), 'content': ''}), 500
+    else:
+        data = request.json or {}
+        plugin = data.get('plugin', '')
+        filename = data.get('file', 'config.lua')
+        content = data.get('content', '')
+        restart = data.get('restart', True)
+        
+        target = get_safe_plugin_file_path(plugin, filename)
+        if not target:
+            return jsonify({'error': 'Недопустимый путь к файлу'}), 400
+            
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, 'w', encoding='utf-8') as f:
+                f.write(content)
+            if restart:
+                run_beammp_service('restart')
+            return jsonify({'success': True})
+        except Exception as e:
+            return jsonify({'error': str(e)}), 500
+
+@app.route('/api/server-plugins/upload', methods=['POST'])
+def api_server_plugins_upload():
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file part'}), 400
+    file = request.files['file']
+    fname = safe_clean_filename(file.filename)
+    if not fname:
+        return jsonify({'error': 'Invalid file'}), 400
+
+    if fname.endswith('.zip'):
+        p_name = os.path.splitext(fname)[0]
+        tmp_zip = os.path.join('/tmp', fname)
+        file.save(tmp_zip)
+        try:
+            p_name = extract_server_plugin_zip(tmp_zip, p_name)
+        finally:
+            if os.path.exists(tmp_zip):
+                os.remove(tmp_zip)
+    elif fname.endswith('.lua'):
+        p_name = os.path.splitext(fname)[0]
+        dest_dir = os.path.join(SERVER_MODS_DIR, p_name)
+        os.makedirs(dest_dir, exist_ok=True)
+        file.save(os.path.join(dest_dir, 'main.lua'))
+    else:
+        return jsonify({'error': 'Only .zip or .lua files allowed'}), 400
+
+    if request.form.get('restart') == 'true':
+        run_beammp_service('restart')
+    return jsonify({'success': True, 'name': p_name})
+
+# ----------------- LOGS, CONSOLE & CONFIG ----------------- #
+
+@app.route('/api/logs')
+def api_logs():
+    lines_req = request.args.get('lines', 150, type=int)
+    lines = []
+    if os.path.exists(LOG_PATH):
+        try:
+            out = subprocess.check_output(['tail', '-n', str(lines_req), LOG_PATH], text=True, errors='replace')
+            lines = out.splitlines()
+        except Exception:
+            pass
+    return jsonify({'lines': lines})
+
+@app.route('/api/console', methods=['POST'])
+def api_console():
+    data = request.json or {}
+    cmd = data.get('command', '').strip()
+    if not cmd:
+        return jsonify({'error': 'Empty command'}), 400
+    try:
+        subprocess.run(['screen', '-S', BEAMMP_SCREEN, '-X', 'stuff', f"{cmd}\n"], check=True)
+        return jsonify({'success': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/config', methods=['GET', 'POST'])
+def api_config():
+    if request.method == 'GET':
+        content = ""
+        if os.path.exists(CONFIG_PATH):
+            with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+                content = f.read()
+        return jsonify({'content': content})
+    else:
+        data = request.json or {}
+        content = data.get('content', '')
+        with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
+            f.write(content)
+        if data.get('restart'):
+            run_beammp_service('restart')
+        return jsonify({'success': True})
+
+
+# ================= KUNETSKA EVENTS (BOMZH-ZAEZD / ROULETTE) =================
+EVENTS_DIR = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents')
+EVENTS_POOL_CFG_PATH = os.path.join(EVENTS_DIR, 'pool_config.json')
+EVENTS_ACTIVE_POOL_PATH = os.path.join(EVENTS_DIR, 'active_pool.txt')
+EVENTS_STATE_PATH = '/tmp/kunetska_events_state.json'
+EVENTS_CMD_PATH = '/tmp/kunetska_events_cmd.txt'
+os.makedirs(EVENTS_DIR, exist_ok=True)
+
+ROULETTE_VANILLA_CARS = [
+    {"model": "autobello", "name": "Autobello Piccolina", "category": "Классика / Микро"},
+    {"model": "barstow", "name": "Gavril Barstow", "category": "Маслкар"},
+    {"model": "bastion", "name": "Bruckell Bastion", "category": "Седан"},
+    {"model": "bluebuck", "name": "Gavril Bluebuck", "category": "Классика"},
+    {"model": "bolide", "name": "Civetta Bolide", "category": "Спорткар"},
+    {"model": "burnside", "name": "Burnside Special", "category": "Классика"},
+    {"model": "bx", "name": "Ibishu 200BX", "category": "Спорткупе"},
+    {"model": "covet", "name": "Ibishu Covet", "category": "Хэтчбек"},
+    {"model": "etk800", "name": "ETK 800-Series", "category": "Седан / Универсал"},
+    {"model": "etkc", "name": "ETK K-Series", "category": "Спорткупе"},
+    {"model": "etki", "name": "ETK I-Series", "category": "Классика"},
+    {"model": "fullsize", "name": "Gavril Grand Marshal", "category": "Седан"},
+    {"model": "hopper", "name": "Ibishu Hopper", "category": "Внедорожник"},
+    {"model": "lansdale", "name": "Soliad Lansdale", "category": "Минивэн"},
+    {"model": "legran", "name": "Bruckell LeGran", "category": "Седан"},
+    {"model": "midsize", "name": "Ibishu Pessima (96)", "category": "Седан"},
+    {"model": "miramar", "name": "Ibishu Miramar", "category": "Классика"},
+    {"model": "moonhawk", "name": "Bruckell Moonhawk", "category": "Маслкар"},
+    {"model": "nine", "name": "Bruckell Nine", "category": "Ретро"},
+    {"model": "pessima", "name": "Ibishu Pessima (89)", "category": "Седан"},
+    {"model": "pickup", "name": "Gavril D-Series", "category": "Пикап"},
+    {"model": "pigeon", "name": "Ibishu Pigeon", "category": "3-колёсный угар"},
+    {"model": "roamer", "name": "Gavril Roamer", "category": "Внедорожник"},
+    {"model": "sbr", "name": "Hirochi SBR4", "category": "Спорткар"},
+    {"model": "scintilla", "name": "Civetta Scintilla", "category": "Суперкар"},
+    {"model": "sunburst2", "name": "Hirochi Sunburst", "category": "Седан"},
+    {"model": "van", "name": "Gavril H-Series", "category": "Фургон"},
+    {"model": "vivace", "name": "Cherrier Vivace / Tograc", "category": "Хэтчбек"},
+    {"model": "wendover", "name": "Soliad Wendover", "category": "Купе"},
+    {"model": "wigeon", "name": "Ibishu Wigeon", "category": "Микрокар"},
+]
+
+HEAVY_KEYWORDS = ('truck', 'semi', 'bus', 'trailer', 'prop', 'heavy', 'utility', 'tractor', 'tanker', 'loader', 'roller', 'container')
+
+def scan_modded_vehicles():
+    results = []
+    if not os.path.exists(MODS_DIR):
+        return results
+    for fname in sorted(os.listdir(MODS_DIR)):
+        if not fname.endswith('.zip') or fname == 'KunetskaEvents.zip':
+            continue
+        fpath = os.path.join(MODS_DIR, fname)
+        try:
+            with zipfile.ZipFile(fpath, 'r') as z:
+                vehicles = {}
+                for n in z.namelist():
+                    parts = n.split('/')
+                    if len(parts) >= 3 and parts[0].lower() == 'vehicles' and parts[1]:
+                        v = parts[1]
+                        if v.lower() == 'common':
+                            continue
+                        if v not in vehicles:
+                            vehicles[v] = {'pcs': [], 'info': None, 'brand': '', 'type': '', 'has_info': False, 'has_root_jbeam': False}
+                        if n.lower().endswith('.pc') and len(parts) == 3 and not parts[2].startswith('.'):
+                            vehicles[v]['pcs'].append(parts[2][:-3])
+                        elif n.lower().endswith('.jbeam') and len(parts) == 3:
+                            vehicles[v]['has_root_jbeam'] = True
+                        elif parts[2].lower() == 'info.json' and len(parts) == 3:
+                            vehicles[v]['has_info'] = True
+                            try:
+                                raw = z.read(n).decode('utf-8', errors='ignore')
+                                info = json.loads(raw)
+                                vehicles[v]['info'] = info.get('Name') or v
+                                vehicles[v]['brand'] = info.get('Brand') or ''
+                                vehicles[v]['type'] = info.get('Type') or ''
+                            except Exception:
+                                pass
+                vanilla_keys = {vc['model'].lower() for vc in ROULETTE_VANILLA_CARS} | {'us_semi', 'citybus', 'md_series', 'dumptruck', 'large_roller', 'wl40', 'midtruck', 'racetruck', 'rockbouncer', 'atv', 'utv', 'shipping_container', 'percheron'}
+                for v_model, v_data in vehicles.items():
+                    if not v_data['has_info'] and not (v_data['has_root_jbeam'] and len(v_data['pcs']) > 0 and v_model.lower() not in vanilla_keys):
+                        continue
+                    v_type = (v_data['type'] or '').lower()
+                    is_heavy = any(hw in v_type for hw in HEAVY_KEYWORDS) or any(hw in v_model.lower() for hw in ('semi', 'bus', 'trailer', 'dump', 'roller'))
+                    disp = f"{v_data['brand']} {v_data['info']}".strip() if v_data['brand'] else (v_data['info'] or ('GAZelle Next NN' if v_model == '1GazNexKV' else v_model))
+                    results.append({
+                        'id': f"{fname}::{v_model}",
+                        'zip': fname,
+                        'model': v_model,
+                        'name': disp,
+                        'type': v_data['type'] or 'Car',
+                        'is_heavy': is_heavy,
+                        'configs': sorted(v_data['pcs']),
+                        'config_count': len(v_data['pcs'])
+                    })
+        except Exception:
+            continue
+    return results
+
+def load_events_pool_config():
+    mod_vehicles = scan_modded_vehicles()
+    default_vanilla = [c['model'] for c in ROULETTE_VANILLA_CARS]
+    default_mods = [m['id'] for m in mod_vehicles if not m['is_heavy']]
+
+    cfg = {
+        'enabled_vanilla': default_vanilla,
+        'enabled_mods': default_mods,
+        'allow_repair': False,
+        'random_start': True,
+        'bomzh_filter': True,
+        'collision_mode': 'off',
+        'finish_radius': 15
+    }
+    if os.path.exists(EVENTS_POOL_CFG_PATH):
+        try:
+            with open(EVENTS_POOL_CFG_PATH, 'r', encoding='utf-8') as f:
+                saved = json.load(f)
+                if 'enabled_vanilla' in saved:
+                    cfg['enabled_vanilla'] = saved['enabled_vanilla']
+                if 'enabled_mods' in saved:
+                    cfg['enabled_mods'] = saved['enabled_mods']
+                if 'allow_repair' in saved:
+                    cfg['allow_repair'] = bool(saved['allow_repair'])
+                if 'random_start' in saved:
+                    cfg['random_start'] = bool(saved['random_start'])
+                if 'bomzh_filter' in saved:
+                    cfg['bomzh_filter'] = bool(saved['bomzh_filter'])
+                if 'collision_mode' in saved and saved['collision_mode'] in ('off', 'penalty', 'disq'):
+                    cfg['collision_mode'] = saved['collision_mode']
+                if 'finish_radius' in saved:
+                    cfg['finish_radius'] = int(saved['finish_radius'])
+        except Exception:
+            pass
+    return cfg, mod_vehicles
+
+def write_active_pool_file(cfg, mod_vehicles):
+    enabled_v = set(cfg.get('enabled_vanilla', []))
+    enabled_m = set(cfg.get('enabled_mods', []))
+    lines = ['# model|display_name|comma_separated_configs']
+    for vc in ROULETTE_VANILLA_CARS:
+        if vc['model'] in enabled_v:
+            safe_name = vc['name'].replace('|', ' ')
+            lines.append(f"{vc['model']}|{safe_name}|")
+    for mv in mod_vehicles:
+        if mv['id'] in enabled_m:
+            safe_name = mv['name'].replace('|', ' ')
+            cfgs = ','.join(c.replace('|', '').replace(',', '') for c in mv.get('configs', []))
+            lines.append(f"{mv['model']}|{safe_name}|{cfgs}")
+    with open(EVENTS_ACTIVE_POOL_PATH, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+def send_events_cmd(line):
+    with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
+        f.write(line.strip() + '\n')
+
+@app.route('/api/events/status')
+def api_events_status():
+    state = {'phase': 'idle', 'mode': 'race', 'car_name': '', 'participants': [], 'finish_order': [], 'finish': None}
+    if os.path.exists(EVENTS_STATE_PATH):
+        try:
+            with open(EVENTS_STATE_PATH, 'r', encoding='utf-8') as f:
+                state = json.load(f)
+        except Exception:
+            pass
+    cfg, _ = load_events_pool_config()
+    return jsonify({'state': state, 'config': cfg})
+
+@app.route('/api/events/pool', methods=['GET', 'POST'])
+def api_events_pool():
+    if request.method == 'GET':
+        cfg, mod_vehicles = load_events_pool_config()
+        if not os.path.exists(EVENTS_ACTIVE_POOL_PATH):
+            write_active_pool_file(cfg, mod_vehicles)
+        enabled_v = set(cfg['enabled_vanilla'])
+        enabled_m = set(cfg['enabled_mods'])
+        vanilla_list = [{**c, 'enabled': c['model'] in enabled_v} for c in ROULETTE_VANILLA_CARS]
+        mod_list = [{**m, 'enabled': m['id'] in enabled_m} for m in mod_vehicles]
+        return jsonify({
+            'vanilla': vanilla_list,
+            'mods': mod_list,
+            'allow_repair': cfg['allow_repair'],
+            'random_start': cfg['random_start'],
+            'bomzh_filter': cfg['bomzh_filter'],
+            'collision_mode': cfg['collision_mode'],
+            'finish_radius': cfg['finish_radius']
+        })
+    else:
+        data = request.json or {}
+        _, mod_vehicles = load_events_pool_config()
+        cfg = {
+            'enabled_vanilla': data.get('enabled_vanilla', []),
+            'enabled_mods': data.get('enabled_mods', []),
+            'allow_repair': bool(data.get('allow_repair', False)),
+            'random_start': bool(data.get('random_start', True)),
+            'bomzh_filter': bool(data.get('bomzh_filter', True)),
+            'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'disq') else 'off',
+            'finish_radius': int(data.get('finish_radius', 15))
+        }
+        with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        write_active_pool_file(cfg, mod_vehicles)
+        send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
+        send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
+        send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
+        send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
+        return jsonify({'success': True, 'active_count': len(cfg['enabled_vanilla']) + len(cfg['enabled_mods'])})
+
+@app.route('/api/events/action', methods=['POST'])
+def api_events_action():
+    data = request.json or {}
+    action = data.get('action', '')
+    if action == 'start_race':
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
+        rad = int(data.get('radius', cfg['finish_radius']))
+        send_events_cmd(f"START_RACE|{rep}|{rad}|{rs}")
+        return jsonify({'success': True})
+    elif action == 'roll_car':
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        send_events_cmd("ROLL_CAR")
+        return jsonify({'success': True})
+    elif action == 'random_finish':
+        mode = data.get('mode', 'auto')
+        if mode not in ('auto', 'road', 'poi'):
+            mode = 'auto'
+        mn = int(data.get('min_dist', 700))
+        mx = int(data.get('max_dist', 3200))
+        send_events_cmd(f"RANDOM_FINISH|{mode}|{mn}|{mx}")
+        return jsonify({'success': True})
+    elif action == 'start_random_race':
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rad = int(data.get('radius', cfg['finish_radius']))
+        mode = data.get('mode', 'auto')
+        if mode not in ('auto', 'road', 'poi'):
+            mode = 'auto'
+        mn = int(data.get('min_dist', 700))
+        mx = int(data.get('max_dist', 3200))
+        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
+        send_events_cmd(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
+        return jsonify({'success': True})
+    elif action == 'stop_race':
+        send_events_cmd("STOP_RACE")
+        return jsonify({'success': True})
+    elif action == 'set_finish':
+        try:
+            x = float(data.get('x', 0))
+            y = float(data.get('y', 0))
+            z = float(data.get('z', 0))
+            r = float(data.get('radius', 15))
+            send_events_cmd(f"SET_FINISH|{x}|{y}|{z}|{r}")
+            return jsonify({'success': True})
+        except Exception as e:
+            return jsonify({'error': str(e)}), 400
+    return jsonify({'error': 'Unknown action'}), 400
+
+
+if __name__ == '__main__':
+    app.run(host=DASHBOARD_HOST, port=DASHBOARD_PORT, debug=False, threaded=True)

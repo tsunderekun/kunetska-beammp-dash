@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# BeamMP Dashboard + KunetskaEvents Installer
+# Usage: bash deploy/install.sh [BEAMMP_DIR] [DASHBOARD_DIR]
+
+USER_NAME="${SUDO_USER:-$USER}"
+USER_HOME="$(eval echo "~$USER_NAME")"
+BEAMMP_DIR="${1:-$USER_HOME/beammp}"
+DASHBOARD_DIR="${2:-$USER_HOME/beammp-dashboard}"
+BEAMMP_SERVICE="${BEAMMP_SERVICE:-beammp}"
+DASHBOARD_PORT="${DASHBOARD_PORT:-8080}"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+echo "=== BeamMP Dashboard & KunetskaEvents Installer ==="
+echo "User:          $USER_NAME"
+echo "BeamMP Dir:    $BEAMMP_DIR"
+echo "Dashboard Dir: $DASHBOARD_DIR"
+echo "Port:          $DASHBOARD_PORT"
+echo ""
+
+if [ ! -d "$BEAMMP_DIR" ]; then
+  echo "[!] Directory $BEAMMP_DIR does not exist. Create it or pass path as 1st arg."
+  exit 1
+fi
+
+echo "[1/5] Installing system dependencies..."
+sudo apt-get update -qq
+sudo apt-get install -y -qq python3 python3-venv python3-pip zip screen
+
+echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
+mkdir -p "$DASHBOARD_DIR/templates"
+cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
+cp "$REPO_DIR/dashboard/templates/index.html" "$DASHBOARD_DIR/templates/index.html"
+cp "$REPO_DIR/dashboard/requirements.txt" "$DASHBOARD_DIR/requirements.txt"
+
+if [ ! -d "$DASHBOARD_DIR/.venv" ]; then
+  python3 -m venv "$DASHBOARD_DIR/.venv"
+fi
+"$DASHBOARD_DIR/.venv/bin/pip" install --quiet --upgrade pip
+"$DASHBOARD_DIR/.venv/bin/pip" install --quiet -r "$DASHBOARD_DIR/requirements.txt"
+
+echo "[3/5] Installing KunetskaEvents server & client mods..."
+mkdir -p "$BEAMMP_DIR/Resources/Server/KunetskaEvents"
+mkdir -p "$BEAMMP_DIR/Resources/Client"
+cp "$REPO_DIR/plugins/server/KunetskaEvents/main.lua" "$BEAMMP_DIR/Resources/Server/KunetskaEvents/main.lua"
+
+(
+  cd "$REPO_DIR/plugins/client/KunetskaEvents"
+  rm -f "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip"
+  zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" scripts lua
+)
+
+echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."
+SUDOERS_FILE="/etc/sudoers.d/beammp-dashboard"
+echo "$USER_NAME ALL=(ALL) NOPASSWD: /bin/systemctl start $BEAMMP_SERVICE, /bin/systemctl stop $BEAMMP_SERVICE, /bin/systemctl restart $BEAMMP_SERVICE, /usr/bin/systemctl start $BEAMMP_SERVICE, /usr/bin/systemctl stop $BEAMMP_SERVICE, /usr/bin/systemctl restart $BEAMMP_SERVICE" | sudo tee "$SUDOERS_FILE" >/dev/null
+sudo chmod 440 "$SUDOERS_FILE"
+
+echo "[5/5] Creating systemd service beammp-dashboard.service..."
+cat <<EOF | sudo tee /etc/systemd/system/beammp-dashboard.service >/dev/null
+[Unit]
+Description=BeamMP Web Dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=$USER_NAME
+WorkingDirectory=$DASHBOARD_DIR
+Environment=BEAMMP_DIR=$BEAMMP_DIR
+Environment=BEAMMP_SERVICE=$BEAMMP_SERVICE
+Environment=BEAMMP_SCREEN=$BEAMMP_SERVICE
+Environment=DASHBOARD_HOST=0.0.0.0
+Environment=DASHBOARD_PORT=$DASHBOARD_PORT
+ExecStart=$DASHBOARD_DIR/.venv/bin/python $DASHBOARD_DIR/app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable beammp-dashboard
+sudo systemctl restart beammp-dashboard
+
+echo ""
+echo "[OK] Done! Dashboard is running on http://$(hostname -I | awk '{print $1}'):$DASHBOARD_PORT"
+echo "[!] Restart your $BEAMMP_SERVICE service once so BeamMP Server loads KunetskaEvents."
