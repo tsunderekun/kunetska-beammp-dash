@@ -1438,6 +1438,12 @@ def api_events_action():
     elif action == 'stop_race':
         send_events_cmd("STOP_RACE")
         return jsonify({'success': True})
+    elif action == 'start_potato':
+        send_events_cmd("START_POTATO")
+        return jsonify({'success': True})
+    elif action == 'stop_potato':
+        send_events_cmd("STOP_POTATO")
+        return jsonify({'success': True})
     elif action == 'set_finish':
         try:
             x = float(data.get('x', 0))

@@ -474,6 +474,149 @@ local function sendSessionStatsToChat(targetPid)
     MP.SendChatMessage(targetPid, string.format("Дальнобойщик: %s (%.2f км)", topDist.name, topDist.dist_m / 1000.0))
 end
 
+
+-- ================= HOT POTATO & 1v1 DUEL =================
+local potatoState = {
+    active = false,
+    holder_pid = nil,
+    holder_name = "",
+    pos = { x = 0, y = 0, z = 0 },
+    ends_at = 0,
+    last_tag_at = 0,
+}
+
+local duelInvites = {} -- [targetPid] = { from_pid=..., from_name=..., expires_at=... }
+local duelState = {
+    active = false,
+    phase = "idle", -- idle | countdown | racing
+    p1 = nil,
+    p2 = nil,
+    countdown_left = 0,
+    start_time = 0,
+    car_name = "",
+}
+
+local function broadcastPotatoSync(announced)
+    if not potatoState.active then return end
+    local players = MP.GetPlayers() or {}
+    local tLeft = math.max(0, potatoState.ends_at - os.time())
+    local ann = announced and "1" or "0"
+    for pid, _ in pairs(players) do
+        local isMe = (pid == potatoState.holder_pid) and "1" or "0"
+        MP.TriggerClientEvent(pid, "ke_potato_sync", string.format("%s|%s|%.2f|%.2f|%.2f|%d|%s",
+            isMe, potatoState.holder_name, potatoState.pos.x, potatoState.pos.y, potatoState.pos.z, tLeft, ann))
+    end
+end
+
+local function startPotato(durationSec)
+    local players = MP.GetPlayers()
+    if not players then return false end
+    local pids = {}
+    for pid, _ in pairs(players) do pids[#pids + 1] = pid end
+    if #pids < 2 then
+        MP.SendChatMessage(-1, "[Картошка] Для Горячей картошки нужно минимум 2 игрока онлайн!")
+        return false
+    end
+    math.randomseed(os.time() + tickCounter * 17)
+    local chosenPid = pids[math.random(1, #pids)]
+    potatoState.active = true
+    potatoState.holder_pid = chosenPid
+    potatoState.holder_name = players[chosenPid] or ("ID " .. tostring(chosenPid))
+    potatoState.pos = { x = 0, y = 0, z = 0 }
+    potatoState.ends_at = os.time() + (durationSec or 45)
+    potatoState.last_tag_at = os.time()
+
+    MP.SendChatMessage(-1, string.format("[Картошка] ГОРЯЧАЯ КАРТОШКА началась (%d сек)! Картошка у %s!", durationSec or 45, potatoState.holder_name))
+    broadcastPotatoSync(true)
+    return true
+end
+
+local function stopPotato(reason)
+    if not potatoState.active then return end
+    potatoState.active = false
+    potatoState.holder_pid = nil
+    MP.TriggerClientEvent(-1, "ke_potato_stop", reason or "Горячая картошка завершена.")
+    MP.SendChatMessage(-1, "[Картошка] " .. (reason or "Игра завершена."))
+end
+
+function ke_onPotatoPos(playerID, data)
+    if not potatoState.active or playerID ~= potatoState.holder_pid then return end
+    local x, y, z = tostring(data or ""):match("([^|]+)|([^|]+)|([^|]+)")
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if x and y and z then
+        potatoState.pos = { x = x, y = y, z = z }
+        broadcastPotatoSync(false)
+    end
+end
+
+function ke_onPotatoTag(playerID, data)
+    if not potatoState.active then return end
+    if playerID == potatoState.holder_pid then return end
+    if os.time() - (potatoState.last_tag_at or 0) < 2 then return end
+
+    local newName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    local oldName = potatoState.holder_name
+    potatoState.holder_pid = playerID
+    potatoState.holder_name = newName
+    potatoState.last_tag_at = os.time()
+
+    MP.SendChatMessage(-1, string.format("[Картошка] %s передал Горячую картошку игроку %s!", oldName, newName))
+    broadcastPotatoSync(true)
+end
+
+local function findPlayerByPartialName(query, excludePid)
+    local q = tostring(query or ""):lower()
+    if q == "" then return nil end
+    local players = MP.GetPlayers() or {}
+    for pid, pname in pairs(players) do
+        if pid ~= excludePid and tostring(pname):lower():find(q, 1, true) then
+            return pid, pname
+        end
+    end
+    return nil
+end
+
+local function stopDuel(reason)
+    if not duelState.active then return end
+    if duelState.p1 then MP.TriggerClientEvent(duelState.p1, "ke_stop", reason or "Дуэль завершена.") end
+    if duelState.p2 then MP.TriggerClientEvent(duelState.p2, "ke_stop", reason or "Дуэль завершена.") end
+    duelState.active = false
+    duelState.phase = "idle"
+    duelState.p1 = nil
+    duelState.p2 = nil
+end
+
+function ke_onDuelFinish(playerID, data)
+    if not duelState.active or duelState.phase ~= "picking" then return end
+    local raw = tostring(data or "")
+    if raw == "NONE" or raw == "" then
+        stopDuel("Не удалось найти дорогу для финиша дуэли.")
+        return
+    end
+    local fx, fy, fz, dist = raw:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)")
+    fx, fy, fz = tonumber(fx), tonumber(fy), tonumber(fz)
+    if not fx or not fy or not fz then
+        stopDuel("Ошибка координат дуэли.")
+        return
+    end
+
+    local model, name, cfg, seed = pickRandomCar()
+    local bomzhFlag = state.bomzh_filter and "1" or "0"
+    local puFlag = state.powerup_mode or "off"
+    duelState.phase = "countdown"
+    duelState.countdown_left = 12 -- 6 sec freeze
+    duelState.car_name = name
+
+    local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|15|1|race|0|0|0|0|0|1|0|%s|off|%s",
+        model, cfg, seed, name, fx, fy, fz, bomzhFlag, puFlag)
+    MP.TriggerClientEvent(duelState.p1, "ke_prepare", payload)
+    MP.TriggerClientEvent(duelState.p2, "ke_prepare", payload)
+
+    local n1 = MP.GetPlayerName(duelState.p1) or "P1"
+    local n2 = MP.GetPlayerName(duelState.p2) or "P2"
+    MP.SendChatMessage(-1, string.format("[Дуэль 1x1] %s vs %s! Тачка: %s, дистанция ~%s м. Старт через 6 сек!", n1, n2, name, tostring(dist or "?")))
+end
+
 local function broadcast(msg)
     MP.SendChatMessage(-1, "[Бомж-Заезд] " .. msg)
 end
@@ -706,6 +849,16 @@ function ke_onPosUpdate(playerID, data)
 end
 
 function ke_onArrived(playerID, data)
+    if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
+        local elapsed = math.max(1, os.time() - duelState.start_time)
+        local winName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+        local loserPid = (playerID == duelState.p1) and duelState.p2 or duelState.p1
+        local loseName = MP.GetPlayerName(loserPid) or "Соперник"
+        recordFinishInLeaderboard(winName, 1, elapsed)
+        MP.SendChatMessage(-1, string.format("[Дуэль 1x1] ПОБЕДА: %s обогнал %s за %s!", winName, loseName, formatTime(elapsed)))
+        stopDuel("Победил " .. winName .. " (" .. formatTime(elapsed) .. ")!")
+        return
+    end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -837,6 +990,12 @@ function ke_onVehicleReset(playerID, vehID, data)
 end
 
 function ke_onPlayerDisconnect(playerID)
+    if potatoState.active and playerID == potatoState.holder_pid then
+        stopPotato("Держатель картошки вышел с сервера.")
+    end
+    if duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
+        stopDuel("Один из дуэлянтов вышел с сервера.")
+    end
     if state.participants[playerID] then
         state.participants[playerID] = nil
         writeStateJson()
@@ -900,6 +1059,57 @@ function ke_onChatMessage(playerID, playerName, message)
             end
         end
         return 1
+    elseif low == "/potato" or low == "/hunt" then
+        startPotato(45)
+        return 1
+    elseif low == "/stoppotato" then
+        stopPotato("Остановлено игроком " .. tostring(playerName))
+        return 1
+    elseif low:match("^/duel%s+(.+)$") then
+        if state.phase ~= "idle" then
+            MP.SendChatMessage(playerID, "[Дуэль] Сейчас идёт общий Бомж-заезд!")
+            return 1
+        end
+        if duelState.active then
+            MP.SendChatMessage(playerID, "[Дуэль] На сервере уже идёт дуэль, подождите окончания.")
+            return 1
+        end
+        local targetQ = msg:match("^/[Dd][Uu][Ee][Ll]%s+(.+)$")
+        local tPid, tName = findPlayerByPartialName(targetQ, playerID)
+        if not tPid then
+            MP.SendChatMessage(playerID, "[Дуэль] Игрок с таким ником не найден.")
+            return 1
+        end
+        duelInvites[tPid] = { from_pid = playerID, from_name = playerName, expires_at = os.time() + 30 }
+        MP.SendChatMessage(playerID, "[Дуэль] Вызов отправлен игроку " .. tName .. " (ожидание 30 сек).")
+        MP.SendChatMessage(tPid, "[Дуэль] " .. tostring(playerName) .. " вызывает тебя на дуэль 1x1! Пиши /accept или /decline")
+        return 1
+    elseif low == "/accept" then
+        local inv = duelInvites[playerID]
+        if not inv or os.time() > inv.expires_at then
+            MP.SendChatMessage(playerID, "[Дуэль] Нет активного вызова на дуэль.")
+            duelInvites[playerID] = nil
+            return 1
+        end
+        duelInvites[playerID] = nil
+        if state.phase ~= "idle" or duelState.active then
+            MP.SendChatMessage(playerID, "[Дуэль] Сейчас уже идёт другой заезд.")
+            return 1
+        end
+        duelState.active = true
+        duelState.phase = "picking"
+        duelState.p1 = inv.from_pid
+        duelState.p2 = playerID
+        MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_finish", "")
+        return 1
+    elseif low == "/decline" then
+        if duelInvites[playerID] then
+            local inv = duelInvites[playerID]
+            duelInvites[playerID] = nil
+            MP.SendChatMessage(inv.from_pid, "[Дуэль] " .. tostring(playerName) .. " отклонил вызов.")
+            MP.SendChatMessage(playerID, "[Дуэль] Вызов отклонён.")
+        end
+        return 1
     elseif low == "/stats" then
         sendSessionStatsToChat(playerID)
         return 1
@@ -952,6 +1162,10 @@ local function processCommandLine(line)
                 break
             end
         end
+    elseif line == "START_POTATO" then
+        startPotato(45)
+    elseif line == "STOP_POTATO" then
+        stopPotato("Остановлено из дашборда.")
     elseif line == "RESET_STATS" then
         sessionStats = {}
         eventFeed = {}
@@ -1039,6 +1253,39 @@ function ke_onTick()
         end
     end
 
+
+    if potatoState.active then
+        if os.time() >= potatoState.ends_at then
+            local loserPid = potatoState.holder_pid
+            local loserName = potatoState.holder_name
+            potatoState.active = false
+            potatoState.holder_pid = nil
+            MP.TriggerClientEvent(loserPid, "ke_potato_boom", "Время вышло! Картошка взорвалась!")
+            MP.TriggerClientEvent(-1, "ke_potato_stop", "")
+            MP.SendChatMessage(-1, "[Картошка] БУМ! Горячая картошка взорвалась у " .. tostring(loserName) .. "!")
+        end
+    end
+
+    if duelState.active and duelState.phase == "countdown" then
+        duelState.countdown_left = duelState.countdown_left - 1
+        if duelState.countdown_left == 6 then
+            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "3")
+            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "3")
+        elseif duelState.countdown_left == 4 then
+            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "2")
+            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "2")
+        elseif duelState.countdown_left == 2 then
+            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "1")
+            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "1")
+        elseif duelState.countdown_left <= 0 then
+            duelState.phase = "racing"
+            duelState.start_time = os.time()
+            MP.TriggerClientEvent(duelState.p1, "ke_countdown", "GO")
+            MP.TriggerClientEvent(duelState.p2, "ke_countdown", "GO")
+            MP.SendChatMessage(-1, "[Дуэль 1x1] ПОГНАЛИ!")
+        end
+    end
+
     if state.phase == "countdown" then
         state.countdown_left = state.countdown_left - 1
         if state.countdown_left == 6 then
@@ -1075,6 +1322,9 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     MP.RegisterEvent("ke_powerup", "ke_onPowerup")
+    MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
+    MP.RegisterEvent("ke_potato_tag", "ke_onPotatoTag")
+    MP.RegisterEvent("ke_duel_finish", "ke_onDuelFinish")
     MP.RegisterEvent("ke_add_radar_pos", "ke_onAddRadarPos")
     MP.RegisterEvent("ke_radar_hit", "ke_onRadarHit")
     MP.RegisterEvent("ke_crash", "ke_onCrash")

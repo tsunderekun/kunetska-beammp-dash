@@ -921,11 +921,112 @@ local function updateRadarsAndTelemetry(dt)
     end
 end
 
+
+-- ================= HOT POTATO & 1v1 DUEL =================
+local potatoState = nil -- { isMe=bool, name=str, pos=vec3, timeLeft=num }
+local potatoSendTimer = 0
+local potatoTagCooldown = 0
+
+local function onPotatoSync(rawData)
+    local isMeStr, tName, x, y, z, tLeft, announced = tostring(rawData or ""):match("([^|]+)|([^|]*)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if not x or not y or not z then return end
+    local isMe = (isMeStr == "1")
+    local prevMe = potatoState and potatoState.isMe
+    potatoState = {
+        isMe = isMe,
+        name = tName or "Игрок",
+        pos = vec3(x, y, z),
+        timeLeft = tonumber(tLeft) or 0
+    }
+    if announced == "1" then
+        playEventSound(isMe and "penalty" or "prepare")
+        if isMe then
+            showToast("У ТЕБЯ КАРТОШКА!", "Догони и коснись любого игрока за " .. tostring(math.floor(potatoState.timeLeft)) .. "с!", "error", 5)
+        else
+            showToast("ГОРЯЧАЯ КАРТОШКА!", "Цель: " .. tostring(potatoState.name) .. " (" .. tostring(math.floor(potatoState.timeLeft)) .. "с)", "info", 4)
+        end
+    elseif isMe and not prevMe then
+        playEventSound("penalty")
+        showToast("ТЕБЕ ПЕРЕДАЛИ КАРТОШКУ!", "Избавься от неё!", "error", 4)
+    end
+end
+
+local function onPotatoStop(msg)
+    potatoState = nil
+    if msg and msg ~= "" then
+        showToast("Горячая картошка", tostring(msg), "info", 4)
+    end
+end
+
+local function onPotatoBoom(msg)
+    potatoState = nil
+    playEventSound("disq")
+    showToast("БУМ! КАРТОШКА ВЗОРВАЛАСЬ!", tostring(msg or "Ты не успел передать картошку!"), "error", 6)
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if veh then
+            if veh.queueLuaCommand then
+                veh:queueLuaCommand("if fire and fire.igniteVehicle then fire.igniteVehicle() end")
+            end
+            veh:applyClusterVelocityScaleAdd(veh:getID(), 1.0, 0, 0, 9.0)
+        end
+    end)
+end
+
+local function updatePotato(dt)
+    if not potatoState then return end
+    if potatoTagCooldown > 0 then potatoTagCooldown = potatoTagCooldown - dt end
+
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return end
+    local vp = veh:getPosition()
+    if not vp then return end
+
+    if potatoState.isMe then
+        potatoState.pos = vec3(vp.x, vp.y, vp.z)
+        potatoSendTimer = potatoSendTimer + dt
+        if potatoSendTimer >= 0.35 then
+            potatoSendTimer = 0
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_potato_pos", string.format("%.2f|%.2f|%.2f", vp.x, vp.y, vp.z))
+            end
+        end
+    else
+        if potatoTagCooldown <= 0 and vp:distance(potatoState.pos) <= 5.2 then
+            potatoTagCooldown = 3.5
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_potato_tag", "")
+            end
+        end
+    end
+end
+
+local function onDuelPickFinish()
+    local origin = getOriginPos()
+    math.randomseed(os.time() + math.floor((origin.x or 0) * 19))
+    local roads = collectRoadCandidates(origin, 1100, 2600)
+    if #roads == 0 then roads = collectPoiCandidates(origin, 500, 4000) end
+    if #roads > 0 then
+        local pick = roads[math.random(1, #roads)]
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_duel_finish", string.format("%.2f|%.2f|%.2f|%.0f", pick.pos.x, pick.pos.y, pick.pos.z, pick.dist))
+        end
+    else
+        if TriggerServerEvent then TriggerServerEvent("ke_duel_finish", "NONE") end
+    end
+end
+
 function M.onPreRender(dt)
     if debugDrawer then
         for _, r in ipairs(radars) do
             debugDrawer:drawCylinder(r.pos, vec3(r.pos.x, r.pos.y, r.pos.z + 8), 0.35, ColorF(0.96, 0.62, 0.04, 0.35))
         end
+    end
+    if potatoState and debugDrawer then
+        local pp = potatoState.pos
+        debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 75), 1.2, ColorF(0.95, 0.15, 0.1, 0.45))
+        debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", ColorF(1,0.3,0.3,1), true, false, ColorI(0,0,0,190))
     end
     if raceActive and debugDrawer then
         for _, pu in ipairs(powerups) do
@@ -945,6 +1046,7 @@ end
 
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
+    updatePotato(dt)
     if tempFreezeTimer > 0 then
         tempFreezeTimer = tempFreezeTimer - dt
         if tempFreezeTimer <= 0 then
@@ -1026,6 +1128,10 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_sound", onSound)
         AddEventHandler("ke_freeze_temp", onFreezeTemp)
         AddEventHandler("ke_swap_car", onSwapCar)
+        AddEventHandler("ke_potato_sync", onPotatoSync)
+        AddEventHandler("ke_potato_stop", onPotatoStop)
+        AddEventHandler("ke_potato_boom", onPotatoBoom)
+        AddEventHandler("ke_duel_pick_finish", onDuelPickFinish)
     end
 end
 
@@ -1042,5 +1148,9 @@ M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
 M.ke_freeze_temp = onFreezeTemp
 M.ke_swap_car = onSwapCar
+M.ke_potato_sync = onPotatoSync
+M.ke_potato_stop = onPotatoStop
+M.ke_potato_boom = onPotatoBoom
+M.ke_duel_pick_finish = onDuelPickFinish
 
 return M
