@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# BeamMP Server Auto-Installer & Systemd Setup (Ubuntu / Debian)
+# Usage:
+#   bash deploy/install_beammp_server.sh [BEAMMP_DIR]
+# Optional env vars:
+#   BEAMMP_AUTH_KEY, BEAMMP_NAME, BEAMMP_PORT, BEAMMP_MAX_PLAYERS, BEAMMP_MAP, BEAMMP_PRIVATE, BEAMMP_SERVICE, WITH_DASHBOARD=1
+
+USER_NAME="${SUDO_USER:-$USER}"
+USER_HOME="$(eval echo "~$USER_NAME")"
+BEAMMP_DIR="${1:-$USER_HOME/beammp}"
+BEAMMP_SERVICE="${BEAMMP_SERVICE:-beammp}"
+BEAMMP_PORT="${BEAMMP_PORT:-30814}"
+BEAMMP_MAX_PLAYERS="${BEAMMP_MAX_PLAYERS:-10}"
+BEAMMP_NAME="${BEAMMP_NAME:-BeamMP Server}"
+BEAMMP_MAP="${BEAMMP_MAP:-/levels/west_coast_usa/info.json}"
+BEAMMP_PRIVATE="${BEAMMP_PRIVATE:-true}"
+BEAMMP_AUTH_KEY="${BEAMMP_AUTH_KEY:-}"
+WITH_DASHBOARD="${WITH_DASHBOARD:-0}"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+echo "=== BeamMP Server Auto-Installer ==="
+echo "User:       $USER_NAME"
+echo "InstallDir: $BEAMMP_DIR"
+echo "Service:    $BEAMMP_SERVICE"
+echo ""
+
+echo "[1/5] Installing required packages..."
+sudo apt-get update -qq
+sudo apt-get install -y -qq curl screen unzip jq ca-certificates
+
+mkdir -p "$BEAMMP_DIR/Resources/Client" "$BEAMMP_DIR/Resources/Server"
+
+echo "[2/5] Fetching latest BeamMP-Server release from GitHub..."
+ARCH="$(uname -m)"
+if [ "$ARCH" = "x86_64" ]; then
+  ARCH_PAT="x86_64"
+elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+  ARCH_PAT="arm64"
+else
+  echo "[!] Unsupported architecture: $ARCH"
+  exit 1
+fi
+
+RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/BeamMP/BeamMP-Server/releases/latest)"
+# Prefer ubuntu.22.04 / ubuntu.24.04 binary matching arch
+DOWNLOAD_URL="$(echo "$RELEASE_JSON" | jq -r --arg arch "$ARCH_PAT" '
+  .assets[]
+  | select(.name | test("ubuntu.*\\." + $arch + "$"))
+  | .browser_download_url' | head -n 1)"
+
+if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
+  DOWNLOAD_URL="$(echo "$RELEASE_JSON" | jq -r --arg arch "$ARCH_PAT" '
+    .assets[]
+    | select(.name | test("BeamMP-Server.*linux.*" + $arch + "$"))
+    | .browser_download_url' | head -n 1)"
+fi
+
+if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
+  echo "[!] Could not auto-detect BeamMP-Server Linux binary URL from GitHub API."
+  exit 1
+fi
+
+echo "Downloading: $DOWNLOAD_URL"
+curl -fL "$DOWNLOAD_URL" -o "$BEAMMP_DIR/BeamMP-Server"
+chmod +x "$BEAMMP_DIR/BeamMP-Server"
+
+echo "[3/5] Configuring ServerConfig.toml..."
+CFG_PATH="$BEAMMP_DIR/ServerConfig.toml"
+if [ ! -f "$CFG_PATH" ]; then
+  if [ -z "$BEAMMP_AUTH_KEY" ] && [ -t 0 ]; then
+    read -rp "Enter BeamMP AuthKey (from keymaster.beammp.com, or press Enter to set later): " BEAMMP_AUTH_KEY
+  fi
+  [ -z "$BEAMMP_AUTH_KEY" ] && BEAMMP_AUTH_KEY="YOUR_AUTH_KEY_HERE"
+
+  cat <<EOF > "$CFG_PATH"
+[General]
+Name = "$BEAMMP_NAME"
+Port = $BEAMMP_PORT
+AuthKey = "$BEAMMP_AUTH_KEY"
+AllowGuests = true
+LogChat = true
+Debug = false
+IP = "::"
+Private = $BEAMMP_PRIVATE
+InformationPacket = true
+MaxCars = 2
+MaxPlayers = $BEAMMP_MAX_PLAYERS
+Map = "$BEAMMP_MAP"
+Description = "BeamMP Server"
+ResourceFolder = "Resources"
+
+[Misc]
+ImScaredOfUpdates = false
+SendErrorsShowMessage = true
+SendErrors = true
+EOF
+  echo "Created $CFG_PATH"
+else
+  echo "Existing $CFG_PATH preserved."
+fi
+
+echo "[4/5] Creating systemd service $BEAMMP_SERVICE.service (running in screen)..."
+cat <<EOF | sudo tee "/etc/systemd/system/$BEAMMP_SERVICE.service" >/dev/null
+[Unit]
+Description=BeamMP Server
+After=network.target
+
+[Service]
+Type=forking
+User=$USER_NAME
+WorkingDirectory=$BEAMMP_DIR
+ExecStart=/usr/bin/screen -DmS $BEAMMP_SERVICE $BEAMMP_DIR/BeamMP-Server
+ExecStop=/usr/bin/screen -S $BEAMMP_SERVICE -X quit
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable "$BEAMMP_SERVICE"
+
+if grep -q "YOUR_AUTH_KEY_HERE" "$CFG_PATH"; then
+  echo ""
+  echo "[!] AuthKey is not set yet in $CFG_PATH!"
+  echo "    1. Get a key at https://keymaster.beammp.com/"
+  echo "    2. Put it into AuthKey = \"...\" inside $CFG_PATH"
+  echo "    3. Start server: sudo systemctl start $BEAMMP_SERVICE"
+else
+  sudo systemctl restart "$BEAMMP_SERVICE"
+  echo "[OK] $BEAMMP_SERVICE started!"
+fi
+
+echo "[5/5] Opening firewall port $BEAMMP_PORT (if ufw is active)..."
+if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
+  sudo ufw allow "$BEAMMP_PORT/tcp" >/dev/null || true
+  sudo ufw allow "$BEAMMP_PORT/udp" >/dev/null || true
+fi
+
+if [ "$WITH_DASHBOARD" = "1" ]; then
+  echo ""
+  echo "=== Launching Dashboard & KunetskaEvents Installer ==="
+  bash "$REPO_DIR/deploy/install.sh" "$BEAMMP_DIR"
+fi
+
+echo ""
+echo "[OK] BeamMP Server setup complete in $BEAMMP_DIR"

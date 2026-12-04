@@ -43,8 +43,28 @@
 │       └── lua/ge/extensions/kunetskaEvents.lua
 └── deploy/
     ├── install.sh              # Автоустановщик для Ubuntu/Debian
+    ├── install_beammp_server.sh # Автоустановка BeamMP Server с нуля
     └── beammp-dashboard.service.example
 ```
+
+---
+
+### 0. Установка самого BeamMP Server с нуля (если сервера ещё нет)
+
+Если сервер чистый (Ubuntu/Debian), можно поднять BeamMP Server + дашборд + моды одной командой:
+
+```bash
+git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
+cd beammp-suite
+BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 bash deploy/install_beammp_server.sh ~/beammp
+```
+
+Скрипт `deploy/install_beammp_server.sh`:
+1. Скачает последний релиз `BeamMP-Server` с GitHub под твою архитектуру (`x86_64` / `arm64`).
+2. Создаст `ServerConfig.toml` и папки `Resources/Client`, `Resources/Server`.
+3. Настроит `systemd`-сервис `beammp.service` внутри `screen` (чтобы дашборд мог слать консольные команды).
+4. Откроет порт `30814` (TCP/UDP) в `ufw`, если он включён.
+5. При `WITH_DASHBOARD=1` сразу запустит установку веб-дашборда и `KunetskaEvents`.
 
 ---
 
