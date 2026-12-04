@@ -164,6 +164,7 @@ end
 -- ================= ARCADE POWERUPS =================
 local powerups = {}
 local shieldTimer = 0
+local pickupClaimCooldown = 0
 
 local tempFreezeTimer = 0
 
@@ -185,6 +186,9 @@ local DEBUFF_DURATION = {
 }
 
 local HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
+-- Nitro was removed from pickups: a forward impulse without steering is a trap.
+local BUFF_TYPES = { "shield", "time_bonus", "freeze_leader", "clear_penalties" }
+local PICKUP_RADIUS = 6.0
 
 local DEBUFF_INFO = {
     fuel_leak = { title = "ПРОТЕЧКА БАКА", desc = "Топливо вытекает на дорогу!" },
@@ -215,6 +219,7 @@ local POWERUP_META = {
 local function clearPowerups()
     powerups = {}
     shieldTimer = 0
+    pickupClaimCooldown = 0
     activeDebuffs = {}
     debuffTimer = 0
     raceDistance = 0
@@ -282,6 +287,46 @@ local function pointAtDistance(route, dist)
     return vec3(p.x, p.y, p.z)
 end
 
+local function nearestRoadHalfWidth(pos)
+    local half = 4.0
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        local best = 1e9
+        for _, node in pairs(mapData.nodes) do
+            if node.pos then
+                local p = vec3(node.pos.x, node.pos.y, node.pos.z)
+                local d = p:distance(pos)
+                if d < best and d < 35 then
+                    best = d
+                    half = math.max(2.5, math.min(7.0, node.radius or 4.0))
+                end
+            end
+        end
+    end)
+    return half
+end
+
+local function pickPickupType(mode, row, slot)
+    if mode == "hardcore" then
+        return HARDCORE_DEBUFFS[((row * 3 + slot - 1) % #HARDCORE_DEBUFFS) + 1]
+    elseif mode == "arcade" then
+        return BUFF_TYPES[((row * 3 + slot - 1) % #BUFF_TYPES) + 1]
+    end
+    -- Mixed: each row always has at least one buff and one debuff, plus a
+    -- random third slot, so the player can actually choose while driving.
+    local buffSlot = (row % 2 == 0) and 2 or 1
+    local debuffSlot = (buffSlot == 1) and 2 or 1
+    if slot == buffSlot then
+        return BUFF_TYPES[math.random(1, #BUFF_TYPES)]
+    elseif slot == debuffSlot then
+        return HARDCORE_DEBUFFS[math.random(1, #HARDCORE_DEBUFFS)]
+    else
+        local pool = (math.random(1, 2) == 1) and BUFF_TYPES or HARDCORE_DEBUFFS
+        return pool[math.random(1, #pool)]
+    end
+end
+
 local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen)
     powerups = {}
     if not startPos or not fPos then return end
@@ -289,18 +334,30 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
     route = route or buildRoutePath(startPos, fPos)
     routeLen = routeLen or (route and route[#route].dist) or 0
     if route and #route >= 2 and routeLen > 250 then
-        local types = (mode == "hardcore") and HARDCORE_DEBUFFS or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
-        local count = (mode == "hardcore") and 6 or 10
+        local rows = (mode == "hardcore") and 3 or 4
         local from = math.min(200, routeLen * 0.25)
         local to = math.max(from + 50, routeLen - 120)
-        count = math.min(count, math.max(1, math.floor((to - from) / 90)))
+        rows = math.min(rows, math.max(1, math.floor((to - from) / 160)))
         math.randomseed(tonumber(seed) or os.time())
-        for i = 1, count do
-            local d = from + (to - from) * ((i - 0.5) / count)
+        local nextId = 1
+        for row = 1, rows do
+            local d = from + (to - from) * ((row - 0.5) / rows)
             local p = pointAtDistance(route, d)
             if p then
-                local t = types[((i - 1) % #types) + 1]
-                powerups[#powerups + 1] = { id = i, type = t, pos = vec3(p.x, p.y, p.z + 1.0), active = true }
+                local a = pointAtDistance(route, math.max(0, d - 12)) or p
+                local b = pointAtDistance(route, d + 12) or p
+                local dir = b - a
+                dir.z = 0
+                if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+                local right = vec3(dir.y, -dir.x, 0)
+                local halfWidth = nearestRoadHalfWidth(p)
+                for slot = 1, 3 do
+                    local offset = (slot - 2) * halfWidth * 0.72
+                    local t = pickPickupType(mode, row, slot)
+                    local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
+                    powerups[#powerups + 1] = { id = nextId, type = t, pos = pos, active = true }
+                    nextId = nextId + 1
+                end
             end
         end
         if #powerups > 0 then return end
@@ -337,19 +394,29 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
         return a.z < b.z
     end)
     math.randomseed(tonumber(seed) or os.time())
-    local types = (mode == "hardcore") and HARDCORE_DEBUFFS or { "boost", "shield", "time_bonus", "freeze_leader", "clear_penalties" }
-    local count = math.min((mode == "hardcore") and 6 or 10, #nodesList)
-    -- Deterministic shuffle so we never place two pickups on the same node.
+    local rows = math.min((mode == "hardcore") and 3 or 4, #nodesList)
+    -- Deterministic shuffle so we never place two rows on the same node.
     local pool = {}
     for i = 1, #nodesList do pool[i] = nodesList[i] end
     for i = #pool, 2, -1 do
         local j = math.random(1, i)
         pool[i], pool[j] = pool[j], pool[i]
     end
-    for i = 1, count do
-        local p = pool[i]
-        local t = types[((i - 1) % #types) + 1]
-        powerups[#powerups + 1] = { id = i, type = t, pos = vec3(p.x, p.y, p.z + 1.0), active = true }
+    local dir = fPos - startPos
+    dir.z = 0
+    if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+    local right = vec3(dir.y, -dir.x, 0)
+    local nextId = 1
+    for row = 1, rows do
+        local p = pool[row]
+        local halfWidth = nearestRoadHalfWidth(p)
+        for slot = 1, 3 do
+            local offset = (slot - 2) * halfWidth * 0.72
+            local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
+            local t = pickPickupType(mode, row, slot)
+            powerups[#powerups + 1] = { id = nextId, type = t, pos = pos, active = true }
+            nextId = nextId + 1
+        end
     end
 end
 
@@ -606,18 +673,79 @@ local function updateActiveDebuffs(dt)
     end
 end
 
+local function findPowerupById(id)
+    id = tostring(id or "")
+    for _, pu in ipairs(powerups) do
+        if tostring(pu.id) == id then return pu end
+    end
+    return nil
+end
+
 local function updatePowerups(dt)
     updateActiveDebuffs(dt)
     if not raceActive or #powerups == 0 then return end
+    if pickupClaimCooldown > 0 then pickupClaimCooldown = math.max(0, pickupClaimCooldown - dt) end
+
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
     local vp = veh:getPosition()
     if not vp then return end
+
+    -- Choose the nearest orb in the row, so one hit = one effect even though
+    -- the three orbs are close together.
+    local best, bestDist = nil, PICKUP_RADIUS
     for _, pu in ipairs(powerups) do
-        if pu.active and vp:distance(pu.pos) <= 7.0 then
-            pu.active = false
-            applyPowerup(pu)
+        if pu.active then
+            if pu.claiming and pu.claimAt and os.time() - pu.claimAt > 3 then
+                pu.claiming = false
+            end
+            if not pu.claiming then
+                local d = vp:distance(pu.pos)
+                if d <= bestDist then
+                    best = pu
+                    bestDist = d
+                end
+            end
         end
+    end
+    if not best or pickupClaimCooldown > 0 then return end
+
+    pickupClaimCooldown = 1.2
+    if TriggerServerEvent then
+        best.claiming = true
+        best.claimAt = os.time()
+        TriggerServerEvent("ke_powerup_claim", tostring(best.id) .. "|" .. tostring(best.type))
+    else
+        best.active = false
+        applyPowerup(best)
+    end
+end
+
+local function onPowerupGranted(raw)
+    local id, kind = tostring(raw or ""):match("([^|]+)|?([^|]*)")
+    local pu = findPowerupById(id)
+    if pu then
+        pu.active = false
+        pu.claiming = false
+        applyPowerup({ type = (kind ~= "" and kind) or pu.type })
+    elseif kind and kind ~= "" then
+        applyPowerup({ type = kind })
+    end
+end
+
+local function onPowerupTaken(raw)
+    local pu = findPowerupById(raw)
+    if pu then
+        pu.active = false
+        pu.claiming = false
+    end
+end
+
+local function onPowerupDenied(raw)
+    local pu = findPowerupById(raw)
+    if pu then
+        pu.active = false
+        pu.claiming = false
     end
 end
 
@@ -735,7 +863,7 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     route = route or buildRoutePath(startPos, fPos)
     routeLen = routeLen or (route and route[#route].dist) or 0
     if route and #route >= 2 and routeLen > 250 then
-        local cpCount = (routeLen > 1500) and 4 or 3
+        local cpCount = math.max(3, math.min(8, math.floor(routeLen / 500)))
         for i = 1, cpCount do
             local p = pointAtDistance(route, routeLen * (i / (cpCount + 1)))
             if p then checkpoints[#checkpoints + 1] = p end
@@ -1244,6 +1372,7 @@ local function onPrepare(rawData)
     pendingPotatoTp = nil
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
+    elseif rawPu == "mixed" then powerupMode = "mixed"
     else powerupMode = "arcade" end
 
     lastPreparedMode = mode
@@ -1904,6 +2033,9 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_sound", onSound)
         AddEventHandler("ke_freeze_temp", onFreezeTemp)
         AddEventHandler("ke_swap_car", onSwapCar)
+        AddEventHandler("ke_powerup_granted", onPowerupGranted)
+        AddEventHandler("ke_powerup_taken", onPowerupTaken)
+        AddEventHandler("ke_powerup_denied", onPowerupDenied)
         AddEventHandler("ke_potato_sync", onPotatoSync)
         AddEventHandler("ke_potato_stop", onPotatoStop)
         AddEventHandler("ke_potato_boom", onPotatoBoom)
@@ -1926,6 +2058,9 @@ M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
 M.ke_freeze_temp = onFreezeTemp
 M.ke_swap_car = onSwapCar
+M.ke_powerup_granted = onPowerupGranted
+M.ke_powerup_taken = onPowerupTaken
+M.ke_powerup_denied = onPowerupDenied
 M.ke_potato_sync = onPotatoSync
 M.ke_potato_stop = onPotatoStop
 M.ke_potato_boom = onPotatoBoom

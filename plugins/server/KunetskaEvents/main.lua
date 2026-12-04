@@ -40,6 +40,7 @@ local state = {
     race_start_time = 0,
     grace_until = 0,
     participants = {},      -- [pid] = { name=..., finished=false, finish_time=nil, place=nil, resets=0, disq=false, dist=nil }
+    taken_powerups = {},    -- [powerupId] = pid (shared pickups per race)
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     last_winner = nil,
     pending_random_race = nil,
@@ -706,6 +707,7 @@ local function startRollOnly()
     state.car_config = cfg
     state.car_seed = seed
     state.participants = {}
+    state.taken_powerups = {}
     state.finish_order = {}
     state.pending_start_race = nil
     local bomzhFlag = state.bomzh_filter and "1" or "0"
@@ -755,6 +757,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     state.race_start_time = 0
     state.grace_until = 0
     state.participants = {}
+    state.taken_powerups = {}
     state.finish_order = {}
 
     local repairFlag = state.allow_repair and "1" or "0"
@@ -808,6 +811,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
         broadcast("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)")
     elseif state.powerup_mode == "arcade" then
         broadcast("Режим трассы: АРКАДА (собирай баффы по пути!)")
+    elseif state.powerup_mode == "mixed" then
+        broadcast("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)")
     end
     writeStateJson()
     return true
@@ -875,6 +880,7 @@ local function stopRace(reason)
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.participants = {}
+    state.taken_powerups = {}
     state.finish_order = {}
     if duelState.active then
         stopDuel(reason or "Заезд остановлен")
@@ -1093,6 +1099,23 @@ end
 
 local lastCollisionPenaltyAt = 0
 
+function ke_onPowerupClaim(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local id, kind = tostring(data or ""):match("([^|]+)|?([^|]*)")
+    id = tostring(id or "")
+    if id == "" then return end
+    state.taken_powerups = state.taken_powerups or {}
+    if state.taken_powerups[id] then
+        MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
+        return
+    end
+    state.taken_powerups[id] = playerID
+    MP.TriggerClientEvent(playerID, "ke_powerup_granted", id .. "|" .. tostring(kind or ""))
+    MP.TriggerClientEvent(-1, "ke_powerup_taken", id)
+end
+
 function ke_onPlayerHit(playerID, data)
     if state.phase ~= "racing" then return end
     if state.collision_mode == "off" then return end
@@ -1119,6 +1142,9 @@ function ke_onPlayerHit(playerID, data)
         MP.TriggerClientEvent(playerID, "ke_penalty", "Столкновение с игроком! Штраф +10 сек")
         broadcast(string.format("%s задел соперника! Штраф +10 сек (всего штраф: +%dс)", p.name, p.penalty_sec))
         writeStateJson()
+    elseif state.collision_mode == "freeze" then
+        MP.TriggerClientEvent(playerID, "ke_freeze_temp", "2.5")
+        broadcast(string.format("%s задел соперника! Стопор на 2.5 сек!", p.name))
     end
 end
 
@@ -1374,7 +1400,7 @@ local function processCommandLine(line)
         writeRadarStatsJson()
     elseif line:match("^SET_COLLISION_MODE|(%a+)") then
         local cm = line:match("^SET_COLLISION_MODE|(%a+)")
-        if cm == "off" or cm == "penalty" or cm == "disq" then state.collision_mode = cm end
+        if cm == "off" or cm == "penalty" or cm == "disq" or cm == "freeze" then state.collision_mode = cm end
     elseif line:match("^SET_COLLISION_BOTH|([01])") then
         state.collision_both = (line:match("^SET_COLLISION_BOTH|([01])") == "1")
     elseif line:match("^SET_COUNTDOWN|(%d+)") then
@@ -1399,7 +1425,7 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_POWERUP_MODE|(%a+)") then
         local pm = line:match("^SET_POWERUP_MODE|(%a+)")
-        if pm == "off" or pm == "arcade" or pm == "hardcore" then
+        if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" then
             state.powerup_mode = pm
             state.powerups_enabled = (pm ~= "off")
         end
@@ -1573,6 +1599,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_pos", "ke_onSendPos")
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
+    MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
     MP.RegisterEvent("ke_powerup", "ke_onPowerup")
     MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
     MP.RegisterEvent("ke_dnf", "ke_onDnf")

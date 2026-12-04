@@ -1300,7 +1300,7 @@ def load_events_pool_config():
                     cfg['random_start'] = bool(saved['random_start'])
                 if 'bomzh_filter' in saved:
                     cfg['bomzh_filter'] = bool(saved['bomzh_filter'])
-                if 'collision_mode' in saved and saved['collision_mode'] in ('off', 'penalty', 'disq'):
+                if 'collision_mode' in saved and saved['collision_mode'] in ('off', 'penalty', 'freeze', 'disq'):
                     cfg['collision_mode'] = saved['collision_mode']
                 if 'collision_both' in saved:
                     cfg['collision_both'] = bool(saved['collision_both'])
@@ -1309,7 +1309,7 @@ def load_events_pool_config():
                 if 'powerups_enabled' in saved:
                     cfg['powerups_enabled'] = bool(saved['powerups_enabled'])
                     cfg['powerup_mode'] = 'arcade' if saved['powerups_enabled'] else 'off'
-                if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore'):
+                if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore', 'mixed'):
                     cfg['powerup_mode'] = saved['powerup_mode']
                 if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'disq'):
                     cfg['repair_mode'] = saved['repair_mode']
@@ -1410,11 +1410,11 @@ def api_events_pool():
             'allow_repair': bool(data.get('allow_repair', False)),
             'random_start': bool(data.get('random_start', True)),
             'bomzh_filter': bool(data.get('bomzh_filter', True)),
-            'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'disq') else 'off',
+            'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'freeze', 'disq') else 'off',
             'collision_both': bool(data.get('collision_both', True)),
             'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
             'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
-            'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore') else 'arcade',
+            'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed') else 'arcade',
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
             'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'disq') else 'disq',
