@@ -2679,10 +2679,10 @@
         });
         const d = await res.json();
         if (d.success && !silent) {
-          showToast(`Пул сохранён! Активно машин: ${d.active_count}`, 'success');
+          toast(`Пул сохранён! Активно машин: ${d.active_count}`, 'success');
         }
       } catch (e) {
-        if (!silent) showToast('Ошибка сохранения пула', 'error');
+        if (!silent) toast('Ошибка сохранения пула', 'error');
       }
     }
 
@@ -2704,13 +2704,13 @@
         });
         const d = await res.json();
         if (d.success) {
-          showToast('Команда отправлена на сервер!', 'success');
+          toast('Команда отправлена на сервер!', 'success');
           setTimeout(fetchEventsStatus, 400);
         } else {
-          showToast(d.error || 'Ошибка команды', 'error');
+          toast(d.error || 'Ошибка команды', 'error');
         }
       } catch (e) {
-        showToast('Ошибка сети', 'error');
+        toast('Ошибка сети', 'error');
       }
     }
 
@@ -2718,7 +2718,7 @@
       const raw = document.getElementById('ev-manual-xyz').value.trim();
       const parts = raw.split(/[\s,;]+/).map(Number);
       if (parts.length < 3 || parts.some(isNaN)) {
-        showToast('Введи координаты X, Y, Z (или напиши /setfinish в игре)', 'error');
+        toast('Введи координаты X, Y, Z (или напиши /setfinish в игре)', 'error');
         return;
       }
       const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
@@ -2727,7 +2727,7 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ action: 'set_finish', x: parts[0], y: parts[1], z: parts[2], radius })
       });
-      showToast('Точка финиша обновлена!', 'success');
+      toast('Точка финиша обновлена!', 'success');
       setTimeout(fetchEventsStatus, 400);
     }
 
@@ -2872,7 +2872,7 @@
       const name = document.getElementById('tel-radar-name').value.trim() || 'Камера';
       const parts = document.getElementById('tel-radar-xyz').value.trim().split(/[\s,;]+/).map(Number);
       if (parts.length < 3 || parts.some(isNaN)) {
-        showToast('Введи X, Y, Z (или поставь в игре через /addradar)', 'error');
+        toast('Введи X, Y, Z (или поставь в игре через /addradar)', 'error');
         return;
       }
       await fetch('/api/telemetry/action', {
@@ -2880,7 +2880,7 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ action: 'add_radar', name, x: parts[0], y: parts[1], z: parts[2], radius: 18 })
       });
-      showToast('Радар добавлен!', 'success');
+      toast('Радар добавлен!', 'success');
       setTimeout(fetchTelemetryStats, 500);
     }
 
@@ -2899,7 +2899,7 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ action: 'reset_stats' })
       });
-      showToast('Статистика сброшена', 'success');
+      toast('Статистика сброшена', 'success');
       setTimeout(fetchTelemetryStats, 400);
     }
 
