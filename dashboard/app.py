@@ -1447,6 +1447,14 @@ def api_events_action():
         rad = int(data.get('radius', cfg['finish_radius']))
         send_events_cmd(f"START_RACE|{rep}|{rad}|{rs}")
         return jsonify({'success': True})
+    elif action == 'start_derby':
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
+        rad = int(data.get('radius', cfg['finish_radius']))
+        send_events_cmd(f"START_DERBY|{rep}|{rad}|{rs}")
+        return jsonify({'success': True})
     elif action == 'roll_car':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)

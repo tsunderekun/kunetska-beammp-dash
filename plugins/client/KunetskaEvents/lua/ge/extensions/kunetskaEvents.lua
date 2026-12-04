@@ -6,6 +6,7 @@ local finishRadius = 15
 local raceActive = false
 local updateTimer = 0
 local lastPreparedMode = "roll"
+local derbyMode = false
 
 local pendingTeleport = nil
 local teleportAttempts = 0
@@ -192,13 +193,16 @@ local TARGET_PICKUPS = {
     target_fuel_leak = { base = "fuel_leak", label = "ПРОТЕЧКА БАКА" },
     target_misfire   = { base = "misfire",   label = "ТРОИТ ДВИЖОК" },
     target_freeze    = { base = "freeze",    label = "СТОПОР" },
-    target_jump      = { base = "jump",      label = "ПРЫЖОК" },
+    target_jump      = { base = "jump",      label = "ПРЫЖОК 2-3М" },
+    target_trampoline = { base = "trampoline", label = "ТРАМПЛИН" },
+    target_break_panels = { base = "break_panels", label = "ОТВАЛ ПАНЕЛЕЙ" },
     troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
 }
 local HARDCORE_PICKUPS = {
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
-    "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump", "troll_boost",
-    "night", "jump", "break_panels",
+    "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
+    "target_trampoline", "target_break_panels", "troll_boost",
+    "night", "jump", "trampoline", "break_panels",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
 local BUFF_TYPES = {
@@ -235,9 +239,12 @@ local POWERUP_META = {
     target_misfire   = { label = "ПОРЧА: ТРОИТ",    color = ColorF(0.8, 0.2, 0.5, 0.6) },
     target_freeze    = { label = "ПОРЧА: СТОПОР",   color = ColorF(0.5, 0.8, 1.0, 0.6) },
     target_jump      = { label = "ПОРЧА: ПРЫЖОК",   color = ColorF(0.4, 0.7, 1.0, 0.6) },
+    target_trampoline = { label = "ПОРЧА: ТРАМПЛИН", color = ColorF(0.3, 0.9, 0.8, 0.6) },
+    target_break_panels = { label = "ПОРЧА: ПАНЕЛИ", color = ColorF(0.8, 0.3, 0.2, 0.6) },
     troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
     night            = { label = "НОЧЬ",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
-    jump             = { label = "ПРЫЖОК 10-30М",   color = ColorF(0.4, 0.65, 1.0, 0.6) },
+    jump             = { label = "ПРЫЖОК 2-3М",     color = ColorF(0.4, 0.65, 1.0, 0.6) },
+    trampoline       = { label = "ТРАМПЛИН 25°",    color = ColorF(0.3, 0.9, 0.8, 0.6) },
     break_panels     = { label = "ОТВАЛ ПАНЕЛЕЙ",   color = ColorF(0.8, 0.4, 0.2, 0.6) },
     refuel           = { label = "ДОЛИВ ТОПЛИВА",   color = ColorF(0.2, 0.9, 0.4, 0.55) },
     fuel_leak       = { label = "ПРОТЕЧКА БАКА",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
@@ -464,13 +471,31 @@ local function notifyDebuff(title, desc)
 end
 
 local function launchCar(height)
-    local h = tonumber(height) or math.random(10, 30)
+    local h = tonumber(height) or (2.0 + math.random() * 1.0)
     pcall(function()
         local veh = be and be:getPlayerVehicle(0)
         if not veh then return end
         local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
         local vz = math.sqrt(2 * 9.81 * h)
         veh:applyClusterVelocityScaleAdd(refNode, 1.0, 0, 0, vz)
+    end)
+end
+
+local function trampolineLaunch()
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if not veh then return end
+        local dir = veh:getDirectionVector()
+        if not dir then return end
+        dir.z = 0
+        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+        local speed = 26.0
+        local angle = math.rad(25)
+        local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+        veh:applyClusterVelocityScaleAdd(refNode, 1.0,
+            dir.x * speed * math.cos(angle),
+            dir.y * speed * math.cos(angle),
+            speed * math.sin(angle))
     end)
 end
 
@@ -566,10 +591,15 @@ local function applyPowerup(pu)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "night") end
         return
     elseif pu.type == "jump" then
-        local h = math.random(10, 30)
+        local h = 2.0 + math.random() * 1.0
         playEventSound("penalty")
-        showToast("ПРЫЖОК!", "Машину подкинуло на ~" .. tostring(h) .. " метров!", "warning", 4)
+        showToast("ПРЫЖОК!", "Машину подкинуло на ~2-3 метра!", "warning", 4)
         launchCar(h)
+        return
+    elseif pu.type == "trampoline" then
+        playEventSound("penalty")
+        showToast("ТРАМПЛИН!", "Машину запустило под 25° вверх!", "warning", 4)
+        trampolineLaunch()
         return
     elseif pu.type == "break_panels" then
         playEventSound("penalty")
@@ -707,10 +737,18 @@ local function onTargetDebuff(raw)
     elseif kind == "freeze" then
         onFreezeTemp(dur ~= "" and dur or "2")
     elseif kind == "jump" then
-        local h = math.random(10, 30)
+        local h = 2.0 + math.random() * 1.0
         playEventSound("penalty")
-        showToast("ТЕБЯ ПОДКИНУЛО!", "Прыжок на ~" .. tostring(h) .. " метров!", "warning", 4)
+        showToast("ТЕБЯ ПОДКИНУЛО!", "Прыжок на ~2-3 метра!", "warning", 4)
         launchCar(h)
+    elseif kind == "trampoline" then
+        playEventSound("penalty")
+        showToast("ТЕБЯ ЗАПУСТИЛИ С ТРАМПЛИНА!", "Ускорение под 25° вверх!", "warning", 4)
+        trampolineLaunch()
+    elseif kind == "break_panels" then
+        playEventSound("penalty")
+        showToast("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "Двери, капот и багажник улетели!", "warning", 5)
+        breakPanels()
     else
         applyTimedDebuff(kind, "ТЕБЕ ПОДЛОЖИЛИ: ", tonumber(dur))
     end
@@ -1418,7 +1456,7 @@ end
 local colSampleTimer = 0
 
 local function checkPlayerCollision(veh, dt)
-    if collisionMode == "off" then return end
+    if collisionMode == "off" and not derbyMode then return end
     if hitCooldown > 0 then
         hitCooldown = hitCooldown - dt
         return
@@ -1492,7 +1530,7 @@ local function checkPlayerCollision(veh, dt)
     if hitId then
         hitCooldown = 4.0
         if TriggerServerEvent then
-            TriggerServerEvent("ke_player_hit", tostring(hitId))
+            TriggerServerEvent("ke_player_hit", string.format("%.0f|%s", spd * 3.6, tostring(hitId)))
         end
     end
 end
@@ -1549,10 +1587,11 @@ local function onPrepare(rawData)
     else powerupMode = "arcade" end
 
     lastPreparedMode = mode
+    derbyMode = (mode == "derby")
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     spawnOrReplaceCar(model, chosenCfg)
 
-    if mode == "race" then
+    if mode == "race" or mode == "derby" then
         finishPos = vec3(fx, fy, fz)
         finishRadius = radius
         raceActive = false

@@ -86,16 +86,18 @@ local function writeStateJson()
         local ftVal = p.finish_time and string.format("%.2f", p.finish_time) or "null"
         local plVal = p.place and tostring(p.place) or "null"
         partsArr[#partsArr + 1] = string.format(
-            '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s}',
-            pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), distVal
+            '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s,' ..
+            '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d}',
+            pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), distVal,
+            p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0
         )
     end
 
     local orderArr = {}
     for _, item in ipairs(state.finish_order) do
         orderArr[#orderArr + 1] = string.format(
-            '{"place":%d,"name":"%s","time":%.2f,"resets":%d,"penalty_sec":%d}',
-            item.place, jsonEscape(item.name), item.time, item.resets or 0, item.penalty_sec or 0
+            '{"place":%d,"name":"%s","time":%.2f,"resets":%d,"penalty_sec":%d,"score":%d}',
+            item.place, jsonEscape(item.name), item.time or 0, item.resets or 0, item.penalty_sec or 0, item.score or 0
         )
     end
 
@@ -729,7 +731,7 @@ local function startRollOnly()
     return true
 end
 
-local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
+local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby)
     loadSettings()
     if not state.finish then
         broadcast("Точка финиша не задана. Поставь её в дашборде или командой /setfinish.")
@@ -750,7 +752,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
 
     local model, name, cfg, seed = pickRandomCar()
     state.phase = "countdown"
-    state.mode = "race"
+    state.mode = derby and "derby" or "race"
     state.car_model = model
     state.car_name = name
     state.car_config = cfg
@@ -791,10 +793,15 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
             penalty_sec = 0,
             disq = false,
             dist = nil,
+            damage_points = 0,
+            time_points = 0,
+            repair_points = 0,
+            score = 0,
+            hits = 0,
         }
-        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|race|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
+        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
             model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
-            hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
+            state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         slotIdx = slotIdx + 1
     end
@@ -819,11 +826,14 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     elseif state.powerup_mode == "mixed" then
         broadcast("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)")
     end
+    if derby then
+        broadcast("РЕЖИМ ДЕРБИ: тарань соперников! Очки = урон + время - ремонт.")
+    end
     writeStateJson()
     return true
 end
 
-local function startRace(allowRepair, radiusOverride, useRandomStart)
+local function startRace(allowRepair, radiusOverride, useRandomStart, derby)
     if duelState.active then
         broadcast("Сейчас идёт дуэль 1x1 — дождитесь её окончания.")
         return false
@@ -846,13 +856,14 @@ local function startRace(allowRepair, radiusOverride, useRandomStart)
         state.pending_start_race = {
             allow_repair = allowRepair,
             radius = radiusOverride,
+            derby = derby,
             asked_pid = pid,
             deadline = os.time() + 8,
         }
         MP.TriggerClientEvent(pid, "ke_pick_random_start", string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
         return true
     else
-        return launchRaceWithStart(allowRepair, radiusOverride, nil)
+        return launchRaceWithStart(allowRepair, radiusOverride, nil, derby)
     end
 end
 
@@ -864,7 +875,7 @@ function ke_onSendStart(playerID, data)
 
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
         return
     end
     local x, y, z, dx, dy, dz, dist = raw:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
@@ -872,9 +883,9 @@ function ke_onSendStart(playerID, data)
     dx, dy = tonumber(dx) or 0, tonumber(dy) or 1
     dist = tonumber(dist) or 0
     if x and y and z then
-        launchRaceWithStart(pr.allow_repair, pr.radius, { x = x, y = y, z = z, dx = dx, dy = dy, dist = dist })
+        launchRaceWithStart(pr.allow_repair, pr.radius, { x = x, y = y, z = z, dx = dx, dy = dy, dist = dist }, pr.derby)
     else
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
     end
 end
 
@@ -1061,6 +1072,46 @@ function ke_onArrived(playerID, data)
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
 
+    if state.mode == "derby" then
+        local elapsed = math.max(1, os.time() - state.race_start_time)
+        p.finished = true
+        p.finish_time = elapsed
+        p.dist = 0
+        p.time_points = math.max(0, 300 - elapsed)
+        p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
+
+        local finishedList = {}
+        for pid, part in pairs(state.participants) do
+            if part.finished then
+                finishedList[#finishedList + 1] = { pid = pid, part = part }
+            end
+        end
+        table.sort(finishedList, function(a, b)
+            return (a.part.score or 0) > (b.part.score or 0)
+        end)
+
+        state.finish_order = {}
+        local myPlace = 1
+        for idx, item in ipairs(finishedList) do
+            item.part.place = idx
+            state.finish_order[idx] = {
+                place = idx,
+                name = item.part.name,
+                score = item.part.score or 0,
+                damage_points = item.part.damage_points or 0,
+                time_points = item.part.time_points or 0,
+                repair_points = item.part.repair_points or 0,
+            }
+            if item.pid == playerID then myPlace = idx end
+        end
+
+        broadcast(string.format("[ДЕРБИ] %s: %d очков (урон %d + время %d - ремонт %d), место %d.",
+            p.name, p.score, p.damage_points or 0, p.time_points or 0, p.repair_points or 0, myPlace))
+        writeStateJson()
+        checkAllFinished()
+        return
+    end
+
     local rawElapsed = os.time() - state.race_start_time
     local pen = p.penalty_sec or 0
     local totalTime = math.max(1, rawElapsed + pen)
@@ -1165,7 +1216,8 @@ function ke_onPowerup(playerID, data)
         local duration = math.random(20, 30)
         startNightEvent(duration)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
-        or kind == "target_freeze" or kind == "target_jump" or kind == "troll_boost" then
+        or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
+        or kind == "target_break_panels" or kind == "troll_boost" then
         -- Pick a random other active player and send the effect to their client.
         local candidates = {}
         for pid, part in pairs(state.participants) do
@@ -1186,7 +1238,11 @@ function ke_onPowerup(playerID, data)
             elseif kind == "target_freeze" then
                 payload, label = "freeze|2.5", "СТОПОР"
             elseif kind == "target_jump" then
-                payload, label = "jump|1", "ПРЫЖОК 10-30М"
+                payload, label = "jump|1", "ПРЫЖОК 2-3М"
+            elseif kind == "target_trampoline" then
+                payload, label = "trampoline|1", "ТРАМПЛИН 25°"
+            elseif kind == "target_break_panels" then
+                payload, label = "break_panels|1", "ОТВАЛ ПАНЕЛЕЙ"
             else
                 payload, label = "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ"
             end
@@ -1219,9 +1275,25 @@ end
 
 function ke_onPlayerHit(playerID, data)
     if state.phase ~= "racing" then return end
-    if state.collision_mode == "off" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+
+    -- Derby: collisions are the score source, not penalties.
+    if state.mode == "derby" then
+        local speed = tonumber(tostring(data or ""):match("([^|]*)")) or 0
+        -- 5 sec "collision timer" after GO + 2 sec per-player cooldown.
+        if os.time() - (state.race_start_time or os.time()) < 5 then return end
+        if os.time() - (p.last_derby_hit_at or 0) < 2 then return end
+        p.last_derby_hit_at = os.time()
+        local pts = math.max(5, math.min(120, math.floor(speed * 0.4)))
+        p.damage_points = (p.damage_points or 0) + pts
+        p.hits = (p.hits or 0) + 1
+        broadcast(string.format("[ДЕРБИ] %s таранит соперника на %.0f км/ч: +%d очков!", p.name, speed, pts))
+        writeStateJson()
+        return
+    end
+
+    if state.collision_mode == "off" then return end
     if os.time() < (p.shield_until or 0) then return end
     -- Per-player cooldown prevents a client from spamming the same bump.
     if os.time() - (p.last_hit_at or 0) < 3 then return end
@@ -1251,9 +1323,18 @@ end
 
 function ke_onVehicleEdited(playerID, vehID, data)
     if state.phase ~= "racing" then return end
-    if os.time() < state.grace_until then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    if state.mode == "derby" then
+        if os.time() < (p.ignore_reset_until or 0) then return end
+        p.repair_points = (p.repair_points or 0) + 20
+        p.resets = (p.resets or 0) + 1
+        p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
+        broadcast(string.format("[ДЕРБИ] %s меняет детали: -20 очков (ремонт %d).", p.name, p.repair_points))
+        writeStateJson()
+        return
+    end
+    if os.time() < state.grace_until then return end
     if os.time() < (p.ignore_reset_until or 0) then return end
 
     p.disq = true
@@ -1270,10 +1351,20 @@ function ke_onVehicleReset(playerID, vehID, data)
         return
     end
     if state.phase ~= "racing" then return end
-    if os.time() < state.grace_until then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
 
+    if state.mode == "derby" then
+        if os.time() < (p.ignore_reset_until or 0) then return end
+        p.repair_points = (p.repair_points or 0) + 25
+        p.resets = (p.resets or 0) + 1
+        p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
+        broadcast(string.format("[ДЕРБИ] %s починился: -25 очков (ремонт %d).", p.name, p.repair_points))
+        writeStateJson()
+        return
+    end
+
+    if os.time() < state.grace_until then return end
     if os.time() < (p.ignore_reset_until or 0) then return end
     p.resets = (p.resets or 0) + 1
     if os.time() < (p.shield_until or 0) then return end
@@ -1299,7 +1390,7 @@ function ke_onPlayerDisconnect(playerID)
     if state.pending_start_race and state.pending_start_race.asked_pid == playerID then
         local pr = state.pending_start_race
         state.pending_start_race = nil
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
     end
     duelInvites[playerID] = nil
     for pid, inv in pairs(duelInvites) do
@@ -1335,6 +1426,9 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low == "/roulette" or low == "/race" then
         startRace(nil, nil)
+        return 1
+    elseif low == "/derby" then
+        startRace(nil, nil, nil, true)
         return 1
     elseif low == "/top" or low == "/records" or low == "/lb" then
         sendLeaderboardToChat(playerID)
@@ -1543,6 +1637,12 @@ local function processCommandLine(line)
         if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
             state.pending_random_race = nil
         end
+    elseif line:match("^START_DERBY") then
+        local rep, rad, rs = line:match("^START_DERBY|([01])|([%d%.]+)|?([01]?)")
+        local allowRep = (rep == "1")
+        local radNum = tonumber(rad)
+        local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
+        startRace(allowRep, radNum, useRs, true)
     elseif line:match("^START_RACE") then
         local rep, rad, rs = line:match("^START_RACE|([01])|([%d%.]+)|?([01]?)")
         local allowRep = (rep == "1")
@@ -1640,7 +1740,7 @@ function ke_onTick()
         local pr = state.pending_start_race
         state.pending_start_race = nil
         MP.SendChatMessage(-1, "[Бомж-Заезд] Клиент не ответил на выбор старта — стартуем с текущих позиций.")
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
     end
 
     if state.phase == "countdown" then
