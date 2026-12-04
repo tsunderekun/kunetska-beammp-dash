@@ -1165,7 +1165,7 @@ function ke_onPowerup(playerID, data)
         local duration = math.random(20, 30)
         startNightEvent(duration)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
-        or kind == "target_freeze" or kind == "troll_boost" then
+        or kind == "target_freeze" or kind == "target_jump" or kind == "troll_boost" then
         -- Pick a random other active player and send the effect to their client.
         local candidates = {}
         for pid, part in pairs(state.participants) do
@@ -1185,6 +1185,8 @@ function ke_onPowerup(playerID, data)
                 payload, label = "misfire|10", "ТРОИТ ДВИЖОК"
             elseif kind == "target_freeze" then
                 payload, label = "freeze|2.5", "СТОПОР"
+            elseif kind == "target_jump" then
+                payload, label = "jump|1", "ПРЫЖОК 10-30М"
             else
                 payload, label = "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ"
             end

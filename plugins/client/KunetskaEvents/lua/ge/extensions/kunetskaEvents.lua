@@ -192,15 +192,19 @@ local TARGET_PICKUPS = {
     target_fuel_leak = { base = "fuel_leak", label = "ПРОТЕЧКА БАКА" },
     target_misfire   = { base = "misfire",   label = "ТРОИТ ДВИЖОК" },
     target_freeze    = { base = "freeze",    label = "СТОПОР" },
+    target_jump      = { base = "jump",      label = "ПРЫЖОК" },
     troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
 }
 local HARDCORE_PICKUPS = {
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
-    "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "troll_boost",
-    "night",
+    "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump", "troll_boost",
+    "night", "jump", "break_panels",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
-local BUFF_TYPES = { "shield", "time_bonus", "freeze_leader", "clear_penalties", "cigarette", "disco", "confetti", "honk" }
+local BUFF_TYPES = {
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "field_repair", "refuel",
+    "cigarette", "disco", "confetti", "honk",
+}
 local PICKUP_RADIUS = 2.2
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
 
@@ -230,8 +234,12 @@ local POWERUP_META = {
     target_fuel_leak = { label = "ПОРЧА: ТЕЧКА",    color = ColorF(0.9, 0.2, 0.2, 0.6) },
     target_misfire   = { label = "ПОРЧА: ТРОИТ",    color = ColorF(0.8, 0.2, 0.5, 0.6) },
     target_freeze    = { label = "ПОРЧА: СТОПОР",   color = ColorF(0.5, 0.8, 1.0, 0.6) },
+    target_jump      = { label = "ПОРЧА: ПРЫЖОК",   color = ColorF(0.4, 0.7, 1.0, 0.6) },
     troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
     night            = { label = "НОЧЬ",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
+    jump             = { label = "ПРЫЖОК 10-30М",   color = ColorF(0.4, 0.65, 1.0, 0.6) },
+    break_panels     = { label = "ОТВАЛ ПАНЕЛЕЙ",   color = ColorF(0.8, 0.4, 0.2, 0.6) },
+    refuel           = { label = "ДОЛИВ ТОПЛИВА",   color = ColorF(0.2, 0.9, 0.4, 0.55) },
     fuel_leak       = { label = "ПРОТЕЧКА БАКА",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
     oil_burn        = { label = "МАСЛОЖОР",        color = ColorF(0.85, 0.35, 0.05, 0.6) },
     overheat        = { label = "ПЕРЕГРЕВ",        color = ColorF(1.0, 0.15, 0.05, 0.6) },
@@ -455,6 +463,67 @@ local function notifyDebuff(title, desc)
     end
 end
 
+local function launchCar(height)
+    local h = tonumber(height) or math.random(10, 30)
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if not veh then return end
+        local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+        local vz = math.sqrt(2 * 9.81 * h)
+        veh:applyClusterVelocityScaleAdd(refNode, 1.0, 0, 0, vz)
+    end)
+end
+
+local function breakPanels()
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if not veh or not veh.queueLuaCommand then return end
+        veh:queueLuaCommand([[
+            if beamstate then
+                local groups = {}
+                for _, b in pairs((v and v.data and v.data.beams) or {}) do
+                    local bg = b.breakGroup
+                    if bg ~= nil then
+                        local list = type(bg) == 'table' and bg or { bg }
+                        for _, name in ipairs(list) do
+                            local low = tostring(name):lower()
+                            if low:find('door', 1, true) or low:find('hood', 1, true)
+                                or low:find('bonnet', 1, true) or low:find('trunk', 1, true)
+                                or low:find('boot', 1, true) or low:find('tailgate', 1, true)
+                                or low:find('hatch', 1, true) or low:find('fender', 1, true)
+                                or low:find('bumper', 1, true) or low:find('grille', 1, true)
+                                or low:find('mirror', 1, true) then
+                                groups[name] = true
+                            end
+                        end
+                    end
+                end
+                for name in pairs(groups) do
+                    if beamstate.breakBreakGroup then beamstate.breakBreakGroup(name) end
+                end
+                if beamstate.breakHinges then beamstate.breakHinges() end
+            end
+        ]])
+    end)
+end
+
+local function refuelCar()
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if not veh or not veh.queueLuaCommand then return end
+        veh:queueLuaCommand([[
+            if energyStorage and energyStorage.getStorages then
+                for _, s in pairs(energyStorage.getStorages()) do
+                    local fuel = (s.type == 'fuelTank') or (s.energyType == 'gasoline') or (s.energyType == 'diesel')
+                    if fuel and s.capacity and s.setRemainingVolume then
+                        s:setRemainingVolume(s.capacity)
+                    end
+                end
+            end
+        ]])
+    end)
+end
+
 local function applyTimedDebuff(kind, prefix, durationOverride)
     local info = DEBUFF_INFO[kind]
     if not info then return end
@@ -495,6 +564,22 @@ local function applyPowerup(pu)
         playEventSound("penalty")
         showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "night") end
+        return
+    elseif pu.type == "jump" then
+        local h = math.random(10, 30)
+        playEventSound("penalty")
+        showToast("ПРЫЖОК!", "Машину подкинуло на ~" .. tostring(h) .. " метров!", "warning", 4)
+        launchCar(h)
+        return
+    elseif pu.type == "break_panels" then
+        playEventSound("penalty")
+        showToast("ОТВАЛ ПАНЕЛЕЙ!", "Двери, капот и багажник улетели, но подвеска цела!", "warning", 5)
+        breakPanels()
+        return
+    elseif pu.type == "refuel" then
+        playEventSound("powerup")
+        showToast("ДОЛИВ ТОПЛИВА!", "Бак заполнен под пробку.", "success", 4)
+        refuelCar()
         return
     elseif DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
@@ -621,6 +706,11 @@ local function onTargetDebuff(raw)
         end)
     elseif kind == "freeze" then
         onFreezeTemp(dur ~= "" and dur or "2")
+    elseif kind == "jump" then
+        local h = math.random(10, 30)
+        playEventSound("penalty")
+        showToast("ТЕБЯ ПОДКИНУЛО!", "Прыжок на ~" .. tostring(h) .. " метров!", "warning", 4)
+        launchCar(h)
     else
         applyTimedDebuff(kind, "ТЕБЕ ПОДЛОЖИЛИ: ", tonumber(dur))
     end
