@@ -631,13 +631,19 @@ local function doTeleportToGrid(tp)
     return true
 end
 
+local colSampleTimer = 0
+
 local function checkPlayerCollision(veh, dt)
     if collisionMode == "off" then return end
     if hitCooldown > 0 then
         hitCooldown = hitCooldown - dt
         return
     end
-    if raceGoTime < 4.5 then return end
+    if raceGoTime < 5.0 then return end
+
+    colSampleTimer = colSampleTimer + dt
+    if colSampleTimer < 0.15 then return end
+    colSampleTimer = 0
 
     local vel = veh:getVelocity()
     if not vel then return end
@@ -648,15 +654,13 @@ local function checkPlayerCollision(veh, dt)
 
     local dv = (vel - lastVel):length()
     lastVel = vec3(vel.x, vel.y, vel.z)
-
-    -- Sudden velocity change (~18+ km/h impulse)
-    if dv < 5.0 then return end
+    local spd = vel:length()
 
     local myId = veh:getID()
     local myPos = veh:getPosition()
     if not myPos then return end
 
-    local nearOtherPlayer = false
+    local minOtherDist = 999
     pcall(function()
         local cnt = be:getObjectCount()
         for i = 0, cnt - 1 do
@@ -668,17 +672,18 @@ local function checkPlayerCollision(veh, dt)
                 end
                 if isRemotePlayer then
                     local op = obj:getPosition()
-                    if op and op:distance(myPos) < 5.8 then
-                        nearOtherPlayer = true
-                        break
+                    if op then
+                        local d = op:distance(myPos)
+                        if d < minOtherDist then minOtherDist = d end
                     end
                 end
             end
         end
     end)
 
-    if nearOtherPlayer then
-        hitCooldown = 3.5
+    -- Trigger on bump (dv >= 2.2 m/s within 6m) OR direct body contact (< 2.9m while moving)
+    if (dv >= 2.2 and minOtherDist < 6.0) or (minOtherDist < 2.9 and spd > 4.0) then
+        hitCooldown = 4.0
         if TriggerServerEvent then
             TriggerServerEvent("ke_player_hit", "")
         end
