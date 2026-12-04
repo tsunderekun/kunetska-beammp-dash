@@ -10,6 +10,7 @@ local lastPreparedMode = "roll"
 local pendingTeleport = nil
 local teleportAttempts = 0
 local teleportTimer = 0
+local teleportElapsed = 0
 
 local collisionMode = "off" -- off | penalty | disq
 local raceGoTime = 0
@@ -429,7 +430,8 @@ local function onPrepare(rawData)
         if hasStart then
             pendingTeleport = { pos = vec3(sx, sy, sz), dx = dx, dy = dy, slot = slot }
             teleportAttempts = 0
-            teleportTimer = 0.8
+            teleportTimer = 1.2
+            teleportElapsed = 0
         else
             pendingTeleport = nil
         end
@@ -448,7 +450,13 @@ end
 
 local function onCountdown(val)
     if val == "GO" then
-        pendingTeleport = nil
+        if pendingTeleport then
+            local veh = be and be:getPlayerVehicle(0)
+            local vp = veh and veh:getPosition()
+            if vp and vp:distance(pendingTeleport.pos) <= 45 then
+                pendingTeleport = nil
+            end
+        end
         raceActive = true
         raceGoTime = 0
         lastVel = nil
@@ -500,15 +508,24 @@ function M.onPreRender(dt)
 end
 
 function M.onUpdate(dt)
-    if pendingTeleport and not raceActive then
+    if pendingTeleport then
+        teleportElapsed = teleportElapsed + dt
         teleportTimer = teleportTimer - dt
         if teleportTimer <= 0 then
-            teleportTimer = 1.0
-            teleportAttempts = teleportAttempts + 1
-            doTeleportToGrid(pendingTeleport)
-            if teleportAttempts >= 3 then
-                pendingTeleport = nil
+            teleportTimer = 1.2
+            local veh = be and be:getPlayerVehicle(0)
+            if veh then
+                local vp = veh:getPosition()
+                if not vp or vp:distance(pendingTeleport.pos) > 35 then
+                    doTeleportToGrid(pendingTeleport)
+                    teleportAttempts = teleportAttempts + 1
+                elseif teleportElapsed > 3.5 then
+                    pendingTeleport = nil
+                end
             end
+        end
+        if teleportElapsed > 18 then
+            pendingTeleport = nil
         end
     end
 

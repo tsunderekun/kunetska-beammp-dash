@@ -6,6 +6,7 @@
 
 local PLUGIN_DIR = "Resources/Server/KunetskaEvents"
 local POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
+local LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
 local CMD_FILE   = "/tmp/kunetska_events_cmd.txt"
 local STATE_FILE = "/tmp/kunetska_events_state.json"
 
@@ -187,6 +188,81 @@ local function formatTime(sec)
     return string.format("%d:%05.2f", m, s)
 end
 
+
+local function loadLeaderboard()
+    local lb = {}
+    local f = io.open(LB_FILE, "r")
+    if f then
+        for line in f:lines() do
+            line = line:gsub("\r", "")
+            if line ~= "" then
+                local n, w, pod, fin, bt = line:match("([^|]+)|(%d+)|(%d+)|(%d+)|([%d%.]+)")
+                if n then
+                    lb[n] = {
+                        name = n,
+                        wins = tonumber(w) or 0,
+                        podiums = tonumber(pod) or 0,
+                        finishes = tonumber(fin) or 0,
+                        best_time = tonumber(bt) or 99999,
+                    }
+                end
+            end
+        end
+        f:close()
+    end
+    return lb
+end
+
+local function saveLeaderboard(lb)
+    local f = io.open(LB_FILE, "w")
+    if not f then return end
+    for _, r in pairs(lb) do
+        local safeName = tostring(r.name):gsub("|", " ")
+        f:write(string.format("%s|%d|%d|%d|%.2f\n", safeName, r.wins or 0, r.podiums or 0, r.finishes or 0, r.best_time or 99999))
+    end
+    f:close()
+end
+
+local function recordFinishInLeaderboard(playerName, place, totalTime)
+    if not playerName or playerName == "" then return end
+    local lb = loadLeaderboard()
+    local rec = lb[playerName] or { name = playerName, wins = 0, podiums = 0, finishes = 0, best_time = 99999 }
+    rec.finishes = rec.finishes + 1
+    if place <= 3 then rec.podiums = rec.podiums + 1 end
+    if place == 1 then rec.wins = rec.wins + 1 end
+    if totalTime and totalTime > 0 and totalTime < rec.best_time then
+        rec.best_time = totalTime
+    end
+    lb[playerName] = rec
+    saveLeaderboard(lb)
+end
+
+local function sendLeaderboardToChat(targetPid)
+    local lb = loadLeaderboard()
+    local arr = {}
+    for _, r in pairs(lb) do
+        arr[#arr + 1] = r
+    end
+    if #arr == 0 then
+        MP.SendChatMessage(targetPid, "[Бомж-Заезд] Таблица рекордов пока пуста — прокатите первый заезд!")
+        return
+    end
+    table.sort(arr, function(a, b)
+        if a.wins ~= b.wins then return a.wins > b.wins end
+        if a.podiums ~= b.podiums then return a.podiums > b.podiums end
+        if a.finishes ~= b.finishes then return a.finishes > b.finishes end
+        return a.best_time < b.best_time
+    end)
+    MP.SendChatMessage(targetPid, "[Бомж-Заезд] === ТАБЛИЦА РЕКОРДОВ (ТОП-5) ===")
+    local lim = math.min(5, #arr)
+    for i = 1, lim do
+        local r = arr[i]
+        local btStr = (r.best_time < 99990) and formatTime(r.best_time) or "—"
+        MP.SendChatMessage(targetPid, string.format("%d. %s — Побед: %d | Топ-3: %d | Финишей: %d | Рекорд: %s",
+            i, r.name, r.wins, r.podiums, r.finishes, btStr))
+    end
+end
+
 local function broadcast(msg)
     MP.SendChatMessage(-1, "[Бомж-Заезд] " .. msg)
 end
@@ -233,7 +309,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     state.car_name = name
     state.car_config = cfg
     state.car_seed = seed
-    state.countdown_left = 12 -- 12 ticks = 6 seconds (time to spawn + teleport to grid + 3-2-1)
+    state.countdown_left = 14 -- 12 ticks = 6 seconds (time to spawn + teleport to grid + 3-2-1)
     state.race_start_time = 0
     state.grace_until = 0
     state.participants = {}
@@ -436,6 +512,7 @@ function ke_onArrived(playerID, data)
         penalty_sec = pen,
     }
 
+    recordFinishInLeaderboard(p.name, place, totalTime)
     local medal = (place == 1 and "1 МЕСТО") or (place == 2 and "2 место") or (place == 3 and "3 место") or (place .. " место")
     local penTxt = pen > 0 and string.format(" (вкл. +%dс штраф)", pen) or ""
     broadcast(string.format("%s: %s! Время: %s%s", medal, p.name, formatTime(totalTime), penTxt))
@@ -518,11 +595,17 @@ function ke_onChatMessage(playerID, playerName, message)
     elseif low == "/roulette" or low == "/race" then
         startRace(nil, nil)
         return 1
+    elseif low == "/top" or low == "/records" or low == "/lb" then
+        sendLeaderboardToChat(playerID)
+        return 1
+    elseif low == "/top all" then
+        sendLeaderboardToChat(-1)
+        return 1
     elseif low == "/stoprace" then
         stopRace("Заезд остановлен игроком " .. tostring(playerName))
         return 1
     elseif low == "/rhelp" then
-        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /roll (просто выдать всем тачку), /stoprace (стоп)")
+        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /roll (просто выдать всем тачку), /top (рекорды), /stoprace (стоп)")
         return 1
     end
     return nil
@@ -623,7 +706,7 @@ function ke_onTick()
         elseif state.countdown_left <= 0 then
             state.phase = "racing"
             state.race_start_time = os.time()
-            state.grace_until = os.time() + 10
+            state.grace_until = os.time() + 12
             MP.TriggerClientEvent(-1, "ke_countdown", "GO")
             broadcast("ПОГНАЛИ! Едем до финиша!")
         end

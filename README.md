@@ -24,7 +24,7 @@
   - Запрет или разрешение ремонта (`R`/`Insert`).
   - Запрет замены деталей/тюнинга (`onVehicleEdited`) во время гонки.
   - Контроль столкновений с игроками (`Выкл` / `Штраф +10с` / `Дисквалификация`).
-- **Команды в чате**: `/setfinish`, `/randomfinish` (`/rf`), `/roulette` (`/race`), `/roll`, `/stoprace`, `/rhelp`.
+- **Команды в чате**: `/setfinish`, `/randomfinish` (`/rf`), `/roulette` (`/race`), `/roll`, `/top` (`/records`), `/stoprace`, `/rhelp`.
 
 ---
 
