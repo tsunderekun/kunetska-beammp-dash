@@ -1003,6 +1003,9 @@ function ke_onVehicleReset(playerID, vehID, data)
         MP.TriggerClientEvent(playerID, "ke_penalty", "Ремонт/ресет! Штраф +15 сек")
         broadcast(string.format("%s починился! Штраф +15 сек (всего: +%dс)", p.name, p.penalty_sec))
         writeStateJson()
+    elseif rmode == "freeze5" then
+        MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
+        broadcast(string.format("%s починился и получил стопор на 5 сек!", p.name))
     end
 end
 
@@ -1203,9 +1206,9 @@ local function processCommandLine(line)
             state.powerup_mode = pm
             state.powerups_enabled = (pm ~= "off")
         end
-    elseif line:match("^SET_REPAIR_MODE|(%a+)") then
-        local rm = line:match("^SET_REPAIR_MODE|(%a+)")
-        if rm == "allow" or rm == "penalty" or rm == "disq" then
+    elseif line:match("^SET_REPAIR_MODE|([%w_]+)") then
+        local rm = line:match("^SET_REPAIR_MODE|([%w_]+)")
+        if rm == "allow" or rm == "penalty" or rm == "disq" or rm == "freeze5" then
             state.repair_mode = rm
             state.allow_repair = (rm == "allow")
         end

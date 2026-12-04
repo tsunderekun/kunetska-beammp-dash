@@ -1306,7 +1306,7 @@ def load_events_pool_config():
                     cfg['powerup_mode'] = 'arcade' if saved['powerups_enabled'] else 'off'
                 if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore'):
                     cfg['powerup_mode'] = saved['powerup_mode']
-                if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'disq'):
+                if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'disq'):
                     cfg['repair_mode'] = saved['repair_mode']
                 if 'finish_radius' in saved:
                     cfg['finish_radius'] = int(saved['finish_radius'])
@@ -1382,7 +1382,7 @@ def api_events_pool():
             'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
             'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
             'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore') else 'arcade',
-            'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'disq') else 'disq',
+            'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'disq') else 'disq',
             'finish_radius': int(data.get('finish_radius', 15))
         }
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
