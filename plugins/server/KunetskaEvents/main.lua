@@ -41,6 +41,7 @@ local state = {
     grace_until = 0,
     participants = {},      -- [pid] = { name=..., finished=false, finish_time=nil, place=nil, resets=0, disq=false, dist=nil }
     taken_powerups = {},    -- [powerupId] = pid (shared pickups per race)
+    leader_pid = nil,       -- current first place (smallest distance to finish)
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     last_winner = nil,
     pending_random_race = nil,
@@ -708,6 +709,7 @@ local function startRollOnly()
     state.car_seed = seed
     state.participants = {}
     state.taken_powerups = {}
+    state.leader_pid = nil
     state.finish_order = {}
     state.pending_start_race = nil
     local bomzhFlag = state.bomzh_filter and "1" or "0"
@@ -758,6 +760,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo)
     state.grace_until = 0
     state.participants = {}
     state.taken_powerups = {}
+    state.leader_pid = nil
     state.finish_order = {}
 
     local repairFlag = state.allow_repair and "1" or "0"
@@ -881,6 +884,7 @@ local function stopRace(reason)
     state.pending_random_race = nil
     state.participants = {}
     state.taken_powerups = {}
+    state.leader_pid = nil
     state.finish_order = {}
     if duelState.active then
         stopDuel(reason or "Заезд остановлен")
@@ -963,6 +967,21 @@ function ke_onSendPos(playerID, data)
     end
 end
 
+local function pickLeaderPid(excludePid)
+    local bestPid, bestDist = nil, nil
+    local now = os.time()
+    for pid, p in pairs(state.participants) do
+        if pid ~= excludePid and not p.finished and not p.disq and p.dist
+            and (now - (p.last_pos_at or 0) <= 15) then
+            if not bestDist or p.dist < bestDist then
+                bestDist = p.dist
+                bestPid = pid
+            end
+        end
+    end
+    return bestPid
+end
+
 function ke_onPosUpdate(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -971,6 +990,7 @@ function ke_onPosUpdate(playerID, data)
     if d then
         p.dist = d
         p.last_pos_at = os.time()
+        state.leader_pid = pickLeaderPid(nil)
     end
 end
 
@@ -1080,17 +1100,41 @@ function ke_onPowerup(playerID, data)
         MP.TriggerClientEvent(playerID, "ke_swap_car", string.format("%s|%s|%d|%s|%s", model, cfg, seed, name, bomzhFlag))
         broadcast(string.format("%s крутанул Свап-рулетку и пересел на %s!", p.name, name))
     elseif kind == "freeze_leader" then
-        local leaderPid, leaderDist = nil, 999999999
-        for pid, part in pairs(state.participants) do
-            if pid ~= playerID and not part.finished and not part.disq and part.dist and part.dist < leaderDist then
-                leaderDist = part.dist
-                leaderPid = pid
-            end
-        end
+        -- Strictly first place: never fall back to second place.
+        local leaderPid = pickLeaderPid(nil)
         if leaderPid then
             local lp = state.participants[leaderPid]
             MP.TriggerClientEvent(leaderPid, "ke_freeze_temp", "2")
             broadcast(string.format("%s заморозил лидера (%s) на 2 секунды!", p.name, lp.name))
+        else
+            p.shield_until = os.time() + 5
+        end
+    elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
+        or kind == "target_freeze" or kind == "troll_boost" then
+        -- Pick a random other active player and send the effect to their client.
+        local candidates = {}
+        for pid, part in pairs(state.participants) do
+            if pid ~= playerID and not part.finished and not part.disq then
+                candidates[#candidates + 1] = pid
+            end
+        end
+        if #candidates > 0 then
+            local targetPid = candidates[math.random(1, #candidates)]
+            local tp = state.participants[targetPid]
+            local payload, label
+            if kind == "target_overheat" then
+                payload, label = "overheat|12", "ПЕРЕГРЕВ"
+            elseif kind == "target_fuel_leak" then
+                payload, label = "fuel_leak|15", "ПРОТЕЧКА БАКА"
+            elseif kind == "target_misfire" then
+                payload, label = "misfire|10", "ТРОИТ ДВИЖОК"
+            elseif kind == "target_freeze" then
+                payload, label = "freeze|2.5", "СТОПОР"
+            else
+                payload, label = "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ"
+            end
+            MP.TriggerClientEvent(targetPid, "ke_target_debuff", payload)
+            broadcast(string.format("%s подложил свинью %s: %s!", p.name, tp.name, label))
         else
             p.shield_until = os.time() + 5
         end

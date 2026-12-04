@@ -186,9 +186,22 @@ local DEBUFF_DURATION = {
 }
 
 local HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
--- Nitro was removed from pickups: a forward impulse without steering is a trap.
-local BUFF_TYPES = { "shield", "time_bonus", "freeze_leader", "clear_penalties" }
+-- Targeted pickups: the player who takes it sabotages a random rival.
+local TARGET_PICKUPS = {
+    target_overheat  = { base = "overheat",  label = "ПЕРЕГРЕВ" },
+    target_fuel_leak = { base = "fuel_leak", label = "ПРОТЕЧКА БАКА" },
+    target_misfire   = { base = "misfire",   label = "ТРОИТ ДВИЖОК" },
+    target_freeze    = { base = "freeze",    label = "СТОПОР" },
+    troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
+}
+local HARDCORE_PICKUPS = {
+    "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
+    "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "troll_boost",
+}
+-- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
+local BUFF_TYPES = { "shield", "time_bonus", "freeze_leader", "clear_penalties", "cigarette", "disco", "confetti", "honk" }
 local PICKUP_RADIUS = 2.2
+local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
 
 local DEBUFF_INFO = {
     fuel_leak = { title = "ПРОТЕЧКА БАКА", desc = "Топливо вытекает на дорогу!" },
@@ -207,7 +220,16 @@ local POWERUP_META = {
     field_repair    = { label = "ПОЛЕВОЙ РЕМОНТ",  color = ColorF(0.3, 1.0, 0.3, 0.55) },
     swap_car        = { label = "СВАП-РУЛЕТКА",    color = ColorF(0.85, 0.3, 1.0, 0.55) },
     clear_penalties = { label = "СНЯТЬ ШТРАФЫ",    color = ColorF(0.95, 0.95, 0.95, 0.55) },
+    cigarette       = { label = "СИГАРЕТКА",       color = ColorF(0.7, 0.7, 0.7, 0.5) },
+    disco           = { label = "ДИСКОТЕКА",       color = ColorF(0.9, 0.2, 0.9, 0.55) },
+    confetti        = { label = "КОНФЕТТИ",        color = ColorF(1.0, 0.5, 0.8, 0.55) },
+    honk            = { label = "БИ-БИП",          color = ColorF(1.0, 0.8, 0.2, 0.55) },
     -- Hardcore debuffs
+    target_overheat  = { label = "ПОРЧА: ПЕРЕГРЕВ", color = ColorF(1.0, 0.2, 0.1, 0.6) },
+    target_fuel_leak = { label = "ПОРЧА: ТЕЧКА",    color = ColorF(0.9, 0.2, 0.2, 0.6) },
+    target_misfire   = { label = "ПОРЧА: ТРОИТ",    color = ColorF(0.8, 0.2, 0.5, 0.6) },
+    target_freeze    = { label = "ПОРЧА: СТОПОР",   color = ColorF(0.5, 0.8, 1.0, 0.6) },
+    troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
     fuel_leak       = { label = "ПРОТЕЧКА БАКА",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
     oil_burn        = { label = "МАСЛОЖОР",        color = ColorF(0.85, 0.35, 0.05, 0.6) },
     overheat        = { label = "ПЕРЕГРЕВ",        color = ColorF(1.0, 0.15, 0.05, 0.6) },
@@ -220,6 +242,9 @@ local function clearPowerups()
     powerups = {}
     shieldTimer = 0
     pickupClaimCooldown = 0
+    jokeEffects.cigarette = 0
+    jokeEffects.disco = 0
+    jokeEffects.confetti = 0
     activeDebuffs = {}
     debuffTimer = 0
     raceDistance = 0
@@ -309,7 +334,7 @@ end
 
 local function pickPickupType(mode, row, slot)
     if mode == "hardcore" then
-        return HARDCORE_DEBUFFS[((row * 3 + slot - 1) % #HARDCORE_DEBUFFS) + 1]
+        return HARDCORE_PICKUPS[((row * 3 + slot - 1) % #HARDCORE_PICKUPS) + 1]
     elseif mode == "arcade" then
         return BUFF_TYPES[((row * 3 + slot - 1) % #BUFF_TYPES) + 1]
     end
@@ -320,9 +345,9 @@ local function pickPickupType(mode, row, slot)
     if slot == buffSlot then
         return BUFF_TYPES[math.random(1, #BUFF_TYPES)]
     elseif slot == debuffSlot then
-        return HARDCORE_DEBUFFS[math.random(1, #HARDCORE_DEBUFFS)]
+        return HARDCORE_PICKUPS[math.random(1, #HARDCORE_PICKUPS)]
     else
-        local pool = (math.random(1, 2) == 1) and BUFF_TYPES or HARDCORE_DEBUFFS
+        local pool = (math.random(1, 2) == 1) and BUFF_TYPES or HARDCORE_PICKUPS
         return pool[math.random(1, #pool)]
     end
 end
@@ -334,7 +359,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
     route = route or buildRoutePath(startPos, fPos)
     routeLen = routeLen or (route and route[#route].dist) or 0
     if route and #route >= 2 and routeLen > 250 then
-        local rows = (mode == "hardcore") and 3 or 4
+        local rows = (mode == "mixed") and 6 or 5
         local from = math.min(200, routeLen * 0.25)
         local to = math.max(from + 50, routeLen - 120)
         rows = math.min(rows, math.max(1, math.floor((to - from) / 160)))
@@ -394,7 +419,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
         return a.z < b.z
     end)
     math.randomseed(tonumber(seed) or os.time())
-    local rows = math.min((mode == "hardcore") and 3 or 4, #nodesList)
+    local rows = math.min((mode == "mixed") and 6 or 5, #nodesList)
     -- Deterministic shuffle so we never place two rows on the same node.
     local pool = {}
     for i = 1, #nodesList do pool[i] = nodesList[i] end
@@ -428,16 +453,43 @@ local function notifyDebuff(title, desc)
     end
 end
 
-local function applyTimedDebuff(kind, prefix)
+local function applyTimedDebuff(kind, prefix, durationOverride)
     local info = DEBUFF_INFO[kind]
     if not info then return end
-    local duration = DEBUFF_DURATION[kind] or 15
+    local duration = tonumber(durationOverride) or DEBUFF_DURATION[kind] or 15
     activeDebuffs[kind] = duration
     notifyDebuff(info.title, (prefix or "") .. info.desc .. " (" .. duration .. " сек)")
 end
 
 local function applyPowerup(pu)
-    if DEBUFF_DURATION[pu.type] then
+    local targetInfo = TARGET_PICKUPS[pu.type]
+    if targetInfo then
+        playEventSound("powerup")
+        showToast("ПОДЛОЖИЛ СВИНЬЮ!", targetInfo.label .. " — случайному сопернику!", "warning", 4)
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_powerup", pu.type)
+        else
+            -- No multiplayer event available: harmless fallback.
+            showToast("НЕКОМУ ПАКОСТИТЬ", "Ты один на сервере.", "info", 3)
+        end
+        return
+    elseif pu.type == "cigarette" then
+        jokeEffects.cigarette = 20
+        showToast("СИГАРЕТКА!", "Машина дымит как паровоз 20 сек. На скорость не влияет.", "info", 4)
+        return
+    elseif pu.type == "disco" then
+        jokeEffects.disco = 15
+        showToast("ДИСКОТЕКА!", "Машина светится всеми цветами 15 сек.", "info", 4)
+        return
+    elseif pu.type == "confetti" then
+        jokeEffects.confetti = 12
+        showToast("КОНФЕТТИ!", "Салют из машины на 12 сек.", "info", 4)
+        return
+    elseif pu.type == "honk" then
+        playEventSound("powerup")
+        showToast("БИ-БИП!", "Просто би-бип. Ни на что не влияет.", "info", 3)
+        return
+    elseif DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
         return
     elseif pu.type == "flat_tire" then
@@ -541,6 +593,30 @@ local function onFreezeTemp(secStr)
     setVehicleFreeze(true)
     playEventSound("penalty")
     showToast("СТОПОР!", "Соперник заморозил тебя на " .. tostring(sec) .. " сек!", "warning", sec + 1)
+end
+
+local function onTargetDebuff(raw)
+    local kind, dur = tostring(raw or ""):match("([^|]+)|?([^|]*)")
+    kind = tostring(kind or "")
+    if kind == "boost" then
+        playEventSound("penalty")
+        showToast("ВНЕЗАПНОЕ УСКОРЕНИЕ!", "Кто-то подтолкнул твою машину вперёд!", "warning", 4)
+        pcall(function()
+            local veh = be and be:getPlayerVehicle(0)
+            if veh then
+                local dir = veh:getDirectionVector()
+                if dir then
+                    dir:normalize()
+                    local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * 18, dir.y * 18, dir.z * 2.5)
+                end
+            end
+        end)
+    elseif kind == "freeze" then
+        onFreezeTemp(dur ~= "" and dur or "2")
+    else
+        applyTimedDebuff(kind, "ТЕБЕ ПОДЛОЖИЛИ: ", tonumber(dur))
+    end
 end
 
 local pendingSwap = nil
@@ -1872,6 +1948,46 @@ function M.onPreRender(dt)
                 if #active > 0 then
                     debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 3.2), "ДЕБАФФ: " .. table.concat(active, ", "), ColorF(1, 0.35, 0.25, 1), true, false, ColorI(0, 0, 0, 190))
                 end
+
+                local dir = veh:getDirectionVector()
+                if dir then
+                    dir:normalize()
+                    local right = vec3(dir.y, -dir.x, 0)
+                    if jokeEffects.cigarette > 0 then
+                        for i = 1, 8 do
+                            local phase = os.clock() * 1.2 + i * 0.9
+                            local back = 1.0 + i * 1.0
+                            local side = math.sin(phase) * 0.9
+                            local p = vp - dir * back + right * side
+                            debugDrawer:drawSphere(vec3(p.x, p.y, p.z + 1.0), 0.65 + i * 0.06, ColorF(0.55, 0.55, 0.55, 0.14))
+                        end
+                    end
+                    if jokeEffects.disco > 0 then
+                        local colors = {
+                            ColorF(1.0, 0.2, 0.2, 0.35), ColorF(0.2, 1.0, 0.3, 0.35),
+                            ColorF(0.2, 0.4, 1.0, 0.35), ColorF(1.0, 0.3, 1.0, 0.35),
+                            ColorF(1.0, 0.9, 0.2, 0.35), ColorF(0.2, 1.0, 1.0, 0.35),
+                        }
+                        for i = 1, 8 do
+                            local a = os.clock() * 2.5 + i * math.pi / 4
+                            local p = vp + vec3(math.cos(a) * 2.6, math.sin(a) * 2.6, 1.6)
+                            debugDrawer:drawSphere(p, 0.32, colors[((i - 1) % #colors) + 1])
+                        end
+                    end
+                    if jokeEffects.confetti > 0 then
+                        local colors = {
+                            ColorF(1.0, 0.2, 0.2, 0.8), ColorF(0.2, 1.0, 0.3, 0.8),
+                            ColorF(0.2, 0.4, 1.0, 0.8), ColorF(1.0, 0.9, 0.2, 0.8),
+                            ColorF(1.0, 0.3, 1.0, 0.8),
+                        }
+                        for i = 1, 12 do
+                            local a = i * 2.1 + os.clock() * 0.7
+                            local up = 1.5 + math.abs(math.sin(os.clock() * 2 + i)) * 2.0
+                            local p = vp + vec3(math.cos(a) * 1.8, math.sin(a) * 1.8, up)
+                            debugDrawer:drawSphere(p, 0.16, colors[((i - 1) % #colors) + 1])
+                        end
+                    end
+                end
             end
         end
     end)
@@ -1915,6 +2031,9 @@ function M.onUpdate(dt)
     end
     updatePotato(dt)
     updatePotatoTeleport(dt)
+    for kind, left in pairs(jokeEffects) do
+        if left > 0 then jokeEffects[kind] = math.max(0, left - dt) end
+    end
     if tempFreezeTimer > 0 then
         tempFreezeTimer = tempFreezeTimer - dt
         if tempFreezeTimer <= 0 then
@@ -2032,6 +2151,7 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_req_radar_pos", onReqRadarPos)
         AddEventHandler("ke_sound", onSound)
         AddEventHandler("ke_freeze_temp", onFreezeTemp)
+        AddEventHandler("ke_target_debuff", onTargetDebuff)
         AddEventHandler("ke_swap_car", onSwapCar)
         AddEventHandler("ke_powerup_granted", onPowerupGranted)
         AddEventHandler("ke_powerup_taken", onPowerupTaken)
@@ -2057,6 +2177,7 @@ M.ke_radars_sync = onRadarsSync
 M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
 M.ke_freeze_temp = onFreezeTemp
+M.ke_target_debuff = onTargetDebuff
 M.ke_swap_car = onSwapCar
 M.ke_powerup_granted = onPowerupGranted
 M.ke_powerup_taken = onPowerupTaken
