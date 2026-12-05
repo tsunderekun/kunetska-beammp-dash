@@ -289,13 +289,16 @@ local HARDCORE_PICKUPS = {
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
     "target_trampoline", "target_break_panels", "troll_boost",
     "night", "jump", "trampoline", "break_panels",
+    "flat_tire", "fire",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
 -- Joke orbs (cigarette/disco/confetti/honk) are no longer spawned in any normal
 -- pool. Their handlers and POWERUP_META stay for old/live saves and remain
 -- harmless if a server ever sends one directly.
+-- field_repair was removed from the spawn pool: a free mid-race repair was too
+-- strong. Its handler below stays for old/live saves and direct server sends.
 local BUFF_TYPES = {
-    "shield", "time_bonus", "freeze_leader", "clear_penalties", "field_repair", "refuel",
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
 }
 local PICKUP_RADIUS = 2.2
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
@@ -341,7 +344,49 @@ local POWERUP_META = {
     high_fuel       = { label = "ЖОР БЕНЗИНА",     color = ColorF(0.9, 0.45, 0.1, 0.6) },
     misfire         = { label = "ТРОИТ ДВИЖОК",    color = ColorF(0.75, 0.15, 0.45, 0.6) },
     flat_tire       = { label = "ПРОКОЛ КОЛЕСА",   color = ColorF(0.6, 0.1, 0.1, 0.6) },
+    fire            = { label = "ПОДЖОГ (10с)",    color = ColorF(1.0, 0.4, 0.05, 0.65) },
 }
+
+-- ---- Temporary fire debuff ------------------------------------------------
+-- Vehicle-side API from lua/vehicle/fire.lua:
+--   fire.igniteVehicle()      -- every flammable node -> max temperature
+--   fire.extinguishVehicle()  -- nodes back to ambient, flames killed
+-- Mod cars without any flashPoint nodes have nothing to ignite, so the call
+-- is a safe no-op there. extinguishVehicleSlowly() is deliberately NOT used:
+-- it zeroes chemEnergy permanently and later fire pickups would do nothing.
+local FIRE_DURATION = 10
+local fireTimeLeft = 0
+
+local function setPlayerVehicleFire(ignite)
+    local veh = be and be:getPlayerVehicle(0)
+    if not (veh and veh.queueLuaCommand) then return end
+    pcall(function()
+        if ignite then
+            veh:queueLuaCommand([[
+                if fire then
+                    if fire.igniteVehicle then
+                        fire.igniteVehicle()
+                    elseif fire.igniteRandomNode then
+                        for _ = 1, 3 do fire.igniteRandomNode() end
+                    end
+                end
+            ]])
+        else
+            veh:queueLuaCommand([[
+                if fire and fire.extinguishVehicle then fire.extinguishVehicle() end
+            ]])
+        end
+    end)
+end
+
+local function updateFireDebuff(dt)
+    if fireTimeLeft <= 0 then return end
+    fireTimeLeft = fireTimeLeft - dt
+    if fireTimeLeft <= 0 then
+        fireTimeLeft = 0
+        setPlayerVehicleFire(false)
+    end
+end
 
 local function clearPowerups()
     powerups = {}
@@ -357,6 +402,11 @@ local function clearPowerups()
     lastDistancePos = nil
     pendingRepairVel = nil
     pendingRepairTimer = 0
+    -- Race stop/prepare must never leave the car burning forever.
+    if fireTimeLeft > 0 then
+        fireTimeLeft = 0
+        setPlayerVehicleFire(false)
+    end
 end
 
 -- Build the actual road route start -> finish with the game's route planner.
@@ -776,6 +826,11 @@ local function applyPowerup(pu)
                 ]])
             end
         end)
+        return
+    elseif pu.type == "fire" then
+        fireTimeLeft = FIRE_DURATION
+        setPlayerVehicleFire(true)
+        notifyDebuff("ПОДЖОГ", "Машина горит! Потухнет сама через " .. FIRE_DURATION .. " сек.")
         return
     end
     playEventSound("powerup")
@@ -1303,10 +1358,12 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
             local maxD = math.min(routeLen - 60, nextD - 75)
             local d = baseD
             local tries = 0
-            -- Intersections and sharp turns are bad spots: walk ~160 m
-            -- forward along the same route until the point is clean.
-            while tries < 4 and isBadCheckpointSpot(route, d, junctionGrid, gridCell) do
-                local shifted = math.min(maxD, d + 160)
+            -- Intersections and sharp turns are bad spots: walk 200 m
+            -- forward along the same route until the point is clean. maxD is
+            -- already clamped before the next checkpoint and the route end,
+            -- so the checkpoint always stays on the route in order.
+            while tries < 5 and isBadCheckpointSpot(route, d, junctionGrid, gridCell) do
+                local shifted = math.min(maxD, d + 200)
                 if shifted <= d + 1 then break end
                 d = shifted
                 tries = tries + 1
@@ -2456,6 +2513,9 @@ function M.onPreRender(dt)
                     debugDrawer:drawSphere(vec3(vp.x, vp.y, vp.z + 1.0), 2.4, ColorF(0.2, 0.95, 0.6, 0.25))
                 end
                 local active = {}
+                if fireTimeLeft > 0 then
+                    active[#active + 1] = "ПОДЖОГ " .. math.ceil(fireTimeLeft) .. "с"
+                end
                 for name, left in pairs(activeDebuffs) do
                     if left and left > 0 then
                         local meta = POWERUP_META[name]
@@ -2513,6 +2573,7 @@ end
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
+    updateFireDebuff(dt)
     if pendingSwap then
         local sw = pendingSwap
         pendingSwap = nil

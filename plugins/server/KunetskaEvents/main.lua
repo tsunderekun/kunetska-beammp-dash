@@ -1017,19 +1017,113 @@ function ke_onSendPos(playerID, data)
     end
 end
 
-local function pickLeaderPid(excludePid)
-    local bestPid, bestDist = nil, nil
+-- ================= STANDINGS / TARGETING =================
+local STANDINGS_FRESH_SEC = 15
+
+-- Live derby score. p.score is a snapshot refreshed only on repair/finish, so
+-- derive it from the component counters; otherwise active derby players all
+-- look like 0 points between hits.
+local function standingsScore(p)
+    return (tonumber(p.damage_points) or 0)
+        + (tonumber(p.time_points) or 0)
+        - (tonumber(p.repair_points) or 0)
+end
+
+-- Ordered standings used for leader/sabotage targeting:
+--   race  -> active racers by smallest dist, then finishers by finish_time
+--   derby -> active racers by highest score, then finishers by score
+-- Disqualified players are excluded. Active players without a recent position
+-- report are only used when no fresh active racer exists. The HUD
+-- (sendStandings) keeps its own display ordering.
+local function buildStandings()
     local now = os.time()
+    local derby = (state.mode == "derby")
+    local fresh, stale, finished = {}, {}, {}
+
     for pid, p in pairs(state.participants) do
-        if pid ~= excludePid and not p.finished and not p.disq and p.dist
-            and (now - (p.last_pos_at or 0) <= 15) then
-            if not bestDist or p.dist < bestDist then
-                bestDist = p.dist
-                bestPid = pid
+        if not p.disq then
+            if p.finished then
+                finished[#finished + 1] = { pid = pid, p = p }
+            else
+                local seen = tonumber(p.last_pos_at)
+                if seen and (now - seen) <= STANDINGS_FRESH_SEC then
+                    fresh[#fresh + 1] = { pid = pid, p = p }
+                else
+                    stale[#stale + 1] = { pid = pid, p = p }
+                end
             end
         end
     end
-    return bestPid
+
+    local active = (#fresh > 0) and fresh or stale
+
+    local function byName(a, b)
+        return tostring(a.p.name or "") < tostring(b.p.name or "")
+    end
+
+    local function activeRace(a, b)
+        local da, db = tonumber(a.p.dist), tonumber(b.p.dist)
+        if da and db then
+            if da ~= db then return da < db end
+        elseif da then
+            return true
+        elseif db then
+            return false
+        end
+        return byName(a, b)
+    end
+
+    local function activeDerby(a, b)
+        local sa, sb = standingsScore(a.p), standingsScore(b.p)
+        if sa ~= sb then return sa > sb end
+        return byName(a, b)
+    end
+
+    local function finishedRace(a, b)
+        local ta = tonumber(a.p.finish_time) or 1e9
+        local tb = tonumber(b.p.finish_time) or 1e9
+        if ta ~= tb then return ta < tb end
+        return byName(a, b)
+    end
+
+    local function finishedDerby(a, b)
+        local sa, sb = standingsScore(a.p), standingsScore(b.p)
+        if sa ~= sb then return sa > sb end
+        return byName(a, b)
+    end
+
+    table.sort(active, derby and activeDerby or activeRace)
+    table.sort(finished, derby and finishedDerby or finishedRace)
+
+    local ordered = {}
+    for _, item in ipairs(active) do ordered[#ordered + 1] = item end
+    for _, item in ipairs(finished) do ordered[#ordered + 1] = item end
+    for place, item in ipairs(ordered) do item.place = place end
+    return ordered
+end
+
+-- Active targets in standings places 1..maxPlace, excluding the caster.
+-- Finished players are not valid targets (an effect on them does nothing).
+local function topStandingCandidates(excludePid, maxPlace)
+    local candidates = {}
+    for _, item in ipairs(buildStandings()) do
+        if item.place <= (maxPlace or 2)
+            and item.pid ~= excludePid
+            and not item.p.finished
+            and not item.p.disq then
+            candidates[#candidates + 1] = item
+        end
+    end
+    return candidates
+end
+
+local function pickLeaderPid(excludePid)
+    for _, item in ipairs(buildStandings()) do
+        if item.pid ~= excludePid and not item.p.finished then
+            return item.pid
+        end
+    end
+    return nil
 end
 
 local CHRONOS_CMD_FILE = "/tmp/beammp_time_cmd.txt"
@@ -1240,14 +1334,16 @@ function ke_onPowerup(playerID, data)
         MP.TriggerClientEvent(playerID, "ke_swap_car", string.format("%s|%s|%d|%s|%s", model, cfg, seed, name, bomzhFlag))
         broadcast(string.format("%s крутанул Свап-рулетку и пересел на %s!", p.name, name))
     elseif kind == "freeze_leader" then
-        -- Strictly first place: never fall back to second place.
-        local leaderPid = pickLeaderPid(nil)
-        if leaderPid then
-            local lp = state.participants[leaderPid]
-            MP.TriggerClientEvent(leaderPid, "ke_freeze_temp", "2")
-            broadcast(string.format("%s заморозил лидера (%s) на 2 секунды!", p.name, lp.name))
+        -- Never self-freeze. If the caster leads, the first candidate left is
+        -- second place; if nobody in the top two is targetable, shield.
+        local target = topStandingCandidates(playerID, 2)[1]
+        if target then
+            local who = (target.place == 1) and "лидера" or "второго номера"
+            MP.TriggerClientEvent(target.pid, "ke_freeze_temp", "2")
+            broadcast(string.format("%s заморозил %s (%s) на 2 секунды!", p.name, who, target.p.name))
         else
             p.shield_until = os.time() + 5
+            broadcast(string.format("%s целился в лидера, но в топ-2 нет цели — получил щит!", p.name))
         end
     elseif kind == "night" then
         local duration = math.random(20, 30)
@@ -1255,16 +1351,13 @@ function ke_onPowerup(playerID, data)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "troll_boost" then
-        -- Pick a random other active player and send the effect to their client.
-        local candidates = {}
-        for pid, part in pairs(state.participants) do
-            if pid ~= playerID and not part.finished and not part.disq then
-                candidates[#candidates + 1] = pid
-            end
-        end
+        -- Sabotage only places 1-2 (never the caster, never place 3+).
+        -- No eligible target -> shield instead of a random lower-place hit.
+        local candidates = topStandingCandidates(playerID, 2)
         if #candidates > 0 then
-            local targetPid = candidates[math.random(1, #candidates)]
-            local tp = state.participants[targetPid]
+            local target = candidates[math.random(1, #candidates)]
+            local targetPid = target.pid
+            local tp = target.p
             local payload, label
             if kind == "target_overheat" then
                 payload, label = "overheat|12", "ПЕРЕГРЕВ"
@@ -1287,6 +1380,7 @@ function ke_onPowerup(playerID, data)
             broadcast(string.format("%s подложил свинью %s: %s!", p.name, tp.name, label))
         else
             p.shield_until = os.time() + 5
+            broadcast(string.format("%s хотел подложить свинью, но в топ-2 нет цели — получил щит!", p.name))
         end
     end
 end
