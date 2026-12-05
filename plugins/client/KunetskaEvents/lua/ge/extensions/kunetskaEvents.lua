@@ -13,6 +13,7 @@ local teleportAttempts = 0
 local teleportTimer = 0
 local teleportElapsed = 0
 local pendingPotatoTp = nil
+local potatoOutCooldown = 0
 
 local collisionMode = "off" -- off | penalty | disq
 local raceGoTime = 0
@@ -93,6 +94,91 @@ local function playEventSound(kind)
         failedSoundKinds[kind] = true
         print("[KunetskaEvents] Could not play sound for '" .. kind .. "' (" .. eventName .. ")")
     end
+end
+
+-- ================= NIGHT TRACK =================
+-- Optional local ambience for the "night" pickup. The asset may not exist in
+-- every install, so every step is guarded and silently skipped when missing.
+local NIGHT_TRACK_FILES = {
+    "art/sound/ke_night.ogg",
+    "art/sound/ke_night.mp3",
+}
+local NIGHT_TRACK_VOLUME = 0.15
+local nightTrackId = nil
+local nightTrackTimeLeft = 0
+
+local function findSoundFile(path)
+    if not path then return nil end
+    for _, candidate in ipairs({ path, "/" .. path }) do
+        if soundFileExists(candidate) then return candidate end
+    end
+    return nil
+end
+
+local function stopNightTrack()
+    nightTrackTimeLeft = 0
+    local id = nightTrackId
+    nightTrackId = nil
+    if not id then return end
+    pcall(function()
+        local snd = scenetree and scenetree.findObjectById and scenetree.findObjectById(id)
+        if snd then
+            if type(snd.stop) == "function" then snd:stop(-1) end
+            if type(snd.setVolume) == "function" then snd:setVolume(0) end
+        end
+        if Engine and Engine.Audio and Engine.Audio.deleteSource then
+            Engine.Audio.deleteSource(id)
+        end
+    end)
+end
+
+local function startNightTrack(duration)
+    stopNightTrack()
+    if not (Engine and Engine.Audio and Engine.Audio.createSource
+        and scenetree and scenetree.findObjectById) then
+        return false
+    end
+
+    local file = nil
+    for _, candidate in ipairs(NIGHT_TRACK_FILES) do
+        file = findSoundFile(candidate)
+        if file then break end
+    end
+    if not file then return false end
+
+    local ok, id = pcall(function()
+        return Engine.Audio.createSource("AudioGui", file)
+    end)
+    if not ok or not id or id == 0 then return false end
+
+    local snd = nil
+    pcall(function() snd = scenetree.findObjectById(id) end)
+    if not snd then
+        pcall(function() Engine.Audio.deleteSource(id) end)
+        return false
+    end
+
+    local started = pcall(function()
+        if type(snd.setVolume) == "function" then snd:setVolume(NIGHT_TRACK_VOLUME) end
+        snd:play(-1)
+    end)
+    if not started then
+        pcall(function()
+            if type(snd.stop) == "function" then snd:stop(-1) end
+            Engine.Audio.deleteSource(id)
+        end)
+        return false
+    end
+
+    nightTrackId = id
+    nightTrackTimeLeft = tonumber(duration) or 25
+    return true
+end
+
+local function updateNightTrack(dt)
+    if nightTrackTimeLeft <= 0 then return end
+    nightTrackTimeLeft = nightTrackTimeLeft - dt
+    if nightTrackTimeLeft <= 0 then stopNightTrack() end
 end
 
 local toastSeq = 0
@@ -205,9 +291,11 @@ local HARDCORE_PICKUPS = {
     "night", "jump", "trampoline", "break_panels",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
+-- Joke orbs (cigarette/disco/confetti/honk) are no longer spawned in any normal
+-- pool. Their handlers and POWERUP_META stay for old/live saves and remain
+-- harmless if a server ever sends one directly.
 local BUFF_TYPES = {
     "shield", "time_bonus", "freeze_leader", "clear_penalties", "field_repair", "refuel",
-    "cigarette", "disco", "confetti", "honk",
 }
 local PICKUP_RADIUS = 2.2
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
@@ -309,6 +397,56 @@ local function buildRoutePath(startPos, fPos)
     end
     if total < 50 then return nil end
     return route, total
+end
+
+-- Heading for the start grid. The route planner path is normalised to
+-- start -> finish, so the first meaningful route segment is the real race
+-- direction. Server dx/dy is only a fallback when no route is available.
+local function routeForwardDirection(startPos, fPos, route, serverDx, serverDy)
+    local dir = nil
+    if route and #route >= 2 and startPos then
+        -- Use the route's own first points: route[1] can be snapped slightly
+        -- away from startPos, so startPos -> route[2] would be angled.
+        local anchor = route[1].pos
+        for i = 2, #route do
+            local seg = route[i].pos - anchor
+            seg.z = 0
+            if seg:length() >= 8 then
+                dir = seg
+                break
+            end
+        end
+        if not dir then
+            local seg = route[#route].pos - anchor
+            seg.z = 0
+            if seg:length() >= 0.1 then dir = seg end
+        end
+    end
+
+    if not dir then
+        -- No route: use the incoming road direction from the server, but flip
+        -- it if it points away from the finish (the original bug).
+        dir = vec3(serverDx or 0, serverDy or 0, 0)
+        if dir:length() < 0.01 then
+            if startPos and fPos then
+                dir = fPos - startPos
+                dir.z = 0
+            end
+        else
+            dir:normalize()
+            if startPos and fPos then
+                local toFinish = fPos - startPos
+                toFinish.z = 0
+                if toFinish:length() > 50 and dir:dot(toFinish) < 0 then
+                    dir = -dir
+                end
+            end
+        end
+    end
+
+    if not dir or dir:length() < 0.01 then return nil end
+    dir:normalize()
+    return dir
 end
 
 local function pointAtDistance(route, dist)
@@ -588,6 +726,9 @@ local function applyPowerup(pu)
     elseif pu.type == "night" then
         playEventSound("penalty")
         showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
+        -- Server picks 20-30 s; 25 s is the best local estimate and is stopped
+        -- early by clearMarkers() if the race ends sooner.
+        startNightTrack(25)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "night") end
         return
     elseif pu.type == "jump" then
@@ -1067,6 +1208,85 @@ local function clearCheckpoints()
     currentCpIdx = 1
 end
 
+local function countDrivableLinks(node)
+    local n = 0
+    if not node or not node.links then return 0 end
+    for _, link in pairs(node.links) do
+        if link and (link.drivability or 0) >= 0.35 then n = n + 1 end
+    end
+    return n
+end
+
+-- Spatial hash of junctions (nodes with >2 drivable links), so checkpoint
+-- validation stays cheap even on city maps with tens of thousands of nodes.
+local function buildJunctionGrid(cellSize)
+    local grid, cs = {}, cellSize or 32
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        for _, node in pairs(mapData.nodes) do
+            if node.pos and countDrivableLinks(node) > 2 then
+                local key = string.format("%d|%d",
+                    math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
+                local list = grid[key]
+                if not list then
+                    list = {}
+                    grid[key] = list
+                end
+                list[#list + 1] = vec3(node.pos.x, node.pos.y, node.pos.z)
+            end
+        end
+    end)
+    return grid, cs
+end
+
+local function isNearJunction(pos, grid, cs, maxDist)
+    local radius = maxDist or 18
+    if not grid or not next(grid) then return false end
+    local cx = math.floor(pos.x / cs)
+    local cy = math.floor(pos.y / cs)
+    local cellR = math.ceil(radius / cs)
+    for gx = cx - cellR, cx + cellR do
+        for gy = cy - cellR, cy + cellR do
+            local list = grid[string.format("%d|%d", gx, gy)]
+            if list then
+                for _, np in ipairs(list) do
+                    if np:distance(pos) <= radius then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function routeTurnAngleDeg(route, dist, span)
+    if not route or #route < 2 then return 0 end
+    local total = route[#route].dist or 0
+    local s = span or 18
+    local a = pointAtDistance(route, math.max(0, dist - s))
+    local b = pointAtDistance(route, dist)
+    local c = pointAtDistance(route, math.min(total, dist + s))
+    if not a or not b or not c then return 0 end
+    local u, v = b - a, c - b
+    u.z = 0
+    v.z = 0
+    if u:length() < 2 or v:length() < 2 then return 0 end
+    u:normalize()
+    v:normalize()
+    local dot = math.max(-1, math.min(1, u:dot(v)))
+    return math.deg(math.acos(dot))
+end
+
+local function isBadCheckpointSpot(route, dist, junctionGrid, gridCell)
+    local p = pointAtDistance(route, dist)
+    if not p then return false end
+    if isNearJunction(p, junctionGrid, gridCell, 18) then return true end
+    -- ~45-50 degrees over an 18 m window is already a sharp turn for a
+    -- checkpoint trigger: drivers would clip it sideways or miss the marker.
+    if routeTurnAngleDeg(route, dist, 18) >= 50 then return true end
+    return false
+end
+
 local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     clearCheckpoints()
     if not startPos or not fPos then return end
@@ -1074,9 +1294,24 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     route = route or buildRoutePath(startPos, fPos)
     routeLen = routeLen or (route and route[#route].dist) or 0
     if route and #route >= 2 and routeLen > 250 then
-        local cpCount = math.max(3, math.min(8, math.floor(routeLen / 500)))
+        -- Roughly one checkpoint every 400 m, clamped to 3..16.
+        local cpCount = math.max(3, math.min(16, math.floor(routeLen / 400)))
+        local junctionGrid, gridCell = buildJunctionGrid(32)
         for i = 1, cpCount do
-            local p = pointAtDistance(route, routeLen * (i / (cpCount + 1)))
+            local baseD = routeLen * (i / (cpCount + 1))
+            local nextD = (i < cpCount) and (routeLen * ((i + 1) / (cpCount + 1))) or routeLen
+            local maxD = math.min(routeLen - 60, nextD - 75)
+            local d = baseD
+            local tries = 0
+            -- Intersections and sharp turns are bad spots: walk ~100 m
+            -- forward along the same route until the point is clean.
+            while tries < 3 and isBadCheckpointSpot(route, d, junctionGrid, gridCell) do
+                local shifted = math.min(maxD, d + 100)
+                if shifted <= d + 1 then break end
+                d = shifted
+                tries = tries + 1
+            end
+            local p = pointAtDistance(route, d)
             if p then checkpoints[#checkpoints + 1] = p end
         end
         currentCpIdx = 1
@@ -1087,37 +1322,45 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     local totalLen = ab:length()
     if totalLen < 250 then return end
 
+    local cpCount = math.max(3, math.min(16, math.floor(totalLen / 400)))
     local roadNodes = {}
+    local anyNodes = {}
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         for _, node in pairs(mapData.nodes) do
-            if node.pos and node.links then
-                for _, lk in pairs(node.links) do
-                    if (lk.drivability or 0) >= 0.35 then
-                        roadNodes[#roadNodes + 1] = vec3(node.pos.x, node.pos.y, node.pos.z)
-                        break
-                    end
+            if node.pos then
+                local links = countDrivableLinks(node)
+                if links > 0 then
+                    local p = vec3(node.pos.x, node.pos.y, node.pos.z)
+                    anyNodes[#anyNodes + 1] = p
+                    -- Prefer ordinary road nodes, never junction centres.
+                    if links <= 2 then roadNodes[#roadNodes + 1] = p end
                 end
             end
         end
     end)
 
-    -- Stable ordering is important: the same seed must give the same CPs.
-    table.sort(roadNodes, function(a, b)
-        if a.x ~= b.x then return a.x < b.x end
-        if a.y ~= b.y then return a.y < b.y end
-        return a.z < b.z
-    end)
+    local function stableSort(list)
+        table.sort(list, function(a, b)
+            if a.x ~= b.x then return a.x < b.x end
+            if a.y ~= b.y then return a.y < b.y end
+            return a.z < b.z
+        end)
+    end
+    stableSort(roadNodes)
+    stableSort(anyNodes)
+    local pool = (#roadNodes > 0) and roadNodes or anyNodes
+    if #pool == 0 then return end
 
     local used = {}
-    for i = 1, 3 do
-        local frac = i * 0.25 -- 25%, 50%, 75% along route
+    for i = 1, cpCount do
+        local frac = i / (cpCount + 1)
         local targetApprox = startPos + ab * frac
         local bestPos = targetApprox
         local bestKey = nil
         local bestDist = 999999
-        for _, rn in ipairs(roadNodes) do
+        for _, rn in ipairs(pool) do
             local key = string.format("%.1f|%.1f|%.1f", rn.x, rn.y, rn.z)
             if not used[key] then
                 local d = rn:distance(targetApprox)
@@ -1154,8 +1397,11 @@ clearMarkers = function()
     finishPos = nil
     raceActive = false
     pendingTeleport = nil
+    pendingPotatoTp = nil
+    potatoOutCooldown = 0
     tempFreezeTimer = 0
     setVehicleFreeze(false)
+    stopNightTrack()
     clearPowerups()
     clearCheckpoints()
     lastVel = nil
@@ -1429,13 +1675,21 @@ local function doTeleportToGrid(tp)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return false end
 
-    local dir = vec3(tp.dx, tp.dy, 0)
+    -- Prefer the route heading computed at prepare time: server dx/dy can be
+    -- ambiguous and sometimes points opposite the actual race direction.
+    local dir = nil
+    if tp.routeDir then
+        dir = vec3(tp.routeDir.x, tp.routeDir.y, 0)
+    else
+        dir = vec3(tp.dx, tp.dy, 0)
+    end
     if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
     local right = vec3(dir.y, -dir.x, 0)
 
     local row = math.floor(tp.slot / 2)
     local side = ((tp.slot % 2) == 0) and -2.2 or 2.2
-    local targetPos = tp.pos + right * side - dir * (row * 6.5)
+    -- Every row sits behind the start line, never in front of it.
+    local targetPos = tp.pos + right * side - dir * (3.0 + row * 6.5)
 
     local ok = false
     if spawn and spawn.safeTeleport then
@@ -1581,6 +1835,7 @@ local function onPrepare(rawData)
     pendingRepairVel = nil
     pendingRepairTimer = 0
     pendingPotatoTp = nil
+    potatoOutCooldown = 0
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     elseif rawPu == "mixed" then powerupMode = "mixed"
@@ -1596,18 +1851,28 @@ local function onPrepare(rawData)
         finishRadius = radius
         raceActive = false
         raceGoTime = 0
+        local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+        -- Resolve the road route when the start grid or CP/powerup layout
+        -- needs it: the first segment is the authoritative start heading.
+        local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off"
+        local route, routeLen = nil, 0
+        if needRoute then
+            route, routeLen = buildRoutePath(sp, finishPos)
+        end
+        local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
         if hasStart then
-            pendingTeleport = { pos = vec3(sx, sy, sz), dx = dx, dy = dy, slot = slot }
+            pendingTeleport = {
+                pos = vec3(sx, sy, sz),
+                dx = dx,
+                dy = dy,
+                slot = slot,
+                routeDir = startDir,
+            }
             teleportAttempts = 0
             teleportTimer = 1.2
             teleportElapsed = 0
         else
             pendingTeleport = nil
-        end
-        local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
-        local route, routeLen = nil, 0
-        if checkpointsEnabled or powerupMode ~= "off" then
-            route, routeLen = buildRoutePath(sp, finishPos)
         end
         if checkpointsEnabled then
             generateCheckpoints(sp, finishPos, seed, route, routeLen)
@@ -1717,6 +1982,53 @@ local function onRadarsSync(rawData)
             }
         end
     end
+end
+
+-- ================= LIVE STANDINGS HUD =================
+local function onStandings(rawData)
+    local data = { mode = "race", phase = "idle", elapsed = 0, players = {} }
+    if type(rawData) == "string" and rawData ~= "" then
+        -- Header: mode|phase|elapsed|row|row|...
+        local tokens = {}
+        for token in (rawData .. "|"):gmatch("([^|]*)|") do
+            tokens[#tokens + 1] = token
+        end
+        if tokens[1] and tokens[1] ~= "" then data.mode = tokens[1] end
+        if tokens[2] and tokens[2] ~= "" then data.phase = tokens[2] end
+        data.elapsed = math.max(0, math.floor(tonumber(tokens[3]) or 0))
+
+        for i = 4, #tokens do
+            local entry = tokens[i]
+            if entry ~= "" then
+                local f = {}
+                for token in (entry .. ";"):gmatch("([^;]*);") do
+                    f[#f + 1] = token
+                end
+                if f[1] and f[1] ~= "" then
+                    data.players[#data.players + 1] = {
+                        place = tonumber(f[1]) or 0,
+                        name = tostring(f[2] or ""),
+                        score = tonumber(f[3]) or 0,
+                        dist = tonumber(f[4]),
+                        finished = (f[5] == "1"),
+                        disq = (f[6] == "1"),
+                        damage = tonumber(f[7]) or 0,
+                        time_points = tonumber(f[8]) or 0,
+                        repair = tonumber(f[9]) or 0,
+                        penalty = tonumber(f[10]) or 0,
+                        finish_time = tonumber(f[11]) or 0,
+                        resets = tonumber(f[12]) or 0,
+                    }
+                end
+            end
+        end
+    end
+
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaLeaderboard", data)
+        end
+    end)
 end
 
 local function onReqRadarPos(radarName)
@@ -1841,6 +2153,10 @@ local potatoTagCooldown = 0
 local potatoTpTimer = 0
 local potatoArenaReqUntil = 0
 local potatoArenaReqTimer = 0
+-- Non-holders may not stray further than this from the current potato holder.
+-- The existing 5.2 m tag radius and ~120 m spawn ring are unchanged.
+local POTATO_MAX_DIST = 150
+local POTATO_DISCIPLINE_COOLDOWN = 6.0
 
 local function onPotatoSync(rawData)
     local isMeStr, tName, x, y, z, tLeft, announced = tostring(rawData or ""):match("([^|]+)|([^|]*)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
@@ -1872,6 +2188,7 @@ end
 local function onPotatoStop(msg)
     potatoState = nil
     pendingPotatoTp = nil
+    potatoOutCooldown = 0
     potatoArenaReqUntil = 0
     if msg and msg ~= "" then
         showToast("Горячая картошка", tostring(msg), "info", 4)
@@ -1880,6 +2197,8 @@ end
 
 local function onPotatoBoom(msg)
     potatoState = nil
+    pendingPotatoTp = nil
+    potatoOutCooldown = 0
     playEventSound("disq")
     showToast("БУМ! КАРТОШКА ВЗОРВАЛАСЬ!", tostring(msg or "Ты не успел передать картошку!"), "error", 6)
     pcall(function()
@@ -1894,9 +2213,65 @@ local function onPotatoBoom(msg)
     end)
 end
 
+-- Pick a road point near the arena boundary (just inside POTATO_MAX_DIST)
+-- closest to the runaway player. Falls back to a pure geometric point.
+local function pickPotatoBoundary(holderPos, myPos)
+    if not holderPos or not myPos then return nil end
+    local roads = collectRoadCandidates(holderPos, 80, 140)
+    if #roads == 0 then roads = collectRoadCandidates(holderPos, 55, 170) end
+    local best, bestScore = nil, 1e9
+    for _, r in ipairs(roads) do
+        local dHolder = r.pos:distance(holderPos)
+        if dHolder <= (POTATO_MAX_DIST - 25) then
+            local dMe = r.pos:distance(myPos)
+            if dMe < bestScore then
+                bestScore = dMe
+                best = r.pos
+            end
+        end
+    end
+    if best then return best end
+
+    local dir = myPos - holderPos
+    dir.z = 0
+    if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+    return holderPos + dir * 120
+end
+
+local function enforcePotatoArena(myPos)
+    local holderPos = potatoState and potatoState.pos
+    if not holderPos then return false end
+    local boundary = pickPotatoBoundary(holderPos, myPos)
+    if not boundary then return false end
+
+    -- Face the holder/arena so the player can drive straight back in.
+    local face = holderPos - boundary
+    face.z = 0
+    if face:length() < 0.01 then face = vec3(0, 1, 0) else face:normalize() end
+
+    pendingPotatoTp = {
+        pos = boundary,
+        dx = face.x,
+        dy = face.y,
+        slot = 0,
+        attempts = 0,
+    }
+    potatoTpTimer = 0
+    tempFreezeTimer = 2.5
+    setVehicleFreeze(true)
+    doTeleportToGrid(pendingPotatoTp)
+    showToast("ГОРЯЧАЯ КАРТОШКА",
+        string.format("Нельзя отъезжать от картошки дальше %d м!", POTATO_MAX_DIST),
+        "warning", 4)
+    return true
+end
+
 local function updatePotato(dt)
     if not potatoState then return end
     if potatoTagCooldown > 0 then potatoTagCooldown = potatoTagCooldown - dt end
+    if potatoOutCooldown > 0 then
+        potatoOutCooldown = math.max(0, potatoOutCooldown - dt)
+    end
 
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
@@ -1913,11 +2288,17 @@ local function updatePotato(dt)
             end
         end
     elseif potatoState.pos then
-        if potatoTagCooldown <= 0 and vp:distance(potatoState.pos) <= 5.2 then
+        local dist = vp:distance(potatoState.pos)
+        if potatoTagCooldown <= 0 and dist <= 5.2 then
             potatoTagCooldown = 3.5
             if TriggerServerEvent then
                 TriggerServerEvent("ke_potato_tag", "")
             end
+        elseif dist > POTATO_MAX_DIST and not pendingPotatoTp and potatoOutCooldown <= 0 then
+            -- Keep the chase inside a playable arena without touching the
+            -- normal tag radius or the server's ~120 m spawn ring.
+            potatoOutCooldown = POTATO_DISCIPLINE_COOLDOWN
+            enforcePotatoArena(vp)
         end
     end
 end
@@ -2131,6 +2512,7 @@ end
 
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
+    updateNightTrack(dt)
     if pendingSwap then
         local sw = pendingSwap
         pendingSwap = nil
@@ -2284,6 +2666,7 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_pick_random_finish", onPickRandomFinish)
         AddEventHandler("ke_pick_random_start", onPickRandomStart)
         AddEventHandler("ke_radars_sync", onRadarsSync)
+        AddEventHandler("ke_standings", onStandings)
         AddEventHandler("ke_req_radar_pos", onReqRadarPos)
         AddEventHandler("ke_sound", onSound)
         AddEventHandler("ke_freeze_temp", onFreezeTemp)
@@ -2310,6 +2693,7 @@ M.ke_req_pos = onReqPos
 M.ke_pick_random_finish = onPickRandomFinish
 M.ke_pick_random_start = onPickRandomStart
 M.ke_radars_sync = onRadarsSync
+M.ke_standings = onStandings
 M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
 M.ke_freeze_temp = onFreezeTemp

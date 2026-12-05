@@ -2118,40 +2118,177 @@ EVENTS_STATE_PATH = '/tmp/kunetska_events_state.json'
 EVENTS_CMD_PATH = '/tmp/kunetska_events_cmd.txt'
 os.makedirs(EVENTS_DIR, exist_ok=True)
 
+# Vehicle classes used by the pool filter.  The keys are persisted in
+# pool_config.json; the labels are what the dashboard renders.
+EVENTS_VEHICLE_CLASSES = [
+    ("passenger", "Легковые"),
+    ("pickup_van", "Пикапы/фургоны"),
+    ("truck", "Грузовики"),
+    ("bus", "Автобусы"),
+    ("offroad", "Внедорожники"),
+    ("other", "Прочее"),
+]
+EVENTS_CLASS_LABELS = dict(EVENTS_VEHICLE_CLASSES)
+EVENTS_CLASS_KEYS = tuple(key for key, _label in EVENTS_VEHICLE_CLASSES)
+
+# Maximum-power options, in horsepower.  0 means "no limit".
+EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500)
+
+# Curated stock list.  `vehicle_class` is the pool-filter category, while
+# `category` stays the human-readable body style.  Heavy/special vehicles are
+# marked default_enabled=False so existing pools keep their old composition
+# unless the operator explicitly opts in.
 ROULETTE_VANILLA_CARS = [
-    {"model": "autobello", "name": "Autobello Piccolina", "category": "Классика / Микро"},
-    {"model": "barstow", "name": "Gavril Barstow", "category": "Маслкар"},
-    {"model": "bastion", "name": "Bruckell Bastion", "category": "Седан"},
-    {"model": "bluebuck", "name": "Gavril Bluebuck", "category": "Классика"},
-    {"model": "bolide", "name": "Civetta Bolide", "category": "Спорткар"},
-    {"model": "burnside", "name": "Burnside Special", "category": "Классика"},
-    {"model": "bx", "name": "Ibishu 200BX", "category": "Спорткупе"},
-    {"model": "covet", "name": "Ibishu Covet", "category": "Хэтчбек"},
-    {"model": "etk800", "name": "ETK 800-Series", "category": "Седан / Универсал"},
-    {"model": "etkc", "name": "ETK K-Series", "category": "Спорткупе"},
-    {"model": "etki", "name": "ETK I-Series", "category": "Классика"},
-    {"model": "fullsize", "name": "Gavril Grand Marshal", "category": "Седан"},
-    {"model": "hopper", "name": "Ibishu Hopper", "category": "Внедорожник"},
-    {"model": "lansdale", "name": "Soliad Lansdale", "category": "Минивэн"},
-    {"model": "legran", "name": "Bruckell LeGran", "category": "Седан"},
-    {"model": "midsize", "name": "Ibishu Pessima (96)", "category": "Седан"},
-    {"model": "miramar", "name": "Ibishu Miramar", "category": "Классика"},
-    {"model": "moonhawk", "name": "Bruckell Moonhawk", "category": "Маслкар"},
-    {"model": "nine", "name": "Bruckell Nine", "category": "Ретро"},
-    {"model": "pessima", "name": "Ibishu Pessima (89)", "category": "Седан"},
-    {"model": "pickup", "name": "Gavril D-Series", "category": "Пикап"},
-    {"model": "pigeon", "name": "Ibishu Pigeon", "category": "3-колёсный угар"},
-    {"model": "roamer", "name": "Gavril Roamer", "category": "Внедорожник"},
-    {"model": "sbr", "name": "Hirochi SBR4", "category": "Спорткар"},
-    {"model": "scintilla", "name": "Civetta Scintilla", "category": "Суперкар"},
-    {"model": "sunburst2", "name": "Hirochi Sunburst", "category": "Седан"},
-    {"model": "van", "name": "Gavril H-Series", "category": "Фургон"},
-    {"model": "vivace", "name": "Cherrier Vivace / Tograc", "category": "Хэтчбек"},
-    {"model": "wendover", "name": "Soliad Wendover", "category": "Купе"},
-    {"model": "wigeon", "name": "Ibishu Wigeon", "category": "Микрокар"},
+    {"model": "autobello", "name": "Autobello Piccolina", "category": "Классика / Микро", "vehicle_class": "passenger"},
+    {"model": "barstow", "name": "Gavril Barstow", "category": "Маслкар", "vehicle_class": "passenger"},
+    {"model": "bastion", "name": "Bruckell Bastion", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "bluebuck", "name": "Gavril Bluebuck", "category": "Классика", "vehicle_class": "passenger"},
+    {"model": "bolide", "name": "Civetta Bolide", "category": "Спорткар", "vehicle_class": "passenger"},
+    {"model": "burnside", "name": "Burnside Special", "category": "Классика", "vehicle_class": "passenger"},
+    {"model": "bx", "name": "Ibishu 200BX", "category": "Спорткупе", "vehicle_class": "passenger"},
+    {"model": "covet", "name": "Ibishu Covet", "category": "Хэтчбек", "vehicle_class": "passenger"},
+    {"model": "etk800", "name": "ETK 800-Series", "category": "Седан / Универсал", "vehicle_class": "passenger"},
+    {"model": "etkc", "name": "ETK K-Series", "category": "Спорткупе", "vehicle_class": "passenger"},
+    {"model": "etki", "name": "ETK I-Series", "category": "Классика", "vehicle_class": "passenger"},
+    {"model": "fullsize", "name": "Gavril Grand Marshal", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "hopper", "name": "Ibishu Hopper", "category": "Внедорожник", "vehicle_class": "offroad"},
+    {"model": "lansdale", "name": "Soliad Lansdale", "category": "Минивэн", "vehicle_class": "pickup_van"},
+    {"model": "legran", "name": "Bruckell LeGran", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "midsize", "name": "Ibishu Pessima (96)", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "miramar", "name": "Ibishu Miramar", "category": "Классика", "vehicle_class": "passenger"},
+    {"model": "moonhawk", "name": "Bruckell Moonhawk", "category": "Маслкар", "vehicle_class": "passenger"},
+    {"model": "nine", "name": "Bruckell Nine", "category": "Ретро", "vehicle_class": "passenger"},
+    {"model": "pessima", "name": "Ibishu Pessima (89)", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "pickup", "name": "Gavril D-Series", "category": "Пикап", "vehicle_class": "pickup_van"},
+    {"model": "pigeon", "name": "Ibishu Pigeon", "category": "3-колёсный угар", "vehicle_class": "other"},
+    {"model": "roamer", "name": "Gavril Roamer", "category": "Внедорожник", "vehicle_class": "offroad"},
+    {"model": "sbr", "name": "Hirochi SBR4", "category": "Спорткар", "vehicle_class": "passenger"},
+    {"model": "scintilla", "name": "Civetta Scintilla", "category": "Суперкар", "vehicle_class": "passenger"},
+    {"model": "sunburst2", "name": "Hirochi Sunburst", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "van", "name": "Gavril H-Series", "category": "Фургон", "vehicle_class": "pickup_van"},
+    {"model": "vivace", "name": "Cherrier Vivace / Tograc", "category": "Хэтчбек", "vehicle_class": "passenger"},
+    {"model": "wendover", "name": "Soliad Wendover", "category": "Купе", "vehicle_class": "passenger"},
+    {"model": "wigeon", "name": "Ibishu Wigeon", "category": "Микрокар", "vehicle_class": "passenger"},
+    # Heavy / commercial / specialist stock vehicles.  Added for the class
+    # filter; disabled by default for fresh configs.
+    {"model": "us_semi", "name": "Gavril T-Series", "category": "Тягач / Semi", "vehicle_class": "truck", "default_enabled": False},
+    {"model": "md_series", "name": "Gavril MD-Series", "category": "Средний грузовик", "vehicle_class": "truck", "default_enabled": False},
+    {"model": "midtruck", "name": "Gavril M-Series", "category": "Средний грузовик", "vehicle_class": "truck", "default_enabled": False},
+    {"model": "percheron", "name": "Gavril Percheron", "category": "Тяжёлый грузовик", "vehicle_class": "truck", "default_enabled": False},
+    {"model": "dumptruck", "name": "Gavril D-Series Dump Truck", "category": "Самосвал", "vehicle_class": "truck", "default_enabled": False},
+    {"model": "racetruck", "name": "Gavril D-Series Race Truck", "category": "Гоночный грузовик", "vehicle_class": "truck", "default_enabled": False},
+    {"model": "citybus", "name": "Wentward City Bus", "category": "Городской автобус", "vehicle_class": "bus", "default_enabled": False},
+    {"model": "large_roller", "name": "Large Roller", "category": "Дорожный каток", "vehicle_class": "other", "default_enabled": False},
+    {"model": "wl40", "name": "Wentward WL-40", "category": "Колёсный погрузчик", "vehicle_class": "other", "default_enabled": False},
+    {"model": "rockbouncer", "name": "Rock Bouncer", "category": "Скалолаз", "vehicle_class": "offroad", "default_enabled": False},
+    {"model": "atv", "name": "ATV", "category": "Квадроцикл", "vehicle_class": "offroad", "default_enabled": False},
+    {"model": "utv", "name": "UTV", "category": "Мотовездеход", "vehicle_class": "offroad", "default_enabled": False},
 ]
 
+ROULETTE_VANILLA_MODELS = {c["model"] for c in ROULETTE_VANILLA_CARS}
+
 HEAVY_KEYWORDS = ('truck', 'semi', 'bus', 'trailer', 'prop', 'heavy', 'utility', 'tractor', 'tanker', 'loader', 'roller', 'container')
+
+
+def _vehicle_class_label(class_key):
+    return EVENTS_CLASS_LABELS.get(class_key, EVENTS_CLASS_LABELS["other"])
+
+
+def classify_mod_vehicle(model, vehicle_type='', name=''):
+    """Best-effort class for a mod vehicle from its metadata/model name.
+
+    info.json has no standardized class field, so this is a heuristic and is
+    only used for filtering the dashboard-side pool.
+    """
+    text = ' '.join(str(part or '') for part in (model, vehicle_type, name)).lower()
+    if any(word in text for word in ('bus', 'coach', 'minibus')):
+        return 'bus'
+    if any(word in text for word in ('trailer', 'prop', 'container')):
+        return 'other'
+    if any(word in text for word in (
+            'semi', 'truck', 'lorry', 'tanker', 'dump', 'tipper', 'cargo',
+            'flatbed', 'percheron')):
+        return 'truck'
+    if any(word in text for word in ('pickup', 'van', 'minivan')):
+        return 'pickup_van'
+    if any(word in text for word in (
+            'offroad', 'off-road', 'suv', '4x4', 'crawler', 'rock', 'atv',
+            'utv', 'buggy', 'baja')):
+        return 'offroad'
+    if any(word in text for word in (
+            'loader', 'roller', 'forklift', 'excavator', 'crane', 'tractor')):
+        return 'other'
+    if any(word in text for word in (
+            'sedan', 'coupe', 'hatch', 'sport', 'super', 'car', 'wagon',
+            'race')):
+        return 'passenger'
+    return 'other'
+
+
+# --- Best-effort power metadata -------------------------------------------
+# BeamNG's info.json does not standardize engine power.  We only accept a
+# value when it is explicitly labelled as horsepower (info.json key or a
+# config name like "base_350hp").  Anything else stays unknown and is kept in
+# the pool instead of being silently guessed.
+_POWER_INFO_KEYS = (
+    'horsepower', 'power_hp', 'max_power_hp', 'engine_power_hp', 'engine_hp',
+    'max_hp', 'hp', 'bhp', 'whp',
+)
+_POWER_INFO_SOFT_KEYS = ('power', 'maxpower', 'max_power', 'enginepower', 'engine_power')
+_POWER_UNIT_RE = re.compile(r'(\d{2,4})\s*(?:hp|bhp|whp|ps|л\.?\s*с\.?)', re.IGNORECASE)
+_POWER_CONFIG_RE = re.compile(
+    r'(?:^|[^a-z0-9])(\d{2,4})\s*(?:hp|bhp|whp|ps|л\.?\s*с\.?)(?:$|[^a-z0-9])',
+    re.IGNORECASE,
+)
+
+
+def _coerce_power_hp(value, allow_plain=False):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        hp = int(value)
+        return hp if 20 <= hp <= 3000 else None
+    if isinstance(value, str):
+        match = _POWER_UNIT_RE.search(value)
+        if match:
+            hp = int(match.group(1))
+            return hp if 20 <= hp <= 3000 else None
+        if allow_plain:
+            match = re.fullmatch(r'\s*(\d{2,4})\s*', value)
+            if match:
+                hp = int(match.group(1))
+                return hp if 20 <= hp <= 3000 else None
+    return None
+
+
+def _info_power_hp(info):
+    """Return (hp, source) only for explicitly horsepower-labelled metadata."""
+    if not isinstance(info, dict):
+        return None, None
+    lowered = {str(key).strip().lower(): value for key, value in info.items()}
+    for key in _POWER_INFO_KEYS:
+        if key in lowered:
+            hp = _coerce_power_hp(lowered[key], allow_plain=True)
+            if hp:
+                return hp, 'info'
+    for key in _POWER_INFO_SOFT_KEYS:
+        value = lowered.get(key)
+        # A bare number in a generic "power" field is ambiguous (hp vs kW),
+        # so only a string with an explicit unit is trusted here.
+        if isinstance(value, str):
+            hp = _coerce_power_hp(value, allow_plain=False)
+            if hp:
+                return hp, 'info'
+    return None, None
+
+
+def _config_power_hp(config_name):
+    """Power encoded in a config name, e.g. "base_350hp" -> 350."""
+    match = _POWER_CONFIG_RE.search(str(config_name or ''))
+    if not match:
+        return None
+    hp = int(match.group(1))
+    return hp if 20 <= hp <= 3000 else None
 
 _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
 _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
@@ -2233,7 +2370,9 @@ def _scan_modded_vehicles_uncached():
                         if v.lower() == 'common':
                             continue
                         if v not in vehicles:
-                            vehicles[v] = {'pcs': [], 'info': None, 'brand': '', 'type': '', 'has_info': False, 'has_root_jbeam': False}
+                            vehicles[v] = {'pcs': [], 'info': None, 'brand': '', 'type': '',
+                                           'has_info': False, 'has_root_jbeam': False,
+                                           'power_hp': None, 'power_source': None}
                         if n.lower().endswith('.pc') and len(parts) == 3 and not parts[2].startswith('.'):
                             vehicles[v]['pcs'].append(parts[2][:-3])
                         elif n.lower().endswith('.jbeam') and len(parts) == 3:
@@ -2246,15 +2385,35 @@ def _scan_modded_vehicles_uncached():
                                 vehicles[v]['info'] = info.get('Name') or v
                                 vehicles[v]['brand'] = info.get('Brand') or ''
                                 vehicles[v]['type'] = info.get('Type') or ''
+                                hp, hp_source = _info_power_hp(info)
+                                if hp:
+                                    vehicles[v]['power_hp'] = hp
+                                    vehicles[v]['power_source'] = hp_source
                             except Exception:
                                 pass
-                vanilla_keys = {vc['model'].lower() for vc in ROULETTE_VANILLA_CARS} | {'us_semi', 'citybus', 'md_series', 'dumptruck', 'large_roller', 'wl40', 'midtruck', 'racetruck', 'rockbouncer', 'atv', 'utv', 'shipping_container', 'percheron'}
+                vanilla_keys = {m.lower() for m in ROULETTE_VANILLA_MODELS} | {'shipping_container'}
                 for v_model, v_data in vehicles.items():
                     if not v_data['has_info'] and not (v_data['has_root_jbeam'] and len(v_data['pcs']) > 0 and v_model.lower() not in vanilla_keys):
                         continue
                     v_type = (v_data['type'] or '').lower()
-                    is_heavy = any(hw in v_type for hw in HEAVY_KEYWORDS) or any(hw in v_model.lower() for hw in ('semi', 'bus', 'trailer', 'dump', 'roller'))
                     disp = f"{v_data['brand']} {v_data['info']}".strip() if v_data['brand'] else (v_data['info'] or ('GAZelle Next NN' if v_model == '1GazNexKV' else v_model))
+                    configs = sorted(v_data['pcs'])
+                    config_power = {}
+                    for cfg_name in configs:
+                        hp = _config_power_hp(cfg_name)
+                        if hp:
+                            config_power[cfg_name] = hp
+                    power_hp = v_data['power_hp']
+                    power_source = v_data['power_source']
+                    if power_hp is None and config_power:
+                        # Not necessarily the vehicle's maximum: it is the
+                        # highest figure explicitly encoded in a config name.
+                        power_hp = max(config_power.values())
+                        power_source = 'config_name'
+                    vehicle_class = classify_mod_vehicle(v_model, v_data['type'] or '', disp)
+                    is_heavy = (vehicle_class in ('truck', 'bus')
+                                or any(hw in v_type for hw in HEAVY_KEYWORDS)
+                                or any(hw in v_model.lower() for hw in ('semi', 'bus', 'trailer', 'dump', 'roller')))
                     results.append({
                         'id': f"{fname}::{v_model}",
                         'zip': fname,
@@ -2262,20 +2421,50 @@ def _scan_modded_vehicles_uncached():
                         'name': disp,
                         'type': v_data['type'] or 'Car',
                         'is_heavy': is_heavy,
-                        'configs': sorted(v_data['pcs']),
-                        'config_count': len(v_data['pcs'])
+                        'vehicle_class': vehicle_class,
+                        'class_label': _vehicle_class_label(vehicle_class),
+                        'configs': configs,
+                        'config_count': len(configs),
+                        'config_power': config_power,
+                        'power_hp': power_hp,
+                        'power_source': power_source,
                     })
         except Exception:
             continue
     return results
 
+def _sanitize_vehicle_classes(value):
+    """Return the persisted class mask, falling back to 'all' when absent."""
+    if value is None:
+        return list(EVENTS_CLASS_KEYS)
+    if not isinstance(value, (list, tuple, set)):
+        return list(EVENTS_CLASS_KEYS)
+    seen = []
+    for raw in value:
+        key = str(raw).strip()
+        if key in EVENTS_CLASS_LABELS and key not in seen:
+            seen.append(key)
+    return seen
+
+
+def _sanitize_power_limit(value):
+    try:
+        power = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return power if power in EVENTS_POWER_LIMITS else 0
+
+
 def _build_events_pool_config(mod_vehicles):
-    default_vanilla = [c['model'] for c in ROULETTE_VANILLA_CARS]
+    default_vanilla = [c['model'] for c in ROULETTE_VANILLA_CARS
+                       if c.get('default_enabled', True)]
     default_mods = [m['id'] for m in mod_vehicles if not m['is_heavy']]
 
     cfg = {
         'enabled_vanilla': default_vanilla,
         'enabled_mods': default_mods,
+        'vehicle_classes': list(EVENTS_CLASS_KEYS),
+        'max_power_hp': 0,
         'allow_repair': False,
         'random_start': True,
         'bomzh_filter': True,
@@ -2297,6 +2486,10 @@ def _build_events_pool_config(mod_vehicles):
                     cfg['enabled_vanilla'] = saved['enabled_vanilla']
                 if 'enabled_mods' in saved:
                     cfg['enabled_mods'] = saved['enabled_mods']
+                if 'vehicle_classes' in saved:
+                    cfg['vehicle_classes'] = _sanitize_vehicle_classes(saved['vehicle_classes'])
+                if 'max_power_hp' in saved:
+                    cfg['max_power_hp'] = _sanitize_power_limit(saved['max_power_hp'])
                 if 'allow_repair' in saved:
                     cfg['allow_repair'] = bool(saved['allow_repair'])
                 if 'random_start' in saved:
@@ -2370,22 +2563,99 @@ def write_events_settings_file(cfg):
     with open(EVENTS_SETTINGS_PATH, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
 
-def write_active_pool_file(cfg, mod_vehicles):
+def _pool_class_mask(cfg):
+    raw = cfg.get('vehicle_classes')
+    if raw is None:
+        return set(EVENTS_CLASS_KEYS)
+    return {c for c in _sanitize_vehicle_classes(raw)}
+
+
+def _pool_power_limit(cfg):
+    return _sanitize_power_limit(cfg.get('max_power_hp', 0))
+
+
+def _filter_configs_by_power(configs, config_power, limit):
+    """Keep unknown-power configs, drop only configs with a known hp > limit."""
+    kept = []
+    skipped = 0
+    unknown = 0
+    power_map = config_power if isinstance(config_power, dict) else {}
+    for config_name in configs:
+        hp = power_map.get(config_name)
+        if hp is None:
+            kept.append(config_name)
+            unknown += 1
+        elif int(hp) > limit:
+            skipped += 1
+        else:
+            kept.append(config_name)
+    return kept, skipped, unknown
+
+
+def build_active_pool_entries(cfg, mod_vehicles):
+    """Build active_pool.txt lines plus filter statistics (no file write)."""
     enabled_v = set(cfg.get('enabled_vanilla', []))
     enabled_m = set(cfg.get('enabled_mods', []))
+    allowed_classes = _pool_class_mask(cfg)
+    power_limit = _pool_power_limit(cfg)
     lines = ['# model|display_name|comma_separated_configs']
+    stats = {
+        'active_count': 0,
+        'active_vanilla': 0,
+        'active_mods': 0,
+        'skipped_classes': 0,
+        'skipped_vehicles_power': 0,
+        'filtered_configs': 0,
+        'unknown_power_configs': 0,
+        'power_limit_hp': power_limit,
+    }
     for vc in ROULETTE_VANILLA_CARS:
-        if vc['model'] in enabled_v:
-            safe_name = vc['name'].replace('|', ' ')
-            lines.append(f"{vc['model']}|{safe_name}|")
+        if vc['model'] not in enabled_v:
+            continue
+        if vc.get('vehicle_class', 'other') not in allowed_classes:
+            stats['skipped_classes'] += 1
+            continue
+        safe_name = vc['name'].replace('|', ' ')
+        lines.append(f"{vc['model']}|{safe_name}|")
+        stats['active_count'] += 1
+        stats['active_vanilla'] += 1
     for mv in mod_vehicles:
-        if mv['id'] in enabled_m:
-            safe_name = mv['name'].replace('|', ' ')
-            cfgs = ','.join(c.replace('|', '').replace(',', '') for c in mv.get('configs', []))
-            lines.append(f"{mv['model']}|{safe_name}|{cfgs}")
+        if mv['id'] not in enabled_m:
+            continue
+        if mv.get('vehicle_class', 'other') not in allowed_classes:
+            stats['skipped_classes'] += 1
+            continue
+        configs = [str(c) for c in mv.get('configs', [])]
+        if power_limit > 0 and configs:
+            kept, skipped, unknown = _filter_configs_by_power(
+                configs, mv.get('config_power'), power_limit)
+            stats['filtered_configs'] += skipped
+            stats['unknown_power_configs'] += unknown
+            if not kept:
+                # Every known config exceeds the limit; skipping the vehicle
+                # is safer than letting the plugin fall back to a random one.
+                stats['skipped_vehicles_power'] += 1
+                continue
+            configs = kept
+        elif power_limit > 0 and not configs:
+            power_hp = mv.get('power_hp')
+            if power_hp is not None and int(power_hp) > power_limit:
+                stats['skipped_vehicles_power'] += 1
+                continue
+        safe_name = mv['name'].replace('|', ' ')
+        cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
+        lines.append(f"{mv['model']}|{safe_name}|{cfgs}")
+        stats['active_count'] += 1
+        stats['active_mods'] += 1
+    return lines, stats
+
+
+def write_active_pool_file(cfg, mod_vehicles):
+    lines, stats = build_active_pool_entries(cfg, mod_vehicles)
     with open(EVENTS_ACTIVE_POOL_PATH, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     write_events_settings_file(cfg)
+    return stats
 
 def send_events_cmd(line):
     with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
@@ -2401,10 +2671,12 @@ def api_events_status():
         except Exception:
             pass
     cfg = {}
+    mod_vehicles = []
     try:
-        cfg, _ = load_events_pool_config()
+        cfg, mod_vehicles = load_events_pool_config()
     except Exception:
         cfg = {}
+        mod_vehicles = []
     if not isinstance(cfg, dict):
         cfg = {}
 
@@ -2423,10 +2695,14 @@ def api_events_status():
         players = 0
 
     pool_count = 0
-    for key in ('enabled_vanilla', 'enabled_mods'):
-        value = cfg.get(key)
-        if isinstance(value, (list, tuple, set, dict)):
-            pool_count += len(value)
+    try:
+        _lines, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
+        pool_count = int(pool_stats.get('active_count') or 0)
+    except Exception:
+        for key in ('enabled_vanilla', 'enabled_mods'):
+            value = cfg.get(key)
+            if isinstance(value, (list, tuple, set, dict)):
+                pool_count += len(value)
 
     return jsonify({
         'state': state,
@@ -2442,14 +2718,44 @@ def api_events_pool():
     if request.method == 'GET':
         cfg, mod_vehicles = load_events_pool_config()
         if not os.path.exists(EVENTS_ACTIVE_POOL_PATH):
-            write_active_pool_file(cfg, mod_vehicles)
+            pool_stats = write_active_pool_file(cfg, mod_vehicles)
+        else:
+            _, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
         enabled_v = set(cfg['enabled_vanilla'])
         enabled_m = set(cfg['enabled_mods'])
-        vanilla_list = [{**c, 'enabled': c['model'] in enabled_v} for c in ROULETTE_VANILLA_CARS]
-        mod_list = [{**m, 'enabled': m['id'] in enabled_m} for m in mod_vehicles]
+        vanilla_list = [
+            {**c,
+             'class_label': _vehicle_class_label(c.get('vehicle_class', 'other')),
+             'power_hp': None,
+             'power_source': None,
+             'enabled': c['model'] in enabled_v}
+            for c in ROULETTE_VANILLA_CARS
+        ]
+        mod_list = [
+            {**{k: v for k, v in m.items() if k != 'config_power'},
+             'enabled': m['id'] in enabled_m}
+            for m in mod_vehicles
+        ]
+        power_limit = _pool_power_limit(cfg)
+        if power_limit > 0:
+            power_note = (
+                'Лимит мощности применяется только к конфигам с явно указанной '
+                'мощностью (info.json или имя вида «base_350hp»). Конфиги без '
+                'метаданных и стоковые машины сохраняются: точных л.с. для них '
+                'в панели нет.'
+            )
+        else:
+            power_note = 'Лимит мощности выключен — в пул попадают все выбранные машины.'
         return jsonify({
             'vanilla': vanilla_list,
             'mods': mod_list,
+            'classes': [{'id': key, 'label': label}
+                        for key, label in EVENTS_VEHICLE_CLASSES],
+            'vehicle_classes': cfg['vehicle_classes'],
+            'max_power_hp': cfg['max_power_hp'],
+            'power_limits': list(EVENTS_POWER_LIMITS),
+            'power_filter_note': power_note,
+            'pool_stats': pool_stats,
             'allow_repair': cfg['allow_repair'],
             'random_start': cfg['random_start'],
             'bomzh_filter': cfg['bomzh_filter'],
@@ -2469,6 +2775,8 @@ def api_events_pool():
         cfg = {
             'enabled_vanilla': data.get('enabled_vanilla', []),
             'enabled_mods': data.get('enabled_mods', []),
+            'vehicle_classes': _sanitize_vehicle_classes(data.get('vehicle_classes')),
+            'max_power_hp': _sanitize_power_limit(data.get('max_power_hp', 0)),
             'allow_repair': bool(data.get('allow_repair', False)),
             'random_start': bool(data.get('random_start', True)),
             'bomzh_filter': bool(data.get('bomzh_filter', True)),
@@ -2484,7 +2792,7 @@ def api_events_pool():
         }
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
-        write_active_pool_file(cfg, mod_vehicles)
+        pool_stats = write_active_pool_file(cfg, mod_vehicles)
         invalidate_events_pool_cache()
         send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
         send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
@@ -2496,7 +2804,11 @@ def api_events_pool():
         send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
         send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
         send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
-        return jsonify({'success': True, 'active_count': len(cfg['enabled_vanilla']) + len(cfg['enabled_mods'])})
+        return jsonify({
+            'success': True,
+            'active_count': pool_stats['active_count'],
+            'pool_stats': pool_stats,
+        })
 
 def _read_events_state():
     if not os.path.exists(EVENTS_STATE_PATH):
@@ -2557,6 +2869,18 @@ def api_events_action():
     action = data.get('action', '')
     if not isinstance(action, str) or not action:
         return jsonify({'success': False, 'error': 'Action required'}), 400
+
+    if action == 'start_auto':
+        # Auto mode lets the plugin pick race/derby and its own random finish,
+        # so a pre-set finish point is not required here.
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
+        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
+        if rad is None:
+            return _events_bad_param_response('radius')
+        return _queue_events_command(f"START_AUTO|{rep}|{rad}|{rs}")
 
     if action == 'start_race':
         # Cheap preflight: the plugin refuses to start without a finish point.

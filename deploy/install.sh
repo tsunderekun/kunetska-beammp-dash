@@ -29,13 +29,19 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq python3 python3-venv python3-pip python3-pam zip screen
 
 echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
-mkdir -p "$DASHBOARD_DIR/templates"
+mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
-cp "$REPO_DIR/dashboard/templates/index.html" "$DASHBOARD_DIR/templates/index.html"
+cp -r "$REPO_DIR/dashboard/templates/." "$DASHBOARD_DIR/templates/"
+cp -r "$REPO_DIR/dashboard/static/." "$DASHBOARD_DIR/static/"
 cp "$REPO_DIR/dashboard/requirements.txt" "$DASHBOARD_DIR/requirements.txt"
+if [ -f "$REPO_DIR/scripts/verify_ui.py" ]; then
+  cp "$REPO_DIR/scripts/verify_ui.py" "$DASHBOARD_DIR/scripts/verify_ui.py"
+  cp "$REPO_DIR/scripts/requirements-ui-audit.txt" "$DASHBOARD_DIR/scripts/requirements-ui-audit.txt"
+fi
 
 if [ ! -d "$DASHBOARD_DIR/.venv" ]; then
-  python3 -m venv "$DASHBOARD_DIR/.venv"
+  # System site packages are needed for the apt-provided python3-pam module.
+  python3 -m venv --system-site-packages "$DASHBOARD_DIR/.venv"
 fi
 "$DASHBOARD_DIR/.venv/bin/pip" install --quiet --upgrade pip
 "$DASHBOARD_DIR/.venv/bin/pip" install --quiet -r "$DASHBOARD_DIR/requirements.txt"
@@ -48,7 +54,12 @@ cp "$REPO_DIR/plugins/server/KunetskaEvents/main.lua" "$BEAMMP_DIR/Resources/Ser
 (
   cd "$REPO_DIR/plugins/client/KunetskaEvents"
   rm -f "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip"
-  zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" scripts lua art
+  zip_targets=(scripts lua art)
+  # UI apps live in the optional "ui" folder (older mod layouts may not have it).
+  if [ -d ui ]; then
+    zip_targets+=(ui)
+  fi
+  zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" "${zip_targets[@]}"
 )
 
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."

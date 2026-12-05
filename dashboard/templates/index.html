@@ -1479,6 +1479,76 @@
     .ev-inline-row .input-field { flex: 1 1 120px; min-width: 0; }
     .ev-field .input-field { width: auto; flex: 0 1 auto; max-width: 58%; min-width: 0; }
 
+    /* ===== Events pool: class chips + power limit ===== */
+    .ev-pool-filters {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding: 12px;
+      margin-bottom: 12px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--card-border);
+    }
+    .ev-filter-block { min-width: 0; }
+    .ev-filter-label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .ev-class-chips {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ev-class-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border: 1px solid var(--card-border);
+      background: var(--card-inner);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.2;
+      cursor: pointer;
+      user-select: none;
+    }
+    .ev-class-chip:hover { border-color: var(--card-border-light); color: var(--text); }
+    .ev-class-chip.is-on {
+      border-color: rgba(59, 130, 246, 0.55);
+      background: rgba(59, 130, 246, 0.12);
+      color: #dbeafe;
+    }
+    .ev-class-chip input {
+      width: 12px;
+      height: 12px;
+      margin: 0;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+    }
+    .ev-power-select {
+      padding: 5px 8px;
+      font-size: 12px;
+      min-width: 150px;
+    }
+    .ev-filter-note {
+      margin: -4px 0 14px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-dim);
+    }
+    .ev-pool-card.is-class-off { opacity: 0.42; }
+    .ev-pool-card.is-class-off .ev-mod-chk,
+    .ev-pool-card.is-class-off .ev-van-chk { cursor: not-allowed; }
+
     /* ===== Logs: live status + tool row ===== */
     .log-tools {
       display: flex;
@@ -2441,6 +2511,7 @@
                   <option value="start_random_derby">Рандом-дерби</option>
                 </select>
                 <button class="btn btn-primary" id="ev-start-btn" data-ev-action onclick="startSelectedEventMode(this)">Старт заезда</button>
+                <button class="btn" id="ev-auto-btn" data-ev-action onclick="triggerEventAction('start_auto', this)" title="Авто-режим: сервер сам выберет заезд или дерби и рандом-финиш">Авто-режим</button>
                 <button class="btn" id="ev-roll-car-btn" data-ev-action onclick="triggerEventAction('roll_car', this)" title="Выдать случайную машину без запуска заезда">Выбрать тачку</button>
               </div>
               <p class="ev-action-hint" id="ev-start-hint" aria-live="polite"></p>
@@ -2569,8 +2640,27 @@
             </div>
           </div>
           <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
-            Тяжёлая техника, грузовики, автобусы и прицепы исключены. Выбери галочками, какие модовые и стоковые машины могут выпадать в рулетке.
+            Выбери классы машин и галочками — какие модовые и стоковые машины могут выпадать в рулетке.
+            Класс-фильтр и лимит мощности применяются при сборке <code>active_pool.txt</code>.
           </p>
+
+          <div class="ev-pool-filters">
+            <div class="ev-filter-block">
+              <span class="ev-filter-label">Классы машин</span>
+              <div id="ev-class-chips" class="ev-class-chips" role="group" aria-label="Классы машин в пуле"></div>
+            </div>
+            <div class="ev-filter-block">
+              <label class="ev-filter-label" for="ev-max-power">Максимальная мощность</label>
+              <select id="ev-max-power" class="input-field ev-power-select" onchange="saveEventsPool(true)">
+                <option value="0">Без лимита</option>
+                <option value="100">до 100 л.с.</option>
+                <option value="200">до 200 л.с.</option>
+                <option value="300">до 300 л.с.</option>
+                <option value="500">до 500 л.с.</option>
+              </select>
+            </div>
+          </div>
+          <p id="ev-power-note" class="ev-filter-note">Лимит мощности выключен — в пул попадают все выбранные машины.</p>
 
           <div style="margin-bottom:18px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -4313,7 +4403,16 @@
     }
 
     // ================= BOMZH-ZAEZD / EVENTS =================
-    let evPoolData = { vanilla: [], mods: [] };
+    let evPoolData = { vanilla: [], mods: [], classes: [] };
+    const EV_FALLBACK_CLASSES = [
+      {id: 'passenger', label: 'Легковые'},
+      {id: 'pickup_van', label: 'Пикапы/фургоны'},
+      {id: 'truck', label: 'Грузовики'},
+      {id: 'bus', label: 'Автобусы'},
+      {id: 'offroad', label: 'Внедорожники'},
+      {id: 'other', label: 'Прочее'}
+    ];
+    let evFilterSaveTimer = null;
 
     function setEventsActionsEnabled(enabled) {
       evControlState.poolLoaded = !!enabled;
@@ -4352,6 +4451,7 @@
       const finishReady = !needsFinish || !!evControlState.finish;
 
       const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady;
+      const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy;
       const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy;
       const stopReady = online && (phase === 'countdown' || phase === 'racing') && (mode === 'race' || mode === 'derby');
 
@@ -4369,6 +4469,9 @@
 
       const startBtn = document.getElementById('ev-start-btn');
       setControl(startBtn, !startReady, startReady ? 'Запустить выбранный режим' : 'Запуск недоступен');
+
+      const autoBtn = document.getElementById('ev-auto-btn');
+      setControl(autoBtn, !autoReady, autoReady ? 'Авто-режим: сервер выберет заезд или дерби и рандом-финиш' : 'Авто-режим недоступен');
 
       const rollBtn = document.getElementById('ev-roll-car-btn');
       setControl(rollBtn, !rollReady, rollReady ? 'Выдать случайную машину без запуска заезда' : 'Сначала дождитесь загрузки пула и доступного сервера');
@@ -4412,16 +4515,99 @@
         document.getElementById('ev-collision-both').checked = (d.collision_both !== false);
         document.getElementById('ev-countdown-sec').value = d.countdown_sec || 10;
         document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
+        const powerEl = document.getElementById('ev-max-power');
+        if (powerEl) powerEl.value = String(d.max_power_hp || 0);
+        renderPoolClassChips();
         renderEventsPool();
+        renderPoolPowerNote(d.pool_stats);
         eventsPoolLoaded = true;
-        evControlState.poolCount = (d.mods || []).filter(m => m.enabled).length
-          + (d.vanilla || []).filter(v => v.enabled).length;
+        const poolStats = d.pool_stats || {};
+        evControlState.poolCount = Number(poolStats.active_count);
+        if (!Number.isFinite(evControlState.poolCount)) {
+          evControlState.poolCount = (d.mods || []).filter(m => m.enabled).length
+            + (d.vanilla || []).filter(v => v.enabled).length;
+        }
         setEventsActionsEnabled(true);
       } catch (e) {
         if (!eventsPoolLoaded) setEventsActionsEnabled(false);
         console.error(e);
         toast(`Не удалось загрузить пул машин: ${e.message}`, 'error');
       }
+    }
+
+    function renderPoolClassChips() {
+      const box = document.getElementById('ev-class-chips');
+      if (!box) return;
+      const classes = (evPoolData.classes && evPoolData.classes.length)
+        ? evPoolData.classes
+        : EV_FALLBACK_CLASSES;
+      const selected = new Set(
+        Array.isArray(evPoolData.vehicle_classes)
+          ? evPoolData.vehicle_classes
+          : classes.map(c => c.id)
+      );
+      box.innerHTML = classes.map(c => `
+        <label class="ev-class-chip ${selected.has(c.id) ? 'is-on' : ''}">
+          <input type="checkbox" class="ev-class-chk" data-class="${escapeHtml(c.id)}"
+                 ${selected.has(c.id) ? 'checked' : ''} onchange="onPoolClassFilterChange(this)">
+          <span>${escapeHtml(c.label)}</span>
+        </label>
+      `).join('');
+    }
+
+    function selectedPoolClasses() {
+      const chips = document.querySelectorAll('.ev-class-chk');
+      if (!chips.length) return null; // not rendered yet -> no mask
+      return new Set(Array.from(chips)
+        .filter(chk => chk.checked)
+        .map(chk => chk.getAttribute('data-class')));
+    }
+
+    function poolCardClass(card) {
+      return (card && card.getAttribute('data-vehicle-class')) || 'other';
+    }
+
+    function applyPoolClassFilter() {
+      const selected = selectedPoolClasses();
+      document.querySelectorAll('.ev-pool-card').forEach(card => {
+        const off = !!selected && !selected.has(poolCardClass(card));
+        card.classList.toggle('is-class-off', off);
+        const chk = card.querySelector('input[type="checkbox"]');
+        if (chk) chk.disabled = off;
+      });
+    }
+
+    function onPoolClassFilterChange(el) {
+      if (el && el.closest) {
+        const chip = el.closest('.ev-class-chip');
+        if (chip) chip.classList.toggle('is-on', el.checked);
+      }
+      applyPoolClassFilter();
+      updatePoolCounter();
+      clearTimeout(evFilterSaveTimer);
+      evFilterSaveTimer = setTimeout(() => saveEventsPool(true), 300);
+    }
+
+    function renderPoolPowerNote(stats) {
+      const el = document.getElementById('ev-power-note');
+      if (!el) return;
+      const limit = parseInt((document.getElementById('ev-max-power') || {}).value || '0', 10) || 0;
+      if (!limit) {
+        el.textContent = 'Лимит мощности выключен — в пул попадают все выбранные машины.';
+        return;
+      }
+      const s = stats || evPoolData.pool_stats || {};
+      const parts = [
+        `Лимит до ${limit} л.с. Фильтр удаляет только конфиги с явно указанной мощностью (info.json или имя вида «base_350hp»).`
+      ];
+      if (s.filtered_configs !== undefined) {
+        parts.push(`Отфильтровано конфигов: ${Number(s.filtered_configs) || 0}.`);
+      }
+      if (s.unknown_power_configs !== undefined) {
+        parts.push(`Без данных о мощности сохранено: ${Number(s.unknown_power_configs) || 0}.`);
+      }
+      parts.push('Для стоковых машин точных л.с. в панели нет — они не фильтруются.');
+      el.textContent = parts.join(' ');
     }
 
     function renderEventsPool() {
@@ -4431,8 +4617,8 @@
       if (!evPoolData.mods || evPoolData.mods.length === 0) {
         modsGrid.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Отдельных модовых машин не найдено</div>';
       } else {
-        modsGrid.innerHTML = evPoolData.mods.map((m, idx) => `
-          <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:rgba(255,255,255,0.03); border:1px solid ${m.enabled ? 'rgba(34,197,94,0.4)' : 'var(--card-border)'}; cursor:pointer;">
+        modsGrid.innerHTML = evPoolData.mods.map(m => `
+          <label class="ev-pool-card" data-vehicle-class="${escapeHtml(m.vehicle_class || 'other')}" style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:rgba(255,255,255,0.03); border:1px solid ${m.enabled ? 'rgba(34,197,94,0.4)' : 'var(--card-border)'}; cursor:pointer;">
             <img class="ev-mod-thumb" src="${escapeHtml(buildModPreviewUrl(m, 'thumb'))}" alt="" width="56" height="32" loading="lazy" decoding="async"
                  style="width: 56px; height: 32px; object-fit: cover; flex: 0 0 auto; border-radius: 3px; background: #16181d; border: 1px solid var(--card-border); margin-top: 2px;"
                  onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
@@ -4440,7 +4626,9 @@
             <div style="min-width:0; flex:1;">
               <div style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
               <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                ${escapeHtml(m.zip)} • ${m.config_count} конф. ${m.is_heavy ? '<span style="color:#f59e0b;">[Тяжёлая]</span>' : ''}
+                ${escapeHtml(m.zip)} • ${m.config_count} конф. • ${escapeHtml(m.class_label || 'Прочее')}
+                ${m.power_hp ? `<span title="Оценка по метаданным, не точные л.с.">• ≈${escapeHtml(m.power_hp)} л.с.</span>` : ''}
+                ${m.is_heavy ? '<span style="color:#f59e0b;">[Тяжёлая]</span>' : ''}
               </div>
             </div>
           </label>
@@ -4448,22 +4636,25 @@
       }
 
       vanGrid.innerHTML = (evPoolData.vanilla || []).map(v => `
-        <label style="display:flex; align-items:center; gap:8px; padding:7px 10px; background:rgba(255,255,255,0.03); border:1px solid ${v.enabled ? 'rgba(59,130,246,0.4)' : 'var(--card-border)'}; cursor:pointer;">
+        <label class="ev-pool-card" data-vehicle-class="${escapeHtml(v.vehicle_class || 'other')}" style="display:flex; align-items:center; gap:8px; padding:7px 10px; background:rgba(255,255,255,0.03); border:1px solid ${v.enabled ? 'rgba(59,130,246,0.4)' : 'var(--card-border)'}; cursor:pointer;">
           <input type="checkbox" class="ev-van-chk" data-model="${escapeHtml(v.model)}" ${v.enabled ? 'checked' : ''} onchange="updatePoolCounter()">
           <img class="ev-mod-thumb" src="/static/stock-previews/${encodeURIComponent(v.model)}.jpg" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/img/placeholder-mod.svg'">
           <div style="min-width:0; flex:1;">
             <div style="font-size:13px;">${escapeHtml(v.name)}</div>
-            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)}</div>
+            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)} · ${escapeHtml(v.class_label || 'Прочее')}</div>
           </div>
         </label>
       `).join('');
 
+      applyPoolClassFilter();
       updatePoolCounter();
     }
 
     function updatePoolCounter() {
-      const mCnt = document.querySelectorAll('.ev-mod-chk:checked').length;
-      const vCnt = document.querySelectorAll('.ev-van-chk:checked').length;
+      const selected = selectedPoolClasses();
+      const inSelectedClass = chk => !selected || selected.has(poolCardClass(chk.closest('.ev-pool-card')));
+      const mCnt = Array.from(document.querySelectorAll('.ev-mod-chk:checked')).filter(inSelectedClass).length;
+      const vCnt = Array.from(document.querySelectorAll('.ev-van-chk:checked')).filter(inSelectedClass).length;
       document.getElementById('ev-pool-count').textContent = (mCnt + vCnt);
     }
 
@@ -4508,14 +4699,19 @@
         const collision_both = document.getElementById('ev-collision-both').checked;
         const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+        const selectedClasses = selectedPoolClasses();
+        const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
+        const max_power_hp = parseInt((document.getElementById('ev-max-power') || {}).value || '0', 10) || 0;
 
         try {
           const d = await api('/api/events/pool', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
+            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
           });
           if (!silent) toast(`Пул сохранён. Активно машин: ${d.active_count}`, 'success');
+          evPoolData.pool_stats = d.pool_stats;
+          renderPoolPowerNote(d.pool_stats);
           evControlState.poolCount = Number(d.active_count) || 0;
           applyEventsControlState();
           return d;
@@ -4530,7 +4726,7 @@
     async function triggerEventAction(action, btn) {
       const phase = evControlState.phase || 'idle';
       const phaseBusy = phase === 'countdown' || phase === 'racing';
-      const poolActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'roll_car'];
+      const poolActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto', 'roll_car'];
 
       if (!evControlState.online) {
         toast('Сервер не в сети — команда не отправлена', 'warning');

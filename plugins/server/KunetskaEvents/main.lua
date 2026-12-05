@@ -62,6 +62,8 @@ local state = {
 }
 
 local tickCounter = 0
+local lastStandingsAt = 0
+local lastStandingsPhase = nil
 
 local function jsonEscape(s)
     s = tostring(s or "")
@@ -944,6 +946,41 @@ local function requestRandomFinish(targetPid, mode, minDist, maxDist)
     return true
 end
 
+-- Randomly picks derby or classic race, then asks the client for a random
+-- finish. Keeps the chosen mode in pending_random_race so ke_onSendPos can
+-- launch with the right flags once coordinates arrive.
+local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
+    local players = MP.GetPlayers()
+    if not players or next(players) == nil then
+        print("[KunetskaEvents] No players online for auto event.")
+        if targetPid and targetPid ~= -1 then
+            MP.SendChatMessage(targetPid, "[Бомж-Заезд] Нет игроков онлайн для запуска авто-режима.")
+        end
+        return false
+    end
+
+    math.randomseed(os.time() + tickCounter * 13)
+    local derby = (math.random(1, 2) == 2)
+
+    if useRandomStart ~= nil then
+        state.random_start = (useRandomStart == true)
+    end
+
+    state.pending_random_race = {
+        allow_repair = allowRepair,
+        radius = tonumber(radius) or state.finish_radius or 15,
+        derby = derby,
+        random_start = useRandomStart,
+    }
+
+    if not requestRandomFinish(targetPid, "auto", 700, 3200) then
+        state.pending_random_race = nil
+        return false
+    end
+    broadcast(derby and "Авто-режим: дерби" or "Авто-режим: заезд")
+    return true
+end
+
 function ke_onSendPos(playerID, data)
     if state.phase == "racing" and not state.pending_random_race then
         MP.SendChatMessage(playerID, "[Бомж-Заезд] Нельзя менять финиш во время заезда.")
@@ -976,7 +1013,7 @@ function ke_onSendPos(playerID, data)
     if state.pending_random_race then
         local pr = state.pending_random_race
         state.pending_random_race = nil
-        startRace(pr.allow_repair, pr.radius, nil, pr.derby)
+        startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby)
     end
 end
 
@@ -1436,6 +1473,9 @@ function ke_onChatMessage(playerID, playerName, message)
             state.pending_random_race = nil
         end
         return 1
+    elseif low == "/auto" then
+        startAutoEvent(playerID, nil, state.finish_radius or 15, nil)
+        return 1
     elseif low == "/top" or low == "/records" or low == "/lb" then
         sendLeaderboardToChat(playerID)
         return 1
@@ -1542,7 +1582,7 @@ function ke_onChatMessage(playerID, playerName, message)
         sendSessionStatsToChat(playerID)
         return 1
     elseif low == "/rhelp" then
-        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /roll (просто выдать всем тачку), /top (рекорды), /dnf (сойти с дистанции), /stoprace (стоп)")
+        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /auto (авто-режим: случайно заезд или дерби), /roll (просто выдать всем тачку), /top (рекорды), /dnf (сойти с дистанции), /stoprace (стоп)")
         return 1
     end
     return nil
@@ -1636,6 +1676,13 @@ local function processCommandLine(line)
             state.repair_mode = rm
             state.allow_repair = (rm == "allow")
         end
+    elseif line:match("^START_AUTO") then
+        local parts = {}
+        for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
+        local rep, rad, rs = parts[2], parts[3], parts[4]
+        local allowRep = (rep == "1") and true or ((rep == "0") and false or nil)
+        local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
+        startAutoEvent(nil, allowRep, tonumber(rad), useRs)
     elseif line:match("^START_RANDOM_DERBY") then
         local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_DERBY|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
         if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
@@ -1691,6 +1738,97 @@ function ke_onConsoleInput(cmd)
         return 1
     end
     return nil
+end
+
+-- ================= LIVE STANDINGS HUD =================
+-- Compact, pipe/semicolon-safe packet consumed by the KunetskaLeaderboard
+-- in-game app. Header: mode|phase|elapsed|row|row|...
+-- Row: place;name;score;dist;finished;disq;damage;time_points;repair_points;penalty;finish_time;resets
+local function sanitizeStandingsName(name)
+    local s = tostring(name or "")
+    s = s:gsub("[;|]", " ")
+    s = s:gsub("[\r\n\t]", " ")
+    return s
+end
+
+local function sendStandings()
+    local mode = (state.mode == "derby") and "derby" or "race"
+    local derby = (mode == "derby")
+    local elapsed = 0
+    if state.phase == "racing" and (state.race_start_time or 0) > 0 then
+        elapsed = math.max(0, os.time() - state.race_start_time)
+    end
+
+    local list = {}
+    for pid, p in pairs(state.participants) do
+        list[#list + 1] = { pid = pid, p = p }
+    end
+
+    table.sort(list, function(a, b)
+        local pa, pb = a.p, b.p
+        local da = pa.disq and 1 or 0
+        local db = pb.disq and 1 or 0
+        if da ~= db then return da < db end
+        if derby then
+            local sa = tonumber(pa.score) or 0
+            local sb = tonumber(pb.score) or 0
+            if sa ~= sb then return sa > sb end
+        else
+            local fa = pa.finished and 1 or 0
+            local fb = pb.finished and 1 or 0
+            if fa ~= fb then return fa > fb end
+            if fa == 1 then
+                local ta = tonumber(pa.finish_time) or 1e9
+                local tb = tonumber(pb.finish_time) or 1e9
+                if ta ~= tb then return ta < tb end
+            else
+                local distA = tonumber(pa.dist)
+                local distB = tonumber(pb.dist)
+                if distA and distB then
+                    if distA ~= distB then return distA < distB end
+                elseif distA then
+                    return true
+                elseif distB then
+                    return false
+                end
+            end
+        end
+        return tostring(pa.name or "") < tostring(pb.name or "")
+    end)
+
+    local rows = {}
+    local placeCounter = 0
+    for _, item in ipairs(list) do
+        local p = item.p
+        local place = 0
+        if not p.disq then
+            placeCounter = placeCounter + 1
+            place = placeCounter
+        end
+        local dist = tonumber(p.dist)
+        local distStr = dist and string.format("%.1f", dist) or ""
+        rows[#rows + 1] = string.format("%d;%s;%d;%s;%d;%d;%d;%d;%d;%d;%.1f;%d",
+            place,
+            sanitizeStandingsName(p.name),
+            math.floor(tonumber(p.score) or 0),
+            distStr,
+            p.finished and 1 or 0,
+            p.disq and 1 or 0,
+            math.floor(tonumber(p.damage_points) or 0),
+            math.floor(tonumber(p.time_points) or 0),
+            math.floor(tonumber(p.repair_points) or 0),
+            math.floor(tonumber(p.penalty_sec) or 0),
+            tonumber(p.finish_time) or 0,
+            math.floor(tonumber(p.resets) or 0))
+    end
+
+    local payload = string.format("%s|%s|%d|%s", mode, tostring(state.phase), elapsed, table.concat(rows, "|"))
+    MP.TriggerClientEvent(-1, "ke_standings", payload)
+end
+
+local function sendStandingsClear()
+    local mode = (state.mode == "derby") and "derby" or "race"
+    MP.TriggerClientEvent(-1, "ke_standings", string.format("%s|%s|0", mode, tostring(state.phase)))
 end
 
 function ke_onTick()
@@ -1800,6 +1938,24 @@ function ke_onTick()
         elseif tickCounter % 2 == 0 then
             writeStateJson()
         end
+    end
+
+    -- Live standings HUD: at most one packet per second while racing, plus a
+    -- single clearing packet when the phase changes away from racing.
+    local standingsPhase = tostring(state.phase)
+    if standingsPhase == "racing" then
+        local now = os.time()
+        if now ~= lastStandingsAt then
+            lastStandingsAt = now
+            sendStandings()
+        end
+        lastStandingsPhase = standingsPhase
+    elseif lastStandingsPhase ~= nil and standingsPhase ~= lastStandingsPhase then
+        lastStandingsPhase = standingsPhase
+        lastStandingsAt = 0
+        sendStandingsClear()
+    elseif lastStandingsPhase == nil then
+        lastStandingsPhase = standingsPhase
     end
 end
 

@@ -1,0 +1,22 @@
+{
+  "domElement": "<kunetska-leaderboard></kunetska-leaderboard>",
+  "name": "Kunetska Leaderboard",
+  "description": "Live standings for Bomzh race / derby events.",
+  "types": [
+    "ui.apps.categories.debug"
+  ],
+  "css": {
+    "height": "420px",
+    "width": "340px",
+    "right": "20px",
+    "top": "120px",
+    "position": "absolute"
+  },
+  "author": "KunetskaEvents",
+  "version": "1.0",
+  "directive": "kunetskaLeaderboard",
+  "vue": true,
+  "category": "Gameplay",
+  "isAuxiliary": true,
+  "interactive": "no"
+}
