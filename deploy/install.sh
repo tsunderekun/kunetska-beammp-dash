@@ -26,7 +26,7 @@ fi
 
 echo "[1/5] Installing system dependencies..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq python3 python3-venv python3-pip zip screen
+sudo apt-get install -y -qq python3 python3-venv python3-pip python3-pam zip screen
 
 echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates"

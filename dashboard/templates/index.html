@@ -876,6 +876,12 @@
           </div>
           <div class="vital-bar"><div class="vital-fill" id="sb-disk-bar"></div></div>
         </div>
+        <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--card-border); display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span style="font-size:11px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ current_user }}</span>
+          <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
+            <button type="submit" class="btn btn-sm" style="padding:4px 8px; font-size:11px;">Выйти</button>
+          </form>
+        </div>
       </div>
     </aside>
 
@@ -2591,10 +2597,19 @@
     }
 
     function escapeHtml(text) {
-      return (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return String(text ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
     }
     function escapeJs(text) {
-      return (text || '').replace(/'/g, "\\'").replace(/"/g, '\\"');
+      // Safe inside an HTML attribute that contains a JS string literal.
+      return JSON.stringify(String(text ?? ''))
+        .slice(1, -1)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
     }
 
     // ================= BOMZH-ZAEZD / EVENTS =================

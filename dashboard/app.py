@@ -4,11 +4,22 @@ import sys
 import json
 import time
 import hashlib
+import secrets
 import subprocess
 import shutil
 import zipfile
-from datetime import datetime
-from flask import Flask, render_template, request, jsonify, send_from_directory, Response
+from datetime import datetime, timedelta
+from urllib.parse import urlparse
+from flask import Flask, render_template, request, jsonify, send_from_directory, Response, session, redirect, url_for
+
+try:
+    import PAM  # Debian/Ubuntu python3-pam (PyPAM)
+except Exception:
+    PAM = None
+try:
+    import pam as _pam  # optional python-pam fallback
+except Exception:
+    _pam = None
 def safe_clean_filename(name):
     if not name:
         return ''
@@ -23,6 +34,145 @@ secure_filename = safe_clean_filename
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024 * 1024  # 2 GB max upload
+
+# ---------------------------------------------------------------------------
+# Authentication: Linux PAM (the dashboard is LAN-only, but still needs a gate)
+# ---------------------------------------------------------------------------
+DASHBOARD_PAM_SERVICE = os.environ.get('DASHBOARD_PAM_SERVICE', 'login')
+DASHBOARD_ALLOWED_USERS = {
+    u.strip() for u in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if u.strip()
+}
+
+
+def _load_secret_key():
+    env_secret = os.environ.get('DASHBOARD_SECRET')
+    if env_secret:
+        return env_secret
+    path = os.environ.get('DASHBOARD_SECRET_FILE', os.path.join(os.path.dirname(os.path.abspath(__file__)), '.dashboard_secret'))
+    try:
+        if os.path.exists(path):
+            with open(path, 'r', encoding='utf-8') as f:
+                value = f.read().strip()
+            if value:
+                return value
+        value = secrets.token_hex(32)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(value)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+        return value
+    except Exception:
+        # Last resort: per-process key. Sessions die on restart, but never run unauthenticated.
+        return secrets.token_hex(32)
+
+
+app.secret_key = _load_secret_key()
+app.config.update(
+    SESSION_COOKIE_NAME='beammp_dashboard_session',
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+)
+
+_login_failures = {}
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 300
+LOGIN_LOCK_SECONDS = 60
+
+
+def _client_ip():
+    return request.headers.get('X-Forwarded-For', request.remote_addr or '?').split(',')[0].strip()
+
+
+def _login_lock_remaining(ip):
+    rec = _login_failures.get(ip)
+    if not rec:
+        return 0
+    now = time.time()
+    if now > rec.get('until', 0):
+        _login_failures.pop(ip, None)
+        return 0
+    return max(0, int(rec.get('until', 0) - now))
+
+
+def _record_login_failure(ip):
+    now = time.time()
+    rec = _login_failures.get(ip)
+    if not rec or now - rec.get('window_start', 0) > LOGIN_WINDOW_SECONDS:
+        rec = {'count': 0, 'window_start': now, 'until': 0}
+    rec['count'] += 1
+    if rec['count'] >= LOGIN_MAX_FAILURES:
+        rec['until'] = now + LOGIN_LOCK_SECONDS
+        rec['count'] = 0
+        rec['window_start'] = now
+    _login_failures[ip] = rec
+
+
+def _pam_authenticate(username, password):
+    if not username or not password:
+        return False
+    if PAM is not None:
+        def _conv(auth, query_list, user_data):
+            answers = []
+            for query, qtype in query_list:
+                if qtype == PAM.PAM_PROMPT_ECHO_ON:
+                    answers.append((username, 0))
+                elif qtype == PAM.PAM_PROMPT_ECHO_OFF:
+                    answers.append((password, 0))
+                else:
+                    answers.append(('', 0))
+            return answers
+        try:
+            auth = PAM.pam()
+            auth.start(DASHBOARD_PAM_SERVICE)
+            auth.set_item(PAM.PAM_USER, username)
+            auth.set_item(PAM.PAM_CONV, _conv)
+            auth.authenticate()
+            auth.acct_mgmt()
+            return True
+        except Exception:
+            return False
+    if _pam is not None:
+        try:
+            return bool(_pam.authenticate(username, password, service=DASHBOARD_PAM_SERVICE))
+        except Exception:
+            return False
+    return False
+
+
+@app.before_request
+def dashboard_guard():
+    # CSRF: reject cross-origin browser mutations. Auth is still required below.
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        origin = request.headers.get('Origin')
+        if origin:
+            try:
+                if urlparse(origin).netloc != request.host:
+                    return jsonify({'error': 'Cross-origin request rejected'}), 403
+            except Exception:
+                return jsonify({'error': 'Bad Origin'}), 403
+
+    if request.endpoint in ('login', 'static'):
+        return None
+    if request.path.startswith('/static/'):
+        return None
+    if session.get('user'):
+        return None
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Unauthorized', 'login': url_for('login')}), 401
+    return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
+
+
+@app.after_request
+def dashboard_security_headers(resp):
+    resp.headers.setdefault('X-Frame-Options', 'DENY')
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('Referrer-Policy', 'same-origin')
+    if request.path.startswith('/api/') or request.path in ('/login', '/logout'):
+        resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
 BEAMMP_SERVICE = os.environ.get('BEAMMP_SERVICE', 'beammp')
@@ -202,9 +352,56 @@ def get_disk_info():
 
 # ----------------- ROUTES ----------------- #
 
+def _safe_next(target):
+    if not target:
+        return url_for('index')
+    if not target.startswith('/') or target.startswith('//'):
+        return url_for('index')
+    return target
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if session.get('user'):
+        return redirect(url_for('index'))
+
+    error = None
+    if request.method == 'POST':
+        username = (request.form.get('username') or '').strip()
+        password = request.form.get('password') or ''
+        ip = _client_ip()
+        locked = _login_lock_remaining(ip)
+
+        if locked:
+            error = f'Слишком много попыток. Попробуй через {locked} сек.'
+        elif username not in DASHBOARD_ALLOWED_USERS:
+            _record_login_failure(ip)
+            error = 'Неверный логин или пароль.'
+        elif _pam_authenticate(username, password):
+            session.clear()
+            session['user'] = username
+            session.permanent = True
+            _login_failures.pop(ip, None)
+            return redirect(_safe_next(request.args.get('next') or request.form.get('next')))
+        else:
+            _record_login_failure(ip)
+            error = 'Неверный логин или пароль.'
+
+        if error:
+            time.sleep(0.35)
+
+    return render_template('login.html', error=error)
+
+
+@app.route('/logout', methods=['POST'])
+def logout():
+    session.clear()
+    return redirect(url_for('login'))
+
+
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', current_user=session.get('user', ''))
 
 @app.route('/api/status')
 def api_status():
