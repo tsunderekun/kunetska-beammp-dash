@@ -1761,8 +1761,42 @@ def api_events_status():
                 state = json.load(f)
         except Exception:
             pass
-    cfg, _ = load_events_pool_config()
-    return jsonify({'state': state, 'config': cfg})
+    cfg = {}
+    try:
+        cfg, _ = load_events_pool_config()
+    except Exception:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+
+    online = False
+    try:
+        online = bool(get_server_process().get('running'))
+    except Exception:
+        online = False
+
+    players = 0
+    try:
+        players = int(get_chronos_state().get('players', 0) or 0)
+        if players < 0:
+            players = 0
+    except (TypeError, ValueError, AttributeError):
+        players = 0
+
+    pool_count = 0
+    for key in ('enabled_vanilla', 'enabled_mods'):
+        value = cfg.get(key)
+        if isinstance(value, (list, tuple, set, dict)):
+            pool_count += len(value)
+
+    return jsonify({
+        'state': state,
+        'config': cfg,
+        'online': online,
+        'players': players,
+        'server_time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'pool_count': pool_count,
+    })
 
 @app.route('/api/events/pool', methods=['GET', 'POST'])
 def api_events_pool():

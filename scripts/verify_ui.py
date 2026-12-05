@@ -59,6 +59,7 @@ JS_AUDIT = r"""
   "use strict";
 
   const vw = Number(args.vw) || window.innerWidth;
+  const vh = Number(args.vh) || window.innerHeight;
   const summary = {};
 
   const visible = (el) => {

@@ -586,31 +586,6 @@
     .tower-row--race[data-phase="finished"] .tower-val { color: #93c5fd; }
     .tower-row--race[data-phase="idle"] .tower-note { color: var(--text-dim); }
 
-    /* Flat secondary strip: presets and sync controls, no nested card. */
-    .status-quick {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      gap: 18px 32px;
-      margin-bottom: 24px;
-    }
-    .quick-group {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      min-width: 0;
-    }
-    .quick-label {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-muted);
-    }
-    .quick-buttons {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
     .panel-head {
       display: flex;
       align-items: flex-start;
@@ -817,6 +792,27 @@
       text-transform: uppercase;
     }
 
+    /* Quiet state marker: a dot and, where the filter does not already imply
+       the status, a short muted label instead of a repeated badge. */
+    .mod-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .mod-state-dot {
+      width: 6px;
+      height: 6px;
+      background: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .mod-state-dot.is-on { background: #4ade80; }
+    .mod-state-dot.is-off { background: #64748b; }
+    .mod-state-dot.is-backup { background: #94a3b8; }
+
     /* Filter Toolbar */
     .filter-toolbar {
       display: flex;
@@ -852,11 +848,166 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
       padding: 8px 12px;
       background: #191b22;
       border: 1px solid var(--card-border-light);
       margin-bottom: 10px;
     }
+    .bulk-actions-bar .bulk-select {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+    .bulk-actions-group {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .bulk-action-btn {
+      white-space: nowrap;
+    }
+    .bulk-count {
+      color: var(--text-dim);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .bulk-actions-bar[data-count="0"] .bulk-actions-group {
+      opacity: 0.55;
+    }
+    .bulk-sep {
+      width: 1px;
+      height: 22px;
+      margin: 0 4px;
+      background: var(--card-border-light);
+    }
+    .bulk-delete {
+      background: transparent;
+      border-color: var(--card-border);
+      color: var(--text-muted);
+    }
+    .bulk-delete:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #f87171;
+    }
+
+    /* Row actions: fixed-width, never wrap, and stay quiet until hover. */
+    .row-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-wrap: nowrap;
+      white-space: nowrap;
+    }
+    .row-action {
+      white-space: nowrap;
+      min-width: 86px;
+    }
+    .row-action--wide { min-width: 104px; }
+    .row-action--danger {
+      background: transparent;
+      border-color: var(--card-border);
+      color: var(--text-muted);
+    }
+    .row-action--danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #f87171;
+    }
+    .mods-actions-cell,
+    .plugin-actions-cell {
+      text-align: right;
+      white-space: nowrap;
+    }
+    .mods-status-cell,
+    .plugin-status-cell {
+      white-space: nowrap;
+    }
+    .mod-name-cell strong {
+      display: block;
+      overflow-wrap: anywhere;
+      line-height: 1.25;
+    }
+
+    /* Collapsed utility strips keep secondary tools out of the table's way. */
+    .tools-strip,
+    .sync-tools {
+      border: 1px solid var(--card-border);
+      background: var(--card-inner);
+      margin-bottom: 12px;
+    }
+    .tools-strip > summary,
+    .sync-tools > summary {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 12px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      user-select: none;
+    }
+    .tools-strip > summary:hover,
+    .sync-tools > summary:hover { color: #ffffff; background: var(--surface-hover); }
+    .tools-strip > summary::before,
+    .sync-tools > summary::before {
+      content: "+";
+      width: 12px;
+      color: var(--text-dim);
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+    .tools-strip[open] > summary::before,
+    .sync-tools[open] > summary::before { content: "−"; }
+    .tools-strip[open] > summary,
+    .sync-tools[open] > summary { color: #ffffff; }
+    .tools-hint,
+    .sync-summary-hint {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--text-dim);
+    }
+    .tools-body,
+    .sync-body {
+      padding: 0 12px 12px;
+      border-top: 1px solid var(--card-border);
+    }
+    .tools-body {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-top: 12px;
+    }
+    .tools-title { font-size: 13px; font-weight: 600; color: var(--text); }
+    .tools-desc {
+      margin-top: 3px;
+      max-width: 760px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+    .sync-body { padding-top: 12px; }
+    .sync-actions-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .sync-copy { min-width: 0; }
+    .sync-title { font-size: 13px; font-weight: 600; color: var(--text); }
+    .sync-desc { margin-top: 2px; font-size: 12px; color: var(--text-muted); }
 
     /* Time Dial & Advanced Controls */
     .time-hero {
@@ -896,8 +1047,20 @@
       background: #1a1e28;
       border: 1px solid var(--card-border-light);
       color: #60a5fa;
-      text-transform: uppercase;
     }
+    .time-state-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .time-run-state {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .time-run-state[data-frozen="1"] { color: #fbbf24; }
 
     .time-step-btn-group {
       display: flex;
@@ -918,15 +1081,19 @@
       cursor: pointer;
       text-align: center;
       transition: all 0.15s;
+      width: 100%;
+      color: var(--text);
+      font-family: var(--font);
     }
+    .time-preset-card .preset-name { display: block; }
+    .time-preset-card .preset-time { display: block; }
     .time-preset-card:hover {
       background: #1d202a;
       border-color: var(--accent);
     }
     .time-preset-card .preset-name {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
-      text-transform: uppercase;
       color: #ffffff;
       margin-bottom: 2px;
     }
@@ -1110,6 +1277,35 @@
     .ev-action-buttons {
       display: flex;
       align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ev-start-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ev-mode-select {
+      width: auto;
+      min-width: 170px;
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+    .ev-action-hint {
+      min-height: 15px;
+      margin-top: 2px;
+      font-size: 11px;
+      color: #fbbf24;
+    }
+    .ev-action-hint:empty { display: none; }
+    .ev-mini-note {
+      margin-top: 2px;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+    .ev-mini-actions {
+      display: flex;
       gap: 8px;
       flex-wrap: wrap;
     }
@@ -1376,7 +1572,6 @@
         padding: 10px 18px;
       }
       .tower-note { grid-column: 2; text-align: left; }
-      .status-quick { gap: 14px; }
 
       #pane-logs.active { height: auto; }
       .logs-layout { height: auto; }
@@ -1410,6 +1605,8 @@
         -webkit-overflow-scrolling: touch;
       }
       .table-container table { min-width: 560px; }
+      #pane-mods .table-container table { min-width: 900px; }
+      #pane-server-mods .table-container table { min-width: 820px; }
 
       .ev-settings-grid { grid-template-columns: 1fr; }
       .ev-action-group--stop {
@@ -1434,9 +1631,6 @@
       .time-presets-grid { grid-template-columns: 1fr; }
       .tower-val { font-size: 22px; }
       .tower-note { font-size: 11px; }
-      .quick-buttons { width: 100%; }
-      .quick-group:first-child .quick-buttons .btn { flex: 1 1 calc(50% - 6px); }
-      .quick-buttons .btn { flex: 0 1 auto; }
       .chat-compose-row { flex-direction: column; }
       .chat-compose-row .btn { width: 100%; }
       .ev-phase { padding: 14px; gap: 12px; }
@@ -1687,25 +1881,6 @@
           </div>
         </div>
 
-        <div class="status-quick">
-          <div class="quick-group">
-            <div class="quick-label">Время суток</div>
-            <div class="quick-buttons">
-              <button class="btn btn-sm" onclick="setTimeVal('06:00')">06:00 · Утро</button>
-              <button class="btn btn-sm" onclick="setTimeVal('12:00')">12:00 · День</button>
-              <button class="btn btn-sm" onclick="setTimeVal('18:30')">18:30 · Закат</button>
-              <button class="btn btn-sm" onclick="setTimeVal('00:00')">00:00 · Ночь</button>
-            </div>
-          </div>
-          <div class="quick-group">
-            <div class="quick-label">Синхронизация</div>
-            <div class="quick-buttons">
-              <button class="btn btn-sm" id="btn-quick-freeze" onclick="toggleFreeze(this)">Заморозить время</button>
-              <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать всех</button>
-            </div>
-          </div>
-        </div>
-
         <div class="status-log-panel">
           <div class="panel-head">
             <div>
@@ -1721,16 +1896,17 @@
         </div>
       </section>
 
-      <!-- ================= TAB: TIME OF DAY (UPGRADED) ================= -->
+      <!-- ================= TAB: TIME OF DAY ================= -->
       <section id="pane-time" class="tab-pane">
         <div class="card">
           <div class="card-title">
-            <span>Управление временем суток (ChronosMP)</span>
-            <div style="display: flex; gap: 8px;">
+            <span>Время суток</span>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <button class="btn btn-sm" id="btn-time-freeze-toggle" onclick="toggleFreeze(this)">Заморозить время</button>
-              <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать всех</button>
+              <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать игроков</button>
             </div>
           </div>
+          <p class="panel-sub" style="margin-bottom: 16px;">ChronosMP — единственное место, где меняется игровое время.</p>
 
           <!-- Time Hero Display -->
           <div class="time-hero">
@@ -1738,63 +1914,66 @@
               <svg class="icon icon-xl" style="width: 44px; height: 44px; color: #60a5fa;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <div>
                 <div class="time-clock-large" id="time-hero-clock">12:00</div>
-                <div id="time-phase-badge" class="time-phase-badge">ПОЛДЕНЬ</div>
+                <div class="time-state-row">
+                  <span id="time-phase-badge" class="time-phase-badge">Полдень</span>
+                  <span id="time-run-state" class="time-run-state" data-frozen="0">Время идёт</span>
+                </div>
               </div>
             </div>
 
             <!-- Step Buttons -->
             <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
-              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Точный шаг времени:</div>
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Точный шаг</div>
               <div class="time-step-btn-group">
-                <button class="btn btn-sm" onclick="stepTimeMinutes(-60)">-1 ЧАС</button>
-                <button class="btn btn-sm" onclick="stepTimeMinutes(-15)">-15 МИН</button>
-                <button class="btn btn-sm" onclick="stepTimeMinutes(15)">+15 МИН</button>
-                <button class="btn btn-sm" onclick="stepTimeMinutes(60)">+1 ЧАС</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(-60)" title="Сдвинуть время на час назад">−1 час</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(-15)" title="Сдвинуть время на 15 минут назад">−15 мин</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(15)" title="Сдвинуть время на 15 минут вперёд">+15 мин</button>
+                <button class="btn btn-sm" onclick="stepTimeMinutes(60)" title="Сдвинуть время на час вперёд">+1 час</button>
               </div>
             </div>
           </div>
 
           <!-- Presets -->
           <div class="time-presets-grid">
-            <div class="time-preset-card" onclick="setTimeVal('00:00')">
-              <div class="preset-name">Полночь</div>
-              <div class="preset-time">00:00</div>
-            </div>
-            <div class="time-preset-card" onclick="setTimeVal('06:00')">
-              <div class="preset-name">Рассвет</div>
-              <div class="preset-time">06:00</div>
-            </div>
-            <div class="time-preset-card" onclick="setTimeVal('09:00')">
-              <div class="preset-name">Утро</div>
-              <div class="preset-time">09:00</div>
-            </div>
-            <div class="time-preset-card" onclick="setTimeVal('12:00')">
-              <div class="preset-name">Полдень</div>
-              <div class="preset-time">12:00</div>
-            </div>
-            <div class="time-preset-card" onclick="setTimeVal('18:30')">
-              <div class="preset-name">Закат</div>
-              <div class="preset-time">18:30</div>
-            </div>
-            <div class="time-preset-card" onclick="setTimeVal('21:00')">
-              <div class="preset-name">Сумерки</div>
-              <div class="preset-time">21:00</div>
-            </div>
+            <button type="button" class="time-preset-card" onclick="setTimeVal('00:00')">
+              <span class="preset-name">Полночь</span>
+              <span class="preset-time">00:00</span>
+            </button>
+            <button type="button" class="time-preset-card" onclick="setTimeVal('06:00')">
+              <span class="preset-name">Рассвет</span>
+              <span class="preset-time">06:00</span>
+            </button>
+            <button type="button" class="time-preset-card" onclick="setTimeVal('09:00')">
+              <span class="preset-name">Утро</span>
+              <span class="preset-time">09:00</span>
+            </button>
+            <button type="button" class="time-preset-card" onclick="setTimeVal('12:00')">
+              <span class="preset-name">Полдень</span>
+              <span class="preset-time">12:00</span>
+            </button>
+            <button type="button" class="time-preset-card" onclick="setTimeVal('18:30')">
+              <span class="preset-name">Закат</span>
+              <span class="preset-time">18:30</span>
+            </button>
+            <button type="button" class="time-preset-card" onclick="setTimeVal('21:00')">
+              <span class="preset-name">Сумерки</span>
+              <span class="preset-time">21:00</span>
+            </button>
           </div>
 
           <!-- Slider -->
           <div class="time-slider-wrap">
-            <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin-bottom: 8px;">
-              <span>00:00 (НОЧЬ)</span>
-              <span>06:00 (РАССВЕТ)</span>
-              <span>12:00 (ДЕНЬ)</span>
-              <span>18:30 (ЗАКАТ)</span>
+            <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin-bottom: 8px; flex-wrap: wrap;">
+              <span>00:00 · ночь</span>
+              <span>06:00 · рассвет</span>
+              <span>12:00 · день</span>
+              <span>18:30 · закат</span>
               <span>23:59</span>
             </div>
             <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" oninput="onSliderChange(this.value)">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px;">
-              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Выбрано: 12:00</span>
-              <button class="btn btn-primary" onclick="applySliderTime()">Применить выбранное время</button>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
+              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Сейчас: 12:00</span>
+              <button class="btn btn-primary" onclick="applySliderTime()">Применить время</button>
             </div>
           </div>
 
@@ -1804,7 +1983,7 @@
             <button class="btn btn-sm btn-primary" onclick="saveChronosConfig(this)">Сохранить настройки Chronos</button>
           </div>
           <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
-            Параметры длительности дня (<code style="color:#93c5fd;">dayLength</code>) и ночи (<code style="color:#93c5fd;">nightLength</code>) в секундах. Применяются мгновенно без перезапуска сервера через hot-reload!
+            Параметры длительности дня (<code style="color:#93c5fd;">dayLength</code>) и ночи (<code style="color:#93c5fd;">nightLength</code>) в секундах. Применяются без перезапуска сервера через hot-reload.
           </div>
           <textarea id="chronosConfigText" class="input-field" style="height: 180px; font-family: var(--mono); font-size: 12px;"></textarea>
         </div>
@@ -1856,114 +2035,117 @@
         </div>
       </section>
 
-      <!-- ================= TAB: CLIENT MODS (WITH BULK ACTIONS) ================= -->
+      <!-- ================= TAB: CLIENT MODS ================= -->
       <section id="pane-mods" class="tab-pane">
         <div class="card">
-          <!-- Folder Sync Block -->
-          <div class="card-title">
-            <span>Синхронизация папки с ПК</span>
-          </div>
-
-          <div style="background: var(--card-inner); border: 1px solid var(--card-border); padding: 16px; margin-bottom: 20px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-              <div>
-                <div style="font-weight: 700; font-size: 13px;">Быстрая синхронизация всей папки модов BeamNG</div>
-                <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
-                  Сравнивает локальные архивы с сервером и загружает только новые и обновлённые файлы.
-                </div>
-              </div>
-              <div>
-                <input type="file" id="folderSyncInput" webkitdirectory directory multiple style="display: none;" onchange="onSyncFolderSelected(this.files)">
-                <button class="btn btn-primary btn-sm" onclick="document.getElementById('folderSyncInput').click()">
-                  Выбрать папку на ПК
-                </button>
-              </div>
-            </div>
-
-            <!-- Sync Diff Panel -->
-            <div id="syncDiffPanel" style="display: none; margin-top: 14px; border-top: 1px solid var(--card-border); padding-top: 14px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px;">
-                <div>
-                  <strong id="syncDiffSummary" style="font-size: 13px; color: #ffffff;">Сравнение завершено</strong>
-                  <div id="syncDiskInfo" style="font-size: 11px; color: var(--text-muted);"></div>
-                </div>
-                <div style="display: flex; gap: 6px;">
-                  <button class="btn btn-success btn-sm" id="btnStartSync" onclick="startSyncProcess()">Начать загрузку</button>
-                  <button class="btn btn-sm" onclick="cancelSyncDiff()">Отмена</button>
-                </div>
-              </div>
-
-              <!-- Progress bar -->
-              <div id="syncProgressContainer" style="display: none; margin: 10px 0;">
-                <div style="display: flex; justify-content: space-between; font-size: 11px; font-family: var(--mono); color: var(--text-muted); margin-bottom: 4px;">
-                  <span id="syncCurrentFile">Передача...</span>
-                  <span id="syncProgressStats">0%</span>
-                </div>
-                <div style="height: 6px; background: #20232c;"><div id="syncProgressFill" style="height: 100%; background: #2563eb; width: 0%;"></div></div>
-              </div>
-
-              <div class="table-container" style="max-height: 200px; overflow-y: auto;">
-                <table>
-                  <thead>
-                    <tr><th>Файл для передачи</th><th style="width: 130px;">Размер</th><th style="width: 140px;">Статус</th></tr>
-                  </thead>
-                  <tbody id="syncDiffTableBody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- Client Mods Management with BULK ACTIONS -->
           <div class="card-title">
             <span>Клиентские моды (<span id="mods-count-total-header">0</span>)</span>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
-              <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">+ Загрузить .zip</button>
+              <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">Загрузить .zip</button>
             </div>
           </div>
 
-          <!-- Client Cache Cleanup Banner -->
-          <div style="background: var(--card-inner); border: 1px solid var(--card-border); padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-            <div>
-              <div style="font-weight: 700; font-size: 13px; color: #f59e0b; display: flex; align-items: center; gap: 6px;">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2M10 11v6M14 11v6"/></svg>
-                Очистка кэша модов на клиенте (%APPDATA%\BeamMP-Launcher\Resources)
+          <!-- Folder Sync: collapsed toolbar, all controls preserved -->
+          <details class="sync-tools" id="modsSyncTools">
+            <summary>
+              <span>Синхронизация папки с ПК</span>
+              <span class="sync-summary-hint">сравнить локальные архивы с сервером</span>
+            </summary>
+            <div class="sync-body">
+              <div class="sync-actions-row">
+                <div class="sync-copy">
+                  <div class="sync-title">Быстрая синхронизация папки модов BeamNG</div>
+                  <div class="sync-desc">Загружает только новые и обновлённые файлы.</div>
+                </div>
+                <div>
+                  <input type="file" id="folderSyncInput" webkitdirectory directory multiple style="display: none;" onchange="onSyncFolderSelected(this.files)">
+                  <button class="btn btn-primary btn-sm" onclick="document.getElementById('folderSyncInput').click()">
+                    Выбрать папку на ПК
+                  </button>
+                </div>
               </div>
-              <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
-                Генерирует готовый <code>.bat</code> скрипт для Windows: сравнивает кэш клиента с актуальными модами сервера методом исключения (с учётом суффиксов <code>-хэш</code>) и удаляет старые или удалённые файлы.
+
+              <!-- Sync Diff Panel -->
+              <div id="syncDiffPanel" style="display: none; margin-top: 14px; border-top: 1px solid var(--card-border); padding-top: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px;">
+                  <div>
+                    <strong id="syncDiffSummary" style="font-size: 13px; color: #ffffff;">Сравнение завершено</strong>
+                    <div id="syncDiskInfo" style="font-size: 11px; color: var(--text-muted);"></div>
+                  </div>
+                  <div style="display: flex; gap: 6px;">
+                    <button class="btn btn-success btn-sm" id="btnStartSync" onclick="startSyncProcess()">Начать загрузку</button>
+                    <button class="btn btn-sm" onclick="cancelSyncDiff()">Отмена</button>
+                  </div>
+                </div>
+
+                <!-- Progress bar -->
+                <div id="syncProgressContainer" style="display: none; margin: 10px 0;">
+                  <div style="display: flex; justify-content: space-between; font-size: 11px; font-family: var(--mono); color: var(--text-muted); margin-bottom: 4px;">
+                    <span id="syncCurrentFile">Передача...</span>
+                    <span id="syncProgressStats">0%</span>
+                  </div>
+                  <div style="height: 6px; background: #20232c;"><div id="syncProgressFill" style="height: 100%; background: #2563eb; width: 0%;"></div></div>
+                </div>
+
+                <div class="table-container" style="max-height: 200px; overflow-y: auto;">
+                  <table>
+                    <thead>
+                      <tr><th>Файл для передачи</th><th style="width: 130px;">Размер</th><th style="width: 140px;">Статус</th></tr>
+                    </thead>
+                    <tbody id="syncDiffTableBody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
-            <a href="/api/mods/cleanup-script?format=bat" class="btn btn-warning btn-sm" download="clean_beammp_mods.bat" style="white-space: nowrap;">
-              ⬇ Скачать clean_beammp_mods.bat
-            </a>
-          </div>
+          </details>
+
+          <!-- Cache cleanup: compact tools strip -->
+          <details class="tools-strip">
+            <summary>
+              <span>Инструменты</span>
+              <span class="tools-hint">очистка кэша модов на ПК</span>
+            </summary>
+            <div class="tools-body">
+              <div>
+                <div class="tools-title">Очистка кэша модов на клиенте</div>
+                <p class="tools-desc">
+                  Генерирует готовый <code>.bat</code> для Windows (%APPDATA%\BeamMP-Launcher\Resources): сравнивает кэш клиента с актуальными модами сервера методом исключения (с учётом суффиксов <code>-хэш</code>) и удаляет старые или удалённые файлы.
+                </p>
+              </div>
+              <a href="/api/mods/cleanup-script?format=bat" class="btn btn-sm" download="clean_beammp_mods.bat" style="white-space: nowrap;">
+                Скачать clean_beammp_mods.bat
+              </a>
+            </div>
+          </details>
 
           <!-- Filter Toolbar -->
           <div class="filter-toolbar">
             <div class="filter-tabs">
               <button class="filter-btn active" id="filter-btn-all" onclick="setModsFilter('all')">Все (<span id="fc-all">0</span>)</button>
               <button class="filter-btn" id="filter-btn-active" onclick="setModsFilter('active')">Активные (<span id="fc-active">0</span>)</button>
-              <button class="filter-btn" id="filter-btn-disabled" onclick="setModsFilter('disabled')">Отключенные (<span id="fc-disabled">0</span>)</button>
+              <button class="filter-btn" id="filter-btn-disabled" onclick="setModsFilter('disabled')">Отключённые (<span id="fc-disabled">0</span>)</button>
               <button class="filter-btn" id="filter-btn-backup" onclick="setModsFilter('backup')">Бэкапы (<span id="fc-backup">0</span>)</button>
             </div>
 
             <div style="display: flex; gap: 8px; align-items: center;">
-              <input type="text" id="modSearch" placeholder="Поиск по имени..." class="input-field" style="width: 220px; padding: 5px 10px; font-size: 12px;" oninput="onModSearchInput(this.value)">
+              <input type="text" id="modSearch" placeholder="Поиск по имени" aria-label="Поиск модов по имени" class="input-field" style="width: 220px; padding: 5px 10px; font-size: 12px;" oninput="onModSearchInput(this.value)">
             </div>
           </div>
 
           <!-- BULK ACTIONS TOOLBAR -->
-          <div class="bulk-actions-bar">
-            <div style="display: flex; align-items: center; gap: 8px;">
+          <div class="bulk-actions-bar" id="bulkActionsBar" data-count="0">
+            <label class="bulk-select">
               <input type="checkbox" id="selectAllCheckbox" class="custom-check" onchange="toggleSelectAllMods(this.checked)">
-              <span style="font-size: 12px; font-weight: 700; color: #ffffff;">Выбрано: <span id="selectedModsCount">0</span></span>
-            </div>
+              <span>Выбрано: <span id="selectedModsCount">0</span></span>
+            </label>
 
-            <div style="margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap;">
-              <button class="btn btn-sm" onclick="batchAction('disable')" title="Переместить в Client_Disabled">⏸ Отключить</button>
-              <button class="btn btn-sm btn-success" onclick="batchAction('enable')" title="Переместить в активные">▶ Включить</button>
-              <button class="btn btn-sm" onclick="batchAction('backup')" title="Переместить в бэкап">📁 В бэкап</button>
-              <button class="btn btn-sm btn-danger" onclick="batchAction('delete')" title="Удалить навсегда">🗑 Удалить</button>
+            <div class="bulk-actions-group">
+              <button class="btn btn-sm bulk-action-btn" data-bulk-action="disable" onclick="batchAction('disable')" title="Переместить выбранные моды в Client_Disabled" disabled>Отключить <span class="bulk-count">(0)</span></button>
+              <button class="btn btn-sm btn-success bulk-action-btn" data-bulk-action="enable" onclick="batchAction('enable')" title="Переместить выбранные моды в активные" disabled>Включить <span class="bulk-count">(0)</span></button>
+              <button class="btn btn-sm bulk-action-btn" data-bulk-action="backup" onclick="batchAction('backup')" title="Переместить выбранные моды в бэкап" disabled>В бэкап <span class="bulk-count">(0)</span></button>
+              <span class="bulk-sep" aria-hidden="true"></span>
+              <button class="btn btn-sm bulk-action-btn bulk-delete" data-bulk-action="delete" onclick="batchAction('delete')" title="Безвозвратно удалить выбранные моды" disabled>Удалить <span class="bulk-count">(0)</span></button>
             </div>
           </div>
 
@@ -1976,14 +2158,14 @@
                   <th class="sortable" id="th-mod-name" onclick="setSortCol('name')">
                     <div class="th-content"><span>Имя файла</span><span id="sort-ind-name">↕</span></div>
                   </th>
-                  <th class="sortable" id="th-mod-size" onclick="setSortCol('size')" style="width: 120px;">
+                  <th class="sortable" id="th-mod-size" onclick="setSortCol('size')" style="width: 110px;">
                     <div class="th-content"><span>Размер</span><span id="sort-ind-size">↕</span></div>
                   </th>
-                  <th class="sortable" id="th-mod-mtime" onclick="setSortCol('mtime')" style="width: 160px;">
+                  <th class="sortable" id="th-mod-mtime" onclick="setSortCol('mtime')" style="width: 155px;">
                     <div class="th-content"><span>Дата изменения</span><span id="sort-ind-mtime">↕</span></div>
                   </th>
-                  <th style="width: 110px;">Статус</th>
-                  <th style="width: 160px; text-align: right;">Действия</th>
+                  <th style="width: 90px;">Статус</th>
+                  <th style="width: 312px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="modsTableBody">
@@ -2001,7 +2183,7 @@
             <span>Серверные плагины (Resources/Server)</span>
             <div style="display: flex; gap: 8px;">
               <input type="file" id="serverPluginFileInput" accept=".zip,.lua" style="display: none;" onchange="uploadServerPlugin(this.files[0])">
-              <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">+ Загрузить плагин (.zip / .lua)</button>
+              <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">Загрузить плагин (.zip / .lua)</button>
             </div>
           </div>
 
@@ -2017,7 +2199,7 @@
                   <th>Описание</th>
                   <th style="width: 110px;">Размер</th>
                   <th style="width: 110px;">Статус</th>
-                  <th style="width: 220px; text-align: right;">Управление</th>
+                  <th style="width: 300px; text-align: right;">Управление</th>
                 </tr>
               </thead>
               <tbody id="serverPluginsTableBody">
@@ -2094,7 +2276,7 @@
       <section id="pane-events" class="tab-pane">
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
-            <span>Бомж-заезд / Ивент-рулетка (одна тачка на всех)</span>
+            <span>Бомж-заезд / ивент-рулетка (одна тачка на всех)</span>
             <span class="ev-subtle">Фаза и результаты обновляются автоматически</span>
           </div>
 
@@ -2127,19 +2309,23 @@
 
           <div class="ev-action-bar">
             <div class="ev-action-group">
-              <div class="ev-action-label">Запуск заезда</div>
-              <div class="ev-action-buttons">
-                <button class="btn btn-primary" data-ev-action onclick="triggerEventAction('start_race', this)">Старт заезда</button>
-                <button class="btn" data-ev-action style="background: rgba(16,185,129,0.18); color: #34d399; border-color: rgba(16,185,129,0.4);" onclick="triggerEventAction('start_random_race', this)">Рандом-финиш + старт</button>
-                <button class="btn" data-ev-action style="background: rgba(239,68,68,0.18); color: #f87171; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_derby', this)">Дерби</button>
-                <button class="btn" data-ev-action style="background: rgba(239,68,68,0.18); color: #fca5a5; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_random_derby', this)">Рандом-дерби</button>
-                <button class="btn" data-ev-action style="background: rgba(59,130,246,0.18); color: #60a5fa; border-color: rgba(59,130,246,0.35);" onclick="triggerEventAction('roll_car', this)">Только тачку</button>
+              <div class="ev-action-label">Запуск</div>
+              <div class="ev-start-controls">
+                <select id="ev-start-mode" class="input-field ev-mode-select" aria-label="Режим заезда" onchange="updateEventStartLabel()">
+                  <option value="start_race">Заезд</option>
+                  <option value="start_derby">Дерби</option>
+                  <option value="start_random_race">Рандом-заезд</option>
+                  <option value="start_random_derby">Рандом-дерби</option>
+                </select>
+                <button class="btn btn-primary" id="ev-start-btn" data-ev-action onclick="startSelectedEventMode(this)">Старт заезда</button>
+                <button class="btn" id="ev-roll-car-btn" data-ev-action onclick="triggerEventAction('roll_car', this)" title="Выдать случайную машину без запуска заезда">Выбрать тачку</button>
               </div>
+              <p class="ev-action-hint" id="ev-start-hint" aria-live="polite"></p>
             </div>
             <div class="ev-action-group ev-action-group--stop">
               <div class="ev-action-label">Остановка</div>
               <div class="ev-action-buttons">
-                <button class="btn btn-danger" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
+                <button class="btn btn-danger" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
               </div>
             </div>
           </div>
@@ -2240,14 +2426,15 @@
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Мини-игры для свободного круиза</span>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn" data-ev-action style="background: rgba(239,68,68,0.18); color: #f87171; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_potato', this)">💣 Горячая картошка (45с)</button>
-              <button class="btn btn-sm" data-ev-action onclick="triggerEventAction('stop_potato', this)">⏹ Стоп картошки</button>
+            <div class="ev-mini-actions">
+              <button class="btn" id="ev-start-potato-btn" data-ev-action onclick="triggerEventAction('start_potato', this)" title="Запустить горячую картошку на 45 секунд">Горячая картошка (45 с)</button>
+              <button class="btn btn-sm" id="ev-stop-potato-btn" data-ev-action onclick="triggerEventAction('stop_potato', this)" title="Остановить горячую картошку, если она запущена">Стоп картошки</button>
             </div>
           </div>
-          <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
-            • <strong>Горячая картошка</strong> (в игре: <code>/potato</code>): над одним игроком горит красный луч. Коснись любого соперника за 45 сек, иначе тачка взорвётся!<br>
-            • <strong>Дуэли 1×1</strong> (в игре: <code>/duel Ник</code> → <code>/accept</code>): быстрый спринт для двоих на одинаковых вёдрах, не мешая остальным на сервере.
+          <p class="ev-mini-note">Состояние картошки не приходит в панель, поэтому «Стоп картошки» остаётся доступной и сработает, только если мини-игра запущена.</p>
+          <div style="font-size:12px; color:var(--text-muted); line-height:1.5; margin-top:8px;">
+            <strong>Горячая картошка</strong> (в игре: <code>/potato</code>): над одним игроком горит красный луч. Коснитесь любого соперника за 45 секунд, иначе машина взорвётся.<br>
+            <strong>Дуэли 1×1</strong> (в игре: <code>/duel Ник</code> → <code>/accept</code>): быстрый спринт для двоих на одинаковых машинах, не мешая остальным на сервере.
           </div>
         </div>
 
@@ -2255,7 +2442,7 @@
           <div class="card-title">
             <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано)</span>
             <div style="display:flex; gap:8px;">
-              <button class="btn btn-primary btn-sm" data-ev-action onclick="saveEventsPool(false, this)">💾 Сохранить пул</button>
+              <button class="btn btn-primary btn-sm" id="ev-save-pool-btn" data-ev-action onclick="saveEventsPool(false, this)">Сохранить пул</button>
             </div>
           </div>
           <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
@@ -2335,7 +2522,7 @@
     <div class="modal-card">
       <div class="modal-header">
         <span id="modalEditorTitle">Редактирование плагина</span>
-        <button class="btn btn-sm" onclick="closePluginEditorModal()">✕</button>
+        <button class="btn btn-sm" onclick="closePluginEditorModal()" aria-label="Закрыть редактор плагина">Закрыть</button>
       </div>
       <div class="modal-body">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -2358,6 +2545,7 @@
     // State
     let isFrozen = false;
     let currentInGameTime = '12:00';
+    let timeSliderDirty = false;
     let currentServerOnline = false;
     let currentServerPlayers = 0;
     let currentServerStale = false;
@@ -2406,6 +2594,14 @@
 
     // Events pool state
     let eventsPoolLoaded = false;
+    const evControlState = {
+      poolLoaded: false,
+      online: false,
+      poolCount: 0,
+      phase: 'idle',
+      mode: 'race',
+      finish: null
+    };
 
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
@@ -2621,14 +2817,25 @@
         const navTime = document.getElementById('nav-time-badge');
         if (navTime) navTime.innerText = d.time;
         const timeHero = document.getElementById('time-hero-clock');
-        if (timeHero) timeHero.innerText = d.time;
+        if (timeHero && !timeSliderDirty) timeHero.innerText = d.time;
 
         const freezeToggle = document.getElementById('btn-time-freeze-toggle');
         if (freezeToggle) freezeToggle.innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
-        const quickFreeze = document.getElementById('btn-quick-freeze');
-        if (quickFreeze) quickFreeze.innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
 
         updatePhaseBadge(d.time);
+
+        // Keep the canonical Time slider and preview honest while the user is
+        // not holding an unapplied selection.
+        const timeSlider = document.getElementById('timeSlider');
+        if (timeSlider && !timeSliderDirty) {
+          const mins = timeToMinutes(d.time);
+          if (mins >= 0) {
+            timeSlider.value = String(mins);
+            const preview = document.getElementById('slider-preview-time');
+            if (preview) preview.innerText = `Сейчас: ${d.time}`;
+          }
+        }
+
         updateStatusRace(d.race);
 
         // Mod and plugin counts live in the sidebar badges only.
@@ -2675,19 +2882,40 @@
       }
     }
 
+    function timeToMinutes(timeStr) {
+      const parts = String(timeStr || '').split(':');
+      const h = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      if (Number.isNaN(h) || Number.isNaN(m)) return -1;
+      return ((h * 60 + m) % 1440 + 1440) % 1440;
+    }
+
+    function timeGapMinutes(fromStr, toStr) {
+      const from = timeToMinutes(fromStr);
+      const to = timeToMinutes(toStr);
+      if (from < 0 || to < 0) return 0;
+      const raw = Math.abs(to - from);
+      return Math.min(raw, 1440 - raw);
+    }
+
     function updatePhaseBadge(timeStr) {
       if (!timeStr) return;
-      const parts = timeStr.split(':');
-      const h = parseInt(parts[0], 10);
-      let phase = 'ДЕНЬ';
-      if (h >= 0 && h < 5) phase = 'ПОЛНОЧЬ';
-      else if (h >= 5 && h < 8) phase = 'РАССВЕТ';
-      else if (h >= 8 && h < 17) phase = 'ДЕНЬ';
-      else if (h >= 17 && h < 20) phase = 'ЗАКАТ';
-      else if (h >= 20) phase = 'СУМЕРКИ';
+      const h = parseInt(String(timeStr).split(':')[0], 10);
+      let phase = 'День';
+      if (h >= 0 && h < 5) phase = 'Полночь';
+      else if (h >= 5 && h < 8) phase = 'Рассвет';
+      else if (h >= 8 && h < 17) phase = 'День';
+      else if (h >= 17 && h < 20) phase = 'Закат';
+      else if (h >= 20) phase = 'Сумерки';
 
       const badge = document.getElementById('time-phase-badge');
-      if (badge) badge.innerText = isFrozen ? `${phase} (ЗАМОРОЖЕНО)` : phase;
+      if (badge) badge.innerText = phase;
+
+      const runState = document.getElementById('time-run-state');
+      if (runState) {
+        runState.innerText = isFrozen ? 'Время заморожено' : 'Время идёт';
+        runState.dataset.frozen = isFrozen ? '1' : '0';
+      }
     }
 
     setInterval(updateStatus, 2000);
@@ -2739,20 +2967,29 @@
 
     // ================= TIME LOGIC =================
     async function setTimeVal(val) {
+      const gap = timeGapMinutes(currentInGameTime, val);
+      if (gap > 60) {
+        const ok = confirm(`Перевести время с ${currentInGameTime} на ${val}? Скачок ${gap} мин.`);
+        if (!ok) return false;
+      }
       toast(`Установка времени: ${val}...`, 'info');
       try {
-        const res = await fetch('/api/time', {
+        const d = await api('/api/time', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({action: 'settime', value: val})
+          body: JSON.stringify({action: 'settime', value: val}),
+          timeout: 15000
         });
-        const d = await res.json();
         if (d.success) {
+          timeSliderDirty = false;
           toast(`Время установлено: ${val}`, 'success');
           updateStatus();
+          return true;
         }
+        return false;
       } catch (e) {
-        toast('Ошибка установки времени', 'error');
+        toast(`Ошибка установки времени: ${e.message}`, 'error');
+        return false;
       }
     }
 
@@ -2785,17 +3022,19 @@
     }
 
     function onSliderChange(mins) {
+      timeSliderDirty = true;
       const h = Math.floor(mins / 60).toString().padStart(2, '0');
       const m = (mins % 60).toString().padStart(2, '0');
       document.getElementById('slider-preview-time').innerText = `Выбрано: ${h}:${m}`;
       document.getElementById('time-hero-clock').innerText = `${h}:${m}`;
     }
 
-    function applySliderTime() {
+    async function applySliderTime() {
       const mins = document.getElementById('timeSlider').value;
       const h = Math.floor(mins / 60).toString().padStart(2, '0');
       const m = (mins % 60).toString().padStart(2, '0');
-      setTimeVal(`${h}:${m}`);
+      const ok = await setTimeVal(`${h}:${m}`);
+      if (ok) updatePhaseBadge(`${h}:${m}`);
     }
 
     async function syncTimeNow(btn) {
@@ -3019,27 +3258,33 @@
         const isBackup = currentFilter === 'backup';
         const isAct = m.enabled === true;
 
-        const statusBadge = isBackup
-          ? '<span class="badge-mod-dis">БЭКАП</span>'
-          : (isAct ? '<span class="badge-mod-act">АКТИВЕН</span>' : '<span class="badge-mod-dis">ОТКЛЮЧЕН</span>');
+        const statusTitle = isBackup ? 'Бэкап' : (isAct ? 'Активен' : 'Отключён');
+        const statusDot = isBackup ? 'is-backup' : (isAct ? 'is-on' : 'is-off');
+        const statusText = (currentFilter === 'all')
+          ? `<span>${isBackup ? 'бэкап' : (isAct ? 'активен' : 'отключён')}</span>`
+          : '';
+        const statusCell = `<span class="mod-state" title="${statusTitle}" aria-label="${statusTitle}"><span class="mod-state-dot ${statusDot}"></span>${statusText}</span>`;
 
+        const toggleLabel = isAct ? 'Отключить' : 'Включить';
         const toggleBtn = isBackup
-          ? `<button class="btn btn-sm btn-success" onclick="restoreBackup('${escapeJs(m.name)}', this)">Восстановить</button>`
-          : `<button class="btn btn-sm ${isAct ? '' : 'btn-success'}" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)">${isAct ? '⏸ Отключить' : '▶ Включить'}</button>`;
+          ? `<button class="btn btn-sm row-action row-action--wide" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа">Восстановить</button>`
+          : `<button class="btn btn-sm row-action row-action--wide ${isAct ? '' : 'btn-success'}" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`;
 
         return `
           <tr>
             <td style="text-align: center;">
-              <input type="checkbox" class="custom-check row-mod-check" data-name="${escapeHtml(m.name)}" ${isChecked ? 'checked' : ''} onchange="onRowCheckChange('${escapeJs(m.name)}', this.checked)">
+              <input type="checkbox" class="custom-check row-mod-check" data-name="${escapeHtml(m.name)}" ${isChecked ? 'checked' : ''} aria-label="Выбрать ${escapeHtml(m.name)}" onchange="onRowCheckChange('${escapeJs(m.name)}', this.checked)">
             </td>
-            <td><strong style="color: #ffffff;">${escapeHtml(m.name)}</strong></td>
+            <td class="mod-name-cell"><strong style="color: #ffffff;">${escapeHtml(m.name)}</strong></td>
             <td style="color: #a1a1aa;">${m.size_str}</td>
             <td style="color: var(--text-dim);">${m.mtime}</td>
-            <td>${statusBadge}</td>
-            <td style="text-align: right; display: flex; justify-content: flex-end; gap: 5px;">
-              ${toggleBtn}
-              <a href="/api/mods/download/${encodeURIComponent(m.name)}" class="btn btn-sm" title="Скачать">⬇</a>
-              <button class="btn btn-danger btn-sm" onclick="deleteSingleMod('${escapeJs(m.name)}', this)">✕</button>
+            <td class="mods-status-cell">${statusCell}</td>
+            <td class="mods-actions-cell">
+              <div class="row-actions">
+                ${toggleBtn}
+                <a href="/api/mods/download/${encodeURIComponent(m.name)}" class="btn btn-sm row-action" title="Скачать мод" aria-label="Скачать ${escapeHtml(m.name)}">Скачать</a>
+                <button class="btn btn-sm row-action row-action--danger" onclick="deleteSingleMod('${escapeJs(m.name)}', this)" title="Удалить мод" aria-label="Удалить ${escapeHtml(m.name)}">Удалить</button>
+              </div>
             </td>
           </tr>
         `;
@@ -3068,6 +3313,12 @@
     function updateSelectionUI() {
       const cnt = selectedMods.size;
       document.getElementById('selectedModsCount').innerText = cnt;
+
+      const bar = document.getElementById('bulkActionsBar');
+      if (bar) bar.dataset.count = String(cnt);
+      document.querySelectorAll('.bulk-count').forEach(el => { el.textContent = `(${cnt})`; });
+      document.querySelectorAll('.bulk-action-btn').forEach(btn => { btn.disabled = cnt === 0; });
+
       const list = getFilteredModsList();
       const allCheck = document.getElementById('selectAllCheckbox');
       if (list.length > 0 && list.every(m => selectedMods.has(m.name))) {
@@ -3231,12 +3482,14 @@
     function renderSyncDiff(diff) {
       const panel = document.getElementById('syncDiffPanel');
       panel.style.display = 'block';
+      const syncTools = document.getElementById('modsSyncTools');
+      if (syncTools) syncTools.open = true;
       syncFilesToUpload = diff.to_upload;
 
       const summary = document.getElementById('syncDiffSummary');
       summary.innerHTML = diff.to_upload.length > 0
-        ? `К передаче: <span style="color: #60a5fa;">${diff.to_upload.length} модов</span> (${diff.to_upload_size_str}) • Актуально: ${diff.already_synced.length}`
-        : `Все ${diff.already_synced.length} модов уже синхронизированы!`;
+        ? `К передаче: <span style="color: #60a5fa;">${diff.to_upload.length} модов</span> (${diff.to_upload_size_str}) · Актуально: ${diff.already_synced.length}`
+        : `Все ${diff.already_synced.length} модов уже синхронизированы.`;
 
       document.getElementById('syncDiskInfo').innerHTML = `Свободно на сервере: <strong>${diff.disk_free_str}</strong>`;
       document.getElementById('btnStartSync').style.display = diff.to_upload.length > 0 ? 'inline-flex' : 'none';
@@ -3318,22 +3571,22 @@
 
       tbody.innerHTML = serverPlugins.map(p => {
         const isAct = p.enabled === true;
-        const statusBadge = isAct
-          ? '<span class="badge-mod-act">ВКЛЮЧЕН</span>'
-          : '<span class="badge-mod-dis">ОТКЛЮЧЕН</span>';
+        const statusCell = `<span class="mod-state" title="${isAct ? 'Включён' : 'Отключён'}" aria-label="${isAct ? 'Включён' : 'Отключён'}"><span class="mod-state-dot ${isAct ? 'is-on' : 'is-off'}"></span><span>${isAct ? 'включён' : 'отключён'}</span></span>`;
 
         return `
           <tr>
             <td><strong style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
             <td style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(p.desc)}</td>
             <td style="color: #a1a1aa;">${p.size_str}</td>
-            <td>${statusBadge}</td>
-            <td style="text-align: right; display: flex; justify-content: flex-end; gap: 6px;">
-              <button class="btn btn-sm ${isAct ? '' : 'btn-success'}" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})">
-                ${isAct ? '⏸ Отключить' : '▶ Включить'}
-              </button>
-              <button class="btn btn-sm" onclick="openPluginEditorModal('${escapeJs(p.name)}')">⚙ Файлы</button>
-              <button class="btn btn-danger btn-sm" onclick="deleteServerPlugin('${escapeJs(p.name)}')">✕</button>
+            <td>${statusCell}</td>
+            <td class="plugin-actions-cell">
+              <div class="row-actions">
+                <button class="btn btn-sm row-action row-action--wide ${isAct ? '' : 'btn-success'}" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})" title="${isAct ? 'Отключить' : 'Включить'} плагин" aria-label="${isAct ? 'Отключить' : 'Включить'} ${escapeHtml(p.name)}">
+                  ${isAct ? 'Отключить' : 'Включить'}
+                </button>
+                <button class="btn btn-sm row-action" onclick="openPluginEditorModal('${escapeJs(p.name)}')" title="Открыть файлы плагина" aria-label="Открыть файлы ${escapeHtml(p.name)}">Файлы</button>
+                <button class="btn btn-sm row-action row-action--danger" onclick="deleteServerPlugin('${escapeJs(p.name)}')" title="Удалить плагин" aria-label="Удалить ${escapeHtml(p.name)}">Удалить</button>
+              </div>
             </td>
           </tr>
         `;
@@ -3774,9 +4027,85 @@
     let evPoolData = { vanilla: [], mods: [] };
 
     function setEventsActionsEnabled(enabled) {
-      document.querySelectorAll('[data-ev-action]').forEach(btn => {
-        btn.disabled = !enabled;
-      });
+      evControlState.poolLoaded = !!enabled;
+      applyEventsControlState();
+    }
+
+    function updateEventStartLabel() {
+      const sel = document.getElementById('ev-start-mode');
+      const btn = document.getElementById('ev-start-btn');
+      if (!sel || !btn) return;
+      const labels = {
+        start_race: 'Старт заезда',
+        start_derby: 'Старт дерби',
+        start_random_race: 'Старт рандом-заезда',
+        start_random_derby: 'Старт рандом-дерби'
+      };
+      btn.textContent = labels[sel.value] || 'Старт';
+      btn.title = 'Запустить выбранный режим';
+      applyEventsControlState();
+    }
+
+    function startSelectedEventMode(btn) {
+      const sel = document.getElementById('ev-start-mode');
+      return triggerEventAction(sel ? sel.value : 'start_race', btn);
+    }
+
+    function applyEventsControlState() {
+      const poolLoaded = evControlState.poolLoaded;
+      const online = evControlState.online;
+      const poolCount = Number(evControlState.poolCount) || 0;
+      const phase = evControlState.phase || 'idle';
+      const mode = evControlState.mode || 'race';
+      const phaseBusy = phase === 'countdown' || phase === 'racing';
+      const selectedMode = (document.getElementById('ev-start-mode') || {}).value || 'start_race';
+      const needsFinish = selectedMode === 'start_race' || selectedMode === 'start_derby';
+      const finishReady = !needsFinish || !!evControlState.finish;
+
+      const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady;
+      const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy;
+      const stopReady = online && (phase === 'countdown' || phase === 'racing') && (mode === 'race' || mode === 'derby');
+
+      document.querySelectorAll('[data-ev-action]').forEach(btn => { btn.disabled = true; });
+
+      const setControl = (el, disabled, title) => {
+        if (!el) return;
+        if (el.dataset.busy === '1') {
+          if (title !== undefined) el.title = title;
+          return;
+        }
+        el.disabled = disabled;
+        if (title !== undefined) el.title = title;
+      };
+
+      const startBtn = document.getElementById('ev-start-btn');
+      setControl(startBtn, !startReady, startReady ? 'Запустить выбранный режим' : 'Запуск недоступен');
+
+      const rollBtn = document.getElementById('ev-roll-car-btn');
+      setControl(rollBtn, !rollReady, rollReady ? 'Выдать случайную машину без запуска заезда' : 'Сначала дождитесь загрузки пула и доступного сервера');
+
+      const stopBtn = document.getElementById('ev-stop-btn');
+      setControl(stopBtn, !stopReady, stopReady ? 'Остановить текущий заезд или дерби' : 'Нет активного заезда или дерби');
+
+      const potatoStart = document.getElementById('ev-start-potato-btn');
+      setControl(potatoStart, !online);
+
+      const potatoStop = document.getElementById('ev-stop-potato-btn');
+      setControl(potatoStop, !online, 'Остановить горячую картошку, если она запущена');
+
+      const savePool = document.getElementById('ev-save-pool-btn');
+      setControl(savePool, !poolLoaded);
+
+      const hintEl = document.getElementById('ev-start-hint');
+      if (hintEl) {
+        let hint = '';
+        if (!poolLoaded) hint = 'Пул машин загружается.';
+        else if (!online) hint = 'Сервер не в сети — запуск недоступен.';
+        else if (poolCount <= 0) hint = 'В пуле нет машин — отметьте и сохраните хотя бы одну.';
+        else if (!finishReady) hint = 'Точка финиша не задана — выберите рандом-финиш или задайте финиш.';
+        else if (phaseBusy) hint = phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
+        hintEl.textContent = hint;
+      }
     }
 
     async function fetchEventsPool() {
@@ -3795,6 +4124,8 @@
         document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
         renderEventsPool();
         eventsPoolLoaded = true;
+        evControlState.poolCount = (d.mods || []).filter(m => m.enabled).length
+          + (d.vanilla || []).filter(v => v.enabled).length;
         setEventsActionsEnabled(true);
       } catch (e) {
         if (!eventsPoolLoaded) setEventsActionsEnabled(false);
@@ -3890,7 +4221,9 @@
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
           });
-          if (!silent) toast(`Пул сохранён! Активно машин: ${d.active_count}`, 'success');
+          if (!silent) toast(`Пул сохранён. Активно машин: ${d.active_count}`, 'success');
+          evControlState.poolCount = Number(d.active_count) || 0;
+          applyEventsControlState();
           return d;
         } catch (e) {
           if (!silent) toast(`Ошибка сохранения пула: ${e.message}`, 'error');
@@ -3901,10 +4234,39 @@
     }
 
     async function triggerEventAction(action, btn) {
-      if (!eventsPoolLoaded) {
-        toast('Пул машин ещё загружается — подождите', 'warning');
+      const phase = evControlState.phase || 'idle';
+      const phaseBusy = phase === 'countdown' || phase === 'racing';
+      const poolActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'roll_car'];
+
+      if (!evControlState.online) {
+        toast('Сервер не в сети — команда не отправлена', 'warning');
         return;
       }
+      if (poolActions.includes(action)) {
+        if (!eventsPoolLoaded) {
+          toast('Пул машин ещё загружается — подождите', 'warning');
+          return;
+        }
+        if (Number(evControlState.poolCount) <= 0) {
+          toast('В пуле нет машин — отметьте и сохраните хотя бы одну', 'warning');
+          return;
+        }
+        if (phaseBusy) {
+          toast('Заезд уже идёт — сначала остановите текущий', 'warning');
+          return;
+        }
+      }
+      if (action === 'stop_race') {
+        const stopReady = (phase === 'countdown' || phase === 'racing')
+          && (evControlState.mode === 'race' || evControlState.mode === 'derby');
+        if (!stopReady) {
+          toast('Нет активного заезда или дерби', 'info');
+          return;
+        }
+        if (!confirm('Остановить текущий заезд или дерби?')) return;
+      }
+      if (action === 'stop_potato' && !confirm('Остановить горячую картошку, если она запущена?')) return;
+
       return withBusy(btn, async () => {
         const repair_mode = document.getElementById('ev-repair-mode').value;
         const allow_repair = (repair_mode === 'allow');
@@ -3918,7 +4280,7 @@
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ action, allow_repair, random_start, radius, mode })
           });
-          toast('Команда отправлена на сервер!', 'success');
+          toast('Команда отправлена на сервер', 'success');
           setTimeout(fetchEventsStatus, 400);
         } catch (e) {
           toast(`Ошибка команды: ${e.message}`, 'error');
@@ -3982,6 +4344,13 @@
         const st = d.state || {};
         const phase = st.phase || 'idle';
 
+        evControlState.online = !!d.online;
+        evControlState.poolCount = Number(d.pool_count) || 0;
+        evControlState.phase = phase;
+        evControlState.mode = st.mode || 'race';
+        evControlState.finish = st.finish || null;
+        applyEventsControlState();
+
         const blockEl = document.getElementById('ev-phase-block');
         if (blockEl) blockEl.dataset.phase = phase;
         const phaseEl = document.getElementById('ev-phase-text');
@@ -4019,7 +4388,7 @@
         document.getElementById('ev-car-text').textContent = st.car_name ? `${st.car_name}${st.car_config && st.car_config !== '__random__' ? ' (' + st.car_config + ')' : ''}` : '—';
 
         if (st.finish) {
-          const lbl = st.finish.label ? ` • ${st.finish.label}` : '';
+          const lbl = st.finish.label ? ` · ${st.finish.label}` : '';
           document.getElementById('ev-finish-text').textContent = `${st.finish.x}, ${st.finish.y}, ${st.finish.z} (r=${st.finish.radius}м)${lbl}`;
         } else {
           document.getElementById('ev-finish-text').textContent = 'Не задана (в игре: /setfinish)';
@@ -4035,12 +4404,12 @@
             const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}с штраф)` : ((p.penalty_sec && p.penalty_sec < 0) ? ` (${p.penalty_sec}с бонус)` : '');
             let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} м до финиша` : 'в пути') + penStr;
             if (st.mode === 'derby') {
-              statusStr = `💥 ${p.score || 0} очк. (урон ${p.damage_points || 0} + время ${p.time_points || 0} - ремонт ${p.repair_points || 0})`;
-              if (p.finished) statusStr = `🏆 #${p.place} • ${statusStr}`;
-              else if (p.disq) statusStr = `❌ DQ • ${statusStr}`;
-            } else if (p.finished) statusStr = `🏆 #${p.place} (${p.finish_time}с)${penStr}`;
-            else if (p.disq) statusStr = '❌ Дисквалифицирован (ремонт)';
-            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="Снять с заезда" onclick="dnfParticipant(${p.pid}, this)">✕</button>` : '';
+              statusStr = `${p.score || 0} очк. (урон ${p.damage_points || 0} + время ${p.time_points || 0} − ремонт ${p.repair_points || 0})`;
+              if (p.finished) statusStr = `#${p.place} · ${statusStr}`;
+              else if (p.disq) statusStr = `DQ · ${statusStr}`;
+            } else if (p.finished) statusStr = `#${p.place} (${p.finish_time} с)${penStr}`;
+            else if (p.disq) statusStr = 'Дисквалифицирован (ремонт)';
+            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="Снять с заезда" aria-label="Снять ${escapeHtml(p.name)} с заезда" onclick="dnfParticipant(${p.pid}, this)">Снять</button>` : '';
             return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
               <span>${escapeHtml(p.name)}</span>
               <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? '#4ade80' : (p.disq ? '#f87171' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
@@ -4272,6 +4641,7 @@
 
     // Initial load
     setEventsActionsEnabled(false);
+    updateEventStartLabel();
     setPowerControlsState(false);
     fetchStatusLogs();
     fetchMods();
