@@ -7,6 +7,9 @@ Fixes the usual pitfalls of the first Gemini draft:
   * separates expected auth failures (401 before login, polling 401 after
     logout) from real console / HTTP errors
   * audits each viewport independently and exits non-zero on hard failures
+  * audits every dashboard tab (Status, Time, Maps, Events, Telemetry, Mods,
+    Server mods, Chat, Logs, Config) by calling switchNavTab() in the page,
+    so hidden mobile drawer items are never clicked
 
 Run:
     python scripts/verify_ui.py --url http://192.168.1.10:8080
@@ -33,6 +36,24 @@ VIEWPORTS = (
     ("1280x800", 1280, 800),
     ("390x844", 390, 844),
 )
+
+# Dashboard tabs. Discovered from the DOM after login; this list is only used
+# when the dashboard navigation cannot be read (login page, script error, ...).
+FALLBACK_TABS = (
+    "status",
+    "time",
+    "maps",
+    "events",
+    "telemetry",
+    "mods",
+    "server-mods",
+    "chat",
+    "logs",
+    "config",
+)
+
+# Time granted to a tab's JS / fetch handlers after switchNavTab().
+DEFAULT_TAB_SETTLE_MS = 900
 
 # Text nodes inside these elements are not user-facing prose.
 SKIP_TAGS = (
@@ -484,10 +505,102 @@ JS_AUDIT = r"""
 
 
 # ---------------------------------------------------------------------------
+# Tab discovery / switching. Both run inside page.evaluate().
+# ---------------------------------------------------------------------------
+JS_COLLECT_TABS = r"""
+() => {
+  const out = [];
+  document.querySelectorAll('.nav-item[data-tab]').forEach((el) => {
+    const id = el.getAttribute('data-tab');
+    if (id && out.indexOf(id) === -1) out.push(id);
+  });
+  return out;
+}
+"""
+
+JS_SWITCH_TAB = r"""
+(tabId) => {
+  "use strict";
+
+  const activate = () => {
+    let method = 'manual';
+    try {
+      if (typeof switchNavTab === 'function') {
+        switchNavTab(tabId);
+        method = 'switchNavTab';
+      }
+    } catch (e) {
+      method = 'manual-after-error';
+    }
+    // The explicit class flips make the audit independent of the function's
+    // internal name/markup and also cover a thrown drawer helper.
+    document.querySelectorAll('.nav-item').forEach((el) => el.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach((el) => el.classList.remove('active'));
+    const nav = document.querySelector('.nav-item[data-tab="' + tabId + '"]');
+    if (nav) nav.classList.add('active');
+    const pane = document.getElementById('pane-' + tabId);
+    if (pane) pane.classList.add('active');
+    return method;
+  };
+
+  const readState = () => {
+    const pane = document.getElementById('pane-' + tabId);
+    const display = pane ? getComputedStyle(pane).display : null;
+    return {
+      tab: tabId,
+      ok: !!(pane && pane.classList.contains('active') && display !== 'none'),
+      pane_active: !!(pane && pane.classList.contains('active')),
+      pane_display: display,
+      has_switch_fn: (typeof switchNavTab === 'function')
+    };
+  };
+
+  let method = activate();
+  let state = readState();
+
+  // Mobile: switchNavTab normally closes the drawer itself. If it did not
+  // activate a pane, open the drawer and retry once. The DOM class flips above
+  // mean this still works when the nav item is off-screen or hidden.
+  if (!state.ok) {
+    try {
+      if (typeof setMobileSidebar === 'function') {
+        setMobileSidebar(true);
+      } else {
+        const sb = document.getElementById('mainSidebar');
+        const scrim = document.getElementById('sidebarScrim');
+        if (sb) sb.classList.add('mobile-open');
+        if (scrim) scrim.classList.add('visible');
+      }
+    } catch (e) { /* ignore */ }
+    method = activate() + '+drawer-retry';
+    state = readState();
+  }
+
+  // Leave the drawer closed for the screenshot.
+  try {
+    if (typeof closeMobileSidebar === 'function') closeMobileSidebar();
+  } catch (e) { /* ignore */ }
+
+  state.method = method;
+  return state;
+}
+"""
+
+
+# ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
 def iso_now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def safe_slug(value: str) -> str:
+    """Filesystem-safe, readable fragment for screenshot names."""
+    text = "".join(
+        char if (char.isalnum() or char in "-_") else "-"
+        for char in str(value)
+    )
+    return text.strip("-") or "screen"
 
 
 def same_origin(url: str, origin: str) -> bool:
@@ -515,6 +628,93 @@ def by_viewport(entries, viewport):
         item for item in entries
         if item.get("viewport") == viewport and item.get("severity") == "hard"
     ]
+
+
+def entries_for_screen(entries, viewport, screen_id):
+    return [
+        item for item in entries
+        if item.get("viewport") == viewport and item.get("screen") == screen_id
+    ]
+
+
+def collect_events(state, viewport, screen_id):
+    """Raw console/page/HTTP/request events for one tab audit."""
+    return {
+        "console_errors": entries_for_screen(state["console_errors"], viewport, screen_id),
+        "page_errors": entries_for_screen(state["page_errors"], viewport, screen_id),
+        "http_errors": entries_for_screen(state["http_errors"], viewport, screen_id),
+        "request_failures": entries_for_screen(state["request_failures"], viewport, screen_id),
+    }
+
+
+def collect_tabs(page, timeout_ms):
+    """Read the tab ids from .nav-item[data-tab]; fall back to FALLBACK_TABS."""
+    try:
+        page.wait_for_selector(".nav-item[data-tab]", timeout=min(timeout_ms, 5000))
+    except Exception:
+        pass
+
+    try:
+        ids = page.evaluate(JS_COLLECT_TABS)
+    except Exception:
+        ids = []
+
+    tabs = []
+    for tab_id in ids or []:
+        text = str(tab_id or "").strip()
+        if text and text not in tabs:
+            tabs.append(text)
+
+    if tabs:
+        return tabs, "dom"
+    return list(FALLBACK_TABS), "fallback"
+
+
+def switch_tab(page, tab_id):
+    """Activate a dashboard tab without depending on nav-item visibility."""
+    try:
+        info = page.evaluate(JS_SWITCH_TAB, tab_id)
+        if isinstance(info, dict):
+            return info
+    except Exception as exc:
+        return {
+            "tab": tab_id,
+            "ok": False,
+            "method": "exception",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    return {"tab": tab_id, "ok": False, "method": "unknown"}
+
+
+def merge_screen_result(result, screen):
+    """Copy per-tab failures/warnings into the viewport, de-duplicating."""
+    seen_hard = {
+        (item.get("kind"), item.get("message"))
+        for item in result["hard_failures"]
+    }
+    for failure in screen["hard_failures"]:
+        item = dict(failure)
+        item.setdefault("tab", screen.get("tab"))
+        item.setdefault("screen", screen.get("tab"))
+        key = (item.get("kind"), item.get("message"))
+        if key in seen_hard:
+            continue
+        seen_hard.add(key)
+        result["hard_failures"].append(item)
+
+    seen_warn = {
+        (item.get("kind"), item.get("message"))
+        for item in result["warnings"]
+    }
+    for warning in screen["warnings"]:
+        item = dict(warning)
+        item.setdefault("tab", screen.get("tab"))
+        item.setdefault("screen", screen.get("tab"))
+        key = (item.get("kind"), item.get("message"))
+        if key in seen_warn:
+            continue
+        seen_warn.add(key)
+        result["warnings"].append(item)
 
 
 def add_failure(failures, kind, message, **detail):
@@ -564,6 +764,12 @@ def parse_args(argv=None):
         help="Short post-load settle time in milliseconds (never networkidle)",
     )
     parser.add_argument(
+        "--tab-settle-ms",
+        type=int,
+        default=DEFAULT_TAB_SETTLE_MS,
+        help="Wait after switchNavTab() so the tab's JS/fetch can render",
+    )
+    parser.add_argument(
         "--logout-wait-ms",
         type=int,
         default=2600,
@@ -607,6 +813,7 @@ def do_login(page, args, base, base_path, state, shots):
     started = time.monotonic()
     state["phase"] = "login"
     state["viewport"] = None
+    state["screen"] = None
 
     try:
         page.goto(base + "/login", wait_until="domcontentloaded", timeout=args.timeout)
@@ -681,6 +888,7 @@ def do_logout(context, page, args, base, state):
 
     state["phase"] = "logout"
     state["viewport"] = None
+    state["screen"] = None
     try:
         response = context.request.post(
             base + "/logout",
@@ -708,7 +916,7 @@ def do_logout(context, page, args, base, state):
 # ---------------------------------------------------------------------------
 # Per-viewport audit
 # ---------------------------------------------------------------------------
-def audit_viewport(page, args, base, base_path, state, shots, index, name, width, height):
+def audit_viewport(page, args, base, base_path, state, shots, index, name, width, height, tabs):
     result = {
         "name": name,
         "width": width,
@@ -717,6 +925,8 @@ def audit_viewport(page, args, base, base_path, state, shots, index, name, width
         "title": "",
         "screenshots": {},
         "checks": {},
+        "tabs": list(tabs),
+        "screens": [],
         "error": None,
         "hard_failures": [],
         "warnings": [],
@@ -727,75 +937,133 @@ def audit_viewport(page, args, base, base_path, state, shots, index, name, width
 
     try:
         page.set_viewport_size({"width": width, "height": height})
-        response = page.goto(base + "/", wait_until="domcontentloaded", timeout=args.timeout)
-        if response is not None and response.status >= 400:
-            result["hard_failures"].append({
-                "kind": "navigation-http",
-                "message": f"/ returned HTTP {response.status}",
-            })
-
-        # Short settle only. The dashboard's 2 s poll must keep running.
-        page.wait_for_timeout(args.settle_ms)
-
-        if relative_path(page.url, base_path).rstrip("/") == "/login":
-            result["error"] = "session was lost and the page redirected to /login"
-            result["hard_failures"].append({
-                "kind": "session-lost",
-                "message": "dashboard redirected to /login during the audit",
-            })
-        else:
-            result["checks"] = page.evaluate(
-                JS_AUDIT,
-                {"vw": width, "vh": height, "skipTags": list(SKIP_TAGS)},
-            )
-
-        result["url"] = page.url
-        result["title"] = page.title()
-
-        viewport_path = shots / f"{index:02d}-{name}-viewport.png"
-        full_path = shots / f"{index:02d}-{name}-full.png"
-
-        try:
-            page.screenshot(
-                path=str(viewport_path),
-                animations="disabled",
-                caret="hide",
-            )
-            result["screenshots"]["viewport"] = viewport_path.relative_to(shots.parent).as_posix()
-        except Exception as exc:
-            result["warnings"].append({
-                "kind": "screenshot",
-                "message": f"viewport screenshot failed: {exc}",
-            })
-
-        try:
-            page.screenshot(
-                path=str(full_path),
-                full_page=True,
-                animations="disabled",
-                caret="hide",
-            )
-            result["screenshots"]["full"] = full_path.relative_to(shots.parent).as_posix()
-        except Exception as exc:
-            result["warnings"].append({
-                "kind": "screenshot",
-                "message": f"full-page screenshot failed: {exc}",
-            })
-
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
         result["hard_failures"].append({
             "kind": "viewport-exception",
             "message": result["error"],
         })
+        return result
+
+    for tab_id in tabs:
+        screen = {
+            "tab": tab_id,
+            "name": tab_id,
+            "url": "",
+            "title": "",
+            "screenshots": {},
+            "checks": {},
+            "switch": {},
+            "events": {},
+            "settle_ms": args.tab_settle_ms,
+            "error": None,
+            "hard_failures": [],
+            "warnings": [],
+        }
+        result["screens"].append(screen)
+        state["screen"] = tab_id
+        session_lost = False
+
         try:
-            page.screenshot(
-                path=str(shots / f"{index:02d}-{name}-error.png"),
-                animations="disabled",
-                caret="hide",
-            )
-        except Exception:
-            pass
+            # Start each tab from a fresh / so tab state never leaks between
+            # audits, then switch with JS instead of clicking a (possibly
+            # hidden) mobile drawer item.
+            response = page.goto(base + "/", wait_until="domcontentloaded", timeout=args.timeout)
+            if response is not None and response.status >= 400:
+                screen["hard_failures"].append({
+                    "kind": "navigation-http",
+                    "message": f"/ returned HTTP {response.status} before tab {tab_id!r}",
+                })
+
+            # Short settle only. The dashboard's 2 s poll must keep running.
+            page.wait_for_timeout(args.settle_ms)
+
+            if relative_path(page.url, base_path).rstrip("/") == "/login":
+                session_lost = True
+                screen["error"] = "session was lost and the page redirected to /login"
+                screen["hard_failures"].append({
+                    "kind": "session-lost",
+                    "message": f"dashboard redirected to /login before tab {tab_id!r}",
+                })
+                result["error"] = screen["error"]
+            else:
+                screen["switch"] = switch_tab(page, tab_id)
+                if not screen["switch"].get("ok"):
+                    screen["hard_failures"].append({
+                        "kind": "tab-switch",
+                        "message": f"could not activate tab {tab_id!r}",
+                        "detail": screen["switch"],
+                    })
+
+                page.wait_for_timeout(args.tab_settle_ms)
+
+                screen["checks"] = page.evaluate(
+                    JS_AUDIT,
+                    {"vw": width, "vh": height, "skipTags": list(SKIP_TAGS)},
+                )
+                screen["url"] = page.url
+                screen["title"] = page.title()
+
+                suffix = "" if tab_id == "status" else f"-{safe_slug(tab_id)}"
+                viewport_path = shots / f"{index:02d}-{name}{suffix}-viewport.png"
+                full_path = shots / f"{index:02d}-{name}{suffix}-full.png"
+
+                try:
+                    page.screenshot(
+                        path=str(viewport_path),
+                        animations="disabled",
+                        caret="hide",
+                    )
+                    screen["screenshots"]["viewport"] = viewport_path.relative_to(shots.parent).as_posix()
+                except Exception as exc:
+                    screen["warnings"].append({
+                        "kind": "screenshot",
+                        "message": f"{tab_id} viewport screenshot failed: {exc}",
+                    })
+
+                try:
+                    page.screenshot(
+                        path=str(full_path),
+                        full_page=True,
+                        animations="disabled",
+                        caret="hide",
+                    )
+                    screen["screenshots"]["full"] = full_path.relative_to(shots.parent).as_posix()
+                except Exception as exc:
+                    screen["warnings"].append({
+                        "kind": "screenshot",
+                        "message": f"{tab_id} full-page screenshot failed: {exc}",
+                    })
+
+        except Exception as exc:
+            screen["error"] = f"{type(exc).__name__}: {exc}"
+            screen["hard_failures"].append({
+                "kind": "screen-exception",
+                "message": f"tab {tab_id!r}: {screen['error']}",
+            })
+            result["error"] = result["error"] or screen["error"]
+            try:
+                page.screenshot(
+                    path=str(shots / f"{index:02d}-{name}-{safe_slug(tab_id)}-error.png"),
+                    animations="disabled",
+                    caret="hide",
+                )
+            except Exception:
+                pass
+
+        evaluate_checks(screen, state, viewport=name, screen_id=tab_id)
+        screen["events"] = collect_events(state, name, tab_id)
+        merge_screen_result(result, screen)
+
+        # Keep the legacy viewport fields pointing at the Status tab.
+        if tab_id == "status":
+            result["checks"] = screen["checks"]
+            result["screenshots"] = dict(screen["screenshots"])
+            result["url"] = screen["url"] or result["url"]
+            result["title"] = screen["title"] or result["title"]
+
+        if session_lost:
+            break
 
     return result
 
@@ -803,8 +1071,12 @@ def audit_viewport(page, args, base, base_path, state, shots, index, name, width
 # ---------------------------------------------------------------------------
 # Report assembly
 # ---------------------------------------------------------------------------
-def evaluate_checks(result, state):
-    """Translate raw DOM checks into hard failures / warnings."""
+def evaluate_checks(result, state, viewport=None, screen_id=None):
+    """Translate raw DOM checks into hard failures / warnings.
+
+    ``screen_id`` also pulls the console/page/HTTP/request events recorded
+    while that tab was active, so failures stay attributable per screen.
+    """
     checks = result.get("checks") or {}
     hard = result["hard_failures"]
     warn = result["warnings"]
@@ -870,23 +1142,25 @@ def evaluate_checks(result, state):
             "detail": {"samples": solid.get("samples", [])[:20]},
         })
 
-    # Console / page / HTTP / request failures collected for this viewport.
-    for entry in by_viewport(state["console_errors"], result["name"]):
-        hard.append({"kind": "console-error", "message": entry.get("text", ""), "detail": entry})
-    for entry in by_viewport(state["page_errors"], result["name"]):
-        hard.append({"kind": "page-error", "message": entry.get("message", ""), "detail": entry})
-    for entry in by_viewport(state["http_errors"], result["name"]):
-        hard.append({
-            "kind": "http-error",
-            "message": f"HTTP {entry.get('status')} {entry.get('url')}",
-            "detail": entry,
-        })
-    for entry in by_viewport(state["request_failures"], result["name"]):
-        hard.append({
-            "kind": "request-failure",
-            "message": f"{entry.get('url')}: {entry.get('failure')}",
-            "detail": entry,
-        })
+    # Console / page / HTTP / request failures collected for this screen.
+    if screen_id is not None:
+        vp = viewport or result.get("name")
+        for entry in entries_for_screen(state["console_errors"], vp, screen_id):
+            hard.append({"kind": "console-error", "message": entry.get("text", ""), "detail": entry})
+        for entry in entries_for_screen(state["page_errors"], vp, screen_id):
+            hard.append({"kind": "page-error", "message": entry.get("message", ""), "detail": entry})
+        for entry in entries_for_screen(state["http_errors"], vp, screen_id):
+            hard.append({
+                "kind": "http-error",
+                "message": f"HTTP {entry.get('status')} {entry.get('url')}",
+                "detail": entry,
+            })
+        for entry in entries_for_screen(state["request_failures"], vp, screen_id):
+            hard.append({
+                "kind": "request-failure",
+                "message": f"{entry.get('url')}: {entry.get('failure')}",
+                "detail": entry,
+            })
 
 
 
@@ -924,6 +1198,7 @@ def main(argv=None):
     state = {
         "phase": "boot",
         "viewport": None,
+        "screen": None,
         "console_errors": [],
         "page_errors": [],
         "http_errors": [],
@@ -942,6 +1217,8 @@ def main(argv=None):
         "user": args.user,
         "playwright_version": playwright_version,
         "viewports_requested": [{"name": n, "width": w, "height": h} for n, w, h in VIEWPORTS],
+        "tabs": [],
+        "tabs_source": None,
         "login": None,
         "logout": None,
         "viewports": [],
@@ -953,6 +1230,7 @@ def main(argv=None):
             "wait_until=domcontentloaded; the dashboard polls every 2 s, so networkidle is never used",
             "401 responses on /api/* before login and after logout are expected and ignored",
             "contrast is computed from flattened solid backgrounds; gradient/image cases are reported separately",
+            "each viewport audits every dashboard tab via switchNavTab(); per-tab data lives in viewports[].screens",
         ],
     }
 
@@ -994,6 +1272,7 @@ def main(argv=None):
                 "resource_type": resource_type,
                 "phase": phase,
                 "viewport": state["viewport"],
+                "screen": state["screen"],
                 "origin": "same" if same_origin(url, base_origin) else "external",
             }
 
@@ -1038,6 +1317,7 @@ def main(argv=None):
                 "location": location_url,
                 "phase": phase,
                 "viewport": state["viewport"],
+                "screen": state["screen"],
             }
 
             ignored_reason = None
@@ -1073,6 +1353,7 @@ def main(argv=None):
                 "message": str(error),
                 "phase": state["phase"],
                 "viewport": state["viewport"],
+                "screen": state["screen"],
                 "severity": "hard",
             })
 
@@ -1084,6 +1365,7 @@ def main(argv=None):
                     "failure": failure,
                     "phase": state["phase"],
                     "viewport": state["viewport"],
+                    "screen": state["screen"],
                     "ignored_reason": "navigation abort",
                 })
                 return
@@ -1094,6 +1376,7 @@ def main(argv=None):
                 "resource_type": request.resource_type,
                 "phase": state["phase"],
                 "viewport": state["viewport"],
+                "screen": state["screen"],
             }
             if not same_origin(request.url, base_origin):
                 entry["severity"] = "warning"
@@ -1141,12 +1424,15 @@ def main(argv=None):
                 except Exception:
                     pass
             else:
+                tabs, tabs_source = collect_tabs(page, args.timeout)
+                report["tabs"] = tabs
+                report["tabs_source"] = tabs_source
+
                 for index, (name, width, height) in enumerate(VIEWPORTS, start=1):
                     result = audit_viewport(
                         page, args, base, base_path, state, shots,
-                        index, name, width, height,
+                        index, name, width, height, tabs,
                     )
-                    evaluate_checks(result, state)
                     report["viewports"].append(result)
 
                 logout_info = do_logout(context, page, args, base, state)
@@ -1233,6 +1519,8 @@ def main(argv=None):
         "hard_failures": hard_count,
         "warnings": warning_count,
         "viewports_checked": len(report["viewports"]),
+        "screens_checked": sum(len(item.get("screens") or []) for item in report["viewports"]),
+        "tabs_checked": len(report.get("tabs") or []),
         "duration_ms": duration_ms,
         "strict": bool(args.strict),
         "fatal_setup_error": fatal_setup,
@@ -1253,33 +1541,55 @@ def main(argv=None):
     if login_info:
         state_label = "ok" if login_info.get("ok") else "FAILED"
         print(f"[verify-ui] login {args.user}: {state_label}")
-    for result in report["viewports"]:
-        checks = result.get("checks") or {}
-        overflow = checks.get("overflow") or {}
-        uppercase = checks.get("uppercase") or {}
-        solid = checks.get("solid_buttons") or {}
-        stretched = checks.get("stretched_inputs") or {}
-        contrast = checks.get("contrast") or {}
+    if report.get("tabs"):
         print(
-            "[verify-ui] {name}: overflow={overflow} "
-            "uppercase_h={uh}/uppercase_btn={ub} red={red} blue={blue} "
-            "stretched={stretched} contrast={contrast}".format(
-                name=result["name"],
-                overflow=overflow.get("overflow_by", "?"),
-                uh=uppercase.get("heading_count", 0),
-                ub=uppercase.get("button_count", 0),
-                red=solid.get("red_count", 0),
-                blue=solid.get("blue_count", 0),
-                stretched=stretched.get("count", 0),
-                contrast=contrast.get("violation_count", 0),
+            "[verify-ui] tabs ({source}): {tabs}".format(
+                source=report.get("tabs_source") or "?",
+                tabs=", ".join(report["tabs"]),
             )
         )
+    for result in report["viewports"]:
+        print(
+            "[verify-ui] {name}: screens={screens} hard={hard} warnings={warn}".format(
+                name=result["name"],
+                screens=len(result.get("screens") or []),
+                hard=len(result.get("hard_failures") or []),
+                warn=len(result.get("warnings") or []),
+            )
+        )
+        for screen in result.get("screens") or []:
+            checks = screen.get("checks") or {}
+            overflow = checks.get("overflow") or {}
+            uppercase = checks.get("uppercase") or {}
+            solid = checks.get("solid_buttons") or {}
+            stretched = checks.get("stretched_inputs") or {}
+            contrast = checks.get("contrast") or {}
+            switch = screen.get("switch") or {}
+            print(
+                "    {tab:<12} switch={switch:<10} overflow={overflow} "
+                "upper={uh}/{ub} red={red} blue={blue} stretched={stretched} "
+                "contrast={contrast} hard={hard} warn={warn}".format(
+                    tab=screen.get("tab", "?"),
+                    switch="ok" if switch.get("ok") else "FAIL",
+                    overflow=overflow.get("overflow_by", "?"),
+                    uh=uppercase.get("heading_count", 0),
+                    ub=uppercase.get("button_count", 0),
+                    red=solid.get("red_count", 0),
+                    blue=solid.get("blue_count", 0),
+                    stretched=stretched.get("count", 0),
+                    contrast=contrast.get("violation_count", 0),
+                    hard=len(screen.get("hard_failures") or []),
+                    warn=len(screen.get("warnings") or []),
+                )
+            )
 
     if failures:
         print(f"[verify-ui] FAIL: {hard_count} hard failure(s)")
         for failure in failures[:12]:
             viewport = failure.get("viewport")
-            prefix = f"{viewport}: " if viewport else ""
+            tab = failure.get("tab")
+            prefix_parts = [part for part in (viewport, tab) if part]
+            prefix = f"{'/'.join(prefix_parts)}: " if prefix_parts else ""
             print(f"  - {failure.get('kind')}: {prefix}{failure.get('message')}")
         if hard_count > 12:
             print(f"  ... {hard_count - 12} more in report.json")

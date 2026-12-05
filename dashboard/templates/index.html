@@ -7,6 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <style>
     :root {
       --bg: #0b0c0f;
@@ -21,7 +22,7 @@
       --accent-hover: #2563eb;
       --text: #f4f4f6;
       --text-muted: #9a9eac;
-      --text-dim: #7d8597;
+      --text-dim: #8a919e;
       --success: #22c55e;
       --danger: #ef4444;
       --warning: #f59e0b;
@@ -78,7 +79,7 @@
       font-variant-numeric: tabular-nums;
     }
 
-    :where(button, a, input, select, textarea, .nav-item):focus-visible {
+    :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
       outline: 2px solid #60a5fa;
       outline-offset: 2px;
     }
@@ -248,6 +249,61 @@
       color: #ffffff;
     }
     .btn-danger:hover { background: #dc2626; }
+
+    /* Sidebar power controls: neutral secondary buttons. Start / stop / restart
+       are told apart by their label and disabled state, not three filled colours. */
+    .power-btn {
+      min-width: 0;
+      padding-inline: 6px;
+      gap: 5px;
+      color: var(--text-muted);
+    }
+    .power-btn:hover:not(:disabled) { color: var(--text); }
+    .power-btn .icon { opacity: 0.8; }
+
+    /* One destructive emphasis only: ghost outline, never a filled red CTA. */
+    .btn.btn-danger-ghost {
+      background: transparent;
+      border-color: var(--rc-danger-border, rgba(239, 68, 68, 0.45));
+      color: var(--rc-danger, #f87171);
+    }
+    .btn.btn-danger-ghost:hover:not(:disabled) {
+      background: var(--rc-danger-soft, rgba(239, 68, 68, 0.14));
+      border-color: var(--rc-danger, #f87171);
+      color: var(--rc-danger-strong, #fca5a5);
+    }
+    .btn.btn-danger-ghost:disabled,
+    .btn.btn-danger-ghost[disabled] {
+      border-color: var(--card-border);
+      color: var(--text-muted);
+    }
+
+    /* tokens.css supplies colour for these primitives; keep the legacy button
+       geometry and sentence-case labels used throughout the panel. */
+    .btn.btn-primary,
+    .btn.btn-secondary,
+    .btn.btn-ghost,
+    .btn.btn-danger-ghost {
+      min-height: auto;
+      line-height: inherit;
+      text-transform: none;
+    }
+
+    /* Event stop stays quiet until a race is actually running (enabled). */
+    .ev-stop-btn {
+      background: transparent;
+      border-color: var(--card-border);
+      color: var(--text-muted);
+    }
+    .ev-stop-btn:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #f87171;
+    }
+    .ev-stop-btn.is-danger {
+      border-color: var(--rc-danger-border, rgba(239, 68, 68, 0.45));
+      color: var(--rc-danger, #f87171);
+    }
 
     .btn-sm {
       padding: 5px 9px;
@@ -702,6 +758,13 @@
 
 
     /* Inputs */
+    #mapSelect,
+    #customMapInput,
+    #chatInput,
+    #consoleCmdInput {
+      max-width: 680px;
+    }
+
     .input-field {
       background: var(--card-inner);
       border: 1px solid var(--card-border);
@@ -1736,15 +1799,15 @@
 
       <!-- Power Controls in Sidebar -->
       <div class="sidebar-actions">
-        <button class="btn btn-warning btn-sm" id="btn-power-restart" title="Перезагрузить сервер" onclick="serverAction('restart', this)">
+        <button class="btn btn-ghost btn-sm power-btn" id="btn-power-restart" title="Перезагрузить сервер" onclick="serverAction('restart', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
           Рестарт
         </button>
-        <button class="btn btn-danger btn-sm" id="btn-power-stop" title="Остановить сервер" onclick="serverAction('stop', this)">
+        <button class="btn btn-ghost btn-sm power-btn" id="btn-power-stop" title="Остановить сервер" onclick="serverAction('stop', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
           Стоп
         </button>
-        <button class="btn btn-success btn-sm" id="btn-power-start" title="Запустить сервер" onclick="serverAction('start', this)">
+        <button class="btn btn-ghost btn-sm power-btn" id="btn-power-start" title="Запустить сервер" onclick="serverAction('start', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           Старт
         </button>
@@ -1980,7 +2043,7 @@
           <!-- ChronosMP Config Editor -->
           <div class="card-title" style="margin-top: 24px;">
             <span>Настройки цикла суток (config.lua)</span>
-            <button class="btn btn-sm btn-primary" onclick="saveChronosConfig(this)">Сохранить настройки Chronos</button>
+            <button class="btn btn-sm" onclick="saveChronosConfig(this)">Сохранить настройки Chronos</button>
           </div>
           <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
             Параметры длительности дня (<code style="color:#93c5fd;">dayLength</code>) и ночи (<code style="color:#93c5fd;">nightLength</code>) в секундах. Применяются без перезапуска сервера через hot-reload.
@@ -2142,7 +2205,7 @@
 
             <div class="bulk-actions-group">
               <button class="btn btn-sm bulk-action-btn" data-bulk-action="disable" onclick="batchAction('disable')" title="Переместить выбранные моды в Client_Disabled" disabled>Отключить <span class="bulk-count">(0)</span></button>
-              <button class="btn btn-sm btn-success bulk-action-btn" data-bulk-action="enable" onclick="batchAction('enable')" title="Переместить выбранные моды в активные" disabled>Включить <span class="bulk-count">(0)</span></button>
+              <button class="btn btn-sm bulk-action-btn" data-bulk-action="enable" onclick="batchAction('enable')" title="Переместить выбранные моды в активные" disabled>Включить <span class="bulk-count">(0)</span></button>
               <button class="btn btn-sm bulk-action-btn" data-bulk-action="backup" onclick="batchAction('backup')" title="Переместить выбранные моды в бэкап" disabled>В бэкап <span class="bulk-count">(0)</span></button>
               <span class="bulk-sep" aria-hidden="true"></span>
               <button class="btn btn-sm bulk-action-btn bulk-delete" data-bulk-action="delete" onclick="batchAction('delete')" title="Безвозвратно удалить выбранные моды" disabled>Удалить <span class="bulk-count">(0)</span></button>
@@ -2325,7 +2388,7 @@
             <div class="ev-action-group ev-action-group--stop">
               <div class="ev-action-label">Остановка</div>
               <div class="ev-action-buttons">
-                <button class="btn btn-danger" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
+                <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
               </div>
             </div>
           </div>
@@ -2442,7 +2505,7 @@
           <div class="card-title">
             <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано)</span>
             <div style="display:flex; gap:8px;">
-              <button class="btn btn-primary btn-sm" id="ev-save-pool-btn" data-ev-action onclick="saveEventsPool(false, this)">Сохранить пул</button>
+              <button class="btn btn-sm" id="ev-save-pool-btn" data-ev-action onclick="saveEventsPool(false, this)">Сохранить пул</button>
             </div>
           </div>
           <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
@@ -2477,7 +2540,7 @@
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Статистика вечера и номинации (в игре: /stats)</span>
-            <button class="btn btn-sm btn-danger" onclick="resetTelemetryStats(this)">Сбросить статистику</button>
+            <button class="btn btn-sm btn-danger-ghost" onclick="resetTelemetryStats(this)">Сбросить статистику</button>
           </div>
           <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
           <div id="tel-stats-table" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
@@ -2732,7 +2795,7 @@
       if (primary && primary.dataset.busy !== '1') {
         primary.disabled = false;
         primary.textContent = online ? 'Остановить сервер' : 'Запустить сервер';
-        primary.className = 'btn ' + (online ? 'btn-danger' : 'btn-success') + ' status-primary-btn';
+        primary.className = 'btn ' + (online ? 'btn-danger-ghost' : 'btn-success') + ' status-primary-btn';
         primary.title = online ? 'Остановить сервер' : 'Запустить сервер';
       }
     }
@@ -3268,7 +3331,7 @@
         const toggleLabel = isAct ? 'Отключить' : 'Включить';
         const toggleBtn = isBackup
           ? `<button class="btn btn-sm row-action row-action--wide" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа">Восстановить</button>`
-          : `<button class="btn btn-sm row-action row-action--wide ${isAct ? '' : 'btn-success'}" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`;
+          : `<button class="btn btn-sm row-action row-action--wide" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`;
 
         return `
           <tr>
@@ -3581,7 +3644,7 @@
             <td>${statusCell}</td>
             <td class="plugin-actions-cell">
               <div class="row-actions">
-                <button class="btn btn-sm row-action row-action--wide ${isAct ? '' : 'btn-success'}" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})" title="${isAct ? 'Отключить' : 'Включить'} плагин" aria-label="${isAct ? 'Отключить' : 'Включить'} ${escapeHtml(p.name)}">
+                <button class="btn btn-sm row-action row-action--wide" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})" title="${isAct ? 'Отключить' : 'Включить'} плагин" aria-label="${isAct ? 'Отключить' : 'Включить'} ${escapeHtml(p.name)}">
                   ${isAct ? 'Отключить' : 'Включить'}
                 </button>
                 <button class="btn btn-sm row-action" onclick="openPluginEditorModal('${escapeJs(p.name)}')" title="Открыть файлы плагина" aria-label="Открыть файлы ${escapeHtml(p.name)}">Файлы</button>
@@ -4086,6 +4149,7 @@
 
       const stopBtn = document.getElementById('ev-stop-btn');
       setControl(stopBtn, !stopReady, stopReady ? 'Остановить текущий заезд или дерби' : 'Нет активного заезда или дерби');
+      if (stopBtn) stopBtn.classList.toggle('is-danger', stopReady);
 
       const potatoStart = document.getElementById('ev-start-potato-btn');
       setControl(potatoStart, !online);
