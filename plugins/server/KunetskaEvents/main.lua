@@ -1334,16 +1334,15 @@ function ke_onPowerup(playerID, data)
         MP.TriggerClientEvent(playerID, "ke_swap_car", string.format("%s|%s|%d|%s|%s", model, cfg, seed, name, bomzhFlag))
         broadcast(string.format("%s крутанул Свап-рулетку и пересел на %s!", p.name, name))
     elseif kind == "freeze_leader" then
-        -- Never self-freeze. If the caster leads, the first candidate left is
-        -- second place; if nobody in the top two is targetable, shield.
-        local target = topStandingCandidates(playerID, 2)[1]
+        -- Only first place is a valid target. Never freeze the caster: if the
+        -- caster is the leader, the freeze simply has no target and gives a shield.
+        local target = topStandingCandidates(playerID, 1)[1]
         if target then
-            local who = (target.place == 1) and "лидера" or "второго номера"
             MP.TriggerClientEvent(target.pid, "ke_freeze_temp", "2")
-            broadcast(string.format("%s заморозил %s (%s) на 2 секунды!", p.name, who, target.p.name))
+            broadcast(string.format("%s заморозил лидера (%s) на 2 секунды!", p.name, target.p.name))
         else
             p.shield_until = os.time() + 5
-            broadcast(string.format("%s целился в лидера, но в топ-2 нет цели — получил щит!", p.name))
+            broadcast(string.format("%s целился в лидера, но сам является лидером — получил щит!", p.name))
         end
     elseif kind == "night" then
         local duration = math.random(20, 30)
