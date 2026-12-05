@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180" role="img" aria-label="Нет превью карты">
+  <rect width="320" height="180" fill="#15171d"/>
+  <path d="M0 140l52-34 40 20 38-45 43 28 51-38 46 30 50-22v101H0z" fill="#1b1e26" stroke="#353a47" stroke-width="1.5"/>
+  <path d="M95 110l34-62 34 62" fill="none" stroke="#4b5565" stroke-width="2"/>
+  <circle cx="129" cy="44" r="9" fill="none" stroke="#6f7785" stroke-width="2"/>
+  <circle cx="129" cy="44" r="3" fill="#6f7785"/>
+  <text x="160" y="158" text-anchor="middle" fill="#6f7785" font-family="Arial, sans-serif" font-size="12">НЕТ ПРЕВЬЮ КАРТЫ</text>
+</svg>

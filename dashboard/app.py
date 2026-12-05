@@ -11,7 +11,8 @@ import subprocess
 import shutil
 import zipfile
 from datetime import datetime, timedelta
-from urllib.parse import urlparse
+from email.utils import formatdate
+from urllib.parse import urlparse, urlencode
 from flask import Flask, render_template, request, jsonify, send_from_directory, Response, session, redirect, url_for
 from werkzeug.exceptions import HTTPException
 
@@ -168,13 +169,24 @@ def dashboard_guard():
     return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
 
 
+# Image previews set their own long-lived, immutable Cache-Control.  They still
+# require a session (the /api/* guard above runs first), but they must not be
+# downgraded to no-store here.
+_CACHEABLE_PREVIEW_ENDPOINTS = frozenset({'api_mods_preview', 'api_maps_preview'})
+
+
 @app.after_request
 def dashboard_security_headers(resp):
     resp.headers.setdefault('X-Frame-Options', 'DENY')
     resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
     resp.headers.setdefault('Referrer-Policy', 'same-origin')
     if request.path.startswith('/api/') or request.path in ('/login', '/logout'):
-        resp.headers['Cache-Control'] = 'no-store'
+        # Successful preview images keep their own immutable Cache-Control;
+        # preview errors (404/500) must not be cached heuristically.
+        cacheable = (request.endpoint in _CACHEABLE_PREVIEW_ENDPOINTS
+                     and resp.status_code < 400)
+        if not cacheable:
+            resp.headers['Cache-Control'] = 'no-store'
     return resp
 
 
@@ -366,26 +378,28 @@ def set_toml_key(filepath, key, value):
 
 def scan_mod_maps():
     mod_maps = []
-    dirs_to_check = [MODS_DIR, DISABLED_MODS_DIR]
-    for d in dirs_to_check:
-        if not os.path.exists(d):
-            continue
-        for f in os.listdir(d):
-            if f.endswith('.zip'):
-                try:
-                    with zipfile.ZipFile(os.path.join(d, f)) as zf:
-                        for n in zf.namelist():
-                            if n.startswith('levels/') and n.endswith('/info.json') and n.count('/') == 2:
-                                folder_name = n.split('/')[1]
-                                clean_name = folder_name.replace('_', ' ').title()
-                                mod_maps.append({
-                                    'name': f"{clean_name} ({f})",
-                                    'path': '/' + n,
-                                    'type': 'mod',
-                                    'mod_file': f
-                                })
-                except Exception:
-                    pass
+    try:
+        entries = _get_map_preview_index()
+    except Exception:
+        app.logger.exception('map preview index failed')
+        entries = []
+    for entry in entries:
+        folder_name = entry['level_key']
+        clean_name = folder_name.replace('_', ' ').title()
+        has_preview = bool(entry.get('preview'))
+        mod_maps.append({
+            'name': f"{clean_name} ({entry['zip']})",
+            'path': '/' + entry['member_path'],
+            'type': 'mod',
+            'mod_file': entry['zip'],
+            'has_preview': has_preview,
+            'preview_url': _preview_url(
+                '/api/maps/preview',
+                key=entry['level_key'],
+                file=entry['zip'],
+                v=entry.get('mtime'),
+            ) if has_preview else '',
+        })
     return mod_maps
 
 def get_disk_info():
@@ -403,6 +417,490 @@ def get_disk_info():
         'free_str': format_size(free),
         'percent': pct
     }
+
+# ----------------- IMAGE PREVIEWS (MODS & MAPS) ----------------- #
+_DASHBOARD_DIR = os.path.dirname(os.path.abspath(__file__))
+PREVIEW_CACHE_DIR = os.path.join(_DASHBOARD_DIR, 'cache', 'previews')
+MAP_PREVIEW_STATIC_DIR = os.path.join(_DASHBOARD_DIR, 'static', 'map-previews')
+MOD_PREVIEW_MAX_BYTES = 4 * 1024 * 1024
+MAP_PREVIEW_MAX_BYTES = 8 * 1024 * 1024
+STOCK_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
+PREVIEW_CACHE_CONTROL = 'private, max-age=86400, immutable'
+_PREVIEW_IMAGE_EXTS = ('.jpg', '.jpeg', '.png')
+_PREVIEW_CT_EXT = {'image/jpeg': 'jpg', 'image/png': 'png'}
+
+_MOD_PREVIEW_INDEX = {'signature': None, 'data': None}
+_MAP_PREVIEW_INDEX = {'signature': None, 'data': None}
+_PREVIEW_INDEX_LOCK = threading.RLock()
+
+try:
+    os.makedirs(PREVIEW_CACHE_DIR, exist_ok=True)
+    # Keep generated preview images out of git without editing the repo-level
+    # .gitignore (the cache is disposable and can grow large).
+    _preview_gitignore = os.path.join(PREVIEW_CACHE_DIR, '.gitignore')
+    if not os.path.exists(_preview_gitignore):
+        with open(_preview_gitignore, 'w', encoding='utf-8') as ignore_file:
+            ignore_file.write('*\n')
+except Exception:
+    pass
+
+
+def _sniff_image(head):
+    """Detect JPEG/PNG from magic bytes; extensions are not trusted."""
+    if head[:3] == b'\xff\xd8\xff':
+        return 'image/jpeg'
+    if head[:8] == b'\x89PNG\r\n\x1a\n':
+        return 'image/png'
+    return None
+
+
+def _is_safe_zip_member(name):
+    if not name or '\\' in name:
+        return False
+    if name.startswith('/') or re.match(r'^[A-Za-z]:', name):
+        return False
+    parts = name.split('/')
+    if any(part in ('', '.', '..') for part in parts):
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return False
+    return True
+
+
+def _is_plain_zip_name(name):
+    """Only an exact, plain *.zip basename may reach a mod directory."""
+    if not isinstance(name, str):
+        return False
+    name = name.strip()
+    if not name or len(name) > 255:
+        return False
+    if name != os.path.basename(name):
+        return False
+    if '/' in name or '\\' in name or '..' in name or '\x00' in name:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return False
+    return name.lower().endswith('.zip')
+
+
+def _is_safe_level_key(key):
+    if not isinstance(key, str):
+        return False
+    key = key.strip()
+    if not key or len(key) > 128 or key in ('.', '..') or '..' in key:
+        return False
+    return re.fullmatch(r'[A-Za-z0-9_.\-]+', key) is not None
+
+
+def _preview_url(path, **params):
+    """Build a relative preview URL without needing a Flask request context."""
+    query = urlencode({key: value for key, value in params.items()
+                       if value is not None})
+    return path + ('?' + query if query else '')
+
+
+def _preview_digest(file_path, mtime_ns, size, member):
+    """Stable cache key: sha1(zip|mtime_ns|size|member)."""
+    digest = hashlib.sha1()
+    for part in (os.path.abspath(file_path), str(mtime_ns), str(size), member):
+        digest.update(part.encode('utf-8', 'replace'))
+        digest.update(b'\x00')
+    return digest.hexdigest()
+
+
+def _pick_valid_member(zf, infos_by_lower, candidate_names, max_bytes):
+    """Return the first candidate that is small enough and a real JPEG/PNG."""
+    seen = set()
+    for name in candidate_names:
+        low = name.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        info = infos_by_lower.get(low)
+        if info is None or info.is_dir():
+            continue
+        if info.file_size <= 0 or info.file_size > max_bytes:
+            continue
+        try:
+            with zf.open(info, 'r') as member_file:
+                head = member_file.read(8)
+        except Exception:
+            continue
+        content_type = _sniff_image(head)
+        if content_type is None:
+            continue
+        return {
+            'member': info.filename,
+            'ct': content_type,
+            'size': info.file_size,
+        }
+    return None
+
+
+def _mod_preview_candidates(names, zip_stem):
+    stem = (zip_stem or '').lower()
+    thumbs = []
+    icons = []
+    vehicles = []
+    for name in names:
+        if not _is_safe_zip_member(name):
+            continue
+        low = name.lower()
+        parts = name.split('/')
+        if len(parts) >= 3 and parts[0].lower() == 'mod_info':
+            mod_id = parts[1]
+            id_rank = 0 if mod_id.lower() == stem else 1
+            if len(parts) >= 4 and parts[2].lower() == 'thumbs' \
+                    and low.endswith(_PREVIEW_IMAGE_EXTS):
+                base = os.path.splitext(parts[-1])[0].lower()
+                name_rank = 0 if base == mod_id.lower() else 1
+                thumbs.append((id_rank * 2 + name_rank, low, name))
+            elif len(parts) == 3 and parts[2].lower() in ('icon.jpg', 'icon.jpeg', 'icon.png'):
+                ext_rank = 0 if parts[2].lower() == 'icon.jpg' else 1
+                icons.append((id_rank * 2 + ext_rank, low, name))
+        elif len(parts) == 3 and parts[0].lower() == 'vehicles' \
+                and low.endswith(_PREVIEW_IMAGE_EXTS):
+            if parts[1].lower() == 'common':
+                continue
+            vehicles.append((0, low, name))
+    thumbs.sort(key=lambda item: item[:2])
+    icons.sort(key=lambda item: item[:2])
+    vehicles.sort(key=lambda item: item[:2])
+    return ([item[2] for item in thumbs],
+            [item[2] for item in icons],
+            [item[2] for item in vehicles])
+
+
+def _build_mod_preview_record(zip_path, zip_stem):
+    with zipfile.ZipFile(zip_path, 'r') as zf:
+        infos = [info for info in zf.infolist() if not info.is_dir()]
+        infos_by_lower = {}
+        for info in infos:
+            if _is_safe_zip_member(info.filename):
+                infos_by_lower.setdefault(info.filename.lower(), info)
+        thumbs, icons, vehicles = _mod_preview_candidates(
+            [info.filename for info in infos], zip_stem)
+        # auto/thumb: screenshots first, then the small icon, then a car render.
+        auto = _pick_valid_member(
+            zf, infos_by_lower, thumbs + icons + vehicles, MOD_PREVIEW_MAX_BYTES)
+        icon = None
+        if icons:
+            icon = _pick_valid_member(
+                zf, infos_by_lower, icons + thumbs + vehicles, MOD_PREVIEW_MAX_BYTES)
+        return {'auto': auto, 'thumb': auto, 'icon': icon or auto}
+
+
+def _build_mod_preview_index():
+    index = {}
+    for directory in (MODS_DIR, DISABLED_MODS_DIR):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            if not name.lower().endswith('.zip'):
+                continue
+            if name in ('BeamMP.zip', 'ChronosMP.zip'):
+                continue
+            zip_path = os.path.join(directory, name)
+            try:
+                if not os.path.isfile(zip_path):
+                    continue
+                st = os.stat(zip_path)
+            except OSError:
+                continue
+            try:
+                record = _build_mod_preview_record(
+                    zip_path, os.path.splitext(name)[0])
+            except Exception:
+                record = {'auto': None, 'thumb': None, 'icon': None}
+            record['mtime_ns'] = st.st_mtime_ns
+            record['size'] = st.st_size
+            record['mtime'] = st.st_mtime
+            index[(directory, name)] = record
+    return index
+
+
+def _get_mod_preview_index():
+    signature = _mod_scan_signature()
+    cached = _MOD_PREVIEW_INDEX
+    if cached['data'] is not None and cached['signature'] == signature:
+        return cached['data']
+    with _PREVIEW_INDEX_LOCK:
+        cached = _MOD_PREVIEW_INDEX
+        if cached['data'] is not None and cached['signature'] == signature:
+            return cached['data']
+        data = _build_mod_preview_index()
+        _MOD_PREVIEW_INDEX['signature'] = signature
+        _MOD_PREVIEW_INDEX['data'] = data
+        return data
+
+
+def _find_map_preview_member(zf, infos_by_lower, info_member, max_bytes):
+    """Find *preview*.jpg|png under a level, preferring the level root."""
+    prefix = info_member.rsplit('/', 1)[0] + '/'
+    prefix_low = prefix.lower()
+    candidates = []
+    for info in infos_by_lower.values():
+        name = info.filename
+        low = name.lower()
+        if not low.startswith(prefix_low) or not low.endswith(_PREVIEW_IMAGE_EXTS):
+            continue
+        rel = name[len(prefix):]
+        base = rel.rsplit('/', 1)[-1].lower()
+        if 'preview' not in base:
+            continue
+        ext_rank = 0 if base.endswith(('.jpg', '.jpeg')) else 1
+        candidates.append(((rel.count('/'), ext_rank, low), name))
+    candidates.sort(key=lambda item: item[0])
+    return _pick_valid_member(
+        zf, infos_by_lower, [item[1] for item in candidates], max_bytes)
+
+
+def _build_map_preview_index():
+    entries = []
+    for directory in (MODS_DIR, DISABLED_MODS_DIR):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for zip_name in names:
+            if not zip_name.lower().endswith('.zip'):
+                continue
+            zip_path = os.path.join(directory, zip_name)
+            try:
+                if not os.path.isfile(zip_path):
+                    continue
+                st = os.stat(zip_path)
+                with zipfile.ZipFile(zip_path, 'r') as zf:
+                    infos = [info for info in zf.infolist()
+                             if not info.is_dir() and _is_safe_zip_member(info.filename)]
+                    infos_by_lower = {}
+                    for info in infos:
+                        infos_by_lower.setdefault(info.filename.lower(), info)
+                    seen = set()
+                    for info in infos:
+                        parts = info.filename.split('/')
+                        if len(parts) != 3:
+                            continue
+                        if parts[0].lower() != 'levels' or parts[2].lower() != 'info.json':
+                            continue
+                        level_key = parts[1]
+                        if not level_key or level_key.lower() in seen:
+                            continue
+                        seen.add(level_key.lower())
+                        preview = _find_map_preview_member(
+                            zf, infos_by_lower, info.filename, MAP_PREVIEW_MAX_BYTES)
+                        entries.append({
+                            'directory': directory,
+                            'zip': zip_name,
+                            'level_key': level_key,
+                            'member_path': info.filename,
+                            'preview': preview,
+                            'mtime_ns': st.st_mtime_ns,
+                            'size': st.st_size,
+                            'mtime': st.st_mtime,
+                        })
+            except Exception:
+                continue
+    return entries
+
+
+def _get_map_preview_index():
+    signature = _mod_scan_signature()
+    cached = _MAP_PREVIEW_INDEX
+    if cached['data'] is not None and cached['signature'] == signature:
+        return cached['data']
+    with _PREVIEW_INDEX_LOCK:
+        cached = _MAP_PREVIEW_INDEX
+        if cached['data'] is not None and cached['signature'] == signature:
+            return cached['data']
+        data = _build_map_preview_index()
+        _MAP_PREVIEW_INDEX['signature'] = signature
+        _MAP_PREVIEW_INDEX['data'] = data
+        return data
+
+
+def _find_map_index_entry(level_key, directory=None, zip_name=None):
+    target = level_key.lower()
+    for entry in _get_map_preview_index():
+        if entry['level_key'].lower() != target:
+            continue
+        if directory is not None \
+                and os.path.normcase(entry['directory']) != os.path.normcase(directory):
+            continue
+        if zip_name is not None and entry['zip'] != zip_name:
+            continue
+        if entry.get('preview'):
+            return entry
+    return None
+
+
+def _level_key_from_path(path):
+    parts = (path or '').strip('/').split('/')
+    if len(parts) >= 3 and parts[0].lower() == 'levels':
+        return parts[1]
+    return ''
+
+
+def _stock_map_preview_path(level_key):
+    key = (level_key or '').strip()
+    if not _is_safe_level_key(key):
+        return None
+    for base in (key, key.lower()):
+        for ext in ('.jpg', '.jpeg', '.png'):
+            candidate = os.path.join(MAP_PREVIEW_STATIC_DIR, base + ext)
+            if os.path.isfile(candidate):
+                return candidate
+    try:
+        for name in os.listdir(MAP_PREVIEW_STATIC_DIR):
+            base, ext = os.path.splitext(name)
+            if ext.lower() in _PREVIEW_IMAGE_EXTS and base.lower() == key.lower():
+                candidate = os.path.join(MAP_PREVIEW_STATIC_DIR, name)
+                if os.path.isfile(candidate):
+                    return candidate
+    except OSError:
+        pass
+    return None
+
+
+def _etag_matches(header, etag):
+    if not header:
+        return False
+    for token in header.split(','):
+        token = token.strip()
+        if token == '*':
+            return True
+        if token.startswith('W/'):
+            token = token[2:].strip()
+        if token == etag:
+            return True
+    return False
+
+
+def _image_response(data, content_type, etag, last_modified):
+    etag_header = '"%s"' % etag
+    headers = {
+        'ETag': etag_header,
+        'Last-Modified': formatdate(last_modified, usegmt=True),
+        'Cache-Control': PREVIEW_CACHE_CONTROL,
+    }
+    if _etag_matches(request.headers.get('If-None-Match'), etag_header):
+        return Response(status=304, headers=headers)
+    return Response(data, mimetype=content_type, headers=headers)
+
+
+def _read_limited(path, max_bytes):
+    try:
+        st = os.stat(path)
+        if st.st_size <= 0 or st.st_size > max_bytes:
+            return None, None
+        with open(path, 'rb') as image_file:
+            data = image_file.read(max_bytes + 1)
+    except OSError:
+        return None, None
+    if not data or len(data) > max_bytes:
+        return None, None
+    content_type = _sniff_image(data[:8])
+    if content_type is None:
+        return None, None
+    return data, content_type
+
+
+def _serve_static_preview(path):
+    data, content_type = _read_limited(path, STOCK_PREVIEW_MAX_BYTES)
+    if data is None:
+        return None
+    st = os.stat(path)
+    digest = _preview_digest(path, st.st_mtime_ns, st.st_size, 'static')
+    return _image_response(data, content_type, digest, st.st_mtime)
+
+
+def _read_zip_preview(zip_path, member, max_bytes):
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as zf:
+            info = zf.getinfo(member)
+            if info.is_dir() or info.file_size <= 0 or info.file_size > max_bytes:
+                return None, None
+            with zf.open(info, 'r') as member_file:
+                data = member_file.read(max_bytes + 1)
+    except Exception:
+        return None, None
+    if not data or len(data) > max_bytes:
+        return None, None
+    content_type = _sniff_image(data[:8])
+    if content_type is None:
+        return None, None
+    return data, content_type
+
+
+def _serve_zip_preview(zip_path, record, chosen, max_bytes):
+    if not chosen or not chosen.get('member'):
+        return None
+    member = chosen['member']
+    mtime_ns = int(record.get('mtime_ns') or 0)
+    size = int(record.get('size') or 0)
+    digest = _preview_digest(zip_path, mtime_ns, size, member)
+    cache_path = os.path.join(
+        PREVIEW_CACHE_DIR, digest + '.' + _PREVIEW_CT_EXT.get(chosen.get('ct'), 'jpg'))
+
+    data = None
+    content_type = None
+    if os.path.isfile(cache_path):
+        try:
+            with open(cache_path, 'rb') as cached_file:
+                data = cached_file.read(max_bytes + 1)
+            if not data or len(data) > max_bytes:
+                data = None
+            else:
+                content_type = _sniff_image(data[:8])
+                if content_type is None:
+                    data = None
+        except OSError:
+            data = None
+
+    if data is None:
+        data, content_type = _read_zip_preview(zip_path, member, max_bytes)
+        if data is None:
+            return None
+        tmp_path = None
+        try:
+            os.makedirs(PREVIEW_CACHE_DIR, exist_ok=True)
+            cache_path = os.path.join(
+                PREVIEW_CACHE_DIR, digest + '.' + _PREVIEW_CT_EXT[content_type])
+            tmp_path = os.path.join(
+                PREVIEW_CACHE_DIR, '.tmp-%s-%s' % (digest, secrets.token_hex(6)))
+            with open(tmp_path, 'wb') as tmp_file:
+                tmp_file.write(data)
+            os.replace(tmp_path, cache_path)
+        except Exception:
+            try:
+                if tmp_path and os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+
+    last_modified = (mtime_ns / 1000000000.0) if mtime_ns else time.time()
+    return _image_response(data, content_type or 'image/jpeg', digest, last_modified)
+
+
+def _stock_map_item(map_def):
+    item = dict(map_def)
+    level_key = _level_key_from_path(item.get('path', ''))
+    preview_path = _stock_map_preview_path(level_key)
+    if preview_path:
+        try:
+            mtime = int(os.stat(preview_path).st_mtime)
+        except OSError:
+            mtime = 0
+        item['has_preview'] = True
+        item['preview_url'] = _preview_url(
+            '/api/maps/preview', key=level_key, v=mtime)
+    else:
+        item['has_preview'] = False
+        item['preview_url'] = ''
+    return item
+
 
 # ----------------- ROUTES ----------------- #
 
@@ -560,9 +1058,79 @@ def api_maps():
     config = parse_toml_simple(CONFIG_PATH)
     return jsonify({
         'current_map': config.get('Map', ''),
-        'stock_maps': STOCK_MAPS,
+        'stock_maps': [_stock_map_item(item) for item in STOCK_MAPS],
         'mod_maps': scan_mod_maps()
     })
+
+
+@app.route('/api/maps/preview')
+def api_maps_preview():
+    level_key = (request.args.get('key') or '').strip()
+    zip_name = (request.args.get('file') or '').strip()
+    if not _is_safe_level_key(level_key):
+        return jsonify({'error': 'no preview'}), 404
+
+    if zip_name:
+        if not _is_plain_zip_name(zip_name):
+            return jsonify({'error': 'no preview'}), 404
+        directory = None
+        for candidate_dir in (MODS_DIR, DISABLED_MODS_DIR):
+            try:
+                if zip_name in os.listdir(candidate_dir):
+                    directory = candidate_dir
+                    break
+            except OSError:
+                continue
+        if directory is None:
+            return jsonify({'error': 'no preview'}), 404
+        try:
+            entry = _find_map_index_entry(
+                level_key, directory=directory, zip_name=zip_name)
+        except Exception:
+            app.logger.exception('map preview index failed')
+            entry = None
+        if not entry:
+            return jsonify({'error': 'no preview'}), 404
+        try:
+            response = _serve_zip_preview(
+                os.path.join(directory, zip_name), entry,
+                entry['preview'], MAP_PREVIEW_MAX_BYTES)
+        except Exception:
+            app.logger.exception('map preview read failed')
+            response = None
+        if response is None:
+            return jsonify({'error': 'no preview'}), 404
+        return response
+
+    # Stock map previews come from dashboard/static/map-previews/<key>.jpg.
+    preview_path = _stock_map_preview_path(level_key)
+    if preview_path:
+        try:
+            response = _serve_static_preview(preview_path)
+        except Exception:
+            app.logger.exception('stock map preview read failed')
+            response = None
+        if response is not None:
+            return response
+
+    # Otherwise search mod zips (active first, then disabled).
+    try:
+        entry = _find_map_index_entry(level_key)
+    except Exception:
+        app.logger.exception('map preview index failed')
+        entry = None
+    if not entry:
+        return jsonify({'error': 'no preview'}), 404
+    try:
+        response = _serve_zip_preview(
+            os.path.join(entry['directory'], entry['zip']), entry,
+            entry['preview'], MAP_PREVIEW_MAX_BYTES)
+    except Exception:
+        app.logger.exception('map preview read failed')
+        response = None
+    if response is None:
+        return jsonify({'error': 'no preview'}), 404
+    return response
 
 @app.route('/api/maps/set', methods=['POST'])
 def api_maps_set():
@@ -622,27 +1190,41 @@ def api_chat():
 
 # ----------------- CLIENT MODS & BULK ACTIONS ----------------- #
 
-def list_mods_in_dir(directory, is_enabled=True):
+def list_mods_in_dir(directory, is_enabled=True, preview_index=None):
     items = []
     if os.path.exists(directory):
         for f in sorted(os.listdir(directory)):
             if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']:
                 p = os.path.join(directory, f)
                 st = os.stat(p)
+                record = (preview_index or {}).get((directory, f)) or {}
+                has_preview = bool(record.get('auto'))
                 items.append({
                     'name': f,
                     'size': st.st_size,
                     'size_str': format_size(st.st_size),
                     'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M'),
                     'mtime_ts': st.st_mtime,
-                    'enabled': is_enabled
+                    'enabled': is_enabled,
+                    'has_preview': has_preview,
+                    'preview_url': _preview_url(
+                        '/api/mods/preview', file=f, v=int(st.st_mtime)
+                    ) if has_preview else ''
                 })
     return items
 
+
 @app.route('/api/mods')
 def api_mods():
-    active_mods = list_mods_in_dir(MODS_DIR, is_enabled=True)
-    disabled_mods = list_mods_in_dir(DISABLED_MODS_DIR, is_enabled=False)
+    try:
+        preview_index = _get_mod_preview_index()
+    except Exception:
+        app.logger.exception('mod preview index failed')
+        preview_index = {}
+    active_mods = list_mods_in_dir(
+        MODS_DIR, is_enabled=True, preview_index=preview_index)
+    disabled_mods = list_mods_in_dir(
+        DISABLED_MODS_DIR, is_enabled=False, preview_index=preview_index)
     
     backups = []
     total_backup_bytes = 0
@@ -671,6 +1253,50 @@ def api_mods():
         'backup_count': len(backups),
         'backup_total_size': format_size(total_backup_bytes)
     })
+
+
+@app.route('/api/mods/preview')
+def api_mods_preview():
+    zip_name = (request.args.get('file') or '').strip()
+    variant = (request.args.get('variant') or 'auto').strip().lower()
+    if variant not in ('auto', 'icon', 'thumb'):
+        variant = 'auto'
+    if not _is_plain_zip_name(zip_name):
+        return jsonify({'error': 'no preview'}), 404
+
+    directory = None
+    for candidate_dir in (MODS_DIR, DISABLED_MODS_DIR):
+        try:
+            if zip_name in os.listdir(candidate_dir):
+                directory = candidate_dir
+                break
+        except OSError:
+            continue
+    if directory is None:
+        return jsonify({'error': 'no preview'}), 404
+
+    try:
+        record = _get_mod_preview_index().get((directory, zip_name))
+    except Exception:
+        app.logger.exception('mod preview index failed')
+        record = None
+    if not record:
+        return jsonify({'error': 'no preview'}), 404
+    chosen = record.get(variant) or record.get('auto')
+    if not chosen:
+        return jsonify({'error': 'no preview'}), 404
+
+    try:
+        response = _serve_zip_preview(
+            os.path.join(directory, zip_name), record, chosen,
+            MOD_PREVIEW_MAX_BYTES)
+    except Exception:
+        app.logger.exception('mod preview read failed')
+        response = None
+    if response is None:
+        return jsonify({'error': 'no preview'}), 404
+    return response
+
 
 @app.route('/api/mods/batch-action', methods=['POST'])
 def api_mods_batch_action():
