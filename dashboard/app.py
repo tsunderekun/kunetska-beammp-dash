@@ -2,15 +2,18 @@ import os
 import re
 import sys
 import json
+import math
 import time
 import hashlib
 import secrets
+import threading
 import subprocess
 import shutil
 import zipfile
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from flask import Flask, render_template, request, jsonify, send_from_directory, Response, session, redirect, url_for
+from werkzeug.exceptions import HTTPException
 
 try:
     import PAM  # Debian/Ubuntu python3-pam (PyPAM)
@@ -174,17 +177,51 @@ def dashboard_security_headers(resp):
         resp.headers['Cache-Control'] = 'no-store'
     return resp
 
+
+@app.errorhandler(Exception)
+def dashboard_error_handler(exc):
+    """Never return an HTML traceback to API clients.
+
+    Expected HTTP errors keep their status code; for API paths they are
+    rendered as JSON.  Unexpected exceptions are logged server-side and
+    answered with a generic message so no internals or secrets leak.
+    """
+    if isinstance(exc, HTTPException):
+        code = exc.code or 500
+        if request.path.startswith('/api/'):
+            return jsonify({'error': exc.description or exc.name or 'HTTP error'}), code
+        return exc
+    try:
+        app.logger.exception('Unhandled exception on %s %s', request.method, request.path)
+    except Exception:
+        pass
+    return jsonify({'error': 'Internal server error'}), 500
+
 BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
 BEAMMP_SERVICE = os.environ.get('BEAMMP_SERVICE', 'beammp')
 BEAMMP_SCREEN = os.environ.get('BEAMMP_SCREEN', 'beammp')
 DASHBOARD_HOST = os.environ.get('DASHBOARD_HOST', '0.0.0.0')
 DASHBOARD_PORT = int(os.environ.get('DASHBOARD_PORT', '8080'))
 
+_SERVER_PROCESS_CACHE = {'ts': 0.0, 'data': None}
+_SERVER_PROCESS_LOCK = threading.Lock()
+SERVER_PROCESS_CACHE_TTL = 1.5
+
+
+def invalidate_server_process_cache():
+    global _SERVER_PROCESS_CACHE
+    _SERVER_PROCESS_CACHE = {'ts': 0.0, 'data': None}
+
+
 def run_beammp_service(action, check=False):
     if action not in ('start', 'stop', 'restart'):
         raise ValueError('Invalid service action')
     cmd = ['systemctl', action, BEAMMP_SERVICE] if hasattr(os, 'geteuid') and os.geteuid() == 0 else ['sudo', '-n', 'systemctl', action, BEAMMP_SERVICE]
-    return subprocess.run(cmd, check=check)
+    try:
+        return subprocess.run(cmd, check=check)
+    finally:
+        # The process table changed (or may have); do not serve a stale poll.
+        invalidate_server_process_cache()
 MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client')
 DISABLED_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client_Disabled')
 SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server')
@@ -238,7 +275,7 @@ def format_size(bytes_sz):
         bytes_sz /= 1024.0
     return f"{bytes_sz:.1f} TB"
 
-def get_server_process():
+def _query_server_process():
     try:
         out = subprocess.check_output(['ps', '-eo', 'pid,%cpu,rss,etimes,args'], text=True)
         for line in out.splitlines():
@@ -262,6 +299,23 @@ def get_server_process():
     except Exception:
         pass
     return {'running': False, 'pid': None, 'cpu': 0, 'memory_mb': 0, 'uptime': '0m'}
+
+
+def get_server_process(force=False):
+    """Cached `ps` lookup so overlapping /api/status polls do not spawn `ps`."""
+    global _SERVER_PROCESS_CACHE
+    now = time.monotonic()
+    cached = _SERVER_PROCESS_CACHE
+    if not force and cached['data'] is not None and (now - cached['ts']) < SERVER_PROCESS_CACHE_TTL:
+        return dict(cached['data'])
+    with _SERVER_PROCESS_LOCK:
+        now = time.monotonic()
+        cached = _SERVER_PROCESS_CACHE
+        if not force and cached['data'] is not None and (now - cached['ts']) < SERVER_PROCESS_CACHE_TTL:
+            return dict(cached['data'])
+        data = _query_server_process()
+        _SERVER_PROCESS_CACHE = {'ts': now, 'data': data}
+        return dict(data)
 
 def get_chronos_state():
     if os.path.exists(STATUS_JSON_PATH):
@@ -1408,7 +1462,69 @@ ROULETTE_VANILLA_CARS = [
 
 HEAVY_KEYWORDS = ('truck', 'semi', 'bus', 'trailer', 'prop', 'heavy', 'utility', 'tractor', 'tanker', 'loader', 'roller', 'container')
 
+_MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
+_EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
+_MOD_CACHE_LOCK = threading.RLock()
+MOD_SCAN_CACHE_TTL = 10.0
+
+
+def invalidate_events_pool_cache():
+    global _MOD_VEHICLES_CACHE, _EVENTS_CONFIG_CACHE
+    _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
+    _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
+
+
+def _mod_scan_signature():
+    """Cheap fingerprint of everything that can change the vehicle pool.
+
+    Uses directory entries + per-zip mtime/size (no archive is opened) plus
+    pool_config.json, so adding, replacing or removing a mod invalidates the
+    cache immediately.  Any filesystem error degrades to a changing signature
+    instead of raising.
+    """
+    entries = []
+    for directory in (MODS_DIR, DISABLED_MODS_DIR):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            entries.append((directory, '<unreadable>'))
+            continue
+        for name in names:
+            if not name.lower().endswith('.zip'):
+                continue
+            try:
+                st = os.stat(os.path.join(directory, name))
+                entries.append((directory, name, st.st_mtime_ns, st.st_size))
+            except OSError:
+                entries.append((directory, name, None, None))
+    try:
+        st = os.stat(EVENTS_POOL_CFG_PATH)
+        cfg_sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        cfg_sig = None
+    return (tuple(entries), cfg_sig)
+
+
 def scan_modded_vehicles():
+    global _MOD_VEHICLES_CACHE
+    signature = _mod_scan_signature()
+    now = time.monotonic()
+    cached = _MOD_VEHICLES_CACHE
+    if cached['data'] is not None and cached['signature'] == signature and (now - cached['ts']) < MOD_SCAN_CACHE_TTL:
+        return cached['data']
+    with _MOD_CACHE_LOCK:
+        now = time.monotonic()
+        cached = _MOD_VEHICLES_CACHE
+        if cached['data'] is not None and cached['signature'] == signature and (now - cached['ts']) < MOD_SCAN_CACHE_TTL:
+            return cached['data']
+        data = _scan_modded_vehicles_uncached()
+        # Keep the signature sampled before the scan.  If a mod changed while
+        # we were reading zips, the next call sees a mismatch and rescans.
+        _MOD_VEHICLES_CACHE = {'signature': signature, 'ts': now, 'data': data}
+        return data
+
+
+def _scan_modded_vehicles_uncached():
     results = []
     if not os.path.exists(MODS_DIR):
         return results
@@ -1462,8 +1578,7 @@ def scan_modded_vehicles():
             continue
     return results
 
-def load_events_pool_config():
-    mod_vehicles = scan_modded_vehicles()
+def _build_events_pool_config(mod_vehicles):
     default_vanilla = [c['model'] for c in ROULETTE_VANILLA_CARS]
     default_mods = [m['id'] for m in mod_vehicles if not m['is_heavy']]
 
@@ -1519,6 +1634,31 @@ def load_events_pool_config():
         except Exception:
             pass
     return cfg, mod_vehicles
+
+
+def load_events_pool_config():
+    """Cached pool config + vehicle scan, keyed by the filesystem signature."""
+    global _EVENTS_CONFIG_CACHE
+    signature = _mod_scan_signature()
+    now = time.monotonic()
+    cached = _EVENTS_CONFIG_CACHE
+    if cached['config'] is not None and cached['signature'] == signature and (now - cached['ts']) < MOD_SCAN_CACHE_TTL:
+        return dict(cached['config']), cached['vehicles']
+    with _MOD_CACHE_LOCK:
+        now = time.monotonic()
+        cached = _EVENTS_CONFIG_CACHE
+        if cached['config'] is not None and cached['signature'] == signature and (now - cached['ts']) < MOD_SCAN_CACHE_TTL:
+            return dict(cached['config']), cached['vehicles']
+        mod_vehicles = scan_modded_vehicles()
+        cfg, mod_vehicles = _build_events_pool_config(mod_vehicles)
+        _EVENTS_CONFIG_CACHE = {
+            'signature': signature,
+            'ts': now,
+            'config': cfg,
+            'vehicles': mod_vehicles,
+        }
+        return dict(cfg), mod_vehicles
+
 
 EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
 
@@ -1620,6 +1760,7 @@ def api_events_pool():
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         write_active_pool_file(cfg, mod_vehicles)
+        invalidate_events_pool_cache()
         send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
         send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
         send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
@@ -1632,92 +1773,160 @@ def api_events_pool():
         send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
         return jsonify({'success': True, 'active_count': len(cfg['enabled_vanilla']) + len(cfg['enabled_mods'])})
 
+def _read_events_state():
+    if not os.path.exists(EVENTS_STATE_PATH):
+        return {}
+    try:
+        with open(EVENTS_STATE_PATH, 'r', encoding='utf-8') as f:
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
+    except Exception:
+        return {}
+
+
+def _int_action_param(data, key, default, minimum=None, maximum=None):
+    try:
+        value = int(float(data.get(key, default)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
+def _choice_action_param(data, key, default, allowed):
+    value = data.get(key, default)
+    return value if value in allowed else default
+
+
+def _queue_events_command(cmd, **extra):
+    """Append a command for the plugin to pick up; never claim execution."""
+    try:
+        send_events_cmd(cmd)
+    except Exception:
+        app.logger.exception('Failed to queue events command')
+        return jsonify({'success': False, 'error': 'Failed to queue command'}), 500
+    payload = {'success': True, 'queued': True, 'command': cmd}
+    payload.update(extra)
+    return jsonify(payload)
+
+
+def _events_finish_missing_response():
+    return jsonify({
+        'success': False,
+        'error': 'Точка финиша не задана. Установи финиш или запусти рандом-финиш.'
+    }), 409
+
+
+def _events_bad_param_response(name):
+    return jsonify({'success': False, 'error': f'Invalid {name}'}), 400
+
+
 @app.route('/api/events/action', methods=['POST'])
 def api_events_action():
     data = request.json or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Invalid JSON body'}), 400
     action = data.get('action', '')
+    if not isinstance(action, str) or not action:
+        return jsonify({'success': False, 'error': 'Action required'}), 400
+
     if action == 'start_race':
+        # Cheap preflight: the plugin refuses to start without a finish point.
+        if not _read_events_state().get('finish'):
+            return _events_finish_missing_response()
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
-        rad = int(data.get('radius', cfg['finish_radius']))
-        send_events_cmd(f"START_RACE|{rep}|{rad}|{rs}")
-        return jsonify({'success': True})
-    elif action == 'start_derby':
+        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
+        if rad is None:
+            return _events_bad_param_response('radius')
+        return _queue_events_command(f"START_RACE|{rep}|{rad}|{rs}")
+
+    if action == 'start_derby':
+        if not _read_events_state().get('finish'):
+            return _events_finish_missing_response()
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
-        rad = int(data.get('radius', cfg['finish_radius']))
-        send_events_cmd(f"START_DERBY|{rep}|{rad}|{rs}")
-        return jsonify({'success': True})
-    elif action == 'roll_car':
+        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
+        if rad is None:
+            return _events_bad_param_response('radius')
+        return _queue_events_command(f"START_DERBY|{rep}|{rad}|{rs}")
+
+    if action == 'roll_car':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
-        send_events_cmd("ROLL_CAR")
-        return jsonify({'success': True})
-    elif action == 'random_finish':
-        cfg, mod_vehicles = load_events_pool_config()
-        mode = data.get('mode', 'auto')
-        if mode not in ('auto', 'road', 'poi'):
-            mode = 'auto'
-        mn = int(data.get('min_dist', 700))
-        mx = int(data.get('max_dist', 3200))
-        rad = int(data.get('radius', cfg['finish_radius']))
-        send_events_cmd(f"RANDOM_FINISH|{mode}|{mn}|{mx}|{rad}")
-        return jsonify({'success': True})
-    elif action == 'start_random_race':
-        cfg, mod_vehicles = load_events_pool_config()
-        write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
-        rad = int(data.get('radius', cfg['finish_radius']))
-        mode = data.get('mode', 'auto')
-        if mode not in ('auto', 'road', 'poi'):
-            mode = 'auto'
-        mn = int(data.get('min_dist', 700))
-        mx = int(data.get('max_dist', 3200))
-        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
-        send_events_cmd(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
-        return jsonify({'success': True})
-    elif action == 'start_random_derby':
+        return _queue_events_command("ROLL_CAR")
+
+    if action == 'random_finish':
+        cfg, _ = load_events_pool_config()
+        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
+        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
+        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
+        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
+        if None in (mn, mx, rad):
+            return _events_bad_param_response('distance or radius')
+        return _queue_events_command(f"RANDOM_FINISH|{mode}|{mn}|{mx}|{rad}")
+
+    if action == 'start_random_race':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
-        rad = int(data.get('radius', cfg['finish_radius']))
-        mode = data.get('mode', 'auto')
-        if mode not in ('auto', 'road', 'poi'):
-            mode = 'auto'
-        mn = int(data.get('min_dist', 700))
-        mx = int(data.get('max_dist', 3200))
+        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
+        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
+        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
+        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
-        send_events_cmd(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
-        return jsonify({'success': True})
-    elif action == 'stop_race':
-        send_events_cmd("STOP_RACE")
-        return jsonify({'success': True})
-    elif action == 'start_potato':
-        send_events_cmd("START_POTATO")
-        return jsonify({'success': True})
-    elif action == 'stop_potato':
-        send_events_cmd("STOP_POTATO")
-        return jsonify({'success': True})
-    elif action == 'dnf_player':
-        pid = int(data.get('pid', -1))
-        if pid >= 0:
-            send_events_cmd(f"DNF_PLAYER|{pid}")
-        return jsonify({'success': True})
-    elif action == 'set_finish':
+        if None in (mn, mx, rad):
+            return _events_bad_param_response('distance or radius')
+        return _queue_events_command(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
+
+    if action == 'start_random_derby':
+        cfg, mod_vehicles = load_events_pool_config()
+        write_active_pool_file(cfg, mod_vehicles)
+        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
+        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
+        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
+        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
+        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
+        if None in (mn, mx, rad):
+            return _events_bad_param_response('distance or radius')
+        return _queue_events_command(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
+
+    if action == 'stop_race':
+        return _queue_events_command("STOP_RACE")
+
+    if action == 'start_potato':
+        return _queue_events_command("START_POTATO")
+
+    if action == 'stop_potato':
+        return _queue_events_command("STOP_POTATO")
+
+    if action == 'dnf_player':
+        pid = _int_action_param(data, 'pid', -1)
+        if pid is None or pid < 0:
+            return _events_bad_param_response('player id')
+        return _queue_events_command(f"DNF_PLAYER|{pid}")
+
+    if action == 'set_finish':
         try:
             x = float(data.get('x', 0))
             y = float(data.get('y', 0))
             z = float(data.get('z', 0))
             r = float(data.get('radius', 15))
-            send_events_cmd(f"SET_FINISH|{x}|{y}|{z}|{r}")
-            return jsonify({'success': True})
-        except Exception as e:
-            return jsonify({'error': str(e)}), 400
-    return jsonify({'error': 'Unknown action'}), 400
+        except (TypeError, ValueError):
+            return jsonify({'success': False, 'error': 'Invalid coordinates'}), 400
+        if not all(math.isfinite(v) for v in (x, y, z, r)) or r <= 0 or r > 1000:
+            return jsonify({'success': False, 'error': 'Invalid coordinates or radius'}), 400
+        return _queue_events_command(f"SET_FINISH|{x:.2f}|{y:.2f}|{z:.2f}|{r:.1f}")
+
+    return jsonify({'success': False, 'error': 'Unknown action'}), 400
 
 
 

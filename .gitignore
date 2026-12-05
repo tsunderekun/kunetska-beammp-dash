@@ -6,3 +6,4 @@ venv/
 .dashboard_secret
 pool_config.json
 active_pool.txt
+.playwright-mcp/

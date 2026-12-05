@@ -786,15 +786,15 @@
 
       <!-- Power Controls in Sidebar -->
       <div class="sidebar-actions">
-        <button class="btn btn-warning btn-sm" title="Перезагрузить сервер" onclick="serverAction('restart')">
+        <button class="btn btn-warning btn-sm" title="Перезагрузить сервер" onclick="serverAction('restart', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
           РЕСТАРТ
         </button>
-        <button class="btn btn-danger btn-sm" title="Остановить сервер" onclick="serverAction('stop')">
+        <button class="btn btn-danger btn-sm" title="Остановить сервер" onclick="serverAction('stop', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
           СТОП
         </button>
-        <button class="btn btn-success btn-sm" title="Запустить сервер" onclick="serverAction('start')">
+        <button class="btn btn-success btn-sm" title="Запустить сервер" onclick="serverAction('start', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           СТАРТ
         </button>
@@ -835,7 +835,7 @@
         <div class="nav-item" data-tab="server-mods" onclick="switchNavTab('server-mods')">
           <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
           <span>Серверные плагины</span>
-          <span class="nav-badge" id="nav-server-mods-count">2</span>
+          <span class="nav-badge" id="nav-server-mods-count">—</span>
         </div>
 
         <div class="nav-section-title">Управление</div>
@@ -938,7 +938,7 @@
             <div class="card-title">
               <span>Быстрое управление</span>
             </div>
-            
+
             <div style="display: flex; flex-direction: column; gap: 14px;">
               <div>
                 <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Быстрая установка времени:</div>
@@ -959,8 +959,8 @@
               </div>
 
               <div style="display: flex; gap: 8px; margin-top: 4px;">
-                <button class="btn btn-sm" id="btn-quick-freeze" onclick="toggleFreeze()">Заморозить время</button>
-                <button class="btn btn-sm" onclick="syncTimeNow()">Синхронизировать всех</button>
+                <button class="btn btn-sm" id="btn-quick-freeze" onclick="toggleFreeze(this)">Заморозить время</button>
+                <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать всех</button>
               </div>
             </div>
           </div>
@@ -1017,8 +1017,8 @@
           <div class="card-title">
             <span>Управление временем суток (ChronosMP)</span>
             <div style="display: flex; gap: 8px;">
-              <button class="btn btn-sm" id="btn-time-freeze-toggle" onclick="toggleFreeze()">Заморозить время</button>
-              <button class="btn btn-sm" onclick="syncTimeNow()">Синхронизировать всех</button>
+              <button class="btn btn-sm" id="btn-time-freeze-toggle" onclick="toggleFreeze(this)">Заморозить время</button>
+              <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать всех</button>
             </div>
           </div>
 
@@ -1091,7 +1091,7 @@
           <!-- ChronosMP Config Editor -->
           <div class="card-title" style="margin-top: 24px;">
             <span>Настройки цикла суток (config.lua)</span>
-            <button class="btn btn-sm btn-primary" onclick="saveChronosConfig()">Сохранить настройки Chronos</button>
+            <button class="btn btn-sm btn-primary" onclick="saveChronosConfig(this)">Сохранить настройки Chronos</button>
           </div>
           <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
             Параметры длительности дня (<code style="color:#93c5fd;">dayLength</code>) и ночи (<code style="color:#93c5fd;">nightLength</code>) в секундах. Применяются мгновенно без перезапуска сервера через hot-reload!
@@ -1207,10 +1207,6 @@
           <div class="card-title">
             <span>Клиентские моды (<span id="mods-count-total-header">0</span>)</span>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <a href="/api/mods/cleanup-script?format=bat" class="btn btn-warning btn-sm" download="clean_beammp_mods.bat" title="Сгенерировать и скачать готовый .BAT скрипт очистки старых/удалённых модов из кэша BeamMP на клиенте">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: -2px; margin-right: 4px;"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2M10 11v6M14 11v6"/></svg>
-                Скачать .BAT очистки клиента
-              </a>
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
               <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">+ Загрузить .zip</button>
             </div>
@@ -1368,12 +1364,12 @@
           <div class="card-title">
             <span>Бомж-заезд / Ивент-рулетка (одна тачка на всех)</span>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn btn-primary" onclick="triggerEventAction('start_race')">🚀 Старт (текущий финиш)</button>
-              <button class="btn" style="background: rgba(239,68,68,0.2); color: #f87171; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_derby')">💥 Дерби</button>
-              <button class="btn" style="background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_random_derby')">💥🎯 Рандом-дерби</button>
-              <button class="btn" style="background: rgba(16,185,129,0.2); color: #34d399; border-color: rgba(16,185,129,0.4);" onclick="triggerEventAction('start_random_race')">🎯 Рандом-финиш + Старт</button>
-              <button class="btn" style="background: rgba(59,130,246,0.18); color: #60a5fa; border-color: rgba(59,130,246,0.35);" onclick="triggerEventAction('roll_car')">🎲 Только тачку</button>
-              <button class="btn btn-danger" onclick="triggerEventAction('stop_race')">⏹ Стоп</button>
+              <button class="btn btn-primary" data-ev-action onclick="triggerEventAction('start_race', this)">🚀 Старт (текущий финиш)</button>
+              <button class="btn" data-ev-action style="background: rgba(239,68,68,0.2); color: #f87171; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_derby', this)">💥 Дерби</button>
+              <button class="btn" data-ev-action style="background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_random_derby', this)">💥🎯 Рандом-дерби</button>
+              <button class="btn" data-ev-action style="background: rgba(16,185,129,0.2); color: #34d399; border-color: rgba(16,185,129,0.4);" onclick="triggerEventAction('start_random_race', this)">🎯 Рандом-финиш + Старт</button>
+              <button class="btn" data-ev-action style="background: rgba(59,130,246,0.18); color: #60a5fa; border-color: rgba(59,130,246,0.35);" onclick="triggerEventAction('roll_car', this)">🎲 Только тачку</button>
+              <button class="btn btn-danger" data-ev-action onclick="triggerEventAction('stop_race', this)">⏹ Стоп</button>
             </div>
           </div>
 
@@ -1455,11 +1451,11 @@
                 <option value="road">Только на дороге</option>
                 <option value="poi">Только места карты</option>
               </select>
-              <button class="btn btn-sm" onclick="triggerEventAction('random_finish')">📍 Выбрать рандом</button>
+              <button class="btn btn-sm" onclick="triggerEventAction('random_finish', this)">📍 Выбрать рандом</button>
             </div>
             <div style="margin-left:auto; display:flex; gap:6px; align-items:center;">
               <input type="text" id="ev-manual-xyz" placeholder="X, Y, Z вручную" class="input-field" style="width:155px; padding:4px 8px; font-size:12px;">
-              <button class="btn btn-sm" onclick="setFinishManual()">Задать</button>
+              <button class="btn btn-sm" onclick="setFinishManual(this)">Задать</button>
             </div>
           </div>
 
@@ -1473,8 +1469,8 @@
           <div class="card-title">
             <span>Мини-игры для свободного круиза</span>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn" style="background: rgba(239,68,68,0.18); color: #f87171; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_potato')">💣 Горячая картошка (45с)</button>
-              <button class="btn btn-sm" onclick="triggerEventAction('stop_potato')">⏹ Стоп картошки</button>
+              <button class="btn" data-ev-action style="background: rgba(239,68,68,0.18); color: #f87171; border-color: rgba(239,68,68,0.4);" onclick="triggerEventAction('start_potato', this)">💣 Горячая картошка (45с)</button>
+              <button class="btn btn-sm" data-ev-action onclick="triggerEventAction('stop_potato', this)">⏹ Стоп картошки</button>
             </div>
           </div>
           <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
@@ -1487,7 +1483,7 @@
           <div class="card-title">
             <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано)</span>
             <div style="display:flex; gap:8px;">
-              <button class="btn btn-primary btn-sm" onclick="saveEventsPool(false)">💾 Сохранить пул</button>
+              <button class="btn btn-primary btn-sm" data-ev-action onclick="saveEventsPool(false, this)">💾 Сохранить пул</button>
             </div>
           </div>
           <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
@@ -1522,7 +1518,7 @@
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Статистика вечера и номинации (в игре: /stats)</span>
-            <button class="btn btn-sm btn-danger" onclick="resetTelemetryStats()">Сбросить стату</button>
+            <button class="btn btn-sm btn-danger" onclick="resetTelemetryStats(this)">Сбросить статистику</button>
           </div>
           <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
           <div id="tel-stats-table" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
@@ -1536,7 +1532,7 @@
             <div style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;">
               <input type="text" id="tel-radar-name" placeholder="Название камеры" class="input-field" style="flex:1; min-width:130px; padding:5px 8px; font-size:12px;">
               <input type="text" id="tel-radar-xyz" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
-              <button class="btn btn-primary btn-sm" onclick="addRadarManual()">+ Добавить</button>
+              <button class="btn btn-primary btn-sm" onclick="addRadarManual(this)">+ Добавить</button>
             </div>
             <div id="tel-radars-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
           </div>
@@ -1554,7 +1550,7 @@
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
-            <button class="btn btn-primary" onclick="saveConfig()">Сохранить и перезагрузить</button>
+            <button class="btn btn-primary" onclick="saveConfig(this)">Сохранить и перезагрузить</button>
           </div>
           <textarea id="configTextarea" class="input-field" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
         </div>
@@ -1591,7 +1587,7 @@
     let isFrozen = false;
     let currentInGameTime = '12:00';
     let currentServerMap = '';
-    
+
     // Mods State
     let rawActiveMods = [];
     let rawDisabledMods = [];
@@ -1609,6 +1605,9 @@
     let syncSelectedFiles = [];
     let syncFilesToUpload = [];
 
+    // Events pool state
+    let eventsPoolLoaded = false;
+
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
       const t = document.createElement('div');
@@ -1617,6 +1616,66 @@
       container.appendChild(t);
       setTimeout(() => { t.remove(); }, 3500);
     }
+
+    // Shared API helper: checks res.ok, parses JSON safely, throws on {error}.
+    const API_TIMEOUT_MS = 8000;
+
+    async function api(path, options = {}) {
+      const opts = Object.assign({}, options);
+      const timeoutMs = Number(opts.timeout) > 0 ? Number(opts.timeout) : API_TIMEOUT_MS;
+      delete opts.timeout;
+      const ctrl = new AbortController();
+      opts.signal = ctrl.signal;
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(path, opts);
+        const text = await res.text();
+        let data = {};
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch (e) {
+            data = { raw: text };
+          }
+        }
+        if (!res.ok || (data && data.error)) {
+          const msg = (data && (data.error || data.message)) || `HTTP ${res.status}`;
+          const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      } catch (e) {
+        if (e && e.name === 'AbortError') {
+          throw new Error('Таймаут запроса (сервер не ответил)');
+        }
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // Disable a button for the duration of an async action and restore it afterwards.
+    async function withBusy(target, fn) {
+      const el = typeof target === 'string'
+        ? (document.getElementById(target) || document.querySelector(target))
+        : target;
+      if (!el) return fn();
+      if (el.dataset.busy === '1') return null;
+      const wasDisabled = el.disabled;
+      el.dataset.busy = '1';
+      el.disabled = true;
+      try {
+        return await fn();
+      } finally {
+        delete el.dataset.busy;
+        el.disabled = wasDisabled;
+      }
+    }
+
+    window.addEventListener('unhandledrejection', (event) => {
+      console.error('Unhandled promise rejection:', event.reason);
+    });
 
     // Navigation Switcher
     function switchNavTab(tabId) {
@@ -1650,10 +1709,13 @@
     }
 
     // Status Polling
+    let statusInFlight = false;
+
     async function updateStatus() {
+      if (statusInFlight) return;
+      statusInFlight = true;
       try {
-        const res = await fetch('/api/status');
-        const d = await res.json();
+        const d = await api('/api/status');
 
         // Online / Offline
         const sbBadge = document.getElementById('sidebar-status-badge');
@@ -1689,7 +1751,7 @@
         document.getElementById('nav-time-badge').innerText = d.time;
         document.getElementById('overview-time').innerText = d.time;
         document.getElementById('time-hero-clock').innerText = d.time;
-        
+
         const frLabel = d.frozen ? 'ЗАМОРОЖЕНО' : 'СИНХРОНИЗИРОВАНО';
         document.getElementById('overview-frozen-label').innerText = frLabel;
         document.getElementById('btn-time-freeze-toggle').innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
@@ -1733,6 +1795,8 @@
 
       } catch (e) {
         console.error(e);
+      } finally {
+        statusInFlight = false;
       }
     }
 
@@ -1755,25 +1819,23 @@
     updateStatus();
 
     // Server Actions
-    async function serverAction(action) {
+    async function serverAction(action, btn) {
       if (!confirm(`Вы действительно хотите выполнить действие: ${action.toUpperCase()}?`)) return;
-      toast(`Команда: ${action}...`, 'info');
-      try {
-        const res = await fetch('/api/server/action', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({action})
-        });
-        const d = await res.json();
-        if (d.success) {
+      return withBusy(btn, async () => {
+        toast(`Команда: ${action}...`, 'info');
+        try {
+          await api('/api/server/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action}),
+            timeout: 30000
+          });
           toast(`Сервер: ${action} выполнен успешно!`, 'success');
           setTimeout(updateStatus, 1500);
-        } else {
-          toast(`Ошибка: ${d.error}`, 'error');
+        } catch (e) {
+          toast(`Ошибка: ${e.message}`, 'error');
         }
-      } catch (e) {
-        toast('Ошибка соединения', 'error');
-      }
+      });
     }
 
     // ================= TIME LOGIC =================
@@ -1795,19 +1857,22 @@
       }
     }
 
-    async function toggleFreeze() {
+    async function toggleFreeze(btn) {
       const action = isFrozen ? 'unfreeze' : 'freeze';
-      toast(isFrozen ? 'Разморозка времени...' : 'Заморозка времени...', 'info');
-      try {
-        await fetch('/api/time', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({action})
-        });
-        updateStatus();
-      } catch (e) {
-        toast('Ошибка хода времени', 'error');
-      }
+      return withBusy(btn, async () => {
+        toast(isFrozen ? 'Разморозка времени...' : 'Заморозка времени...', 'info');
+        try {
+          await api('/api/time', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action})
+          });
+          toast(action === 'freeze' ? 'Время заморожено' : 'Время разморожено', 'success');
+          updateStatus();
+        } catch (e) {
+          toast(`Ошибка хода времени: ${e.message}`, 'error');
+        }
+      });
     }
 
     function stepTimeMinutes(minsToAdd) {
@@ -1834,12 +1899,18 @@
       setTimeVal(`${h}:${m}`);
     }
 
-    async function syncTimeNow() {
-      toast('Синхронизация отправлена игрокам', 'info');
-      await fetch('/api/console', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({command: 'chronos-sync'})
+    async function syncTimeNow(btn) {
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/console', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({command: 'chronos-sync'})
+          });
+          toast('Синхронизация отправлена игрокам', 'success');
+        } catch (e) {
+          toast(`Ошибка синхронизации: ${e.message}`, 'error');
+        }
       });
     }
 
@@ -1853,20 +1924,22 @@
       }
     }
 
-    async function saveChronosConfig() {
+    async function saveChronosConfig(btn) {
       const content = document.getElementById('chronosConfigText').value;
-      toast('Сохранение конфигурации Chronos...', 'info');
-      try {
-        const res = await fetch('/api/time/config', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({content})
-        });
-        const d = await res.json();
-        if (d.success) toast('Настройки времени применены!', 'success');
-      } catch (e) {
-        toast('Ошибка сохранения настроек времени', 'error');
-      }
+      return withBusy(btn, async () => {
+        toast('Сохранение конфигурации Chronos...', 'info');
+        try {
+          await api('/api/time/config', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({content}),
+            timeout: 15000
+          });
+          toast('Настройки времени применены!', 'success');
+        } catch (e) {
+          toast(`Ошибка сохранения настроек времени: ${e.message}`, 'error');
+        }
+      });
     }
 
     // ================= MAPS LOGIC =================
@@ -1991,8 +2064,8 @@
       list.sort((a, b) => {
         let valA, valB;
         if (sortCol === 'name') {
-          return sortDir === 'asc' 
-            ? a.name.localeCompare(b.name, undefined, {numeric: true}) 
+          return sortDir === 'asc'
+            ? a.name.localeCompare(b.name, undefined, {numeric: true})
             : b.name.localeCompare(a.name, undefined, {numeric: true});
         } else if (sortCol === 'size') {
           valA = a.size || 0; valB = b.size || 0;
@@ -2052,9 +2125,9 @@
           ? '<span class="badge-mod-dis">БЭКАП</span>'
           : (isAct ? '<span class="badge-mod-act">АКТИВЕН</span>' : '<span class="badge-mod-dis">ОТКЛЮЧЕН</span>');
 
-        const toggleBtn = isBackup 
-          ? `<button class="btn btn-sm btn-success" onclick="restoreBackup('${escapeJs(m.name)}')">Восстановить</button>`
-          : `<button class="btn btn-sm ${isAct ? '' : 'btn-success'}" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct})">${isAct ? '⏸ Отключить' : '▶ Включить'}</button>`;
+        const toggleBtn = isBackup
+          ? `<button class="btn btn-sm btn-success" onclick="restoreBackup('${escapeJs(m.name)}', this)">Восстановить</button>`
+          : `<button class="btn btn-sm ${isAct ? '' : 'btn-success'}" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)">${isAct ? '⏸ Отключить' : '▶ Включить'}</button>`;
 
         return `
           <tr>
@@ -2068,7 +2141,7 @@
             <td style="text-align: right; display: flex; justify-content: flex-end; gap: 5px;">
               ${toggleBtn}
               <a href="/api/mods/download/${encodeURIComponent(m.name)}" class="btn btn-sm" title="Скачать">⬇</a>
-              <button class="btn btn-danger btn-sm" onclick="deleteSingleMod('${escapeJs(m.name)}')">✕</button>
+              <button class="btn btn-danger btn-sm" onclick="deleteSingleMod('${escapeJs(m.name)}', this)">✕</button>
             </td>
           </tr>
         `;
@@ -2107,21 +2180,21 @@
     }
 
     // Single Toggle
-    async function toggleSingleMod(filename, enable) {
-      try {
-        const res = await fetch('/api/mods/toggle', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({filename, enable, restart: true})
-        });
-        const d = await res.json();
-        if (d.success) {
+    async function toggleSingleMod(filename, enable, btn) {
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/mods/toggle', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({filename, enable, restart: true}),
+            timeout: 30000
+          });
           toast(`Мод ${filename}: ${enable ? 'включен' : 'отключен'}`, 'success');
           fetchMods();
+        } catch (e) {
+          toast(`Ошибка переключения мода: ${e.message}`, 'error');
         }
-      } catch (e) {
-        toast('Ошибка переключения мода', 'error');
-      }
+      });
     }
 
     // Batch Action
@@ -2148,8 +2221,8 @@
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
-            action, 
-            filenames: names, 
+            action,
+            filenames: names,
             location: isBackup ? 'backup' : 'client',
             restart: !isBackup
           })
@@ -2165,43 +2238,49 @@
       }
     }
 
-    async function deleteSingleMod(filename) {
+    async function deleteSingleMod(filename, btn) {
       const isBackup = currentFilter === 'backup';
-      const promptText = isBackup 
-        ? `Удалить бэкап "${filename}"? (активный мод на сервере затронут НЕ будет)` 
+      const promptText = isBackup
+        ? `Удалить бэкап "${filename}"? (активный мод на сервере затронут НЕ будет)`
         : `Удалить мод "${filename}" с сервера?`;
 
       if (!confirm(promptText)) return;
-      try {
-        await fetch('/api/mods/delete-permanent', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            filename, 
-            location: isBackup ? 'backup' : 'client', 
-            restart: !isBackup
-          })
-        });
-        selectedMods.delete(filename);
-        toast(`${isBackup ? 'Бэкап' : 'Мод'} ${filename} удален`, 'success');
-        fetchMods();
-      } catch (e) {
-        toast('Ошибка удаления', 'error');
-      }
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/mods/delete-permanent', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              filename,
+              location: isBackup ? 'backup' : 'client',
+              restart: !isBackup
+            }),
+            timeout: 30000
+          });
+          selectedMods.delete(filename);
+          toast(`${isBackup ? 'Бэкап' : 'Мод'} ${filename} удален`, 'success');
+          fetchMods();
+        } catch (e) {
+          toast(`Ошибка удаления: ${e.message}`, 'error');
+        }
+      });
     }
 
-    async function restoreBackup(filename) {
-      try {
-        await fetch('/api/mods/restore', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({filename, restart: true})
-        });
-        toast(`${filename} восстановлен!`, 'success');
-        fetchMods();
-      } catch (e) {
-        toast('Ошибка восстановления', 'error');
-      }
+    async function restoreBackup(filename, btn) {
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/mods/restore', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({filename, restart: true}),
+            timeout: 30000
+          });
+          toast(`${filename} восстановлен!`, 'success');
+          fetchMods();
+        } catch (e) {
+          toast(`Ошибка восстановления: ${e.message}`, 'error');
+        }
+      });
     }
 
     async function uploadSingleMod(file) {
@@ -2257,7 +2336,7 @@
       syncFilesToUpload = diff.to_upload;
 
       const summary = document.getElementById('syncDiffSummary');
-      summary.innerHTML = diff.to_upload.length > 0 
+      summary.innerHTML = diff.to_upload.length > 0
         ? `К передаче: <span style="color: #60a5fa;">${diff.to_upload.length} модов</span> (${diff.to_upload_size_str}) • Актуально: ${diff.already_synced.length}`
         : `Все ${diff.already_synced.length} модов уже синхронизированы!`;
 
@@ -2341,8 +2420,8 @@
 
       tbody.innerHTML = serverPlugins.map(p => {
         const isAct = p.enabled === true;
-        const statusBadge = isAct 
-          ? '<span class="badge-mod-act">ВКЛЮЧЕН</span>' 
+        const statusBadge = isAct
+          ? '<span class="badge-mod-act">ВКЛЮЧЕН</span>'
           : '<span class="badge-mod-dis">ОТКЛЮЧЕН</span>';
 
         return `
@@ -2522,10 +2601,13 @@
     }
 
     // Full Console & Logs
+    let logsInFlight = false;
+
     async function fetchLogs() {
+      if (logsInFlight) return;
+      logsInFlight = true;
       try {
-        const res = await fetch('/api/logs?lines=150');
-        const d = await res.json();
+        const d = await api('/api/logs?lines=150');
         const term = document.getElementById('terminalLog');
         term.innerHTML = d.lines.map(formatLogLine).join('');
         if (document.getElementById('autoScroll').checked) {
@@ -2533,6 +2615,8 @@
         }
       } catch (e) {
         console.error(e);
+      } finally {
+        logsInFlight = false;
       }
     }
 
@@ -2580,20 +2664,22 @@
       }
     }
 
-    async function saveConfig() {
+    async function saveConfig(btn) {
       const content = document.getElementById('configTextarea').value;
-      toast('Сохранение конфигурации...', 'info');
-      try {
-        const res = await fetch('/api/config', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({content, restart: true})
-        });
-        const d = await res.json();
-        if (d.success) toast('Конфигурация сохранена! Сервер перезагружается.', 'success');
-      } catch (e) {
-        toast('Ошибка сохранения', 'error');
-      }
+      return withBusy(btn, async () => {
+        toast('Сохранение конфигурации...', 'info');
+        try {
+          await api('/api/config', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({content, restart: true}),
+            timeout: 30000
+          });
+          toast('Конфигурация сохранена! Сервер перезагружается.', 'success');
+        } catch (e) {
+          toast(`Ошибка сохранения: ${e.message}`, 'error');
+        }
+      });
     }
 
     function escapeHtml(text) {
@@ -2615,10 +2701,15 @@
     // ================= BOMZH-ZAEZD / EVENTS =================
     let evPoolData = { vanilla: [], mods: [] };
 
+    function setEventsActionsEnabled(enabled) {
+      document.querySelectorAll('[data-ev-action]').forEach(btn => {
+        btn.disabled = !enabled;
+      });
+    }
+
     async function fetchEventsPool() {
       try {
-        const res = await fetch('/api/events/pool');
-        const d = await res.json();
+        const d = await api('/api/events/pool');
         evPoolData = d;
         document.getElementById('ev-repair-mode').value = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
         document.getElementById('ev-powerup-mode').value = d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade');
@@ -2631,8 +2722,12 @@
         document.getElementById('ev-countdown-sec').value = d.countdown_sec || 10;
         document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
         renderEventsPool();
+        eventsPoolLoaded = true;
+        setEventsActionsEnabled(true);
       } catch (e) {
+        if (!eventsPoolLoaded) setEventsActionsEnabled(false);
         console.error(e);
+        toast(`Не удалось загрузить пул машин: ${e.message}`, 'error');
       }
     }
 
@@ -2693,76 +2788,89 @@
       updatePoolCounter();
     }
 
-    async function saveEventsPool(silent) {
-      const enabled_mods = Array.from(document.querySelectorAll('.ev-mod-chk:checked')).map(c => c.getAttribute('data-id'));
-      const enabled_vanilla = Array.from(document.querySelectorAll('.ev-van-chk:checked')).map(c => c.getAttribute('data-model'));
-      const repair_mode = document.getElementById('ev-repair-mode').value;
-      const allow_repair = (repair_mode === 'allow');
-      const powerup_mode = document.getElementById('ev-powerup-mode').value;
-      const powerups_enabled = (powerup_mode !== 'off');
-      const random_start = document.getElementById('ev-random-start').checked;
-      const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
-      const dnf_broken = document.getElementById('ev-dnf-broken').checked;
-      const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
-      const collision_mode = document.getElementById('ev-collision-mode').value;
-      const collision_both = document.getElementById('ev-collision-both').checked;
-      const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
-      const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
-
-      try {
-        const res = await fetch('/api/events/pool', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
-        });
-        const d = await res.json();
-        if (d.success && !silent) {
-          toast(`Пул сохранён! Активно машин: ${d.active_count}`, 'success');
-        }
-      } catch (e) {
-        if (!silent) toast('Ошибка сохранения пула', 'error');
+    async function saveEventsPool(silent, btn) {
+      const modGridEmpty = document.querySelectorAll('.ev-mod-chk').length === 0;
+      const vanGridEmpty = document.querySelectorAll('.ev-van-chk').length === 0;
+      if (!eventsPoolLoaded && modGridEmpty && vanGridEmpty) {
+        if (!silent) toast('Пул машин ещё не загружен — сохранение отменено', 'warning');
+        return null;
       }
+
+      return withBusy(btn, async () => {
+        const enabled_mods = Array.from(document.querySelectorAll('.ev-mod-chk:checked')).map(c => c.getAttribute('data-id'));
+        const enabled_vanilla = Array.from(document.querySelectorAll('.ev-van-chk:checked')).map(c => c.getAttribute('data-model'));
+        const repair_mode = document.getElementById('ev-repair-mode').value;
+        const allow_repair = (repair_mode === 'allow');
+        const powerup_mode = document.getElementById('ev-powerup-mode').value;
+        const powerups_enabled = (powerup_mode !== 'off');
+        const random_start = document.getElementById('ev-random-start').checked;
+        const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
+        const dnf_broken = document.getElementById('ev-dnf-broken').checked;
+        const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
+        const collision_mode = document.getElementById('ev-collision-mode').value;
+        const collision_both = document.getElementById('ev-collision-both').checked;
+        const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
+        const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+
+        try {
+          const d = await api('/api/events/pool', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ enabled_mods, enabled_vanilla, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
+          });
+          if (!silent) toast(`Пул сохранён! Активно машин: ${d.active_count}`, 'success');
+          return d;
+        } catch (e) {
+          if (!silent) toast(`Ошибка сохранения пула: ${e.message}`, 'error');
+          else console.error(e);
+          return null;
+        }
+      });
     }
 
-    async function triggerEventAction(action) {
-      await saveEventsPool(true);
-      const repair_mode = document.getElementById('ev-repair-mode').value;
-      const allow_repair = (repair_mode === 'allow');
-      const powerup_mode = document.getElementById('ev-powerup-mode').value;
-      const powerups_enabled = (powerup_mode !== 'off');
-      const random_start = document.getElementById('ev-random-start').checked;
-      const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
-      const modeEl = document.getElementById('ev-rf-mode');
-      const mode = modeEl ? modeEl.value : 'auto';
-      try {
-        const res = await fetch('/api/events/action', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ action, allow_repair, random_start, radius, mode })
-        });
-        const d = await res.json();
-        if (d.success) {
+    async function triggerEventAction(action, btn) {
+      if (!eventsPoolLoaded) {
+        toast('Пул машин ещё загружается — подождите', 'warning');
+        return;
+      }
+      return withBusy(btn, async () => {
+        const repair_mode = document.getElementById('ev-repair-mode').value;
+        const allow_repair = (repair_mode === 'allow');
+        const random_start = document.getElementById('ev-random-start').checked;
+        const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+        const modeEl = document.getElementById('ev-rf-mode');
+        const mode = modeEl ? modeEl.value : 'auto';
+        try {
+          await api('/api/events/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action, allow_repair, random_start, radius, mode })
+          });
           toast('Команда отправлена на сервер!', 'success');
           setTimeout(fetchEventsStatus, 400);
-        } else {
-          toast(d.error || 'Ошибка команды', 'error');
+        } catch (e) {
+          toast(`Ошибка команды: ${e.message}`, 'error');
         }
-      } catch (e) {
-        toast('Ошибка сети', 'error');
-      }
-    }
-
-    async function dnfParticipant(pid) {
-      await fetch('/api/events/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ action: 'dnf_player', pid })
       });
-      toast('Участник снят с дистанции', 'info');
-      setTimeout(fetchEventsStatus, 400);
     }
 
-    async function setFinishManual() {
+    async function dnfParticipant(pid, btn) {
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/events/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action: 'dnf_player', pid })
+          });
+          toast('Участник снят с дистанции', 'info');
+          setTimeout(fetchEventsStatus, 400);
+        } catch (e) {
+          toast(`Ошибка снятия участника: ${e.message}`, 'error');
+        }
+      });
+    }
+
+    async function setFinishManual(btn) {
       const raw = document.getElementById('ev-manual-xyz').value.trim();
       const parts = raw.split(/[\s,;]+/).map(Number);
       if (parts.length < 3 || parts.some(isNaN)) {
@@ -2770,19 +2878,28 @@
         return;
       }
       const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
-      await fetch('/api/events/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ action: 'set_finish', x: parts[0], y: parts[1], z: parts[2], radius })
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/events/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action: 'set_finish', x: parts[0], y: parts[1], z: parts[2], radius })
+          });
+          toast('Точка финиша обновлена!', 'success');
+          setTimeout(fetchEventsStatus, 400);
+        } catch (e) {
+          toast(`Ошибка установки финиша: ${e.message}`, 'error');
+        }
       });
-      toast('Точка финиша обновлена!', 'success');
-      setTimeout(fetchEventsStatus, 400);
     }
 
+    let eventsStatusInFlight = false;
+
     async function fetchEventsStatus() {
+      if (eventsStatusInFlight) return;
+      eventsStatusInFlight = true;
       try {
-        const res = await fetch('/api/events/status');
-        const d = await res.json();
+        const d = await api('/api/events/status');
         const st = d.state || {};
         const phaseMap = { idle: 'Ожидание', countdown: 'Отсчёт...', racing: 'Идёт заезд!', finished: 'Финиш!' };
         const phaseTxt = phaseMap[st.phase] || st.phase || 'Ожидание';
@@ -2812,7 +2929,7 @@
               else if (p.disq) statusStr = `❌ DQ • ${statusStr}`;
             } else if (p.finished) statusStr = `🏆 #${p.place} (${p.finish_time}с)${penStr}`;
             else if (p.disq) statusStr = '❌ Дисквалифицирован (ремонт)';
-            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="Снять с заезда" onclick="dnfParticipant(${p.pid})">✕</button>` : '';
+            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="Снять с заезда" onclick="dnfParticipant(${p.pid}, this)">✕</button>` : '';
             return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
               <span>${escapeHtml(p.name)}</span>
               <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? '#4ade80' : (p.disq ? '#f87171' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
@@ -2821,7 +2938,11 @@
         } else {
           box.style.display = 'none';
         }
-      } catch (e) {}
+      } catch (e) {
+        // Poll failures are expected while the server is offline.
+      } finally {
+        eventsStatusInFlight = false;
+      }
     }
 
     setInterval(() => {
@@ -2903,7 +3024,7 @@
                   ${r.best_speed > 0 ? `Рекорд: ${escapeHtml(r.best_player)} (${r.best_speed} км/ч)` : 'Рекордов пока нет'}
                 </div>
               </div>
-              <button class="btn btn-sm btn-danger" onclick="deleteRadar(${r.id})">✕</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteRadar(${r.id}, this)">✕</button>
             </div>
           `).join('');
         }
@@ -2921,39 +3042,58 @@
       } catch (e) {}
     }
 
-    async function addRadarManual() {
+    async function addRadarManual(btn) {
       const name = document.getElementById('tel-radar-name').value.trim() || 'Камера';
       const parts = document.getElementById('tel-radar-xyz').value.trim().split(/[\s,;]+/).map(Number);
       if (parts.length < 3 || parts.some(isNaN)) {
         toast('Введи X, Y, Z (или поставь в игре через /addradar)', 'error');
         return;
       }
-      await fetch('/api/telemetry/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ action: 'add_radar', name, x: parts[0], y: parts[1], z: parts[2], radius: 18 })
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/telemetry/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action: 'add_radar', name, x: parts[0], y: parts[1], z: parts[2], radius: 18 })
+          });
+          toast('Радар добавлен!', 'success');
+          setTimeout(fetchTelemetryStats, 500);
+        } catch (e) {
+          toast(`Ошибка добавления радара: ${e.message}`, 'error');
+        }
       });
-      toast('Радар добавлен!', 'success');
-      setTimeout(fetchTelemetryStats, 500);
     }
 
-    async function deleteRadar(id) {
-      await fetch('/api/telemetry/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ action: 'del_radar', id })
+    async function deleteRadar(id, btn) {
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/telemetry/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action: 'del_radar', id })
+          });
+          setTimeout(fetchTelemetryStats, 400);
+        } catch (e) {
+          toast(`Ошибка удаления радара: ${e.message}`, 'error');
+        }
       });
-      setTimeout(fetchTelemetryStats, 400);
     }
 
-    async function resetTelemetryStats() {
-      await fetch('/api/telemetry/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ action: 'reset_stats' })
+    async function resetTelemetryStats(btn) {
+      if (!confirm('Сбросить статистику и номинации за текущую сессию?')) return;
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/telemetry/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action: 'reset_stats' })
+          });
+          toast('Статистика сброшена', 'success');
+          setTimeout(fetchTelemetryStats, 400);
+        } catch (e) {
+          toast(`Ошибка сброса статистики: ${e.message}`, 'error');
+        }
       });
-      toast('Статистика сброшена', 'success');
-      setTimeout(fetchTelemetryStats, 400);
     }
 
     setInterval(() => {
@@ -2967,6 +3107,7 @@
     (function() { const el = document.getElementById('sidebar-server-addr'); if (el && window.location.hostname) el.textContent = window.location.hostname + ':30814'; })();
 
     // Initial load
+    setEventsActionsEnabled(false);
     fetchStatusLogs();
     fetchMods();
   </script>

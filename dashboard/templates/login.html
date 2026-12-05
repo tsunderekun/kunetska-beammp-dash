@@ -3,148 +3,239 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Вход — Kunetska Dashboard</title>
+  <meta name="color-scheme" content="dark">
+  <title>Вход — Kunetska BeamMP</title>
   <style>
     :root {
-      --bg: #0a0b0b;
-      --panel: #121413;
-      --panel-2: #181b18;
-      --ink: #f2f0ea;
-      --muted: #a8aca4;
-      --line: #2a2d2b;
-      --signal: #ff7a1a;
-      --danger: #e5484d;
-      --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-      --sans: "Golos Text", "Segoe UI", system-ui, sans-serif;
+      /* Shared with index.html */
+      --bg: #0b0c0f;
+      --sidebar-bg: #111317;
+      --card-bg: #15171d;
+      --card-inner: #101116;
+      --card-border: #242731;
+      --card-border-light: #2f3340;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --text: #f4f4f6;
+      --text-muted: #8b8f9e;
+      --text-dim: #5c6070;
+      --danger: #ef4444;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
     html, body { height: 100%; }
+
     body {
       margin: 0;
-      display: grid;
-      place-items: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       padding: 24px;
-      background:
-        radial-gradient(circle at 20% -10%, rgba(255,122,26,.10), transparent 36%),
-        radial-gradient(circle at 90% 110%, rgba(255,255,255,.045), transparent 30%),
-        var(--bg);
-      color: var(--ink);
-      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
     }
-    .login-shell {
-      width: min(100%, 420px);
-      background: var(--panel);
-      border: 1px solid var(--line);
-      padding: 34px 30px 30px;
-      box-shadow: 0 28px 90px rgba(0,0,0,.45);
+
+    .login-card {
+      width: min(100%, 400px);
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
-    .eyebrow {
-      font: 600 10px/1 var(--mono);
-      letter-spacing: .18em;
-      color: var(--signal);
+
+    /* Brand block mirrors the dashboard sidebar header */
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 18px 20px;
+      background: var(--sidebar-bg);
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: #1c1e26;
+      border: 1px solid var(--card-border-light);
+      color: var(--accent);
+    }
+    .brand-icon svg {
+      width: 20px;
+      height: 20px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .brand-text { min-width: 0; }
+    .brand-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
       text-transform: uppercase;
-      margin-bottom: 14px;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    h1 {
-      margin: 0 0 8px;
-      font-size: clamp(25px, 6vw, 34px);
-      line-height: 1.05;
-      letter-spacing: -.03em;
-      font-weight: 650;
+    .brand-sub {
+      margin-top: 2px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: var(--text-muted);
     }
-    .sub {
-      margin: 0 0 26px;
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.55;
-    }
-    form { display: grid; gap: 14px; }
-    label {
-      display: grid;
-      gap: 7px;
-      font-size: 12px;
+
+    .card-body { padding: 24px 20px 22px; }
+
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 10px;
       font-weight: 600;
-      color: var(--muted);
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 8px;
     }
-    input {
-      width: 100%;
-      padding: 12px 13px;
-      border: 1px solid var(--line);
-      background: var(--panel-2);
-      color: var(--ink);
-      font: 14px/1.2 var(--sans);
-      outline: none;
-      transition: border-color .15s ease, box-shadow .15s ease;
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+      color: #ffffff;
     }
-    input:focus {
-      border-color: var(--signal);
-      box-shadow: 0 0 0 2px rgba(255,122,26,.18);
+
+    .sub {
+      margin: 0 0 20px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
     }
-    button {
-      margin-top: 6px;
-      width: 100%;
-      padding: 12px 16px;
-      border: 1px solid var(--signal);
-      background: var(--signal);
-      color: #1a0c00;
-      font: 700 13px/1 var(--sans);
-      cursor: pointer;
-      transition: filter .15s ease, transform .12s ease;
-    }
-    button:hover { filter: brightness(1.07); }
-    button:active { transform: scale(.985); }
+
     .error {
       margin: 0 0 16px;
-      padding: 11px 13px;
+      padding: 10px 12px;
+      background: rgba(239, 68, 68, 0.12);
       border-left: 3px solid var(--danger);
-      background: rgba(229,72,77,.10);
-      color: #ffc9ca;
-      font-size: 13px;
+      color: #f87171;
+      font-size: 12.5px;
       line-height: 1.45;
     }
-    .foot {
-      margin-top: 22px;
-      padding-top: 16px;
-      border-top: 1px solid var(--line);
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      color: #7d8290;
-      font: 11px/1.4 var(--mono);
+
+    form {
+      display: grid;
+      gap: 14px;
     }
-    .foot span:last-child { color: var(--muted); }
+
+    .field { display: grid; gap: 6px; }
+
+    label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      outline: none;
+    }
+    input:hover { border-color: var(--card-border-light); }
+    input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    input::placeholder { color: var(--text-dim); }
+
+    button {
+      margin-top: 4px;
+      width: 100%;
+      padding: 11px 14px;
+      background: var(--accent-hover);
+      border: 1px solid var(--accent);
+      color: #ffffff;
+      font-family: var(--font);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover {
+      background: #1d4ed8;
+      border-color: #60a5fa;
+    }
+    button:active { background: #1e40af; }
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
     @media (max-width: 420px) {
       body { padding: 14px; }
-      .login-shell { padding: 26px 20px 22px; }
-      .foot { flex-direction: column; gap: 5px; }
+      .brand { padding: 16px; }
+      .card-body { padding: 20px 16px 18px; }
+      h1 { font-size: 20px; }
     }
   </style>
 </head>
 <body>
-  <main class="login-shell">
-    <div class="eyebrow">Kunetska // race control</div>
-    <h1>Вход в панель</h1>
-    <p class="sub">Доступ только для администраторов сервера. Авторизация через Linux PAM.</p>
+  <main class="login-card">
+    <header class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8"></rect><rect x="2" y="14" width="20" height="8"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-name">Kunetska BeamMP</div>
+        <div class="brand-sub">Server Control Panel</div>
+      </div>
+    </header>
 
-    {% if error %}
-    <div class="error" role="alert">{{ error }}</div>
-    {% endif %}
+    <div class="card-body">
+      <div class="eyebrow">Авторизация</div>
+      <h1>Вход в панель</h1>
+      <p class="sub">Доступ для администраторов сервера. Учётные данные проверяются через Linux PAM.</p>
 
-    <form method="post" action="{{ url_for('login', next=request.args.get('next', '')) }}">
-      <label>
-        Логин
-        <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
-      </label>
-      <label>
-        Пароль
-        <input type="password" name="password" autocomplete="current-password" required>
-      </label>
-      <button type="submit">Войти</button>
-    </form>
+      {% if error %}
+      <div class="error" role="alert">{{ error }}</div>
+      {% endif %}
 
-    <div class="foot">
-      <span>LAN ONLY · PAM AUTH</span>
-      <span>BeamMP dashboard</span>
+      <form method="post" action="{{ url_for('login', next=request.args.get('next', '')) }}">
+        <div class="field">
+          <label for="username">Логин</label>
+          <input id="username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
+        </div>
+        <div class="field">
+          <label for="password">Пароль</label>
+          <input id="password" type="password" name="password" autocomplete="current-password" required>
+        </div>
+        <button type="submit">Войти</button>
+      </form>
     </div>
   </main>
 </body>
