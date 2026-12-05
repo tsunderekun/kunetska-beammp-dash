@@ -1132,7 +1132,9 @@ def evaluate_checks(result, state, viewport=None, screen_id=None):
         })
 
     solid = checks.get("solid_buttons") or {}
-    if solid.get("red_count", 0) or solid.get("blue_count", 0):
+    # One primary CTA per screen is the design rule; only warn on excess.
+    # Up to two solid red actions are tolerated for a danger zone.
+    if solid.get("red_count", 0) > 2 or solid.get("blue_count", 0) > 1:
         warn.append({
             "kind": "solid-red-blue-buttons",
             "message": (

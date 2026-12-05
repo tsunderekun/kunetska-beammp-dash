@@ -4295,6 +4295,7 @@
       vanGrid.innerHTML = (evPoolData.vanilla || []).map(v => `
         <label style="display:flex; align-items:center; gap:8px; padding:7px 10px; background:rgba(255,255,255,0.03); border:1px solid ${v.enabled ? 'rgba(59,130,246,0.4)' : 'var(--card-border)'}; cursor:pointer;">
           <input type="checkbox" class="ev-van-chk" data-model="${escapeHtml(v.model)}" ${v.enabled ? 'checked' : ''} onchange="updatePoolCounter()">
+          <img class="ev-mod-thumb" src="/static/stock-previews/${encodeURIComponent(v.model)}.jpg" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/img/placeholder-mod.svg'">
           <div style="min-width:0; flex:1;">
             <div style="font-size:13px;">${escapeHtml(v.name)}</div>
             <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)}</div>
