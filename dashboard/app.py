@@ -1003,6 +1003,18 @@ def _status_race_snapshot():
     return snapshot
 
 
+def _feature_availability():
+    """Which optional event/Chronos features have their server + client mods."""
+    events_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua'))
+    events_client = os.path.isfile(os.path.join(MODS_DIR, 'KunetskaEvents.zip'))
+    chronos_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'ChronosMP', 'main.lua'))
+    chronos_client = os.path.isfile(os.path.join(MODS_DIR, 'ChronosMP.zip'))
+    return {
+        'events': bool(events_server and events_client),
+        'chronos': bool(chronos_server and chronos_client),
+    }
+
+
 @app.route('/api/status')
 def api_status():
     proc = get_server_process()
@@ -1036,6 +1048,7 @@ def api_status():
         'active_server_mods': active_server_mods,
         'disabled_server_mods': disabled_server_mods,
         'race': _status_race_snapshot(),
+        'features': _feature_availability(),
         'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'updated_at_ts': int(time.time()),
         'status_source': 'dashboard'

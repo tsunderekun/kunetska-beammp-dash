@@ -368,6 +368,8 @@
       user-select: none;
     }
 
+    .nav-item[hidden] { display: none !important; }
+
     .nav-item:hover {
       color: #ffffff;
       background: var(--surface-hover);
@@ -2670,6 +2672,7 @@
     let currentServerOnline = false;
     let currentServerPlayers = 0;
     let currentServerStale = false;
+    let activeTab = 'status';
 
     // Event phase vocabulary is shared by the Events screen and the status rail.
     const EVENT_PHASE_LABELS = {
@@ -2801,6 +2804,9 @@
 
     // Navigation Switcher
     function switchNavTab(tabId) {
+      const targetNav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
+      if (targetNav && targetNav.hidden) tabId = 'status';
+      activeTab = tabId;
       const navEls = document.querySelectorAll('.nav-item[data-tab]');
       navEls.forEach(el => {
         const isActive = el.dataset.tab === tabId;
@@ -2922,11 +2928,31 @@
       }
     }
 
+    function applyFeatureAvailability(features) {
+      const availability = {
+        events: !features || features.events !== false,
+        time: !features || features.chronos !== false,
+      };
+
+      Object.entries(availability).forEach(([tab, available]) => {
+        const nav = document.querySelector(`.nav-item[data-tab="${tab}"]`);
+        if (!nav) return;
+        nav.hidden = !available;
+        nav.disabled = !available;
+        nav.setAttribute('aria-hidden', available ? 'false' : 'true');
+      });
+
+      if ((activeTab === 'events' && !availability.events) || (activeTab === 'time' && !availability.time)) {
+        switchNavTab('status');
+      }
+    }
+
     async function updateStatus() {
       if (statusInFlight) return;
       statusInFlight = true;
       try {
         const d = await api('/api/status');
+        applyFeatureAvailability(d.features);
 
         currentServerOnline = !!d.online;
         currentServerPlayers = Number(d.players) || 0;
