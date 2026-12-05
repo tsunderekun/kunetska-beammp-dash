@@ -457,6 +457,54 @@ def logout():
 def index():
     return render_template('index.html', current_user=session.get('user', ''))
 
+def _status_race_snapshot():
+    """Compact, read-only view of the KunetskaEvents state for /api/status.
+
+    Mirrors the file used by /api/events/status, but never raises: a missing,
+    unreadable or malformed state file degrades to an idle snapshot so the
+    global status endpoint always answers.
+    """
+    snapshot = {
+        'phase': 'idle',
+        'mode': 'race',
+        'elapsed': 0,
+        'countdown': 0,
+        'participants_count': 0,
+        'finish': None,
+        'car_name': '',
+    }
+    try:
+        state = _read_events_state()
+    except Exception:
+        state = {}
+    if not isinstance(state, dict):
+        return snapshot
+
+    phase = state.get('phase')
+    if isinstance(phase, str) and phase:
+        snapshot['phase'] = phase
+    mode = state.get('mode')
+    if isinstance(mode, str) and mode:
+        snapshot['mode'] = mode
+    car_name = state.get('car_name')
+    if isinstance(car_name, str):
+        snapshot['car_name'] = car_name
+
+    for key in ('elapsed', 'countdown'):
+        try:
+            snapshot[key] = int(state.get(key) or 0)
+        except (TypeError, ValueError):
+            snapshot[key] = 0
+
+    participants = state.get('participants')
+    if isinstance(participants, (list, tuple, dict)):
+        snapshot['participants_count'] = len(participants)
+
+    finish = state.get('finish')
+    snapshot['finish'] = finish if isinstance(finish, dict) else None
+    return snapshot
+
+
 @app.route('/api/status')
 def api_status():
     proc = get_server_process()
@@ -488,7 +536,11 @@ def api_status():
         'active_mods_count': active_mods_count,
         'disabled_mods_count': disabled_mods_count,
         'active_server_mods': active_server_mods,
-        'disabled_server_mods': disabled_server_mods
+        'disabled_server_mods': disabled_server_mods,
+        'race': _status_race_snapshot(),
+        'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'updated_at_ts': int(time.time()),
+        'status_source': 'dashboard'
     })
 
 @app.route('/api/server/action', methods=['POST'])

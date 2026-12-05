@@ -1,0 +1,9 @@
+# UI audit tooling for the BeamMP race-control dashboard.
+#
+# Install (one-time, per virtualenv):
+#   python -m pip install -r scripts/requirements-ui-audit.txt
+#   python -m playwright install chromium
+#
+# Playwright is only needed to run scripts/verify_ui.py. The dashboard
+# itself does not depend on it.
+playwright>=1.44,<2

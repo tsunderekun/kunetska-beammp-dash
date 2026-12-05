@@ -20,8 +20,8 @@
       --accent: #3b82f6;
       --accent-hover: #2563eb;
       --text: #f4f4f6;
-      --text-muted: #8b8f9e;
-      --text-dim: #5c6070;
+      --text-muted: #9a9eac;
+      --text-dim: #7d8597;
       --success: #22c55e;
       --danger: #ef4444;
       --warning: #f59e0b;
@@ -65,6 +65,24 @@
     .icon-lg { width: 20px; height: 20px; }
     .icon-xl { width: 26px; height: 26px; }
     .icon-sm { width: 13px; height: 13px; }
+
+    /* Numerals that change in place never shift the layout. */
+    .stat-val,
+    .nav-badge,
+    .vital-header,
+    .terminal,
+    .time-clock-large,
+    .time-phase-badge,
+    .log-updated,
+    .log-live-badge {
+      font-variant-numeric: tabular-nums;
+    }
+
+    :where(button, a, input, select, textarea, .nav-item):focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: 2px;
+    }
+
 
     /* LAYOUT: SIDEBAR + MAIN */
     .app-layout {
@@ -153,7 +171,6 @@
       font-size: 15px;
       font-weight: 700;
       letter-spacing: -0.2px;
-      text-transform: uppercase;
       color: #ffffff;
     }
 
@@ -193,8 +210,7 @@
       text-decoration: none;
       transition: all 0.15s ease;
       font-family: var(--font);
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
+      letter-spacing: 0;
     }
 
     .btn:hover {
@@ -217,14 +233,14 @@
       border-color: #22c55e;
       color: #ffffff;
     }
-    .btn-success:hover { background: #16a34a; }
+    .btn-success:hover { background: #166534; }
 
     .btn-warning {
       background: #b45309;
       border-color: #f59e0b;
       color: #ffffff;
     }
-    .btn-warning:hover { background: #d97706; }
+    .btn-warning:hover { background: #92400e; }
 
     .btn-danger {
       background: #b91c1c;
@@ -267,7 +283,7 @@
 
     .nav-section-title {
       padding: 10px 18px 4px;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       color: var(--text-dim);
       text-transform: uppercase;
@@ -302,9 +318,9 @@
 
     .nav-badge {
       margin-left: auto;
-      font-size: 10px;
+      font-size: 11px;
       font-family: var(--mono);
-      padding: 1px 6px;
+      padding: 2px 6px;
       background: #242732;
       border: 1px solid var(--card-border);
       color: var(--text-muted);
@@ -375,17 +391,15 @@
     .card-title {
       font-size: 14px;
       font-weight: 700;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
+      letter-spacing: -0.1px;
       color: #e4e4e7;
-      border-bottom: 1px solid var(--card-border);
-      padding-bottom: 10px;
+      padding-bottom: 0;
     }
 
     /* Hero Grid Stats */
@@ -436,8 +450,8 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 2px 7px;
-      font-size: 10px;
+      padding: 4px 8px;
+      font-size: 11px;
       font-weight: 700;
       font-family: var(--mono);
       border: 1px solid transparent;
@@ -445,19 +459,272 @@
     }
     .badge-online { background: rgba(34, 197, 94, 0.12); color: #4ade80; border-color: rgba(34, 197, 94, 0.3); }
     .badge-offline { background: rgba(239, 68, 68, 0.12); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+    .badge-stale { background: rgba(245, 158, 11, 0.12); color: #fbbf24; border-color: rgba(245, 158, 11, 0.3); }
 
     .status-led { width: 6px; height: 6px; background: currentColor; }
 
-    /* 2-col Overview Row */
-    .grid-2col {
+    /* ===== Status: one status rail, then a flat action strip ===== */
+    .status-rail {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
-      margin-bottom: 16px;
+      grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.4fr);
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      margin-bottom: 18px;
     }
-    @media (max-width: 1024px) {
-      .grid-2col { grid-template-columns: 1fr; }
+
+    .status-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 22px 24px;
+      background: var(--card-inner);
+      min-width: 0;
     }
+
+    .status-hero-state {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 32px;
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: -0.7px;
+    }
+    .status-hero-state::before {
+      content: "";
+      width: 10px;
+      height: 10px;
+      background: #f87171;
+      flex-shrink: 0;
+    }
+    .status-rail[data-state="online"] .status-hero-state { color: #4ade80; }
+    .status-rail[data-state="online"] .status-hero-state::before { background: #4ade80; }
+    .status-rail[data-state="offline"] .status-hero-state { color: #f87171; }
+    .status-rail[data-state="stale"] .status-hero-state { color: #fbbf24; }
+    .status-rail[data-state="stale"] .status-hero-state::before { background: #fbbf24; }
+
+    .status-hero-note {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 3px 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .status-hero-note .sep { color: var(--text-dim); }
+
+    .status-hero .btn {
+      margin-top: auto;
+      min-width: 190px;
+    }
+
+    .status-tower {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 10px 0;
+      min-width: 0;
+    }
+
+    .tower-row {
+      display: grid;
+      grid-template-columns: 86px minmax(0, 1fr) auto;
+      align-items: baseline;
+      gap: 14px;
+      padding: 12px 24px;
+    }
+
+    .tower-key {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .tower-val {
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.05;
+      letter-spacing: -0.6px;
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+
+    .tower-val--text {
+      font-family: var(--font);
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: #93c5fd;
+      overflow-wrap: anywhere;
+    }
+
+    .tower-note {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-dim);
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+
+    .tower-row--race .tower-val {
+      font-family: var(--font);
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+    }
+    .tower-row--race .tower-note {
+      font-size: 18px;
+      font-weight: 700;
+      color: #93c5fd;
+      font-variant-numeric: tabular-nums;
+    }
+    .tower-row--race[data-phase="countdown"] .tower-val { color: #fbbf24; }
+    .tower-row--race[data-phase="racing"] .tower-val { color: #4ade80; }
+    .tower-row--race[data-phase="finished"] .tower-val { color: #93c5fd; }
+    .tower-row--race[data-phase="idle"] .tower-note { color: var(--text-dim); }
+
+    /* Flat secondary strip: presets and sync controls, no nested card. */
+    .status-quick {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 18px 32px;
+      margin-bottom: 24px;
+    }
+    .quick-group {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 0;
+    }
+    .quick-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .quick-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      margin-bottom: 10px;
+    }
+    .panel-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.1px;
+      color: #e4e4e7;
+    }
+    .panel-sub {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* ===== Logs: fills the desktop viewport, composer stays in reach ===== */
+    #pane-logs.active {
+      height: calc(100vh - 48px);
+      height: calc(100dvh - 48px);
+    }
+    .logs-layout {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+    .logs-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      padding-bottom: 12px;
+    }
+    .logs-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .log-search {
+      width: 190px;
+      padding: 5px 9px;
+      font-size: 12px;
+    }
+    .log-check {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+      user-select: none;
+      cursor: pointer;
+    }
+    .terminal.fill {
+      flex: 1 1 auto;
+      height: auto;
+      min-height: 0;
+    }
+    .logs-composer {
+      display: flex;
+      gap: 8px;
+      padding-top: 12px;
+    }
+
+    /* ===== Chat: single composer plus the live feed ===== */
+    .chat-layout {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      max-width: 980px;
+    }
+    .chat-composer {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      padding: 18px 20px;
+    }
+    .chat-compose-row {
+      display: flex;
+      gap: 8px;
+    }
+    .chat-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .chat-feed {
+      height: 380px;
+      font-size: 12px;
+    }
+    .chat-feed[data-empty="1"] {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-dim);
+      font-family: var(--font);
+      font-size: 13px;
+    }
+    .chat-feed[data-empty="1"]::before {
+      content: "Сообщений пока нет. Отправьте первое сообщение выше.";
+    }
+    .chat-divider {
+      margin: 10px 0 6px;
+      font-family: var(--font);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
 
     /* Inputs */
     .input-field {
@@ -496,8 +763,7 @@
       border-right: 1px solid rgba(255, 255, 255, 0.04);
       user-select: none;
       font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
+      letter-spacing: 0;
     }
 
     th.sortable { cursor: pointer; }
@@ -706,10 +972,16 @@
       height: 480px;
       overflow-y: auto;
       color: #a1a1aa;
+      scrollbar-color: #2b2f3a #0b0c10;
+      scrollbar-width: thin;
     }
+    .terminal::-webkit-scrollbar { width: 10px; height: 10px; }
+    .terminal::-webkit-scrollbar-track { background: #0b0c10; }
+    .terminal::-webkit-scrollbar-thumb { background: #2b2f3a; border: 2px solid #0b0c10; }
     .terminal.compact { height: 160px; }
 
     .log-line { margin-bottom: 2px; word-break: break-all; white-space: pre-wrap; }
+    .log-line[hidden] { display: none; }
     .log-info { color: #38bdf8; }
     .log-lua { color: #c084fc; }
     .log-chat { color: #4ade80; }
@@ -920,21 +1192,26 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 2px 7px;
+      padding: 4px 8px;
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       color: #4ade80;
       background: rgba(34, 197, 94, 0.1);
       border: 1px solid rgba(34, 197, 94, 0.32);
       text-transform: uppercase;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.2px;
       white-space: nowrap;
     }
     .log-live-badge.is-paused {
       color: #fbbf24;
       background: rgba(245, 158, 11, 0.1);
       border-color: rgba(245, 158, 11, 0.32);
+    }
+    .log-live-badge.is-error {
+      color: #f87171;
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.32);
     }
     .log-live-dot {
       width: 6px;
@@ -944,7 +1221,7 @@
     }
     .log-updated {
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       white-space: nowrap;
     }
@@ -1010,15 +1287,14 @@
         flex: 1;
         font-size: 12px;
         font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
+        letter-spacing: -0.1px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .mobile-topbar-status {
         flex-shrink: 0;
-        font-size: 9px;
+        font-size: 11px;
       }
 
       .sidebar,
@@ -1089,7 +1365,31 @@
       .card-title { font-size: 12px; }
 
       .hero-stats-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-      .grid-2col { grid-template-columns: 1fr; }
+
+      .status-rail { grid-template-columns: 1fr; }
+      .status-hero { padding: 18px; }
+      .status-hero-state { font-size: 28px; }
+      .status-hero .btn { width: 100%; margin-top: 6px; }
+      .status-tower { padding: 6px 0; }
+      .tower-row {
+        grid-template-columns: 70px minmax(0, 1fr);
+        padding: 10px 18px;
+      }
+      .tower-note { grid-column: 2; text-align: left; }
+      .status-quick { gap: 14px; }
+
+      #pane-logs.active { height: auto; }
+      .logs-layout { height: auto; }
+      .terminal.fill { flex: none; height: 56vh; min-height: 260px; }
+      .logs-composer {
+        position: sticky;
+        bottom: 0;
+        background: var(--bg);
+        padding: 10px 0 4px;
+      }
+      .log-search { width: 100%; }
+
+      .chat-feed { height: 52vh; min-height: 240px; }
 
       .time-hero {
         padding: 16px;
@@ -1132,6 +1432,13 @@
 
     @media (max-width: 640px) {
       .time-presets-grid { grid-template-columns: 1fr; }
+      .tower-val { font-size: 22px; }
+      .tower-note { font-size: 11px; }
+      .quick-buttons { width: 100%; }
+      .quick-group:first-child .quick-buttons .btn { flex: 1 1 calc(50% - 6px); }
+      .quick-buttons .btn { flex: 0 1 auto; }
+      .chat-compose-row { flex-direction: column; }
+      .chat-compose-row .btn { width: 100%; }
       .ev-phase { padding: 14px; gap: 12px; }
       .ev-phase-timer-wrap { align-items: flex-start; min-width: 0; }
       .ev-phase-timer { font-size: 24px; }
@@ -1226,9 +1533,6 @@
           <h1 id="header-server-name">Kunetska BeamMP</h1>
           <div class="brand-sub">
             <span id="sidebar-server-addr">localhost:30814</span>
-            <span id="sidebar-status-badge" class="badge-status badge-offline">
-              <span class="status-led"></span> <span id="sidebar-status-text">OFFLINE</span>
-            </span>
           </div>
         </div>
         <button class="sidebar-toggle-btn" id="sidebar-toggle-btn" title="Свернуть/развернуть панель" onclick="toggleSidebar()">
@@ -1240,15 +1544,15 @@
       <div class="sidebar-actions">
         <button class="btn btn-warning btn-sm" id="btn-power-restart" title="Перезагрузить сервер" onclick="serverAction('restart', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
-          РЕСТАРТ
+          Рестарт
         </button>
         <button class="btn btn-danger btn-sm" id="btn-power-stop" title="Остановить сервер" onclick="serverAction('stop', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
-          СТОП
+          Стоп
         </button>
         <button class="btn btn-success btn-sm" id="btn-power-start" title="Запустить сервер" onclick="serverAction('start', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-          СТАРТ
+          Старт
         </button>
       </div>
 
@@ -1309,22 +1613,22 @@
       <div class="sidebar-footer">
         <div class="vital-row">
           <div class="vital-header">
-            <span>ПРОЦЕССОР</span>
+            <span>Процессор</span>
             <span id="sb-cpu-text">0%</span>
           </div>
           <div class="vital-bar"><div class="vital-fill" id="sb-cpu-bar"></div></div>
         </div>
         <div class="vital-row">
           <div class="vital-header">
-            <span>ОЗУ СЕРВЕРА</span>
+            <span>ОЗУ сервера</span>
             <span id="sb-ram-text">0 MB</span>
           </div>
           <div class="vital-bar"><div class="vital-fill" id="sb-ram-bar"></div></div>
         </div>
         <div class="vital-row">
           <div class="vital-header">
-            <span>ДИСК</span>
-            <span id="sb-disk-text">-- free</span>
+            <span>Диск</span>
+            <span id="sb-disk-text">-- свободно</span>
           </div>
           <div class="vital-bar"><div class="vital-fill" id="sb-disk-bar"></div></div>
         </div>
@@ -1347,130 +1651,73 @@
         </button>
         <div class="mobile-topbar-title" id="mobile-topbar-name">BeamMP Control</div>
         <span class="badge-status badge-offline mobile-topbar-status" id="mobile-status-badge">
-          <span class="status-led"></span> <span id="mobile-status-text">OFFLINE</span>
+          <span class="status-led"></span> <span id="mobile-status-text">Не в сети</span>
         </span>
       </header>
 
       <!-- ================= TAB: STATUS (MAIN / DEFAULT) ================= -->
       <section id="pane-status" class="tab-pane active">
-        <!-- Hero Metrics -->
-        <div class="hero-stats-grid">
-          <div class="stat-card">
-            <div class="stat-label">
-              <span>ИГРОКИ ОНЛАЙН</span>
-              <span id="stat-online-pill" class="badge-status badge-offline">
-                <span class="status-led"></span> <span id="stat-status-text">OFFLINE</span>
-              </span>
-            </div>
-            <div class="stat-val" id="overview-players">0 / 10</div>
-            <div class="stat-sub">Порт: 30814 (TCP/UDP)</div>
+        <div class="status-rail" id="status-rail" data-state="offline">
+          <div class="status-hero">
+            <h2 class="status-hero-state" id="status-state-text">Остановлен</h2>
+            <p class="status-hero-note">
+              <span id="status-hero-addr">порт 30814</span>
+              <span class="sep" aria-hidden="true">·</span>
+              <span id="status-hero-uptime">сервер не запущен</span>
+            </p>
+            <button class="btn btn-success status-primary-btn" id="status-primary-action" onclick="statusPrimaryAction(this)">Запустить сервер</button>
           </div>
 
-          <div class="stat-card" style="cursor: pointer;" onclick="switchNavTab('maps')">
-            <div class="stat-label">
-              <span>АКТИВНАЯ КАРТА</span>
+          <div class="status-tower">
+            <div class="tower-row">
+              <span class="tower-key">Игроки</span>
+              <span class="tower-val" id="overview-players">0 / 10</span>
+              <span class="tower-note">онлайн</span>
             </div>
-            <div class="stat-val" id="overview-map" style="font-size: 17px; color: #93c5fd;">Загрузка...</div>
-            <div class="stat-sub" id="overview-map-sub">/levels/...</div>
-          </div>
-
-          <div class="stat-card" style="cursor: pointer;" onclick="switchNavTab('time')">
-            <div class="stat-label">
-              <span>ВРЕМЯ В ИГРЕ</span>
-              <span id="overview-frozen-label" style="font-size: 10px; font-family: var(--mono); color: #60a5fa;">СИНХРОНИЗИРОВАНО</span>
+            <div class="tower-row">
+              <span class="tower-key">Карта</span>
+              <span class="tower-val tower-val--text" id="overview-map">Загрузка…</span>
+              <span class="tower-note" id="overview-map-sub">/levels/…</span>
             </div>
-            <div class="stat-val" id="overview-time" style="color: #60a5fa;">12:00</div>
-          </div>
-
-          <div class="stat-card" style="cursor: pointer;" onclick="switchNavTab('mods')">
-            <div class="stat-label">
-              <span>МОДЫ И ПЛАГИНЫ</span>
-            </div>
-            <div class="stat-val" id="overview-mods">--</div>
-            <div class="stat-sub" id="overview-mods-sub">-- серверных плагинов</div>
-          </div>
-        </div>
-
-        <!-- 2-Column Row: Quick Controls + Hardware/Storage -->
-        <div class="grid-2col">
-          <!-- Quick Server Controls -->
-          <div class="card">
-            <div class="card-title">
-              <span>Быстрое управление</span>
-            </div>
-
-            <div style="display: flex; flex-direction: column; gap: 14px;">
-              <div>
-                <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Быстрая установка времени:</div>
-                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;">
-                  <button class="btn btn-sm" onclick="setTimeVal('06:00')">06:00 УТРО</button>
-                  <button class="btn btn-sm" onclick="setTimeVal('12:00')">12:00 ДЕНЬ</button>
-                  <button class="btn btn-sm" onclick="setTimeVal('18:30')">18:30 ЗАКАТ</button>
-                  <button class="btn btn-sm" onclick="setTimeVal('00:00')">00:00 НОЧЬ</button>
-                </div>
-              </div>
-
-              <div>
-                <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Быстрый анонс в чат сервера:</div>
-                <div style="display: flex; gap: 6px;">
-                  <input type="text" id="quickChatInput" class="input-field" placeholder="Сообщение игрокам..." onkeydown="if(event.key==='Enter') sendQuickChatFromStatus()">
-                  <button class="btn btn-primary btn-sm" onclick="sendQuickChatFromStatus()">Отправить</button>
-                </div>
-              </div>
-
-              <div style="display: flex; gap: 8px; margin-top: 4px;">
-                <button class="btn btn-sm" id="btn-quick-freeze" onclick="toggleFreeze(this)">Заморозить время</button>
-                <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать всех</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Server Vitals & Storage -->
-          <div class="card">
-            <div class="card-title">
-              <span>Системные ресурсы & Накопитель</span>
-              <span id="overview-uptime" style="font-size: 11px; font-family: var(--mono); color: var(--text-muted);">Uptime: 0m</span>
-            </div>
-
-            <div style="display: flex; flex-direction: column; gap: 14px;">
-              <div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); margin-bottom: 4px;">
-                  <span>Нагрузка процессора:</span>
-                  <span id="stat-cpu-val" style="font-weight: 700;">0%</span>
-                </div>
-                <div style="height: 6px; background: #1a1d24;"><div id="stat-cpu-bar-fill" style="height: 100%; background: #3b82f6; width: 0%;"></div></div>
-              </div>
-
-              <div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); margin-bottom: 4px;">
-                  <span>Память RAM процесса:</span>
-                  <span id="stat-ram-val" style="font-weight: 700;">0 MB</span>
-                </div>
-                <div style="height: 6px; background: #1a1d24;"><div id="stat-ram-bar-fill" style="height: 100%; background: #10b981; width: 0%;"></div></div>
-              </div>
-
-              <div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); margin-bottom: 4px;">
-                  <span>Дисковое пространство:</span>
-                  <span id="stat-disk-val" style="font-weight: 700;">--</span>
-                </div>
-                <div style="height: 6px; background: #1a1d24;"><div id="stat-disk-bar-fill" style="height: 100%; background: #6366f1; width: 0%;"></div></div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px; font-family: var(--mono);" id="stat-disk-detail">--</div>
-              </div>
+            <div class="tower-row tower-row--race" id="status-race-row" data-phase="idle">
+              <span class="tower-key">Гонка</span>
+              <span class="tower-val" id="status-race-phase">Ожидание</span>
+              <span class="tower-note" id="status-race-timer">—</span>
             </div>
           </div>
         </div>
 
-        <!-- Terminal Preview -->
-        <div class="card">
-          <div class="card-title">
-            <span>Последние события сервера (Live Log)</span>
+        <div class="status-quick">
+          <div class="quick-group">
+            <div class="quick-label">Время суток</div>
+            <div class="quick-buttons">
+              <button class="btn btn-sm" onclick="setTimeVal('06:00')">06:00 · Утро</button>
+              <button class="btn btn-sm" onclick="setTimeVal('12:00')">12:00 · День</button>
+              <button class="btn btn-sm" onclick="setTimeVal('18:30')">18:30 · Закат</button>
+              <button class="btn btn-sm" onclick="setTimeVal('00:00')">00:00 · Ночь</button>
+            </div>
+          </div>
+          <div class="quick-group">
+            <div class="quick-label">Синхронизация</div>
+            <div class="quick-buttons">
+              <button class="btn btn-sm" id="btn-quick-freeze" onclick="toggleFreeze(this)">Заморозить время</button>
+              <button class="btn btn-sm" onclick="syncTimeNow(this)">Синхронизировать всех</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="status-log-panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Последние события</h2>
+              <div class="panel-sub">server.log · <span id="statusLogUpdated">обновляется автоматически</span></div>
+            </div>
             <div class="log-tools">
               <span class="log-live-badge" id="statusLogState"><span class="log-live-dot"></span><span id="statusLogStateText">LIVE</span></span>
-              <button class="btn btn-sm" onclick="switchNavTab('logs')">Открыть полную консоль →</button>
+              <button class="btn btn-sm" onclick="switchNavTab('logs')">Открыть консоль</button>
             </div>
           </div>
-          <div class="terminal compact" id="statusLogPreview" role="log" aria-live="polite">Загрузка логов...</div>
+          <div class="terminal compact" id="statusLogPreview" role="log" aria-live="polite">Загрузка логов…</div>
         </div>
       </section>
 
@@ -1783,41 +2030,61 @@
 
       <!-- ================= TAB: CHAT ================= -->
       <section id="pane-chat" class="tab-pane">
-        <div class="card">
-          <div class="card-title">
-            <span>Отправка сообщений в игровой чат</span>
+        <div class="chat-layout">
+          <div class="chat-composer">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Игровой чат</h2>
+                <div class="panel-sub">Сообщения отправляются от имени сервера.</div>
+              </div>
+            </div>
+            <div class="chat-compose-row">
+              <input type="text" id="chatInput" placeholder="Введите сообщение для игроков" aria-label="Сообщение в игровой чат" class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
+              <button class="btn btn-primary" onclick="sendChatMessage()">Отправить</button>
+            </div>
+            <div class="chat-presets">
+              <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')">Рестарт через 5 мин</button>
+              <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')">Рестарт через 1 мин</button>
+              <button class="btn btn-sm" onclick="sendQuickChat('Добро пожаловать на сервер!')">Приветствие</button>
+            </div>
           </div>
-          <div style="display: flex; gap: 8px; margin-bottom: 14px;">
-            <input type="text" id="chatInput" placeholder="Введите сообщение от имени Сервера..." class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
-            <button class="btn btn-primary" onclick="sendChatMessage()">Отправить</button>
-          </div>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')">Рестарт через 5 мин</button>
-            <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')">Рестарт через 1 мин</button>
-            <button class="btn btn-sm" onclick="sendQuickChat('Добро пожаловать на сервер!')">Приветствие</button>
+
+          <div class="chat-feed-panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Лента чата</h2>
+                <div class="panel-sub" id="chatFeedMeta">подключение…</div>
+              </div>
+            </div>
+            <div class="terminal chat-feed" id="chatFeed" role="log" aria-live="polite" data-empty="1"></div>
           </div>
         </div>
       </section>
 
       <!-- ================= TAB: LOGS ================= -->
       <section id="pane-logs" class="tab-pane">
-        <div class="card">
-          <div class="card-title">
-            <span>Консоль сервера (Live Server.log)</span>
+        <div class="logs-layout">
+          <div class="logs-head">
+            <div>
+              <div class="logs-title-row">
+                <h2 class="panel-title">Консоль сервера</h2>
+                <span class="log-live-badge" id="logStateBadge"><span class="log-live-dot"></span><span id="logStateText">LIVE</span></span>
+              </div>
+              <div class="panel-sub">server.log · <span class="log-updated" id="logUpdatedAt">—</span></div>
+            </div>
             <div class="log-tools">
-              <span class="log-live-badge" id="logStateBadge"><span class="log-live-dot"></span><span id="logStateText">LIVE</span></span>
-              <span class="log-updated" id="logUpdatedAt">—</span>
-              <label style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; user-select: none;">
+              <input type="search" id="logSearch" class="input-field log-search" placeholder="Поиск по логу" aria-label="Поиск по логу" oninput="onLogSearchInput(this.value)">
+              <label class="log-check">
                 <input type="checkbox" id="autoScroll" class="custom-check" checked> Автопрокрутка
               </label>
-              <button class="btn btn-sm" onclick="fetchLogs()">Обновить</button>
+              <button class="btn btn-sm" id="logPauseBtn" onclick="toggleLogPause(this)">Пауза</button>
             </div>
           </div>
 
-          <div class="terminal" id="terminalLog" role="log" aria-live="polite">Загрузка логов...</div>
+          <div class="terminal fill" id="terminalLog" role="log" aria-live="polite">Загрузка логов…</div>
 
-          <div style="display: flex; gap: 8px; margin-top: 12px;">
-            <input type="text" id="consoleCmdInput" placeholder="Команда консоли BeamMP (say, kick, status, help...)" class="input-field" style="font-family: var(--mono);" onkeydown="if(event.key==='Enter') sendConsoleCmd()">
+          <div class="logs-composer">
+            <input type="text" id="consoleCmdInput" placeholder="Команда консоли BeamMP (say, kick, status, help…)" aria-label="Команда консоли BeamMP" class="input-field" style="font-family: var(--mono);" onkeydown="if(event.key==='Enter') sendConsoleCmd()">
             <button class="btn btn-primary" onclick="sendConsoleCmd()">Отправить</button>
           </div>
         </div>
@@ -2093,6 +2360,32 @@
     let currentInGameTime = '12:00';
     let currentServerOnline = false;
     let currentServerPlayers = 0;
+    let currentServerStale = false;
+
+    // Event phase vocabulary is shared by the Events screen and the status rail.
+    const EVENT_PHASE_LABELS = {
+      idle: 'Ожидание',
+      countdown: 'Отсчёт перед стартом',
+      racing: 'Идёт заезд',
+      finished: 'Финиш'
+    };
+    const EVENT_PHASE_BADGES = {
+      idle: 'Ожидание',
+      countdown: 'Отсчёт',
+      racing: 'Заезд',
+      finished: 'Финиш'
+    };
+    const EVENT_PHASE_HINTS = {
+      idle: 'Заезд не запущен',
+      countdown: 'Приготовьтесь — старт скоро',
+      racing: 'Гонка идёт',
+      finished: 'Заезд завершён'
+    };
+
+    // Chat feed state: recent [CHAT] lines from the log plus what this panel sent.
+    let chatIncoming = [];
+    let chatSent = [];
+    let chatFeedInFlight = false;
 
     // Mods State
     let rawActiveMods = [];
@@ -2204,6 +2497,7 @@
       if (tabId === 'mods') { fetchMods(); }
       if (tabId === 'server-mods') { fetchServerPlugins(); }
       if (tabId === 'logs') { fetchLogs(); }
+      if (tabId === 'chat') { fetchChatFeed(); }
       if (tabId === 'config') { fetchConfig(); }
       if (tabId === 'time') { fetchChronosConfig(); }
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); }
@@ -2237,6 +2531,44 @@
       apply(start, online, online ? 'Сервер уже запущен' : 'Запустить сервер');
       apply(stop, !online, online ? 'Остановить сервер' : 'Сервер уже остановлен');
       apply(restart, !online, online ? 'Перезапустить сервер' : 'Сервер остановлен — сначала запустите его');
+
+      const primary = document.getElementById('status-primary-action');
+      if (primary && primary.dataset.busy !== '1') {
+        primary.disabled = false;
+        primary.textContent = online ? 'Остановить сервер' : 'Запустить сервер';
+        primary.className = 'btn ' + (online ? 'btn-danger' : 'btn-success') + ' status-primary-btn';
+        primary.title = online ? 'Остановить сервер' : 'Запустить сервер';
+      }
+    }
+
+    function statusPrimaryAction(btn) {
+      return serverAction(currentServerOnline ? 'stop' : 'start', btn);
+    }
+
+    function updateStatusRace(race) {
+      const row = document.getElementById('status-race-row');
+      const phaseEl = document.getElementById('status-race-phase');
+      const timerEl = document.getElementById('status-race-timer');
+      if (!row || !phaseEl || !timerEl) return;
+
+      const st = race || {};
+      const phase = st.phase || 'idle';
+      row.dataset.phase = phase;
+      phaseEl.textContent = EVENT_PHASE_LABELS[phase] || 'Ожидание';
+
+      if (phase === 'countdown') {
+        timerEl.textContent = formatRaceClock(Math.ceil((Number(st.countdown) || 0) / 2));
+        timerEl.title = 'До старта';
+      } else if (phase === 'racing') {
+        timerEl.textContent = formatRaceClock(st.elapsed);
+        timerEl.title = 'Время заезда';
+      } else if (phase === 'finished') {
+        timerEl.textContent = st.elapsed ? formatRaceClock(st.elapsed) : '—';
+        timerEl.title = 'Заезд завершён';
+      } else {
+        timerEl.textContent = '—';
+        timerEl.title = '';
+      }
     }
 
     async function updateStatus() {
@@ -2245,97 +2577,99 @@
       try {
         const d = await api('/api/status');
 
-        // Online / Offline
-        const sbBadge = document.getElementById('sidebar-status-badge');
-        const sbText = document.getElementById('sidebar-status-text');
-        const statPill = document.getElementById('stat-online-pill');
-        const statText = document.getElementById('stat-status-text');
-        const mobBadge = document.getElementById('mobile-status-badge');
-        const mobText = document.getElementById('mobile-status-text');
-
         currentServerOnline = !!d.online;
         currentServerPlayers = Number(d.players) || 0;
+        currentServerStale = false;
 
-        if (d.online) {
-          sbBadge.className = 'badge-status badge-online';
-          sbText.innerText = 'ONLINE';
-          statPill.className = 'badge-status badge-online';
-          statText.innerText = 'ONLINE';
-          if (mobBadge) mobBadge.className = 'badge-status badge-online mobile-topbar-status';
-          if (mobText) mobText.innerText = 'ONLINE';
-        } else {
-          sbBadge.className = 'badge-status badge-offline';
-          sbText.innerText = 'OFFLINE';
-          statPill.className = 'badge-status badge-offline';
-          statText.innerText = 'OFFLINE';
-          if (mobBadge) mobBadge.className = 'badge-status badge-offline mobile-topbar-status';
-          if (mobText) mobText.innerText = 'OFFLINE';
-        }
+        // One canonical state readout lives in the status rail. The mobile
+        // topbar keeps a compact duplicate because the rail is off-screen there.
+        const rail = document.getElementById('status-rail');
+        const stateEl = document.getElementById('status-state-text');
+        if (rail) rail.dataset.state = d.online ? 'online' : 'offline';
+        if (stateEl) stateEl.textContent = d.online ? 'В сети' : 'Остановлен';
+
+        const mobBadge = document.getElementById('mobile-status-badge');
+        const mobText = document.getElementById('mobile-status-text');
+        if (mobBadge) mobBadge.className = `badge-status ${d.online ? 'badge-online' : 'badge-offline'} mobile-topbar-status`;
+        if (mobText) mobText.innerText = d.online ? 'В сети' : 'Не в сети';
 
         // Power controls: only actions that make sense for the real state.
         setPowerControlsState(currentServerOnline);
 
-        // Server name & Players
+        // Server name & players
         document.getElementById('header-server-name').innerText = d.server_name;
         const mobName = document.getElementById('mobile-topbar-name');
         if (mobName) mobName.innerText = d.server_name;
         document.getElementById('overview-players').innerText = `${d.players} / ${d.max_players}`;
+
+        const addrEl = document.getElementById('status-hero-addr');
+        if (addrEl) addrEl.innerText = `порт ${d.port}`;
+        const upEl = document.getElementById('status-hero-uptime');
+        if (upEl) {
+          const up = String(d.uptime || '0m').replace('h', ' ч').replace('m', ' мин');
+          upEl.innerText = d.online ? `работает ${up}` : 'сервер не запущен';
+        }
 
         // Map
         const mapName = formatMapName(d.map);
         document.getElementById('overview-map').innerText = mapName;
         document.getElementById('overview-map-sub').innerText = d.map;
 
-        // Time
+        // Time of day is owned by the sidebar badge and the Time screen.
         currentInGameTime = d.time;
         isFrozen = d.frozen;
-        document.getElementById('nav-time-badge').innerText = d.time;
-        document.getElementById('overview-time').innerText = d.time;
-        document.getElementById('time-hero-clock').innerText = d.time;
+        const navTime = document.getElementById('nav-time-badge');
+        if (navTime) navTime.innerText = d.time;
+        const timeHero = document.getElementById('time-hero-clock');
+        if (timeHero) timeHero.innerText = d.time;
 
-        const frLabel = d.frozen ? 'ЗАМОРОЖЕНО' : 'СИНХРОНИЗИРОВАНО';
-        document.getElementById('overview-frozen-label').innerText = frLabel;
-        document.getElementById('btn-time-freeze-toggle').innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
-        document.getElementById('btn-quick-freeze').innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
+        const freezeToggle = document.getElementById('btn-time-freeze-toggle');
+        if (freezeToggle) freezeToggle.innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
+        const quickFreeze = document.getElementById('btn-quick-freeze');
+        if (quickFreeze) quickFreeze.innerText = d.frozen ? 'Разморозить время' : 'Заморозить время';
 
         updatePhaseBadge(d.time);
+        updateStatusRace(d.race);
 
-        // Mods counts
-        const actCount = d.active_mods_count || 0;
-        const disCount = d.disabled_mods_count || 0;
-        const srvCount = d.active_server_mods || 0;
+        // Mod and plugin counts live in the sidebar badges only.
+        document.getElementById('nav-mods-count').innerText = d.active_mods_count || 0;
+        document.getElementById('nav-server-mods-count').innerText = d.active_server_mods || 0;
 
-        document.getElementById('nav-mods-count').innerText = actCount;
-        document.getElementById('nav-server-mods-count').innerText = srvCount;
-        document.getElementById('overview-mods').innerText = `${actCount} активных`;
-        document.getElementById('overview-mods-sub').innerText = `${disCount} отключено • ${srvCount} плагинов`;
+        // Hardware vitals are owned by the compact sidebar bars.
+        const sbCpuText = document.getElementById('sb-cpu-text');
+        const sbCpuBar = document.getElementById('sb-cpu-bar');
+        if (sbCpuText) sbCpuText.innerText = `${d.cpu}%`;
+        if (sbCpuBar) sbCpuBar.style.width = `${Math.min(d.cpu, 100)}%`;
 
-        // Hardware Vitals
-        document.getElementById('sb-cpu-text').innerText = `${d.cpu}%`;
-        document.getElementById('sb-cpu-bar').style.width = `${Math.min(d.cpu, 100)}%`;
-        document.getElementById('stat-cpu-val').innerText = `${d.cpu}% CPU`;
-        document.getElementById('stat-cpu-bar-fill').style.width = `${Math.min(d.cpu, 100)}%`;
-
-        document.getElementById('sb-ram-text').innerText = `${d.memory_mb} MB`;
-        document.getElementById('sb-ram-bar').style.width = `${Math.min((d.memory_mb / 2048) * 100, 100)}%`;
-        document.getElementById('stat-ram-val').innerText = `${d.memory_mb} MB RAM`;
-        document.getElementById('stat-ram-bar-fill').style.width = `${Math.min((d.memory_mb / 2048) * 100, 100)}%`;
+        const sbRamText = document.getElementById('sb-ram-text');
+        const sbRamBar = document.getElementById('sb-ram-bar');
+        if (sbRamText) sbRamText.innerText = `${d.memory_mb} MB`;
+        if (sbRamBar) sbRamBar.style.width = `${Math.min((d.memory_mb / 2048) * 100, 100)}%`;
 
         if (d.disk) {
-          document.getElementById('sb-disk-text').innerText = `${d.disk.free_str} free`;
-          document.getElementById('sb-disk-bar').style.width = `${d.disk.percent}%`;
-          if (d.disk.percent > 85) document.getElementById('sb-disk-bar').className = 'vital-fill danger';
-          else if (d.disk.percent > 70) document.getElementById('sb-disk-bar').className = 'vital-fill warning';
-
-          document.getElementById('stat-disk-val').innerText = `${d.disk.free_str} свободно`;
-          document.getElementById('stat-disk-bar-fill').style.width = `${d.disk.percent}%`;
-          document.getElementById('stat-disk-detail').innerText = `Использовано: ${d.disk.used_str} из ${d.disk.total_str} (${d.disk.percent}%)`;
+          const sbDiskText = document.getElementById('sb-disk-text');
+          const sbDiskBar = document.getElementById('sb-disk-bar');
+          if (sbDiskText) sbDiskText.innerText = `${d.disk.free_str} свободно`;
+          if (sbDiskBar) {
+            sbDiskBar.style.width = `${d.disk.percent}%`;
+            sbDiskBar.className = 'vital-fill'
+              + (d.disk.percent > 85 ? ' danger' : d.disk.percent > 70 ? ' warning' : '');
+          }
         }
-
-        document.getElementById('overview-uptime').innerText = `Uptime: ${d.uptime}`;
 
       } catch (e) {
         console.error(e);
+        currentServerStale = true;
+        const rail = document.getElementById('status-rail');
+        const stateEl = document.getElementById('status-state-text');
+        if (rail) rail.dataset.state = 'stale';
+        if (stateEl) stateEl.textContent = 'Нет связи';
+        const mobBadge = document.getElementById('mobile-status-badge');
+        const mobText = document.getElementById('mobile-status-text');
+        if (mobBadge) mobBadge.className = 'badge-status badge-stale mobile-topbar-status';
+        if (mobText) mobText.innerText = 'Нет связи';
+        const upEl = document.getElementById('status-hero-uptime');
+        if (upEl) upEl.innerText = 'данные устарели';
       } finally {
         statusInFlight = false;
       }
@@ -2348,7 +2682,7 @@
       let phase = 'ДЕНЬ';
       if (h >= 0 && h < 5) phase = 'ПОЛНОЧЬ';
       else if (h >= 5 && h < 8) phase = 'РАССВЕТ';
-      else if (h >= 8 && h < 17) phase = 'ПОЛДЕНЬ';
+      else if (h >= 8 && h < 17) phase = 'ДЕНЬ';
       else if (h >= 17 && h < 20) phase = 'ЗАКАТ';
       else if (h >= 20) phase = 'СУМЕРКИ';
 
@@ -2361,6 +2695,10 @@
 
     // Server Actions
     async function serverAction(action, btn) {
+      if (currentServerStale) {
+        toast('Нет связи с панелью — действие отменено', 'error');
+        return;
+      }
       if (action === 'start' && currentServerOnline) {
         toast('Сервер уже запущен', 'info');
         return;
@@ -3112,6 +3450,7 @@
     // Incremental renderer: appends only new lines, keeps existing nodes intact so
     // text selection survives polling, and caps the node count by trimming the top.
     const logRenderState = new WeakMap();
+    let logQuery = '';
 
     function logLineClass(line) {
       let cls = 'log-line';
@@ -3192,19 +3531,39 @@
       }
 
       logRenderState.set(term, { lines: nextLines });
+
+      if (term.id === 'terminalLog' && logQuery) applyLogFilter(term);
     }
 
-    function setLogLive(badgeId, textId, paused) {
+    function applyLogFilter(term) {
+      if (!term) return;
+      const q = logQuery.trim().toLowerCase();
+      term.querySelectorAll('.log-line').forEach(row => {
+        row.hidden = !!q && !row.textContent.toLowerCase().includes(q);
+      });
+    }
+
+    function onLogSearchInput(value) {
+      logQuery = value || '';
+      applyLogFilter(document.getElementById('terminalLog'));
+    }
+
+    function setLogLive(badgeId, textId, state) {
       const badge = document.getElementById(badgeId);
       const text = document.getElementById(textId);
-      if (badge) badge.classList.toggle('is-paused', !!paused);
-      if (text) text.textContent = paused ? 'ПАУЗА' : 'LIVE';
+      const isError = state === 'error';
+      const isPaused = state === 'paused';
+      if (badge) {
+        badge.classList.toggle('is-paused', isPaused);
+        badge.classList.toggle('is-error', isError);
+      }
+      if (text) text.textContent = isError ? 'НЕТ СВЯЗИ' : isPaused ? 'ПАУЗА' : 'LIVE';
     }
 
     function setLogUpdated(elId) {
       const el = document.getElementById(elId);
       if (el) {
-        el.textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU', {
+        el.textContent = 'обновлено в ' + new Date().toLocaleTimeString('ru-RU', {
           hour: '2-digit', minute: '2-digit', second: '2-digit'
         });
       }
@@ -3215,27 +3574,78 @@
       try {
         const d = await api('/api/logs?lines=20');
         appendLogLines(document.getElementById('statusLogPreview'), (d.lines || []).slice(-14), 30);
-        setLogLive('statusLogState', 'statusLogStateText', false);
+        setLogLive('statusLogState', 'statusLogStateText', 'live');
+        setLogUpdated('statusLogUpdated');
       } catch (e) {
-        setLogLive('statusLogState', 'statusLogStateText', true);
+        setLogLive('statusLogState', 'statusLogStateText', 'error');
         console.error(e);
       }
     }
 
-    async function sendQuickChatFromStatus() {
-      const inp = document.getElementById('quickChatInput');
-      const msg = inp.value.trim();
-      if (!msg) return;
-      try {
-        await fetch('/api/chat', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({message: msg})
+    function renderChatFeed() {
+      const feed = document.getElementById('chatFeed');
+      if (!feed) return;
+
+      const sig = `${chatIncoming.length}:${chatIncoming[chatIncoming.length - 1] || ''}|${chatSent.length}:${chatSent[chatSent.length - 1] || ''}`;
+      if (feed.dataset.renderSig === sig) return;
+      feed.dataset.renderSig = sig;
+
+      const frag = document.createDocumentFragment();
+      chatIncoming.forEach(line => {
+        const row = document.createElement('div');
+        row.className = logLineClass(line);
+        row.textContent = line;
+        frag.appendChild(row);
+      });
+
+      if (chatSent.length) {
+        const divider = document.createElement('div');
+        divider.className = 'chat-divider';
+        divider.textContent = 'Отправлено с панели';
+        frag.appendChild(divider);
+        chatSent.forEach(line => {
+          const row = document.createElement('div');
+          row.className = 'log-line log-chat';
+          row.textContent = line;
+          frag.appendChild(row);
         });
-        toast('Сообщение отправлено в чат', 'success');
-        inp.value = '';
+      }
+
+      feed.textContent = '';
+      feed.appendChild(frag);
+      feed.dataset.empty = (chatIncoming.length || chatSent.length) ? '0' : '1';
+      feed.scrollTop = feed.scrollHeight;
+
+      const meta = document.getElementById('chatFeedMeta');
+      if (meta) {
+        const count = chatIncoming.length;
+        if (count) {
+          const word = count % 10 === 1 && count % 100 !== 11
+            ? 'строка'
+            : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 10 || count % 100 >= 20)
+              ? 'строки'
+              : 'строк';
+          meta.textContent = `последние ${count} ${word} из server.log`;
+        } else {
+          meta.textContent = 'входящие сообщения появятся здесь';
+        }
+      }
+    }
+
+    async function fetchChatFeed() {
+      if (chatFeedInFlight) return;
+      chatFeedInFlight = true;
+      try {
+        const d = await api('/api/logs?lines=200');
+        chatIncoming = (d.lines || [])
+          .map(line => String(line))
+          .filter(line => line.includes('[CHAT]'))
+          .slice(-60);
+        renderChatFeed();
       } catch (e) {
-        toast('Ошибка отправки сообщения', 'error');
+        // Keep the last good feed on screen while the server is unreachable.
+      } finally {
+        chatFeedInFlight = false;
       }
     }
 
@@ -3244,15 +3654,18 @@
       const msg = inp.value.trim();
       if (!msg) return;
       try {
-        await fetch('/api/chat', {
+        await api('/api/chat', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({message: msg})
         });
+        chatSent.push(`Сервер: ${msg}`);
+        if (chatSent.length > 50) chatSent.shift();
+        renderChatFeed();
         toast('Сообщение отправлено в чат', 'success');
         inp.value = '';
       } catch (e) {
-        toast('Ошибка отправки', 'error');
+        toast(`Ошибка отправки: ${e.message}`, 'error');
       }
     }
 
@@ -3261,19 +3674,27 @@
       sendChatMessage();
     }
 
-    // Full Console & Logs
+    // Full console and log stream.
     let logsInFlight = false;
+    let logsPaused = false;
+
+    function toggleLogPause(btn) {
+      logsPaused = !logsPaused;
+      if (btn) btn.textContent = logsPaused ? 'Продолжить' : 'Пауза';
+      setLogLive('logStateBadge', 'logStateText', logsPaused ? 'paused' : 'live');
+      if (!logsPaused) fetchLogs();
+    }
 
     async function fetchLogs() {
-      if (logsInFlight) return;
+      if (logsPaused || logsInFlight) return;
       logsInFlight = true;
       try {
         const d = await api('/api/logs?lines=150');
         appendLogLines(document.getElementById('terminalLog'), d.lines || [], 320);
-        setLogLive('logStateBadge', 'logStateText', false);
+        setLogLive('logStateBadge', 'logStateText', 'live');
         setLogUpdated('logUpdatedAt');
       } catch (e) {
-        setLogLive('logStateBadge', 'logStateText', true);
+        setLogLive('logStateBadge', 'logStateText', 'error');
         console.error(e);
       } finally {
         logsInFlight = false;
@@ -3283,6 +3704,7 @@
     setInterval(() => {
       if (document.getElementById('pane-logs').classList.contains('active')) fetchLogs();
       if (document.getElementById('pane-status').classList.contains('active')) fetchStatusLogs();
+      if (document.getElementById('pane-chat').classList.contains('active')) fetchChatFeed();
     }, 2500);
 
     async function sendConsoleCmd() {
@@ -3290,7 +3712,7 @@
       const cmd = inp.value.trim();
       if (!cmd) return;
       try {
-        await fetch('/api/console', {
+        await api('/api/console', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({command: cmd})
@@ -3299,7 +3721,7 @@
         inp.value = '';
         setTimeout(fetchLogs, 500);
       } catch (e) {
-        toast('Ошибка отправки команды', 'error');
+        toast(`Ошибка отправки команды: ${e.message}`, 'error');
       }
     }
 
@@ -3544,25 +3966,6 @@
     }
 
     let eventsStatusInFlight = false;
-
-    const EVENT_PHASE_LABELS = {
-      idle: 'Ожидание',
-      countdown: 'Отсчёт перед стартом',
-      racing: 'Идёт заезд',
-      finished: 'Финиш'
-    };
-    const EVENT_PHASE_BADGES = {
-      idle: 'Ожидание',
-      countdown: 'Отсчёт',
-      racing: 'Заезд',
-      finished: 'Финиш'
-    };
-    const EVENT_PHASE_HINTS = {
-      idle: 'Заезд не запущен',
-      countdown: 'Приготовьтесь — старт скоро',
-      racing: 'Гонка идёт',
-      finished: 'Заезд завершён'
-    };
 
     function formatRaceClock(totalSeconds) {
       const total = Math.max(0, Math.round(Number(totalSeconds) || 0));

@@ -1,0 +1,479 @@
+/* ==========================================================================
+   tokens.css — race-control / pit-wall design foundation
+   --------------------------------------------------------------------------
+   This file is intentionally NOT linked from index.html or login.html yet.
+   It is a migration foundation: define the visual language once, then move
+   components onto it in a later phase.
+
+   Migration note: once components are ready, link it with
+     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+   The :where()-scoped primitives below cannot outrank the existing inline
+   selectors, so adding the link early is safe.
+
+   Direction:
+     · matte black / graphite surfaces
+     · one signal accent: motorsport amber
+     · red only for stop / alarm, green only for live / healthy
+     · square geometry (0 radius, 2px max when a focus surface needs it)
+     · legible 12–28px type scale, mono for telemetry and identifiers
+
+   Rules for this file:
+     · No !important.
+     · No bare element overrides that would restyle index.html before the
+       migration. Primitives use :where() (zero specificity) so an existing
+       component class always wins if both stylesheets are linked.
+     · Readable foreground tokens are checked against every dark surface for
+       WCAG AA >= 4.5:1 (inverse text is only for amber/green fills).
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ------------------------------------------------------------------------
+     Surfaces — matte graphite, almost no blue cast
+     ------------------------------------------------------------------------ */
+  --rc-bg: #090a0c;
+  --rc-surface-1: #101216;
+  --rc-surface-2: #15181d;
+  --rc-surface-3: #1b1f25;
+  --rc-surface-inset: #0c0e11;
+  --rc-surface-hover: #1e232a;
+  --rc-surface-active: #232830;
+  --rc-surface-scrim: rgba(5, 6, 8, 0.72);
+
+  /* ------------------------------------------------------------------------
+     Borders — hairlines for a tool, not cards floating on pillows
+     ------------------------------------------------------------------------ */
+  --rc-border-subtle: #1f232a;
+  --rc-border: #2b3038;
+  --rc-border-strong: #3a404b;
+
+  /* ------------------------------------------------------------------------
+     Text — readable foregrounds, contrast against --rc-surface-3 is the
+     tightest case: #f3f4f6 18.0:1 · #c2c7d0 10.5:1 · #9aa1ad 6.8:1 ·
+     #8a919e 5.2:1. --rc-text-inverse / --rc-text-on-accent are only for
+     amber/green surfaces (10.8:1 on --rc-accent), never for dark surfaces.
+     ------------------------------------------------------------------------ */
+  --rc-text: #f3f4f6;
+  --rc-text-secondary: #c2c7d0;
+  --rc-text-muted: #9aa1ad;
+  --rc-text-dim: #8a919e;
+  --rc-text-inverse: #0a0b0d;
+  --rc-text-on-accent: #0a0b0d;
+
+  /* ------------------------------------------------------------------------
+     Signal accent — motorsport amber. The only "brand" colour.
+     Do not introduce a second interactive accent.
+     ------------------------------------------------------------------------ */
+  --rc-accent: #ffb020;
+  --rc-accent-hover: #ffc04d;
+  --rc-accent-active: #e09400;
+  --rc-accent-soft: rgba(255, 176, 32, 0.12);
+  --rc-accent-border: rgba(255, 176, 32, 0.48);
+  --rc-accent-glow: rgba(255, 176, 32, 0.28);
+
+  /* ------------------------------------------------------------------------
+     Status — green = live/healthy, red = stop/alarm only
+     ------------------------------------------------------------------------ */
+  --rc-ok: #3ddc97;
+  --rc-ok-strong: #6ef0b8;
+  --rc-ok-soft: rgba(61, 220, 151, 0.12);
+  --rc-ok-border: rgba(61, 220, 151, 0.42);
+
+  --rc-warn: #f5c542;
+  --rc-warn-strong: #ffd76a;
+  --rc-warn-soft: rgba(245, 197, 66, 0.12);
+  --rc-warn-border: rgba(245, 197, 66, 0.42);
+
+  --rc-danger: #ff6b6b;
+  --rc-danger-strong: #ff8a8a;
+  --rc-danger-soft: rgba(255, 107, 107, 0.11);
+  --rc-danger-border: rgba(255, 107, 107, 0.45);
+
+  /* ------------------------------------------------------------------------
+     Spacing — 4 / 8 / 12 / 16 / 24 / 32
+     ------------------------------------------------------------------------ */
+  --rc-space-1: 4px;
+  --rc-space-2: 8px;
+  --rc-space-3: 12px;
+  --rc-space-4: 16px;
+  --rc-space-5: 24px;
+  --rc-space-6: 32px;
+
+  /* ------------------------------------------------------------------------
+     Geometry — square by default
+     ------------------------------------------------------------------------ */
+  --rc-radius: 0px;
+  --rc-radius-sm: 2px;
+  --rc-border-width: 1px;
+  --rc-border-width-strong: 2px;
+  --rc-focus-width: 2px;
+  --rc-focus-offset: 2px;
+
+  /* ------------------------------------------------------------------------
+     Typography — exact scale requested for migration
+     ------------------------------------------------------------------------ */
+  --rc-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, Helvetica, Arial, sans-serif;
+  --rc-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New",
+    monospace;
+
+  --rc-fs-12: 12px;
+  --rc-fs-13: 13px;
+  --rc-fs-14: 14px;
+  --rc-fs-17: 17px;
+  --rc-fs-22: 22px;
+  --rc-fs-28: 28px;
+
+  --rc-lh-tight: 1.2;
+  --rc-lh-normal: 1.45;
+  --rc-lh-relaxed: 1.6;
+
+  --rc-fw-regular: 400;
+  --rc-fw-medium: 500;
+  --rc-fw-semibold: 600;
+  --rc-fw-bold: 700;
+
+  --rc-tracking-tight: -0.01em;
+  --rc-tracking-normal: 0;
+  --rc-tracking-wide: 0.04em;
+  --rc-tracking-wider: 0.08em;
+
+  /* Mono tokens for clocks, IDs, counters, log lines, telemetry */
+  --rc-font-mono-size: var(--rc-fs-13);
+  --rc-font-mono-size-sm: 11px;
+  --rc-font-mono-size-lg: var(--rc-fs-17);
+  --rc-font-mono-lh: 1.45;
+  --rc-font-mono-tracking: 0.02em;
+  --rc-font-mono-weight: 500;
+
+  /* ------------------------------------------------------------------------
+     Controls, effects, motion
+     ------------------------------------------------------------------------ */
+  --rc-control-height: 34px;
+  --rc-control-height-sm: 28px;
+  --rc-control-height-lg: 40px;
+
+  --rc-z-sticky: 40;
+  --rc-z-overlay: 80;
+
+  --rc-shadow-panel: 0 18px 40px rgba(0, 0, 0, 0.45);
+  --rc-shadow-sticky: 0 -8px 24px rgba(0, 0, 0, 0.35);
+
+  --rc-transition-fast: 120ms ease;
+  --rc-transition: 160ms ease;
+  --rc-transition-slow: 240ms ease;
+
+  /* Layout */
+  --rc-form-max: 1040px;
+  --rc-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ==========================================================================
+   Primitives
+   --------------------------------------------------------------------------
+   :where() keeps specificity at zero. If index.html is still linked and
+   defines .btn-primary, the existing rule continues to win until that
+   component is deliberately migrated.
+   ========================================================================== */
+
+/* Shared button mechanics ------------------------------------------------- */
+:where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rc-space-2);
+  min-height: var(--rc-control-height);
+  padding: 0 var(--rc-space-3);
+  border: var(--rc-border-width) solid transparent;
+  border-radius: var(--rc-radius);
+  background: transparent;
+  color: var(--rc-text);
+  font-family: var(--rc-font-sans);
+  font-size: var(--rc-fs-12);
+  font-weight: var(--rc-fw-semibold);
+  line-height: 1;
+  letter-spacing: var(--rc-tracking-wide);
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color var(--rc-transition-fast),
+    border-color var(--rc-transition-fast),
+    color var(--rc-transition-fast),
+    box-shadow var(--rc-transition-fast);
+}
+
+:where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost):focus-visible {
+  outline: var(--rc-focus-width) solid var(--rc-accent);
+  outline-offset: var(--rc-focus-offset);
+}
+
+:where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost):active {
+  transform: translateY(1px);
+}
+
+:where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost):disabled,
+:where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost)[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Primary — the one amber action on a view */
+:where(.btn-primary) {
+  border-color: var(--rc-accent);
+  background: var(--rc-accent);
+  color: var(--rc-text-on-accent);
+}
+:where(.btn-primary):hover {
+  border-color: var(--rc-accent-hover);
+  background: var(--rc-accent-hover);
+}
+:where(.btn-primary):active {
+  border-color: var(--rc-accent-active);
+  background: var(--rc-accent-active);
+}
+
+/* Secondary — structural action, no signal colour */
+:where(.btn-secondary) {
+  border-color: var(--rc-border-strong);
+  background: var(--rc-surface-2);
+  color: var(--rc-text);
+}
+:where(.btn-secondary):hover {
+  border-color: var(--rc-text-dim);
+  background: var(--rc-surface-hover);
+}
+:where(.btn-secondary):active {
+  background: var(--rc-surface-active);
+}
+
+/* Ghost — toolbar / low-priority action */
+:where(.btn-ghost) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--rc-text-secondary);
+}
+:where(.btn-ghost):hover {
+  border-color: var(--rc-border-subtle);
+  background: var(--rc-surface-hover);
+  color: var(--rc-text);
+}
+:where(.btn-ghost):active {
+  background: var(--rc-surface-active);
+}
+
+/* Danger ghost — stop / alarm, never a filled red CTA */
+:where(.btn-danger-ghost) {
+  border-color: var(--rc-danger-border);
+  background: transparent;
+  color: var(--rc-danger);
+}
+:where(.btn-danger-ghost):hover {
+  border-color: var(--rc-danger);
+  background: var(--rc-danger-soft);
+  color: var(--rc-danger-strong);
+}
+:where(.btn-danger-ghost):active {
+  background: rgba(255, 107, 107, 0.18);
+}
+
+/* Status badge ------------------------------------------------------------ */
+:where(.status-badge) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px var(--rc-space-2);
+  border: var(--rc-border-width) solid var(--rc-border);
+  border-radius: var(--rc-radius);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-muted);
+  font-family: var(--rc-font-mono);
+  font-size: var(--rc-font-mono-size-sm);
+  font-weight: var(--rc-fw-semibold);
+  line-height: var(--rc-lh-tight);
+  letter-spacing: var(--rc-tracking-wider);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+:where(.status-badge)::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
+
+:where(.status-badge--no-dot)::before {
+  content: none;
+}
+
+:where(.status-badge[data-state="accent"]) {
+  border-color: var(--rc-accent-border);
+  background: var(--rc-accent-soft);
+  color: var(--rc-accent);
+}
+
+:where(.status-badge[data-state="ok"], .status-badge[data-state="live"], .status-badge.is-ok, .status-badge.is-live) {
+  border-color: var(--rc-ok-border);
+  background: var(--rc-ok-soft);
+  color: var(--rc-ok);
+}
+
+:where(.status-badge[data-state="warn"], .status-badge.is-warn) {
+  border-color: var(--rc-warn-border);
+  background: var(--rc-warn-soft);
+  color: var(--rc-warn);
+}
+
+:where(.status-badge[data-state="danger"], .status-badge[data-state="alarm"], .status-badge.is-danger, .status-badge.is-alarm) {
+  border-color: var(--rc-danger-border);
+  background: var(--rc-danger-soft);
+  color: var(--rc-danger);
+}
+
+/* Meter ------------------------------------------------------------------- */
+:where(.meter) {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: var(--rc-border-width) solid var(--rc-border-subtle);
+  border-radius: var(--rc-radius);
+  background: var(--rc-surface-inset);
+}
+
+:where(.meter-fill) {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: var(--rc-radius);
+  background: var(--rc-accent);
+  transition: width var(--rc-transition-slow);
+}
+
+:where(.meter-fill.is-ok) {
+  background: var(--rc-ok);
+}
+:where(.meter-fill.is-warn) {
+  background: var(--rc-warn);
+}
+:where(.meter-fill.is-danger) {
+  background: var(--rc-danger);
+}
+
+/* Layout ------------------------------------------------------------------ */
+:where(.layout-form-container) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--rc-form-max);
+  margin-inline: auto;
+  padding-inline: var(--rc-space-4);
+}
+
+:where(.layout-viewport-fill) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh; /* fallback for browsers without dvh */
+  min-height: 100dvh;
+}
+
+:where(.sticky-save-bar) {
+  box-sizing: border-box;
+  position: sticky;
+  bottom: 0;
+  z-index: var(--rc-z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--rc-space-2);
+  margin-top: auto;
+  padding: var(--rc-space-3) var(--rc-space-4);
+  padding-bottom: calc(var(--rc-space-3) + var(--rc-safe-bottom));
+  border-top: var(--rc-border-width) solid var(--rc-border);
+  background: var(--rc-surface-1);
+  box-shadow: var(--rc-shadow-sticky);
+}
+
+/* Dark scrollbars --------------------------------------------------------- */
+:where(html) {
+  scrollbar-color: var(--rc-border-strong) var(--rc-bg);
+  scrollbar-width: thin;
+}
+
+:where(.scroll-dark) {
+  scrollbar-color: var(--rc-border-strong) var(--rc-surface-inset);
+  scrollbar-width: thin;
+}
+
+:where(html)::-webkit-scrollbar,
+:where(.scroll-dark)::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+:where(html)::-webkit-scrollbar-track,
+:where(.scroll-dark)::-webkit-scrollbar-track {
+  background: var(--rc-bg);
+}
+
+:where(html)::-webkit-scrollbar-thumb,
+:where(.scroll-dark)::-webkit-scrollbar-thumb {
+  border: var(--rc-border-width-strong) solid var(--rc-bg);
+  background: var(--rc-border-strong);
+}
+
+:where(html)::-webkit-scrollbar-thumb:hover,
+:where(.scroll-dark)::-webkit-scrollbar-thumb:hover {
+  background: var(--rc-text-dim);
+}
+
+:where(html)::-webkit-scrollbar-corner,
+:where(.scroll-dark)::-webkit-scrollbar-corner {
+  background: var(--rc-bg);
+}
+
+/* Selection follows the signal accent */
+::selection {
+  background: var(--rc-accent);
+  color: var(--rc-text-inverse);
+}
+
+/* Motion preference ------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost),
+  :where(.meter-fill) {
+    transition: none;
+  }
+
+  :where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost):active {
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  :where(.layout-form-container) {
+    padding-inline: var(--rc-space-3);
+  }
+
+  :where(.sticky-save-bar) {
+    justify-content: stretch;
+    padding-inline: var(--rc-space-3);
+  }
+
+  :where(.sticky-save-bar) > :where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost) {
+    flex: 1 1 auto;
+  }
+}

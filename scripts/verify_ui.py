@@ -1,0 +1,1304 @@
+#!/usr/bin/env python3
+"""Visual / interaction audit for the BeamMP race-control dashboard.
+
+Fixes the usual pitfalls of the first Gemini draft:
+  * never waits for ``networkidle`` (the dashboard polls /api/status every 2 s)
+  * logs in through the real username/password form, then proves the session
+  * separates expected auth failures (401 before login, polling 401 after
+    logout) from real console / HTTP errors
+  * audits each viewport independently and exits non-zero on hard failures
+
+Run:
+    python scripts/verify_ui.py --url http://192.168.1.10:8080
+    DASH_PASS=secret python scripts/verify_ui.py --user ladmin
+
+Dependencies:
+    pip install -r scripts/requirements-ui-audit.txt
+    python -m playwright install chromium
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+VIEWPORTS = (
+    ("1920x1080", 1920, 1080),
+    ("1280x800", 1280, 800),
+    ("390x844", 390, 844),
+)
+
+# Text nodes inside these elements are not user-facing prose.
+SKIP_TAGS = (
+    "SCRIPT",
+    "STYLE",
+    "NOSCRIPT",
+    "TEMPLATE",
+    "SVG",
+    "CANVAS",
+    "IFRAME",
+    "OBJECT",
+    "SELECT",
+    "OPTION",
+    "OPTGROUP",
+    "TEXTAREA",
+)
+
+# ---------------------------------------------------------------------------
+# Browser-side audit. Kept as one self-contained function so it runs inside
+# page.evaluate() and does not depend on anything from Python.
+# ---------------------------------------------------------------------------
+JS_AUDIT = r"""
+(args) => {
+  "use strict";
+
+  const vw = Number(args.vw) || window.innerWidth;
+  const summary = {};
+
+  const visible = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") return false;
+    if (parseFloat(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+
+  const intersectsViewport = (el) => {
+    if (!visible(el)) return false;
+    const r = el.getBoundingClientRect();
+    return r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh;
+  };
+
+  const label = (el) => {
+    const tag = (el.tagName || "").toLowerCase();
+    if (el.id) return tag + "#" + el.id;
+    const cls = typeof el.className === "string"
+      ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".")
+      : "";
+    return cls ? tag + "." + cls : tag;
+  };
+
+  const textOf = (el) => {
+    const tag = (el.tagName || "").toUpperCase();
+    let text = "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      text = el.value || "";
+    } else {
+      text = el.innerText || el.textContent || "";
+    }
+    return String(text).replace(/\s+/g, " ").trim();
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 1. Horizontal overflow                                              */
+  /* ------------------------------------------------------------------ */
+  const docEl = document.documentElement;
+  const bodyEl = document.body;
+  const scrollWidth = Math.max(
+    docEl ? (docEl.scrollWidth || 0) : 0,
+    bodyEl ? (bodyEl.scrollWidth || 0) : 0
+  );
+  const clientWidth = docEl ? (docEl.clientWidth || vw) : vw;
+  const overflowBy = Math.max(0, scrollWidth - clientWidth);
+  let scrollable = overflowBy > 2;
+  try {
+    if (bodyEl && getComputedStyle(bodyEl).overflowX === "hidden") scrollable = false;
+    if (docEl && getComputedStyle(docEl).overflowX === "hidden") scrollable = false;
+  } catch (e) { /* ignore */ }
+
+  const overflowOffenders = [];
+  if (overflowBy > 2 && bodyEl) {
+    const nodes = bodyEl.querySelectorAll("*");
+    for (let i = 0; i < nodes.length && overflowOffenders.length < 10; i += 1) {
+      const el = nodes[i];
+      if (!visible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.right > vw + 2 || r.left < -2) {
+        overflowOffenders.push({
+          element: label(el),
+          left: Math.round(r.left),
+          right: Math.round(r.right),
+          width: Math.round(r.width)
+        });
+      }
+    }
+  }
+
+  summary.overflow = {
+    viewport_width: vw,
+    client_width: clientWidth,
+    scroll_width: scrollWidth,
+    overflow_by: overflowBy,
+    scrollable: scrollable,
+    offenders: overflowOffenders
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 2. Uppercase headings / buttons                                     */
+  /* ------------------------------------------------------------------ */
+  const isUppercaseText = (text) => {
+    const letters = (text.match(/[A-Za-z\u0400-\u04FF]/g) || []).length;
+    return letters >= 2 && text === text.toUpperCase();
+  };
+
+  const inspectUppercase = (el) => {
+    if (!intersectsViewport(el)) return null;
+    const text = textOf(el);
+    if (!text) return null;
+    const css = getComputedStyle(el).textTransform === "uppercase";
+    const raw = isUppercaseText(text);
+    if (!css && !raw) return null;
+    return {
+      element: label(el),
+      text: text.slice(0, 80),
+      css_text_transform: css,
+      text_already_uppercase: raw
+    };
+  };
+
+  const headingEls = Array.from(document.querySelectorAll("h1, h2"));
+  const buttonEls = Array.from(new Set(Array.from(document.querySelectorAll(
+    "button, [role='button'], input[type='button'], input[type='submit']"
+  ))));
+
+  const uppercaseHeadings = headingEls.map(inspectUppercase).filter(Boolean);
+  const uppercaseButtons = buttonEls.map(inspectUppercase).filter(Boolean);
+
+  summary.uppercase = {
+    heading_count: uppercaseHeadings.length,
+    button_count: uppercaseButtons.length,
+    headings: uppercaseHeadings,
+    buttons: uppercaseButtons
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 3. Solid red / blue buttons                                         */
+  /* ------------------------------------------------------------------ */
+  const parseColor = (value) => {
+    if (!value) return null;
+    const text = String(value).trim().toLowerCase();
+    if (text === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+    const m = text.match(
+      /^rgba?\(\s*([+-]?\d*\.?\d+)[,\s]+([+-]?\d*\.?\d+)[,\s]+([+-]?\d*\.?\d+)(?:\s*[,/]\s*([+-]?\d*\.?\d+)(%)?)?\s*\)$/
+    );
+    if (!m) return null;
+    let alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
+    if (m[5] === "%") alpha /= 100;
+    return {
+      r: parseFloat(m[1]),
+      g: parseFloat(m[2]),
+      b: parseFloat(m[3]),
+      a: Math.max(0, Math.min(1, alpha))
+    };
+  };
+
+  const rgbToHsl = (r, g, b) => {
+    const rr = r / 255;
+    const gg = g / 255;
+    const bb = b / 255;
+    const max = Math.max(rr, gg, bb);
+    const min = Math.min(rr, gg, bb);
+    const l = (max + min) / 2;
+    let h = 0;
+    let s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === rr) h = (gg - bb) / d + (gg < bb ? 6 : 0);
+      else if (max === gg) h = (bb - rr) / d + 2;
+      else h = (rr - gg) / d + 4;
+      h *= 60;
+    }
+    return { h: h, s: s, l: l };
+  };
+
+  let redCount = 0;
+  let blueCount = 0;
+  const solidSamples = [];
+
+  buttonEls.forEach((el) => {
+    if (!intersectsViewport(el)) return;
+    const cs = getComputedStyle(el);
+    if (cs.backgroundImage && cs.backgroundImage !== "none") return;
+    const color = parseColor(cs.backgroundColor);
+    if (!color || color.a < 0.85) return;
+
+    const hsl = rgbToHsl(color.r, color.g, color.b);
+    let kind = null;
+    if (hsl.s >= 0.35 && hsl.l >= 0.12 && hsl.l <= 0.72 && (hsl.h <= 18 || hsl.h >= 342)) {
+      kind = "red";
+    } else if (hsl.s >= 0.30 && hsl.l >= 0.12 && hsl.l <= 0.78 && hsl.h >= 195 && hsl.h <= 265) {
+      kind = "blue";
+    }
+    if (!kind) return;
+
+    if (kind === "red") redCount += 1;
+    else blueCount += 1;
+
+    if (solidSamples.length < 20) {
+      solidSamples.push({
+        element: label(el),
+        kind: kind,
+        text: textOf(el).slice(0, 60),
+        background: cs.backgroundColor
+      });
+    }
+  });
+
+  summary.solid_buttons = {
+    red_count: redCount,
+    blue_count: blueCount,
+    samples: solidSamples
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 4. Stretched single-line inputs (desktop only)                      */
+  /* ------------------------------------------------------------------ */
+  const stretched = [];
+  if (vw >= 1024) {
+    const inputs = Array.from(document.querySelectorAll("input, select"));
+    inputs.forEach((el) => {
+      const tag = (el.tagName || "").toUpperCase();
+      const type = String(el.getAttribute("type") || (tag === "SELECT" ? "select" : "text")).toLowerCase();
+      if (tag === "INPUT" && [
+        "hidden", "checkbox", "radio", "range", "color", "file",
+        "button", "submit", "reset", "image"
+      ].includes(type)) return;
+      if (!intersectsViewport(el)) return;
+
+      const r = el.getBoundingClientRect();
+      if (r.width > 720 && r.height <= 60) {
+        stretched.push({
+          element: label(el),
+          type: type,
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          name: el.getAttribute("name") || "",
+          placeholder: String(el.getAttribute("placeholder") || "").slice(0, 60)
+        });
+      }
+    });
+  }
+
+  summary.stretched_inputs = {
+    threshold_px: 720,
+    applies: vw >= 1024,
+    count: stretched.length,
+    samples: stretched.slice(0, 20)
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 5. Basic WCAG contrast for visible text                             */
+  /* ------------------------------------------------------------------ */
+  const toLinear = (channel) => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const luminance = (color) =>
+    0.2126 * toLinear(color.r) + 0.7152 * toLinear(color.g) + 0.0722 * toLinear(color.b);
+  const contrastRatio = (a, b) => {
+    const la = luminance(a);
+    const lb = luminance(b);
+    const hi = Math.max(la, lb);
+    const lo = Math.min(la, lb);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const blend = (fg, bg) => {
+    const a = fg.a + bg.a * (1 - fg.a);
+    if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+    return {
+      r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+      g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+      b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+      a: a
+    };
+  };
+  const cssRgb = (c) =>
+    "rgb(" + Math.round(c.r) + ", " + Math.round(c.g) + ", " + Math.round(c.b) + ")";
+
+  const bgCache = new WeakMap();
+  const effectiveBackground = (el) => {
+    if (bgCache.has(el)) return bgCache.get(el);
+
+    const chain = [];
+    let node = el;
+    let uncertain = false;
+    while (node && node.nodeType === 1) {
+      const cs = getComputedStyle(node);
+      if (cs.backgroundImage && cs.backgroundImage !== "none") uncertain = true;
+      const color = parseColor(cs.backgroundColor);
+      if (color) chain.push(color);
+      node = node.parentElement;
+    }
+
+    // The browser canvas is white unless an opaque ancestor paints over it.
+    let bg = { r: 255, g: 255, b: 255, a: 1 };
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+      bg = blend(chain[i], bg);
+    }
+    const result = { color: bg, uncertain: uncertain };
+    bgCache.set(el, result);
+    return result;
+  };
+
+  const infoCache = new WeakMap();
+  const textInfo = (el) => {
+    if (infoCache.has(el)) return infoCache.get(el);
+    let info = null;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") {
+        infoCache.set(el, null);
+        return null;
+      }
+      if (el.closest("[aria-hidden='true']")) {
+        infoCache.set(el, null);
+        return null;
+      }
+      if (el.closest("button:disabled, input:disabled, select:disabled, textarea:disabled, [disabled], [aria-disabled='true']")) {
+        infoCache.set(el, null);
+        return null;
+      }
+
+      let fg = parseColor(cs.color);
+      if (!fg || fg.a <= 0.02) {
+        infoCache.set(el, null);
+        return null;
+      }
+
+      const opacity = parseFloat(cs.opacity);
+      if (opacity >= 0 && opacity < 1) {
+        fg = { r: fg.r, g: fg.g, b: fg.b, a: fg.a * opacity };
+      }
+
+      const background = effectiveBackground(el);
+      const flattened = blend(fg, background.color);
+      const ratio = contrastRatio(flattened, background.color);
+      const fontSize = parseFloat(cs.fontSize) || 14;
+      const fontWeight = parseInt(cs.fontWeight, 10) || 400;
+      const large = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+
+      info = {
+        color: cs.color,
+        background: background,
+        ratio: ratio,
+        font_size: fontSize,
+        font_weight: fontWeight,
+        threshold: large ? 3.0 : 4.5
+      };
+    } catch (e) {
+      info = null;
+    }
+    infoCache.set(el, info);
+    return info;
+  };
+
+  let checkedTextNodes = 0;
+  let violationCount = 0;
+  let uncertainCount = 0;
+  const violationSamples = [];
+  const uncertainSamples = [];
+  const seen = new Set();
+  const skipTags = new Set(args.skipTags);
+
+  if (bodyEl) {
+    const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || node.nodeValue.trim().length < 2) return NodeFilter.FILTER_REJECT;
+        const parent = node.parentElement;
+        if (!parent || skipTags.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+
+    let node = walker.nextNode();
+    while (node && checkedTextNodes < 6000) {
+      checkedTextNodes += 1;
+      const el = node.parentElement;
+      if (el) {
+        const info = textInfo(el);
+        if (info) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width >= 2 && rect.height >= 2) {
+            if (info.ratio + 0.01 < info.threshold) {
+              const text = node.nodeValue.replace(/\s+/g, " ").trim().slice(0, 90);
+              if (text) {
+                const key = text + "|" + info.ratio.toFixed(2) + "|" + info.color;
+                const sample = {
+                  text: text,
+                  element: label(el),
+                  color: info.color,
+                  background: cssRgb(info.background.color),
+                  font_size: info.font_size,
+                  font_weight: info.font_weight,
+                  ratio: Math.round(info.ratio * 100) / 100,
+                  threshold: info.threshold
+                };
+                if (info.background.uncertain) {
+                  uncertainCount += 1;
+                  if (!seen.has("u:" + key) && uncertainSamples.length < 40) {
+                    uncertainSamples.push(sample);
+                  }
+                } else {
+                  violationCount += 1;
+                  if (!seen.has("c:" + key) && violationSamples.length < 40) {
+                    violationSamples.push(sample);
+                  }
+                }
+                seen.add((info.background.uncertain ? "u:" : "c:") + key);
+              }
+            }
+          }
+        }
+      }
+      node = walker.nextNode();
+    }
+  }
+
+  summary.contrast = {
+    checked_text_nodes: checkedTextNodes,
+    violation_count: violationCount,
+    violations: violationSamples,
+    uncertain_count: uncertainCount,
+    uncertain_violations: uncertainSamples
+  };
+
+  summary.page = {
+    title: document.title,
+    url: location.href,
+    h1_count: document.querySelectorAll("h1").length,
+    h2_count: document.querySelectorAll("h2").length
+  };
+
+  return summary;
+}
+"""
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+def iso_now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def same_origin(url: str, origin: str) -> bool:
+    try:
+        a = urlparse(url)
+        b = urlparse(origin)
+        return (a.scheme, a.netloc) == (b.scheme, b.netloc)
+    except Exception:
+        return False
+
+
+def relative_path(url: str, base_path: str) -> str:
+    """Return the app-relative path, tolerating a reverse-proxy prefix."""
+    try:
+        path = urlparse(url).path or "/"
+    except Exception:
+        return ""
+    if base_path and path.startswith(base_path):
+        path = path[len(base_path):] or "/"
+    return path
+
+
+def by_viewport(entries, viewport):
+    return [
+        item for item in entries
+        if item.get("viewport") == viewport and item.get("severity") == "hard"
+    ]
+
+
+def add_failure(failures, kind, message, **detail):
+    entry = {"kind": kind, "message": message}
+    entry.update(detail)
+    failures.append(entry)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Audit the BeamMP race-control dashboard with Playwright.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "--url",
+        default=os.environ.get("DASH_URL", "http://127.0.0.1:8080"),
+        help="Dashboard base URL",
+    )
+    parser.add_argument(
+        "--user",
+        default="ladmin",
+        help="Dashboard username",
+    )
+    parser.add_argument(
+        "--password",
+        default=os.environ.get("DASH_PASS"),
+        help="Dashboard password (default: DASH_PASS environment variable)",
+    )
+    parser.add_argument(
+        "--out",
+        default="artifacts/ui-audit",
+        help="Output directory for report.json and screenshots",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=30000,
+        help="Playwright timeout in milliseconds",
+    )
+    parser.add_argument(
+        "--settle-ms",
+        type=int,
+        default=1200,
+        help="Short post-load settle time in milliseconds (never networkidle)",
+    )
+    parser.add_argument(
+        "--logout-wait-ms",
+        type=int,
+        default=2600,
+        help="Time to observe polling 401s after logout",
+    )
+    parser.add_argument(
+        "--headed",
+        action="store_true",
+        help="Show the browser window",
+    )
+    parser.add_argument(
+        "--keep-session",
+        action="store_true",
+        help="Do not POST /logout at the end",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Also exit 1 for warnings (uppercase / solid red-blue buttons / external errors)",
+    )
+    args = parser.parse_args(argv)
+
+    args.url = args.url.rstrip("/")
+    if not args.password:
+        parser.error("no password supplied: use --password or set DASH_PASS")
+    return args
+
+
+# ---------------------------------------------------------------------------
+# Login / logout
+# ---------------------------------------------------------------------------
+def do_login(page, args, base, base_path, state, shots):
+    info = {
+        "ok": False,
+        "url": "",
+        "api_status": None,
+        "form_error": None,
+        "error": None,
+        "duration_ms": 0,
+    }
+    started = time.monotonic()
+    state["phase"] = "login"
+    state["viewport"] = None
+
+    try:
+        page.goto(base + "/login", wait_until="domcontentloaded", timeout=args.timeout)
+        page.wait_for_selector('input[name="username"]', state="visible", timeout=min(args.timeout, 10000))
+        page.fill('input[name="username"]', args.user)
+        page.fill('input[name="password"]', args.password)
+
+        # A plain form POST always navigates: success redirects to /, a bad
+        # password re-renders /login. Waiting for the navigation avoids a
+        # multi-second timeout on wrong credentials.
+        with page.expect_navigation(wait_until="domcontentloaded", timeout=min(args.timeout, 15000)):
+            page.click('button[type="submit"]')
+        page.wait_for_load_state("domcontentloaded", timeout=args.timeout)
+        page.wait_for_timeout(300)
+        info["url"] = page.url
+
+        if relative_path(page.url, base_path).rstrip("/") == "/login":
+            try:
+                info["form_error"] = page.locator(".error, [role='alert']").first.inner_text(timeout=1500).strip()
+            except Exception:
+                pass
+            info["error"] = "login form rejected the credentials"
+        else:
+            response = page.request.get(base + "/api/status", timeout=args.timeout)
+            info["api_status"] = response.status
+            if response.status == 200:
+                try:
+                    payload = response.json()
+                except Exception:
+                    payload = None
+                if isinstance(payload, dict) and "online" in payload:
+                    info["ok"] = True
+                    state["phase"] = "session"
+                else:
+                    info["error"] = "/api/status returned an unexpected JSON payload"
+            else:
+                info["error"] = f"/api/status returned HTTP {response.status} after login"
+
+    except Exception as exc:  # Playwright timeout included
+        info["error"] = f"{type(exc).__name__}: {exc}"
+        try:
+            info["form_error"] = page.locator(".error, [role='alert']").first.inner_text(timeout=1500).strip()
+        except Exception:
+            pass
+        try:
+            page.screenshot(
+                path=str(shots / "login-failed.png"),
+                full_page=True,
+                animations="disabled",
+                caret="hide",
+            )
+            info["screenshot"] = "screenshots/login-failed.png"
+        except Exception:
+            pass
+
+    info["duration_ms"] = int((time.monotonic() - started) * 1000)
+    return info
+
+
+def do_logout(context, page, args, base, state):
+    info = {
+        "attempted": not args.keep_session,
+        "ok": False,
+        "status": None,
+        "session_invalidated": None,
+        "error": None,
+    }
+    if args.keep_session:
+        info["ok"] = True
+        info["note"] = "skipped by --keep-session"
+        return info
+
+    state["phase"] = "logout"
+    state["viewport"] = None
+    try:
+        response = context.request.post(
+            base + "/logout",
+            max_redirects=0,
+            timeout=args.timeout,
+        )
+        info["status"] = response.status
+        # Flask returns 302; accept any 2xx/3xx that is not an auth error.
+        if not (200 <= response.status < 400):
+            info["error"] = f"POST /logout returned HTTP {response.status}"
+
+        # Let the open dashboard poll at least once; those 401s are expected.
+        page.wait_for_timeout(args.logout_wait_ms)
+
+        check = context.request.get(base + "/api/status", timeout=args.timeout)
+        info["session_invalidated"] = check.status == 401
+        if not info["session_invalidated"]:
+            info["error"] = f"/api/status after logout returned HTTP {check.status}, expected 401"
+        info["ok"] = info["error"] is None and info["session_invalidated"]
+    except Exception as exc:
+        info["error"] = f"{type(exc).__name__}: {exc}"
+    return info
+
+
+# ---------------------------------------------------------------------------
+# Per-viewport audit
+# ---------------------------------------------------------------------------
+def audit_viewport(page, args, base, base_path, state, shots, index, name, width, height):
+    result = {
+        "name": name,
+        "width": width,
+        "height": height,
+        "url": "",
+        "title": "",
+        "screenshots": {},
+        "checks": {},
+        "error": None,
+        "hard_failures": [],
+        "warnings": [],
+    }
+
+    state["phase"] = "viewport"
+    state["viewport"] = name
+
+    try:
+        page.set_viewport_size({"width": width, "height": height})
+        response = page.goto(base + "/", wait_until="domcontentloaded", timeout=args.timeout)
+        if response is not None and response.status >= 400:
+            result["hard_failures"].append({
+                "kind": "navigation-http",
+                "message": f"/ returned HTTP {response.status}",
+            })
+
+        # Short settle only. The dashboard's 2 s poll must keep running.
+        page.wait_for_timeout(args.settle_ms)
+
+        if relative_path(page.url, base_path).rstrip("/") == "/login":
+            result["error"] = "session was lost and the page redirected to /login"
+            result["hard_failures"].append({
+                "kind": "session-lost",
+                "message": "dashboard redirected to /login during the audit",
+            })
+        else:
+            result["checks"] = page.evaluate(
+                JS_AUDIT,
+                {"vw": width, "vh": height, "skipTags": list(SKIP_TAGS)},
+            )
+
+        result["url"] = page.url
+        result["title"] = page.title()
+
+        viewport_path = shots / f"{index:02d}-{name}-viewport.png"
+        full_path = shots / f"{index:02d}-{name}-full.png"
+
+        try:
+            page.screenshot(
+                path=str(viewport_path),
+                animations="disabled",
+                caret="hide",
+            )
+            result["screenshots"]["viewport"] = viewport_path.relative_to(shots.parent).as_posix()
+        except Exception as exc:
+            result["warnings"].append({
+                "kind": "screenshot",
+                "message": f"viewport screenshot failed: {exc}",
+            })
+
+        try:
+            page.screenshot(
+                path=str(full_path),
+                full_page=True,
+                animations="disabled",
+                caret="hide",
+            )
+            result["screenshots"]["full"] = full_path.relative_to(shots.parent).as_posix()
+        except Exception as exc:
+            result["warnings"].append({
+                "kind": "screenshot",
+                "message": f"full-page screenshot failed: {exc}",
+            })
+
+    except Exception as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        result["hard_failures"].append({
+            "kind": "viewport-exception",
+            "message": result["error"],
+        })
+        try:
+            page.screenshot(
+                path=str(shots / f"{index:02d}-{name}-error.png"),
+                animations="disabled",
+                caret="hide",
+            )
+        except Exception:
+            pass
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Report assembly
+# ---------------------------------------------------------------------------
+def evaluate_checks(result, state):
+    """Translate raw DOM checks into hard failures / warnings."""
+    checks = result.get("checks") or {}
+    hard = result["hard_failures"]
+    warn = result["warnings"]
+
+    overflow = checks.get("overflow") or {}
+    if overflow.get("scrollable") and overflow.get("overflow_by", 0) > 2:
+        hard.append({
+            "kind": "horizontal-overflow",
+            "message": f"page scrolls horizontally by {overflow.get('overflow_by')}px",
+            "detail": overflow,
+        })
+
+    stretched = checks.get("stretched_inputs") or {}
+    if stretched.get("applies") and stretched.get("count", 0) > 0:
+        hard.append({
+            "kind": "stretched-inputs",
+            "message": f"{stretched.get('count')} single-line input(s) wider than {stretched.get('threshold_px')}px",
+            "detail": stretched,
+        })
+
+    contrast = checks.get("contrast") or {}
+    if contrast.get("violation_count", 0) > 0:
+        hard.append({
+            "kind": "contrast",
+            "message": f"{contrast.get('violation_count')} text node(s) below WCAG AA",
+            "detail": {
+                "violation_count": contrast.get("violation_count"),
+                "samples": contrast.get("violations", [])[:15],
+            },
+        })
+    if contrast.get("uncertain_count", 0) > 0:
+        warn.append({
+            "kind": "contrast-uncertain",
+            "message": f"{contrast.get('uncertain_count')} possible contrast issue(s) over image/gradient backgrounds",
+            "detail": {
+                "count": contrast.get("uncertain_count"),
+                "samples": contrast.get("uncertain_violations", [])[:10],
+            },
+        })
+
+    uppercase = checks.get("uppercase") or {}
+    if uppercase.get("heading_count", 0) or uppercase.get("button_count", 0):
+        warn.append({
+            "kind": "uppercase",
+            "message": (
+                f"{uppercase.get('heading_count', 0)} uppercase heading(s), "
+                f"{uppercase.get('button_count', 0)} uppercase button(s)"
+            ),
+            "detail": {
+                "headings": uppercase.get("headings", [])[:15],
+                "buttons": uppercase.get("buttons", [])[:15],
+            },
+        })
+
+    solid = checks.get("solid_buttons") or {}
+    if solid.get("red_count", 0) or solid.get("blue_count", 0):
+        warn.append({
+            "kind": "solid-red-blue-buttons",
+            "message": (
+                f"{solid.get('red_count', 0)} solid red button(s), "
+                f"{solid.get('blue_count', 0)} solid blue button(s)"
+            ),
+            "detail": {"samples": solid.get("samples", [])[:20]},
+        })
+
+    # Console / page / HTTP / request failures collected for this viewport.
+    for entry in by_viewport(state["console_errors"], result["name"]):
+        hard.append({"kind": "console-error", "message": entry.get("text", ""), "detail": entry})
+    for entry in by_viewport(state["page_errors"], result["name"]):
+        hard.append({"kind": "page-error", "message": entry.get("message", ""), "detail": entry})
+    for entry in by_viewport(state["http_errors"], result["name"]):
+        hard.append({
+            "kind": "http-error",
+            "message": f"HTTP {entry.get('status')} {entry.get('url')}",
+            "detail": entry,
+        })
+    for entry in by_viewport(state["request_failures"], result["name"]):
+        hard.append({
+            "kind": "request-failure",
+            "message": f"{entry.get('url')}: {entry.get('failure')}",
+            "detail": entry,
+        })
+
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    args = parse_args(argv)
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print(
+            "ERROR: Playwright is not installed.\n"
+            "  pip install -r scripts/requirements-ui-audit.txt\n"
+            "  python -m playwright install chromium",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        from importlib.metadata import version as package_version
+        playwright_version = package_version("playwright")
+    except Exception:
+        playwright_version = "unknown"
+
+    base = args.url
+    parsed = urlparse(base)
+    base_path = parsed.path.rstrip("/")
+    base_origin = f"{parsed.scheme}://{parsed.netloc}"
+    out_dir = Path(args.out).expanduser().resolve()
+    shots = out_dir / "screenshots"
+    shots.mkdir(parents=True, exist_ok=True)
+
+    state = {
+        "phase": "boot",
+        "viewport": None,
+        "console_errors": [],
+        "page_errors": [],
+        "http_errors": [],
+        "request_failures": [],
+        "warnings": [],
+        "ignored_console": [],
+        "ignored_http": [],
+        "ignored_requests": [],
+    }
+    failures = []
+    warnings = []
+    report = {
+        "schema": "beammp-ui-audit/1",
+        "generated_at": iso_now(),
+        "base_url": base,
+        "user": args.user,
+        "playwright_version": playwright_version,
+        "viewports_requested": [{"name": n, "width": w, "height": h} for n, w, h in VIEWPORTS],
+        "login": None,
+        "logout": None,
+        "viewports": [],
+        "summary": {},
+        "failures": failures,
+        "warnings": warnings,
+        "ignored": {},
+        "notes": [
+            "wait_until=domcontentloaded; the dashboard polls every 2 s, so networkidle is never used",
+            "401 responses on /api/* before login and after logout are expected and ignored",
+            "contrast is computed from flattened solid backgrounds; gradient/image cases are reported separately",
+        ],
+    }
+
+    started = time.monotonic()
+    fatal_setup = None
+    login_info = None
+    logout_info = None
+
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(headless=not args.headed)
+        except Exception as exc:
+            print(f"ERROR: could not launch Chromium: {exc}", file=sys.stderr)
+            print("  python -m playwright install chromium", file=sys.stderr)
+            return 2
+
+        def on_response(response):
+            try:
+                status = int(response.status)
+            except Exception:
+                return
+            if status < 400:
+                return
+            try:
+                url = response.url
+            except Exception:
+                url = ""
+            try:
+                resource_type = response.request.resource_type
+            except Exception:
+                resource_type = ""
+
+            phase = state["phase"]
+            path = relative_path(url, base_path)
+            entry = {
+                "status": status,
+                "url": url,
+                "path": path,
+                "resource_type": resource_type,
+                "phase": phase,
+                "viewport": state["viewport"],
+                "origin": "same" if same_origin(url, base_origin) else "external",
+            }
+
+            if status == 404 and path.rstrip("/").endswith("/favicon.ico"):
+                entry["ignored_reason"] = "favicon 404"
+                state["ignored_http"].append(entry)
+                return
+
+            if status == 401 and path.startswith("/api/") and phase in ("login", "logout"):
+                entry["ignored_reason"] = f"expected auth/polling 401 during {phase}"
+                state["ignored_http"].append(entry)
+                return
+
+            if not same_origin(url, base_origin):
+                entry["severity"] = "warning"
+                entry["message"] = f"external resource returned HTTP {status}"
+                state["warnings"].append(entry)
+                return
+
+            entry["severity"] = "hard"
+            state["http_errors"].append(entry)
+
+        def on_console(message):
+            try:
+                if message.type != "error":
+                    return
+                text = message.text or ""
+            except Exception:
+                return
+
+            location = {}
+            try:
+                location = message.location or {}
+            except Exception:
+                pass
+            location_url = location.get("url") or ""
+            phase = state["phase"]
+            low = text.lower()
+
+            entry = {
+                "text": text,
+                "location": location_url,
+                "phase": phase,
+                "viewport": state["viewport"],
+            }
+
+            ignored_reason = None
+            if "favicon.ico" in low:
+                ignored_reason = "favicon 404"
+            elif "resizeobserver loop" in low:
+                ignored_reason = "benign ResizeObserver warning"
+            elif "net::err_aborted" in low:
+                ignored_reason = "navigation aborted a pending request"
+            elif phase == "login" and ("401" in text or "unauthorized" in low):
+                ignored_reason = "auth 401 before login"
+            elif phase == "logout" and ("401" in text or "unauthorized" in low):
+                ignored_reason = "polling 401 after logout"
+            elif location_url.startswith(("chrome-extension://", "moz-extension://", "devtools://")):
+                ignored_reason = "browser extension / devtools message"
+
+            if ignored_reason:
+                entry["ignored_reason"] = ignored_reason
+                state["ignored_console"].append(entry)
+                return
+
+            if location_url and not same_origin(location_url, base_origin):
+                entry["severity"] = "warning"
+                entry["message"] = "console error from an external resource"
+                state["warnings"].append(entry)
+                return
+
+            entry["severity"] = "hard"
+            state["console_errors"].append(entry)
+
+        def on_page_error(error):
+            state["page_errors"].append({
+                "message": str(error),
+                "phase": state["phase"],
+                "viewport": state["viewport"],
+                "severity": "hard",
+            })
+
+        def on_request_failed(request):
+            failure = request.failure or ""
+            if "ERR_ABORTED" in str(failure).upper():
+                state["ignored_requests"].append({
+                    "url": request.url,
+                    "failure": failure,
+                    "phase": state["phase"],
+                    "viewport": state["viewport"],
+                    "ignored_reason": "navigation abort",
+                })
+                return
+
+            entry = {
+                "url": request.url,
+                "failure": failure,
+                "resource_type": request.resource_type,
+                "phase": state["phase"],
+                "viewport": state["viewport"],
+            }
+            if not same_origin(request.url, base_origin):
+                entry["severity"] = "warning"
+                entry["message"] = "external request failed"
+                state["warnings"].append(entry)
+                return
+            entry["severity"] = "hard"
+            state["request_failures"].append(entry)
+
+        try:
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                color_scheme="dark",
+                reduced_motion="reduce",
+                ignore_https_errors=True,
+            )
+            context.set_default_timeout(args.timeout)
+            page = context.new_page()
+            page.on("response", on_response)
+            page.on("console", on_console)
+            page.on("pageerror", on_page_error)
+            page.on("requestfailed", on_request_failed)
+
+            try:
+                login_info = do_login(page, args, base, base_path, state, shots)
+            except Exception as exc:
+                fatal_setup = f"login step failed: {type(exc).__name__}: {exc}"
+                login_info = {"ok": False, "error": fatal_setup}
+
+            if not login_info.get("ok"):
+                add_failure(
+                    failures,
+                    "login",
+                    "could not log in / verify the session",
+                    detail=login_info,
+                )
+                try:
+                    page.screenshot(
+                        path=str(shots / "login-state.png"),
+                        full_page=True,
+                        animations="disabled",
+                        caret="hide",
+                    )
+                    login_info["screenshot"] = "screenshots/login-state.png"
+                except Exception:
+                    pass
+            else:
+                for index, (name, width, height) in enumerate(VIEWPORTS, start=1):
+                    result = audit_viewport(
+                        page, args, base, base_path, state, shots,
+                        index, name, width, height,
+                    )
+                    evaluate_checks(result, state)
+                    report["viewports"].append(result)
+
+                logout_info = do_logout(context, page, args, base, state)
+                if not logout_info.get("ok"):
+                    add_failure(
+                        failures,
+                        "logout",
+                        "logout did not invalidate the session cleanly",
+                        detail=logout_info,
+                    )
+
+            # Login-phase HTTP / console problems that were not viewport-scoped.
+            for entry in state["http_errors"]:
+                if entry.get("viewport") is None:
+                    add_failure(
+                        failures,
+                        "http-error",
+                        f"HTTP {entry.get('status')} {entry.get('url')}",
+                        detail=entry,
+                    )
+            for entry in state["console_errors"]:
+                if entry.get("viewport") is None:
+                    add_failure(
+                        failures,
+                        "console-error",
+                        entry.get("text", ""),
+                        detail=entry,
+                    )
+            for entry in state["page_errors"]:
+                if entry.get("viewport") is None:
+                    add_failure(
+                        failures,
+                        "page-error",
+                        entry.get("message", ""),
+                        detail=entry,
+                    )
+            for entry in state["request_failures"]:
+                if entry.get("viewport") is None:
+                    add_failure(
+                        failures,
+                        "request-failure",
+                        f"{entry.get('url')}: {entry.get('failure')}",
+                        detail=entry,
+                    )
+
+        except Exception as exc:
+            fatal_setup = f"{type(exc).__name__}: {exc}"
+            add_failure(failures, "audit-exception", fatal_setup)
+        finally:
+            try:
+                browser.close()
+            except Exception:
+                pass
+
+    # Flatten per-viewport hard failures into the top-level list.
+    for result in report["viewports"]:
+        for failure in result["hard_failures"]:
+            detail = dict(failure)
+            detail["viewport"] = result["name"]
+            failures.append(detail)
+        for warning in result["warnings"]:
+            warn = dict(warning)
+            warn.setdefault("viewport", result["name"])
+            warnings.append(warn)
+
+    # Warnings collected directly by event handlers (external resources, etc.).
+    for entry in state["warnings"]:
+        warnings.append(entry)
+
+    report["login"] = login_info
+    report["logout"] = logout_info
+    report["ignored"] = {
+        "http": state["ignored_http"],
+        "console": state["ignored_console"],
+        "requests": state["ignored_requests"],
+        "note": "auth 401 before login and polling 401 after logout are expected",
+    }
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+    hard_count = len(failures)
+    warning_count = len(warnings)
+    report["summary"] = {
+        "status": "fail" if hard_count or (args.strict and warning_count) else "pass",
+        "hard_failures": hard_count,
+        "warnings": warning_count,
+        "viewports_checked": len(report["viewports"]),
+        "duration_ms": duration_ms,
+        "strict": bool(args.strict),
+        "fatal_setup_error": fatal_setup,
+    }
+
+    report_path = out_dir / "report.json"
+    try:
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        print(f"ERROR: could not write {report_path}: {exc}", file=sys.stderr)
+        return 2
+
+    # Human-readable console summary.
+    print(f"[verify-ui] base: {base}")
+    if login_info:
+        state_label = "ok" if login_info.get("ok") else "FAILED"
+        print(f"[verify-ui] login {args.user}: {state_label}")
+    for result in report["viewports"]:
+        checks = result.get("checks") or {}
+        overflow = checks.get("overflow") or {}
+        uppercase = checks.get("uppercase") or {}
+        solid = checks.get("solid_buttons") or {}
+        stretched = checks.get("stretched_inputs") or {}
+        contrast = checks.get("contrast") or {}
+        print(
+            "[verify-ui] {name}: overflow={overflow} "
+            "uppercase_h={uh}/uppercase_btn={ub} red={red} blue={blue} "
+            "stretched={stretched} contrast={contrast}".format(
+                name=result["name"],
+                overflow=overflow.get("overflow_by", "?"),
+                uh=uppercase.get("heading_count", 0),
+                ub=uppercase.get("button_count", 0),
+                red=solid.get("red_count", 0),
+                blue=solid.get("blue_count", 0),
+                stretched=stretched.get("count", 0),
+                contrast=contrast.get("violation_count", 0),
+            )
+        )
+
+    if failures:
+        print(f"[verify-ui] FAIL: {hard_count} hard failure(s)")
+        for failure in failures[:12]:
+            viewport = failure.get("viewport")
+            prefix = f"{viewport}: " if viewport else ""
+            print(f"  - {failure.get('kind')}: {prefix}{failure.get('message')}")
+        if hard_count > 12:
+            print(f"  ... {hard_count - 12} more in report.json")
+    else:
+        print("[verify-ui] PASS: no hard failures")
+
+    if warning_count:
+        print(f"[verify-ui] {warning_count} warning(s) recorded")
+
+    print(f"[verify-ui] report: {report_path}")
+    print(f"[verify-ui] screenshots: {shots}")
+
+    if fatal_setup and not report["viewports"]:
+        return 2
+    if failures:
+        return 1
+    if args.strict and warnings:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
