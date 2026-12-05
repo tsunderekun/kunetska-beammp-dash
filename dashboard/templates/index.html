@@ -347,15 +347,23 @@
     }
 
     .nav-item {
+      -webkit-appearance: none;
+      appearance: none;
       display: flex;
       align-items: center;
       gap: 12px;
+      width: 100%;
       padding: 11px 18px;
+      font-family: inherit;
       font-size: 13px;
       font-weight: 600;
+      line-height: inherit;
       color: var(--text-muted);
-      cursor: pointer;
+      text-align: left;
+      background: transparent;
+      border: 0;
       border-left: 3px solid transparent;
+      cursor: pointer;
       transition: all 0.15s ease;
       user-select: none;
     }
@@ -370,6 +378,11 @@
       background: #1c1f28;
       border-left-color: var(--accent);
       font-weight: 700;
+    }
+
+    .nav-item:focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: -2px;
     }
 
     .nav-badge {
@@ -804,15 +817,39 @@
       letter-spacing: 0;
     }
 
-    th.sortable { cursor: pointer; }
+    th.sortable { cursor: pointer; padding: 0; }
     th.sortable:hover { background: #20242e; color: #ffffff; }
     th.sortable.active-sort { color: #ffffff; background: #222632; border-bottom: 2px solid var(--accent); }
+    th.sortable .th-sort-btn { padding: 9px 12px; }
 
     .th-content {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
+    }
+
+    .th-sort-btn {
+      -webkit-appearance: none;
+      appearance: none;
+      display: flex;
+      align-items: center;
+      width: 100%;
+      padding: 0;
+      font: inherit;
+      letter-spacing: inherit;
+      color: inherit;
+      text-align: left;
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+
+    .th-sort-btn .th-content { flex: 1; min-width: 0; }
+
+    .th-sort-btn:focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: -1px;
     }
 
     td {
@@ -1660,14 +1697,20 @@
       .filter-toolbar {
         flex-direction: column;
         align-items: stretch;
+        min-width: 0;
       }
-      .filter-tabs { overflow-x: auto; }
+      .filter-toolbar > div { max-width: 100%; min-width: 0; }
+      .filter-tabs { overflow-x: auto; max-width: 100%; min-width: 0; }
       .filter-tabs .filter-btn { white-space: nowrap; }
+      #modSearch { width: 100% !important; max-width: 100%; }
 
       .table-container {
         -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+        overscroll-behavior-x: contain;
       }
       .table-container table { min-width: 560px; }
+      #pane-mods .table-container { width: 100%; max-width: 100%; }
       #pane-mods .table-container table { min-width: 900px; }
       #pane-server-mods .table-container table { min-width: 820px; }
 
@@ -1814,56 +1857,56 @@
       </div>
 
       <!-- Navigation Links -->
-      <nav class="sidebar-nav">
-        <div class="nav-section-title">Основное</div>
-        <div class="nav-item active" data-tab="status" onclick="switchNavTab('status')">
+      <nav class="sidebar-nav" role="tablist" aria-orientation="vertical" aria-label="Разделы панели управления">
+        <div class="nav-section-title" role="presentation">Основное</div>
+        <button type="button" class="nav-item active" id="nav-tab-status" role="tab" data-tab="status" aria-selected="true" aria-controls="pane-status" tabindex="0" onclick="switchNavTab('status')">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"></rect><rect x="14" y="3" width="7" height="5"></rect><rect x="14" y="12" width="7" height="9"></rect><rect x="3" y="16" width="7" height="5"></rect></svg>
           <span>Статус сервера</span>
-        </div>
-        <div class="nav-item" data-tab="time" onclick="switchNavTab('time')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-time" role="tab" data-tab="time" aria-selected="false" aria-controls="pane-time" tabindex="-1" onclick="switchNavTab('time')">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span>Время суток</span>
           <span class="nav-badge" id="nav-time-badge">12:00</span>
-        </div>
-        <div class="nav-item" data-tab="maps" onclick="switchNavTab('maps')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-maps" role="tab" data-tab="maps" aria-selected="false" aria-controls="pane-maps" tabindex="-1" onclick="switchNavTab('maps')">
           <svg class="icon" viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
           <span>Выбор карты</span>
-        </div>
-        <div class="nav-item" data-tab="events" onclick="switchNavTab('events')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-events" role="tab" data-tab="events" aria-selected="false" aria-controls="pane-events" tabindex="-1" onclick="switchNavTab('events')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
           <span>Бомж-заезд</span>
           <span class="nav-badge" id="nav-events-badge">Ожидание</span>
-        </div>
-        <div class="nav-item" data-tab="telemetry" onclick="switchNavTab('telemetry')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
           <span>Радары и Стата</span>
-        </div>
+        </button>
 
-        <div class="nav-section-title">Контент и моды</div>
-        <div class="nav-item" data-tab="mods" onclick="switchNavTab('mods')">
+        <div class="nav-section-title" role="presentation">Контент и моды</div>
+        <button type="button" class="nav-item" id="nav-tab-mods" role="tab" data-tab="mods" aria-selected="false" aria-controls="pane-mods" tabindex="-1" onclick="switchNavTab('mods')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
           <span>Клиентские моды</span>
           <span class="nav-badge" id="nav-mods-count">0</span>
-        </div>
-        <div class="nav-item" data-tab="server-mods" onclick="switchNavTab('server-mods')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-server-mods" role="tab" data-tab="server-mods" aria-selected="false" aria-controls="pane-server-mods" tabindex="-1" onclick="switchNavTab('server-mods')">
           <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
           <span>Серверные плагины</span>
           <span class="nav-badge" id="nav-server-mods-count">—</span>
-        </div>
+        </button>
 
-        <div class="nav-section-title">Управление</div>
-        <div class="nav-item" data-tab="chat" onclick="switchNavTab('chat')">
+        <div class="nav-section-title" role="presentation">Управление</div>
+        <button type="button" class="nav-item" id="nav-tab-chat" role="tab" data-tab="chat" aria-selected="false" aria-controls="pane-chat" tabindex="-1" onclick="switchNavTab('chat')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>Игровой чат</span>
-        </div>
-        <div class="nav-item" data-tab="logs" onclick="switchNavTab('logs')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-logs" role="tab" data-tab="logs" aria-selected="false" aria-controls="pane-logs" tabindex="-1" onclick="switchNavTab('logs')">
           <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
           <span>Консоль и логи</span>
-        </div>
-        <div class="nav-item" data-tab="config" onclick="switchNavTab('config')">
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-config" role="tab" data-tab="config" aria-selected="false" aria-controls="pane-config" tabindex="-1" onclick="switchNavTab('config')">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Конфигурация</span>
-        </div>
+        </button>
       </nav>
 
       <!-- Sidebar Vitals Footer -->
@@ -1898,7 +1941,7 @@
       </div>
     </aside>
 
-    <div class="sidebar-scrim" id="sidebarScrim" onclick="closeMobileSidebar()"></div>
+    <div class="sidebar-scrim" id="sidebarScrim" aria-hidden="true" onclick="closeMobileSidebar()"></div>
 
     <!-- MAIN CONTENT AREA -->
     <main class="content-area">
@@ -1913,7 +1956,7 @@
       </header>
 
       <!-- ================= TAB: STATUS (MAIN / DEFAULT) ================= -->
-      <section id="pane-status" class="tab-pane active">
+      <section id="pane-status" class="tab-pane active" role="tabpanel" aria-labelledby="nav-tab-status" aria-hidden="false">
         <div class="status-rail" id="status-rail" data-state="offline">
           <div class="status-hero">
             <h2 class="status-hero-state" id="status-state-text">Остановлен</h2>
@@ -1960,7 +2003,7 @@
       </section>
 
       <!-- ================= TAB: TIME OF DAY ================= -->
-      <section id="pane-time" class="tab-pane">
+      <section id="pane-time" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-time" aria-hidden="true">
         <div class="card">
           <div class="card-title">
             <span>Время суток</span>
@@ -2033,7 +2076,7 @@
               <span>18:30 · закат</span>
               <span>23:59</span>
             </div>
-            <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" oninput="onSliderChange(this.value)">
+            <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" aria-label="Время суток" oninput="onSliderChange(this.value)">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
               <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Сейчас: 12:00</span>
               <button class="btn btn-primary" onclick="applySliderTime()">Применить время</button>
@@ -2048,12 +2091,12 @@
           <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
             Параметры длительности дня (<code style="color:#93c5fd;">dayLength</code>) и ночи (<code style="color:#93c5fd;">nightLength</code>) в секундах. Применяются без перезапуска сервера через hot-reload.
           </div>
-          <textarea id="chronosConfigText" class="input-field" style="height: 180px; font-family: var(--mono); font-size: 12px;"></textarea>
+          <textarea id="chronosConfigText" aria-label="Конфигурация Chronos" class="input-field" style="height: 180px; font-family: var(--mono); font-size: 12px;"></textarea>
         </div>
       </section>
 
       <!-- ================= TAB: MAPS ================= -->
-      <section id="pane-maps" class="tab-pane">
+      <section id="pane-maps" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-maps" aria-hidden="true">
         <div class="card">
           <div class="card-title">
             <span>Выбор активной карты сервера</span>
@@ -2080,7 +2123,7 @@
               <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
                 Выберите карту из списка (стандартные и моды):
               </label>
-              <select id="mapSelect" class="input-field" onchange="onMapSelectChange(this.value)" style="padding: 10px 12px; font-size: 13px;">
+              <select id="mapSelect" aria-label="Выбор карты" class="input-field" onchange="onMapSelectChange(this.value)" style="padding: 10px 12px; font-size: 13px;">
                 <option value="">Загрузка карт...</option>
               </select>
             </div>
@@ -2089,7 +2132,7 @@
               <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
                 Или укажите произвольный путь к info.json:
               </label>
-              <input type="text" id="customMapInput" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
+              <input type="text" id="customMapInput" aria-label="Путь к карте" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -2107,7 +2150,7 @@
       </section>
 
       <!-- ================= TAB: CLIENT MODS ================= -->
-      <section id="pane-mods" class="tab-pane">
+      <section id="pane-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-mods" aria-hidden="true">
         <div class="card">
           <div class="card-title">
             <span>Клиентские моды (<span id="mods-count-total-header">0</span>)</span>
@@ -2227,14 +2270,20 @@
                 <tr>
                   <th style="width: 40px; text-align: center;"></th>
                   <th style="width: 56px;">Превью</th>
-                  <th class="sortable" id="th-mod-name" onclick="setSortCol('name')">
-                    <div class="th-content"><span>Имя файла</span><span id="sort-ind-name">↕</span></div>
+                  <th class="sortable" id="th-mod-name" aria-sort="none">
+                    <button type="button" class="th-sort-btn" onclick="setSortCol('name')" aria-label="Сортировать по имени файла">
+                      <span class="th-content"><span>Имя файла</span><span id="sort-ind-name" aria-hidden="true">↕</span></span>
+                    </button>
                   </th>
-                  <th class="sortable" id="th-mod-size" onclick="setSortCol('size')" style="width: 110px;">
-                    <div class="th-content"><span>Размер</span><span id="sort-ind-size">↕</span></div>
+                  <th class="sortable" id="th-mod-size" aria-sort="none" style="width: 110px;">
+                    <button type="button" class="th-sort-btn" onclick="setSortCol('size')" aria-label="Сортировать по размеру">
+                      <span class="th-content"><span>Размер</span><span id="sort-ind-size" aria-hidden="true">↕</span></span>
+                    </button>
                   </th>
-                  <th class="sortable" id="th-mod-mtime" onclick="setSortCol('mtime')" style="width: 155px;">
-                    <div class="th-content"><span>Дата изменения</span><span id="sort-ind-mtime">↕</span></div>
+                  <th class="sortable" id="th-mod-mtime" aria-sort="none" style="width: 155px;">
+                    <button type="button" class="th-sort-btn" onclick="setSortCol('mtime')" aria-label="Сортировать по дате изменения">
+                      <span class="th-content"><span>Дата изменения</span><span id="sort-ind-mtime" aria-hidden="true">↕</span></span>
+                    </button>
                   </th>
                   <th style="width: 90px;">Статус</th>
                   <th style="width: 312px; text-align: right;">Действия</th>
@@ -2249,7 +2298,7 @@
       </section>
 
       <!-- ================= TAB: SERVER PLUGINS ================= -->
-      <section id="pane-server-mods" class="tab-pane">
+      <section id="pane-server-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-server-mods" aria-hidden="true">
         <div class="card">
           <div class="card-title">
             <span>Серверные плагины (Resources/Server)</span>
@@ -2283,7 +2332,7 @@
       </section>
 
       <!-- ================= TAB: CHAT ================= -->
-      <section id="pane-chat" class="tab-pane">
+      <section id="pane-chat" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-chat" aria-hidden="true">
         <div class="chat-layout">
           <div class="chat-composer">
             <div class="panel-head">
@@ -2316,7 +2365,7 @@
       </section>
 
       <!-- ================= TAB: LOGS ================= -->
-      <section id="pane-logs" class="tab-pane">
+      <section id="pane-logs" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-logs" aria-hidden="true">
         <div class="logs-layout">
           <div class="logs-head">
             <div>
@@ -2345,7 +2394,7 @@
       </section>
 
       <!-- ================= TAB: EVENTS ================= -->
-      <section id="pane-events" class="tab-pane">
+      <section id="pane-events" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-events" aria-hidden="true">
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Бомж-заезд / ивент-рулетка (одна тачка на всех)</span>
@@ -2471,7 +2520,7 @@
               <div class="ev-field ev-field--stack">
                 <span class="ev-field-label">Рандомный финиш</span>
                 <div class="ev-inline-row">
-                  <select id="ev-rf-mode" class="input-field" style="padding:4px 8px; font-size:12px;">
+                  <select id="ev-rf-mode" aria-label="Режим случайного финиша" class="input-field" style="padding:4px 8px; font-size:12px;">
                     <option value="auto">Авто (Дороги + Места)</option>
                     <option value="road">Только на дороге</option>
                     <option value="poi">Только места карты</option>
@@ -2482,7 +2531,7 @@
               <div class="ev-field ev-field--stack">
                 <span class="ev-field-label">Точка финиша вручную</span>
                 <div class="ev-inline-row">
-                  <input type="text" id="ev-manual-xyz" placeholder="X, Y, Z вручную" class="input-field" style="padding:4px 8px; font-size:12px;">
+                  <input type="text" id="ev-manual-xyz" aria-label="Координаты финиша" placeholder="X, Y, Z вручную" class="input-field" style="padding:4px 8px; font-size:12px;">
                   <button class="btn btn-sm" onclick="setFinishManual(this)">Задать</button>
                 </div>
               </div>
@@ -2545,7 +2594,7 @@
         </div>
       </section>
 
-      <section id="pane-telemetry" class="tab-pane">
+      <section id="pane-telemetry" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-telemetry" aria-hidden="true">
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Статистика вечера и номинации (в игре: /stats)</span>
@@ -2561,8 +2610,8 @@
               <span>Радары скорости (в игре: /addradar Название)</span>
             </div>
             <div style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;">
-              <input type="text" id="tel-radar-name" placeholder="Название камеры" class="input-field" style="flex:1; min-width:130px; padding:5px 8px; font-size:12px;">
-              <input type="text" id="tel-radar-xyz" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
+              <input type="text" id="tel-radar-name" aria-label="Название радара" placeholder="Название камеры" class="input-field" style="flex:1; min-width:130px; padding:5px 8px; font-size:12px;">
+              <input type="text" id="tel-radar-xyz" aria-label="Координаты радара" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
               <button class="btn btn-primary btn-sm" onclick="addRadarManual(this)">+ Добавить</button>
             </div>
             <div id="tel-radars-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
@@ -2577,13 +2626,13 @@
         </div>
       </section>
 
-      <section id="pane-config" class="tab-pane">
+      <section id="pane-config" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-config" aria-hidden="true">
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
             <button class="btn btn-primary" onclick="saveConfig(this)">Сохранить и перезагрузить</button>
           </div>
-          <textarea id="configTextarea" class="input-field" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
+          <textarea id="configTextarea" aria-label="ServerConfig.toml" class="input-field" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
         </div>
       </section>
     </main>
@@ -2591,10 +2640,10 @@
 
   <!-- PLUGIN FILE EDITOR MODAL -->
   <div class="modal-overlay" id="pluginEditorModal">
-    <div class="modal-card">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalEditorTitle">
       <div class="modal-header">
         <span id="modalEditorTitle">Редактирование плагина</span>
-        <button class="btn btn-sm" onclick="closePluginEditorModal()" aria-label="Закрыть редактор плагина">Закрыть</button>
+        <button type="button" class="btn btn-sm" onclick="closePluginEditorModal()" aria-label="Закрыть редактор плагина">Закрыть</button>
       </div>
       <div class="modal-body">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -2602,11 +2651,11 @@
           <select id="modalFileSelect" class="input-field" style="width: auto; padding: 3px 8px; font-size: 11px;" onchange="loadPluginFile(this.value)">
           </select>
         </div>
-        <textarea id="modalEditorContent" class="input-field" style="height: 380px; font-family: var(--mono); font-size: 12px; line-height: 1.4;"></textarea>
+        <textarea id="modalEditorContent" class="input-field" aria-label="Содержимое файла плагина" style="height: 380px; font-family: var(--mono); font-size: 12px; line-height: 1.4;"></textarea>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-sm" onclick="closePluginEditorModal()">Отмена</button>
-        <button class="btn btn-primary btn-sm" onclick="saveCurrentPluginFile()">Сохранить изменения</button>
+        <button type="button" class="btn btn-sm" onclick="closePluginEditorModal()">Отмена</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveCurrentPluginFile()">Сохранить изменения</button>
       </div>
     </div>
   </div>
@@ -2659,6 +2708,7 @@
     // Server Plugins State
     let serverPlugins = [];
     let currentEditingPlugin = null;
+    let pluginModalReturnFocus = null;
 
     // Folder Sync State
     let syncSelectedFiles = [];
@@ -2751,14 +2801,19 @@
 
     // Navigation Switcher
     function switchNavTab(tabId) {
-      document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-      document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
+      const navEls = document.querySelectorAll('.nav-item[data-tab]');
+      navEls.forEach(el => {
+        const isActive = el.dataset.tab === tabId;
+        el.classList.toggle('active', isActive);
+        el.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        el.tabIndex = isActive ? 0 : -1;
+      });
 
-      const navEl = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
-      if (navEl) navEl.classList.add('active');
-
-      const paneEl = document.getElementById(`pane-${tabId}`);
-      if (paneEl) paneEl.classList.add('active');
+      document.querySelectorAll('.tab-pane').forEach(el => {
+        const isActive = el.id === `pane-${tabId}`;
+        el.classList.toggle('active', isActive);
+        el.setAttribute('aria-hidden', isActive ? 'false' : 'true');
+      });
 
       if (tabId === 'status') { fetchStatusLogs(); }
       if (tabId === 'maps') { fetchMaps(); }
@@ -2773,6 +2828,34 @@
 
       // On a phone the drawer should get out of the way after choosing a tab.
       closeMobileSidebar();
+    }
+
+    // Roving tabindex + arrow-key navigation for the sidebar tablist.
+    function initNavTabKeyboard() {
+      const tablist = document.querySelector('.sidebar-nav[role="tablist"]');
+      if (!tablist) return;
+      tablist.addEventListener('keydown', (event) => {
+        const navKeys = ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
+        if (!navKeys.includes(event.key)) return;
+        const tabs = Array.from(tablist.querySelectorAll('.nav-item[role="tab"]'));
+        const current = tabs.indexOf(document.activeElement);
+        if (current === -1) return;
+        event.preventDefault();
+        let next = current;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+          next = (current + 1) % tabs.length;
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+          next = (current - 1 + tabs.length) % tabs.length;
+        } else if (event.key === 'Home') {
+          next = 0;
+        } else if (event.key === 'End') {
+          next = tabs.length - 1;
+        }
+        const target = tabs[next];
+        if (!target) return;
+        target.focus();
+        switchNavTab(target.dataset.tab);
+      });
     }
 
     function formatMapName(path) {
@@ -3352,9 +3435,11 @@
         if (!th || !ind) return;
         if (sortCol === c) {
           th.classList.add('active-sort');
+          th.setAttribute('aria-sort', sortDir === 'asc' ? 'ascending' : 'descending');
           ind.innerText = sortDir === 'asc' ? '▲' : '▼';
         } else {
           th.classList.remove('active-sort');
+          th.setAttribute('aria-sort', 'none');
           ind.innerText = '↕';
         }
       });
@@ -3718,7 +3803,7 @@
                 <button class="btn btn-sm row-action row-action--wide" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})" title="${isAct ? 'Отключить' : 'Включить'} плагин" aria-label="${isAct ? 'Отключить' : 'Включить'} ${escapeHtml(p.name)}">
                   ${isAct ? 'Отключить' : 'Включить'}
                 </button>
-                <button class="btn btn-sm row-action" onclick="openPluginEditorModal('${escapeJs(p.name)}')" title="Открыть файлы плагина" aria-label="Открыть файлы ${escapeHtml(p.name)}">Файлы</button>
+                <button class="btn btn-sm row-action" onclick="openPluginEditorModal('${escapeJs(p.name)}', this)" title="Открыть файлы плагина" aria-label="Открыть файлы ${escapeHtml(p.name)}">Файлы</button>
                 <button class="btn btn-sm row-action row-action--danger" onclick="deleteServerPlugin('${escapeJs(p.name)}')" title="Удалить плагин" aria-label="Удалить ${escapeHtml(p.name)}">Удалить</button>
               </div>
             </td>
@@ -3779,7 +3864,7 @@
     }
 
     // Server Plugin Editor Modal
-    function openPluginEditorModal(pluginName) {
+    function openPluginEditorModal(pluginName, invoker) {
       currentEditingPlugin = pluginName;
       const p = serverPlugins.find(x => x.name === pluginName);
       if (!p) return;
@@ -3792,12 +3877,56 @@
       sel.value = defaultFile;
       loadPluginFile(defaultFile);
 
+      pluginModalReturnFocus = invoker || document.activeElement;
       document.getElementById('pluginEditorModal').style.display = 'flex';
+      const content = document.getElementById('modalEditorContent');
+      if (content) content.focus();
     }
 
     function closePluginEditorModal() {
-      document.getElementById('pluginEditorModal').style.display = 'none';
+      const modal = document.getElementById('pluginEditorModal');
+      const wasOpen = !!(modal && getComputedStyle(modal).display !== 'none');
+      if (modal) modal.style.display = 'none';
       currentEditingPlugin = null;
+      if (wasOpen && pluginModalReturnFocus && document.contains(pluginModalReturnFocus)) {
+        pluginModalReturnFocus.focus();
+      }
+      pluginModalReturnFocus = null;
+    }
+
+    function getPluginModalFocusable() {
+      const modal = document.getElementById('pluginEditorModal');
+      if (!modal) return [];
+      return Array.from(modal.querySelectorAll(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      )).filter(el => el.getClientRects().length > 0);
+    }
+
+    function trapPluginModalFocus(event) {
+      const modal = document.getElementById('pluginEditorModal');
+      if (!modal) return;
+      const nodes = getPluginModalFocusable();
+      if (!nodes.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !modal.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !modal.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    const pluginEditorModalEl = document.getElementById('pluginEditorModal');
+    if (pluginEditorModalEl) {
+      pluginEditorModalEl.addEventListener('click', (event) => {
+        if (event.target === event.currentTarget) closePluginEditorModal();
+      });
     }
 
     async function loadPluginFile(filename) {
@@ -4616,6 +4745,7 @@
           el.setAttribute('title', sp.textContent.trim());
         }
       });
+      initNavTabKeyboard();
       const sb = document.getElementById('mainSidebar');
       if (sb && !isMobileViewport() && localStorage.getItem('sidebar_collapsed') === '1') {
         sb.classList.add('collapsed');
@@ -4640,6 +4770,19 @@
     });
 
     document.addEventListener('keydown', (event) => {
+      const modal = document.getElementById('pluginEditorModal');
+      const modalOpen = !!(modal && getComputedStyle(modal).display !== 'none');
+      if (modalOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closePluginEditorModal();
+          return;
+        }
+        if (event.key === 'Tab') {
+          trapPluginModalFocus(event);
+          return;
+        }
+      }
       if (event.key === 'Escape') closeMobileSidebar();
     });
 

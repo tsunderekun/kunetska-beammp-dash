@@ -10,10 +10,15 @@ Fixes the usual pitfalls of the first Gemini draft:
   * audits every dashboard tab (Status, Time, Maps, Events, Telemetry, Mods,
     Server mods, Chat, Logs, Config) by calling switchNavTab() in the page,
     so hidden mobile drawer items are never clicked
+  * audits accessibility on every tab: duplicate ids (hard), interactive
+    elements without an accessible name, form controls without a label,
+    clickable non-semantic elements, images without alt, and nav/tab/modal
+    semantics (warnings; --strict-a11y promotes them to hard failures)
 
 Run:
     python scripts/verify_ui.py --url http://192.168.1.10:8080
     DASH_PASS=secret python scripts/verify_ui.py --user ladmin
+    DASH_PASS=secret python scripts/verify_ui.py --user ladmin --strict-a11y
 
 Dependencies:
     pip install -r scripts/requirements-ui-audit.txt
@@ -54,6 +59,14 @@ FALLBACK_TABS = (
 
 # Time granted to a tab's JS / fetch handlers after switchNavTab().
 DEFAULT_TAB_SETTLE_MS = 900
+
+# Accessibility findings are warnings by default. These thresholds turn a
+# large number of the same problem into a hard failure, which keeps a single
+# stray control visible in the report without letting a systemic regression
+# pass. --strict-a11y promotes every accessibility warning to a hard failure.
+A11Y_MANY_UNNAMED = 10
+A11Y_MANY_UNLABELED = 10
+A11Y_MANY_CLICKABLE = 15
 
 # Text nodes inside these elements are not user-facing prose.
 SKIP_TAGS = (
@@ -492,6 +505,317 @@ JS_AUDIT = r"""
     uncertain_violations: uncertainSamples
   };
 
+  /* ------------------------------------------------------------------ */
+  /* 6. Accessibility                                                    */
+  /*                                                                    */
+  /* Structural checks below (ids, nav, modals, images) inspect the     */
+  /* whole document; control/link/click-target checks use visible       */
+  /* elements so findings stay attributable to the active tab.          */
+  /* ------------------------------------------------------------------ */
+  const cssEscape = (value) => {
+    if (window.CSS && typeof window.CSS.escape === "function") {
+      return window.CSS.escape(String(value));
+    }
+    return String(value).replace(/["\\]/g, "\\$&");
+  };
+
+  const textFromIds = (value) => {
+    const ids = String(value || "").trim().split(/\s+/).filter(Boolean);
+    const parts = [];
+    ids.forEach((id) => {
+      const target = document.getElementById(id);
+      if (!target) return;
+      const text = textOf(target);
+      if (text) parts.push(text);
+    });
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  };
+
+  const nameFromContent = (el) => {
+    const text = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    if (text) return text;
+    const img = el.querySelector("img[alt]");
+    if (img) {
+      const alt = String(img.getAttribute("alt") || "").trim();
+      if (alt) return alt;
+    }
+    const svgTitle = el.querySelector("svg title, title");
+    if (svgTitle) {
+      const title = String(svgTitle.textContent || "").trim();
+      if (title) return title;
+    }
+    const labelled = el.querySelector("[aria-label]");
+    if (labelled) {
+      const aria = String(labelled.getAttribute("aria-label") || "").trim();
+      if (aria) return aria;
+    }
+    return "";
+  };
+
+  const accessibleName = (el) => {
+    const ariaLabel = String(el.getAttribute("aria-label") || "").trim();
+    if (ariaLabel) return ariaLabel;
+    const labelledBy = textFromIds(el.getAttribute("aria-labelledby"));
+    if (labelledBy) return labelledBy;
+    const title = String(el.getAttribute("title") || "").trim();
+    if (title) return title;
+
+    const tag = (el.tagName || "").toUpperCase();
+    if (tag === "INPUT") {
+      const type = String(el.getAttribute("type") || "text").toLowerCase();
+      if (type === "image") {
+        const alt = String(el.getAttribute("alt") || "").trim();
+        if (alt) return alt;
+      }
+      const value = String(el.getAttribute("value") || "").trim();
+      if (value) return value;
+      // Browsers give submit/reset inputs a default accessible name.
+      if (type === "submit") return "Submit";
+      if (type === "reset") return "Reset";
+    }
+    return nameFromContent(el);
+  };
+
+  const a11ySkip = (el) => !!(el && el.closest && el.closest("[aria-hidden='true']"));
+
+  const controlHasLabel = (el) => {
+    if (String(el.getAttribute("aria-label") || "").trim()) return true;
+    if (textFromIds(el.getAttribute("aria-labelledby"))) return true;
+    try {
+      if (el.labels && el.labels.length > 0) return true;
+    } catch (e) { /* ignore */ }
+    if (el.closest && el.closest("label")) return true;
+    if (el.id) {
+      try {
+        if (document.querySelector('label[for="' + cssEscape(el.id) + '"]')) return true;
+      } catch (e) { /* ignore invalid id selector */ }
+    }
+    return false;
+  };
+
+  /* 6a. Duplicate ids (hard failure: ids must be unique document-wide). */
+  const idBuckets = new Map();
+  const idNodes = document.querySelectorAll("[id]");
+  for (let i = 0; i < idNodes.length; i += 1) {
+    const id = idNodes[i].getAttribute("id");
+    if (!id) continue;
+    if (!idBuckets.has(id)) idBuckets.set(id, []);
+    idBuckets.get(id).push(idNodes[i]);
+  }
+  const duplicateIds = [];
+  idBuckets.forEach((nodes, id) => {
+    if (nodes.length < 2) return;
+    duplicateIds.push({
+      id: id,
+      count: nodes.length,
+      elements: nodes.slice(0, 5).map((node) => {
+        const tag = (node.tagName || "").toLowerCase();
+        const cls = typeof node.className === "string"
+          ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".")
+          : "";
+        return cls ? tag + "." + cls : tag;
+      })
+    });
+  });
+  duplicateIds.sort((a, b) => b.count - a.count || String(a.id).localeCompare(String(b.id)));
+
+  /* 6b. Interactive elements without an accessible name. */
+  const interactiveCandidates = Array.from(document.querySelectorAll(
+    "button, [role='button'], a[href], input[type='button'], input[type='submit'], input[type='reset']"
+  ));
+  let unnamedCount = 0;
+  const unnamedSamples = [];
+  const unnamedSeen = new Set();
+  interactiveCandidates.forEach((el) => {
+    if (!visible(el) || a11ySkip(el)) return;
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") return;
+    if (accessibleName(el)) return;
+    unnamedCount += 1;
+    const tag = (el.tagName || "").toLowerCase();
+    const key = tag + "|" + (el.getAttribute("href") || "") + "|" +
+      (el.getAttribute("onclick") || "") + "|" + textOf(el);
+    if (unnamedSeen.has(key) || unnamedSamples.length >= 40) return;
+    unnamedSeen.add(key);
+    unnamedSamples.push({
+      element: label(el),
+      tag: tag,
+      kind: tag === "a" ? "link" : "button",
+      href: String(el.getAttribute("href") || "").slice(0, 120),
+      onclick: String(el.getAttribute("onclick") || "").slice(0, 80)
+    });
+  });
+
+  /* 6c. Form controls without label / aria-label / aria-labelledby. */
+  const formCandidates = Array.from(document.querySelectorAll("input, select, textarea"));
+  let unlabeledCount = 0;
+  const unlabeledSamples = [];
+  const unlabeledSeen = new Set();
+  formCandidates.forEach((el) => {
+    const tag = (el.tagName || "").toUpperCase();
+    const type = String(el.getAttribute("type") || (tag === "SELECT" ? "select" : "text")).toLowerCase();
+    if (tag === "INPUT" && [
+      "hidden", "button", "submit", "reset", "image"
+    ].includes(type)) return;
+    if (!visible(el) || a11ySkip(el)) return;
+    if (controlHasLabel(el)) return;
+    unlabeledCount += 1;
+    const key = label(el) + "|" + String(el.getAttribute("name") || "") + "|" + type;
+    if (unlabeledSeen.has(key) || unlabeledSamples.length >= 40) return;
+    unlabeledSeen.add(key);
+    unlabeledSamples.push({
+      element: label(el),
+      tag: tag.toLowerCase(),
+      type: type,
+      name: String(el.getAttribute("name") || ""),
+      id: String(el.getAttribute("id") || ""),
+      placeholder: String(el.getAttribute("placeholder") || "").slice(0, 60)
+    });
+  });
+
+  /* 6d. Clickable non-semantic elements ([onclick] without role/tabindex). */
+  const interactiveTags = new Set([
+    "BUTTON", "A", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "DETAILS", "LABEL"
+  ]);
+  const clickCandidates = Array.from(document.querySelectorAll("[onclick]"));
+  let clickableCount = 0;
+  const clickableSamples = [];
+  const clickableSeen = new Set();
+  clickCandidates.forEach((el) => {
+    const tag = (el.tagName || "").toUpperCase();
+    if (interactiveTags.has(tag)) return;
+    if (!visible(el) || a11ySkip(el)) return;
+    const role = String(el.getAttribute("role") || "").trim();
+    const tabindexRaw = el.getAttribute("tabindex");
+    const tabindexValue = tabindexRaw === null ? NaN : parseInt(tabindexRaw, 10);
+    const focusable = !Number.isNaN(tabindexValue) && tabindexValue >= 0;
+    if (role && focusable) return;
+    clickableCount += 1;
+    const key = label(el) + "|" + (el.getAttribute("onclick") || "");
+    if (clickableSeen.has(key) || clickableSamples.length >= 40) return;
+    clickableSeen.add(key);
+    clickableSamples.push({
+      element: label(el),
+      tag: tag.toLowerCase(),
+      role: role || null,
+      tabindex: tabindexRaw,
+      onclick: String(el.getAttribute("onclick") || "").slice(0, 100)
+    });
+  });
+
+  /* 6e. Images without an alt attribute (alt="" is valid for decorative). */
+  const imgCandidates = Array.from(document.querySelectorAll("img"));
+  let imgMissingAltCount = 0;
+  const imgMissingAltSamples = [];
+  imgCandidates.forEach((el) => {
+    if (a11ySkip(el)) return;
+    if (el.hasAttribute("alt")) return;
+    imgMissingAltCount += 1;
+    if (imgMissingAltSamples.length >= 30) return;
+    const rect = el.getBoundingClientRect();
+    imgMissingAltSamples.push({
+      element: label(el),
+      src: String(el.getAttribute("src") || el.getAttribute("data-src") || "").slice(0, 140),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      visible: visible(el)
+    });
+  });
+
+  /* 6f. Nav/tab semantics. */
+  const navItems = Array.from(document.querySelectorAll(".nav-item"));
+  const navNonSemantic = navItems.filter((el) => {
+    const tag = (el.tagName || "").toUpperCase();
+    return tag !== "BUTTON" && tag !== "A";
+  });
+  const tabSet = new Set(navItems);
+  document.querySelectorAll("[role='tab']").forEach((el) => tabSet.add(el));
+  const tabCandidates = Array.from(tabSet);
+  const tabsMissingSelected = tabCandidates.filter((el) => !el.hasAttribute("aria-selected"));
+  const tabSamples = [];
+  navNonSemantic.slice(0, 15).forEach((el) => {
+    tabSamples.push({
+      element: label(el),
+      tag: (el.tagName || "").toLowerCase(),
+      issue: "nav-item-not-button-or-link",
+      role: el.getAttribute("role") || null,
+      aria_selected: el.getAttribute("aria-selected")
+    });
+  });
+  tabsMissingSelected.slice(0, 15).forEach((el) => {
+    if (tabSamples.length >= 25) return;
+    tabSamples.push({
+      element: label(el),
+      tag: (el.tagName || "").toLowerCase(),
+      issue: "tab-missing-aria-selected",
+      role: el.getAttribute("role") || null,
+      aria_selected: el.getAttribute("aria-selected")
+    });
+  });
+
+  /* 6g. Modal containers without role="dialog" (dialog element implies it). */
+  const modalCandidates = Array.from(document.querySelectorAll(
+    ".modal-overlay, .modal, .modal-card, [role='dialog'], [role='alertdialog'], dialog"
+  ));
+  const modalRoots = modalCandidates.filter((el) => {
+    const topmost = !modalCandidates.some((other) => other !== el && other.contains(el));
+    if (!topmost) return false;
+    const tag = (el.tagName || "").toUpperCase();
+    const role = String(el.getAttribute("role") || "").toLowerCase();
+    if (tag === "DIALOG" || role === "dialog" || role === "alertdialog") return false;
+    try {
+      if (el.querySelector("dialog, [role='dialog'], [role='alertdialog']")) return false;
+    } catch (e) { /* ignore */ }
+    return true;
+  });
+  const modalTopmost = modalCandidates.filter((el) =>
+    !modalCandidates.some((other) => other !== el && other.contains(el))
+  );
+
+  const a11yIssueCount =
+    duplicateIds.length + unnamedCount + unlabeledCount + clickableCount +
+    imgMissingAltCount + navNonSemantic.length + tabsMissingSelected.length +
+    modalRoots.length;
+
+  summary.accessibility = {
+    duplicate_ids: {
+      count: duplicateIds.length,
+      samples: duplicateIds.slice(0, 20)
+    },
+    unnamed_interactive: {
+      count: unnamedCount,
+      samples: unnamedSamples
+    },
+    unlabeled_controls: {
+      count: unlabeledCount,
+      samples: unlabeledSamples
+    },
+    clickable_non_semantic: {
+      count: clickableCount,
+      samples: clickableSamples
+    },
+    images_missing_alt: {
+      count: imgMissingAltCount,
+      samples: imgMissingAltSamples
+    },
+    tabs: {
+      nav_item_total: navItems.length,
+      nav_items_non_semantic: navNonSemantic.length,
+      tabs_total: tabCandidates.length,
+      tabs_missing_aria_selected: tabsMissingSelected.length,
+      samples: tabSamples
+    },
+    modals: {
+      total: modalTopmost.length,
+      missing_role_dialog: modalRoots.length,
+      samples: modalRoots.slice(0, 10).map((el) => ({
+        element: label(el),
+        tag: (el.tagName || "").toLowerCase(),
+        role: el.getAttribute("role") || null
+      }))
+    },
+    issue_count: a11yIssueCount
+  };
+
   summary.page = {
     title: document.title,
     url: location.href,
@@ -635,6 +959,27 @@ def entries_for_screen(entries, viewport, screen_id):
         item for item in entries
         if item.get("viewport") == viewport and item.get("screen") == screen_id
     ]
+
+
+def a11y_issue_count(accessibility):
+    """Total accessibility findings in one checks.accessibility payload."""
+    if not isinstance(accessibility, dict):
+        return 0
+    total = 0
+    for key in (
+        "duplicate_ids",
+        "unnamed_interactive",
+        "unlabeled_controls",
+        "clickable_non_semantic",
+        "images_missing_alt",
+    ):
+        total += int((accessibility.get(key) or {}).get("count") or 0)
+    tabs = accessibility.get("tabs") or {}
+    total += int(tabs.get("nav_items_non_semantic") or 0)
+    total += int(tabs.get("tabs_missing_aria_selected") or 0)
+    modals = accessibility.get("modals") or {}
+    total += int(modals.get("missing_role_dialog") or 0)
+    return total
 
 
 def collect_events(state, viewport, screen_id):
@@ -789,6 +1134,14 @@ def parse_args(argv=None):
         "--strict",
         action="store_true",
         help="Also exit 1 for warnings (uppercase / solid red-blue buttons / external errors)",
+    )
+    parser.add_argument(
+        "--strict-a11y",
+        action="store_true",
+        help=(
+            "Promote accessibility warnings (missing names/labels, clickable "
+            "non-semantic elements, alt text, nav/tab/modal semantics) to hard failures"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -1051,7 +1404,10 @@ def audit_viewport(page, args, base, base_path, state, shots, index, name, width
             except Exception:
                 pass
 
-        evaluate_checks(screen, state, viewport=name, screen_id=tab_id)
+        evaluate_checks(
+            screen, state, viewport=name, screen_id=tab_id,
+            strict_a11y=args.strict_a11y,
+        )
         screen["events"] = collect_events(state, name, tab_id)
         merge_screen_result(result, screen)
 
@@ -1071,15 +1427,23 @@ def audit_viewport(page, args, base, base_path, state, shots, index, name, width
 # ---------------------------------------------------------------------------
 # Report assembly
 # ---------------------------------------------------------------------------
-def evaluate_checks(result, state, viewport=None, screen_id=None):
+def evaluate_checks(result, state, viewport=None, screen_id=None, strict_a11y=False):
     """Translate raw DOM checks into hard failures / warnings.
 
     ``screen_id`` also pulls the console/page/HTTP/request events recorded
     while that tab was active, so failures stay attributable per screen.
+    ``strict_a11y`` promotes every accessibility warning to a hard failure.
     """
     checks = result.get("checks") or {}
     hard = result["hard_failures"]
     warn = result["warnings"]
+
+    def add_a11y(kind, message, detail, hard_failure=False):
+        """Route an accessibility finding, honouring --strict-a11y."""
+        entry = {"kind": kind, "message": message, "detail": detail}
+        if strict_a11y:
+            hard_failure = True
+        (hard if hard_failure else warn).append(entry)
 
     overflow = checks.get("overflow") or {}
     if overflow.get("scrollable") and overflow.get("overflow_by", 0) > 2:
@@ -1143,6 +1507,99 @@ def evaluate_checks(result, state, viewport=None, screen_id=None):
             ),
             "detail": {"samples": solid.get("samples", [])[:20]},
         })
+
+    # Accessibility. Duplicate ids are always a hard failure; the rest are
+    # warnings unless they are numerous or --strict-a11y is set.
+    accessibility = checks.get("accessibility") or {}
+
+    duplicate_ids = accessibility.get("duplicate_ids") or {}
+    if duplicate_ids.get("count", 0) > 0:
+        hard.append({
+            "kind": "a11y-duplicate-id",
+            "message": f"{duplicate_ids.get('count')} duplicate id(s) in the DOM",
+            "detail": {
+                "count": duplicate_ids.get("count"),
+                "samples": duplicate_ids.get("samples", [])[:20],
+            },
+        })
+
+    unnamed = accessibility.get("unnamed_interactive") or {}
+    if unnamed.get("count", 0) > 0:
+        add_a11y(
+            "a11y-unnamed-interactive",
+            (
+                f"{unnamed.get('count')} button(s)/link(s) without an "
+                "accessible name (text, aria-label or aria-labelledby)"
+            ),
+            {"count": unnamed.get("count"), "samples": unnamed.get("samples", [])[:20]},
+            hard_failure=int(unnamed.get("count") or 0) > A11Y_MANY_UNNAMED,
+        )
+
+    unlabeled = accessibility.get("unlabeled_controls") or {}
+    if unlabeled.get("count", 0) > 0:
+        add_a11y(
+            "a11y-unlabeled-control",
+            (
+                f"{unlabeled.get('count')} form control(s) without "
+                "label/aria-label/aria-labelledby"
+            ),
+            {"count": unlabeled.get("count"), "samples": unlabeled.get("samples", [])[:20]},
+            hard_failure=int(unlabeled.get("count") or 0) > A11Y_MANY_UNLABELED,
+        )
+
+    clickable = accessibility.get("clickable_non_semantic") or {}
+    if clickable.get("count", 0) > 0:
+        add_a11y(
+            "a11y-clickable-non-semantic",
+            (
+                f"{clickable.get('count')} clickable element(s) without "
+                "role/tabindex (not keyboard accessible)"
+            ),
+            {"count": clickable.get("count"), "samples": clickable.get("samples", [])[:20]},
+            hard_failure=int(clickable.get("count") or 0) > A11Y_MANY_CLICKABLE,
+        )
+
+    images = accessibility.get("images_missing_alt") or {}
+    if images.get("count", 0) > 0:
+        add_a11y(
+            "a11y-image-alt",
+            f"{images.get('count')} <img> element(s) without an alt attribute",
+            {"count": images.get("count"), "samples": images.get("samples", [])[:20]},
+        )
+
+    tabs = accessibility.get("tabs") or {}
+    if tabs.get("nav_items_non_semantic", 0) or tabs.get("tabs_missing_aria_selected", 0):
+        add_a11y(
+            "a11y-tab-semantics",
+            (
+                f"{tabs.get('nav_items_non_semantic', 0)}/{tabs.get('nav_item_total', 0)} "
+                "nav item(s) are not button/a; "
+                f"{tabs.get('tabs_missing_aria_selected', 0)}/{tabs.get('tabs_total', 0)} "
+                'tab(s) lack aria-selected'
+            ),
+            {
+                "nav_item_total": tabs.get("nav_item_total", 0),
+                "nav_items_non_semantic": tabs.get("nav_items_non_semantic", 0),
+                "tabs_total": tabs.get("tabs_total", 0),
+                "tabs_missing_aria_selected": tabs.get("tabs_missing_aria_selected", 0),
+                "samples": tabs.get("samples", [])[:25],
+            },
+        )
+
+    modals = accessibility.get("modals") or {}
+    if modals.get("missing_role_dialog", 0) > 0:
+        add_a11y(
+            "a11y-modal-role",
+            (
+                f"{modals.get('missing_role_dialog')} modal container(s) without "
+                'role="dialog"'
+            ),
+            {
+                "total": modals.get("total", 0),
+                "missing_role_dialog": modals.get("missing_role_dialog", 0),
+                "samples": modals.get("samples", [])[:10],
+            },
+        )
 
     # Console / page / HTTP / request failures collected for this screen.
     if screen_id is not None:
@@ -1233,6 +1690,7 @@ def main(argv=None):
             "401 responses on /api/* before login and after logout are expected and ignored",
             "contrast is computed from flattened solid backgrounds; gradient/image cases are reported separately",
             "each viewport audits every dashboard tab via switchNavTab(); per-tab data lives in viewports[].screens",
+            "accessibility: duplicate ids always fail; missing accessible names/labels, clickable non-semantic elements, alt text, tab and modal semantics are warnings unless numerous or --strict-a11y is set",
         ],
     }
 
@@ -1516,6 +1974,12 @@ def main(argv=None):
     duration_ms = int((time.monotonic() - started) * 1000)
     hard_count = len(failures)
     warning_count = len(warnings)
+    a11y_hard_count = sum(
+        1 for item in failures if str(item.get("kind") or "").startswith("a11y-")
+    )
+    a11y_warning_count = sum(
+        1 for item in warnings if str(item.get("kind") or "").startswith("a11y-")
+    )
     report["summary"] = {
         "status": "fail" if hard_count or (args.strict and warning_count) else "pass",
         "hard_failures": hard_count,
@@ -1525,6 +1989,9 @@ def main(argv=None):
         "tabs_checked": len(report.get("tabs") or []),
         "duration_ms": duration_ms,
         "strict": bool(args.strict),
+        "strict_a11y": bool(args.strict_a11y),
+        "accessibility_hard_failures": a11y_hard_count,
+        "accessibility_warnings": a11y_warning_count,
         "fatal_setup_error": fatal_setup,
     }
 
@@ -1566,11 +2033,12 @@ def main(argv=None):
             solid = checks.get("solid_buttons") or {}
             stretched = checks.get("stretched_inputs") or {}
             contrast = checks.get("contrast") or {}
+            accessibility = checks.get("accessibility") or {}
             switch = screen.get("switch") or {}
             print(
                 "    {tab:<12} switch={switch:<10} overflow={overflow} "
                 "upper={uh}/{ub} red={red} blue={blue} stretched={stretched} "
-                "contrast={contrast} hard={hard} warn={warn}".format(
+                "contrast={contrast} a11y={a11y} hard={hard} warn={warn}".format(
                     tab=screen.get("tab", "?"),
                     switch="ok" if switch.get("ok") else "FAIL",
                     overflow=overflow.get("overflow_by", "?"),
@@ -1580,6 +2048,7 @@ def main(argv=None):
                     blue=solid.get("blue_count", 0),
                     stretched=stretched.get("count", 0),
                     contrast=contrast.get("violation_count", 0),
+                    a11y=a11y_issue_count(accessibility),
                     hard=len(screen.get("hard_failures") or []),
                     warn=len(screen.get("warnings") or []),
                 )
@@ -1600,6 +2069,13 @@ def main(argv=None):
 
     if warning_count:
         print(f"[verify-ui] {warning_count} warning(s) recorded")
+
+    if a11y_hard_count or a11y_warning_count:
+        strict_note = " (strict-a11y)" if args.strict_a11y else ""
+        print(
+            f"[verify-ui] a11y: {a11y_hard_count} hard failure(s), "
+            f"{a11y_warning_count} warning(s){strict_note}"
+        )
 
     print(f"[verify-ui] report: {report_path}")
     print(f"[verify-ui] screenshots: {shots}")
