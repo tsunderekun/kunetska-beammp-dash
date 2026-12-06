@@ -1846,6 +1846,83 @@ local function checkPlayerCollision(veh, dt)
     end
 end
 
+-- ================= HUD APP AUTO-ADD =================
+-- Adds the KunetskaLeaderboard HUD app to the player's current layout when a
+-- race starts. Uses the official ui_appLayouts API, which preserves the
+-- layout file's version/removedApps bookkeeping, so it can never trigger the
+-- "user layout replaced by original" path. Idempotent and best effort.
+local HUD_APP_NAME = "kunetskaLeaderboard"
+local HUD_APP_PLACEMENT = {
+    position = "absolute",
+    right = "20px",
+    top = "120px",
+    width = "340px",
+    height = "420px",
+}
+local hudEnsurePending = false
+local hudEnsureTries = 0
+local hudEnsureTimer = 0
+local hudEnsureDone = false
+
+local function ensureLeaderboardHud()
+    if hudEnsureDone then return true end
+    local api = extensions and extensions.ui_appLayouts
+    if not (api and api.getAvailableLayouts and api.addApp) then return false end
+
+    local current = api.getCurrentLayout and api.getCurrentLayout() or nil
+    local filename = (type(current) == "table") and current.filename or nil
+    -- never write outside the per-user layouts folder
+    if type(filename) ~= "string" or not filename:startswith("/settings/ui_apps/layouts/") then
+        return false
+    end
+
+    -- Re-read from disk: getCurrentLayout().apps may be stale because the Vue
+    -- store edits fresh layout tables without pushing them back to Lua.
+    local layout
+    for _, l in ipairs(api.getAvailableLayouts() or {}) do
+        if l.filename == filename then layout = l; break end
+    end
+    if not layout or type(layout.apps) ~= "table" then return false end
+
+    for _, app in ipairs(layout.apps) do
+        if app and app.appName == HUD_APP_NAME then
+            hudEnsureDone = true
+            return true
+        end
+    end
+
+    if api.addApp(filename, HUD_APP_NAME, HUD_APP_PLACEMENT) then
+        -- addApp writes silently by design; tell the Vue store to re-read.
+        pcall(function()
+            if extensions.ui_apps and extensions.ui_apps.notifyLayoutsChanged then
+                extensions.ui_apps.notifyLayoutsChanged()
+            end
+        end)
+        hudEnsureDone = true
+        return true
+    end
+    return false
+end
+
+local function queueLeaderboardHud()
+    if hudEnsureDone then return end
+    hudEnsurePending = true
+    hudEnsureTries = 0
+    hudEnsureTimer = 0
+end
+
+local function updateLeaderboardHud(dt)
+    if not hudEnsurePending then return end
+    hudEnsureTimer = hudEnsureTimer + dt
+    if hudEnsureTimer < 0.5 then return end
+    hudEnsureTimer = 0
+    hudEnsureTries = hudEnsureTries + 1
+    local ok, done = pcall(ensureLeaderboardHud)
+    if (ok and done) or hudEnsureTries >= 12 then
+        hudEnsurePending = false -- ~6 s max, then give up silently
+    end
+end
+
 local function onPrepare(rawData)
     if type(rawData) ~= "string" then return end
     local parts = {}
@@ -1947,6 +2024,7 @@ local function onPrepare(rawData)
         playEventSound("prepare")
         local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
         showMsg("Бомж-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
+        queueLeaderboardHud()
     else
         clearMarkers()
         playEventSound("prepare")
@@ -2079,6 +2157,11 @@ local function onStandings(rawData)
                 end
             end
         end
+    end
+
+    -- Safety net for players who joined mid-race and never got ke_prepare.
+    if data.phase == "countdown" or data.phase == "racing" then
+        queueLeaderboardHud()
     end
 
     pcall(function()
@@ -2573,6 +2656,7 @@ end
 function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
+    updateLeaderboardHud(dt)
     updateFireDebuff(dt)
     if pendingSwap then
         local sw = pendingSwap
