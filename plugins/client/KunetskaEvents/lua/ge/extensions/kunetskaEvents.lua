@@ -1880,14 +1880,19 @@ local function routeTurnAngleDeg(route, dist, span)
     return math.deg(math.acos(dot))
 end
 
-local function isBadCheckpointSpot(route, dist, junctionGrid, gridCell)
+local function checkpointScore(route, dist, junctionGrid, gridCell)
     local p = pointAtDistance(route, dist)
-    if not p then return false end
-    if isNearJunction(p, junctionGrid, gridCell, 18) then return true end
-    -- ~45-50 degrees over an 18 m window is already a sharp turn for a
-    -- checkpoint trigger: drivers would clip it sideways or miss the marker.
-    if routeTurnAngleDeg(route, dist, 18) >= 50 then return true end
-    return false
+    if not p then return 1e9 end
+    -- Junction = very bad. Then take the sharpest turn in a window from
+    -- slightly behind to 70 m ahead, so a checkpoint is never placed on the
+    -- approach to a turn.
+    local score = isNearJunction(p, junctionGrid, gridCell, 30) and 100 or 0
+    local total = route[#route].dist or 0
+    for d = math.max(0, dist - 20), math.min(total, dist + 70), 10 do
+        local ang = routeTurnAngleDeg(route, d, 18)
+        if ang > score then score = ang end
+    end
+    return score
 end
 
 local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
@@ -1904,19 +1909,20 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
             local baseD = routeLen * (i / (cpCount + 1))
             local nextD = (i < cpCount) and (routeLen * ((i + 1) / (cpCount + 1))) or routeLen
             local maxD = math.min(routeLen - 60, nextD - 75)
-            local d = baseD
-            local tries = 0
-            -- Intersections and sharp turns are bad spots: walk 250 m
-            -- forward along the same route until the point is clean. maxD is
-            -- already clamped before the next checkpoint and the route end,
-            -- so the checkpoint always stays on the route in order.
-            while tries < 5 and isBadCheckpointSpot(route, d, junctionGrid, gridCell) do
-                local shifted = math.min(maxD, d + 250)
-                if shifted <= d + 1 then break end
-                d = shifted
-                tries = tries + 1
+            -- Pick the straightest spot between the ideal distance and the
+            -- next checkpoint, instead of blindly shifting by a fixed amount.
+            local bestD = baseD
+            local bestScore = checkpointScore(route, baseD, junctionGrid, gridCell)
+            local cand = baseD + 10
+            while cand <= maxD do
+                local score = checkpointScore(route, cand, junctionGrid, gridCell)
+                if score < bestScore then
+                    bestScore = score
+                    bestD = cand
+                end
+                cand = cand + 10
             end
-            local p = pointAtDistance(route, d)
+            local p = pointAtDistance(route, bestD)
             if p then checkpoints[#checkpoints + 1] = p end
         end
         currentCpIdx = 1
