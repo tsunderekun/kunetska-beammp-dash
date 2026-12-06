@@ -2110,7 +2110,7 @@ def api_config():
         return jsonify({'success': True})
 
 
-# ================= KUNETSKA EVENTS (BOMZH-ZAEZD / ROULETTE) =================
+# ================= KUNETSKA EVENTS (KUNETSKA RACE / ROULETTE) =================
 EVENTS_DIR = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents')
 EVENTS_POOL_CFG_PATH = os.path.join(EVENTS_DIR, 'pool_config.json')
 EVENTS_ACTIVE_POOL_PATH = os.path.join(EVENTS_DIR, 'active_pool.txt')
@@ -2132,7 +2132,7 @@ EVENTS_CLASS_LABELS = dict(EVENTS_VEHICLE_CLASSES)
 EVENTS_CLASS_KEYS = tuple(key for key, _label in EVENTS_VEHICLE_CLASSES)
 
 # Maximum-power options, in horsepower.  0 means "no limit".
-EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500)
+EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are

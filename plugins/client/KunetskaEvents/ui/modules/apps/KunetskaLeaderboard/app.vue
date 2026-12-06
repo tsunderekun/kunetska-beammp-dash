@@ -56,6 +56,22 @@
       Очки = урон + время − ремонт
     </div>
   </div>
+
+  <!-- Full-screen race intro: car name + Forza-style power class card. -->
+  <Teleport to="body">
+    <Transition name="ki-fade">
+      <div v-if="introVisible && intro" class="ki-overlay">
+        <div class="ki-panel">
+          <div class="ki-mode">{{ intro.modeLabel }}</div>
+          <div class="ki-name">{{ intro.name }}</div>
+          <div class="ki-class" :class="`ki-class-${intro.classKey}`">
+            <span class="ki-class-letter">{{ intro.classLabel }}</span>
+            <span class="ki-class-power">{{ intro.hp != null ? `${intro.hp} л.с.` : 'мощность ?' }}</span>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup>
@@ -68,6 +84,9 @@ const mode = ref('race')
 const phase = ref('idle')
 const elapsed = ref(0)
 const players = ref([])
+
+const intro = ref(null)
+const introVisible = ref(false)
 
 let tickTimer = null
 
@@ -123,6 +142,27 @@ function applyStandings(data) {
   elapsed.value = Math.max(0, Math.trunc(toNumber(data.elapsed, 0)))
   const list = Array.isArray(data.players) ? data.players : []
   players.value = list.map(normalizePlayer)
+
+  if (phase.value === 'racing' || phase.value === 'finished' || phase.value === 'idle') {
+    introVisible.value = false
+  }
+}
+
+function applyIntro(payload) {
+  if (!payload || typeof payload !== 'object') return
+  if (payload.show === false) {
+    introVisible.value = false
+    return
+  }
+  const hp = payload.hp === null || payload.hp === undefined ? null : Math.round(toNumber(payload.hp, 0))
+  intro.value = {
+    name: String(payload.name || ''),
+    hp: hp && hp > 0 ? hp : null,
+    classKey: String(payload.classKey || 'unknown').toLowerCase(),
+    classLabel: String(payload.classLabel || '?'),
+    modeLabel: String(payload.modeLabel || ''),
+  }
+  introVisible.value = true
 }
 
 function fmtTime(sec) {
@@ -159,6 +199,7 @@ function rowClass(p) {
 
 onMounted(() => {
   events.on('KunetskaLeaderboard', applyStandings)
+  events.on('KunetskaRaceIntro', applyIntro)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -167,6 +208,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   events.off('KunetskaLeaderboard', applyStandings)
+  events.off('KunetskaRaceIntro', applyIntro)
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -424,5 +466,108 @@ onUnmounted(() => {
   font-size: 0.62rem;
   color: rgba(255, 255, 255, 0.38);
   text-align: center;
+}
+
+/* ===== Race intro: centred car name + Forza-style class card ===== */
+.ki-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.55) 72%);
+}
+
+.ki-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 20rem;
+  max-width: 34rem;
+  padding: 1.2rem 2.2rem 1.4rem;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 12, 16, 0.86);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+  text-align: center;
+}
+
+.ki-mode {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: #ff9b3d;
+  text-transform: uppercase;
+}
+
+.ki-name {
+  font-size: 1.85rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+}
+
+.ki-class {
+  --ki-color: #7a8797;
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 7px;
+  margin-top: 0.15rem;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.ki-class-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 4.4rem;
+  padding: 0.35rem 0.9rem;
+  background: var(--ki-color);
+  color: #ffffff;
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.ki-class-power {
+  display: flex;
+  align-items: center;
+  padding: 0.35rem 1rem;
+  background: #ffffff;
+  color: #12151a;
+  font-size: 1.35rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ki-class-d { --ki-color: #4aa3df; }
+.ki-class-c { --ki-color: #d9a916; }
+.ki-class-b { --ki-color: #f2994a; }
+.ki-class-a { --ki-color: #eb5757; }
+.ki-class-s1 { --ki-color: #bb6bd9; }
+.ki-class-s2 { --ki-color: #2d9cdb; }
+.ki-class-x { --ki-color: #6fcf97; }
+.ki-class-unknown { --ki-color: #4b5563; }
+
+.ki-class-c .ki-class-letter { color: #1a1608; }
+.ki-class-x .ki-class-letter { color: #0f2417; }
+
+.ki-fade-enter-active,
+.ki-fade-leave-active {
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.ki-fade-enter-from,
+.ki-fade-leave-to {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
 }
 </style>

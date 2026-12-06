@@ -200,7 +200,7 @@ local function showScreenMessage(txt, ttl, icon)
 end
 
 local function showToast(title, msg, toastType, ttl)
-    local titleStr = tostring(title or "Бомж-Заезд")
+    local titleStr = tostring(title or "Кунецка-Заезд")
     local msgStr = tostring(msg or "")
     local t = ttl or 4
     pcall(function()
@@ -1846,6 +1846,9 @@ local function checkPlayerCollision(veh, dt)
     end
 end
 
+local pushRaceIntro -- forward declaration, defined with the race-intro block below
+local raceIntroVisible = false
+
 -- ================= HUD APP AUTO-ADD =================
 -- Adds the KunetskaLeaderboard HUD app to the player's current layout when a
 -- race starts. Uses the official ui_appLayouts API, which preserves the
@@ -1918,9 +1921,79 @@ local function updateLeaderboardHud(dt)
     hudEnsureTimer = 0
     hudEnsureTries = hudEnsureTries + 1
     local ok, done = pcall(ensureLeaderboardHud)
-    if (ok and done) or hudEnsureTries >= 12 then
+    if ok and done then
+        hudEnsurePending = false
+        -- The app may have mounted after ke_prepare; re-send the intro now.
+        if raceIntroVisible and pushRaceIntro then pushRaceIntro() end
+    elseif hudEnsureTries >= 12 then
         hudEnsurePending = false -- ~6 s max, then give up silently
     end
+end
+
+-- ================= POWER CLASS / RACE INTRO =================
+-- Forza-style power classes used by the centre HUD intro. Keep these
+-- thresholds in sync with the dashboard (D<=100, C<=200, B<=300, A<=500,
+-- S1<=700, S2<=900, X>900 hp).
+local POWER_CLASSES = {
+    { maxHp = 100, key = "d",  label = "D"  },
+    { maxHp = 200, key = "c",  label = "C"  },
+    { maxHp = 300, key = "b",  label = "B"  },
+    { maxHp = 500, key = "a",  label = "A"  },
+    { maxHp = 700, key = "s1", label = "S1" },
+    { maxHp = 900, key = "s2", label = "S2" },
+}
+
+local function powerClassForHp(hp)
+    if not hp or hp <= 0 then
+        return { key = "unknown", label = "?" }
+    end
+    for _, cls in ipairs(POWER_CLASSES) do
+        if hp <= cls.maxHp then return cls end
+    end
+    return { key = "x", label = "X" }
+end
+
+local function configPowerHp(model, cfg)
+    local ok, modelData = pcall(function()
+        return core_vehicles and core_vehicles.getModel and core_vehicles.getModel(model)
+    end)
+    if ok and modelData and modelData.configs then
+        local cfgData = modelData.configs[cfg]
+        local ps = type(cfgData) == "table" and tonumber(cfgData.Power) or nil
+        if ps and ps > 0 then
+            -- BeamNG's info files store metric hp (PS); the garage shows hp.
+            return math.floor(ps * 0.98632 + 0.5)
+        end
+    end
+    local m = tostring(cfg or ""):match("(%d%d%d?)%s*[Hh][Pp]")
+    if m then return tonumber(m) end
+    return nil
+end
+
+local raceIntro = nil
+
+pushRaceIntro = function()
+    pcall(function()
+        if not (guihooks and guihooks.trigger) then return end
+        if raceIntroVisible and raceIntro then
+            guihooks.trigger("KunetskaRaceIntro", {
+                show = true,
+                name = raceIntro.name,
+                hp = raceIntro.hp,
+                classKey = raceIntro.classKey,
+                classLabel = raceIntro.classLabel,
+                modeLabel = raceIntro.modeLabel,
+            })
+        else
+            guihooks.trigger("KunetskaRaceIntro", { show = false })
+        end
+    end)
+end
+
+local function hideRaceIntro()
+    if not raceIntroVisible then return end
+    raceIntroVisible = false
+    pushRaceIntro()
 end
 
 local function onPrepare(rawData)
@@ -1981,6 +2054,22 @@ local function onPrepare(rawData)
     spawnOrReplaceCar(model, chosenCfg)
 
     if mode == "race" or mode == "derby" then
+        local hp = configPowerHp(model, chosenCfg)
+        local cls = powerClassForHp(hp)
+        raceIntro = {
+            name = tostring(carName or model),
+            hp = hp,
+            classKey = cls.key,
+            classLabel = cls.label,
+            modeLabel = (mode == "derby") and "ДЕРБИ" or "ЗАЕЗД",
+        }
+        raceIntroVisible = true
+        pushRaceIntro()
+    else
+        hideRaceIntro()
+    end
+
+    if mode == "race" or mode == "derby" then
         finishPos = vec3(fx, fy, fz)
         finishRadius = radius
         raceActive = false
@@ -2023,7 +2112,7 @@ local function onPrepare(rawData)
         end
         playEventSound("prepare")
         local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
-        showMsg("Бомж-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
+        showMsg("Кунецка-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
         queueLeaderboardHud()
     else
         clearMarkers()
@@ -2052,14 +2141,18 @@ local function onCountdown(val)
         nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
+        hideRaceIntro()
     else
         playEventSound("countdown")
         showMsg("Старт через " .. tostring(val) .. "...", 1.2)
+        -- Re-send every tick: the HUD app may have mounted after ke_prepare.
+        if raceIntroVisible then pushRaceIntro() end
     end
 end
 
 local function onStop(reason)
     clearMarkers()
+    hideRaceIntro()
     if reason and reason ~= "" then
         showMsg(tostring(reason), 5)
     end
@@ -2067,6 +2160,7 @@ end
 
 local function onDisq(reason)
     clearMarkers()
+    hideRaceIntro()
     playEventSound("disq")
     showToast("ДИСКВАЛИФИКАЦИЯ", tostring(reason or "Вы сняты с заезда!"), "error", 6)
 end
@@ -2162,6 +2256,9 @@ local function onStandings(rawData)
     -- Safety net for players who joined mid-race and never got ke_prepare.
     if data.phase == "countdown" or data.phase == "racing" then
         queueLeaderboardHud()
+    end
+    if data.phase == "racing" or data.phase == "finished" then
+        hideRaceIntro()
     end
 
     pcall(function()

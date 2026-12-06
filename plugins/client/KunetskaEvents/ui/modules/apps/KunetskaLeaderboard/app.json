@@ -1,7 +1,7 @@
 {
   "domElement": "<kunetska-leaderboard></kunetska-leaderboard>",
   "name": "Kunetska Leaderboard",
-  "description": "Live standings for Bomzh race / derby events.",
+  "description": "Live standings for Kunetska race / derby events.",
   "types": [
     "ui.apps.categories.gameplay"
   ],

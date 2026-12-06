@@ -1549,6 +1549,43 @@
     .ev-pool-card.is-class-off .ev-mod-chk,
     .ev-pool-card.is-class-off .ev-van-chk { cursor: not-allowed; }
 
+    /* Forza-style power class chips (D/C/B/A/S1/S2/X) */
+    .ev-power-class {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      color: #fff;
+      background: #7a8797;
+      flex: 0 0 auto;
+    }
+    .ev-power-class[data-class="d"] { background: #4aa3df; }
+    .ev-power-class[data-class="c"] { background: #d9a916; color: #1a1608; }
+    .ev-power-class[data-class="b"] { background: #f2994a; }
+    .ev-power-class[data-class="a"] { background: #eb5757; }
+    .ev-power-class[data-class="s1"] { background: #bb6bd9; }
+    .ev-power-class[data-class="s2"] { background: #2d9cdb; }
+    .ev-power-class[data-class="x"] { background: #6fcf97; color: #0f2417; }
+    .ev-power-class[data-class="unknown"] { background: #4b5563; }
+    .ev-power-class-sep { color: var(--text-dim); font-size: 10px; line-height: 1; }
+    .ev-power-legend {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      margin: 0 0 14px;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+    .ev-power-legend-title { font-weight: 600; color: var(--text-muted); }
+    .ev-power-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+
     /* ===== Logs: live status + tool row ===== */
     .log-tools {
       display: flex;
@@ -1946,7 +1983,7 @@
         </button>
         <button type="button" class="nav-item" id="nav-tab-events" role="tab" data-tab="events" aria-selected="false" aria-controls="pane-events" tabindex="-1" onclick="switchNavTab('events')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
-          <span>Бомж-заезд</span>
+          <span>Кунецка-Заезд</span>
           <span class="nav-badge" id="nav-events-badge">Ожидание</span>
         </button>
         <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
@@ -2469,7 +2506,7 @@
       <section id="pane-events" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-events" aria-hidden="true">
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
-            <span>Бомж-заезд / ивент-рулетка (одна тачка на всех)</span>
+            <span>Кунецка-Заезд / ивент-рулетка (одна тачка на всех)</span>
             <span class="ev-subtle">Фаза и результаты обновляются автоматически</span>
           </div>
 
@@ -2657,10 +2694,23 @@
                 <option value="200">до 200 л.с.</option>
                 <option value="300">до 300 л.с.</option>
                 <option value="500">до 500 л.с.</option>
+                <option value="700">до 700 л.с. (S1)</option>
+                <option value="900">до 900 л.с. (S2)</option>
               </select>
             </div>
           </div>
           <p id="ev-power-note" class="ev-filter-note">Лимит мощности выключен — в пул попадают все выбранные машины.</p>
+
+          <div class="ev-power-legend" aria-label="Классы мощности">
+            <span class="ev-power-legend-title">Класс мощности:</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="d">D</span> до 100</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="c">C</span> до 200</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="b">B</span> до 300</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="a">A</span> до 500</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="s1">S1</span> до 700</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="s2">S2</span> до 900</span>
+            <span class="ev-power-legend-item"><span class="ev-power-class" data-class="x">X</span> 900+</span>
+          </div>
 
           <div style="margin-bottom:18px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -4402,7 +4452,7 @@
         .replace(/\u2029/g, '\\u2029');
     }
 
-    // ================= BOMZH-ZAEZD / EVENTS =================
+    // ================= KUNETSKA RACE / EVENTS =================
     let evPoolData = { vanilla: [], mods: [], classes: [] };
     const EV_FALLBACK_CLASSES = [
       {id: 'passenger', label: 'Легковые'},
@@ -4610,21 +4660,55 @@
       el.textContent = parts.join(' ');
     }
 
-    function modPowerLabel(m) {
-      const pmax = m.power_max_hp ?? m.power_hp;
-      if (!pmax) {
-        return '<span style="color:#94a3b8;" title="В моде нет info-файлов мощности — конфиги не фильтруются по л.с.">мощность ?</span>';
+    // Power classes follow the Forza-style D/C/B/A/S1/S2/X ladder, mapped to
+    // horsepower. Keep these thresholds in sync with the client Lua intro.
+    function powerClassOf(maxHp) {
+      const max = Number(maxHp);
+      if (!Number.isFinite(max) || max <= 0) return { key: 'unknown', label: '?' };
+      if (max <= 100) return { key: 'd', label: 'D' };
+      if (max <= 200) return { key: 'c', label: 'C' };
+      if (max <= 300) return { key: 'b', label: 'B' };
+      if (max <= 500) return { key: 'a', label: 'A' };
+      if (max <= 700) return { key: 's1', label: 'S1' };
+      if (max <= 900) return { key: 's2', label: 'S2' };
+      return { key: 'x', label: 'X' };
+    }
+
+    function powerRangeText(minHp, maxHp) {
+      const max = Number(maxHp);
+      if (!Number.isFinite(max) || max <= 0) return '';
+      const min = Number(minHp);
+      if (Number.isFinite(min) && min > 0 && Math.round(min) !== Math.round(max)) {
+        return `${Math.round(min)}–${Math.round(max)} л.с.`;
       }
-      const pmin = m.power_min_hp;
-      const exact = m.power_source === 'info_config';
-      const range = pmin != null && Number(pmin) !== Number(pmax);
-      const text = range
-        ? `${Math.round(pmin)}–${Math.round(pmax)}`
-        : `${exact ? 'до ' : '≈'}${escapeHtml(pmax)}`;
+      return `до ${Math.round(max)} л.с.`;
+    }
+
+    function powerBadgeHtml(obj) {
+      const max = obj.power_max_hp ?? obj.power_hp;
+      const min = obj.power_min_hp;
+      const hi = powerClassOf(max);
+      const lo = powerClassOf(min ?? max);
+      const tip = 'Класс мощности (D≤100, C≤200, B≤300, A≤500, S1≤700, S2≤900, X>900)';
+      if (lo.key !== hi.key) {
+        return `<span class="ev-power-class" data-class="${lo.key}" title="${tip}: от ${lo.label}">${lo.label}</span>`
+          + '<span class="ev-power-class-sep">–</span>'
+          + `<span class="ev-power-class" data-class="${hi.key}" title="${tip}: до ${hi.label}">${hi.label}</span>`;
+      }
+      return `<span class="ev-power-class" data-class="${hi.key}" title="${tip}">${hi.label}</span>`;
+    }
+
+    function powerTextHtml(obj) {
+      const max = obj.power_max_hp ?? obj.power_hp;
+      if (!max) {
+        return '<span style="color:#94a3b8;" title="Нет info-файлов мощности — конфиги не фильтруются по л.с.">мощность ?</span>';
+      }
+      const exact = obj.power_source === 'info_config';
+      const text = powerRangeText(obj.power_min_hp, max);
       const title = exact
         ? 'Диапазон/максимум по info-файлам BeamNG (PS → л.с.)'
         : 'Оценка по метаданным, не точные л.с.';
-      return `<span style="color:${exact ? '#22c55e' : '#f59e0b'};" title="${title}">${text} л.с.</span>`;
+      return `<span style="color:${exact ? '#22c55e' : '#f59e0b'};" title="${title}">${text}</span>`;
     }
 
     function renderEventsPool() {
@@ -4646,7 +4730,8 @@
               <div style="font-size:11px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:2px 8px; margin-top:2px; align-items:center;">
                 <span>${m.config_count} конф.</span>
                 <span>${escapeHtml(m.class_label || 'Прочее')}</span>
-                ${modPowerLabel(m)}
+                ${powerBadgeHtml(m)}
+                ${powerTextHtml(m)}
                 ${m.is_heavy ? '<span style="color:#f59e0b;">тяжёлая</span>' : ''}
               </div>
             </div>
@@ -4660,7 +4745,12 @@
           <img class="ev-mod-thumb" src="/static/stock-previews/${encodeURIComponent(v.model)}.jpg" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/img/placeholder-mod.svg'">
           <div style="min-width:0; flex:1;">
             <div style="font-size:13px;">${escapeHtml(v.name)}</div>
-            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)} · ${escapeHtml(v.class_label || 'Прочее')}${v.power_hp ? ` · до ${escapeHtml(v.power_hp)} л.с.` : ''}</div>
+            <div style="font-size:11px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:2px 8px; align-items:center;">
+              <span>${escapeHtml(v.category)}</span>
+              <span>${escapeHtml(v.class_label || 'Прочее')}</span>
+              ${powerBadgeHtml(v)}
+              ${powerTextHtml(v)}
+            </div>
           </div>
         </label>
       `).join('');

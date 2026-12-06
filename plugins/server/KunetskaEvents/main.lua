@@ -1,4 +1,4 @@
--- KunetskaEvents Server Plugin: Bomzh-Zaezd / Vehicle Roulette
+-- KunetskaEvents Server Plugin: Kunetska Race / Vehicle Roulette
 -- Communicates with beammp-dashboard via:
 --   Resources/Server/KunetskaEvents/active_pool.txt
 --   /tmp/kunetska_events_cmd.txt
@@ -304,7 +304,7 @@ local function sendLeaderboardToChat(targetPid)
         arr[#arr + 1] = r
     end
     if #arr == 0 then
-        MP.SendChatMessage(targetPid, "[Бомж-Заезд] Таблица рекордов пока пуста — прокатите первый заезд!")
+        MP.SendChatMessage(targetPid, "[Кунецка] Таблица рекордов пока пуста — прокатите первый заезд!")
         return
     end
     table.sort(arr, function(a, b)
@@ -313,7 +313,7 @@ local function sendLeaderboardToChat(targetPid)
         if a.finishes ~= b.finishes then return a.finishes > b.finishes end
         return a.best_time < b.best_time
     end)
-    MP.SendChatMessage(targetPid, "[Бомж-Заезд] === ТАБЛИЦА РЕКОРДОВ (ТОП-5) ===")
+    MP.SendChatMessage(targetPid, "[Кунецка] === ТАБЛИЦА РЕКОРДОВ (ТОП-5) ===")
     local lim = math.min(5, #arr)
     for i = 1, lim do
         local r = arr[i]
@@ -696,7 +696,7 @@ function ke_onDuelFinish(playerID, data)
 end
 
 local function broadcast(msg)
-    MP.SendChatMessage(-1, "[Бомж-Заезд] " .. msg)
+    MP.SendChatMessage(-1, "[Кунецка] " .. msg)
 end
 
 local function startRollOnly()
@@ -954,7 +954,7 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for auto event.")
         if targetPid and targetPid ~= -1 then
-            MP.SendChatMessage(targetPid, "[Бомж-Заезд] Нет игроков онлайн для запуска авто-режима.")
+            MP.SendChatMessage(targetPid, "[Кунецка] Нет игроков онлайн для запуска авто-режима.")
         end
         return false
     end
@@ -983,7 +983,7 @@ end
 
 function ke_onSendPos(playerID, data)
     if state.phase == "racing" and not state.pending_random_race then
-        MP.SendChatMessage(playerID, "[Бомж-Заезд] Нельзя менять финиш во время заезда.")
+        MP.SendChatMessage(playerID, "[Кунецка] Нельзя менять финиш во время заезда.")
         return
     end
     local parts = {}
@@ -993,7 +993,7 @@ function ke_onSendPos(playerID, data)
     local x, y, z = tonumber(parts[1]), tonumber(parts[2]), tonumber(parts[3])
     local label = parts[4] or ""
     if not x or not y or not z then
-        MP.SendChatMessage(playerID, "[Бомж-Заезд] Не удалось определить координаты (сядь в машину).")
+        MP.SendChatMessage(playerID, "[Кунецка] Не удалось определить координаты (сядь в машину).")
         state.pending_random_race = nil
         return
     end
@@ -1585,7 +1585,7 @@ function ke_onChatMessage(playerID, playerName, message)
         elseif duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
             stopDuel(tostring(playerName) .. " сдался в дуэли!")
         else
-            MP.SendChatMessage(playerID, "[Бомж-Заезд] Ты сейчас не в активном заезде.")
+            MP.SendChatMessage(playerID, "[Кунецка] Ты сейчас не в активном заезде.")
         end
         return 1
     elseif low == "/stoprace" then
@@ -1628,7 +1628,7 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low:match("^/duel%s+(.+)$") then
         if state.phase ~= "idle" then
-            MP.SendChatMessage(playerID, "[Дуэль] Сейчас идёт общий Бомж-заезд!")
+            MP.SendChatMessage(playerID, "[Дуэль] Сейчас идёт общий Кунецка-Заезд!")
             return 1
         end
         if duelState.active then
@@ -1675,7 +1675,7 @@ function ke_onChatMessage(playerID, playerName, message)
         sendSessionStatsToChat(playerID)
         return 1
     elseif low == "/rhelp" then
-        MP.SendChatMessage(playerID, "[Бомж-Заезд] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /auto (авто-режим: случайно заезд или дерби), /roll (просто выдать всем тачку), /top (рекорды), /dnf (сойти с дистанции), /stoprace (стоп)")
+        MP.SendChatMessage(playerID, "[Кунецка] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /auto (авто-режим: случайно заезд или дерби), /roll (просто выдать всем тачку), /top (рекорды), /dnf (сойти с дистанции), /stoprace (стоп)")
         return 1
     end
     return nil
@@ -1983,7 +1983,7 @@ function ke_onTick()
         and os.time() > state.pending_start_race.deadline then
         local pr = state.pending_start_race
         state.pending_start_race = nil
-        MP.SendChatMessage(-1, "[Бомж-Заезд] Клиент не ответил на выбор старта — стартуем с текущих позиций.")
+        MP.SendChatMessage(-1, "[Кунецка] Клиент не ответил на выбор старта — стартуем с текущих позиций.")
         launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
     end
 
