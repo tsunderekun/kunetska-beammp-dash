@@ -4624,11 +4624,15 @@
                  onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             <input type="checkbox" class="ev-mod-chk" data-id="${escapeHtml(m.id)}" ${m.enabled ? 'checked' : ''} onchange="updatePoolCounter()" style="margin-top:3px;">
             <div style="min-width:0; flex:1;">
-              <div style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
-              <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                ${escapeHtml(m.zip)} • ${m.config_count} конф. • ${escapeHtml(m.class_label || 'Прочее')}
-                ${m.power_hp ? `<span title="${m.power_source === 'info_config' ? 'Данные BeamNG из info-файлов конфигов (PS → л.с.)' : 'Оценка по метаданным, не точные л.с.'}">• ${m.power_source === 'info_config' ? '' : '≈'}${escapeHtml(m.power_hp)} л.с.</span>` : ''}
-                ${m.is_heavy ? '<span style="color:#f59e0b;">[Тяжёлая]</span>' : ''}
+              <div style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
+              <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.zip)}">${escapeHtml(m.zip)}</div>
+              <div style="font-size:11px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:2px 8px; margin-top:2px; align-items:center;">
+                <span>${m.config_count} конф.</span>
+                <span>${escapeHtml(m.class_label || 'Прочее')}</span>
+                ${m.power_hp
+                  ? `<span style="color:${m.power_source === 'info_config' ? '#22c55e' : '#f59e0b'};" title="${m.power_source === 'info_config' ? 'Максимум по info-файлам BeamNG (PS → л.с.)' : 'Оценка по метаданным, не точные л.с.'}">${m.power_source === 'info_config' ? 'до ' : '≈'}${escapeHtml(m.power_hp)} л.с.</span>`
+                  : '<span style="color:#94a3b8;" title="В моде нет info-файлов мощности — конфиги не фильтруются по л.с.">мощность ?</span>'}
+                ${m.is_heavy ? '<span style="color:#f59e0b;">тяжёлая</span>' : ''}
               </div>
             </div>
           </label>
