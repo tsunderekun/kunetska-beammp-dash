@@ -2588,6 +2588,7 @@ def _build_events_pool_config(mod_vehicles):
         'enabled_vanilla': default_vanilla,
         'enabled_mods': default_mods,
         'vehicle_classes': list(EVENTS_CLASS_KEYS),
+        'min_power_hp': 0,
         'max_power_hp': 0,
         'allow_repair': False,
         'random_start': True,
@@ -2612,6 +2613,8 @@ def _build_events_pool_config(mod_vehicles):
                     cfg['enabled_mods'] = saved['enabled_mods']
                 if 'vehicle_classes' in saved:
                     cfg['vehicle_classes'] = _sanitize_vehicle_classes(saved['vehicle_classes'])
+                if 'min_power_hp' in saved:
+                    cfg['min_power_hp'] = _sanitize_power_limit(saved['min_power_hp'])
                 if 'max_power_hp' in saved:
                     cfg['max_power_hp'] = _sanitize_power_limit(saved['max_power_hp'])
                 if 'allow_repair' in saved:
@@ -2759,8 +2762,12 @@ def _pool_power_limit(cfg):
     return _sanitize_power_limit(cfg.get('max_power_hp', 0))
 
 
-def _filter_configs_by_power(configs, config_power, limit):
-    """Keep unknown-power configs, drop only configs with a known hp > limit."""
+def _pool_min_power_limit(cfg):
+    return _sanitize_power_limit(cfg.get('min_power_hp', 0))
+
+
+def _filter_configs_by_power(configs, config_power, min_limit, max_limit):
+    """Keep unknown-power configs, drop only configs outside the hp window."""
     kept = []
     skipped = 0
     unknown = 0
@@ -2770,7 +2777,8 @@ def _filter_configs_by_power(configs, config_power, limit):
         if hp is None:
             kept.append(config_name)
             unknown += 1
-        elif float(hp) > float(limit):
+        elif ((max_limit and float(hp) > float(max_limit))
+              or (min_limit and float(hp) < float(min_limit))):
             skipped += 1
         else:
             kept.append(config_name)
@@ -2783,6 +2791,7 @@ def build_active_pool_entries(cfg, mod_vehicles):
     enabled_m = set(cfg.get('enabled_mods', []))
     allowed_classes = _pool_class_mask(cfg)
     power_limit = _pool_power_limit(cfg)
+    min_power_limit = _pool_min_power_limit(cfg)
     lines = ['# model|display_name|comma_separated_configs']
     stats = {
         'active_count': 0,
@@ -2793,6 +2802,7 @@ def build_active_pool_entries(cfg, mod_vehicles):
         'filtered_configs': 0,
         'unknown_power_configs': 0,
         'power_limit_hp': power_limit,
+        'min_power_hp': min_power_limit,
     }
     vanilla_power = _load_vanilla_power_ps()
     for vc in ROULETTE_VANILLA_CARS:
@@ -2809,9 +2819,9 @@ def build_active_pool_entries(cfg, mod_vehicles):
             if hp:
                 hp_map[cfg_name] = hp
         if hp_map:
-            if power_limit > 0:
+            if power_limit > 0 or min_power_limit > 0:
                 kept, skipped, unknown = _filter_configs_by_power(
-                    sorted(hp_map.keys()), hp_map, power_limit)
+                    sorted(hp_map.keys()), hp_map, min_power_limit, power_limit)
                 stats['filtered_configs'] += skipped
                 stats['unknown_power_configs'] += unknown
                 if not kept:
@@ -2834,20 +2844,22 @@ def build_active_pool_entries(cfg, mod_vehicles):
             stats['skipped_classes'] += 1
             continue
         configs = [str(c) for c in mv.get('configs', [])]
-        if power_limit > 0 and configs:
+        if (power_limit > 0 or min_power_limit > 0) and configs:
             kept, skipped, unknown = _filter_configs_by_power(
-                configs, mv.get('config_power'), power_limit)
+                configs, mv.get('config_power'), min_power_limit, power_limit)
             stats['filtered_configs'] += skipped
             stats['unknown_power_configs'] += unknown
             if not kept:
-                # Every known config exceeds the limit; skipping the vehicle
-                # is safer than letting the plugin fall back to a random one.
+                # Every known config is outside the window; skipping the
+                # vehicle is safer than letting the plugin pick at random.
                 stats['skipped_vehicles_power'] += 1
                 continue
             configs = kept
-        elif power_limit > 0 and not configs:
+        elif (power_limit > 0 or min_power_limit > 0) and not configs:
             power_hp = mv.get('power_hp')
-            if power_hp is not None and int(power_hp) > power_limit:
+            if power_hp is not None and (
+                    (power_limit > 0 and int(power_hp) > power_limit)
+                    or (min_power_limit > 0 and int(power_hp) < min_power_limit)):
                 stats['skipped_vehicles_power'] += 1
                 continue
         safe_name = mv['name'].replace('|', ' ')
@@ -2951,21 +2963,29 @@ def api_events_pool():
             for m in mod_vehicles
         ]
         power_limit = _pool_power_limit(cfg)
-        if power_limit > 0:
+        min_power_limit = _pool_min_power_limit(cfg)
+        if power_limit > 0 or min_power_limit > 0:
+            if min_power_limit and power_limit:
+                window = f'от {min_power_limit} до {power_limit}'
+            elif min_power_limit:
+                window = f'от {min_power_limit}'
+            else:
+                window = f'до {power_limit}'
             power_note = (
-                'Лимит мощности использует данные BeamNG из info_<config>.json '
-                '(Power в PS → л.с.): точные значения для стоковых машин и для '
-                'модов, которые поставляют info-файлы. Конфиги без данных о '
-                'мощности сохраняются.'
+                f'Фильтр мощности {window} л.с. использует данные BeamNG из '
+                'info_<config>.json (Power в PS → л.с.): точные значения для '
+                'стоковых машин и для модов, которые поставляют info-файлы. '
+                'Конфиги без данных о мощности сохраняются.'
             )
         else:
-            power_note = 'Лимит мощности выключен — в пул попадают все выбранные машины.'
+            power_note = 'Фильтр мощности выключен — в пул попадают все выбранные машины.'
         return jsonify({
             'vanilla': vanilla_list,
             'mods': mod_list,
             'classes': [{'id': key, 'label': label}
                         for key, label in EVENTS_VEHICLE_CLASSES],
             'vehicle_classes': cfg['vehicle_classes'],
+            'min_power_hp': cfg['min_power_hp'],
             'max_power_hp': cfg['max_power_hp'],
             'power_limits': list(EVENTS_POWER_LIMITS),
             'power_filter_note': power_note,
@@ -2990,6 +3010,7 @@ def api_events_pool():
             'enabled_vanilla': data.get('enabled_vanilla', []),
             'enabled_mods': data.get('enabled_mods', []),
             'vehicle_classes': _sanitize_vehicle_classes(data.get('vehicle_classes')),
+            'min_power_hp': _sanitize_power_limit(data.get('min_power_hp', 0)),
             'max_power_hp': _sanitize_power_limit(data.get('max_power_hp', 0)),
             'allow_repair': bool(data.get('allow_repair', False)),
             'random_start': bool(data.get('random_start', True)),

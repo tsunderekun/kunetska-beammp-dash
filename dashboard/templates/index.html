@@ -2756,6 +2756,18 @@
               <div id="ev-class-chips" class="ev-class-chips" role="group" aria-label="Классы машин в пуле"></div>
             </div>
             <div class="ev-filter-block">
+              <label class="ev-filter-label" for="ev-min-power">Минимальная мощность</label>
+              <select id="ev-min-power" class="input-field ev-power-select" onchange="saveEventsPool(true)">
+                <option value="0">Без минимума</option>
+                <option value="100">от 100 л.с.</option>
+                <option value="200">от 200 л.с.</option>
+                <option value="300">от 300 л.с.</option>
+                <option value="500">от 500 л.с.</option>
+                <option value="700">от 700 л.с. (S1)</option>
+                <option value="900">от 900 л.с. (S2)</option>
+              </select>
+            </div>
+            <div class="ev-filter-block">
               <label class="ev-filter-label" for="ev-max-power">Максимальная мощность</label>
               <select id="ev-max-power" class="input-field ev-power-select" onchange="saveEventsPool(true)">
                 <option value="0">Без лимита</option>
@@ -4746,6 +4758,8 @@
         document.getElementById('ev-collision-both').checked = (d.collision_both !== false);
         document.getElementById('ev-countdown-sec').value = d.countdown_sec || 10;
         document.getElementById('ev-finish-radius').value = d.finish_radius || 15;
+        const minPowerEl = document.getElementById('ev-min-power');
+        if (minPowerEl) minPowerEl.value = String(d.min_power_hp || 0);
         const powerEl = document.getElementById('ev-max-power');
         if (powerEl) powerEl.value = String(d.max_power_hp || 0);
         renderPoolClassChips();
@@ -4823,13 +4837,17 @@
       const el = document.getElementById('ev-power-note');
       if (!el) return;
       const limit = parseInt((document.getElementById('ev-max-power') || {}).value || '0', 10) || 0;
-      if (!limit) {
-        el.textContent = 'Лимит мощности выключен — в пул попадают все выбранные машины.';
+      const minLimit = parseInt((document.getElementById('ev-min-power') || {}).value || '0', 10) || 0;
+      if (!limit && !minLimit) {
+        el.textContent = 'Фильтр мощности выключен — в пул попадают все выбранные машины.';
         return;
       }
+      const window = (minLimit && limit)
+        ? `от ${minLimit} до ${limit}`
+        : (minLimit ? `от ${minLimit}` : `до ${limit}`);
       const s = stats || evPoolData.pool_stats || {};
       const parts = [
-        `Лимит до ${limit} л.с. Используются данные BeamNG из info_<config>.json (Power в PS → л.с.) для стоковых машин и модов, где эти файлы есть.`
+        `Фильтр мощности ${window} л.с. Используются данные BeamNG из info_<config>.json (Power в PS → л.с.) для стоковых машин и модов, где эти файлы есть.`
       ];
       if (s.filtered_configs !== undefined) {
         parts.push(`Отфильтровано конфигов: ${Number(s.filtered_configs) || 0}.`);
@@ -4991,13 +5009,17 @@
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
+        const min_power_hp = parseInt((document.getElementById('ev-min-power') || {}).value || '0', 10) || 0;
         const max_power_hp = parseInt((document.getElementById('ev-max-power') || {}).value || '0', 10) || 0;
+        if (max_power_hp > 0 && min_power_hp > max_power_hp) {
+          toast('Минимум больше максимума — пул может стать пустым', 'warning');
+        }
 
         try {
           const d = await api('/api/events/pool', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
+            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, min_power_hp, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
           });
           if (!silent) toast(`Пул сохранён. Активно машин: ${d.active_count}`, 'success');
           evPoolData.pool_stats = d.pool_stats;
