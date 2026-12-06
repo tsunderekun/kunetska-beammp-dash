@@ -55,6 +55,31 @@
     <div v-if="isDerby && players.length" class="kl-footnote">
       Очки = урон + время − ремонт
     </div>
+
+    <div
+      v-if="musicAvailable"
+      class="kl-music"
+      :class="{ 'kl-music-muted': musicMuted }"
+      title="Громкость гоночного саундтрека"
+    >
+      <button
+        type="button"
+        class="kl-mute"
+        :class="{ 'kl-mute-off': musicMuted }"
+        :title="musicMuted ? 'Включить музыку' : 'Выключить музыку'"
+        @click="toggleMusicMute"
+      >♪</button>
+      <input
+        class="kl-music-range"
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        :value="musicVolume"
+        @input="onMusicVolume"
+      />
+      <span class="kl-music-val">{{ musicVolume }}%</span>
+    </div>
   </div>
 
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
@@ -145,6 +170,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useEvents } from '@/services/events'
+import { lua } from '@/bridge'
 
 const events = useEvents()
 
@@ -159,6 +185,9 @@ const introVisible = ref(false)
 const countdown = ref('')
 const countdownVisible = ref(false)
 const resultVisible = ref(false)
+const musicVolume = ref(65)
+const musicMuted = ref(false)
+const musicAvailable = ref(false)
 
 let tickTimer = null
 let countdownTimer = null
@@ -290,6 +319,31 @@ function applyResult(payload) {
   }
 }
 
+async function onMusicVolume(event) {
+  const value = Math.max(0, Math.min(100, Math.round(Number(event?.target?.value ?? musicVolume.value))))
+  musicVolume.value = value
+  if (value > 0 && musicMuted.value) {
+    musicMuted.value = false
+    try {
+      await lua.extensions.kunetskaEvents.setMusicMuted(false)
+    } catch (err) {}
+  }
+  try {
+    await lua.extensions.kunetskaEvents.setMusicVolume(value)
+  } catch (err) {
+    // The client extension may not be ready yet; the slider still updates.
+  }
+}
+
+async function toggleMusicMute() {
+  musicMuted.value = !musicMuted.value
+  try {
+    await lua.extensions.kunetskaEvents.setMusicMuted(musicMuted.value)
+  } catch (err) {
+    // The client extension may not be ready yet; the button still updates.
+  }
+}
+
 function fmtTime(sec) {
   const total = Math.max(0, Math.trunc(toNumber(sec, 0)))
   const m = Math.floor(total / 60)
@@ -322,7 +376,7 @@ function rowClass(p) {
   return classes
 }
 
-onMounted(() => {
+onMounted(async () => {
   events.on('KunetskaLeaderboard', applyStandings)
   events.on('KunetskaRaceIntro', applyIntro)
   events.on('KunetskaRaceCountdown', applyCountdown)
@@ -331,6 +385,24 @@ onMounted(() => {
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
   }, 1000)
+
+  try {
+    const api = lua.extensions.kunetskaEvents
+    if (api && typeof api.hasRaceMusic === 'function') {
+      musicAvailable.value = !!(await api.hasRaceMusic())
+      if (musicAvailable.value) {
+        const volume = Number(await api.getMusicVolume())
+        if (Number.isFinite(volume)) {
+          musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
+        }
+        if (typeof api.isMusicMuted === 'function') {
+          musicMuted.value = !!(await api.isMusicMuted())
+        }
+      }
+    }
+  } catch (err) {
+    musicAvailable.value = false
+  }
 })
 
 onUnmounted(() => {
@@ -603,6 +675,67 @@ onUnmounted(() => {
   font-size: 0.62rem;
   color: rgba(255, 255, 255, 0.38);
   text-align: center;
+}
+
+.kl-music {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.25rem 0.05rem;
+  margin-top: 0.1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.kl-mute {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #ff9b3d;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.kl-mute:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.kl-mute-off {
+  color: rgba(255, 255, 255, 0.35);
+  text-decoration: line-through;
+}
+
+.kl-music-muted .kl-music-range {
+  opacity: 0.5;
+}
+
+.kl-music-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #ff9b3d;
+}
+
+.kl-music-val {
+  flex: 0 0 auto;
+  width: 2.3rem;
+  text-align: right;
+  font-size: 0.66rem;
+  color: rgba(255, 255, 255, 0.62);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===== Race intro: centred car name + Forza-style class card ===== */

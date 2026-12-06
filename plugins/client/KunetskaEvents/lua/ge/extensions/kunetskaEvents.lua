@@ -107,6 +107,7 @@ local NIGHT_TRACK_FILES = {
 local NIGHT_TRACK_VOLUME = 1.00
 local nightTrackId = nil
 local nightTrackTimeLeft = 0
+local setRaceMusicDuck -- forward declaration, defined with the race soundtrack
 
 local function findSoundFile(path)
     if not path then return nil end
@@ -118,6 +119,7 @@ end
 
 local function stopNightTrack()
     nightTrackTimeLeft = 0
+    if setRaceMusicDuck then setRaceMusicDuck(false) end
     local id = nightTrackId
     nightTrackId = nil
     if not id then return end
@@ -173,6 +175,7 @@ local function startNightTrack(duration)
 
     nightTrackId = id
     nightTrackTimeLeft = tonumber(duration) or 25
+    if setRaceMusicDuck then setRaceMusicDuck(true) end
     return true
 end
 
@@ -180,6 +183,195 @@ local function updateNightTrack(dt)
     if nightTrackTimeLeft <= 0 then return end
     nightTrackTimeLeft = nightTrackTimeLeft - dt
     if nightTrackTimeLeft <= 0 then stopNightTrack() end
+end
+
+-- ================= RACE SOUNDTRACK =================
+-- Plays the converted FlatOut playlist from art/sound/race during races.
+-- Volume is adjustable from the HUD and persisted per user.
+local RACE_MUSIC_DIR = "art/sound/race"
+local RACE_MUSIC_DEFAULT_VOLUME = 0.65
+local RACE_MUSIC_SETTINGS_PATH = "/settings/kunetskaEvents_music.json"
+local raceMusicVolume = RACE_MUSIC_DEFAULT_VOLUME
+local raceMusicVolumeSaveTimer = 0
+local raceMusicFiles = nil
+local raceMusicIndex = 0
+local raceMusicSourceId = nil
+local raceMusicSource = nil
+local raceMusicActive = false
+local raceMusicCheckTimer = 0
+local raceMusicDucked = false
+local raceMusicMuted = false
+
+local function loadRaceMusicVolume()
+    pcall(function()
+        local data = jsonReadFile(RACE_MUSIC_SETTINGS_PATH)
+        if type(data) == "table" then
+            local v = tonumber(data.volume)
+            if v then
+                raceMusicVolume = math.max(0, math.min(1, v))
+            end
+            raceMusicMuted = data.muted == true
+        end
+    end)
+end
+
+local function saveRaceMusicVolume()
+    pcall(function()
+        jsonWriteFile(RACE_MUSIC_SETTINGS_PATH, {
+            volume = raceMusicVolume,
+            muted = raceMusicMuted,
+        }, true)
+    end)
+end
+
+local function getRaceMusicFiles()
+    if raceMusicFiles then return raceMusicFiles end
+    local files = {}
+    pcall(function()
+        for _, path in ipairs(FS:findFiles(RACE_MUSIC_DIR, "*.ogg", -1, false, false) or {}) do
+            files[#files + 1] = path
+        end
+        if #files == 0 then
+            for _, path in ipairs(FS:findFiles(RACE_MUSIC_DIR, "*.mp3", -1, false, false) or {}) do
+                files[#files + 1] = path
+            end
+        end
+        table.sort(files)
+    end)
+    raceMusicFiles = files
+    return files
+end
+
+local function applyRaceMusicVolume()
+    if raceMusicSource and type(raceMusicSource.setVolume) == "function" then
+        pcall(function()
+            local scale = (raceMusicDucked and 0.25 or 1)
+            local volume = raceMusicMuted and 0 or (raceMusicVolume * scale)
+            raceMusicSource:setVolume(volume)
+        end)
+    end
+end
+
+setRaceMusicDuck = function(duck)
+    raceMusicDucked = duck and true or false
+    applyRaceMusicVolume()
+end
+
+local function stopRaceMusic()
+    raceMusicActive = false
+    raceMusicCheckTimer = 0
+    local id = raceMusicSourceId
+    raceMusicSourceId = nil
+    raceMusicSource = nil
+    if not id then return end
+    pcall(function()
+        local snd = scenetree and scenetree.findObjectById and scenetree.findObjectById(id)
+        if snd then
+            if type(snd.stop) == "function" then snd:stop(-1) end
+            if type(snd.setVolume) == "function" then snd:setVolume(0) end
+        end
+        if Engine and Engine.Audio and Engine.Audio.deleteSource then
+            Engine.Audio.deleteSource(id)
+        end
+    end)
+end
+
+local function playRaceMusicTrack(index)
+    local files = getRaceMusicFiles()
+    if #files == 0 then return false end
+    stopRaceMusic()
+    raceMusicIndex = ((index - 1) % #files) + 1
+    local file = findSoundFile(files[raceMusicIndex])
+    if not file then return false end
+    local ok, id = pcall(function()
+        return Engine.Audio.createSource("AudioGui", file)
+    end)
+    if not ok or not id or id == 0 then return false end
+    local snd = nil
+    pcall(function() snd = scenetree.findObjectById(id) end)
+    if not snd then
+        pcall(function() Engine.Audio.deleteSource(id) end)
+        return false
+    end
+    local started = pcall(function()
+        if type(snd.setVolume) == "function" then
+            local scale = (raceMusicDucked and 0.25 or 1)
+            snd:setVolume(raceMusicMuted and 0 or (raceMusicVolume * scale))
+        end
+        snd:play(0) -- play once; updateRaceMusic starts the next track
+    end)
+    if not started then
+        pcall(function()
+            if type(snd.stop) == "function" then snd:stop(-1) end
+            Engine.Audio.deleteSource(id)
+        end)
+        return false
+    end
+    raceMusicSourceId = id
+    raceMusicSource = snd
+    raceMusicActive = true
+    raceMusicCheckTimer = 0
+    return true
+end
+
+local function startRaceMusic()
+    if raceMusicActive then return true end
+    local files = getRaceMusicFiles()
+    if #files == 0 then return false end
+    return playRaceMusicTrack(math.random(1, #files))
+end
+
+local function updateRaceMusic(dt)
+    if raceMusicVolumeSaveTimer > 0 then
+        raceMusicVolumeSaveTimer = raceMusicVolumeSaveTimer - dt
+        if raceMusicVolumeSaveTimer <= 0 then saveRaceMusicVolume() end
+    end
+    if not raceMusicActive then return end
+    raceMusicCheckTimer = raceMusicCheckTimer + dt
+    if raceMusicCheckTimer < 0.5 then return end
+    raceMusicCheckTimer = 0
+    local snd = raceMusicSource
+    if not snd then
+        stopRaceMusic()
+        return
+    end
+    local playing = true
+    pcall(function()
+        if type(snd.isPlaying) == "function" then
+            playing = snd:isPlaying()
+        end
+    end)
+    if not playing then
+        playRaceMusicTrack(raceMusicIndex + 1)
+    end
+end
+
+function M.setMusicVolume(value)
+    local v = tonumber(value) or 0
+    if v > 1 then v = v / 100 end
+    raceMusicVolume = math.max(0, math.min(1, v))
+    applyRaceMusicVolume()
+    raceMusicVolumeSaveTimer = 0.6
+    return raceMusicVolume
+end
+
+function M.getMusicVolume()
+    return raceMusicVolume
+end
+
+function M.setMusicMuted(value)
+    raceMusicMuted = value == true
+    applyRaceMusicVolume()
+    raceMusicVolumeSaveTimer = 0.6
+    return raceMusicMuted
+end
+
+function M.isMusicMuted()
+    return raceMusicMuted
+end
+
+function M.hasRaceMusic()
+    return #getRaceMusicFiles() > 0
 end
 
 local toastSeq = 0
@@ -302,6 +494,8 @@ local BUFF_TYPES = {
     "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
 }
 local PICKUP_RADIUS = 2.2
+-- Only show the floating powerup/debuff name when the driver is close enough.
+local POWERUP_LABEL_RADIUS = 90
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
 
 local DEBUFF_INFO = {
@@ -2076,6 +2270,7 @@ local function onPrepare(rawData)
     derbyMode = (mode == "derby")
     localFinished = false
     finishFreeze = false
+    stopRaceMusic()
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
@@ -2171,6 +2366,9 @@ local function onCountdown(val)
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
         hideRaceIntro()
         pushRaceCountdown("GO")
+        if lastPreparedMode == "race" or lastPreparedMode == "derby" then
+            startRaceMusic()
+        end
     else
         local remaining = tonumber(val)
         playEventSound("countdown")
@@ -2188,6 +2386,7 @@ end
 
 local function onStop(reason)
     clearMarkers()
+    stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
     -- Keep the final standings on screen if the local player had finished;
@@ -2202,6 +2401,7 @@ end
 
 local function onDisq(reason)
     clearMarkers()
+    stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
     if not localFinished then
@@ -2305,6 +2505,11 @@ local function onStandings(rawData)
     end
     if data.phase == "racing" or data.phase == "finished" then
         hideRaceIntro()
+    end
+    if data.phase == "racing" and not localFinished
+        and (data.mode == "race" or data.mode == "derby") then
+        -- Covers players who joined after the GO countdown.
+        startRaceMusic()
     end
 
     pcall(function()
@@ -2709,11 +2914,17 @@ function M.onPreRender(dt)
         end
 
         if raceActive then
+            local pveh = be and be:getPlayerVehicle(0)
+            local pvp = pveh and pveh:getPosition()
             for _, pu in ipairs(powerups) do
                 if pu.active then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
                     debugDrawer:drawSphere(pu.pos, 1.1, meta.color)
-                    debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
+                    -- Show the name only when the driver is approaching it;
+                    -- otherwise labels are readable across the whole map.
+                    if not pvp or pvp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
+                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
+                    end
                 end
             end
         end
@@ -2800,6 +3011,7 @@ function M.onUpdate(dt)
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
     updateLeaderboardHud(dt)
+    updateRaceMusic(dt)
     updateFireDebuff(dt)
     if pendingSwap then
         local sw = pendingSwap
@@ -2938,6 +3150,7 @@ function M.onUpdate(dt)
         showMsg("ФИНИШ!", 5)
         pushRaceResult(true)
         pushRaceCountdown(nil, false)
+        stopRaceMusic()
         if TriggerServerEvent then
             TriggerServerEvent("ke_arrived", "")
         end
@@ -2949,6 +3162,7 @@ function M.onUpdate(dt)
 end
 
 function M.onExtensionLoaded()
+    loadRaceMusicVolume()
     if AddEventHandler then
         AddEventHandler("ke_prepare", onPrepare)
         AddEventHandler("ke_countdown", onCountdown)
@@ -3004,6 +3218,7 @@ M.ke_potato_tp_near = onPotatoTpNear
 
 function M.onExtensionUnloaded()
     pcall(function() clearMarkers() end)
+    pcall(stopRaceMusic)
 end
 
 return M
