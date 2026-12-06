@@ -564,6 +564,7 @@ local TARGET_PICKUPS = {
     target_break_panels = { base = "break_panels", label = "ОТВАЛ ПАНЕЛЕЙ" },
     target_fire      = { base = "fire",      label = "ПОДЖОГ" },
     target_flat_tire = { base = "flat_tire", label = "ПРОКОЛ КОЛЕСА" },
+    derby_steal      = { base = "score_steal", label = "ОТЖАТЬ ОЧКИ" },
     troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
 }
 local HARDCORE_PICKUPS = {
@@ -572,6 +573,20 @@ local HARDCORE_PICKUPS = {
     "target_trampoline", "target_break_panels", "target_fire", "target_flat_tire", "troll_boost",
     "night", "jump", "trampoline", "break_panels",
     "flat_tire", "fire",
+}
+
+-- Dedicated derby pool: every row has at least one self and one targeted orb.
+local DERBY_PICKUPS = {
+    "derby_rage",
+    "target_freeze",
+    "derby_repair",
+    "derby_steal",
+    "boost",
+    "target_fire",
+    "derby_time",
+    "target_trampoline",
+    "derby_armor",
+    "target_flat_tire",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
 -- Joke orbs (cigarette/disco/confetti/honk) are no longer spawned in any normal
@@ -618,6 +633,11 @@ local POWERUP_META = {
     target_break_panels = { label = "ПОРЧА: ПАНЕЛИ", color = ColorF(0.8, 0.3, 0.2, 0.6) },
     target_fire      = { label = "ПОРЧА: ПОДЖОГ",   color = ColorF(1.0, 0.35, 0.05, 0.7) },
     target_flat_tire = { label = "ПОРЧА: ПРОКОЛ",   color = ColorF(0.75, 0.1, 0.1, 0.65) },
+    derby_rage       = { label = "ЯРОСТЬ x1.5",     color = ColorF(1.0, 0.25, 0.1, 0.65) },
+    derby_repair     = { label = "РЕМОНТНЫЙ ЩИТ",   color = ColorF(0.2, 0.95, 0.45, 0.6) },
+    derby_steal      = { label = "ОТЖАТЬ ОЧКИ",     color = ColorF(0.8, 0.2, 0.9, 0.65) },
+    derby_time       = { label = "+30 ОЧКОВ ВРЕМЕНИ", color = ColorF(1.0, 0.85, 0.1, 0.6) },
+    derby_armor      = { label = "БРОНЯ 12с",       color = ColorF(0.45, 0.75, 1.0, 0.65) },
     troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
     night            = { label = "НОЧЬ",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
     jump             = { label = "ПРЫЖОК 2-3М",     color = ColorF(0.4, 0.65, 1.0, 0.6) },
@@ -823,7 +843,10 @@ local function nearestRoadHalfWidth(pos)
     return half
 end
 
-local function pickPickupType(mode, row, slot)
+local function pickPickupType(mode, row, slot, isDerby)
+    if isDerby then
+        return DERBY_PICKUPS[((row * 3 + slot - 1) % #DERBY_PICKUPS) + 1]
+    end
     if mode == "hardcore" then
         return HARDCORE_PICKUPS[((row * 3 + slot - 1) % #HARDCORE_PICKUPS) + 1]
     elseif mode == "arcade" then
@@ -843,7 +866,7 @@ local function pickPickupType(mode, row, slot)
     end
 end
 
-local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen)
+local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen, isDerby)
     powerups = {}
     if not startPos or not fPos then return end
 
@@ -869,7 +892,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
                 local halfWidth = nearestRoadHalfWidth(p)
                 for slot = 1, 3 do
                     local offset = (slot - 2) * halfWidth * 0.72
-                    local t = pickPickupType(mode, row, slot)
+                    local t = pickPickupType(mode, row, slot, isDerby)
                     local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
                     powerups[#powerups + 1] = { id = nextId, type = t, pos = pos, active = true }
                     nextId = nextId + 1
@@ -929,7 +952,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
         for slot = 1, 3 do
             local offset = (slot - 2) * halfWidth * 0.72
             local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
-            local t = pickPickupType(mode, row, slot)
+            local t = pickPickupType(mode, row, slot, isDerby)
             powerups[#powerups + 1] = { id = nextId, type = t, pos = pos, active = true }
             nextId = nextId + 1
         end
@@ -1113,6 +1136,26 @@ local function applyPowerup(pu)
         showToast("ДОЛИВ ТОПЛИВА!", "Бак заполнен под пробку.", "success", 4)
         refuelCar()
         return
+    elseif pu.type == "derby_rage" then
+        playEventSound("powerup")
+        showToast("ЯРОСТЬ!", "Очки за таран x1.5 на 12 сек.", "success", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_rage") end
+        return
+    elseif pu.type == "derby_repair" then
+        playEventSound("powerup")
+        showToast("РЕМОНТНЫЙ ЩИТ!", "Следующая замена деталей / ресет — без штрафа.", "info", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_repair") end
+        return
+    elseif pu.type == "derby_time" then
+        playEventSound("powerup")
+        showToast("ХРОНО-БОНУС!", "+30 к очкам времени на финише.", "success", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_time") end
+        return
+    elseif pu.type == "derby_armor" then
+        playEventSound("powerup")
+        showToast("БРОНЯ!", "12 сек диверсии не проходят.", "info", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_armor") end
+        return
     elseif DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
         return
@@ -1143,10 +1186,15 @@ local function applyPowerup(pu)
         end)
     elseif pu.type == "shield" then
         shieldTimer = 10.0
-        showToast("ЩИТ АКТИВИРОВАН!", "Неуязвимость к штрафам на 10 сек", "info", 4)
+        showToast("ЩИТ АКТИВИРОВАН!",
+            "10 сек: блок саботажа + первый таран не даёт очков", "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "shield") end
     elseif pu.type == "time_bonus" then
-        showToast("БОНУС ВРЕМЕНИ!", "-5 секунд к итогу заезда!", "success", 4)
+        if derbyMode then
+            showToast("БОНУС ВРЕМЕНИ!", "+5 очков времени в дерби!", "success", 4)
+        else
+            showToast("БОНУС ВРЕМЕНИ!", "-5 секунд к итогу заезда!", "success", 4)
+        end
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "time_bonus") end
     elseif pu.type == "freeze_leader" then
         showToast("СТОПОР ЛИДЕРА!", "Лидер гонки заморожен на 2 сек!", "info", 4)
@@ -1238,16 +1286,39 @@ local function onTargetDebuff(raw)
         playEventSound("penalty")
         showToast("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "Двери, капот и багажник улетели!", "warning", 5)
         breakPanels()
+    elseif kind == "score_steal" then
+        local n = tonumber(dur) or 0
+        playEventSound("penalty")
+        showToast("ОЧКИ ОТЖАТЫ!", "Соперник отжал у тебя " .. n .. " очков!", "warning", 4)
     elseif kind == "fire" then
-        fireTimeLeft = FIRE_DURATION
+        local durSec = tonumber(dur)
+        if not durSec or durSec < 2 then durSec = FIRE_DURATION end
+        fireTimeLeft = durSec
         setPlayerVehicleFire(true)
-        notifyDebuff("ПОДЖОГ", "Кто-то поджёг твою машину! Потухнет через " .. FIRE_DURATION .. " сек.")
+        notifyDebuff("ПОДЖОГ", "Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.")
     elseif kind == "flat_tire" then
         deflatePlayerTire()
         notifyDebuff("ПРОКОЛ КОЛЕСА", "Кто-то проколол тебе колесо!")
     else
         applyTimedDebuff(kind, "ТЕБЕ ПОДЛОЖИЛИ: ", tonumber(dur))
     end
+end
+
+local function onShieldBreak(attackerName)
+    shieldTimer = 0
+    playEventSound("powerup")
+    showToast("ЩИТ ВЫДЕРЖАЛ ТАРАН",
+        "Удар " .. tostring(attackerName or "соперника") .. " не принёс очков. Щит спал.",
+        "info", 5)
+end
+
+local function onShieldBlocked(targetName)
+    playEventSound("penalty")
+    local name = tostring(targetName or "")
+    local text = (name ~= "")
+        and ("Атака по " .. name .. " не прошла — щит выдержал.")
+        or "Атака не прошла — цель под щитом."
+    showToast("ЩИТ СОПЕРНИКА", text, "warning", 4)
 end
 
 local pendingSwap = nil
@@ -2141,8 +2212,18 @@ local function checkPlayerCollision(veh, dt)
 
     if hitId then
         hitCooldown = 4.0
+        -- Send the owner player id, not the local game object id: the server
+        -- needs to know whose shield (if any) was hit.
+        local ownerPid = nil
+        pcall(function()
+            if MPVehicleGE and MPVehicleGE.getServerVehicleID then
+                local svid = MPVehicleGE.getServerVehicleID(hitId)
+                ownerPid = svid and tonumber(tostring(svid):match("^(%d+)")) or nil
+            end
+        end)
         if TriggerServerEvent then
-            TriggerServerEvent("ke_player_hit", string.format("%.0f|%s", spd * 3.6, tostring(hitId)))
+            TriggerServerEvent("ke_player_hit", string.format("%.0f|%s", spd * 3.6,
+                ownerPid and tostring(ownerPid) or "-1"))
         end
     end
 end
@@ -2437,7 +2518,7 @@ local function onPrepare(rawData)
         preStartFreeze = true
         setVehicleFreeze(true)
         if powerupMode ~= "off" then
-            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen)
+            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
         else
             clearPowerups()
         end
@@ -3061,6 +3142,9 @@ function M.onPreRender(dt)
             if vp then
                 if shieldTimer > 0 then
                     debugDrawer:drawSphere(vec3(vp.x, vp.y, vp.z + 1.0), 2.4, ColorF(0.2, 0.95, 0.6, 0.25))
+                    debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 4.2),
+                        "ЩИТ " .. math.ceil(shieldTimer) .. "с", ColorF(0.35, 1, 0.65, 1),
+                        true, false, ColorI(0, 0, 0, 190))
                 end
                 local active = {}
                 if fireTimeLeft > 0 then
@@ -3231,7 +3315,10 @@ function M.onUpdate(dt)
     updatePowerups(dt)
     if shieldTimer > 0 then
         shieldTimer = math.max(0, shieldTimer - dt)
-    else
+    end
+    -- Derby: a shielded driver may still ram; the victim's shield is enforced
+    -- server-side. Race: keep suppressing the reporter's own collision penalty.
+    if derbyMode or shieldTimer <= 0 then
         checkPlayerCollision(veh, dt)
     end
 
@@ -3292,6 +3379,8 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_sound", onSound)
         AddEventHandler("ke_freeze_temp", onFreezeTemp)
         AddEventHandler("ke_target_debuff", onTargetDebuff)
+        AddEventHandler("ke_shield_break", onShieldBreak)
+        AddEventHandler("ke_shield_blocked", onShieldBlocked)
         AddEventHandler("ke_swap_car", onSwapCar)
         AddEventHandler("ke_powerup_granted", onPowerupGranted)
         AddEventHandler("ke_powerup_taken", onPowerupTaken)
@@ -3321,6 +3410,8 @@ M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
 M.ke_freeze_temp = onFreezeTemp
 M.ke_target_debuff = onTargetDebuff
+M.ke_shield_break = onShieldBreak
+M.ke_shield_blocked = onShieldBlocked
 M.ke_swap_car = onSwapCar
 M.ke_powerup_granted = onPowerupGranted
 M.ke_powerup_taken = onPowerupTaken

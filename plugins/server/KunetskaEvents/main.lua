@@ -805,6 +805,12 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
             repair_points = 0,
             score = 0,
             hits = 0,
+            shield_until = 0,
+            shield_absorbed = 0,
+            free_repairs = 0,
+            damage_mult_until = 0,
+            damage_mult = 1,
+            derby_armor_until = 0,
         }
         local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
             model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
@@ -1231,7 +1237,9 @@ function ke_onArrived(playerID, data)
         p.finished = true
         p.finish_time = elapsed
         p.dist = 0
-        p.time_points = math.max(0, 300 - elapsed)
+        -- Keep time points already collected from orbs; the finish window is
+        -- an additive term, not the whole value.
+        p.time_points = math.max(0, 300 - elapsed) + (p.time_points or 0)
         p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
 
         local finishedList = {}
@@ -1338,10 +1346,40 @@ function ke_onPowerup(playerID, data)
     if not p or p.finished or p.disq then return end
     local kind = tostring(data or "")
     if kind == "shield" then
-        p.shield_until = os.time() + 10
+        -- Refresh, never shorten an already active shield.
+        p.shield_until = math.max(p.shield_until or 0, os.time() + 10)
     elseif kind == "time_bonus" then
-        p.penalty_sec = math.max(-30, (p.penalty_sec or 0) - 5)
+        if state.mode == "derby" then
+            -- Derby has no final-time penalty; the orb is flat time points.
+            p.time_points = math.min(30, (p.time_points or 0) + 5)
+            p.score = (p.damage_points or 0) + p.time_points - (p.repair_points or 0)
+            broadcast(string.format("[ДЕРБИ] %s подобрал бонус времени: +5 очков (время %d).",
+                p.name, p.time_points))
+        else
+            p.penalty_sec = math.max(-30, (p.penalty_sec or 0) - 5)
+        end
         writeStateJson()
+    elseif kind == "derby_rage" then
+        if state.mode ~= "derby" then return end
+        p.damage_mult_until = math.max(p.damage_mult_until or 0, os.time() + 12)
+        p.damage_mult = 1.5
+        broadcast(string.format("[ДЕРБИ] %s в ЯРОСТИ: очки за таран x1.5 (12с)!", p.name))
+    elseif kind == "derby_repair" then
+        if state.mode ~= "derby" then return end
+        p.free_repairs = math.min(2, (p.free_repairs or 0) + 1)
+        broadcast(string.format("[ДЕРБИ] %s получил РЕМОНТНЫЙ ЩИТ (бесплатных ремонтов: %d).",
+            p.name, p.free_repairs))
+    elseif kind == "derby_time" then
+        if state.mode ~= "derby" then return end
+        p.time_points = math.min(90, (p.time_points or 0) + 30)
+        p.score = standingsScore(p)
+        broadcast(string.format("[ДЕРБИ] %s взял ХРОНО-БОНУС: +30 к времени (всего +%d).",
+            p.name, p.time_points))
+        writeStateJson()
+    elseif kind == "derby_armor" then
+        if state.mode ~= "derby" then return end
+        p.derby_armor_until = math.max(p.derby_armor_until or 0, os.time() + 12)
+        broadcast(string.format("[ДЕРБИ] %s под БРОНЁЙ: 12с диверсии не проходят.", p.name))
     elseif kind == "field_repair" then
         p.ignore_reset_until = os.time() + 4
     elseif kind == "clear_penalties" then
@@ -1360,11 +1398,16 @@ function ke_onPowerup(playerID, data)
         -- Only first place is a valid target. Never freeze the caster: if the
         -- caster is the leader, the freeze simply has no target and gives a shield.
         local target = topStandingCandidates(playerID, 1)[1]
+        if target and os.time() < (target.p.shield_until or 0) then
+            MP.TriggerClientEvent(playerID, "ke_shield_blocked", target.p.name)
+            MP.SendChatMessage(playerID, "[Кунецка] Лидер под щитом — стопор не сработал.")
+            target = nil
+        end
         if target then
             MP.TriggerClientEvent(target.pid, "ke_freeze_temp", "2")
             broadcast(string.format("%s заморозил лидера (%s) на 2 секунды!", p.name, target.p.name))
         else
-            p.shield_until = os.time() + 5
+            p.shield_until = math.max(p.shield_until or 0, os.time() + 5)
             broadcast(string.format("%s целился в лидера, но сам является лидером — получил щит!", p.name))
         end
     elseif kind == "night" then
@@ -1381,14 +1424,52 @@ function ke_onPowerup(playerID, data)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
-        or kind == "troll_boost" then
+        or kind == "troll_boost" or kind == "derby_steal" then
         -- Sabotage only places 1-2 (never the caster, never place 3+).
         -- No eligible target -> shield instead of a random lower-place hit.
         local candidates = topStandingCandidates(playerID, 2)
-        if #candidates > 0 then
-            local target = candidates[math.random(1, #candidates)]
+        if #candidates == 0 then
+            p.shield_until = math.max(p.shield_until or 0, os.time() + 5)
+            broadcast(string.format("%s хотел подложить свинью, но в топ-2 нет цели — получил щит!", p.name))
+            return
+        end
+        local now = os.time()
+        local open = {}
+        for _, c in ipairs(candidates) do
+            local shielded = now < (c.p.shield_until or 0)
+            local armored = state.mode == "derby" and now < (c.p.derby_armor_until or 0)
+            if not shielded and not armored then
+                open[#open + 1] = c
+            end
+        end
+        if #open == 0 then
+            -- Every eligible target is shielded/armored: sabotage is spent.
+            MP.TriggerClientEvent(playerID, "ke_shield_blocked", "")
+            MP.SendChatMessage(playerID, "[Кунецка] Цель под защитой — саботаж не сработал.")
+            broadcast(string.format("%s пытался подложить свинью, но защита выдержала!", p.name))
+            return
+        end
+        do
+            local target = open[math.random(1, #open)]
             local targetPid = target.pid
             local tp = target.p
+            if kind == "derby_steal" then
+                local dmg = tonumber(tp.damage_points) or 0
+                local steal = math.min(40, math.floor(dmg * 0.15))
+                if steal > 0 then
+                    tp.damage_points = dmg - steal
+                    p.damage_points = (p.damage_points or 0) + steal
+                    tp.score = standingsScore(tp)
+                    p.score = standingsScore(p)
+                    MP.TriggerClientEvent(targetPid, "ke_target_debuff", "score_steal|" .. tostring(steal))
+                    broadcast(string.format("[ДЕРБИ] %s отжал %d очков у %s!", p.name, steal, tp.name))
+                    writeStateJson()
+                else
+                    broadcast(string.format("[ДЕРБИ] %s хотел отжать очки у %s, но у того пусто.",
+                        p.name, tp.name))
+                end
+                return
+            end
             local payload, label
             if kind == "target_overheat" then
                 payload, label = "overheat|12", "ПЕРЕГРЕВ"
@@ -1397,7 +1478,8 @@ function ke_onPowerup(playerID, data)
             elseif kind == "target_misfire" then
                 payload, label = "misfire|10", "ТРОИТ ДВИЖОК"
             elseif kind == "target_freeze" then
-                payload, label = "freeze|2.5", "СТОПОР"
+                payload = (state.mode == "derby") and "freeze|1.5" or "freeze|2.5"
+                label = "СТОПОР"
             elseif kind == "target_jump" then
                 payload, label = "jump|1", "ПРЫЖОК 2-3М"
             elseif kind == "target_trampoline" then
@@ -1405,7 +1487,8 @@ function ke_onPowerup(playerID, data)
             elseif kind == "target_break_panels" then
                 payload, label = "break_panels|1", "ОТВАЛ ПАНЕЛЕЙ"
             elseif kind == "target_fire" then
-                payload, label = "fire|1", "ПОДЖОГ"
+                payload = (state.mode == "derby") and "fire|6" or "fire|1"
+                label = "ПОДЖОГ"
             elseif kind == "target_flat_tire" then
                 payload, label = "flat_tire|1", "ПРОКОЛ КОЛЕСА"
             else
@@ -1413,9 +1496,6 @@ function ke_onPowerup(playerID, data)
             end
             MP.TriggerClientEvent(targetPid, "ke_target_debuff", payload)
             broadcast(string.format("%s подложил свинью %s: %s!", p.name, tp.name, label))
-        else
-            p.shield_until = os.time() + 5
-            broadcast(string.format("%s хотел подложить свинью, но в топ-2 нет цели — получил щит!", p.name))
         end
     end
 end
@@ -1446,15 +1526,43 @@ function ke_onPlayerHit(playerID, data)
 
     -- Derby: collisions are the score source, not penalties.
     if state.mode == "derby" then
-        local speed = tonumber(tostring(data or ""):match("([^|]*)")) or 0
+        local speedStr, targetStr = tostring(data or ""):match("([^|]*)|?([^|]*)")
+        local speed = tonumber(speedStr) or 0
         -- 5 sec "collision timer" after GO + 2 sec per-player cooldown.
         if os.time() - (state.race_start_time or os.time()) < 5 then return end
         if os.time() - (p.last_derby_hit_at or 0) < 2 then return end
+        local targetPid = tonumber(targetStr or "")
+        if not targetPid and targetStr then
+            targetPid = tonumber(tostring(targetStr):match("^(%d+)"))
+        end
+        local tp = targetPid and state.participants[targetPid] or nil
+        if tp and (targetPid == playerID or tp.finished or tp.disq) then return end
         p.last_derby_hit_at = os.time()
-        local pts = math.max(5, math.min(120, math.floor(speed * 0.4)))
+        if tp and os.time() < (tp.shield_until or 0) then
+            -- A real ram consumes the shield; a gentle nudge does not.
+            if speed >= 20 then
+                tp.shield_until = 0
+                tp.shield_absorbed = (tp.shield_absorbed or 0) + 1
+            end
+            MP.SendChatMessage(playerID, string.format("[ДЕРБИ] Щит %s выдержал удар — очков нет!", tp.name))
+            MP.TriggerClientEvent(playerID, "ke_shield_blocked", tp.name)
+            MP.TriggerClientEvent(targetPid, "ke_shield_break", p.name)
+            broadcast(string.format("[ДЕРБИ] %s таранил %s, но щит выдержал удар!", p.name, tp.name))
+            writeStateJson()
+            return
+        end
+        local base = math.max(5, math.min(120, math.floor(speed * 0.4)))
+        local mult = 1
+        if p.damage_mult_until and os.time() < p.damage_mult_until then
+            mult = p.damage_mult or 1.5
+        end
+        local pts = math.min(180, math.floor(base * mult))
         p.damage_points = (p.damage_points or 0) + pts
         p.hits = (p.hits or 0) + 1
-        broadcast(string.format("[ДЕРБИ] %s таранит соперника на %.0f км/ч: +%d очков!", p.name, speed, pts))
+        p.score = standingsScore(p)
+        local tag = (mult > 1) and " [ЯРОСТЬ]" or ""
+        broadcast(string.format("[ДЕРБИ] %s таранит соперника на %.0f км/ч: +%d очков!%s",
+            p.name, speed, pts, tag))
         writeStateJson()
         return
     end
@@ -1493,6 +1601,15 @@ function ke_onVehicleEdited(playerID, vehID, data)
     if not p or p.finished or p.disq then return end
     if state.mode == "derby" then
         if os.time() < (p.ignore_reset_until or 0) then return end
+        if (p.free_repairs or 0) > 0 then
+            p.free_repairs = p.free_repairs - 1
+            p.resets = (p.resets or 0) + 1
+            p.score = standingsScore(p)
+            broadcast(string.format("[ДЕРБИ] %s использовал бесплатный ремонт (осталось %d).",
+                p.name, p.free_repairs))
+            writeStateJson()
+            return
+        end
         p.repair_points = (p.repair_points or 0) + 20
         p.resets = (p.resets or 0) + 1
         p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
@@ -1522,6 +1639,15 @@ function ke_onVehicleReset(playerID, vehID, data)
 
     if state.mode == "derby" then
         if os.time() < (p.ignore_reset_until or 0) then return end
+        if (p.free_repairs or 0) > 0 then
+            p.free_repairs = p.free_repairs - 1
+            p.resets = (p.resets or 0) + 1
+            p.score = standingsScore(p)
+            broadcast(string.format("[ДЕРБИ] %s использовал бесплатный ремонт (осталось %d).",
+                p.name, p.free_repairs))
+            writeStateJson()
+            return
+        end
         p.repair_points = (p.repair_points or 0) + 25
         p.resets = (p.resets or 0) + 1
         p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
@@ -1899,8 +2025,10 @@ local function sendStandings()
         local db = pb.disq and 1 or 0
         if da ~= db then return da < db end
         if derby then
-            local sa = tonumber(pa.score) or 0
-            local sb = tonumber(pb.score) or 0
+            -- standingsScore() includes time points picked up mid-race, so the
+            -- live table and the target selection stay consistent.
+            local sa = standingsScore(pa)
+            local sb = standingsScore(pb)
             if sa ~= sb then return sa > sb end
         else
             local fa = pa.finished and 1 or 0
@@ -1936,10 +2064,11 @@ local function sendStandings()
         end
         local dist = tonumber(p.dist)
         local distStr = dist and string.format("%.1f", dist) or ""
+        local rowScore = derby and standingsScore(p) or (tonumber(p.score) or 0)
         rows[#rows + 1] = string.format("%d;%s;%d;%s;%d;%d;%d;%d;%d;%d;%.1f;%d",
             place,
             sanitizeStandingsName(p.name),
-            math.floor(tonumber(p.score) or 0),
+            math.floor(rowScore),
             distStr,
             p.finished and 1 or 0,
             p.disq and 1 or 0,
