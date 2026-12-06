@@ -2631,7 +2631,7 @@ def _build_events_pool_config(mod_vehicles):
                     cfg['powerup_mode'] = 'arcade' if saved['powerups_enabled'] else 'off'
                 if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore', 'mixed'):
                     cfg['powerup_mode'] = saved['powerup_mode']
-                if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'disq'):
+                if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq'):
                     cfg['repair_mode'] = saved['repair_mode']
                 if 'dnf_broken' in saved:
                     cfg['dnf_broken'] = bool(saved['dnf_broken'])
@@ -3001,7 +3001,7 @@ def api_events_pool():
             'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed') else 'arcade',
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
-            'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'disq') else 'disq',
+            'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq') else 'disq',
             'finish_radius': int(data.get('finish_radius', 15))
         }
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
@@ -3269,7 +3269,7 @@ def api_fun_status():
         online = bool(get_server_process().get('running'))
     except Exception:
         online = False
-    free_roam = bool(online and phase == 'idle')
+    free_roam = bool(online and (phase == 'idle' or phase == 'finished'))
     active = bool(cfg['enabled'] and free_roam)
     spheres = 0
     if active:

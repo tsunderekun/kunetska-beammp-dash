@@ -4,6 +4,8 @@ local M = {}
 local finishPos = nil
 local finishRadius = 15
 local raceActive = false
+local raceRoute = nil
+local raceRouteLen = 0
 local updateTimer = 0
 local lastPreparedMode = "roll"
 local derbyMode = false
@@ -184,6 +186,10 @@ end
 
 local function updateNightTrack(dt)
     if nightTrackTimeLeft <= 0 then return end
+    local snd = nightTrackId and scenetree and scenetree.findObjectById and scenetree.findObjectById(nightTrackId)
+    if snd and getCameraTransform then
+        pcall(function() snd:setTransform(getCameraTransform()) end)
+    end
     nightTrackTimeLeft = nightTrackTimeLeft - dt
     if nightTrackTimeLeft <= 0 then stopNightTrack() end
 end
@@ -387,6 +393,11 @@ local function onMusicSeed(raw)
 end
 
 local function updateRaceMusic(dt)
+    -- Keep the music source at the camera so the cockpit cabin filter/occlusion
+    -- cannot make it sound like it is playing from outside the car.
+    if raceMusic.active and raceMusic.source and getCameraTransform then
+        pcall(function() raceMusic.source:setTransform(getCameraTransform()) end)
+    end
     if raceMusic.saveTimer > 0 then
         raceMusic.saveTimer = raceMusic.saveTimer - dt
         if raceMusic.saveTimer <= 0 then saveRaceMusicVolume() end
@@ -587,15 +598,16 @@ local DERBY_PICKUPS = {
     "target_trampoline",
     "derby_armor",
     "target_flat_tire",
+    "field_repair",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
 -- Joke orbs (cigarette/disco/confetti/honk) are no longer spawned in any normal
 -- pool. Their handlers and POWERUP_META stay for old/live saves and remain
 -- harmless if a server ever sends one directly.
--- field_repair was removed from the spawn pool: a free mid-race repair was too
--- strong. Its handler below stays for old/live saves and direct server sends.
+-- field_repair is back as a repair sphere: it repairs without the checkpoint
+-- rollback penalty (the server sets ignore_reset_until).
 local BUFF_TYPES = {
-    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel", "field_repair",
 }
 local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
@@ -1990,6 +2002,8 @@ clearMarkers = function()
     finishFreeze = false
     finishPos = nil
     raceActive = false
+    raceRoute = nil
+    raceRouteLen = 0
     pendingTeleport = nil
     pendingPotatoTp = nil
     potatoOutCooldown = 0
@@ -2707,11 +2721,13 @@ local function onPrepare(rawData)
         local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
         -- Resolve the road route when the start grid or CP/powerup layout
         -- needs it: the first segment is the authoritative start heading.
-        local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off"
+        local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off" or mode == "race"
         local route, routeLen = nil, 0
         if needRoute then
             route, routeLen = buildRoutePath(sp, finishPos)
         end
+        raceRoute = route
+        raceRouteLen = routeLen or 0
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
         if hasStart then
             pendingTeleport = {
@@ -3561,6 +3577,31 @@ function M.onUpdate(dt)
     if updateTimer < 0.5 then return end
     updateTimer = 0
 
+    -- Report distance along the planned route, not straight-line. The server
+    -- uses this for standings/leader order, so cutting corners no longer wins.
+    local routeDist = nil
+    if raceRoute and #raceRoute >= 2 and raceRouteLen > 0 then
+        local bestD, bestAt = 1e9, 0
+        for i = 2, #raceRoute do
+            local a, b = raceRoute[i - 1], raceRoute[i]
+            local ab = b.pos - a.pos
+            local ap = pos - a.pos
+            local len2 = ab:dot(ab)
+            local t = 0
+            if len2 > 1e-6 then
+                t = math.max(0, math.min(1, ap:dot(ab) / len2))
+            end
+            local closest = a.pos + ab * t
+            local d = pos:distance(closest)
+            if d < bestD then
+                bestD = d
+                bestAt = a.dist + (b.dist - a.dist) * t
+            end
+        end
+        routeDist = math.max(0, raceRouteLen - bestAt)
+    end
+    if routeDist == nil then routeDist = pos:distance(finishPos) end
+
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
         local cpPos = checkpoints[currentCpIdx]
         if pos:distance(cpPos) <= 30 then
@@ -3570,7 +3611,7 @@ function M.onUpdate(dt)
             updateActiveGpsTarget()
         end
         if TriggerServerEvent then
-            TriggerServerEvent("ke_pos_update", string.format("%.1f", pos:distance(finishPos)))
+            TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
         end
         return
     end
@@ -3591,9 +3632,36 @@ function M.onUpdate(dt)
         end
     else
         if TriggerServerEvent then
-            TriggerServerEvent("ke_pos_update", string.format("%.1f", dist))
+            TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
         end
     end
+end
+
+function M.ke_repair_checkpoint()
+    if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
+        showToast("ШТРАФ ЗА РЕМОНТ", "Пройденных чекпоинтов нет.", "warning", 4)
+        return
+    end
+    local cp = checkpoints[currentCpIdx - 1]
+    local nextCp = checkpoints[currentCpIdx] or finishPos
+    local dir = nextCp and (nextCp - cp) or vec3(0, 1, 0)
+    dir.z = 0
+    if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+    local veh = be and be:getPlayerVehicle(0)
+    if veh then
+        local rot = quatFromDir(dir, vec3(0, 0, 1))
+        local called = false
+        if spawn and spawn.safeTeleport then
+            called = pcall(spawn.safeTeleport, veh, cp, rot, nil, nil, nil, nil, false)
+        end
+        if not called then
+            pcall(function()
+                veh:setPositionRotation(cp.x, cp.y, cp.z + 0.8, rot.x, rot.y, rot.z, rot.w)
+            end)
+        end
+    end
+    playEventSound("penalty")
+    showToast("ШТРАФ ЗА РЕМОНТ", "Возврат на последний чекпоинт.", "warning", 4)
 end
 
 function M.onExtensionLoaded()
@@ -3630,6 +3698,7 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_night_track", onNightTrack)
         AddEventHandler("ke_froam", freeRoam.onConfig)
         AddEventHandler("ke_fun_action", freeRoam.onAction)
+        AddEventHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
     end
 end
 

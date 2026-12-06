@@ -148,7 +148,7 @@ end
 
 
 local function writeFunStateJson()
-    local active = state.froam_enabled and state.phase == "idle"
+    local active = state.froam_enabled and (state.phase == "idle" or state.phase == "finished")
     local payload = string.format(
         '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"pool":"%s","seed":%d,"active":%s,"spheres":%d,"updated":%d}',
         tostring(state.froam_enabled), state.froam_count, state.froam_radius,
@@ -736,6 +736,7 @@ local function stopDuel(reason)
     duelState.phase = "idle"
     duelState.p1 = nil
     duelState.p2 = nil
+    if broadcastFreeRoam then broadcastFreeRoam(-1) end
 end
 
 function ke_onDuelFinish(playerID, data)
@@ -777,7 +778,7 @@ local function broadcast(msg)
 end
 
 broadcastFreeRoam = function(targetPid)
-    local allowed = state.froam_enabled and state.phase == "idle"
+    local allowed = state.froam_enabled and (state.phase == "idle" or state.phase == "finished")
         and not duelState.active and not potatoState.active
     MP.TriggerClientEvent(targetPid or -1, "ke_froam", allowed and funPayload() or "off")
 end
@@ -1017,6 +1018,7 @@ local function checkAllFinished()
         state.phase = "finished"
         MP.TriggerClientEvent(-1, "ke_stop", "Все финишировали!")
         broadcast("Все участники завершили заезд!")
+        if broadcastFreeRoam then broadcastFreeRoam(-1) end
         writeStateJson()
     end
 end
@@ -1597,7 +1599,7 @@ local FREE_ROAM_TARGETS = {
 }
 
 function ke_onFreeRoamSabotage(playerID, data)
-    if not state.froam_enabled or state.phase ~= "idle" then return end
+    if not state.froam_enabled or (state.phase ~= "idle" and state.phase ~= "finished") then return end
     local kind = tostring(data or "")
     local spec = FREE_ROAM_TARGETS[kind]
     if not spec then return end
@@ -1736,6 +1738,14 @@ function ke_onVehicleEdited(playerID, vehID, data)
     end
     if os.time() < state.grace_until then return end
     if os.time() < (p.ignore_reset_until or 0) then return end
+    local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if rmode == "allow" then return end
+    if rmode == "checkpoint" then
+        MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
+        broadcast(string.format("%s полез менять детали — возврат на последний чекпоинт!", p.name))
+        writeStateJson()
+        return
+    end
 
     p.disq = true
     MP.TriggerClientEvent(playerID, "ke_disq", "Дисквалификация за замену деталей / тюнинг!")
@@ -1792,6 +1802,10 @@ function ke_onVehicleReset(playerID, vehID, data)
     elseif rmode == "freeze5" then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
         broadcast(string.format("%s починился и получил стопор на 5 сек!", p.name))
+    elseif rmode == "checkpoint" then
+        MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
+        broadcast(string.format("%s починился — возврат на последний чекпоинт!", p.name))
+        writeStateJson()
     end
 end
 
@@ -1906,7 +1920,7 @@ function ke_onChatMessage(playerID, playerName, message)
         stopPotato("Остановлено игроком " .. tostring(playerName))
         return 1
     elseif low:match("^/duel%s+(.+)$") then
-        if state.phase ~= "idle" then
+        if state.phase ~= "idle" and state.phase ~= "finished" then
             MP.SendChatMessage(playerID, "[Дуэль] Сейчас идёт общий Кунецка-Заезд!")
             return 1
         end
@@ -1932,7 +1946,7 @@ function ke_onChatMessage(playerID, playerName, message)
             return 1
         end
         duelInvites[playerID] = nil
-        if state.phase ~= "idle" or duelState.active then
+        if (state.phase ~= "idle" and state.phase ~= "finished") or duelState.active then
             MP.SendChatMessage(playerID, "[Дуэль] Сейчас уже идёт другой заезд.")
             return 1
         end
@@ -1940,6 +1954,7 @@ function ke_onChatMessage(playerID, playerName, message)
         duelState.phase = "picking"
         duelState.p1 = inv.from_pid
         duelState.p2 = playerID
+        if broadcastFreeRoam then broadcastFreeRoam(-1) end
         MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_finish", "")
         return 1
     elseif low == "/decline" then
@@ -2068,7 +2083,7 @@ local function processCommandLine(line)
         broadcast("Приколы: автосферы " .. (state.froam_enabled and "включены" or "выключены") .. ".")
     elseif line:match("^FUN_ACTION|") then
         local action = line:match("^FUN_ACTION|([%w_]+)")
-        if state.phase == "idle"
+        if (state.phase == "idle" or state.phase == "finished")
             and (action == "confetti_all" or action == "disco_all" or action == "jump_all") then
             MP.TriggerClientEvent(-1, "ke_fun_action", action)
             broadcast("Прикол из дашборда: " .. tostring(action) .. "!")
