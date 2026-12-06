@@ -188,81 +188,82 @@ end
 -- ================= RACE SOUNDTRACK =================
 -- Plays the converted FlatOut playlist from art/sound/race during races.
 -- Volume is adjustable from the HUD and persisted per user.
-local RACE_MUSIC_DIR = "art/sound/race"
-local RACE_MUSIC_DEFAULT_VOLUME = 0.65
-local RACE_MUSIC_SETTINGS_PATH = "/settings/kunetskaEvents_music.json"
-local raceMusicVolume = RACE_MUSIC_DEFAULT_VOLUME
-local raceMusicVolumeSaveTimer = 0
-local raceMusicFiles = nil
-local raceMusicIndex = 0
-local raceMusicSourceId = nil
-local raceMusicSource = nil
-local raceMusicActive = false
-local raceMusicCheckTimer = 0
-local raceMusicDucked = false
-local raceMusicMuted = false
+local raceMusic = {
+    dir = "art/sound/race",
+    settingsPath = "/settings/kunetskaEvents_music.json",
+    volume = 0.65,
+    saveTimer = 0,
+    files = nil,
+    index = 0,
+    sourceId = nil,
+    source = nil,
+    active = false,
+    checkTimer = 0,
+    ducked = false,
+    muted = false,
+}
 
 local function loadRaceMusicVolume()
     pcall(function()
-        local data = jsonReadFile(RACE_MUSIC_SETTINGS_PATH)
+        local data = jsonReadFile(raceMusic.settingsPath)
         if type(data) == "table" then
             local v = tonumber(data.volume)
             if v then
-                raceMusicVolume = math.max(0, math.min(1, v))
+                raceMusic.volume = math.max(0, math.min(1, v))
             end
-            raceMusicMuted = data.muted == true
+            raceMusic.muted = data.muted == true
         end
     end)
 end
 
 local function saveRaceMusicVolume()
     pcall(function()
-        jsonWriteFile(RACE_MUSIC_SETTINGS_PATH, {
-            volume = raceMusicVolume,
-            muted = raceMusicMuted,
+        jsonWriteFile(raceMusic.settingsPath, {
+            volume = raceMusic.volume,
+            muted = raceMusic.muted,
         }, true)
     end)
 end
 
 local function getRaceMusicFiles()
-    if raceMusicFiles then return raceMusicFiles end
+    if raceMusic.files then return raceMusic.files end
     local files = {}
     pcall(function()
-        for _, path in ipairs(FS:findFiles(RACE_MUSIC_DIR, "*.ogg", -1, false, false) or {}) do
+        for _, path in ipairs(FS:findFiles(raceMusic.dir, "*.ogg", -1, false, false) or {}) do
             files[#files + 1] = path
         end
         if #files == 0 then
-            for _, path in ipairs(FS:findFiles(RACE_MUSIC_DIR, "*.mp3", -1, false, false) or {}) do
+            for _, path in ipairs(FS:findFiles(raceMusic.dir, "*.mp3", -1, false, false) or {}) do
                 files[#files + 1] = path
             end
         end
         table.sort(files)
     end)
-    raceMusicFiles = files
+    raceMusic.files = files
     return files
 end
 
 local function applyRaceMusicVolume()
-    if raceMusicSource and type(raceMusicSource.setVolume) == "function" then
+    if raceMusic.source and type(raceMusic.source.setVolume) == "function" then
         pcall(function()
-            local scale = (raceMusicDucked and 0.25 or 1)
-            local volume = raceMusicMuted and 0 or (raceMusicVolume * scale)
-            raceMusicSource:setVolume(volume)
+            local scale = (raceMusic.ducked and 0.25 or 1)
+            local volume = raceMusic.muted and 0 or (raceMusic.volume * scale)
+            raceMusic.source:setVolume(volume)
         end)
     end
 end
 
 setRaceMusicDuck = function(duck)
-    raceMusicDucked = duck and true or false
+    raceMusic.ducked = duck and true or false
     applyRaceMusicVolume()
 end
 
 local function stopRaceMusic()
-    raceMusicActive = false
-    raceMusicCheckTimer = 0
-    local id = raceMusicSourceId
-    raceMusicSourceId = nil
-    raceMusicSource = nil
+    raceMusic.active = false
+    raceMusic.checkTimer = 0
+    local id = raceMusic.sourceId
+    raceMusic.sourceId = nil
+    raceMusic.source = nil
     if not id then return end
     pcall(function()
         local snd = scenetree and scenetree.findObjectById and scenetree.findObjectById(id)
@@ -280,8 +281,8 @@ local function playRaceMusicTrack(index)
     local files = getRaceMusicFiles()
     if #files == 0 then return false end
     stopRaceMusic()
-    raceMusicIndex = ((index - 1) % #files) + 1
-    local file = findSoundFile(files[raceMusicIndex])
+    raceMusic.index = ((index - 1) % #files) + 1
+    local file = findSoundFile(files[raceMusic.index])
     if not file then return false end
     local ok, id = pcall(function()
         return Engine.Audio.createSource("AudioGui", file)
@@ -295,8 +296,8 @@ local function playRaceMusicTrack(index)
     end
     local started = pcall(function()
         if type(snd.setVolume) == "function" then
-            local scale = (raceMusicDucked and 0.25 or 1)
-            snd:setVolume(raceMusicMuted and 0 or (raceMusicVolume * scale))
+            local scale = (raceMusic.ducked and 0.25 or 1)
+            snd:setVolume(raceMusic.muted and 0 or (raceMusic.volume * scale))
         end
         snd:play(0) -- play once; updateRaceMusic starts the next track
     end)
@@ -307,30 +308,30 @@ local function playRaceMusicTrack(index)
         end)
         return false
     end
-    raceMusicSourceId = id
-    raceMusicSource = snd
-    raceMusicActive = true
-    raceMusicCheckTimer = 0
+    raceMusic.sourceId = id
+    raceMusic.source = snd
+    raceMusic.active = true
+    raceMusic.checkTimer = 0
     return true
 end
 
 local function startRaceMusic()
-    if raceMusicActive then return true end
+    if raceMusic.active then return true end
     local files = getRaceMusicFiles()
     if #files == 0 then return false end
     return playRaceMusicTrack(math.random(1, #files))
 end
 
 local function updateRaceMusic(dt)
-    if raceMusicVolumeSaveTimer > 0 then
-        raceMusicVolumeSaveTimer = raceMusicVolumeSaveTimer - dt
-        if raceMusicVolumeSaveTimer <= 0 then saveRaceMusicVolume() end
+    if raceMusic.saveTimer > 0 then
+        raceMusic.saveTimer = raceMusic.saveTimer - dt
+        if raceMusic.saveTimer <= 0 then saveRaceMusicVolume() end
     end
-    if not raceMusicActive then return end
-    raceMusicCheckTimer = raceMusicCheckTimer + dt
-    if raceMusicCheckTimer < 0.5 then return end
-    raceMusicCheckTimer = 0
-    local snd = raceMusicSource
+    if not raceMusic.active then return end
+    raceMusic.checkTimer = raceMusic.checkTimer + dt
+    if raceMusic.checkTimer < 0.5 then return end
+    raceMusic.checkTimer = 0
+    local snd = raceMusic.source
     if not snd then
         stopRaceMusic()
         return
@@ -342,32 +343,32 @@ local function updateRaceMusic(dt)
         end
     end)
     if not playing then
-        playRaceMusicTrack(raceMusicIndex + 1)
+        playRaceMusicTrack(raceMusic.index + 1)
     end
 end
 
 function M.setMusicVolume(value)
     local v = tonumber(value) or 0
     if v > 1 then v = v / 100 end
-    raceMusicVolume = math.max(0, math.min(1, v))
+    raceMusic.volume = math.max(0, math.min(1, v))
     applyRaceMusicVolume()
-    raceMusicVolumeSaveTimer = 0.6
-    return raceMusicVolume
+    raceMusic.saveTimer = 0.6
+    return raceMusic.volume
 end
 
 function M.getMusicVolume()
-    return raceMusicVolume
+    return raceMusic.volume
 end
 
 function M.setMusicMuted(value)
-    raceMusicMuted = value == true
+    raceMusic.muted = value == true
     applyRaceMusicVolume()
-    raceMusicVolumeSaveTimer = 0.6
-    return raceMusicMuted
+    raceMusic.saveTimer = 0.6
+    return raceMusic.muted
 end
 
 function M.isMusicMuted()
-    return raceMusicMuted
+    return raceMusic.muted
 end
 
 function M.hasRaceMusic()
@@ -2050,21 +2051,23 @@ local raceIntroVisible = false
 -- race starts. Uses the official ui_appLayouts API, which preserves the
 -- layout file's version/removedApps bookkeeping, so it can never trigger the
 -- "user layout replaced by original" path. Idempotent and best effort.
-local HUD_APP_NAME = "kunetskaLeaderboard"
-local HUD_APP_PLACEMENT = {
-    position = "absolute",
-    right = "20px",
-    top = "120px",
-    width = "340px",
-    height = "420px",
+local hudAuto = {
+    appName = "kunetskaLeaderboard",
+    placement = {
+        position = "absolute",
+        right = "20px",
+        top = "120px",
+        width = "340px",
+        height = "420px",
+    },
+    pending = false,
+    tries = 0,
+    timer = 0,
+    done = false,
 }
-local hudEnsurePending = false
-local hudEnsureTries = 0
-local hudEnsureTimer = 0
-local hudEnsureDone = false
 
 local function ensureLeaderboardHud()
-    if hudEnsureDone then return true end
+    if hudAuto.done then return true end
     local api = extensions and extensions.ui_appLayouts
     if not (api and api.getAvailableLayouts and api.addApp) then return false end
 
@@ -2084,45 +2087,45 @@ local function ensureLeaderboardHud()
     if not layout or type(layout.apps) ~= "table" then return false end
 
     for _, app in ipairs(layout.apps) do
-        if app and app.appName == HUD_APP_NAME then
-            hudEnsureDone = true
+        if app and app.appName == hudAuto.appName then
+            hudAuto.done = true
             return true
         end
     end
 
-    if api.addApp(filename, HUD_APP_NAME, HUD_APP_PLACEMENT) then
+    if api.addApp(filename, hudAuto.appName, hudAuto.placement) then
         -- addApp writes silently by design; tell the Vue store to re-read.
         pcall(function()
             if extensions.ui_apps and extensions.ui_apps.notifyLayoutsChanged then
                 extensions.ui_apps.notifyLayoutsChanged()
             end
         end)
-        hudEnsureDone = true
+        hudAuto.done = true
         return true
     end
     return false
 end
 
 local function queueLeaderboardHud()
-    if hudEnsureDone then return end
-    hudEnsurePending = true
-    hudEnsureTries = 0
-    hudEnsureTimer = 0
+    if hudAuto.done then return end
+    hudAuto.pending = true
+    hudAuto.tries = 0
+    hudAuto.timer = 0
 end
 
 local function updateLeaderboardHud(dt)
-    if not hudEnsurePending then return end
-    hudEnsureTimer = hudEnsureTimer + dt
-    if hudEnsureTimer < 0.5 then return end
-    hudEnsureTimer = 0
-    hudEnsureTries = hudEnsureTries + 1
+    if not hudAuto.pending then return end
+    hudAuto.timer = hudAuto.timer + dt
+    if hudAuto.timer < 0.5 then return end
+    hudAuto.timer = 0
+    hudAuto.tries = hudAuto.tries + 1
     local ok, done = pcall(ensureLeaderboardHud)
     if ok and done then
-        hudEnsurePending = false
+        hudAuto.pending = false
         -- The app may have mounted after ke_prepare; re-send the intro now.
         if raceIntroVisible and pushRaceIntro then pushRaceIntro() end
-    elseif hudEnsureTries >= 12 then
-        hudEnsurePending = false -- ~6 s max, then give up silently
+    elseif hudAuto.tries >= 12 then
+        hudAuto.pending = false -- ~6 s max, then give up silently
     end
 end
 
