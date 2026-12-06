@@ -2290,6 +2290,99 @@ def _config_power_hp(config_name):
     hp = int(match.group(1))
     return hp if 20 <= hp <= 3000 else None
 
+
+# BeamNG ships precomputed power in `info_<config>.json` as metric horsepower
+# (PS). The in-game garage shows hp as PS * 0.98632. Vanilla vehicles live in
+# the game install, not on the BeamMP server, so their per-config values are
+# shipped in a generated JSON next to this file.
+PS_TO_HP = 0.98632
+_VANILLA_POWER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vanilla_power_ps.json')
+_VANILLA_POWER_CACHE = {'mtime': None, 'data': {}}
+
+
+def _ps_to_hp(value):
+    try:
+        ps = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if ps <= 0:
+        return None
+    hp = ps * PS_TO_HP
+    return round(hp, 1) if 20 <= hp <= 4000 else None
+
+
+def _load_vanilla_power_ps():
+    """model -> {config_name: Power_in_PS} from the shipped JSON."""
+    try:
+        st = os.stat(_VANILLA_POWER_PATH)
+    except OSError:
+        return {}
+    if _VANILLA_POWER_CACHE['mtime'] == st.st_mtime_ns:
+        return _VANILLA_POWER_CACHE['data']
+    try:
+        with open(_VANILLA_POWER_PATH, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    _VANILLA_POWER_CACHE['mtime'] = st.st_mtime_ns
+    _VANILLA_POWER_CACHE['data'] = data
+    return data
+
+
+def _json_loads_tolerant(raw):
+    """json.loads that tolerates comments and trailing commas.
+
+    Third-party info_<config>.json files are not always strict JSON.
+    """
+    if not isinstance(raw, str):
+        return None
+    text = raw.lstrip('\ufeff')
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    out = []
+    i = 0
+    n = len(text)
+    in_str = False
+    esc = False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == '\\':
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            while i < n and text[i] != '\n':
+                i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            i += 2
+            while i + 1 < n and not (text[i] == '*' and text[i + 1] == '/'):
+                i += 1
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    cleaned = re.sub(r',\s*([}\]])', r'\1', ''.join(out))
+    try:
+        return json.loads(cleaned)
+    except Exception:
+        return None
+
 _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
 _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
 _MOD_CACHE_LOCK = threading.RLock()
@@ -2372,7 +2465,8 @@ def _scan_modded_vehicles_uncached():
                         if v not in vehicles:
                             vehicles[v] = {'pcs': [], 'info': None, 'brand': '', 'type': '',
                                            'has_info': False, 'has_root_jbeam': False,
-                                           'power_hp': None, 'power_source': None}
+                                           'power_hp': None, 'power_source': None,
+                                           'config_power_info': {}}
                         if n.lower().endswith('.pc') and len(parts) == 3 and not parts[2].startswith('.'):
                             vehicles[v]['pcs'].append(parts[2][:-3])
                         elif n.lower().endswith('.jbeam') and len(parts) == 3:
@@ -2381,7 +2475,9 @@ def _scan_modded_vehicles_uncached():
                             vehicles[v]['has_info'] = True
                             try:
                                 raw = z.read(n).decode('utf-8', errors='ignore')
-                                info = json.loads(raw)
+                                info = _json_loads_tolerant(raw)
+                                if not isinstance(info, dict):
+                                    info = {}
                                 vehicles[v]['info'] = info.get('Name') or v
                                 vehicles[v]['brand'] = info.get('Brand') or ''
                                 vehicles[v]['type'] = info.get('Type') or ''
@@ -2389,6 +2485,19 @@ def _scan_modded_vehicles_uncached():
                                 if hp:
                                     vehicles[v]['power_hp'] = hp
                                     vehicles[v]['power_source'] = hp_source
+                            except Exception:
+                                pass
+                        elif (len(parts) == 3 and parts[2].lower().startswith('info_')
+                              and parts[2].lower().endswith('.json')):
+                            # BeamNG's own per-config stats: Power is metric hp (PS).
+                            cfg_key = parts[2][5:-5]
+                            try:
+                                raw = z.read(n).decode('utf-8', errors='ignore')
+                                info = _json_loads_tolerant(raw)
+                                if isinstance(info, dict):
+                                    hp = _ps_to_hp(info.get('Power'))
+                                    if hp:
+                                        vehicles[v]['config_power_info'][cfg_key] = hp
                             except Exception:
                                 pass
                 vanilla_keys = {m.lower() for m in ROULETTE_VANILLA_MODELS} | {'shipping_container'}
@@ -2399,13 +2508,22 @@ def _scan_modded_vehicles_uncached():
                     disp = f"{v_data['brand']} {v_data['info']}".strip() if v_data['brand'] else (v_data['info'] or ('GAZelle Next NN' if v_model == '1GazNexKV' else v_model))
                     configs = sorted(v_data['pcs'])
                     config_power = {}
+                    # Lowest confidence: a figure embedded in the config name.
                     for cfg_name in configs:
                         hp = _config_power_hp(cfg_name)
                         if hp:
                             config_power[cfg_name] = hp
+                    # Highest confidence: BeamNG's own info_<config>.json.
+                    info_power = v_data.get('config_power_info') or {}
+                    for cfg_name, hp in info_power.items():
+                        if hp:
+                            config_power[cfg_name] = hp
                     power_hp = v_data['power_hp']
                     power_source = v_data['power_source']
-                    if power_hp is None and config_power:
+                    if info_power:
+                        power_hp = max(hp for hp in info_power.values() if hp)
+                        power_source = 'info_config'
+                    elif power_hp is None and config_power:
                         # Not necessarily the vehicle's maximum: it is the
                         # highest figure explicitly encoded in a config name.
                         power_hp = max(config_power.values())
@@ -2585,7 +2703,7 @@ def _filter_configs_by_power(configs, config_power, limit):
         if hp is None:
             kept.append(config_name)
             unknown += 1
-        elif int(hp) > limit:
+        elif float(hp) > float(limit):
             skipped += 1
         else:
             kept.append(config_name)
@@ -2609,14 +2727,33 @@ def build_active_pool_entries(cfg, mod_vehicles):
         'unknown_power_configs': 0,
         'power_limit_hp': power_limit,
     }
+    vanilla_power = _load_vanilla_power_ps()
     for vc in ROULETTE_VANILLA_CARS:
         if vc['model'] not in enabled_v:
             continue
         if vc.get('vehicle_class', 'other') not in allowed_classes:
             stats['skipped_classes'] += 1
             continue
+        configs = []
+        if power_limit > 0:
+            ps_map = vanilla_power.get(vc['model']) or {}
+            hp_map = {}
+            for cfg_name, ps in ps_map.items():
+                hp = _ps_to_hp(ps)
+                if hp:
+                    hp_map[cfg_name] = hp
+            if hp_map:
+                kept, skipped, unknown = _filter_configs_by_power(
+                    sorted(hp_map.keys()), hp_map, power_limit)
+                stats['filtered_configs'] += skipped
+                stats['unknown_power_configs'] += unknown
+                if not kept:
+                    stats['skipped_vehicles_power'] += 1
+                    continue
+                configs = kept
         safe_name = vc['name'].replace('|', ' ')
-        lines.append(f"{vc['model']}|{safe_name}|")
+        cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
+        lines.append(f"{vc['model']}|{safe_name}|{cfgs}")
         stats['active_count'] += 1
         stats['active_vanilla'] += 1
     for mv in mod_vehicles:
@@ -2723,14 +2860,20 @@ def api_events_pool():
             _, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
         enabled_v = set(cfg['enabled_vanilla'])
         enabled_m = set(cfg['enabled_mods'])
-        vanilla_list = [
-            {**c,
-             'class_label': _vehicle_class_label(c.get('vehicle_class', 'other')),
-             'power_hp': None,
-             'power_source': None,
-             'enabled': c['model'] in enabled_v}
-            for c in ROULETTE_VANILLA_CARS
-        ]
+        vanilla_power = _load_vanilla_power_ps()
+        vanilla_list = []
+        for c in ROULETTE_VANILLA_CARS:
+            ps_map = vanilla_power.get(c['model']) or {}
+            hp_values = [hp for hp in (_ps_to_hp(ps) for ps in ps_map.values()) if hp]
+            vanilla_list.append({
+                **c,
+                'class_label': _vehicle_class_label(c.get('vehicle_class', 'other')),
+                'power_hp': round(max(hp_values)) if hp_values else None,
+                'power_min_hp': round(min(hp_values)) if hp_values else None,
+                'config_count': len(ps_map),
+                'power_source': 'info_config' if hp_values else None,
+                'enabled': c['model'] in enabled_v,
+            })
         mod_list = [
             {**{k: v for k, v in m.items() if k != 'config_power'},
              'enabled': m['id'] in enabled_m}
@@ -2739,10 +2882,10 @@ def api_events_pool():
         power_limit = _pool_power_limit(cfg)
         if power_limit > 0:
             power_note = (
-                'Лимит мощности применяется только к конфигам с явно указанной '
-                'мощностью (info.json или имя вида «base_350hp»). Конфиги без '
-                'метаданных и стоковые машины сохраняются: точных л.с. для них '
-                'в панели нет.'
+                'Лимит мощности использует данные BeamNG из info_<config>.json '
+                '(Power в PS → л.с.): точные значения для стоковых машин и для '
+                'модов, которые поставляют info-файлы. Конфиги без данных о '
+                'мощности сохраняются.'
             )
         else:
             power_note = 'Лимит мощности выключен — в пул попадают все выбранные машины.'

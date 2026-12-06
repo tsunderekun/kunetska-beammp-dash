@@ -4598,7 +4598,7 @@
       }
       const s = stats || evPoolData.pool_stats || {};
       const parts = [
-        `Лимит до ${limit} л.с. Фильтр удаляет только конфиги с явно указанной мощностью (info.json или имя вида «base_350hp»).`
+        `Лимит до ${limit} л.с. Используются данные BeamNG из info_<config>.json (Power в PS → л.с.) для стоковых машин и модов, где эти файлы есть.`
       ];
       if (s.filtered_configs !== undefined) {
         parts.push(`Отфильтровано конфигов: ${Number(s.filtered_configs) || 0}.`);
@@ -4606,7 +4606,7 @@
       if (s.unknown_power_configs !== undefined) {
         parts.push(`Без данных о мощности сохранено: ${Number(s.unknown_power_configs) || 0}.`);
       }
-      parts.push('Для стоковых машин точных л.с. в панели нет — они не фильтруются.');
+      parts.push('Моды без info-файлов не фильтруются — для них мощность неизвестна.');
       el.textContent = parts.join(' ');
     }
 
@@ -4627,7 +4627,7 @@
               <div style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
               <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                 ${escapeHtml(m.zip)} • ${m.config_count} конф. • ${escapeHtml(m.class_label || 'Прочее')}
-                ${m.power_hp ? `<span title="Оценка по метаданным, не точные л.с.">• ≈${escapeHtml(m.power_hp)} л.с.</span>` : ''}
+                ${m.power_hp ? `<span title="${m.power_source === 'info_config' ? 'Данные BeamNG из info-файлов конфигов (PS → л.с.)' : 'Оценка по метаданным, не точные л.с.'}">• ${m.power_source === 'info_config' ? '' : '≈'}${escapeHtml(m.power_hp)} л.с.</span>` : ''}
                 ${m.is_heavy ? '<span style="color:#f59e0b;">[Тяжёлая]</span>' : ''}
               </div>
             </div>
@@ -4641,7 +4641,7 @@
           <img class="ev-mod-thumb" src="/static/stock-previews/${encodeURIComponent(v.model)}.jpg" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/img/placeholder-mod.svg'">
           <div style="min-width:0; flex:1;">
             <div style="font-size:13px;">${escapeHtml(v.name)}</div>
-            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)} · ${escapeHtml(v.class_label || 'Прочее')}</div>
+            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(v.category)} · ${escapeHtml(v.class_label || 'Прочее')}${v.power_hp ? ` · до ${escapeHtml(v.power_hp)} л.с.` : ''}</div>
           </div>
         </label>
       `).join('');

@@ -31,6 +31,9 @@ sudo apt-get install -y -qq python3 python3-venv python3-pip python3-pam zip scr
 echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
+if [ -f "$REPO_DIR/dashboard/vanilla_power_ps.json" ]; then
+  cp "$REPO_DIR/dashboard/vanilla_power_ps.json" "$DASHBOARD_DIR/vanilla_power_ps.json"
+fi
 cp -r "$REPO_DIR/dashboard/templates/." "$DASHBOARD_DIR/templates/"
 cp -r "$REPO_DIR/dashboard/static/." "$DASHBOARD_DIR/static/"
 cp "$REPO_DIR/dashboard/requirements.txt" "$DASHBOARD_DIR/requirements.txt"
