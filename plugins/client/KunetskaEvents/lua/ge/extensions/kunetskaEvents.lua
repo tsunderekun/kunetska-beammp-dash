@@ -185,6 +185,10 @@ local function updateNightTrack(dt)
     if nightTrackTimeLeft <= 0 then stopNightTrack() end
 end
 
+local function onNightTrack(raw)
+    startNightTrack(tonumber(raw) or 25)
+end
+
 -- ================= RACE SOUNDTRACK =================
 -- Plays the converted FlatOut playlist from art/sound/race during races.
 -- Volume is adjustable from the HUD and persisted per user.
@@ -545,12 +549,14 @@ local TARGET_PICKUPS = {
     target_jump      = { base = "jump",      label = "ПРЫЖОК 2-3М" },
     target_trampoline = { base = "trampoline", label = "ТРАМПЛИН" },
     target_break_panels = { base = "break_panels", label = "ОТВАЛ ПАНЕЛЕЙ" },
+    target_fire      = { base = "fire",      label = "ПОДЖОГ" },
+    target_flat_tire = { base = "flat_tire", label = "ПРОКОЛ КОЛЕСА" },
     troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
 }
 local HARDCORE_PICKUPS = {
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
-    "target_trampoline", "target_break_panels", "troll_boost",
+    "target_trampoline", "target_break_panels", "target_fire", "target_flat_tire", "troll_boost",
     "night", "jump", "trampoline", "break_panels",
     "flat_tire", "fire",
 }
@@ -565,7 +571,7 @@ local BUFF_TYPES = {
 }
 local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
-local POWERUP_LABEL_RADIUS = 90
+local POWERUP_LABEL_RADIUS = 250
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
 
 local DEBUFF_INFO = {
@@ -597,6 +603,8 @@ local POWERUP_META = {
     target_jump      = { label = "ПОРЧА: ПРЫЖОК",   color = ColorF(0.4, 0.7, 1.0, 0.6) },
     target_trampoline = { label = "ПОРЧА: ТРАМПЛИН", color = ColorF(0.3, 0.9, 0.8, 0.6) },
     target_break_panels = { label = "ПОРЧА: ПАНЕЛИ", color = ColorF(0.8, 0.3, 0.2, 0.6) },
+    target_fire      = { label = "ПОРЧА: ПОДЖОГ",   color = ColorF(1.0, 0.35, 0.05, 0.7) },
+    target_flat_tire = { label = "ПОРЧА: ПРОКОЛ",   color = ColorF(0.75, 0.1, 0.1, 0.65) },
     troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
     night            = { label = "НОЧЬ",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
     jump             = { label = "ПРЫЖОК 2-3М",     color = ColorF(0.4, 0.65, 1.0, 0.6) },
@@ -1010,6 +1018,28 @@ local function applyTimedDebuff(kind, prefix, durationOverride)
     notifyDebuff(info.title, (prefix or "") .. info.desc .. " (" .. duration .. " сек)")
 end
 
+local function deflatePlayerTire()
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if veh and veh.queueLuaCommand then
+            -- Pick a real wheel id from vehicle data instead of hardcoding 0..3:
+            -- mod vehicles can have a different wheel count/ids.
+            veh:queueLuaCommand([[
+                if beamstate and beamstate.deflateTire and v and v.data and v.data.wheels then
+                    local ids = {}
+                    for id in pairs(v.data.wheels) do
+                        local ww = wheels and wheels.wheels and wheels.wheels[id]
+                        if ww and not ww.isTireDeflated then ids[#ids + 1] = id end
+                    end
+                    if #ids > 0 then
+                        beamstate.deflateTire(ids[math.random(1, #ids)])
+                    end
+                end
+            ]])
+        end
+    end)
+end
+
 local function applyPowerup(pu)
     local targetInfo = TARGET_PICKUPS[pu.type]
     if targetInfo then
@@ -1041,10 +1071,13 @@ local function applyPowerup(pu)
     elseif pu.type == "night" then
         playEventSound("penalty")
         showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
-        -- Server picks 20-30 s; 25 s is the best local estimate and is stopped
-        -- early by clearMarkers() if the race ends sooner.
-        startNightTrack(25)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "night") end
+        -- The server broadcasts ke_night_track to every client, so the caller
+        -- only starts the track locally in single-player.
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_powerup", "night")
+        else
+            startNightTrack(25)
+        end
         return
     elseif pu.type == "jump" then
         local h = 2.0 + math.random() * 1.0
@@ -1072,25 +1105,7 @@ local function applyPowerup(pu)
         return
     elseif pu.type == "flat_tire" then
         notifyDebuff("ПРОКОЛ КОЛЕСА", "Минус одно колесо!")
-        pcall(function()
-            local veh = be and be:getPlayerVehicle(0)
-            if veh and veh.queueLuaCommand then
-                -- Pick a real wheel id from vehicle data instead of hardcoding 0..3:
-                -- mod vehicles can have a different wheel count/ids.
-                veh:queueLuaCommand([[
-                    if beamstate and beamstate.deflateTire and v and v.data and v.data.wheels then
-                        local ids = {}
-                        for id in pairs(v.data.wheels) do
-                            local ww = wheels and wheels.wheels and wheels.wheels[id]
-                            if ww and not ww.isTireDeflated then ids[#ids + 1] = id end
-                        end
-                        if #ids > 0 then
-                            beamstate.deflateTire(ids[math.random(1, #ids)])
-                        end
-                    end
-                ]])
-            end
-        end)
+        deflatePlayerTire()
         return
     elseif pu.type == "fire" then
         fireTimeLeft = FIRE_DURATION
@@ -1210,6 +1225,13 @@ local function onTargetDebuff(raw)
         playEventSound("penalty")
         showToast("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "Двери, капот и багажник улетели!", "warning", 5)
         breakPanels()
+    elseif kind == "fire" then
+        fireTimeLeft = FIRE_DURATION
+        setPlayerVehicleFire(true)
+        notifyDebuff("ПОДЖОГ", "Кто-то поджёг твою машину! Потухнет через " .. FIRE_DURATION .. " сек.")
+    elseif kind == "flat_tire" then
+        deflatePlayerTire()
+        notifyDebuff("ПРОКОЛ КОЛЕСА", "Кто-то проколол тебе колесо!")
     else
         applyTimedDebuff(kind, "ТЕБЕ ПОДЛОЖИЛИ: ", tonumber(dur))
     end
@@ -3268,6 +3290,7 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_potato_req_arena", onPotatoReqArena)
         AddEventHandler("ke_potato_tp_near", onPotatoTpNear)
         AddEventHandler("ke_music_seed", onMusicSeed)
+        AddEventHandler("ke_night_track", onNightTrack)
     end
 end
 
@@ -3296,6 +3319,7 @@ M.ke_duel_pick_finish = onDuelPickFinish
 M.ke_potato_req_arena = onPotatoReqArena
 M.ke_potato_tp_near = onPotatoTpNear
 M.ke_music_seed = onMusicSeed
+M.ke_night_track = onNightTrack
 
 function M.onExtensionUnloaded()
     pcall(function() clearMarkers() end)

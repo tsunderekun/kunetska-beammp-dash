@@ -1351,9 +1351,11 @@ function ke_onPowerup(playerID, data)
     elseif kind == "night" then
         local duration = math.random(20, 30)
         startNightEvent(duration)
+        MP.TriggerClientEvent(-1, "ke_night_track", tostring(duration))
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
-        or kind == "target_break_panels" or kind == "troll_boost" then
+        or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
+        or kind == "troll_boost" then
         -- Sabotage only places 1-2 (never the caster, never place 3+).
         -- No eligible target -> shield instead of a random lower-place hit.
         local candidates = topStandingCandidates(playerID, 2)
@@ -1376,6 +1378,10 @@ function ke_onPowerup(playerID, data)
                 payload, label = "trampoline|1", "ТРАМПЛИН 25°"
             elseif kind == "target_break_panels" then
                 payload, label = "break_panels|1", "ОТВАЛ ПАНЕЛЕЙ"
+            elseif kind == "target_fire" then
+                payload, label = "fire|1", "ПОДЖОГ"
+            elseif kind == "target_flat_tire" then
+                payload, label = "flat_tire|1", "ПРОКОЛ КОЛЕСА"
             else
                 payload, label = "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ"
             end
