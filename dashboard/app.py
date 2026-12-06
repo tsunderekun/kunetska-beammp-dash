@@ -2737,14 +2737,14 @@ def build_active_pool_entries(cfg, mod_vehicles):
             stats['skipped_classes'] += 1
             continue
         configs = []
-        if power_limit > 0:
-            ps_map = vanilla_power.get(vc['model']) or {}
-            hp_map = {}
-            for cfg_name, ps in ps_map.items():
-                hp = _ps_to_hp(ps)
-                if hp:
-                    hp_map[cfg_name] = hp
-            if hp_map:
+        ps_map = vanilla_power.get(vc['model']) or {}
+        hp_map = {}
+        for cfg_name, ps in ps_map.items():
+            hp = _ps_to_hp(ps)
+            if hp:
+                hp_map[cfg_name] = hp
+        if hp_map:
+            if power_limit > 0:
                 kept, skipped, unknown = _filter_configs_by_power(
                     sorted(hp_map.keys()), hp_map, power_limit)
                 stats['filtered_configs'] += skipped
@@ -2753,6 +2753,10 @@ def build_active_pool_entries(cfg, mod_vehicles):
                     stats['skipped_vehicles_power'] += 1
                     continue
                 configs = kept
+            else:
+                # Pin the exact configs server-side so every client spawns the
+                # same variant instead of each rolling its own __random__.
+                configs = sorted(hp_map.keys())
         safe_name = vc['name'].replace('|', ' ')
         cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
         lines.append(f"{vc['model']}|{safe_name}|{cfgs}")
