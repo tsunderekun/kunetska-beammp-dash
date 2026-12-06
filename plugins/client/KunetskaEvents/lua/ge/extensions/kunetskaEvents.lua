@@ -107,6 +107,7 @@ local NIGHT_TRACK_FILES = {
 local NIGHT_TRACK_VOLUME = 1.00
 local nightTrackId = nil
 local nightTrackTimeLeft = 0
+local nightTrackEventId = nil
 local setRaceMusicDuck -- forward declaration, defined with the race soundtrack
 
 local function findSoundFile(path)
@@ -150,7 +151,9 @@ local function startNightTrack(duration)
     if not file then return false end
 
     local ok, id = pcall(function()
-        return Engine.Audio.createSource("AudioGui", file)
+        -- AudioMusic is the 2D music bus: it does not get the cockpit
+        -- interior filter that AudioGui applies.
+        return Engine.Audio.createSource("AudioMusic", file)
     end)
     if not ok or not id or id == 0 then return false end
 
@@ -186,7 +189,15 @@ local function updateNightTrack(dt)
 end
 
 local function onNightTrack(raw)
-    startNightTrack(tonumber(raw) or 25)
+    -- Packet: duration|eventId. Retries from the server share the id and must
+    -- not restart the track for players who already received it.
+    local duration, eventId = tostring(raw or ""):match("([^|]+)|?([^|]*)")
+    duration = tonumber(duration) or 25
+    if eventId ~= "" and eventId == nightTrackEventId and nightTrackTimeLeft > 0 then
+        return
+    end
+    nightTrackEventId = (eventId ~= "" and eventId) or nil
+    startNightTrack(duration)
 end
 
 -- ================= RACE SOUNDTRACK =================
@@ -322,7 +333,9 @@ local function playRaceMusicTrack(pos)
     local file = findSoundFile(files[fileIndex])
     if not file then return false end
     local ok, id = pcall(function()
-        return Engine.Audio.createSource("AudioGui", file)
+        -- AudioMusic is the 2D music bus (same one as the main theme), so the
+        -- cockpit interior filter does not muffle the race soundtrack.
+        return Engine.Audio.createSource("AudioMusic", file)
     end)
     if not ok or not id or id == 0 then return false end
     local snd = nil

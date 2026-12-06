@@ -44,6 +44,7 @@ local state = {
     leader_pid = nil,       -- current first place (smallest distance to finish)
     night_until = nil,      -- temporary ChronosMP night event end time
     night_restore_time = nil, -- HH:MM to restore after the night event
+    night_track_broadcast = nil, -- retry state for synchronising ke_night_track
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     last_winner = nil,
     pending_random_race = nil,
@@ -905,6 +906,7 @@ local function stopRace(reason)
     state.taken_powerups = {}
     state.leader_pid = nil
     state.finish_order = {}
+    state.night_track_broadcast = nil
     if duelState.active then
         stopDuel(reason or "Заезд остановлен")
     end
@@ -1170,6 +1172,7 @@ local function restoreNightNow()
     local restore = state.night_restore_time or "12:00"
     state.night_until = nil
     state.night_restore_time = nil
+    state.night_track_broadcast = nil
     writeChronosCommand("settime " .. restore)
     broadcast("Ночь закончилась. Время возвращено на " .. restore .. ".")
 end
@@ -1177,6 +1180,22 @@ end
 local function tickNightEvent()
     if state.night_until and os.time() >= state.night_until then
         restoreNightNow()
+    end
+end
+
+-- Re-send the night track a few times. Clients ignore retries with the same
+-- event id, so packet timing cannot leave half the server silent.
+local function tickNightTrackBroadcast()
+    local b = state.night_track_broadcast
+    if not b then return end
+    local now = os.time()
+    if now > b.until_at then
+        state.night_track_broadcast = nil
+        return
+    end
+    if now >= b.next_at then
+        b.next_at = now + 1
+        MP.TriggerClientEvent(-1, "ke_night_track", tostring(b.duration) .. "|" .. b.id)
     end
 end
 
@@ -1351,7 +1370,14 @@ function ke_onPowerup(playerID, data)
     elseif kind == "night" then
         local duration = math.random(20, 30)
         startNightEvent(duration)
-        MP.TriggerClientEvent(-1, "ke_night_track", tostring(duration))
+        local eventId = tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999))
+        state.night_track_broadcast = {
+            duration = duration,
+            id = eventId,
+            next_at = os.time() + 1,
+            until_at = os.time() + 4,
+        }
+        MP.TriggerClientEvent(-1, "ke_night_track", tostring(duration) .. "|" .. eventId)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
@@ -1939,6 +1965,7 @@ end
 function ke_onTick()
     tickCounter = tickCounter + 1
     tickNightEvent()
+    tickNightTrackBroadcast()
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
 
     -- Check dashboard command file every 500ms. Rename first so a command
