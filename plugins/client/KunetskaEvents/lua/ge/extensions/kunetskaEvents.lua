@@ -618,17 +618,34 @@ local freeRoam = {
     refreshAt = 0,
     pickupCooldown = 0,
     spheres = {},
-    pool = {},
+    anchors = {},
     origin = nil,
     playerSalt = 0,
+    pool = "fun",
     pickups = { "boost", "field_repair", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
+    arcade = { "boost", "shield", "refuel", "field_repair" },
+    hardcore = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire", "fire", "jump", "trampoline", "break_panels" },
 }
 
 function freeRoam.isPickup(kind)
-    for _, v in ipairs(freeRoam.pickups) do
-        if v == kind then return true end
+    for _, list in ipairs({ freeRoam.pickups, freeRoam.arcade, freeRoam.hardcore }) do
+        for _, v in ipairs(list) do
+            if v == kind then return true end
+        end
     end
     return false
+end
+
+function freeRoam.pickType()
+    local list = freeRoam.pickups
+    if freeRoam.pool == "arcade" then
+        list = freeRoam.arcade
+    elseif freeRoam.pool == "hardcore" then
+        list = freeRoam.hardcore
+    elseif freeRoam.pool == "mixed" then
+        list = (math.random(1, 2) == 1) and freeRoam.arcade or freeRoam.hardcore
+    end
+    return list[math.random(1, #list)]
 end
 
 function freeRoam.rand(state, max)
@@ -638,7 +655,7 @@ end
 
 function freeRoam.clear()
     freeRoam.spheres = {}
-    freeRoam.pool = {}
+    freeRoam.anchors = {}
     freeRoam.origin = nil
     freeRoam.refreshAt = 0
     freeRoam.pickupCooldown = 0
@@ -663,10 +680,13 @@ function freeRoam.onConfig(raw)
         freeRoam.clear()
         return
     end
-    local en, _mode, seed, count, radius, respawn, interval, rev =
+    local en, pool, seed, count, radius, respawn, interval, rev =
         t:match("^([01])|(%a+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
     if not en then return end
     freeRoam.enabled = (en == "1")
+    if pool == "fun" or pool == "arcade" or pool == "mixed" or pool == "hardcore" then
+        freeRoam.pool = pool
+    end
     freeRoam.seed = tonumber(seed) or 0
     freeRoam.count = math.max(1, math.min(40, tonumber(count) or 12))
     freeRoam.radius = math.max(100, math.min(5000, tonumber(radius) or 1000))
@@ -1312,6 +1332,7 @@ end
 function freeRoam.update(dt)
     if not freeRoam.enabled then return end
     freeRoam.elapsed = freeRoam.elapsed + dt
+    if shieldTimer > 0 then shieldTimer = math.max(0, shieldTimer - dt) end
     if freeRoam.pickupCooldown > 0 then
         freeRoam.pickupCooldown = math.max(0, freeRoam.pickupCooldown - dt)
     end
@@ -1324,8 +1345,8 @@ function freeRoam.update(dt)
     end
     for _, s in ipairs(freeRoam.spheres) do
         if not s.active and s.respawnAt and freeRoam.elapsed >= s.respawnAt then
-            if #freeRoam.pool > 0 then
-                local p = freeRoam.pool[((s.id * 31 + freeRoam.rev) % #freeRoam.pool) + 1]
+            if #freeRoam.anchors > 0 then
+                local p = freeRoam.anchors[((s.id * 31 + freeRoam.rev) % #freeRoam.anchors) + 1]
                 s.pos = vec3(p.x, p.y, p.z + 1.0)
                 s.active = true
                 s.respawnAt = nil
@@ -2139,7 +2160,7 @@ end
 
 function freeRoam.build(origin)
     freeRoam.spheres = {}
-    freeRoam.pool = {}
+    freeRoam.anchors = {}
     if not freeRoam.enabled or not origin then return end
     local pool = {}
     for _, r in ipairs(collectRoadCandidates(origin, 70, freeRoam.radius)) do
@@ -2179,12 +2200,12 @@ function freeRoam.build(origin)
         local p = clean[i]
         freeRoam.spheres[i] = {
             id = i,
-            type = freeRoam.pickups[((i * 7 + freeRoam.seed) % #freeRoam.pickups) + 1],
+            type = freeRoam.pickType(),
             pos = vec3(p.x, p.y, p.z + 1.0),
             active = true,
         }
     end
-    freeRoam.pool = clean
+    freeRoam.anchors = clean
     freeRoam.refreshAt = freeRoam.elapsed + freeRoam.refreshEvery
 end
 
@@ -3407,6 +3428,7 @@ function M.onUpdate(dt)
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
     freeRoam.update(dt)
+    if freeRoam.enabled and freeRoam.pool ~= "fun" then updateActiveDebuffs(dt) end
     updateFireDebuff(dt)
     if pendingSwap then
         local sw = pendingSwap

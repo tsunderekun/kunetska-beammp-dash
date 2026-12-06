@@ -2877,6 +2877,15 @@
                 <span class="ev-field-label">Интервал обновления (сек)</span>
                 <input type="number" id="fun-interval" min="5" max="300" value="30" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
               </label>
+              <label class="ev-field">
+                <span class="ev-field-label">Пул сфер</span>
+                <select id="fun-pool" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="funFormDirty = true">
+                  <option value="fun">Приколы (безопасный)</option>
+                  <option value="arcade">Аркада (баффы)</option>
+                  <option value="mixed">Смешанный</option>
+                  <option value="hardcore">Хардкор (дебаффы)</option>
+                </select>
+              </label>
             </fieldset>
 
             <fieldset class="ev-fieldset">
@@ -5202,6 +5211,7 @@
       document.getElementById('fun-radius').value = Number(cfg.radius) || 1000;
       document.getElementById('fun-count').value = Number(cfg.count) || 12;
       document.getElementById('fun-respawn').value = Number(cfg.respawn) || 25;
+      document.getElementById('fun-pool').value = cfg.pool || 'fun';
       funConfigLoaded = true;
       funFormDirty = false;
     }
@@ -5257,7 +5267,8 @@
           interval: parseInt(document.getElementById('fun-interval').value || '30', 10),
           radius: parseInt(document.getElementById('fun-radius').value || '1000', 10),
           count: parseInt(document.getElementById('fun-count').value || '12', 10),
-          respawn: parseInt(document.getElementById('fun-respawn').value || '25', 10)
+          respawn: parseInt(document.getElementById('fun-respawn').value || '25', 10),
+          pool: document.getElementById('fun-pool').value
         };
         const hint = document.getElementById('fun-save-hint');
         try {

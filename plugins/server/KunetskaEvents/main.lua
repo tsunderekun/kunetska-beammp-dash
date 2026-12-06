@@ -68,6 +68,7 @@ local state = {
     froam_radius = 1000,
     froam_respawn = 25,
     froam_interval = 30,
+    froam_pool = "fun",
     froam_rev = 0,
 }
 
@@ -149,9 +150,10 @@ end
 local function writeFunStateJson()
     local active = state.froam_enabled and state.phase == "idle"
     local payload = string.format(
-        '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"seed":%d,"active":%s,"spheres":%d,"updated":%d}',
+        '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"pool":"%s","seed":%d,"active":%s,"spheres":%d,"updated":%d}',
         tostring(state.froam_enabled), state.froam_count, state.froam_radius,
-        state.froam_respawn, state.froam_interval, state.froam_seed or 0,
+        state.froam_respawn, state.froam_interval, jsonEscape(state.froam_pool or "fun"),
+        state.froam_seed or 0,
         tostring(active), active and state.froam_count or 0, os.time()
     )
     local tmp = FUN_STATE_FILE .. ".tmp"
@@ -175,6 +177,8 @@ local function loadFunSettings()
             elseif k == "froam_radius" then state.froam_radius = math.max(100, math.min(5000, tonumber(v) or 1000))
             elseif k == "froam_respawn" then state.froam_respawn = math.max(5, math.min(300, tonumber(v) or 25))
             elseif k == "froam_interval" then state.froam_interval = math.max(5, math.min(300, tonumber(v) or 30))
+            elseif k == "froam_pool" and (v == "fun" or v == "arcade" or v == "mixed" or v == "hardcore") then
+                state.froam_pool = v
             end
         end
     end
@@ -188,17 +192,17 @@ local function saveFunSettings()
     local f = io.open(FUN_SETTINGS_FILE, "w")
     if not f then return end
     f:write(string.format(
-        "froam_enabled=%d\nfroam_seed=%d\nfroam_count=%d\nfroam_radius=%d\nfroam_respawn=%d\nfroam_interval=%d\n",
+        "froam_enabled=%d\nfroam_seed=%d\nfroam_count=%d\nfroam_radius=%d\nfroam_respawn=%d\nfroam_interval=%d\nfroam_pool=%s\n",
         state.froam_enabled and 1 or 0, state.froam_seed or 0, state.froam_count,
-        state.froam_radius, state.froam_respawn, state.froam_interval))
+        state.froam_radius, state.froam_respawn, state.froam_interval, state.froam_pool or "fun"))
     f:close()
 end
 
 local function funPayload()
     if not state.froam_enabled then return "off" end
-    return string.format("1|local|%d|%d|%d|%d|%d|%d",
-        state.froam_seed or 0, state.froam_count, state.froam_radius,
-        state.froam_respawn, state.froam_interval, state.froam_rev or 0)
+    return string.format("1|%s|%d|%d|%d|%d|%d|%d",
+        state.froam_pool or "fun", state.froam_seed or 0, state.froam_count,
+        state.froam_radius, state.froam_respawn, state.froam_interval, state.froam_rev or 0)
 end
 
 local function loadSettings()
@@ -2015,7 +2019,11 @@ local function processCommandLine(line)
         state.froam_radius = math.max(100, math.min(5000, tonumber(parts[4]) or state.froam_radius))
         state.froam_respawn = math.max(5, math.min(300, tonumber(parts[5]) or state.froam_respawn))
         state.froam_interval = math.max(5, math.min(300, tonumber(parts[6]) or state.froam_interval))
-        state.froam_seed = tonumber(parts[7]) or (os.time() % 2147483647)
+        local pool = parts[7]
+        if pool == "fun" or pool == "arcade" or pool == "mixed" or pool == "hardcore" then
+            state.froam_pool = pool
+        end
+        state.froam_seed = tonumber(parts[8]) or (os.time() % 2147483647)
         state.froam_rev = (state.froam_rev or 0) + 1
         saveFunSettings()
         writeFunStateJson()

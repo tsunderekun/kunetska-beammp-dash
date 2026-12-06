@@ -2119,7 +2119,7 @@ EVENTS_CMD_PATH = '/tmp/kunetska_events_cmd.txt'
 FUN_CONFIG_PATH = os.path.join(EVENTS_DIR, 'fun_config.json')
 FUN_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'fun_settings.txt')
 FUN_STATE_PATH = '/tmp/kunetska_fun_state.json'
-FUN_DEFAULTS = {'enabled': False, 'count': 12, 'radius': 1000, 'respawn': 25, 'interval': 30}
+FUN_DEFAULTS = {'enabled': False, 'count': 12, 'radius': 1000, 'respawn': 25, 'interval': 30, 'pool': 'fun'}
 os.makedirs(EVENTS_DIR, exist_ok=True)
 
 # Vehicle classes used by the pool filter.  The keys are persisted in
@@ -2698,12 +2698,16 @@ def _sanitize_fun_config(data):
             value = default
         return max(lo, min(hi, value))
 
+    pool = data.get('pool', 'fun')
+    if pool not in ('fun', 'arcade', 'mixed', 'hardcore'):
+        pool = 'fun'
     return {
         'enabled': bool(data.get('enabled', False)),
         'count': _int('count', 12, 1, 40),
         'radius': _int('radius', 1000, 100, 5000),
         'respawn': _int('respawn', 25, 5, 300),
         'interval': _int('interval', 30, 5, 300),
+        'pool': pool,
     }
 
 
@@ -2727,6 +2731,7 @@ def write_fun_settings_file(cfg):
         f"froam_radius={cfg.get('radius', 1000)}",
         f"froam_respawn={cfg.get('respawn', 25)}",
         f"froam_interval={cfg.get('interval', 30)}",
+        f"froam_pool={cfg.get('pool', 'fun')}",
     ]
     with open(FUN_SETTINGS_PATH, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
@@ -3243,7 +3248,7 @@ def api_fun_config_save():
         write_fun_settings_file(cfg)
         send_events_cmd(
             f"SET_FROAM|{'1' if cfg['enabled'] else '0'}|{cfg['count']}|{cfg['radius']}|"
-            f"{cfg['respawn']}|{cfg['interval']}|{seed}"
+            f"{cfg['respawn']}|{cfg['interval']}|{cfg['pool']}|{seed}"
         )
     except Exception:
         app.logger.exception('Failed to save fun config')
