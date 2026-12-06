@@ -422,6 +422,28 @@ function M.hasRaceMusic()
     return #getRaceMusicFiles() > 0
 end
 
+-- Global bridges for the HUD app. engineLua runs commands as statements, so
+-- simple function calls are used instead of `a and b` expressions.
+function ke_uiHasRaceMusic()
+    return #getRaceMusicFiles() > 0
+end
+
+function ke_uiGetMusicVolume()
+    return raceMusic.volume
+end
+
+function ke_uiIsMusicMuted()
+    return raceMusic.muted
+end
+
+function ke_uiSetMusicVolume(value)
+    return M.setMusicVolume(value)
+end
+
+function ke_uiSetMusicMuted(value)
+    return M.setMusicMuted(value == true)
+end
+
 local toastSeq = 0
 
 local function showScreenMessage(txt, ttl, icon)

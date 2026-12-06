@@ -337,14 +337,14 @@ function onMusicVolume(event) {
   musicVolume.value = value
   if (value > 0 && musicMuted.value) {
     musicMuted.value = false
-    engineLua('extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicMuted and extensions.kunetskaEvents.setMusicMuted(false)')
+    engineLua('ke_uiSetMusicMuted(false)')
   }
-  engineLua(`extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicVolume and extensions.kunetskaEvents.setMusicVolume(${value})`)
+  engineLua(`ke_uiSetMusicVolume(${value})`)
 }
 
 function toggleMusicMute() {
   musicMuted.value = !musicMuted.value
-  engineLua(`extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicMuted and extensions.kunetskaEvents.setMusicMuted(${musicMuted.value})`)
+  engineLua(`ke_uiSetMusicMuted(${musicMuted.value})`)
 }
 
 function fmtTime(sec) {
@@ -389,23 +389,14 @@ onMounted(() => {
     if (phase.value === 'racing') elapsed.value += 1
   }, 1000)
 
-  engineLua(
-    'extensions.kunetskaEvents and extensions.kunetskaEvents.hasRaceMusic and extensions.kunetskaEvents.hasRaceMusic()',
-    (result) => { musicAvailable.value = luaBool(result) }
-  )
-  engineLua(
-    'extensions.kunetskaEvents and extensions.kunetskaEvents.getMusicVolume and extensions.kunetskaEvents.getMusicVolume()',
-    (result) => {
-      const volume = Number(result)
-      if (Number.isFinite(volume)) {
-        musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
-      }
+  engineLua('ke_uiHasRaceMusic()', (result) => { musicAvailable.value = luaBool(result) })
+  engineLua('ke_uiGetMusicVolume()', (result) => {
+    const volume = Number(result)
+    if (Number.isFinite(volume)) {
+      musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
     }
-  )
-  engineLua(
-    'extensions.kunetskaEvents and extensions.kunetskaEvents.isMusicMuted and extensions.kunetskaEvents.isMusicMuted()',
-    (result) => { musicMuted.value = luaBool(result) }
-  )
+  })
+  engineLua('ke_uiIsMusicMuted()', (result) => { musicMuted.value = luaBool(result) })
 })
 
 onUnmounted(() => {
