@@ -103,7 +103,7 @@ local NIGHT_TRACK_FILES = {
     "art/sound/ke_night.ogg",
     "art/sound/ke_night.mp3",
 }
-local NIGHT_TRACK_VOLUME = 0.70
+local NIGHT_TRACK_VOLUME = 1.00
 local nightTrackId = nil
 local nightTrackTimeLeft = 0
 
@@ -1358,12 +1358,12 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
             local maxD = math.min(routeLen - 60, nextD - 75)
             local d = baseD
             local tries = 0
-            -- Intersections and sharp turns are bad spots: walk 200 m
+            -- Intersections and sharp turns are bad spots: walk 250 m
             -- forward along the same route until the point is clean. maxD is
             -- already clamped before the next checkpoint and the route end,
             -- so the checkpoint always stays on the route in order.
             while tries < 5 and isBadCheckpointSpot(route, d, junctionGrid, gridCell) do
-                local shifted = math.min(maxD, d + 200)
+                local shifted = math.min(maxD, d + 250)
                 if shifted <= d + 1 then break end
                 d = shifted
                 tries = tries + 1
