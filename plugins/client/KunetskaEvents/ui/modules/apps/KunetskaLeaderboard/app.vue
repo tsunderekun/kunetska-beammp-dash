@@ -772,6 +772,8 @@ onUnmounted(() => {
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(10px);
   pointer-events: auto;
+  /* Teleported content does not inherit .kl-root's colour. */
+  color: #e9edf3;
 }
 
 .kr-head {
@@ -794,11 +796,11 @@ onUnmounted(() => {
   margin-top: 0.15rem;
   font-size: 0.72rem;
   letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(233, 237, 243, 0.72);
   text-transform: uppercase;
 }
 
-.kr-count { font-size: 0.8rem; color: rgba(255, 255, 255, 0.55); }
+.kr-count { font-size: 0.8rem; color: rgba(233, 237, 243, 0.72); }
 
 .kr-table {
   flex: 1 1 auto;
@@ -828,7 +830,7 @@ onUnmounted(() => {
   font-size: 0.68rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(233, 237, 243, 0.72);
 }
 
 .kr-th > span { text-align: center; }
@@ -839,7 +841,7 @@ onUnmounted(() => {
 .kr-place {
   text-align: center;
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.65);
+  color: rgba(233, 237, 243, 0.82);
 }
 
 .kr-name {
@@ -896,6 +898,6 @@ onUnmounted(() => {
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   text-align: center;
   font-size: 0.82rem;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(233, 237, 243, 0.72);
 }
 </style>
