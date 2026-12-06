@@ -509,6 +509,10 @@ end
 
 function ke_onPlayerJoin(playerID)
     syncRadarsToClients(playerID)
+    -- Late joiners need the race seed to hear the same shuffled playlist.
+    if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
+        MP.TriggerClientEvent(playerID, "ke_music_seed", tostring(state.car_seed))
+    end
 end
 
 local function sendSessionStatsToChat(targetPid)
@@ -1915,13 +1919,15 @@ local function sendStandings()
             math.floor(tonumber(p.resets) or 0))
     end
 
-    local payload = string.format("%s|%s|%d|%s", mode, tostring(state.phase), elapsed, table.concat(rows, "|"))
+    local payload = string.format("%s|%s|%d|%s|%s", mode, tostring(state.phase), elapsed,
+        tostring(state.car_seed or 0), table.concat(rows, "|"))
     MP.TriggerClientEvent(-1, "ke_standings", payload)
 end
 
 local function sendStandingsClear()
     local mode = (state.mode == "derby") and "derby" or "race"
-    MP.TriggerClientEvent(-1, "ke_standings", string.format("%s|%s|0", mode, tostring(state.phase)))
+    MP.TriggerClientEvent(-1, "ke_standings", string.format("%s|%s|0|%s", mode,
+        tostring(state.phase), tostring(state.car_seed or 0)))
 end
 
 function ke_onTick()

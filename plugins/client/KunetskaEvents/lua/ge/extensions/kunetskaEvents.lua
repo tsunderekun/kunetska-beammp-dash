@@ -194,7 +194,9 @@ local raceMusic = {
     volume = 0.65,
     saveTimer = 0,
     files = nil,
-    index = 0,
+    seed = nil,
+    order = nil,
+    pos = 1,
     sourceId = nil,
     source = nil,
     active = false,
@@ -277,12 +279,36 @@ local function stopRaceMusic()
     end)
 end
 
-local function playRaceMusicTrack(index)
+-- Deterministic shuffle shared by every client: the server sends the race
+-- seed, so all players hear the same track at the same time.
+local function buildMusicOrder(seed, count)
+    local order = {}
+    for i = 1, count do order[i] = i end
+    local state = math.floor(math.abs(tonumber(seed) or 1)) % 2147483647
+    if state < 1 then state = 1 end
+    local function rnd()
+        state = (state * 48271) % 2147483647
+        return state
+    end
+    for i = count, 2, -1 do
+        local j = (rnd() % i) + 1
+        order[i], order[j] = order[j], order[i]
+    end
+    return order
+end
+
+local function playRaceMusicTrack(pos)
     local files = getRaceMusicFiles()
     if #files == 0 then return false end
+    if not raceMusic.order or #raceMusic.order ~= #files then
+        raceMusic.order = buildMusicOrder(raceMusic.seed or 1, #files)
+    end
+    local count = #raceMusic.order
+    pos = ((pos - 1) % count) + 1
+    raceMusic.pos = pos
+    local fileIndex = raceMusic.order[pos]
     stopRaceMusic()
-    raceMusic.index = ((index - 1) % #files) + 1
-    local file = findSoundFile(files[raceMusic.index])
+    local file = findSoundFile(files[fileIndex])
     if not file then return false end
     local ok, id = pcall(function()
         return Engine.Audio.createSource("AudioGui", file)
@@ -315,11 +341,25 @@ local function playRaceMusicTrack(index)
     return true
 end
 
-local function startRaceMusic()
+local function startRaceMusic(seed)
     if raceMusic.active then return true end
     local files = getRaceMusicFiles()
     if #files == 0 then return false end
-    return playRaceMusicTrack(math.random(1, #files))
+    if seed ~= nil then raceMusic.seed = tonumber(seed) end
+    raceMusic.seed = raceMusic.seed or 1
+    raceMusic.order = buildMusicOrder(raceMusic.seed, #files)
+    raceMusic.pos = 1
+    return playRaceMusicTrack(1)
+end
+
+local function onMusicSeed(raw)
+    local seed = tonumber(raw)
+    if not seed then return end
+    if raceMusic.active and raceMusic.seed ~= seed then
+        stopRaceMusic()
+    end
+    raceMusic.seed = seed
+    startRaceMusic(seed)
 end
 
 local function updateRaceMusic(dt)
@@ -343,7 +383,7 @@ local function updateRaceMusic(dt)
         end
     end)
     if not playing then
-        playRaceMusicTrack(raceMusic.index + 1)
+        playRaceMusicTrack(raceMusic.pos + 1)
     end
 end
 
@@ -2273,6 +2313,7 @@ local function onPrepare(rawData)
     derbyMode = (mode == "derby")
     localFinished = false
     finishFreeze = false
+    raceMusic.seed = tonumber(parts[3]) or raceMusic.seed
     stopRaceMusic()
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
@@ -2370,7 +2411,7 @@ local function onCountdown(val)
         hideRaceIntro()
         pushRaceCountdown("GO")
         if lastPreparedMode == "race" or lastPreparedMode == "derby" then
-            startRaceMusic()
+            startRaceMusic(raceMusic.seed)
         end
     else
         local remaining = tonumber(val)
@@ -2466,7 +2507,7 @@ end
 local function onStandings(rawData)
     local data = { mode = "race", phase = "idle", elapsed = 0, players = {} }
     if type(rawData) == "string" and rawData ~= "" then
-        -- Header: mode|phase|elapsed|row|row|...
+        -- Header: mode|phase|elapsed|seed|row|row|...
         local tokens = {}
         for token in (rawData .. "|"):gmatch("([^|]*)|") do
             tokens[#tokens + 1] = token
@@ -2474,8 +2515,9 @@ local function onStandings(rawData)
         if tokens[1] and tokens[1] ~= "" then data.mode = tokens[1] end
         if tokens[2] and tokens[2] ~= "" then data.phase = tokens[2] end
         data.elapsed = math.max(0, math.floor(tonumber(tokens[3]) or 0))
+        data.seed = tonumber(tokens[4]) or nil
 
-        for i = 4, #tokens do
+        for i = 5, #tokens do
             local entry = tokens[i]
             if entry ~= "" then
                 local f = {}
@@ -2511,8 +2553,12 @@ local function onStandings(rawData)
     end
     if data.phase == "racing" and not localFinished
         and (data.mode == "race" or data.mode == "derby") then
-        -- Covers players who joined after the GO countdown.
-        startRaceMusic()
+        -- Covers players who joined after the GO countdown. The seed makes
+        -- every client use the same shuffled track order.
+        if data.seed and raceMusic.active and raceMusic.seed ~= data.seed then
+            stopRaceMusic()
+        end
+        startRaceMusic(data.seed)
     end
 
     pcall(function()
@@ -3191,6 +3237,7 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_duel_pick_finish", onDuelPickFinish)
         AddEventHandler("ke_potato_req_arena", onPotatoReqArena)
         AddEventHandler("ke_potato_tp_near", onPotatoTpNear)
+        AddEventHandler("ke_music_seed", onMusicSeed)
     end
 end
 
@@ -3218,6 +3265,7 @@ M.ke_potato_boom = onPotatoBoom
 M.ke_duel_pick_finish = onDuelPickFinish
 M.ke_potato_req_arena = onPotatoReqArena
 M.ke_potato_tp_near = onPotatoTpNear
+M.ke_music_seed = onMusicSeed
 
 function M.onExtensionUnloaded()
     pcall(function() clearMarkers() end)
