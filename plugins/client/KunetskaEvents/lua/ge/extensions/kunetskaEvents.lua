@@ -231,17 +231,24 @@ local function getRaceMusicFiles()
     if raceMusic.files then return raceMusic.files end
     local files = {}
     pcall(function()
-        for _, path in ipairs(FS:findFiles(raceMusic.dir, "*.ogg", -1, false, false) or {}) do
-            files[#files + 1] = path
-        end
-        if #files == 0 then
-            for _, path in ipairs(FS:findFiles(raceMusic.dir, "*.mp3", -1, false, false) or {}) do
-                files[#files + 1] = path
+        local function scan(ext)
+            -- Mod files are mounted as /art/...; try both forms.
+            for _, dir in ipairs({ raceMusic.dir, "/" .. raceMusic.dir }) do
+                local found = FS:findFiles(dir, ext, -1, false, false) or {}
+                if #found > 0 then
+                    for _, path in ipairs(found) do
+                        files[#files + 1] = path
+                    end
+                    return true
+                end
             end
+            return false
         end
+        if not scan("*.ogg") then scan("*.mp3") end
         table.sort(files)
     end)
     raceMusic.files = files
+    print("[KunetskaEvents] Race music tracks: " .. tostring(#files))
     return files
 end
 
@@ -3212,6 +3219,7 @@ end
 
 function M.onExtensionLoaded()
     loadRaceMusicVolume()
+    getRaceMusicFiles()
     if AddEventHandler then
         AddEventHandler("ke_prepare", onPrepare)
         AddEventHandler("ke_countdown", onCountdown)

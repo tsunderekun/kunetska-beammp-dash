@@ -170,9 +170,22 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useEvents } from '@/services/events'
-import { lua } from '@/bridge'
+import { useBridge } from '@/bridge'
 
 const events = useEvents()
+const { api: bridgeApi } = useBridge()
+
+function luaBool(value) {
+  return value === true || value === 1 || value === '1' || value === 'true'
+}
+
+function engineLua(command, callback) {
+  try {
+    bridgeApi.engineLua(command, callback)
+  } catch (err) {
+    // The interface can be unavailable while the UI is reloading.
+  }
+}
 
 const mode = ref('race')
 const phase = ref('idle')
@@ -319,29 +332,19 @@ function applyResult(payload) {
   }
 }
 
-async function onMusicVolume(event) {
+function onMusicVolume(event) {
   const value = Math.max(0, Math.min(100, Math.round(Number(event?.target?.value ?? musicVolume.value))))
   musicVolume.value = value
   if (value > 0 && musicMuted.value) {
     musicMuted.value = false
-    try {
-      await lua.extensions.kunetskaEvents.setMusicMuted(false)
-    } catch (err) {}
+    engineLua('extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicMuted and extensions.kunetskaEvents.setMusicMuted(false)')
   }
-  try {
-    await lua.extensions.kunetskaEvents.setMusicVolume(value)
-  } catch (err) {
-    // The client extension may not be ready yet; the slider still updates.
-  }
+  engineLua(`extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicVolume and extensions.kunetskaEvents.setMusicVolume(${value})`)
 }
 
-async function toggleMusicMute() {
+function toggleMusicMute() {
   musicMuted.value = !musicMuted.value
-  try {
-    await lua.extensions.kunetskaEvents.setMusicMuted(musicMuted.value)
-  } catch (err) {
-    // The client extension may not be ready yet; the button still updates.
-  }
+  engineLua(`extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicMuted and extensions.kunetskaEvents.setMusicMuted(${musicMuted.value})`)
 }
 
 function fmtTime(sec) {
@@ -376,7 +379,7 @@ function rowClass(p) {
   return classes
 }
 
-onMounted(async () => {
+onMounted(() => {
   events.on('KunetskaLeaderboard', applyStandings)
   events.on('KunetskaRaceIntro', applyIntro)
   events.on('KunetskaRaceCountdown', applyCountdown)
@@ -386,23 +389,23 @@ onMounted(async () => {
     if (phase.value === 'racing') elapsed.value += 1
   }, 1000)
 
-  try {
-    const api = lua.extensions.kunetskaEvents
-    if (api && typeof api.hasRaceMusic === 'function') {
-      musicAvailable.value = !!(await api.hasRaceMusic())
-      if (musicAvailable.value) {
-        const volume = Number(await api.getMusicVolume())
-        if (Number.isFinite(volume)) {
-          musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
-        }
-        if (typeof api.isMusicMuted === 'function') {
-          musicMuted.value = !!(await api.isMusicMuted())
-        }
+  engineLua(
+    'extensions.kunetskaEvents and extensions.kunetskaEvents.hasRaceMusic and extensions.kunetskaEvents.hasRaceMusic()',
+    (result) => { musicAvailable.value = luaBool(result) }
+  )
+  engineLua(
+    'extensions.kunetskaEvents and extensions.kunetskaEvents.getMusicVolume and extensions.kunetskaEvents.getMusicVolume()',
+    (result) => {
+      const volume = Number(result)
+      if (Number.isFinite(volume)) {
+        musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
       }
     }
-  } catch (err) {
-    musicAvailable.value = false
-  }
+  )
+  engineLua(
+    'extensions.kunetskaEvents and extensions.kunetskaEvents.isMusicMuted and extensions.kunetskaEvents.isMusicMuted()',
+    (result) => { musicMuted.value = luaBool(result) }
+  )
 })
 
 onUnmounted(() => {
