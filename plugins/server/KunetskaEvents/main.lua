@@ -2046,7 +2046,12 @@ function ke_onTick()
     elseif lastStandingsPhase ~= nil and standingsPhase ~= lastStandingsPhase then
         lastStandingsPhase = standingsPhase
         lastStandingsAt = 0
-        sendStandingsClear()
+        if standingsPhase == "finished" then
+            -- Keep the final table on screen (full-screen result overlay).
+            sendStandings()
+        else
+            sendStandingsClear()
+        end
     elseif lastStandingsPhase == nil then
         lastStandingsPhase = standingsPhase
     end

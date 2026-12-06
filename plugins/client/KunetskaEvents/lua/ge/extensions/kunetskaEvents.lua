@@ -31,6 +31,7 @@ local BAD_CFG_KEYWORDS = {
 
 local freezeActive = false
 local freezeReapplyTimer = 0
+local finishFreeze = false -- hold the car after the local player finishes
 
 local SOUND_FILES = {
     prepare   = "art/sound/ke_prepare.wav",
@@ -1451,6 +1452,7 @@ end
 
 clearMarkers = function()
     preStartFreeze = false
+    finishFreeze = false
     finishPos = nil
     raceActive = false
     pendingTeleport = nil
@@ -1996,6 +1998,28 @@ local function hideRaceIntro()
     pushRaceIntro()
 end
 
+-- Big centre countdown for the final seconds before GO.
+local function pushRaceCountdown(value, show)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRaceCountdown", {
+                show = show ~= false,
+                value = value,
+            })
+        end
+    end)
+end
+
+-- Full-screen standings shown after the local player crosses the finish.
+local localFinished = false
+local function pushRaceResult(show)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRaceResult", { show = show and true or false })
+        end
+    end)
+end
+
 local function onPrepare(rawData)
     if type(rawData) ~= "string" then return end
     local parts = {}
@@ -2050,6 +2074,10 @@ local function onPrepare(rawData)
 
     lastPreparedMode = mode
     derbyMode = (mode == "derby")
+    localFinished = false
+    finishFreeze = false
+    pushRaceResult(false)
+    pushRaceCountdown(nil, false)
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     spawnOrReplaceCar(model, chosenCfg)
 
@@ -2142,24 +2170,31 @@ local function onCountdown(val)
         updateActiveGpsTarget()
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
         hideRaceIntro()
+        pushRaceCountdown("GO")
     else
         local remaining = tonumber(val)
-        if remaining and remaining <= 3 then
-            -- Last three seconds: clear the centre screen so the player can
-            -- focus on the start instead of reading the card.
-            hideRaceIntro()
-        elseif raceIntroVisible then
-            -- Re-send every tick: the HUD app may have mounted after ke_prepare.
-            pushRaceIntro()
-        end
         playEventSound("countdown")
-        showMsg("Старт через " .. tostring(val) .. "...", 1.2)
+        if remaining and remaining <= 3 then
+            -- Last three seconds: replace the intro card with a big countdown.
+            hideRaceIntro()
+            pushRaceCountdown(tostring(remaining))
+        else
+            -- Re-send every tick: the HUD app may have mounted after ke_prepare.
+            if raceIntroVisible then pushRaceIntro() end
+            showMsg("Старт через " .. tostring(val) .. "...", 1.2)
+        end
     end
 end
 
 local function onStop(reason)
     clearMarkers()
     hideRaceIntro()
+    pushRaceCountdown(nil, false)
+    -- Keep the final standings on screen if the local player had finished;
+    -- only clear them when the race stops before that.
+    if not localFinished then
+        pushRaceResult(false)
+    end
     if reason and reason ~= "" then
         showMsg(tostring(reason), 5)
     end
@@ -2168,6 +2203,10 @@ end
 local function onDisq(reason)
     clearMarkers()
     hideRaceIntro()
+    pushRaceCountdown(nil, false)
+    if not localFinished then
+        pushRaceResult(false)
+    end
     playEventSound("disq")
     showToast("ДИСКВАЛИФИКАЦИЯ", tostring(reason or "Вы сняты с заезда!"), "error", 6)
 end
@@ -2805,8 +2844,8 @@ function M.onUpdate(dt)
         tempFreezeTimer = tempFreezeTimer - dt
         if tempFreezeTimer <= 0 then
             tempFreezeTimer = 0
-            -- Do not cancel the race-start freeze with a temporary freeze.
-            if not preStartFreeze then
+            -- Do not cancel the race-start or finish freeze with a temp freeze.
+            if not preStartFreeze and not finishFreeze then
                 setVehicleFreeze(false)
             end
         end
@@ -2892,8 +2931,13 @@ function M.onUpdate(dt)
     local dist = pos:distance(finishPos)
     if dist <= finishRadius then
         clearMarkers()
+        localFinished = true
+        finishFreeze = true
+        setVehicleFreeze(true)
         playEventSound("finish")
         showMsg("ФИНИШ!", 5)
+        pushRaceResult(true)
+        pushRaceCountdown(nil, false)
         if TriggerServerEvent then
             TriggerServerEvent("ke_arrived", "")
         end

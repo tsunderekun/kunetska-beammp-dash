@@ -72,6 +72,74 @@
       </div>
     </Transition>
   </Teleport>
+
+  <!-- Big centre countdown for the final seconds before GO. -->
+  <Teleport to="body">
+    <Transition name="kc-fade">
+      <div v-if="countdownVisible" class="kc-overlay">
+        <div :key="countdown" class="kc-number" :class="{ 'kc-go': isCountdownGo }">
+          {{ countdown }}
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- Full-screen standings after the local player crosses the finish. -->
+  <Teleport to="body">
+    <Transition name="ki-fade">
+      <div v-if="resultVisible" class="kr-overlay">
+        <div class="kr-panel">
+          <header class="kr-head">
+            <div>
+              <div class="kr-title">{{ isDerby ? 'ИТОГИ ДЕРБИ' : 'ИТОГИ ЗАЕЗДА' }}</div>
+              <div class="kr-sub">Место · Пилот · Результат</div>
+            </div>
+            <div class="kr-count">{{ players.length }} пил.</div>
+          </header>
+
+          <div v-if="players.length" class="kr-table">
+            <div class="kr-row kr-th" :class="rowModeClass">
+              <span>#</span>
+              <span>Пилот</span>
+              <template v-if="isDerby">
+                <span>Очки</span>
+              </template>
+              <template v-else>
+                <span>Дист.</span>
+                <span>Время</span>
+                <span>Штр.</span>
+              </template>
+            </div>
+
+            <div
+              v-for="p in players"
+              :key="p.key"
+              class="kr-row"
+              :class="[rowModeClass, rowClass(p)]"
+            >
+              <span class="kr-place">{{ p.disq ? '—' : p.place }}</span>
+              <span class="kr-name" :title="p.name">
+                {{ p.name || '—' }}
+                <span v-if="p.finished" class="kr-mark kr-ok">✓</span>
+                <span v-else-if="p.disq" class="kr-mark kr-bad">✕</span>
+              </span>
+              <template v-if="isDerby">
+                <span class="kr-score">{{ fmtScore(p.score) }}</span>
+              </template>
+              <template v-else>
+                <span>{{ p.finished ? '—' : fmtDist(p.dist) }}</span>
+                <span>{{ p.finished ? fmtTime(p.finishTime) : '—' }}</span>
+                <span :class="{ 'kr-pen': p.penalty > 0 }">{{ fmtPenalty(p.penalty) }}</span>
+              </template>
+            </div>
+          </div>
+          <div v-else class="kr-empty">Нет данных о пилотах</div>
+
+          <div class="kr-foot">{{ resultFooter }}</div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup>
@@ -88,7 +156,13 @@ const players = ref([])
 const intro = ref(null)
 const introVisible = ref(false)
 
+const countdown = ref('')
+const countdownVisible = ref(false)
+const resultVisible = ref(false)
+
 let tickTimer = null
+let countdownTimer = null
+let resultTimer = null
 
 const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
@@ -108,6 +182,14 @@ const emptyLabel = computed(() => {
   if (phase.value === 'racing') return 'Нет данных о пилотах'
   if (phase.value === 'finished') return 'Заезд завершён'
   return 'Ожидание заезда'
+})
+
+const isCountdownGo = computed(() => String(countdown.value).toUpperCase() === 'GO')
+const resultFooter = computed(() => {
+  if (phase.value === 'finished') return 'Все финишировали'
+  if (!players.value.length) return 'Ожидание результатов…'
+  const done = players.value.filter(p => p.finished || p.disq).length
+  return `Ожидание остальных пилотов… (${done}/${players.value.length})`
 })
 
 function toNumber(value, fallback = 0) {
@@ -146,6 +228,17 @@ function applyStandings(data) {
   if (phase.value === 'racing' || phase.value === 'finished' || phase.value === 'idle') {
     introVisible.value = false
   }
+  if (phase.value === 'racing' && !isCountdownGo.value) {
+    countdownVisible.value = false
+  }
+  if (phase.value === 'finished' && resultVisible.value) {
+    // Let the player read the final table, then give the screen back.
+    if (resultTimer) clearTimeout(resultTimer)
+    resultTimer = setTimeout(() => {
+      resultVisible.value = false
+      resultTimer = null
+    }, 8000)
+  }
 }
 
 function applyIntro(payload) {
@@ -163,6 +256,38 @@ function applyIntro(payload) {
     modeLabel: String(payload.modeLabel || ''),
   }
   introVisible.value = true
+}
+
+function applyCountdown(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    countdownVisible.value = false
+    if (countdownTimer) {
+      clearTimeout(countdownTimer)
+      countdownTimer = null
+    }
+    return
+  }
+  countdown.value = String(payload.value ?? '')
+  countdownVisible.value = true
+  if (countdownTimer) {
+    clearTimeout(countdownTimer)
+    countdownTimer = null
+  }
+  if (isCountdownGo.value) {
+    countdownTimer = setTimeout(() => {
+      countdownVisible.value = false
+      countdownTimer = null
+    }, 900)
+  }
+}
+
+function applyResult(payload) {
+  if (!payload || typeof payload !== 'object') return
+  resultVisible.value = payload.show !== false
+  if (!resultVisible.value && resultTimer) {
+    clearTimeout(resultTimer)
+    resultTimer = null
+  }
 }
 
 function fmtTime(sec) {
@@ -200,6 +325,8 @@ function rowClass(p) {
 onMounted(() => {
   events.on('KunetskaLeaderboard', applyStandings)
   events.on('KunetskaRaceIntro', applyIntro)
+  events.on('KunetskaRaceCountdown', applyCountdown)
+  events.on('KunetskaRaceResult', applyResult)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -209,9 +336,19 @@ onMounted(() => {
 onUnmounted(() => {
   events.off('KunetskaLeaderboard', applyStandings)
   events.off('KunetskaRaceIntro', applyIntro)
+  events.off('KunetskaRaceCountdown', applyCountdown)
+  events.off('KunetskaRaceResult', applyResult)
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
+  }
+  if (countdownTimer) {
+    clearTimeout(countdownTimer)
+    countdownTimer = null
+  }
+  if (resultTimer) {
+    clearTimeout(resultTimer)
+    resultTimer = null
   }
 })
 </script>
@@ -569,5 +706,196 @@ onUnmounted(() => {
 .ki-fade-leave-to {
   opacity: 0;
   transform: translateY(8px) scale(0.98);
+}
+
+/* ===== Centre countdown (final seconds) ===== */
+.kc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.42) 70%);
+}
+
+.kc-number {
+  font-size: clamp(7rem, 22vw, 16rem);
+  font-weight: 900;
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 0 34px rgba(255, 155, 61, 0.85), 0 8px 30px rgba(0, 0, 0, 0.7);
+  animation: kc-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+.kc-number.kc-go {
+  color: #6fcf97;
+  font-size: clamp(5rem, 18vw, 13rem);
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 44px rgba(111, 207, 151, 0.95), 0 8px 30px rgba(0, 0, 0, 0.7);
+}
+
+@keyframes kc-pop {
+  0% { transform: scale(1.7); opacity: 0; }
+  40% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.kc-fade-enter-active,
+.kc-fade-leave-active { transition: opacity 0.2s ease; }
+.kc-fade-enter-from,
+.kc-fade-leave-to { opacity: 0; }
+
+/* ===== Full-screen result standings ===== */
+.kr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9002;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3vh 3vw;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.82) 75%);
+  pointer-events: none;
+}
+
+.kr-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(92vw, 74rem);
+  max-height: 88vh;
+  padding: 1.1rem 1.4rem 1rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 12, 16, 0.92);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.kr-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.kr-title {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ff9b3d;
+}
+
+.kr-sub {
+  margin-top: 0.15rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.5);
+  text-transform: uppercase;
+}
+
+.kr-count { font-size: 0.8rem; color: rgba(255, 255, 255, 0.55); }
+
+.kr-table {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 0.45rem;
+}
+
+.kr-row {
+  display: grid;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid transparent;
+  font-size: 1rem;
+}
+
+.kr-row.race { grid-template-columns: 2.6rem minmax(0, 1fr) 6.5rem 5.5rem 4.5rem; }
+.kr-row.derby { grid-template-columns: 2.6rem minmax(0, 1fr) 6.5rem; }
+
+.kr-th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: rgba(10, 12, 16, 0.98);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.kr-th > span { text-align: center; }
+
+.kr-row:nth-child(odd) { background: rgba(255, 255, 255, 0.025); }
+.kr-row.kr-th { background: rgba(10, 12, 16, 0.98); }
+
+.kr-place {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.kr-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.kr-mark { margin-left: 0.35rem; font-size: 0.85rem; }
+.kr-ok { color: #4be38a; }
+.kr-bad { color: #ff5f5f; }
+
+.kr-score {
+  text-align: right;
+  font-weight: 700;
+  color: #ffd46a;
+  font-variant-numeric: tabular-nums;
+}
+
+.kr-row:not(.kr-th) > span:not(.kr-name):not(.kr-place) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.kr-pen { color: #ff8a4a; font-weight: 700; }
+
+.kr-row.kl-top-1 {
+  border-left-color: #ffd24a;
+  background: linear-gradient(90deg, rgba(255, 210, 74, 0.16), rgba(255, 210, 74, 0.02) 70%);
+}
+.kr-row.kl-top-2 {
+  border-left-color: #cdd3da;
+  background: linear-gradient(90deg, rgba(205, 211, 218, 0.13), rgba(205, 211, 218, 0.02) 70%);
+}
+.kr-row.kl-top-3 {
+  border-left-color: #d08a4e;
+  background: linear-gradient(90deg, rgba(208, 138, 78, 0.14), rgba(208, 138, 78, 0.02) 70%);
+}
+
+.kr-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.kr-foot {
+  padding-top: 0.6rem;
+  margin-top: 0.35rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
+  font-size: 0.82rem;
+  color: rgba(255, 255, 255, 0.55);
 }
 </style>
