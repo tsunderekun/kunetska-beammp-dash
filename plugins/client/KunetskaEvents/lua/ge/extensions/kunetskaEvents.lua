@@ -2143,10 +2143,17 @@ local function onCountdown(val)
         showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
         hideRaceIntro()
     else
+        local remaining = tonumber(val)
+        if remaining and remaining <= 3 then
+            -- Last three seconds: clear the centre screen so the player can
+            -- focus on the start instead of reading the card.
+            hideRaceIntro()
+        elseif raceIntroVisible then
+            -- Re-send every tick: the HUD app may have mounted after ke_prepare.
+            pushRaceIntro()
+        end
         playEventSound("countdown")
         showMsg("Старт через " .. tostring(val) .. "...", 1.2)
-        -- Re-send every tick: the HUD app may have mounted after ke_prepare.
-        if raceIntroVisible then pushRaceIntro() end
     end
 end
 
