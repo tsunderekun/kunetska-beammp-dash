@@ -2545,6 +2545,8 @@ def _scan_modded_vehicles_uncached():
                         'config_count': len(configs),
                         'config_power': config_power,
                         'power_hp': power_hp,
+                        'power_min_hp': min(config_power.values()) if config_power else None,
+                        'power_max_hp': max(config_power.values()) if config_power else None,
                         'power_source': power_source,
                     })
         except Exception:
