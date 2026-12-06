@@ -119,7 +119,7 @@
               <div class="kr-title">{{ isDerby ? 'ИТОГИ ДЕРБИ' : 'ИТОГИ ЗАЕЗДА' }}</div>
               <div class="kr-sub">Место · Пилот · Результат</div>
             </div>
-            <div class="kr-count">{{ players.length }} пил.</div>
+            <div class="kr-count" @click="resultVisible = false" style="cursor:pointer" title="Закрыть">{{ players.length }} пил. · ✕</div>
           </header>
 
           <div v-if="players.length" class="kr-table">
@@ -326,9 +326,17 @@ function applyCountdown(payload) {
 function applyResult(payload) {
   if (!payload || typeof payload !== 'object') return
   resultVisible.value = payload.show !== false
-  if (!resultVisible.value && resultTimer) {
+  if (resultTimer) {
     clearTimeout(resultTimer)
     resultTimer = null
+  }
+  if (resultVisible.value) {
+    // Never leave the full-screen result stuck if the next event is lost
+    // (duel stop, manual race stop, disconnect).
+    resultTimer = setTimeout(() => {
+      resultVisible.value = false
+      resultTimer = null
+    }, 12000)
   }
 }
 
@@ -339,7 +347,7 @@ function onMusicVolume(event) {
     musicMuted.value = false
     engineLua('ke_uiSetMusicMuted(false)')
   }
-  engineLua(`ke_uiSetMusicVolume(${value})`)
+  engineLua(`ke_uiSetMusicVolume(${value / 100})`)
 }
 
 function toggleMusicMute() {

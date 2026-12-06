@@ -2705,7 +2705,8 @@ def _sanitize_fun_config(data):
     if pool not in ('fun', 'arcade', 'mixed', 'hardcore'):
         pool = 'fun'
     return {
-        'enabled': bool(data.get('enabled', False)),
+        'enabled': (data.get('enabled') is True
+                    or str(data.get('enabled', '')).lower() in ('1', 'true', 'yes', 'on')),
         'count': _int('count', 12, 1, 40),
         'radius': _int('radius', 1000, 100, 5000),
         'respawn': _int('respawn', 25, 5, 300),
@@ -2767,22 +2768,31 @@ def _pool_min_power_limit(cfg):
 
 
 def _filter_configs_by_power(configs, config_power, min_limit, max_limit):
-    """Keep unknown-power configs, drop only configs outside the hp window."""
+    """Drop configs outside the hp window.
+
+    Unknown power is acceptable for a maximum-only filter (we cannot prove the
+    car is too strong), but it cannot satisfy a minimum: a car with unknown hp
+    may be far below the requested floor, so it is excluded when min is set.
+    """
     kept = []
     skipped = 0
     unknown = 0
+    unknown_skipped = 0
     power_map = config_power if isinstance(config_power, dict) else {}
     for config_name in configs:
         hp = power_map.get(config_name)
         if hp is None:
-            kept.append(config_name)
-            unknown += 1
+            if min_limit:
+                unknown_skipped += 1
+            else:
+                kept.append(config_name)
+                unknown += 1
         elif ((max_limit and float(hp) > float(max_limit))
               or (min_limit and float(hp) < float(min_limit))):
             skipped += 1
         else:
             kept.append(config_name)
-    return kept, skipped, unknown
+    return kept, skipped, unknown, unknown_skipped
 
 
 def build_active_pool_entries(cfg, mod_vehicles):
@@ -2801,6 +2811,7 @@ def build_active_pool_entries(cfg, mod_vehicles):
         'skipped_vehicles_power': 0,
         'filtered_configs': 0,
         'unknown_power_configs': 0,
+        'unknown_power_skipped': 0,
         'power_limit_hp': power_limit,
         'min_power_hp': min_power_limit,
     }
@@ -2818,12 +2829,18 @@ def build_active_pool_entries(cfg, mod_vehicles):
             hp = _ps_to_hp(ps)
             if hp:
                 hp_map[cfg_name] = hp
+        if not hp_map and min_power_limit > 0:
+            # No power data: a minimum cannot be verified, so exclude it.
+            stats['skipped_vehicles_power'] += 1
+            stats['unknown_power_skipped'] += 1
+            continue
         if hp_map:
             if power_limit > 0 or min_power_limit > 0:
-                kept, skipped, unknown = _filter_configs_by_power(
+                kept, skipped, unknown, unknown_skipped = _filter_configs_by_power(
                     sorted(hp_map.keys()), hp_map, min_power_limit, power_limit)
                 stats['filtered_configs'] += skipped
                 stats['unknown_power_configs'] += unknown
+                stats['unknown_power_skipped'] += unknown_skipped
                 if not kept:
                     stats['skipped_vehicles_power'] += 1
                     continue
@@ -2845,10 +2862,11 @@ def build_active_pool_entries(cfg, mod_vehicles):
             continue
         configs = [str(c) for c in mv.get('configs', [])]
         if (power_limit > 0 or min_power_limit > 0) and configs:
-            kept, skipped, unknown = _filter_configs_by_power(
+            kept, skipped, unknown, unknown_skipped = _filter_configs_by_power(
                 configs, mv.get('config_power'), min_power_limit, power_limit)
             stats['filtered_configs'] += skipped
             stats['unknown_power_configs'] += unknown
+            stats['unknown_power_skipped'] += unknown_skipped
             if not kept:
                 # Every known config is outside the window; skipping the
                 # vehicle is safer than letting the plugin pick at random.
@@ -2857,6 +2875,10 @@ def build_active_pool_entries(cfg, mod_vehicles):
             configs = kept
         elif (power_limit > 0 or min_power_limit > 0) and not configs:
             power_hp = mv.get('power_hp')
+            if power_hp is None and min_power_limit > 0:
+                stats['skipped_vehicles_power'] += 1
+                stats['unknown_power_skipped'] += 1
+                continue
             if power_hp is not None and (
                     (power_limit > 0 and int(power_hp) > power_limit)
                     or (min_power_limit > 0 and int(power_hp) < min_power_limit)):
@@ -2971,11 +2993,16 @@ def api_events_pool():
                 window = f'от {min_power_limit}'
             else:
                 window = f'до {power_limit}'
+            if min_power_limit:
+                unknown_note = ('Машины без данных о мощности исключены: минимум '
+                                'нельзя подтвердить.')
+            else:
+                unknown_note = 'Конфиги без данных о мощности сохраняются.'
             power_note = (
                 f'Фильтр мощности {window} л.с. использует данные BeamNG из '
                 'info_<config>.json (Power в PS → л.с.): точные значения для '
                 'стоковых машин и для модов, которые поставляют info-файлы. '
-                'Конфиги без данных о мощности сохраняются.'
+                + unknown_note
             )
         else:
             power_note = 'Фильтр мощности выключен — в пул попадают все выбранные машины.'
@@ -3005,7 +3032,17 @@ def api_events_pool():
         })
     else:
         data = request.json or {}
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'Некорректный запрос'}), 400
         _, mod_vehicles = load_events_pool_config()
+
+        def _num(name, default, lo, hi):
+            try:
+                value = int(data.get(name, default))
+            except (TypeError, ValueError, OverflowError):
+                value = default
+            return max(lo, min(hi, value))
+
         cfg = {
             'enabled_vanilla': data.get('enabled_vanilla', []),
             'enabled_mods': data.get('enabled_mods', []),
@@ -3017,14 +3054,22 @@ def api_events_pool():
             'bomzh_filter': bool(data.get('bomzh_filter', True)),
             'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'freeze', 'disq') else 'off',
             'collision_both': bool(data.get('collision_both', True)),
-            'countdown_sec': max(3, min(30, int(data.get('countdown_sec', 10)))),
+            'countdown_sec': _num('countdown_sec', 10, 3, 30),
             'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
             'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed') else 'arcade',
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
             'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq') else 'disq',
-            'finish_radius': int(data.get('finish_radius', 15))
+            'finish_radius': _num('finish_radius', 15, 5, 150)
         }
+        if cfg['max_power_hp'] > 0 and cfg['min_power_hp'] > cfg['max_power_hp']:
+            return jsonify({
+                'success': False,
+                'error': 'Минимум мощности больше максимума — сохранение отменено.'
+            }), 400
+        if cfg['repair_mode'] == 'checkpoint':
+            # Rollback needs checkpoints; enable them together with the mode.
+            cfg['checkpoints_enabled'] = True
         with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         pool_stats = write_active_pool_file(cfg, mod_vehicles)
@@ -3232,7 +3277,7 @@ def api_telemetry_action():
     data = request.json or {}
     action = data.get('action', '')
     if action == 'add_radar':
-        name = str(data.get('name', 'Камера')).replace('|', ' ').strip() or 'Камера'
+        name = re.sub(r'[\r\n\t|]+', ' ', str(data.get('name', ''))).strip()[:64] or 'Камера'
         try:
             x = float(data.get('x', 0))
             y = float(data.get('y', 0))
@@ -3290,8 +3335,12 @@ def api_fun_status():
         online = bool(get_server_process().get('running'))
     except Exception:
         online = False
-    free_roam = bool(online and (phase == 'idle' or phase == 'finished'))
+    server_active = fun_state.get('active')
+    free_roam = bool(online and (phase == 'idle' or phase == 'finished')
+                     and server_active is not False)
     active = bool(cfg['enabled'] and free_roam)
+    if server_active is not None:
+        active = bool(active and server_active)
     spheres = 0
     if active:
         try:

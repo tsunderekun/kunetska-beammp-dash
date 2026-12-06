@@ -2651,7 +2651,7 @@
               </label>
               <label class="ev-check">
                 <input type="checkbox" id="ev-checkpoints" class="custom-check" onchange="saveEventsPool(true)">
-                <span>Гонка по чекпоинтам (3 точки)</span>
+                <span>Гонка по чекпоинтам (3–16 точек)</span>
               </label>
             </fieldset>
 
@@ -4852,10 +4852,17 @@
       if (s.filtered_configs !== undefined) {
         parts.push(`Отфильтровано конфигов: ${Number(s.filtered_configs) || 0}.`);
       }
-      if (s.unknown_power_configs !== undefined) {
-        parts.push(`Без данных о мощности сохранено: ${Number(s.unknown_power_configs) || 0}.`);
+      if (minLimit) {
+        if (s.unknown_power_skipped !== undefined) {
+          parts.push(`Без данных о мощности исключено: ${Number(s.unknown_power_skipped) || 0}.`);
+        }
+        parts.push('Для минимума мощность должна быть известна.');
+      } else {
+        if (s.unknown_power_configs !== undefined) {
+          parts.push(`Без данных о мощности сохранено: ${Number(s.unknown_power_configs) || 0}.`);
+        }
+        parts.push('Моды без info-файлов не фильтруются — для них мощность неизвестна.');
       }
-      parts.push('Моды без info-файлов не фильтруются — для них мощность неизвестна.');
       el.textContent = parts.join(' ');
     }
 
@@ -5012,7 +5019,8 @@
         const min_power_hp = parseInt((document.getElementById('ev-min-power') || {}).value || '0', 10) || 0;
         const max_power_hp = parseInt((document.getElementById('ev-max-power') || {}).value || '0', 10) || 0;
         if (max_power_hp > 0 && min_power_hp > max_power_hp) {
-          toast('Минимум больше максимума — пул может стать пустым', 'warning');
+          toast('Минимум больше максимума — сохранение отменено', 'error');
+          return null;
         }
 
         try {

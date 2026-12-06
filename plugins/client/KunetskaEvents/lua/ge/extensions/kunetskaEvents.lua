@@ -4,14 +4,12 @@ local M = {}
 local finishPos = nil
 local finishRadius = 15
 local raceActive = false
-local raceRoute = nil
-local raceRouteLen = 0
+local racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0 }
 local updateTimer = 0
 local lastPreparedMode = "roll"
 local derbyMode = false
 
 local pendingTeleport = nil
-local teleportAttempts = 0
 local teleportTimer = 0
 local teleportElapsed = 0
 local pendingPotatoTp = nil
@@ -20,8 +18,11 @@ local potatoOutCooldown = 0
 local collisionMode = "off" -- off | penalty | disq
 local raceGoTime = 0
 local lastVel = nil
-local lastOtherDist = nil
 local hitCooldown = 0
+local crashSampleTimer = 0
+local prevSampleVel = nil
+local prevSampleSpeed = 0
+local crashCooldown = 0
 
 local BAD_CFG_KEYWORDS = {
     "drag", "race", "track", "drift", "rally", "hillclimb", "timeattack", "time_attack",
@@ -281,6 +282,14 @@ local function applyRaceMusicVolume()
             raceMusic.source:setVolume(volume)
         end)
     end
+    if nightTrackId then
+        pcall(function()
+            local ns = scenetree and scenetree.findObjectById and scenetree.findObjectById(nightTrackId)
+            if ns and type(ns.setVolume) == "function" then
+                ns:setVolume(raceMusic.muted and 0 or (NIGHT_TRACK_VOLUME * raceMusic.volume))
+            end
+        end)
+    end
 end
 
 setRaceMusicDuck = function(duck)
@@ -418,7 +427,13 @@ local function updateRaceMusic(dt)
         end
     end)
     if not playing then
-        playRaceMusicTrack(raceMusic.pos + 1)
+        -- Skip unplayable tracks instead of killing the playlist forever.
+        local ok = playRaceMusicTrack(raceMusic.pos + 1)
+        local tries = 0
+        while not ok and tries < 3 do
+            ok = playRaceMusicTrack(raceMusic.pos + 1)
+            tries = tries + 1
+        end
     end
 end
 
@@ -598,6 +613,7 @@ local DERBY_PICKUPS = {
     "target_trampoline",
     "derby_armor",
     "target_flat_tire",
+    "time_bonus",
     "field_repair",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
@@ -677,6 +693,8 @@ function freeRoam.clear()
     freeRoam.origin = nil
     freeRoam.refreshAt = 0
     freeRoam.pickupCooldown = 0
+    activeDebuffs = {}
+    pendingSwap = nil
 end
 
 function freeRoam.regenerate(force)
@@ -1224,13 +1242,20 @@ local function applyPowerup(pu)
         return
     elseif pu.type == "night" then
         playEventSound("penalty")
-        showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
-        -- The server broadcasts ke_night_track to every client, so the caller
-        -- only starts the track locally in single-player.
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_powerup", "night")
-        else
+        if pu.froam then
+            -- Free-roam orbs are local bubbles; the server ignores race
+            -- powerups outside a race, so run the night locally.
+            showToast("НОЧЬ!", "Локальная ночь на 25 сек.", "warning", 5)
             startNightTrack(25)
+        else
+            showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
+            -- The server broadcasts ke_night_track to every client, so the
+            -- caller only starts the track locally in single-player.
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_powerup", "night")
+            else
+                startNightTrack(25)
+            end
         end
         return
     elseif pu.type == "jump" then
@@ -1423,7 +1448,7 @@ local function onFreezeTemp(secStr)
     tempFreezeTimer = sec
     setVehicleFreeze(true)
     playEventSound("penalty")
-    showToast("СТОПОР!", "Соперник заморозил тебя на " .. tostring(sec) .. " сек!", "warning", sec + 1)
+    showToast("СТОПОР!", "Машина остановлена на " .. tostring(sec) .. " сек!", "warning", sec + 1)
 end
 
 local function onTargetDebuff(raw)
@@ -1539,7 +1564,7 @@ local function resetDebuffEffects(kinds)
 end
 
 local function updateActiveDebuffs(dt)
-    if not raceActive then return end
+    if not raceActive and not (freeRoam.enabled and freeRoam.pool ~= "fun") then return end
 
     -- Timed effects: always tick down, even when no effect is active this frame.
     local any = false
@@ -1637,7 +1662,6 @@ local function findPowerupById(id)
 end
 
 local function updatePowerups(dt)
-    updateActiveDebuffs(dt)
     if not raceActive or #powerups == 0 then return end
     if pickupClaimCooldown > 0 then pickupClaimCooldown = math.max(0, pickupClaimCooldown - dt) end
 
@@ -1716,6 +1740,7 @@ local clearMarkers
 function M.onTotalled(reason)
     if not raceActive then return end
     clearMarkers()
+    stopRaceMusic()
     playEventSound("disq")
     local msg = tostring(reason or "Поломан двигатель / кардан / полуоси!")
     showToast("ВЫБЫТИЕ (DNF)", msg, "error", 6)
@@ -1886,11 +1911,10 @@ local function checkpointScore(route, dist, junctionGrid, gridCell)
     -- Junction = very bad. Then take the sharpest turn in a window from
     -- slightly behind to 70 m ahead, so a checkpoint is never placed on the
     -- approach to a turn.
-    local score = isNearJunction(p, junctionGrid, gridCell, 30) and 100 or 0
+    local score = isNearJunction(p, junctionGrid, gridCell, 30) and 1000 or 0
     local total = route[#route].dist or 0
     for d = math.max(0, dist - 20), math.min(total, dist + 70), 10 do
-        local ang = routeTurnAngleDeg(route, d, 18)
-        if ang > score then score = ang end
+        score = score + routeTurnAngleDeg(route, d, 18)
     end
     return score
 end
@@ -2008,8 +2032,10 @@ clearMarkers = function()
     finishFreeze = false
     finishPos = nil
     raceActive = false
-    raceRoute = nil
-    raceRouteLen = 0
+    racePath.route = nil
+    racePath.len = 0
+    racePath.startPos = nil
+    racePath.finishLockedAt = 0
     pendingTeleport = nil
     pendingPotatoTp = nil
     potatoOutCooldown = 0
@@ -2019,7 +2045,6 @@ clearMarkers = function()
     clearPowerups()
     clearCheckpoints()
     lastVel = nil
-    lastOtherDist = nil
     hitCooldown = 0
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
@@ -2645,6 +2670,7 @@ local function onPrepare(rawData)
         parts[#parts + 1] = token
     end
     local model = parts[1]
+    if not model or model == "" or #parts < 10 then return end
     local cfg = parts[2]
     local seed = tonumber(parts[3]) or 1
     local carName = parts[4] or model
@@ -2663,7 +2689,7 @@ local function onPrepare(rawData)
     local dy = tonumber(parts[16]) or 1
     local slot = tonumber(parts[17]) or 0
     local bomzhFilter = (parts[18] ~= "0")
-    collisionMode = parts[19] or "off"
+    collisionMode = (parts[19] ~= nil and parts[19] ~= "") and parts[19] or "off"
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
     checkpointsEnabled = (parts[22] == "1")
@@ -2671,7 +2697,6 @@ local function onPrepare(rawData)
     brokenCheckTimer = 0
     colSampleTimer = 0
     lastVel = nil
-    lastOtherDist = nil
     hitCooldown = 0
     crashCooldown = 0
     crashSampleTimer = 0
@@ -2725,6 +2750,8 @@ local function onPrepare(rawData)
         raceActive = false
         raceGoTime = 0
         local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+        racePath.startPos = sp
+        racePath.finishLockedAt = 0
         -- Resolve the road route when the start grid or CP/powerup layout
         -- needs it: the first segment is the authoritative start heading.
         local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off" or mode == "race"
@@ -2732,8 +2759,9 @@ local function onPrepare(rawData)
         if needRoute then
             route, routeLen = buildRoutePath(sp, finishPos)
         end
-        raceRoute = route
-        raceRouteLen = routeLen or 0
+        racePath.route = route
+        racePath.len = routeLen or 0
+        M._routeIdx = 2
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
         if hasStart then
             pendingTeleport = {
@@ -2743,7 +2771,6 @@ local function onPrepare(rawData)
                 slot = slot,
                 routeDir = startDir,
             }
-            teleportAttempts = 0
             teleportTimer = 1.2
             teleportElapsed = 0
         else
@@ -2757,6 +2784,10 @@ local function onPrepare(rawData)
         updateActiveGpsTarget()
         preStartFreeze = true
         setVehicleFreeze(true)
+        -- Drop leftover free-roam state (fire, jokes, shield, night track).
+        clearPowerups()
+        stopNightTrack()
+        pendingSwap = nil
         if powerupMode ~= "off" then
             generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
         else
@@ -2775,12 +2806,13 @@ end
 
 local function onCountdown(val)
     if val == "GO" then
-        if pendingTeleport then
-            local veh = be and be:getPlayerVehicle(0)
-            local vp = veh and veh:getPosition()
-            if vp and vp:distance(pendingTeleport.pos) <= 45 then
-                pendingTeleport = nil
-            end
+        pendingTeleport = nil
+        if not finishPos then
+            -- Joined during the countdown without ke_prepare: there is no
+            -- route to drive, so do not enter race mode.
+            hideRaceIntro()
+            pushRaceCountdown(nil, false)
+            return
         end
         preStartFreeze = false
         setVehicleFreeze(false)
@@ -2792,7 +2824,7 @@ local function onCountdown(val)
         lastDistancePos = nil
         nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
-        showMsg("ПОГНАЛИ! Едем к зелёному лучу!", 4)
+        showMsg(checkpointsEnabled and "ПОГНАЛИ! Следующий чекпоинт на синем луче!" or "ПОГНАЛИ! Едем к зелёному лучу!", 4)
         hideRaceIntro()
         pushRaceCountdown("GO")
         if lastPreparedMode == "race" or lastPreparedMode == "derby" then
@@ -2842,7 +2874,7 @@ end
 
 local function onPenalty(reason)
     playEventSound("penalty")
-    showToast("ШТРАФ +10 СЕК!", tostring(reason or "Столкновение с игроком!"), "warning", 5)
+    showToast("ШТРАФ!", tostring(reason or "Столкновение с игроком!"), "warning", 5)
 end
 
 local function onReqPos()
@@ -2865,11 +2897,6 @@ local telTimer = 0
 local lastTelPos = nil
 local accDistMeters = 0
 local maxSpeedPeriod = 0
-
-local crashSampleTimer = 0
-local prevSampleVel = nil
-local prevSampleSpeed = 0
-local crashCooldown = 0
 
 local function onRadarsSync(rawData)
     radars = {}
@@ -3465,7 +3492,8 @@ function M.onUpdate(dt)
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
     freeRoam.update(dt)
-    if freeRoam.enabled and freeRoam.pool ~= "fun" then updateActiveDebuffs(dt) end
+    -- Tick timed debuffs once per frame for both race and free roam.
+    updateActiveDebuffs(dt)
     updateFireDebuff(dt)
     if pendingSwap then
         local sw = pendingSwap
@@ -3523,6 +3551,12 @@ function M.onUpdate(dt)
             setVehicleFreeze(true)
         end
     end
+    if finishFreeze and M._finishFreezeUntil and os.clock() > M._finishFreezeUntil then
+        -- Never leave a solo/offline player frozen forever if ke_stop is lost.
+        finishFreeze = false
+        M._finishFreezeUntil = nil
+        setVehicleFreeze(false)
+    end
     if pendingTeleport then
         teleportElapsed = teleportElapsed + dt
         teleportTimer = teleportTimer - dt
@@ -3533,7 +3567,6 @@ function M.onUpdate(dt)
                 local vp = veh:getPosition()
                 if not vp or vp:distance(pendingTeleport.pos) > 35 then
                     doTeleportToGrid(pendingTeleport)
-                    teleportAttempts = teleportAttempts + 1
                 elseif teleportElapsed > 3.5 then
                     pendingTeleport = nil
                 end
@@ -3579,54 +3612,27 @@ function M.onUpdate(dt)
         checkPlayerCollision(veh, dt)
     end
 
-    updateTimer = updateTimer + dt
-    if updateTimer < 0.5 then return end
-    updateTimer = 0
-
-    -- Report distance along the planned route, not straight-line. The server
-    -- uses this for standings/leader order, so cutting corners no longer wins.
-    local routeDist = nil
-    if raceRoute and #raceRoute >= 2 and raceRouteLen > 0 then
-        local bestD, bestAt = 1e9, 0
-        for i = 2, #raceRoute do
-            local a, b = raceRoute[i - 1], raceRoute[i]
-            local ab = b.pos - a.pos
-            local ap = pos - a.pos
-            local len2 = ab:dot(ab)
-            local t = 0
-            if len2 > 1e-6 then
-                t = math.max(0, math.min(1, ap:dot(ab) / len2))
-            end
-            local closest = a.pos + ab * t
-            local d = pos:distance(closest)
-            if d < bestD then
-                bestD = d
-                bestAt = a.dist + (b.dist - a.dist) * t
-            end
-        end
-        routeDist = math.max(0, raceRouteLen - bestAt)
-    end
-    if routeDist == nil then routeDist = pos:distance(finishPos) end
-
+    -- Trigger checks run every frame: their radii are 15-30 m, so a 0.5 s
+    -- sample can jump straight over them at race speed.
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
         local cpPos = checkpoints[currentCpIdx]
-        if pos:distance(cpPos) <= 30 then
+        if cpPos and pos:distance(cpPos) <= 30 then
             playEventSound("powerup")
             showToast("ЧЕКПОИНТ!", string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), "info", 3)
             currentCpIdx = currentCpIdx + 1
             updateActiveGpsTarget()
         end
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
-        end
-        return
     end
-
-    local dist = pos:distance(finishPos)
-    if dist <= finishRadius then
+    if checkpointsEnabled and currentCpIdx <= #checkpoints then
+        if pos:distance(finishPos) <= finishRadius and racePath.finishLockedAt <= 0 then
+            racePath.finishLockedAt = 4
+            showToast("ФИНИШ ЗАКРЫТ", string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), "warning", 4)
+        end
+    elseif pos:distance(finishPos) <= finishRadius then
         clearMarkers()
         localFinished = true
         finishFreeze = true
+        M._finishFreezeUntil = os.clock() + 20
         setVehicleFreeze(true)
         playEventSound("finish")
         showMsg("ФИНИШ!", 5)
@@ -3636,16 +3642,64 @@ function M.onUpdate(dt)
         if TriggerServerEvent then
             TriggerServerEvent("ke_arrived", "")
         end
-    else
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
+        return
+    end
+    if racePath.finishLockedAt > 0 then
+        racePath.finishLockedAt = math.max(0, racePath.finishLockedAt - dt)
+    end
+
+    updateTimer = updateTimer + dt
+    if updateTimer < 0.5 then return end
+    updateTimer = 0
+
+    -- Report distance along the planned route, not straight-line. The server
+    -- uses this for standings/leader order, so cutting corners no longer wins.
+    local routeDist = nil
+    if racePath.route and #racePath.route >= 2 and racePath.len > 0 then
+        local route = racePath.route
+        local prevIdx = M._routeIdx or 2
+        local bestD, bestAt, bestIdx = 1e9, 0, prevIdx
+        local function scanRange(i0, i1)
+            for i = i0, i1 do
+                local a, b = route[i - 1], route[i]
+                local ab = b.pos - a.pos
+                local ap = pos - a.pos
+                local len2 = ab:dot(ab)
+                local t = 0
+                if len2 > 1e-6 then
+                    t = math.max(0, math.min(1, ap:dot(ab) / len2))
+                end
+                local closest = a.pos + ab * t
+                local d = pos:distance(closest)
+                if d < bestD then
+                    bestD = d
+                    bestAt = a.dist + (b.dist - a.dist) * t
+                    bestIdx = i
+                end
+            end
         end
+        -- Search around the previous segment first: on hairpins the globally
+        -- nearest segment can belong to a later part of the route and fake a
+        -- near-finish position. Fall back to a full scan only if far off-route.
+        scanRange(math.max(2, prevIdx - 8), math.min(#route, prevIdx + 60))
+        if bestD > 120 then
+            bestD, bestAt, bestIdx = 1e9, 0, prevIdx
+            scanRange(2, #route)
+        end
+        M._routeIdx = bestIdx
+        routeDist = math.max(0, racePath.len - bestAt)
+    end
+    if routeDist == nil then routeDist = pos:distance(finishPos) end
+
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
     end
 end
 
 function M.ke_repair_checkpoint()
     if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
-        showToast("ШТРАФ ЗА РЕМОНТ", "Пройденных чекпоинтов нет.", "warning", 4)
+        showToast("ШТРАФ ЗА РЕМОНТ", "Пройденных чекпоинтов нет — дисквалификация.", "warning", 4)
+        if TriggerServerEvent then TriggerServerEvent("ke_repair_no_checkpoint", "") end
         return
     end
     local cp = checkpoints[currentCpIdx - 1]
