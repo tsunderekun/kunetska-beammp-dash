@@ -624,7 +624,13 @@ local freeRoam = {
     pool = "fun",
     pickups = { "boost", "field_repair", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
     arcade = { "boost", "shield", "refuel", "field_repair" },
-    hardcore = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire", "fire", "jump", "trampoline", "break_panels" },
+    hardcore = {
+        "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire", "fire",
+        "jump", "trampoline", "break_panels",
+        "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
+        "target_jump", "target_trampoline", "target_break_panels", "target_fire",
+        "target_flat_tire", "troll_boost",
+    },
 }
 
 function freeRoam.isPickup(kind)
@@ -1178,7 +1184,11 @@ local function applyPowerup(pu)
         playEventSound("powerup")
         showToast("ПОДЛОЖИЛ СВИНЬЮ!", targetInfo.label .. " — случайному сопернику!", "warning", 4)
         if TriggerServerEvent then
-            TriggerServerEvent("ke_powerup", pu.type)
+            if pu.froam then
+                TriggerServerEvent("ke_froam_sabotage", pu.type)
+            else
+                TriggerServerEvent("ke_powerup", pu.type)
+            end
         else
             -- No multiplayer event available: harmless fallback.
             showToast("НЕКОМУ ПАКОСТИТЬ", "Ты один на сервере.", "info", 3)
@@ -1405,6 +1415,11 @@ local function onFreezeTemp(secStr)
 end
 
 local function onTargetDebuff(raw)
+    if shieldTimer > 0 then
+        playEventSound("powerup")
+        showToast("ЩИТ ВЫДЕРЖАЛ", "Порча не прошла.", "info", 3)
+        return
+    end
     local kind, dur = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     kind = tostring(kind or "")
     if kind == "boost" then

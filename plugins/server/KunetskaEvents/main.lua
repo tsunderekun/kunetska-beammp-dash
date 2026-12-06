@@ -1582,6 +1582,43 @@ end
 
 local lastCollisionPenaltyAt = 0
 
+-- Free-roam targeted sabotage: a random online player other than the caster.
+local FREE_ROAM_TARGETS = {
+    target_overheat = { "overheat|12", "ПЕРЕГРЕВ" },
+    target_fuel_leak = { "fuel_leak|15", "ПРОТЕЧКА БАКА" },
+    target_misfire = { "misfire|10", "ТРОИТ ДВИЖОК" },
+    target_freeze = { "freeze|2.5", "СТОПОР" },
+    target_jump = { "jump|1", "ПРЫЖОК 2-3М" },
+    target_trampoline = { "trampoline|1", "ТРАМПЛИН 25°" },
+    target_break_panels = { "break_panels|1", "ОТВАЛ ПАНЕЛЕЙ" },
+    target_fire = { "fire|6", "ПОДЖОГ" },
+    target_flat_tire = { "flat_tire|1", "ПРОКОЛ КОЛЕСА" },
+    troll_boost = { "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
+}
+
+function ke_onFreeRoamSabotage(playerID, data)
+    if not state.froam_enabled or state.phase ~= "idle" then return end
+    local kind = tostring(data or "")
+    local spec = FREE_ROAM_TARGETS[kind]
+    if not spec then return end
+    local players = MP.GetPlayers() or {}
+    local candidates = {}
+    for pid, name in pairs(players) do
+        if pid ~= playerID then
+            candidates[#candidates + 1] = { pid = pid, name = name }
+        end
+    end
+    if #candidates == 0 then
+        MP.SendChatMessage(playerID, "[Кунецка] В свободном руме нет других игроков для порчи.")
+        return
+    end
+    local target = candidates[math.random(1, #candidates)]
+    MP.TriggerClientEvent(target.pid, "ke_target_debuff", spec[1])
+    local casterName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    broadcast(string.format("[ПРИКОЛ] %s подложил свинью %s: %s!",
+        casterName, target.name or "сопернику", spec[2]))
+end
+
 function ke_onPowerupClaim(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -2344,6 +2381,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
     MP.RegisterEvent("ke_powerup", "ke_onPowerup")
+    MP.RegisterEvent("ke_froam_sabotage", "ke_onFreeRoamSabotage")
     MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
     MP.RegisterEvent("ke_dnf", "ke_onDnf")
     MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
