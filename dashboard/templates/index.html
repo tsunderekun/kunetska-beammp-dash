@@ -1586,6 +1586,65 @@
     .ev-power-legend-title { font-weight: 600; color: var(--text-muted); }
     .ev-power-legend-item { display: inline-flex; align-items: center; gap: 4px; }
 
+    /* ===== Fun / free-roam ===== */
+    .fun-status-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .fun-stat {
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      border-left: 3px solid var(--text-dim);
+      padding: 12px 14px;
+      min-width: 0;
+    }
+    .fun-stat[data-state="on"] { border-left-color: var(--success); }
+    .fun-stat[data-state="warn"] { border-left-color: var(--warning); }
+    .fun-stat-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-bottom: 4px;
+    }
+    .fun-stat-value {
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+    }
+    .fun-stat[data-state="on"] .fun-stat-value { color: #4ade80; }
+    .fun-stat[data-state="warn"] .fun-stat-value { color: #fbbf24; }
+    .fun-actions-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .fun-action-card {
+      border: 1px solid var(--card-border);
+      background: rgba(255,255,255,0.025);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .fun-action-card h3 {
+      font-size: 13px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .fun-action-card p {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.4;
+      margin: 0;
+      flex: 1;
+    }
+    .fun-action-card .btn { align-self: flex-start; }
+
     /* ===== Logs: live status + tool row ===== */
     .log-tools {
       display: flex;
@@ -1989,6 +2048,12 @@
         <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
           <span>Радары и Стата</span>
+        </button>
+
+        <button type="button" class="nav-item" id="nav-tab-fun" role="tab" data-tab="fun" aria-selected="false" aria-controls="pane-fun" tabindex="-1" onclick="switchNavTab('fun')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
+          <span>Приколы</span>
+          <span class="nav-badge" id="nav-fun-badge">Выкл</span>
         </button>
 
         <div class="nav-section-title" role="presentation">Контент и моды</div>
@@ -2771,6 +2836,103 @@
         </div>
       </section>
 
+      <section id="pane-fun" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-fun" aria-hidden="true">
+        <div class="fun-status-strip">
+          <div class="fun-stat" id="fun-stat-online" data-state="off">
+            <div class="fun-stat-label">Сервер</div>
+            <div class="fun-stat-value" id="fun-online-text">Не в сети</div>
+          </div>
+          <div class="fun-stat" id="fun-stat-phase" data-state="idle">
+            <div class="fun-stat-label">Фаза сервера</div>
+            <div class="fun-stat-value" id="fun-phase-text">Ожидание</div>
+          </div>
+          <div class="fun-stat" id="fun-stat-freeroam" data-state="off">
+            <div class="fun-stat-label">Свободный рум</div>
+            <div class="fun-stat-value" id="fun-freeroam-text">Не активен</div>
+          </div>
+          <div class="fun-stat" id="fun-stat-spheres" data-state="off">
+            <div class="fun-stat-label">Сферы</div>
+            <div class="fun-stat-value" id="fun-spheres-text">Выключены</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-title">
+            <span>Автосферы в свободном руме</span>
+            <span class="ev-subtle" id="fun-updated-at">—</span>
+          </div>
+          <p class="ev-mini-note" style="margin-bottom:12px;">
+            Сферы появляются только когда сервер не в заезде. Настройки сохраняются
+            на сервере и переживают рестарт.
+          </p>
+
+          <div class="ev-settings-grid">
+            <fieldset class="ev-fieldset">
+              <legend>Основное</legend>
+              <label class="ev-check">
+                <input type="checkbox" id="fun-enabled" class="custom-check" onchange="funFormDirty = true">
+                <span>Включить автосферы вне заездов</span>
+              </label>
+              <label class="ev-field">
+                <span class="ev-field-label">Интервал обновления (сек)</span>
+                <input type="number" id="fun-interval" min="5" max="300" value="30" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
+              </label>
+            </fieldset>
+
+            <fieldset class="ev-fieldset">
+              <legend>Раскладка</legend>
+              <label class="ev-field">
+                <span class="ev-field-label">Радиус вокруг игрока (м)</span>
+                <input type="number" id="fun-radius" min="100" max="5000" value="1000" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
+              </label>
+              <label class="ev-field">
+                <span class="ev-field-label">Количество сфер</span>
+                <input type="number" id="fun-count" min="1" max="40" value="12" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
+              </label>
+              <label class="ev-field">
+                <span class="ev-field-label">Респавн (сек)</span>
+                <input type="number" id="fun-respawn" min="5" max="300" value="25" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
+              </label>
+            </fieldset>
+          </div>
+
+          <div class="ev-action-bar">
+            <div class="ev-action-group">
+              <div class="ev-action-label">Применение</div>
+              <div class="ev-action-buttons">
+                <button class="btn btn-primary" id="fun-save-btn" onclick="saveFunConfig(this)">Сохранить и применить</button>
+                <button class="btn" onclick="fetchFunStatus()">Обновить статус</button>
+              </div>
+              <p class="ev-action-hint" id="fun-save-hint" aria-live="polite"></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Быстрые приколы</span>
+            <span class="ev-subtle">работают в свободном руме</span>
+          </div>
+          <div class="fun-actions-grid" id="fun-actions-grid">
+            <div class="fun-action-card">
+              <h3>Конфетти всем</h3>
+              <p>Салют у всех машин на 12 секунд.</p>
+              <button class="btn btn-sm" onclick="triggerFunAction('confetti_all', this)">Запустить</button>
+            </div>
+            <div class="fun-action-card">
+              <h3>Дискотека всем</h3>
+              <p>Цветные вспышки и конфетти на 15 секунд.</p>
+              <button class="btn btn-sm" onclick="triggerFunAction('disco_all', this)">Запустить</button>
+            </div>
+            <div class="fun-action-card">
+              <h3>Подбросить всех</h3>
+              <p>Лёгкий прыжок для всех машин.</p>
+              <button class="btn btn-sm" onclick="triggerFunAction('jump_all', this)">Запустить</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section id="pane-config" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-config" aria-hidden="true">
         <div class="card">
           <div class="card-title">
@@ -2870,6 +3032,11 @@
       mode: 'race',
       finish: null
     };
+
+    var funFormDirty = false;
+    let funConfigLoaded = false;
+    let funStatusInFlight = false;
+    const funControlState = { online: false, phase: 'idle', freeRoam: false, spheres: 0 };
 
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
@@ -2974,6 +3141,7 @@
       if (tabId === 'time') { fetchChronosConfig(); }
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
+      if (tabId === 'fun') { fetchFunStatus(); }
 
       // On a phone the drawer should get out of the way after choosing a tab.
       closeMobileSidebar();
@@ -5026,6 +5194,116 @@
         eventsStatusInFlight = false;
       }
     }
+
+    function applyFunConfigToForm(cfg) {
+      if (!cfg) return;
+      document.getElementById('fun-enabled').checked = !!cfg.enabled;
+      document.getElementById('fun-interval').value = Number(cfg.interval) || 30;
+      document.getElementById('fun-radius').value = Number(cfg.radius) || 1000;
+      document.getElementById('fun-count').value = Number(cfg.count) || 12;
+      document.getElementById('fun-respawn').value = Number(cfg.respawn) || 25;
+      funConfigLoaded = true;
+      funFormDirty = false;
+    }
+
+    function setFunStat(id, state, text) {
+      const box = document.getElementById(id);
+      if (!box) return;
+      box.dataset.state = state;
+      const val = box.querySelector('.fun-stat-value');
+      if (val) val.textContent = text;
+    }
+
+    async function fetchFunStatus() {
+      if (funStatusInFlight) return;
+      funStatusInFlight = true;
+      try {
+        const d = await api('/api/fun/status');
+        const cfg = d.config || {};
+        const phase = d.phase || 'idle';
+        funControlState.online = !!d.online;
+        funControlState.phase = phase;
+        funControlState.freeRoam = !!d.free_roam;
+        funControlState.spheres = Number(d.spheres_active) || 0;
+        if (!funConfigLoaded && !funFormDirty) applyFunConfigToForm(cfg);
+        setFunStat('fun-stat-online', d.online ? 'on' : 'off', d.online ? 'В сети' : 'Не в сети');
+        setFunStat('fun-stat-phase', phase === 'racing' ? 'warn' : 'idle',
+          EVENT_PHASE_LABELS[phase] || 'Ожидание');
+        setFunStat('fun-stat-freeroam', d.free_roam ? 'on' : 'off',
+          d.free_roam ? 'Активен' : 'Не активен');
+        const enabled = !!cfg.enabled;
+        let sphereText = 'Выключены';
+        if (enabled) {
+          sphereText = d.free_roam ? `${funControlState.spheres} активн.` : 'Ждут свободного рума';
+        }
+        setFunStat('fun-stat-spheres', enabled && d.free_roam ? 'on' : (enabled ? 'warn' : 'off'), sphereText);
+        const badge = document.getElementById('nav-fun-badge');
+        if (badge) badge.textContent = enabled && d.free_roam ? String(funControlState.spheres) : 'Выкл';
+        const upd = document.getElementById('fun-updated-at');
+        if (upd) upd.textContent = d.server_updated
+          ? `обновлено ${d.server_updated}`
+          : 'нет данных от сервера';
+      } catch (e) {
+        // Poll failures are expected while the server is offline.
+      } finally {
+        funStatusInFlight = false;
+      }
+    }
+
+    async function saveFunConfig(btn) {
+      return withBusy(btn, async () => {
+        const payload = {
+          enabled: document.getElementById('fun-enabled').checked,
+          interval: parseInt(document.getElementById('fun-interval').value || '30', 10),
+          radius: parseInt(document.getElementById('fun-radius').value || '1000', 10),
+          count: parseInt(document.getElementById('fun-count').value || '12', 10),
+          respawn: parseInt(document.getElementById('fun-respawn').value || '25', 10)
+        };
+        const hint = document.getElementById('fun-save-hint');
+        try {
+          const d = await api('/api/fun/config', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+          });
+          funFormDirty = false;
+          funConfigLoaded = true;
+          applyFunConfigToForm(d.config || payload);
+          if (hint) hint.textContent = d.queued ? 'Сохранено и отправлено на сервер' : 'Сохранено';
+          toast('Настройки приколов сохранены', 'success');
+          setTimeout(fetchFunStatus, 300);
+        } catch (e) {
+          if (hint) hint.textContent = '';
+          toast(`Ошибка сохранения: ${e.message}`, 'error');
+        }
+      });
+    }
+
+    async function triggerFunAction(action, btn) {
+      if (!funControlState.online) {
+        toast('Сервер не в сети — прикол не отправлен', 'warning');
+        return;
+      }
+      return withBusy(btn, async () => {
+        try {
+          await api('/api/fun/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ action })
+          });
+          toast('Прикол отправлен на сервер', 'success');
+        } catch (e) {
+          toast(`Ошибка прикола: ${e.message}`, 'error');
+        }
+      });
+    }
+
+    setInterval(() => {
+      const pane = document.getElementById('pane-fun');
+      if (pane && pane.classList.contains('active')) {
+        fetchFunStatus();
+      }
+    }, 3000);
 
     setInterval(() => {
       const pane = document.getElementById('pane-events');

@@ -602,6 +602,81 @@ local PICKUP_RADIUS = 2.2
 local POWERUP_LABEL_RADIUS = 250
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
 
+-- ================= FREE-ROAM FUN SPHERES =================
+-- Local per-player bubbles of harmless orbs. The server only broadcasts the
+-- on/off config and a seed; race powerups live in a separate table.
+local freeRoam = {
+    enabled = false,
+    seed = 0,
+    rev = 0,
+    count = 12,
+    radius = 1000,
+    respawn = 25,
+    refreshEvery = 30,
+    pickupRadius = 3.0,
+    elapsed = 0,
+    refreshAt = 0,
+    pickupCooldown = 0,
+    spheres = {},
+    pool = {},
+    origin = nil,
+    playerSalt = 0,
+    pickups = { "boost", "field_repair", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
+}
+
+function freeRoam.isPickup(kind)
+    for _, v in ipairs(freeRoam.pickups) do
+        if v == kind then return true end
+    end
+    return false
+end
+
+function freeRoam.rand(state, max)
+    state = (state * 1103515245 + 12345) % 2147483648
+    return state, (state % max) + 1
+end
+
+function freeRoam.clear()
+    freeRoam.spheres = {}
+    freeRoam.pool = {}
+    freeRoam.origin = nil
+    freeRoam.refreshAt = 0
+    freeRoam.pickupCooldown = 0
+end
+
+function freeRoam.regenerate(force)
+    if not freeRoam.enabled then return end
+    local veh = be and be:getPlayerVehicle(0)
+    local vp = veh and veh:getPosition()
+    if not vp then return end
+    if not force and freeRoam.origin and freeRoam.origin:distance(vp) < freeRoam.radius * 0.5 then
+        return
+    end
+    freeRoam.origin = vec3(vp.x, vp.y, vp.z)
+    freeRoam.build(freeRoam.origin)
+end
+
+function freeRoam.onConfig(raw)
+    local t = tostring(raw or "")
+    if t == "off" or t == "0" then
+        freeRoam.enabled = false
+        freeRoam.clear()
+        return
+    end
+    local en, _mode, seed, count, radius, respawn, interval, rev =
+        t:match("^([01])|(%a+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
+    if not en then return end
+    freeRoam.enabled = (en == "1")
+    freeRoam.seed = tonumber(seed) or 0
+    freeRoam.count = math.max(1, math.min(40, tonumber(count) or 12))
+    freeRoam.radius = math.max(100, math.min(5000, tonumber(radius) or 1000))
+    freeRoam.respawn = math.max(5, math.min(300, tonumber(respawn) or 25))
+    freeRoam.refreshEvery = math.max(5, math.min(300, tonumber(interval) or 30))
+    freeRoam.rev = tonumber(rev) or 0
+    freeRoam.clear()
+    if freeRoam.enabled then freeRoam.regenerate(true) end
+end
+
 local DEBUFF_INFO = {
     fuel_leak = { title = "ПРОТЕЧКА БАКА", desc = "Топливо вытекает на дорогу!" },
     oil_burn  = { title = "МАСЛОЖОР",      desc = "Масло горит, температура быстро растёт!" },
@@ -1077,6 +1152,7 @@ local function deflatePlayerTire()
 end
 
 local function applyPowerup(pu)
+    if pu and pu.froam and not freeRoam.isPickup(pu.type) then return end
     local targetInfo = TARGET_PICKUPS[pu.type]
     if targetInfo then
         playEventSound("powerup")
@@ -1230,6 +1306,59 @@ local function applyPowerup(pu)
     elseif pu.type == "clear_penalties" then
         showToast("СНЯТИЕ ШТРАФОВ!", "Все накопленные штрафы обнулены!", "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "clear_penalties") end
+    end
+end
+
+function freeRoam.update(dt)
+    if not freeRoam.enabled then return end
+    freeRoam.elapsed = freeRoam.elapsed + dt
+    if freeRoam.pickupCooldown > 0 then
+        freeRoam.pickupCooldown = math.max(0, freeRoam.pickupCooldown - dt)
+    end
+    local veh = be and be:getPlayerVehicle(0)
+    local vp = veh and veh:getPosition()
+    if not vp then return end
+    if freeRoam.elapsed >= freeRoam.refreshAt or not freeRoam.origin
+        or freeRoam.origin:distance(vp) > freeRoam.radius * 0.5 then
+        freeRoam.regenerate(true)
+    end
+    for _, s in ipairs(freeRoam.spheres) do
+        if not s.active and s.respawnAt and freeRoam.elapsed >= s.respawnAt then
+            if #freeRoam.pool > 0 then
+                local p = freeRoam.pool[((s.id * 31 + freeRoam.rev) % #freeRoam.pool) + 1]
+                s.pos = vec3(p.x, p.y, p.z + 1.0)
+                s.active = true
+                s.respawnAt = nil
+            end
+        end
+    end
+    if raceActive or freeRoam.pickupCooldown > 0 then return end
+    for _, s in ipairs(freeRoam.spheres) do
+        if s.active and vp:distance(s.pos) <= freeRoam.pickupRadius then
+            s.active = false
+            s.respawnAt = freeRoam.elapsed + freeRoam.respawn
+            freeRoam.pickupCooldown = 1.2
+            applyPowerup({ type = s.type, froam = true })
+            break
+        end
+    end
+end
+
+function freeRoam.onAction(raw)
+    local action = tostring(raw or "")
+    if action == "confetti_all" then
+        jokeEffects.confetti = 12
+        playEventSound("powerup")
+        showToast("КОНФЕТТИ!", "Прикол из дашборда", "info", 3)
+    elseif action == "disco_all" then
+        jokeEffects.disco = 15
+        jokeEffects.confetti = 10
+        playEventSound("powerup")
+        showToast("ДИСКОТЕКА!", "Прикол из дашборда", "info", 3)
+    elseif action == "jump_all" then
+        playEventSound("penalty")
+        showToast("ПОДБРОСИЛО!", "Прикол из дашборда", "warning", 3)
+        launchCar(2.5)
     end
 end
 
@@ -2008,6 +2137,57 @@ local function collectRoadCandidates(origin, minDist, maxDist)
     return anyRoad
 end
 
+function freeRoam.build(origin)
+    freeRoam.spheres = {}
+    freeRoam.pool = {}
+    if not freeRoam.enabled or not origin then return end
+    local pool = {}
+    for _, r in ipairs(collectRoadCandidates(origin, 70, freeRoam.radius)) do
+        pool[#pool + 1] = r.pos
+    end
+    if #pool < freeRoam.count then
+        for _, p in ipairs(collectPoiCandidates(origin, 80, freeRoam.radius)) do
+            pool[#pool + 1] = p.pos
+        end
+    end
+    local spawns = collectPoiCandidates(origin, 0, 1e9)
+    local clean = {}
+    for _, p in ipairs(pool) do
+        local bad = false
+        for _, s in ipairs(spawns) do
+            if s.pos:distance(p) < 40 then bad = true; break end
+        end
+        if not bad then clean[#clean + 1] = p end
+    end
+    table.sort(clean, function(a, b)
+        if a.x ~= b.x then return a.x < b.x end
+        if a.y ~= b.y then return a.y < b.y end
+        return a.z < b.z
+    end)
+    if #clean == 0 then
+        for i = 1, freeRoam.count do
+            local a = (i / freeRoam.count) * math.pi * 2
+            clean[i] = vec3(origin.x + math.cos(a) * 120, origin.y + math.sin(a) * 120, origin.z)
+        end
+    end
+    local state = (freeRoam.seed + freeRoam.rev * 131 + freeRoam.playerSalt) % 2147483647
+    local n = math.min(freeRoam.count, #clean)
+    for i = 1, n do
+        local j
+        state, j = freeRoam.rand(state, #clean)
+        clean[i], clean[j] = clean[j], clean[i]
+        local p = clean[i]
+        freeRoam.spheres[i] = {
+            id = i,
+            type = freeRoam.pickups[((i * 7 + freeRoam.seed) % #freeRoam.pickups) + 1],
+            pos = vec3(p.x, p.y, p.z + 1.0),
+            active = true,
+        }
+    end
+    freeRoam.pool = clean
+    freeRoam.refreshAt = freeRoam.elapsed + freeRoam.refreshEvery
+end
+
 local function onPickRandomFinish(rawData)
     local mode, minDist, maxDist = "auto", 700, 3200
     if type(rawData) == "string" and rawData ~= "" then
@@ -2466,6 +2646,8 @@ local function onPrepare(rawData)
     spawnOrReplaceCar(model, chosenCfg)
 
     if mode == "race" or mode == "derby" then
+        freeRoam.enabled = false
+        freeRoam.clear()
         local hp = configPowerHp(model, chosenCfg)
         local cls = powerClassForHp(hp)
         raceIntro = {
@@ -3123,6 +3305,21 @@ function M.onPreRender(dt)
             end
         end
 
+        if freeRoam.enabled and not raceActive then
+            local fveh = be and be:getPlayerVehicle(0)
+            local fvp = fveh and fveh:getPosition()
+            for _, pu in ipairs(freeRoam.spheres) do
+                if pu.active then
+                    local meta = POWERUP_META[pu.type] or POWERUP_META.boost
+                    debugDrawer:drawSphere(pu.pos, 1.1, meta.color)
+                    if not fvp or fvp:distance(pu.pos) <= 90 then
+                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0),
+                            meta.label, ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 180))
+                    end
+                end
+            end
+        end
+
         if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints then
             local cp = checkpoints[currentCpIdx]
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
@@ -3136,7 +3333,7 @@ function M.onPreRender(dt)
             debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
         end
 
-        if raceActive then
+        if raceActive or freeRoam.enabled then
             local veh = be and be:getPlayerVehicle(0)
             local vp = veh and veh:getPosition()
             if vp then
@@ -3209,6 +3406,7 @@ function M.onUpdate(dt)
     updateNightTrack(dt)
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
+    freeRoam.update(dt)
     updateFireDebuff(dt)
     if pendingSwap then
         local sw = pendingSwap
@@ -3393,6 +3591,8 @@ function M.onExtensionLoaded()
         AddEventHandler("ke_potato_tp_near", onPotatoTpNear)
         AddEventHandler("ke_music_seed", onMusicSeed)
         AddEventHandler("ke_night_track", onNightTrack)
+        AddEventHandler("ke_froam", freeRoam.onConfig)
+        AddEventHandler("ke_fun_action", freeRoam.onAction)
     end
 end
 
@@ -3424,10 +3624,13 @@ M.ke_potato_req_arena = onPotatoReqArena
 M.ke_potato_tp_near = onPotatoTpNear
 M.ke_music_seed = onMusicSeed
 M.ke_night_track = onNightTrack
+M.ke_froam = freeRoam.onConfig
+M.ke_fun_action = freeRoam.onAction
 
 function M.onExtensionUnloaded()
     pcall(function() clearMarkers() end)
     pcall(stopRaceMusic)
+    pcall(freeRoam.clear)
 end
 
 return M

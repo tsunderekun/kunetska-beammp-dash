@@ -2116,6 +2116,10 @@ EVENTS_POOL_CFG_PATH = os.path.join(EVENTS_DIR, 'pool_config.json')
 EVENTS_ACTIVE_POOL_PATH = os.path.join(EVENTS_DIR, 'active_pool.txt')
 EVENTS_STATE_PATH = '/tmp/kunetska_events_state.json'
 EVENTS_CMD_PATH = '/tmp/kunetska_events_cmd.txt'
+FUN_CONFIG_PATH = os.path.join(EVENTS_DIR, 'fun_config.json')
+FUN_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'fun_settings.txt')
+FUN_STATE_PATH = '/tmp/kunetska_fun_state.json'
+FUN_DEFAULTS = {'enabled': False, 'count': 12, 'radius': 1000, 'respawn': 25, 'interval': 30}
 os.makedirs(EVENTS_DIR, exist_ok=True)
 
 # Vehicle classes used by the pool filter.  The keys are persisted in
@@ -2683,6 +2687,62 @@ def write_events_settings_file(cfg):
     with open(EVENTS_SETTINGS_PATH, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
 
+def _sanitize_fun_config(data):
+    if not isinstance(data, dict):
+        data = {}
+
+    def _int(name, default, lo, hi):
+        try:
+            value = int(data.get(name, default))
+        except (TypeError, ValueError, OverflowError):
+            value = default
+        return max(lo, min(hi, value))
+
+    return {
+        'enabled': bool(data.get('enabled', False)),
+        'count': _int('count', 12, 1, 40),
+        'radius': _int('radius', 1000, 100, 5000),
+        'respawn': _int('respawn', 25, 5, 300),
+        'interval': _int('interval', 30, 5, 300),
+    }
+
+
+def load_fun_config():
+    cfg = dict(FUN_DEFAULTS)
+    try:
+        if os.path.exists(FUN_CONFIG_PATH):
+            with open(FUN_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                cfg.update(raw)
+    except Exception:
+        pass
+    return _sanitize_fun_config(cfg)
+
+
+def write_fun_settings_file(cfg):
+    lines = [
+        f"froam_enabled={'1' if cfg.get('enabled') else '0'}",
+        f"froam_count={cfg.get('count', 12)}",
+        f"froam_radius={cfg.get('radius', 1000)}",
+        f"froam_respawn={cfg.get('respawn', 25)}",
+        f"froam_interval={cfg.get('interval', 30)}",
+    ]
+    with open(FUN_SETTINGS_PATH, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+def _read_fun_state():
+    if not os.path.exists(FUN_STATE_PATH):
+        return {}
+    try:
+        with open(FUN_STATE_PATH, 'r', encoding='utf-8') as f:
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
+    except Exception:
+        return {}
+
+
 def _pool_class_mask(cfg):
     raw = cfg.get('vehicle_classes')
     if raw is None:
@@ -3164,6 +3224,86 @@ def api_telemetry_action():
         send_events_cmd("RESET_STATS")
         return jsonify({'success': True})
     return jsonify({'error': 'Unknown action'}), 400
+
+@app.route('/api/fun/config', methods=['GET'])
+def api_fun_config():
+    return jsonify({'config': load_fun_config()})
+
+
+@app.route('/api/fun/config', methods=['POST'])
+def api_fun_config_save():
+    data = request.json or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Invalid JSON body'}), 400
+    cfg = _sanitize_fun_config(data)
+    seed = int(time.time())
+    try:
+        with open(FUN_CONFIG_PATH, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        write_fun_settings_file(cfg)
+        send_events_cmd(
+            f"SET_FROAM|{'1' if cfg['enabled'] else '0'}|{cfg['count']}|{cfg['radius']}|"
+            f"{cfg['respawn']}|{cfg['interval']}|{seed}"
+        )
+    except Exception:
+        app.logger.exception('Failed to save fun config')
+        return jsonify({'success': False, 'error': 'Failed to save fun config'}), 500
+    return jsonify({'success': True, 'queued': True, 'config': cfg})
+
+
+@app.route('/api/fun/status')
+def api_fun_status():
+    cfg = load_fun_config()
+    events_state = _read_events_state()
+    fun_state = _read_fun_state()
+    phase = events_state.get('phase')
+    if not isinstance(phase, str) or not phase:
+        phase = 'idle'
+    online = False
+    try:
+        online = bool(get_server_process().get('running'))
+    except Exception:
+        online = False
+    free_roam = bool(online and phase == 'idle')
+    active = bool(cfg['enabled'] and free_roam)
+    spheres = 0
+    if active:
+        try:
+            spheres = int(fun_state.get('spheres') or 0)
+        except (TypeError, ValueError):
+            spheres = 0
+    updated = fun_state.get('updated')
+    server_updated = ''
+    if isinstance(updated, (int, float)) and updated > 0:
+        server_updated = time.strftime('%H:%M:%S', time.localtime(updated))
+    return jsonify({
+        'online': online,
+        'phase': phase,
+        'free_roam': free_roam,
+        'config': cfg,
+        'active': active,
+        'spheres_active': spheres,
+        'server_state': fun_state,
+        'server_updated': server_updated,
+    })
+
+
+@app.route('/api/fun/action', methods=['POST'])
+def api_fun_action():
+    data = request.json or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Invalid JSON body'}), 400
+    action = data.get('action', '')
+    allowed = {'confetti_all', 'disco_all', 'jump_all'}
+    if action not in allowed:
+        return jsonify({'success': False, 'error': 'Unknown fun action'}), 400
+    try:
+        send_events_cmd(f"FUN_ACTION|{action}")
+    except Exception:
+        app.logger.exception('Failed to queue fun action')
+        return jsonify({'success': False, 'error': 'Failed to queue action'}), 500
+    return jsonify({'success': True, 'queued': True, 'action': action})
+
 
 if __name__ == '__main__':
     app.run(host=DASHBOARD_HOST, port=DASHBOARD_PORT, debug=False, threaded=True)

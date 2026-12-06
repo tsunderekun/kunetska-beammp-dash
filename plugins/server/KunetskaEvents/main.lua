@@ -12,6 +12,8 @@ local RADARS_FILE = PLUGIN_DIR .. "/radars.txt"
 local RADAR_STATS_FILE = "/tmp/kunetska_radar_stats.json"
 local CMD_FILE   = "/tmp/kunetska_events_cmd.txt"
 local STATE_FILE = "/tmp/kunetska_events_state.json"
+local FUN_SETTINGS_FILE = PLUGIN_DIR .. "/fun_settings.txt"
+local FUN_STATE_FILE = "/tmp/kunetska_fun_state.json"
 
 local FALLBACK_POOL = {
     { model = "covet",     name = "Ibishu Covet",         configs = {} },
@@ -60,6 +62,13 @@ local state = {
     dnf_broken = true,
     checkpoints_enabled = false,
     finish_radius = 15,
+    froam_enabled = false,
+    froam_seed = 0,
+    froam_count = 12,
+    froam_radius = 1000,
+    froam_respawn = 25,
+    froam_interval = 30,
+    froam_rev = 0,
 }
 
 local tickCounter = 0
@@ -137,6 +146,61 @@ local function writeStateJson()
 end
 
 
+local function writeFunStateJson()
+    local active = state.froam_enabled and state.phase == "idle"
+    local payload = string.format(
+        '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"seed":%d,"active":%s,"spheres":%d,"updated":%d}',
+        tostring(state.froam_enabled), state.froam_count, state.froam_radius,
+        state.froam_respawn, state.froam_interval, state.froam_seed or 0,
+        tostring(active), active and state.froam_count or 0, os.time()
+    )
+    local tmp = FUN_STATE_FILE .. ".tmp"
+    local f = io.open(tmp, "w")
+    if not f then return end
+    f:write(payload)
+    f:close()
+    os.rename(tmp, FUN_STATE_FILE)
+end
+
+local function loadFunSettings()
+    local f = io.open(FUN_SETTINGS_FILE, "r")
+    if not f then return end
+    for line in f:lines() do
+        line = line:gsub("\r", "")
+        local k, v = line:match("^([^=]+)=(.+)$")
+        if k and v then
+            if k == "froam_enabled" then state.froam_enabled = (v == "1")
+            elseif k == "froam_seed" then state.froam_seed = tonumber(v) or 0
+            elseif k == "froam_count" then state.froam_count = math.max(1, math.min(40, tonumber(v) or 12))
+            elseif k == "froam_radius" then state.froam_radius = math.max(100, math.min(5000, tonumber(v) or 1000))
+            elseif k == "froam_respawn" then state.froam_respawn = math.max(5, math.min(300, tonumber(v) or 25))
+            elseif k == "froam_interval" then state.froam_interval = math.max(5, math.min(300, tonumber(v) or 30))
+            end
+        end
+    end
+    f:close()
+    if state.froam_enabled and (state.froam_seed or 0) == 0 then
+        state.froam_seed = os.time() % 2147483647
+    end
+end
+
+local function saveFunSettings()
+    local f = io.open(FUN_SETTINGS_FILE, "w")
+    if not f then return end
+    f:write(string.format(
+        "froam_enabled=%d\nfroam_seed=%d\nfroam_count=%d\nfroam_radius=%d\nfroam_respawn=%d\nfroam_interval=%d\n",
+        state.froam_enabled and 1 or 0, state.froam_seed or 0, state.froam_count,
+        state.froam_radius, state.froam_respawn, state.froam_interval))
+    f:close()
+end
+
+local function funPayload()
+    if not state.froam_enabled then return "off" end
+    return string.format("1|local|%d|%d|%d|%d|%d|%d",
+        state.froam_seed or 0, state.froam_count, state.froam_radius,
+        state.froam_respawn, state.froam_interval, state.froam_rev or 0)
+end
+
 local function loadSettings()
     local f = io.open(SETTINGS_FILE, "r")
     if not f then return end
@@ -164,6 +228,7 @@ local function loadSettings()
     if state.finish and state.finish_radius then
         state.finish.radius = state.finish_radius
     end
+    loadFunSettings()
 end
 
 local function loadPool()
@@ -508,12 +573,15 @@ function ke_onTelemetry(playerID, data)
     end
 end
 
+local broadcastFreeRoam
+
 function ke_onPlayerJoin(playerID)
     syncRadarsToClients(playerID)
     -- Late joiners need the race seed to hear the same shuffled playlist.
     if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
         MP.TriggerClientEvent(playerID, "ke_music_seed", tostring(state.car_seed))
     end
+    if broadcastFreeRoam then broadcastFreeRoam(playerID) end
 end
 
 local function sendSessionStatsToChat(targetPid)
@@ -704,6 +772,12 @@ local function broadcast(msg)
     MP.SendChatMessage(-1, "[Кунецка] " .. msg)
 end
 
+broadcastFreeRoam = function(targetPid)
+    local allowed = state.froam_enabled and state.phase == "idle"
+        and not duelState.active and not potatoState.active
+    MP.TriggerClientEvent(targetPid or -1, "ke_froam", allowed and funPayload() or "off")
+end
+
 local function startRollOnly()
     loadSettings()
     local players = MP.GetPlayers()
@@ -759,6 +833,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
 
     local model, name, cfg, seed = pickRandomCar()
     state.phase = "countdown"
+    broadcastFreeRoam(-1)
     state.mode = derby and "derby" or "race"
     state.car_model = model
     state.car_name = name
@@ -917,6 +992,7 @@ local function stopRace(reason)
         stopDuel(reason or "Заезд остановлен")
     end
     MP.TriggerClientEvent(-1, "ke_stop", reason or "Заезд остановлен")
+    broadcastFreeRoam(-1)
     if wasActive then
         broadcast(reason or "Заезд завершён.")
     end
@@ -1931,6 +2007,27 @@ local function processCommandLine(line)
             state.repair_mode = rm
             state.allow_repair = (rm == "allow")
         end
+    elseif line:match("^SET_FROAM|") then
+        local parts = {}
+        for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
+        state.froam_enabled = (parts[2] == "1")
+        state.froam_count = math.max(1, math.min(40, tonumber(parts[3]) or state.froam_count))
+        state.froam_radius = math.max(100, math.min(5000, tonumber(parts[4]) or state.froam_radius))
+        state.froam_respawn = math.max(5, math.min(300, tonumber(parts[5]) or state.froam_respawn))
+        state.froam_interval = math.max(5, math.min(300, tonumber(parts[6]) or state.froam_interval))
+        state.froam_seed = tonumber(parts[7]) or (os.time() % 2147483647)
+        state.froam_rev = (state.froam_rev or 0) + 1
+        saveFunSettings()
+        writeFunStateJson()
+        broadcastFreeRoam(-1)
+        broadcast("Приколы: автосферы " .. (state.froam_enabled and "включены" or "выключены") .. ".")
+    elseif line:match("^FUN_ACTION|") then
+        local action = line:match("^FUN_ACTION|([%w_]+)")
+        if state.phase == "idle"
+            and (action == "confetti_all" or action == "disco_all" or action == "jump_all") then
+            MP.TriggerClientEvent(-1, "ke_fun_action", action)
+            broadcast("Прикол из дашборда: " .. tostring(action) .. "!")
+        end
     elseif line:match("^START_AUTO") then
         local parts = {}
         for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
@@ -2095,6 +2192,7 @@ function ke_onTick()
     tickCounter = tickCounter + 1
     tickNightEvent()
     tickNightTrackBroadcast()
+    if tickCounter % 4 == 0 then writeFunStateJson() end
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
 
     -- Check dashboard command file every 500ms. Rename first so a command
@@ -2254,6 +2352,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_tick", "ke_onTick")
     MP.CreateEventTimer("ke_tick", 500)
     writeStateJson()
+    writeFunStateJson()
     print("[KunetskaEvents] Server plugin initialized!")
 end
 
