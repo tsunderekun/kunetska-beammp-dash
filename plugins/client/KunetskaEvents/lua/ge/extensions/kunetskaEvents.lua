@@ -3746,6 +3746,7 @@ function M.ke_repair_checkpoint()
 end
 
 function M.onExtensionLoaded()
+    print("[KunetskaEvents] Client extension loaded")
     loadRaceMusicVolume()
     getRaceMusicFiles()
     if AddEventHandler then

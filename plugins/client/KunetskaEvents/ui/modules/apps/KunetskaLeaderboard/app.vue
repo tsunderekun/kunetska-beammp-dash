@@ -187,6 +187,44 @@ function engineLua(command, callback) {
   }
 }
 
+function loadMusicState() {
+  // BeamNG shows a fatal UI error when engineLua calls a missing global, so
+  // guard the call and also try the extension table. The extension can still
+  // be loading when this app mounts on game start.
+  engineLua(
+    'if ke_uiHasRaceMusic then return ke_uiHasRaceMusic() end; '
+    + 'if extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.hasRaceMusic then return extensions.kunetskaEvents.hasRaceMusic() end; '
+    + 'return false',
+    (result) => {
+      musicAvailable.value = luaBool(result)
+      if (!musicAvailable.value) {
+        if (musicRetry < 10) {
+          musicRetry += 1
+          setTimeout(loadMusicState, 1000)
+        }
+        return
+      }
+      engineLua(
+        'if ke_uiGetMusicVolume then return ke_uiGetMusicVolume() end; '
+        + 'if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.getMusicVolume() end; '
+        + 'return 0.65',
+        (vol) => {
+          const volume = Number(vol)
+          if (Number.isFinite(volume)) {
+            musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
+          }
+        }
+      )
+      engineLua(
+        'if ke_uiIsMusicMuted then return ke_uiIsMusicMuted() end; '
+        + 'if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.isMusicMuted() end; '
+        + 'return false',
+        (muted) => { musicMuted.value = luaBool(muted) }
+      )
+    }
+  )
+}
+
 const mode = ref('race')
 const phase = ref('idle')
 const elapsed = ref(0)
@@ -205,6 +243,7 @@ const musicAvailable = ref(false)
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
+let musicRetry = 0
 
 const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
@@ -347,12 +386,20 @@ function onMusicVolume(event) {
     musicMuted.value = false
     engineLua('ke_uiSetMusicMuted(false)')
   }
-  engineLua(`ke_uiSetMusicVolume(${value / 100})`)
+  const fraction = value / 100
+  engineLua(
+    `if ke_uiSetMusicVolume then return ke_uiSetMusicVolume(${fraction}) end; `
+    + `if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.setMusicVolume(${fraction}) end`
+  )
 }
 
 function toggleMusicMute() {
   musicMuted.value = !musicMuted.value
-  engineLua(`ke_uiSetMusicMuted(${musicMuted.value})`)
+  const muted = musicMuted.value
+  engineLua(
+    `if ke_uiSetMusicMuted then return ke_uiSetMusicMuted(${muted}) end; `
+    + `if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.setMusicMuted(${muted}) end`
+  )
 }
 
 function fmtTime(sec) {
@@ -397,14 +444,7 @@ onMounted(() => {
     if (phase.value === 'racing') elapsed.value += 1
   }, 1000)
 
-  engineLua('ke_uiHasRaceMusic()', (result) => { musicAvailable.value = luaBool(result) })
-  engineLua('ke_uiGetMusicVolume()', (result) => {
-    const volume = Number(result)
-    if (Number.isFinite(volume)) {
-      musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
-    }
-  })
-  engineLua('ke_uiIsMusicMuted()', (result) => { musicMuted.value = luaBool(result) })
+  loadMusicState()
 })
 
 onUnmounted(() => {
