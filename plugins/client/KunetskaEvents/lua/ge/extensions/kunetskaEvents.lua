@@ -3486,7 +3486,26 @@ function M.onPreRender(dt)
     end)
 end
 
+local function logClientError(tag, err)
+    local now = os.clock()
+    M._errTimes = M._errTimes or {}
+    if now - (M._errTimes[tag] or 0) < 10 then return end
+    M._errTimes[tag] = now
+    local msg = "[KunetskaEvents] " .. tostring(tag) .. " error: " .. tostring(err)
+    print(msg)
+    if log then pcall(log, "E", msg) end
+end
+
+local function addSafeHandler(name, handler)
+    if not AddEventHandler then return end
+    AddEventHandler(name, function(...)
+        local ok, err = pcall(handler, ...)
+        if not ok then logClientError(name, err) end
+    end)
+end
+
 function M.onUpdate(dt)
+    local ok, err = pcall(function()
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
     updateLeaderboardHud(dt)
@@ -3694,6 +3713,8 @@ function M.onUpdate(dt)
     if TriggerServerEvent then
         TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
     end
+    end)
+    if not ok then logClientError("onUpdate", err) end
 end
 
 function M.ke_repair_checkpoint()
@@ -3728,37 +3749,37 @@ function M.onExtensionLoaded()
     loadRaceMusicVolume()
     getRaceMusicFiles()
     if AddEventHandler then
-        AddEventHandler("ke_prepare", onPrepare)
-        AddEventHandler("ke_countdown", onCountdown)
-        AddEventHandler("ke_stop", onStop)
-        AddEventHandler("ke_disq", onDisq)
-        AddEventHandler("ke_penalty", onPenalty)
-        AddEventHandler("ke_req_pos", onReqPos)
-        AddEventHandler("ke_pick_random_finish", onPickRandomFinish)
-        AddEventHandler("ke_pick_random_start", onPickRandomStart)
-        AddEventHandler("ke_radars_sync", onRadarsSync)
-        AddEventHandler("ke_standings", onStandings)
-        AddEventHandler("ke_req_radar_pos", onReqRadarPos)
-        AddEventHandler("ke_sound", onSound)
-        AddEventHandler("ke_freeze_temp", onFreezeTemp)
-        AddEventHandler("ke_target_debuff", onTargetDebuff)
-        AddEventHandler("ke_shield_break", onShieldBreak)
-        AddEventHandler("ke_shield_blocked", onShieldBlocked)
-        AddEventHandler("ke_swap_car", onSwapCar)
-        AddEventHandler("ke_powerup_granted", onPowerupGranted)
-        AddEventHandler("ke_powerup_taken", onPowerupTaken)
-        AddEventHandler("ke_powerup_denied", onPowerupDenied)
-        AddEventHandler("ke_potato_sync", onPotatoSync)
-        AddEventHandler("ke_potato_stop", onPotatoStop)
-        AddEventHandler("ke_potato_boom", onPotatoBoom)
-        AddEventHandler("ke_duel_pick_finish", onDuelPickFinish)
-        AddEventHandler("ke_potato_req_arena", onPotatoReqArena)
-        AddEventHandler("ke_potato_tp_near", onPotatoTpNear)
-        AddEventHandler("ke_music_seed", onMusicSeed)
-        AddEventHandler("ke_night_track", onNightTrack)
-        AddEventHandler("ke_froam", freeRoam.onConfig)
-        AddEventHandler("ke_fun_action", freeRoam.onAction)
-        AddEventHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
+        addSafeHandler("ke_prepare", onPrepare)
+        addSafeHandler("ke_countdown", onCountdown)
+        addSafeHandler("ke_stop", onStop)
+        addSafeHandler("ke_disq", onDisq)
+        addSafeHandler("ke_penalty", onPenalty)
+        addSafeHandler("ke_req_pos", onReqPos)
+        addSafeHandler("ke_pick_random_finish", onPickRandomFinish)
+        addSafeHandler("ke_pick_random_start", onPickRandomStart)
+        addSafeHandler("ke_radars_sync", onRadarsSync)
+        addSafeHandler("ke_standings", onStandings)
+        addSafeHandler("ke_req_radar_pos", onReqRadarPos)
+        addSafeHandler("ke_sound", onSound)
+        addSafeHandler("ke_freeze_temp", onFreezeTemp)
+        addSafeHandler("ke_target_debuff", onTargetDebuff)
+        addSafeHandler("ke_shield_break", onShieldBreak)
+        addSafeHandler("ke_shield_blocked", onShieldBlocked)
+        addSafeHandler("ke_swap_car", onSwapCar)
+        addSafeHandler("ke_powerup_granted", onPowerupGranted)
+        addSafeHandler("ke_powerup_taken", onPowerupTaken)
+        addSafeHandler("ke_powerup_denied", onPowerupDenied)
+        addSafeHandler("ke_potato_sync", onPotatoSync)
+        addSafeHandler("ke_potato_stop", onPotatoStop)
+        addSafeHandler("ke_potato_boom", onPotatoBoom)
+        addSafeHandler("ke_duel_pick_finish", onDuelPickFinish)
+        addSafeHandler("ke_potato_req_arena", onPotatoReqArena)
+        addSafeHandler("ke_potato_tp_near", onPotatoTpNear)
+        addSafeHandler("ke_music_seed", onMusicSeed)
+        addSafeHandler("ke_night_track", onNightTrack)
+        addSafeHandler("ke_froam", freeRoam.onConfig)
+        addSafeHandler("ke_fun_action", freeRoam.onAction)
+        addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
     end
 end
 
