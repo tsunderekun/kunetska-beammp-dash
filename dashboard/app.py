@@ -2602,6 +2602,7 @@ def _build_events_pool_config(mod_vehicles):
         'repair_mode': 'disq',
         'dnf_broken': True,
         'checkpoints_enabled': False,
+        'balance_enabled': True,
         'finish_radius': 15
     }
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -2641,6 +2642,8 @@ def _build_events_pool_config(mod_vehicles):
                     cfg['dnf_broken'] = bool(saved['dnf_broken'])
                 if 'checkpoints_enabled' in saved:
                     cfg['checkpoints_enabled'] = bool(saved['checkpoints_enabled'])
+                if 'balance_enabled' in saved:
+                    cfg['balance_enabled'] = bool(saved['balance_enabled'])
                 if 'finish_radius' in saved:
                     cfg['finish_radius'] = int(saved['finish_radius'])
         except Exception:
@@ -2680,6 +2683,7 @@ def write_events_settings_file(cfg):
         f"repair_mode={cfg.get('repair_mode', 'disq')}",
         f"dnf_broken={'1' if cfg.get('dnf_broken', True) else '0'}",
         f"checkpoints_enabled={'1' if cfg.get('checkpoints_enabled', False) else '0'}",
+        f"balance_enabled={'1' if cfg.get('balance_enabled', True) else '0'}",
         f"random_start={'1' if cfg.get('random_start', True) else '0'}",
         f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
         f"collision_mode={cfg.get('collision_mode', 'off')}",
@@ -3074,6 +3078,7 @@ def api_events_pool():
             'repair_mode': cfg['repair_mode'],
             'dnf_broken': cfg['dnf_broken'],
             'checkpoints_enabled': cfg['checkpoints_enabled'],
+            'balance_enabled': cfg['balance_enabled'],
             'finish_radius': cfg['finish_radius']
         })
     else:
@@ -3105,6 +3110,7 @@ def api_events_pool():
             'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed') else 'arcade',
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
+            'balance_enabled': bool(data.get('balance_enabled', True)),
             'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq') else 'disq',
             'finish_radius': _num('finish_radius', 15, 5, 150)
         }
@@ -3130,6 +3136,7 @@ def api_events_pool():
         send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
         send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
         send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
+        send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
         return jsonify({
             'success': True,
             'active_count': pool_stats['active_count'],

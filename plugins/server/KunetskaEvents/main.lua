@@ -63,6 +63,7 @@ local state = {
     repair_mode = "disq",
     dnf_broken = true,
     checkpoints_enabled = false,
+    balance_enabled = true,
     finish_radius = 15,
     froam_enabled = false,
     froam_seed = 0,
@@ -242,6 +243,8 @@ local function loadSettings()
             elseif k == "powerup_mode" then
                 state.powerup_mode = v
                 state.powerups_enabled = (v ~= "off")
+            elseif k == "balance_enabled" then
+                state.balance_enabled = (v == "1")
             end
         end
     end
@@ -352,6 +355,44 @@ local function pickRandomCar()
     end
     local seed = math.random(1, 999999)
     return entry.model, entry.name, cfg, seed
+end
+
+-- Strip the field separators used by the roulette packet so a car name or
+-- config with "|" or ";" cannot break parsing on the client.
+local function sanitizeRouletteToken(value)
+    local s = tostring(value or "")
+    s = s:gsub("[|;]", " ")
+    s = s:gsub("[\r\n\t]", " ")
+    return s
+end
+
+-- Roulette payload: modelsCsv | configsCsv | cdSec
+-- modelsCsv is the display names of the whole pool (max 40), configsCsv the
+-- configs of the chosen model, cdSec the real countdown length in seconds.
+local function roulettePayload(model, cfg, cdSec)
+    local pool = loadPool() or {}
+    local names = {}
+    for i = 1, math.min(#pool, 40) do
+        local entry = pool[i] or {}
+        names[#names + 1] = sanitizeRouletteToken(entry.name or entry.model)
+    end
+
+    local configs = {}
+    for _, entry in ipairs(pool) do
+        if entry.model == model then
+            for _, c in ipairs(entry.configs or {}) do
+                configs[#configs + 1] = sanitizeRouletteToken(c)
+            end
+            break
+        end
+    end
+    if #configs == 0 then
+        local fallback = (cfg and cfg ~= "__random__") and cfg or "случайный"
+        configs[1] = sanitizeRouletteToken(fallback)
+    end
+
+    local cd = math.max(1, math.floor(tonumber(cdSec) or 10))
+    return table.concat(names, ";") .. "|" .. table.concat(configs, ";") .. "|" .. tostring(cd)
 end
 
 local function formatTime(sec)
@@ -828,6 +869,9 @@ function ke_onDuelFinish(playerID, data)
 
     local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|15|0|race|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
         model, cfg, seed, name, fx, fy, fz, bomzhFlag, puFlag, dnfFlag, cpFlag)
+    local roulette = roulettePayload(model, cfg, 6)
+    MP.TriggerClientEvent(duelState.p1, "ke_roulette", roulette)
+    MP.TriggerClientEvent(duelState.p2, "ke_roulette", roulette)
     MP.TriggerClientEvent(duelState.p1, "ke_prepare", payload)
     MP.TriggerClientEvent(duelState.p2, "ke_prepare", payload)
 
@@ -988,6 +1032,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
             local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
                 model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
                 state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
+            MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(model, cfg, cdSec))
             MP.TriggerClientEvent(pid, "ke_prepare", payload)
             slotIdx = slotIdx + 1
         end
@@ -1328,6 +1373,55 @@ local function pickLeaderPid(excludePid)
         end
     end
     return nil
+end
+
+-- Race balance: trailing players get a catch-up boost, the leader of a pack
+-- gets a periodic shield. Packets go straight to each client so no state file
+-- or dashboard round-trip is involved.
+--   ke_balance payload: mode|level|gap|place
+--   ke_powerup_granted payload: "|shield" (empty id + shield kind)
+local function sendBalanceUpdates()
+    if not state.balance_enabled or state.phase ~= "racing" then return end
+    local active = {}
+    for pid, p in pairs(state.participants) do
+        local dist = tonumber(p.dist)
+        if dist and not p.finished and not p.disq then
+            active[#active + 1] = { pid = pid, p = p, dist = dist }
+        end
+    end
+    if #active == 0 then return end
+    table.sort(active, function(a, b)
+        if a.dist ~= b.dist then return a.dist < b.dist end
+        return a.pid < b.pid
+    end)
+
+    local leaderDist = active[1].dist
+    local total = #active
+    for place, item in ipairs(active) do
+        local gap = math.max(0, math.floor(item.dist - leaderDist))
+        local mode, level = "pack", 0
+        if gap >= 900 then
+            mode, level = "chase", 3
+        elseif gap >= 500 then
+            mode, level = "chase", 2
+        elseif gap >= 250 then
+            mode, level = "chase", 1
+        end
+        if place == 1 and total >= 3 then
+            mode, level = "leader", 0
+        end
+        MP.TriggerClientEvent(item.pid, "ke_balance",
+            string.format("%s|%d|%d|%d", mode, level, gap, place))
+
+        if place == 1 and total >= 3 then
+            local now = os.time()
+            if now - (item.p.last_leader_shield_at or 0) >= 25 then
+                item.p.last_leader_shield_at = now
+                item.p.shield_until = math.max(item.p.shield_until or 0, now + 10)
+                MP.TriggerClientEvent(item.pid, "ke_powerup_granted", "|shield")
+            end
+        end
+    end
 end
 
 local CHRONOS_CMD_FILE = "/tmp/beammp_time_cmd.txt"
@@ -2216,6 +2310,8 @@ local function processCommandLine(line)
         state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
     elseif line:match("^SET_CHECKPOINTS|([01])") then
         state.checkpoints_enabled = (line:match("^SET_CHECKPOINTS|([01])") == "1")
+    elseif line:match("^SET_BALANCE|([01])") then
+        state.balance_enabled = (line:match("^SET_BALANCE|([01])") == "1")
     elseif line:match("^DNF_PLAYER|(%d+)") then
         local tPid = tonumber(line:match("^DNF_PLAYER|(%d+)"))
         if tPid and state.participants[tPid] and not state.participants[tPid].finished and not state.participants[tPid].disq then
@@ -2548,6 +2644,7 @@ function ke_onTick()
         elseif tickCounter % 2 == 0 then
             writeStateJson()
         end
+        if tickCounter % 4 == 0 then sendBalanceUpdates() end
     end
 
     -- Live standings HUD: at most one packet per second while racing, plus a

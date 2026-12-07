@@ -2660,6 +2660,10 @@
                 <span>Только базовые / убитые (без drag/race/мощных)</span>
               </label>
               <label class="ev-check">
+                <input type="checkbox" id="ev-balance" class="custom-check" checked onchange="saveEventsPool(true)">
+                <span>Баланс заезда (догоняющий буст + щит лидеру)</span>
+              </label>
+              <label class="ev-check">
                 <input type="checkbox" id="ev-checkpoints" class="custom-check" onchange="saveEventsPool(true)">
                 <span>Гонка по чекпоинтам (3–16 точек)</span>
               </label>
@@ -4766,6 +4770,8 @@
         document.getElementById('ev-powerup-mode').value = d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade');
         document.getElementById('ev-random-start').checked = (d.random_start !== false);
         document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
+        const balanceEl = document.getElementById('ev-balance');
+        if (balanceEl) balanceEl.checked = (d.balance_enabled !== false);
         document.getElementById('ev-dnf-broken').checked = (d.dnf_broken !== false);
         document.getElementById('ev-checkpoints').checked = !!d.checkpoints_enabled;
         document.getElementById('ev-collision-mode').value = d.collision_mode || 'off';
@@ -5022,6 +5028,7 @@
         const powerups_enabled = (powerup_mode !== 'off');
         const random_start = document.getElementById('ev-random-start').checked;
         const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
+        const balance_enabled = document.getElementById('ev-balance').checked;
         const dnf_broken = document.getElementById('ev-dnf-broken').checked;
         const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
         const collision_mode = document.getElementById('ev-collision-mode').value;
@@ -5041,7 +5048,7 @@
           const d = await api('/api/events/pool', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, min_power_hp, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
+            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, min_power_hp, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
           });
           if (!silent) toast(`Пул сохранён. Активно машин: ${d.active_count}`, 'success');
           evPoolData.pool_stats = d.pool_stats;

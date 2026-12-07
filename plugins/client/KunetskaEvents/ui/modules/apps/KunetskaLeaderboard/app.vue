@@ -98,6 +98,54 @@
     </Transition>
   </Teleport>
 
+  <!-- Pre-race roulette: spins the model, config and colour the race will use. -->
+  <Teleport to="body">
+    <Transition name="kru-fade">
+      <div v-if="rouletteVisible" class="kru-overlay">
+        <div class="kru-panel">
+          <header class="kru-head">
+            <div class="kru-title">ЖЕРЕБЬЁВКА</div>
+            <div class="kru-sub">Случайный автомобиль заезда</div>
+          </header>
+
+          <div class="kru-stages">
+            <div
+              class="kru-stage"
+              :class="{ 'kru-active': rouletteStage === 0, 'kru-done': rouletteStage > 0 }"
+            >
+              <span class="kru-label">МОДЕЛЬ</span>
+              <span class="kru-value">{{ rouletteModel || '—' }}</span>
+            </div>
+
+            <div
+              class="kru-stage"
+              :class="{ 'kru-active': rouletteStage === 1, 'kru-done': rouletteStage > 1 }"
+            >
+              <span class="kru-label">КОНФИГ</span>
+              <span class="kru-value">{{ rouletteConfig || '—' }}</span>
+            </div>
+
+            <div
+              class="kru-stage"
+              :class="{ 'kru-active': rouletteStage === 2, 'kru-done': rouletteStage > 2 }"
+            >
+              <span class="kru-label">ЦВЕТ</span>
+              <span class="kru-value kru-color-value">
+                <span
+                  class="kru-swatch"
+                  :style="{ backgroundColor: rouletteColor, boxShadow: `0 0 16px ${rouletteColor}` }"
+                ></span>
+                <span>{{ rouletteColorLabel }}</span>
+              </span>
+            </div>
+          </div>
+
+          <div v-if="rouletteDone" class="kru-ready">ГОТОВО</div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
   <!-- Big centre countdown for the final seconds before GO. -->
   <Teleport to="body">
     <Transition name="kc-fade">
@@ -240,10 +288,24 @@ const musicVolume = ref(65)
 const musicMuted = ref(false)
 const musicAvailable = ref(false)
 
+const rouletteVisible = ref(false)
+const rouletteStage = ref(0)
+const rouletteDone = ref(false)
+const rouletteModel = ref('')
+const rouletteConfig = ref('')
+const rouletteColor = ref('#3fa9f5')
+
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
 let musicRetry = 0
+let rouletteInterval = null
+let rouletteHideTimer = null
+let rouletteTimeouts = []
+let rouletteGen = 0
+let rouletteActiveKey = ''
+let rouletteLastKey = ''
+let rouletteLastAt = 0
 
 const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
@@ -273,6 +335,8 @@ const resultFooter = computed(() => {
   return `Ожидание остальных пилотов… (${done}/${players.value.length})`
 })
 
+const rouletteColorLabel = computed(() => String(rouletteColor.value || '').toUpperCase())
+
 function toNumber(value, fallback = 0) {
   const n = Number(value)
   return Number.isFinite(n) ? n : fallback
@@ -300,17 +364,32 @@ function normalizePlayer(raw, index) {
 
 function applyStandings(data) {
   if (!data || typeof data !== 'object') return
+  const previousPhase = phase.value
   mode.value = typeof data.mode === 'string' && data.mode !== '' ? data.mode : 'race'
   phase.value = typeof data.phase === 'string' && data.phase !== '' ? data.phase : 'idle'
   elapsed.value = Math.max(0, Math.trunc(toNumber(data.elapsed, 0)))
   const list = Array.isArray(data.players) ? data.players : []
   players.value = list.map(normalizePlayer)
 
+  if (!rouletteVisible.value
+      && (previousPhase === 'racing' || previousPhase === 'finished')
+      && (phase.value === 'idle' || phase.value === 'countdown')) {
+    // A new prepare: allow the same roulette payload to play again. Do not
+    // clear the keys while a reel is visible — a late standings packet must
+    // not let the safety re-send restart the current animation.
+    rouletteLastKey = ''
+    rouletteActiveKey = ''
+  }
+
   if (phase.value === 'racing' || phase.value === 'finished' || phase.value === 'idle') {
     introVisible.value = false
   }
   if (phase.value === 'racing' && !isCountdownGo.value) {
     countdownVisible.value = false
+  }
+  if ((phase.value === 'racing' || phase.value === 'finished') && rouletteVisible.value) {
+    // Never leave the pre-race roulette on screen once the race has started.
+    hideRoulette()
   }
   if (phase.value === 'finished' && resultVisible.value) {
     // Let the player read the final table, then give the screen back.
@@ -355,6 +434,7 @@ function applyCountdown(payload) {
     countdownTimer = null
   }
   if (isCountdownGo.value) {
+    if (rouletteVisible.value) hideRoulette()
     countdownTimer = setTimeout(() => {
       countdownVisible.value = false
       countdownTimer = null
@@ -377,6 +457,217 @@ function applyResult(payload) {
       resultTimer = null
     }, 12000)
   }
+}
+
+/* ===== Pre-race roulette: model → config → colour ===== */
+// Twelve vivid colours for the colour reel. The final colour is appended when
+// it is not already part of this palette so the reel can settle on it.
+const ROULETTE_COLORS = [
+  '#3fa9f5', '#ff4d6d', '#ffb020', '#37d67a',
+  '#9b5de5', '#00c2a8', '#ff7a00', '#e63946',
+  '#4cc9f0', '#f72585', '#b5e61d', '#ffd166',
+]
+
+// The Lua client re-sends the same roulette payload ~0.8 s after the first
+// send as a safety net. A matching key is ignored for this long.
+const ROULETTE_REPLAY_MS = 10000
+
+function normalizeRouletteColor(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  const withHash = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text)
+  const withoutHash = /^([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text)
+  if (withHash) return text.toLowerCase()
+  if (withoutHash) return `#${text}`.toLowerCase()
+  return '#3fa9f5'
+}
+
+function rouletteItems(list, finalValue) {
+  const finalText = finalValue === null || finalValue === undefined ? '' : String(finalValue)
+  const items = []
+  if (Array.isArray(list)) {
+    for (const entry of list) {
+      if (entry === null || entry === undefined) continue
+      const text = String(entry)
+      if (text === '') continue
+      items.push(text)
+    }
+  }
+  if (!items.length) {
+    items.push(finalText)
+  } else if (finalText !== '' && !items.includes(finalText)) {
+    items.push(finalText)
+  }
+  return items
+}
+
+function rouletteTimings(countdownValue) {
+  // Default spin is ~4.7 s (2.0 / 1.5 / 1.2). A short countdown compresses it
+  // so the reel always lands well before GO.
+  const raw = Number(countdownValue)
+  let total
+  if (!Number.isFinite(raw) || raw <= 0) {
+    total = 4.7
+  } else if (raw <= 5) {
+    total = 1.0
+  } else {
+    total = Math.max(1.2, Math.min(4.8, raw - 4))
+  }
+
+  const weights = [2.0, 1.5, 1.2]
+  const sum = weights.reduce((acc, weight) => acc + weight, 0)
+  const millis = total * 1000
+  const durations = weights.map(weight => Math.max(160, Math.round(millis * (weight / sum))))
+  const gap = total <= 1.05 ? 30 : 60
+  return { durations, gap }
+}
+
+function clearRouletteTimers() {
+  // Bumping the generation invalidates any callback that is still queued.
+  rouletteGen += 1
+  if (rouletteInterval) {
+    clearInterval(rouletteInterval)
+    rouletteInterval = null
+  }
+  if (rouletteHideTimer) {
+    clearTimeout(rouletteHideTimer)
+    rouletteHideTimer = null
+  }
+  for (const id of rouletteTimeouts) clearTimeout(id)
+  rouletteTimeouts = []
+}
+
+function hideRoulette() {
+  clearRouletteTimers()
+  rouletteVisible.value = false
+  rouletteDone.value = false
+}
+
+function setRouletteValue(key, value) {
+  if (key === 'model') rouletteModel.value = value
+  else if (key === 'config') rouletteConfig.value = value
+  else if (key === 'color') rouletteColor.value = value
+}
+
+function scheduleRoulette(gen, fn, delay) {
+  const id = setTimeout(() => {
+    const index = rouletteTimeouts.indexOf(id)
+    if (index >= 0) rouletteTimeouts.splice(index, 1)
+    if (gen !== rouletteGen) return
+    fn()
+  }, Math.max(0, delay))
+  rouletteTimeouts.push(id)
+  return id
+}
+
+function spinRouletteStage(gen, key, list, finalValue, duration, onSettle) {
+  const items = rouletteItems(list, finalValue)
+  const finalText = finalValue === null || finalValue === undefined ? '' : String(finalValue)
+  const totalDuration = Math.max(160, Math.round(duration))
+  let index = 1
+  let settled = false
+
+  setRouletteValue(key, items[0])
+
+  // The interval is re-armed with a slower delay near the end, producing a
+  // visible slot-machine deceleration before the exact final value lands.
+  const armInterval = (delay) => {
+    if (settled || gen !== rouletteGen) return
+    if (rouletteInterval) clearInterval(rouletteInterval)
+    rouletteInterval = setInterval(() => {
+      if (settled || gen !== rouletteGen) return
+      setRouletteValue(key, items[index % items.length])
+      index += 1
+    }, delay)
+  }
+
+  armInterval(65)
+
+  if (totalDuration > 320) {
+    scheduleRoulette(gen, () => armInterval(120), totalDuration * 0.72)
+    scheduleRoulette(gen, () => armInterval(190), totalDuration * 0.9)
+  } else {
+    scheduleRoulette(gen, () => armInterval(140), totalDuration * 0.7)
+  }
+
+  scheduleRoulette(gen, () => {
+    if (settled || gen !== rouletteGen) return
+    settled = true
+    if (rouletteInterval) {
+      clearInterval(rouletteInterval)
+      rouletteInterval = null
+    }
+    setRouletteValue(key, finalText)
+    if (onSettle) onSettle()
+  }, totalDuration)
+}
+
+function applyRoulette(payload) {
+  if (!payload || typeof payload !== 'object') return
+  if (payload.show === false) {
+    hideRoulette()
+    return
+  }
+
+  const modelFinal = payload.model === null || payload.model === undefined ? '' : String(payload.model)
+  const configFinal = payload.config === null || payload.config === undefined ? '' : String(payload.config)
+  const colorFinal = normalizeRouletteColor(payload.color)
+  const countdownKey = payload.countdown === null || payload.countdown === undefined ? '' : String(payload.countdown)
+  const key = `${modelFinal}|${configFinal}|${colorFinal}|${countdownKey}`
+
+  // The Lua client re-sends the same payload once (~0.8 s later). Ignore it
+  // while the reel is on screen or shortly after it already played. A new
+  // prepare clears rouletteLastKey in applyStandings, so a genuinely new race
+  // plays again even when its values happen to be identical.
+  const now = Date.now()
+  if (rouletteVisible.value && rouletteActiveKey === key) return
+  if (rouletteLastKey === key && now - rouletteLastAt < ROULETTE_REPLAY_MS) return
+
+  // A new roulette always cancels the previous one and every pending timer.
+  clearRouletteTimers()
+  const gen = rouletteGen
+  rouletteActiveKey = key
+  rouletteLastKey = key
+  rouletteLastAt = now
+
+  const models = Array.isArray(payload.models) ? payload.models : []
+  const configs = Array.isArray(payload.configs) ? payload.configs : []
+  const colors = ROULETTE_COLORS.slice()
+  if (!colors.includes(colorFinal)) colors.push(colorFinal)
+
+  rouletteModel.value = rouletteItems(models, modelFinal)[0] || '—'
+  rouletteConfig.value = rouletteItems(configs, configFinal)[0] || '—'
+  rouletteColor.value = colors[0]
+  rouletteStage.value = 0
+  rouletteDone.value = false
+  rouletteVisible.value = true
+
+  const { durations, gap } = rouletteTimings(payload.countdown)
+  const [modelDuration, configDuration, colorDuration] = durations
+
+  spinRouletteStage(gen, 'model', models, modelFinal, modelDuration, () => {
+    if (gen !== rouletteGen) return
+    rouletteStage.value = 1
+    scheduleRoulette(gen, () => {
+      if (gen !== rouletteGen) return
+      spinRouletteStage(gen, 'config', configs, configFinal, configDuration, () => {
+        if (gen !== rouletteGen) return
+        rouletteStage.value = 2
+        scheduleRoulette(gen, () => {
+          if (gen !== rouletteGen) return
+          spinRouletteStage(gen, 'color', colors, colorFinal, colorDuration, () => {
+            if (gen !== rouletteGen) return
+            rouletteStage.value = 3
+            rouletteDone.value = true
+            rouletteHideTimer = setTimeout(() => {
+              rouletteHideTimer = null
+              if (gen !== rouletteGen) return
+              rouletteVisible.value = false
+            }, 400)
+          })
+        }, gap)
+      })
+    }, gap)
+  })
 }
 
 function onMusicVolume(event) {
@@ -439,6 +730,7 @@ function rowClass(p) {
 onMounted(() => {
   events.on('KunetskaLeaderboard', applyStandings)
   events.on('KunetskaRaceIntro', applyIntro)
+  events.on('KunetskaRaceRoulette', applyRoulette)
   events.on('KunetskaRaceCountdown', applyCountdown)
   events.on('KunetskaRaceResult', applyResult)
   // Smooth the on-screen timer between the 1 Hz server packets.
@@ -452,8 +744,10 @@ onMounted(() => {
 onUnmounted(() => {
   events.off('KunetskaLeaderboard', applyStandings)
   events.off('KunetskaRaceIntro', applyIntro)
+  events.off('KunetskaRaceRoulette', applyRoulette)
   events.off('KunetskaRaceCountdown', applyCountdown)
   events.off('KunetskaRaceResult', applyResult)
+  clearRouletteTimers()
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -1076,5 +1370,158 @@ onUnmounted(() => {
   text-align: center;
   font-size: 0.82rem;
   color: rgba(233, 237, 243, 0.72);
+}
+
+/* ===== Pre-race roulette: model → config → colour ===== */
+.kru-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3vh 3vw;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(8, 10, 14, 0.32) 0%, rgba(4, 6, 9, 0.82) 78%);
+}
+
+.kru-panel {
+  width: min(88vw, 30rem);
+  padding: 1.35rem 1.6rem 1.2rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.94), rgba(9, 11, 15, 0.94));
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  color: #e9edf3;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  user-select: none;
+}
+
+.kru-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
+}
+
+.kru-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: #ff9b3d;
+  text-shadow: 0 0 18px rgba(255, 155, 61, 0.35);
+}
+
+.kru-sub {
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(233, 237, 243, 0.55);
+}
+
+.kru-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.85rem;
+}
+
+.kru-stage {
+  display: grid;
+  grid-template-columns: 5.2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.025);
+  opacity: 0.45;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.kru-stage.kru-done {
+  opacity: 0.95;
+  border-color: rgba(111, 207, 151, 0.35);
+  background: rgba(111, 207, 151, 0.06);
+}
+
+.kru-stage.kru-active {
+  opacity: 1;
+  border-color: rgba(255, 155, 61, 0.65);
+  background: linear-gradient(90deg, rgba(255, 155, 61, 0.14), rgba(255, 155, 61, 0.03));
+  box-shadow: 0 0 0 1px rgba(255, 155, 61, 0.12), 0 8px 28px rgba(255, 155, 61, 0.12);
+}
+
+.kru-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(233, 237, 243, 0.6);
+}
+
+.kru-stage.kru-active .kru-label { color: #ff9b3d; }
+.kru-stage.kru-done .kru-label { color: #6fcf97; }
+
+.kru-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.kru-stage.kru-active .kru-value {
+  text-shadow: 0 0 14px rgba(255, 255, 255, 0.25);
+}
+
+.kru-color-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.kru-swatch {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.35);
+  transition: background-color 0.08s linear;
+}
+
+.kru-ready {
+  margin-top: 0.85rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(111, 207, 151, 0.25);
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: #6fcf97;
+  animation: kru-ready-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes kru-ready-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.kru-fade-enter-active,
+.kru-fade-leave-active {
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.kru-fade-enter-from,
+.kru-fade-leave-to {
+  opacity: 0;
+  transform: scale(0.985);
 }
 </style>

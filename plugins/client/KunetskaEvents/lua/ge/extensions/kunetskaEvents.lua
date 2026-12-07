@@ -2056,6 +2056,13 @@ clearMarkers = function()
     clearCheckpoints()
     lastVel = nil
     hitCooldown = 0
+    -- Catch-up assist only lives for the duration of a race.
+    M._balance = nil
+    M._balanceNextAt = nil
+    -- Drop any pending roulette HUD resend too.
+    M._rouletteHud = nil
+    M._rouletteHudSentAt = nil
+    M._rouletteHudResent = nil
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
             core_groundMarkers.setPath(nil)
@@ -2116,7 +2123,7 @@ pickDeterministicConfig = function(model, requestedCfg, seed, bomzhFilter)
     return nil
 end
 
-local function spawnOrReplaceCar(model, cfg)
+local function spawnOrReplaceCar(model, cfg, paint)
     if not core_vehicles then return end
     local veh = be and be:getPlayerVehicle(0)
     local opts = {}
@@ -2124,11 +2131,17 @@ local function spawnOrReplaceCar(model, cfg)
         opts.config = cfg
     end
 
-    -- Random paint color per player
-    math.randomseed(os.time() + math.floor((os.clock() or 0) * 1000))
-    local r = math.random(5, 95) / 100
-    local g = math.random(5, 95) / 100
-    local b = math.random(5, 95) / 100
+    -- Random paint color per player, unless a fixed colour was supplied
+    -- (e.g. the colour the roulette finally landed on for this player).
+    local r, g, b
+    if paint and paint.x and paint.y and paint.z then
+        r, g, b = paint.x, paint.y, paint.z
+    else
+        math.randomseed(os.time() + math.floor((os.clock() or 0) * 1000))
+        r = math.random(5, 95) / 100
+        g = math.random(5, 95) / 100
+        b = math.random(5, 95) / 100
+    end
     pcall(function()
         if createVehiclePaint then
             local met = math.random(0, 70) / 100
@@ -2738,7 +2751,45 @@ local function onPrepare(rawData)
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
-    spawnOrReplaceCar(model, chosenCfg)
+    -- Fresh race: drop any catch-up assist / roulette HUD state from the last event.
+    M._balance = nil
+    M._balanceNextAt = nil
+    M._rouletteHud = nil
+    M._rouletteHudSentAt = nil
+    M._rouletteHudResent = nil
+    if (mode == "race" or mode == "derby") and M._roulette and #(M._roulette.models or {}) > 0 then
+        -- Roulette race: repaint the car to the colour this player landed on
+        -- and hand the full spin list to the HUD so it can animate it.
+        local pr = math.random(5, 95) / 100
+        local pg = math.random(5, 95) / 100
+        local pb = math.random(5, 95) / 100
+        M._carPaint = { x = pr, y = pg, z = pb }
+        spawnOrReplaceCar(model, chosenCfg, M._carPaint)
+        local displayCfg = (cfg ~= "__random__" and cfg or "случайный")
+        if cfg == "__random__" and type(chosenCfg) == "string" and chosenCfg ~= "" and chosenCfg ~= "__random__" then
+            -- Show the config that actually dropped instead of the placeholder.
+            displayCfg = chosenCfg
+        end
+        M._rouletteHud = {
+            models = M._roulette.models,
+            configs = M._roulette.configs,
+            model = tostring(carName or model),
+            config = displayCfg,
+            color = string.format("#%02X%02X%02X", math.floor(pr * 255), math.floor(pg * 255), math.floor(pb * 255)),
+            countdown = M._roulette.cd or 0,
+        }
+        M._rouletteHudSentAt = os.clock()
+        M._rouletteHudResent = nil
+        pcall(function()
+            if not (guihooks and guihooks.trigger) then return end
+            guihooks.trigger("KunetskaRaceRoulette", M._rouletteHud)
+        end)
+        M._roulette = nil
+    else
+        -- Roll mode or no roulette data: never let stale spin data leak on.
+        M._roulette = nil
+        spawnOrReplaceCar(model, chosenCfg)
+    end
 
     if mode == "race" or mode == "derby" then
         freeRoam.enabled = false
@@ -2834,6 +2885,10 @@ local function onCountdown(val)
         playEventSound("go")
         raceActive = true
         raceGoTime = 0
+        -- Roulette HUD has done its job once the race is live.
+        M._rouletteHud = nil
+        M._rouletteHudSentAt = nil
+        M._rouletteHudResent = nil
         lastVel = nil
         raceDistance = 0
         lastDistancePos = nil
@@ -2862,6 +2917,9 @@ end
 
 local function onStop(reason)
     clearMarkers()
+    M._rouletteHud = nil
+    M._rouletteHudSentAt = nil
+    M._rouletteHudResent = nil
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
@@ -3611,6 +3669,18 @@ function M.onUpdate(dt)
         end
     end
 
+    -- The HUD app may mount after ke_prepare (queueLeaderboardHud adds it late),
+    -- so re-send the roulette payload once before the countdown reaches GO.
+    if M._rouletteHud and not raceActive and not M._rouletteHudResent
+        and (os.clock() - (M._rouletteHudSentAt or 0)) >= 0.8 then
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaRaceRoulette", M._rouletteHud)
+            end
+        end)
+        M._rouletteHudResent = true
+    end
+
     if not raceActive or not finishPos then return end
     raceGoTime = raceGoTime + dt
 
@@ -3619,6 +3689,29 @@ function M.onUpdate(dt)
 
     local pos = veh:getPosition()
     if not pos then return end
+
+    -- Catch-up assist: a short forward nudge for a player chasing the leader.
+    -- The server only sends ke_balance while a distance race is running.
+    if raceActive and not derbyMode and M._balance and M._balance.mode == "chase"
+        and (M._balance.level or 0) > 0 and raceGoTime > 15
+        and not finishFreeze and not freezeActive and not pendingTeleport and not pendingRepairVel then
+        local now = os.clock()
+        if now >= (M._balanceNextAt or 0) then
+            local level = M._balance.level
+            if level > 3 then level = 3 end
+            M._balanceNextAt = now + (18 - level * 2)
+            local impulse = 4 + level * 2
+            pcall(function()
+                local dir = veh:getDirectionVector()
+                if dir then
+                    dir:normalize()
+                    local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * impulse, dir.y * impulse, dir.z * 0.5)
+                end
+            end)
+            showToast("ДОГОНЯЮЩИЙ БУСТ", string.format("Отставание %d м — рывок вперёд!", M._balance.gap or 0), "success", 3)
+        end
+    end
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip
     -- frozen/teleport/repair frames so a teleport cannot add hundreds of meters.
@@ -3732,6 +3825,46 @@ function M.onUpdate(dt)
     if not ok then logClientError("onUpdate", err) end
 end
 
+-- Roulette spin data pushed right before ke_prepare for race/derby events:
+-- "modelsCsv|configsCsv|countdownSeconds" (CSV fields split on ';').
+function M.ke_roulette(raw)
+    if type(raw) ~= "string" then return end
+    local parts = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local models, configs = {}, {}
+    for item in tostring(parts[1] or ""):gmatch("([^;]+)") do
+        local trimmed = item:match("^%s*(.-)%s*$")
+        if trimmed and trimmed ~= "" then models[#models + 1] = trimmed end
+    end
+    for item in tostring(parts[2] or ""):gmatch("([^;]+)") do
+        local trimmed = item:match("^%s*(.-)%s*$")
+        if trimmed and trimmed ~= "" then configs[#configs + 1] = trimmed end
+    end
+    M._roulette = {
+        models = models,
+        configs = configs,
+        cd = tonumber(parts[3]) or 0,
+    }
+end
+
+-- Catch-up / balance tick from the server during a race:
+-- "mode|level|gapMeters|place".
+function M.ke_balance(raw)
+    if type(raw) ~= "string" then return end
+    local parts = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    M._balance = {
+        mode = parts[1] or "",
+        level = tonumber(parts[2]) or 0,
+        gap = tonumber(parts[3]) or 0,
+        place = tonumber(parts[4]) or 0,
+    }
+end
+
 function M.ke_repair_checkpoint()
     if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
         showToast("ШТРАФ ЗА РЕМОНТ", "Пройденных чекпоинтов нет — дисквалификация.", "warning", 4)
@@ -3796,6 +3929,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_froam", freeRoam.onConfig)
         addSafeHandler("ke_fun_action", freeRoam.onAction)
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
+        addSafeHandler("ke_roulette", M.ke_roulette)
+        addSafeHandler("ke_balance", M.ke_balance)
     end
 end
 
