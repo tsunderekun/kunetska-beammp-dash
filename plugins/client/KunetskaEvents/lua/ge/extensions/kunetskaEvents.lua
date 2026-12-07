@@ -584,7 +584,6 @@ local TARGET_PICKUPS = {
 local HARDCORE_PICKUPS = {
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
     "target_trampoline", "target_break_panels", "target_fire", "target_flat_tire", "troll_boost",
-    "night",
 }
 
 -- Dedicated derby pool: every row has at least one self and one targeted orb.
@@ -608,7 +607,7 @@ local DERBY_PICKUPS = {
 -- field_repair no longer spawns in any pool: repairs go through the checkpoint
 -- penalty flow instead. Its handler stays for old saves that still send it.
 local BUFF_TYPES = {
-    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel", "dynasty",
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
 }
 local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
@@ -635,8 +634,8 @@ local freeRoam = {
     origin = nil,
     playerSalt = 0,
     pool = "fun",
-    pickups = { "boost", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline", "dynasty" },
-    arcade = { "boost", "shield", "refuel", "dynasty" },
+    pickups = { "boost", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline", "dynasty", "night" },
+    arcade = { "boost", "shield", "refuel" },
     hardcore = {
         "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
         "target_jump", "target_trampoline", "target_break_panels", "target_fire",
@@ -654,15 +653,36 @@ function freeRoam.isPickup(kind)
 end
 
 function freeRoam.pickType()
+    local key = freeRoam.pool
     local list = freeRoam.pickups
-    if freeRoam.pool == "arcade" then
+    if key == "arcade" then
         list = freeRoam.arcade
-    elseif freeRoam.pool == "hardcore" then
+    elseif key == "hardcore" then
         list = freeRoam.hardcore
-    elseif freeRoam.pool == "mixed" then
-        list = (math.random(1, 2) == 1) and freeRoam.arcade or freeRoam.hardcore
+    elseif key == "mixed" then
+        key = (math.random(1, 2) == 1) and "arcade" or "hardcore"
+        list = (key == "arcade") and freeRoam.arcade or freeRoam.hardcore
+    else
+        key = "fun"
     end
-    return list[math.random(1, #list)]
+    -- Draw without replacement per pool, so the same joke does not repeat
+    -- until the whole pool has been seen.
+    local bags = M._froamBags
+    if not bags then
+        bags = {}
+        M._froamBags = bags
+    end
+    local bag = bags[key]
+    if not bag or #bag == 0 then
+        bag = {}
+        for i = 1, #list do bag[i] = list[i] end
+        for i = #bag, 2, -1 do
+            local j = math.random(1, i)
+            bag[i], bag[j] = bag[j], bag[i]
+        end
+        bags[key] = bag
+    end
+    return table.remove(bag, 1)
 end
 
 function freeRoam.rand(state, max)
@@ -684,7 +704,7 @@ function freeRoam.regenerate(force)
     local veh = be and be:getPlayerVehicle(0)
     local vp = veh and veh:getPosition()
     if not vp then return end
-    if not force and freeRoam.origin and freeRoam.origin:distance(vp) < freeRoam.radius * 0.5 then
+    if not force and freeRoam.origin and freeRoam.origin:distance(vp) < freeRoam.radius * 0.8 then
         return
     end
     freeRoam.origin = vec3(vp.x, vp.y, vp.z)
@@ -795,6 +815,21 @@ M._mysteryEffects = {
     "target_flat_tire", "troll_boost",
 }
 M._mysterySoundDuration = 5.0
+
+-- Build the mystery bag deterministically from the race seed, so every client
+-- in the same race sees the same effect order (and a different order next race).
+M._mysteryBagForSeed = function(seed)
+    local state = math.floor(math.abs(tonumber(seed) or 1)) % 2147483647
+    if state < 1 then state = 1 end
+    local bag = {}
+    for i = 1, #M._mysteryEffects do bag[i] = M._mysteryEffects[i] end
+    for i = #bag, 2, -1 do
+        state = (state * 48271) % 2147483647
+        local j = (state % i) + 1
+        bag[i], bag[j] = bag[j], bag[i]
+    end
+    return bag
+end
 -- Repair usage from the start line: two grid resets, then disqualification.
 M._repairStartChances = 0
 
@@ -1047,34 +1082,71 @@ local function nearestRoadHalfWidth(pos)
 end
 
 local function pickPickupType(mode, row, slot, isDerby)
+    -- Draw from a per-race shuffled deck. All clients seed the deck from the
+    -- same race seed, so the order is identical for everyone but different
+    -- from race to race (the old fixed modulo cycle repeated every race).
+    local function draw(key, fallback)
+        local decks = M._pickupDecks
+        if not decks or not decks[key] or #decks[key] == 0 then
+            return fallback[((row * 3 + slot - 1) % #fallback) + 1]
+        end
+        local posKey = key .. "Pos"
+        local pos = decks[posKey] or 1
+        local value = decks[key][pos]
+        decks[posKey] = (pos % #decks[key]) + 1
+        return value
+    end
+
     if isDerby then
-        return DERBY_PICKUPS[((row * 3 + slot - 1) % #DERBY_PICKUPS) + 1]
+        return draw("derby", DERBY_PICKUPS)
     end
     if mode == "mystery" then
         return "mystery"
     end
     if mode == "hardcore" then
-        return HARDCORE_PICKUPS[((row * 3 + slot - 1) % #HARDCORE_PICKUPS) + 1]
+        return draw("hardcore", HARDCORE_PICKUPS)
     elseif mode == "arcade" then
-        return BUFF_TYPES[((row * 3 + slot - 1) % #BUFF_TYPES) + 1]
+        return draw("buff", BUFF_TYPES)
     end
     -- Mixed: each row always has at least one buff and one debuff, plus a
     -- random third slot, so the player can actually choose while driving.
     local buffSlot = (row % 2 == 0) and 2 or 1
     local debuffSlot = (buffSlot == 1) and 2 or 1
     if slot == buffSlot then
-        return BUFF_TYPES[math.random(1, #BUFF_TYPES)]
+        return draw("buff", BUFF_TYPES)
     elseif slot == debuffSlot then
-        return HARDCORE_PICKUPS[math.random(1, #HARDCORE_PICKUPS)]
+        return draw("hardcore", HARDCORE_PICKUPS)
     else
-        local pool = (math.random(1, 2) == 1) and BUFF_TYPES or HARDCORE_PICKUPS
-        return pool[math.random(1, #pool)]
+        return (math.random(1, 2) == 1) and draw("buff", BUFF_TYPES) or draw("hardcore", HARDCORE_PICKUPS)
     end
 end
 
 local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen, isDerby)
     powerups = {}
     if not startPos or not fPos then return end
+
+    -- All clients use the same race seed, so this shuffle produces the same
+    -- sphere order for everyone in the race, but a different order next race.
+    local function buildPickupDecks(seedValue)
+        math.randomseed(tonumber(seedValue) or os.time())
+        local function shuffled(list)
+            local out = {}
+            for i = 1, #list do out[i] = list[i] end
+            for i = #out, 2, -1 do
+                local j = math.random(1, i)
+                out[i], out[j] = out[j], out[i]
+            end
+            return out
+        end
+        M._pickupDecks = {
+            buff = shuffled(BUFF_TYPES),
+            hardcore = shuffled(HARDCORE_PICKUPS),
+            derby = shuffled(DERBY_PICKUPS),
+            buffPos = 1,
+            hardcorePos = 1,
+            derbyPos = 1,
+        }
+    end
 
     route = route or buildRoutePath(startPos, fPos)
     routeLen = routeLen or (route and route[#route].dist) or 0
@@ -1083,7 +1155,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
         local from = math.min(200, routeLen * 0.25)
         local to = math.max(from + 50, routeLen - 120)
         rows = math.min(rows, math.max(1, math.floor((to - from) / 160)))
-        math.randomseed(tonumber(seed) or os.time())
+        buildPickupDecks(seed)
         local nextId = 1
         for row = 1, rows do
             local d = from + (to - from) * ((row - 0.5) / rows)
@@ -1140,7 +1212,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
         if a.y ~= b.y then return a.y < b.y end
         return a.z < b.z
     end)
-    math.randomseed(tonumber(seed) or os.time())
+    buildPickupDecks(seed)
     local rows = math.min((mode == "mixed") and 6 or 5, #nodesList)
     -- Deterministic shuffle so we never place two rows on the same node.
     local pool = {}
@@ -1525,9 +1597,21 @@ function freeRoam.update(dt)
     local veh = be and be:getPlayerVehicle(0)
     local vp = veh and veh:getPosition()
     if not vp then return end
-    if freeRoam.elapsed >= freeRoam.refreshAt or not freeRoam.origin
-        or freeRoam.origin:distance(vp) > freeRoam.radius * 0.5 then
+    -- Do not wipe uncollected spheres on a timer: they must stay until the
+    -- player either picks them or leaves the bubble. Only a real config change
+    -- or a long drive to a new area regenerates the layout.
+    if not freeRoam.origin or freeRoam.origin:distance(vp) > freeRoam.radius * 0.8 then
         freeRoam.regenerate(true)
+    end
+    -- The configured interval only brings back already-collected spheres; it
+    -- never clears or moves orbs the player has not reached yet.
+    if freeRoam.elapsed >= freeRoam.refreshAt then
+        freeRoam.refreshAt = freeRoam.elapsed + freeRoam.refreshEvery
+        for _, s in ipairs(freeRoam.spheres) do
+            if not s.active then
+                s.respawnAt = math.min(s.respawnAt or freeRoam.elapsed, freeRoam.elapsed)
+            end
+        end
     end
     for _, s in ipairs(freeRoam.spheres) do
         if not s.active and s.respawnAt and freeRoam.elapsed >= s.respawnAt then
@@ -2405,12 +2489,15 @@ function freeRoam.build(origin)
     freeRoam.spheres = {}
     freeRoam.anchors = {}
     if not freeRoam.enabled or not origin then return end
+    -- Keep the orbs close enough to actually reach before the bubble moves.
+    -- The configured radius is the bubble size; the spawn ring is capped.
+    local spawnR = math.min(freeRoam.radius or 1000, 350)
     local pool = {}
-    for _, r in ipairs(collectRoadCandidates(origin, 70, freeRoam.radius)) do
+    for _, r in ipairs(collectRoadCandidates(origin, 40, spawnR)) do
         pool[#pool + 1] = r.pos
     end
     if #pool < freeRoam.count then
-        for _, p in ipairs(collectPoiCandidates(origin, 80, freeRoam.radius)) do
+        for _, p in ipairs(collectPoiCandidates(origin, 50, spawnR)) do
             pool[#pool + 1] = p.pos
         end
     end
@@ -2926,7 +3013,7 @@ local function onPrepare(rawData)
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
-    M._mysteryBag = nil
+    M._mysteryBag = M._mysteryBagForSeed(seed)
     M._repairStartChances = 0
     M._fieldRepairAt = nil
     M._fieldRepairVel = nil
