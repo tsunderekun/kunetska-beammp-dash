@@ -7,8 +7,6 @@ if not ke_uiSetMusicVolume then function ke_uiSetMusicVolume() end end
 if not ke_uiSetMusicMuted then function ke_uiSetMusicMuted() end end
 
 local M = load("kunetskaEvents")
-if M and setExtensionUnloadMode then
+if type(M) == "table" and setExtensionUnloadMode then
     setExtensionUnloadMode(M, "manual")
-else
-    registerCoreModule("kunetskaEvents")
 end
