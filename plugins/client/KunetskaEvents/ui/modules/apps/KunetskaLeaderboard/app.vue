@@ -213,6 +213,28 @@
       </div>
     </Transition>
   </Teleport>
+
+  <!-- Mystery ("???") sphere: compact corner reel, never reveals the effect. -->
+  <Teleport to="body">
+    <Transition name="kmz-fade">
+      <div v-if="mysteryVisible" class="kmz-panel">
+        <div class="kmz-head">
+          <span class="kmz-dot"></span>
+          <span class="kmz-title">ЗАГАДОЧНАЯ СФЕРА</span>
+        </div>
+        <div class="kmz-reel">
+          <span :key="`${mysteryRunId}-${mysteryLabel}`" class="kmz-value">{{ mysteryLabel }}</span>
+        </div>
+        <div class="kmz-bar">
+          <span
+            :key="`bar-${mysteryRunId}`"
+            class="kmz-bar-fill"
+            :style="{ animationDuration: `${mysteryDurationMs}ms` }"
+          ></span>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup>
@@ -280,6 +302,11 @@ const rouletteModel = ref('')
 const rouletteConfig = ref('')
 const rouletteColor = ref('#3fa9f5')
 
+const mysteryVisible = ref(false)
+const mysteryLabel = ref('???')
+const mysteryDurationMs = ref(5000)
+const mysteryRunId = ref(0)
+
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
@@ -291,6 +318,10 @@ let rouletteGen = 0
 let rouletteActiveKey = ''
 let rouletteLastKey = ''
 let rouletteLastAt = 0
+let mysteryCycleTimer = null
+let mysteryHideTimer = null
+let mysteryTimeouts = []
+let mysteryGen = 0
 
 const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
@@ -664,6 +695,89 @@ function applyRoulette(payload) {
   })
 }
 
+/* ===== Mystery ("???") sphere: corner reel only ===== */
+// The reel shows generic labels; the actual effect is revealed afterwards by
+// the existing toast, so nothing here may leak the real outcome.
+const MYSTERY_LABELS = ['???', 'БАФФ', 'ДЕБАФФ', 'ПРИКОЛ']
+const MYSTERY_DEFAULT_MS = 5000
+
+function clearMysteryTimers() {
+  // Bumping the generation invalidates any callback that is still queued.
+  mysteryGen += 1
+  if (mysteryCycleTimer) {
+    clearInterval(mysteryCycleTimer)
+    mysteryCycleTimer = null
+  }
+  if (mysteryHideTimer) {
+    clearTimeout(mysteryHideTimer)
+    mysteryHideTimer = null
+  }
+  for (const id of mysteryTimeouts) clearTimeout(id)
+  mysteryTimeouts = []
+}
+
+function hideMystery() {
+  clearMysteryTimers()
+  mysteryVisible.value = false
+}
+
+function scheduleMystery(gen, fn, delay) {
+  const id = setTimeout(() => {
+    const index = mysteryTimeouts.indexOf(id)
+    if (index >= 0) mysteryTimeouts.splice(index, 1)
+    if (gen !== mysteryGen) return
+    fn()
+  }, Math.max(0, delay))
+  mysteryTimeouts.push(id)
+  return id
+}
+
+function applyMystery(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideMystery()
+    return
+  }
+
+  // A fresh show cancels the previous reel, every pending timer and the old
+  // progress bar, so repeated payloads never stack.
+  clearMysteryTimers()
+  const gen = mysteryGen
+  const rawDuration = Number(payload.duration)
+  const durationMs = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.max(800, Math.min(60000, Math.round(rawDuration * 1000)))
+    : MYSTERY_DEFAULT_MS
+
+  let index = 0
+  mysteryLabel.value = MYSTERY_LABELS[0]
+  mysteryDurationMs.value = durationMs
+  mysteryRunId.value += 1
+  mysteryVisible.value = true
+
+  // The label reel starts fast and decelerates, like a slot machine.
+  const armCycle = (delay) => {
+    if (gen !== mysteryGen) return
+    if (mysteryCycleTimer) clearInterval(mysteryCycleTimer)
+    mysteryCycleTimer = setInterval(() => {
+      if (gen !== mysteryGen) return
+      index += 1
+      mysteryLabel.value = MYSTERY_LABELS[index % MYSTERY_LABELS.length]
+    }, delay)
+  }
+  armCycle(85)
+  if (durationMs > 1600) {
+    scheduleMystery(gen, () => armCycle(140), durationMs * 0.7)
+  }
+  if (durationMs > 3000) {
+    scheduleMystery(gen, () => armCycle(220), durationMs * 0.88)
+  }
+
+  mysteryHideTimer = setTimeout(() => {
+    mysteryHideTimer = null
+    if (gen !== mysteryGen) return
+    hideMystery()
+  }, durationMs)
+}
+
 function onMusicVolume(event) {
   const value = Math.max(0, Math.min(100, Math.round(Number(event?.target?.value ?? musicVolume.value))))
   musicVolume.value = value
@@ -719,6 +833,7 @@ onMounted(() => {
   events.on('KunetskaRaceRoulette', applyRoulette)
   events.on('KunetskaRaceCountdown', applyCountdown)
   events.on('KunetskaRaceResult', applyResult)
+  events.on('KunetskaMystery', applyMystery)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -733,7 +848,9 @@ onUnmounted(() => {
   events.off('KunetskaRaceRoulette', applyRoulette)
   events.off('KunetskaRaceCountdown', applyCountdown)
   events.off('KunetskaRaceResult', applyResult)
+  events.off('KunetskaMystery', applyMystery)
   clearRouletteTimers()
+  clearMysteryTimers()
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -1509,5 +1626,116 @@ onUnmounted(() => {
 .kru-fade-leave-to {
   opacity: 0;
   transform: scale(0.985);
+}
+
+/* ===== Mystery ("???") sphere: compact corner reel ===== */
+.kmz-panel {
+  position: fixed;
+  right: 1.1rem;
+  bottom: 1.1rem;
+  z-index: 8500;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 13rem;
+  padding: 0.55rem 0.7rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 155, 61, 0.35);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.92), rgba(9, 11, 15, 0.92));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(8px);
+  color: #e9edf3;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  pointer-events: none;
+  user-select: none;
+}
+
+.kmz-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.58rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(233, 237, 243, 0.62);
+  white-space: nowrap;
+}
+
+.kmz-dot {
+  flex: 0 0 auto;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: #ff9b3d;
+  box-shadow: 0 0 8px rgba(255, 155, 61, 0.9);
+  animation: kmz-pulse 1s ease-in-out infinite;
+}
+
+.kmz-reel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.1rem;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 155, 61, 0.28);
+  background: rgba(255, 155, 61, 0.07);
+}
+
+.kmz-value {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: #ffd46a;
+  text-shadow: 0 0 14px rgba(255, 155, 61, 0.45);
+  animation: kmz-tick 0.16s ease-out;
+}
+
+.kmz-bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.kmz-bar-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff9b3d, #ffd46a);
+  transform-origin: left center;
+  animation-name: kmz-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes kmz-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@keyframes kmz-tick {
+  0% { transform: translateY(-55%) scale(0.94); opacity: 0; filter: blur(2px); }
+  100% { transform: translateY(0) scale(1); opacity: 1; filter: blur(0); }
+}
+
+@keyframes kmz-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.kmz-fade-enter-active,
+.kmz-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.kmz-fade-enter-from,
+.kmz-fade-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
 }
 </style>

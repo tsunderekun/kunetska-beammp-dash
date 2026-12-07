@@ -2653,7 +2653,10 @@ def _sanitize_transmissions(value):
 
 
 def _sanitize_sabotage_target(value):
-    return value if value in ('random', 'self', 'first', 'second') else 'random'
+    """Public modes are random / top_self; legacy values fold into top_self."""
+    if value == 'random':
+        return 'random'
+    return 'top_self'
 
 
 def _build_events_pool_config(mod_vehicles):
@@ -2680,7 +2683,7 @@ def _build_events_pool_config(mod_vehicles):
         'dnf_broken': True,
         'checkpoints_enabled': False,
         'balance_enabled': True,
-        'sabotage_target': 'random',
+        'sabotage_target': 'top_self',
         'finish_radius': 15
     }
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -2766,7 +2769,7 @@ def write_events_settings_file(cfg):
         f"dnf_broken={'1' if cfg.get('dnf_broken', True) else '0'}",
         f"checkpoints_enabled={'1' if cfg.get('checkpoints_enabled', False) else '0'}",
         f"balance_enabled={'1' if cfg.get('balance_enabled', True) else '0'}",
-        f"sabotage_target={cfg.get('sabotage_target', 'random')}",
+        f"sabotage_target={cfg.get('sabotage_target', 'top_self')}",
         f"random_start={'1' if cfg.get('random_start', True) else '0'}",
         f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
         f"collision_mode={cfg.get('collision_mode', 'off')}",
@@ -3284,7 +3287,7 @@ def api_events_pool():
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
             'balance_enabled': bool(data.get('balance_enabled', True)),
-            'sabotage_target': _sanitize_sabotage_target(data.get('sabotage_target', 'random')),
+            'sabotage_target': _sanitize_sabotage_target(data.get('sabotage_target', 'top_self')),
             'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq') else 'disq',
             'finish_radius': _num('finish_radius', 15, 5, 150)
         }

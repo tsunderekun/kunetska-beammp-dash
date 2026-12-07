@@ -2656,9 +2656,7 @@
                 <span class="ev-field-label">Цель порчи</span>
                 <select id="ev-sabotage-target" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
                   <option value="random">Случайный игрок</option>
-                  <option value="self">Тот, кто взял сферу</option>
-                  <option value="first">1 место</option>
-                  <option value="second">2 место</option>
+                  <option value="top_self">1–2 место или сам игрок</option>
                 </select>
               </label>
               <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
@@ -4795,7 +4793,7 @@
         document.getElementById('ev-repair-mode').value = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
         document.getElementById('ev-powerup-mode').value = d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade');
         const sabotageEl = document.getElementById('ev-sabotage-target');
-        if (sabotageEl) sabotageEl.value = d.sabotage_target || 'random';
+        if (sabotageEl) sabotageEl.value = (d.sabotage_target === 'random') ? 'random' : 'top_self';
         document.getElementById('ev-random-start').checked = (d.random_start !== false);
         document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
         const balanceEl = document.getElementById('ev-balance');
@@ -5120,7 +5118,7 @@
         const repair_mode = document.getElementById('ev-repair-mode').value;
         const allow_repair = (repair_mode === 'allow');
         const powerup_mode = document.getElementById('ev-powerup-mode').value;
-        const sabotage_target = (document.getElementById('ev-sabotage-target') || {}).value || 'random';
+        const sabotage_target = (document.getElementById('ev-sabotage-target') || {}).value || 'top_self';
         const powerups_enabled = (powerup_mode !== 'off');
         const random_start = document.getElementById('ev-random-start').checked;
         const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;

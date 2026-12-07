@@ -65,7 +65,7 @@ local state = {
     dnf_broken = true,
     checkpoints_enabled = false,
     balance_enabled = true,
-    sabotage_target = "random",
+    sabotage_target = "top_self",
     finish_radius = 15,
     froam_enabled = false,
     froam_seed = 0,
@@ -248,8 +248,11 @@ local function loadSettings()
             elseif k == "balance_enabled" then
                 state.balance_enabled = (v == "1")
             elseif k == "sabotage_target" then
-                if v == "random" or v == "self" or v == "first" or v == "second" then
-                    state.sabotage_target = v
+                if v == "random" then
+                    state.sabotage_target = "random"
+                elseif v == "top_self" or v == "self" or v == "first" or v == "second" then
+                    -- top_self is the combined pool; old single-target values fold into it.
+                    state.sabotage_target = "top_self"
                 end
             end
         end
@@ -1376,28 +1379,28 @@ local function topStandingCandidates(excludePid, maxPlace)
     return candidates
 end
 
--- Target modes for "порча" spheres: random / self / first / second.
+-- Target modes for "порча" spheres:
+--   random   -> any active racer other than the caster
+--   top_self -> standings places 1 and 2 plus the caster as one deduplicated pool
 local function pickSabotageCandidates(casterPid, mode)
     local out = {}
-    if mode == "self" then
-        local c = state.participants[casterPid]
-        if c and not c.finished and not c.disq then
-            out[1] = { pid = casterPid, p = c }
+    local seen = {}
+    if mode == "top_self" then
+        local function add(pid, p)
+            if not pid or seen[pid] then return end
+            if not p or p.finished or p.disq then return end
+            seen[pid] = true
+            out[#out + 1] = { pid = pid, p = p }
         end
-        return out
-    end
-    local standings = buildStandings()
-    if mode == "first" or mode == "second" then
-        local want = (mode == "first") and 1 or 2
-        for _, item in ipairs(standings) do
-            if item.place == want and not item.p.finished and not item.p.disq then
-                out[1] = item
-                break
+        add(casterPid, state.participants[casterPid])
+        for _, item in ipairs(buildStandings()) do
+            if item.place <= 2 then
+                add(item.pid, item.p)
             end
         end
         return out
     end
-    for _, item in ipairs(standings) do
+    for _, item in ipairs(buildStandings()) do
         if item.pid ~= casterPid and not item.p.finished and not item.p.disq then
             out[#out + 1] = item
         end
@@ -1784,12 +1787,21 @@ function ke_onPowerup(playerID, data)
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
         or kind == "troll_boost" or kind == "derby_steal" then
-        local mode = state.sabotage_target or "random"
-        if kind == "derby_steal" and mode == "self" then
-            broadcast(string.format("%s хотел отжать очки у себя — не вышло.", p.name))
-            return
-        end
+        local mode = state.sabotage_target or "top_self"
         local candidates = pickSabotageCandidates(playerID, mode)
+        if kind == "derby_steal" then
+            -- Stealing from yourself is pointless: drop the caster and keep the
+            -- old "no points" message when the caster is the only option.
+            local others = {}
+            for _, c in ipairs(candidates) do
+                if c.pid ~= playerID then others[#others + 1] = c end
+            end
+            if #candidates > 0 and #others == 0 then
+                broadcast(string.format("%s хотел отжать очки у себя — не вышло.", p.name))
+                return
+            end
+            candidates = others
+        end
         if #candidates == 0 then
             p.shield_until = math.max(p.shield_until or 0, os.time() + 5)
             broadcast(string.format("%s хотел подложить свинью, но цели нет — получил щит!", p.name))
@@ -2024,7 +2036,6 @@ function ke_onVehicleEdited(playerID, vehID, data)
     if os.time() < state.grace_until then return end
     if os.time() < (p.ignore_reset_until or 0) then return end
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
-    if rmode == "checkpoint" and not state.checkpoints_enabled then rmode = "disq" end
     if rmode == "allow" then return end
     if rmode == "checkpoint" then
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
@@ -2083,7 +2094,6 @@ function ke_onVehicleReset(playerID, vehID, data)
     if os.time() < (p.ignore_reset_until or 0) then return end
     p.resets = (p.resets or 0) + 1
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
-    if rmode == "checkpoint" and not state.checkpoints_enabled then rmode = "disq" end
     if rmode == "disq" then
         p.disq = true
         MP.TriggerClientEvent(playerID, "ke_disq", "Вы дисквалифицированы за ремонт/ресет!")
@@ -2358,10 +2368,13 @@ local function processCommandLine(line)
         state.checkpoints_enabled = (line:match("^SET_CHECKPOINTS|([01])") == "1")
     elseif line:match("^SET_BALANCE|([01])") then
         state.balance_enabled = (line:match("^SET_BALANCE|([01])") == "1")
-    elseif line:match("^SET_SABOTAGE_TARGET|(%a+)") then
-        local st = line:match("^SET_SABOTAGE_TARGET|(%a+)")
-        if st == "random" or st == "self" or st == "first" or st == "second" then
-            state.sabotage_target = st
+    elseif line:match("^SET_SABOTAGE_TARGET|([%w_]+)") then
+        local st = line:match("^SET_SABOTAGE_TARGET|([%w_]+)")
+        if st == "random" then
+            state.sabotage_target = "random"
+        elseif st == "top_self" or st == "self" or st == "first" or st == "second" then
+            -- Old single-target values from a stale dashboard map to top_self.
+            state.sabotage_target = "top_self"
         end
     elseif line:match("^DNF_PLAYER|(%d+)") then
         local tPid = tonumber(line:match("^DNF_PLAYER|(%d+)"))

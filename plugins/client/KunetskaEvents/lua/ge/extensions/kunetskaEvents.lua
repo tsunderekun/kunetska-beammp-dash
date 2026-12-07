@@ -187,10 +187,9 @@ end
 
 local function updateNightTrack(dt)
     if nightTrackTimeLeft <= 0 then return end
-    local snd = nightTrackId and scenetree and scenetree.findObjectById and scenetree.findObjectById(nightTrackId)
-    if snd and getCameraTransform then
-        pcall(function() snd:setTransform(getCameraTransform()) end)
-    end
+    -- AudioMusic is a 2D bus: the source must stay unpositioned. Calling
+    -- setTransform here moves it behind/at the camera and makes the cabin
+    -- sound like a bucket, so only the timer is updated.
     nightTrackTimeLeft = nightTrackTimeLeft - dt
     if nightTrackTimeLeft <= 0 then stopNightTrack() end
 end
@@ -402,11 +401,8 @@ local function onMusicSeed(raw)
 end
 
 local function updateRaceMusic(dt)
-    -- Keep the music source at the camera so the cockpit cabin filter/occlusion
-    -- cannot make it sound like it is playing from outside the car.
-    if raceMusic.active and raceMusic.source and getCameraTransform then
-        pcall(function() raceMusic.source:setTransform(getCameraTransform()) end)
-    end
+    -- AudioMusic is a 2D bus: never call setTransform on the race source.
+    -- Positioning it at/behind the camera is what made the cabin music muddy.
     if raceMusic.saveTimer > 0 then
         raceMusic.saveTimer = raceMusic.saveTimer - dt
         if raceMusic.saveTimer <= 0 then saveRaceMusicVolume() end
@@ -612,16 +608,15 @@ local DERBY_PICKUPS = {
     "derby_armor",
     "target_flat_tire",
     "time_bonus",
-    "field_repair",
 }
 -- Nitro was removed from normal buffs: a forward impulse without steering is a trap.
 -- Joke orbs (cigarette/disco/confetti/honk) are no longer spawned in any normal
 -- pool. Their handlers and POWERUP_META stay for old/live saves and remain
 -- harmless if a server ever sends one directly.
--- field_repair is back as a repair sphere: it repairs without the checkpoint
--- rollback penalty (the server sets ignore_reset_until).
+-- field_repair no longer spawns in any pool: repairs go through the checkpoint
+-- penalty flow instead. Its handler stays for old saves that still send it.
 local BUFF_TYPES = {
-    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel", "field_repair",
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
 }
 local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
@@ -648,8 +643,8 @@ local freeRoam = {
     origin = nil,
     playerSalt = 0,
     pool = "fun",
-    pickups = { "boost", "field_repair", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
-    arcade = { "boost", "shield", "refuel", "field_repair" },
+    pickups = { "boost", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
+    arcade = { "boost", "shield", "refuel" },
     hardcore = {
         "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
         "target_jump", "target_trampoline", "target_break_panels", "target_fire",
@@ -796,12 +791,19 @@ M._mysteryColor = function()
 end
 
 M._mysteryEffects = {
-    "boost", "shield", "time_bonus", "field_repair", "clear_penalties", "refuel",
+    "boost", "shield", "time_bonus", "clear_penalties", "refuel",
     "night", "cigarette", "disco", "confetti",
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
     "flat_tire", "fire", "break_panels", "jump", "trampoline",
+    -- Real sabotage rolls: the bag in applyPowerup draws without replacement,
+    -- so the wheel can hand out targeted debuffs as well as buffs and jokes.
+    "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
+    "target_jump", "target_trampoline", "target_break_panels", "target_fire",
+    "target_flat_tire", "troll_boost",
 }
 M._mysterySoundDuration = 5.0
+-- Repair usage from the start line: two grid resets, then disqualification.
+M._repairStartChances = 0
 
 M._playMysterySound = function()
     local file = findSoundFile("art/sound/ke_mystery.ogg")
@@ -1318,6 +1320,9 @@ local function applyPowerup(pu)
         end
         M._mysteryEffect = eff
         M._mysteryAt = os.clock() + (M._mysterySoundDuration or 5.0) + 0.05
+        pcall(function()
+            guihooks.trigger("KunetskaMystery", { show = true, duration = M._mysterySoundDuration or 5.0 })
+        end)
         showToast("???", "Колесо судьбы крутится... Что выпадет?", "info", 5)
         return
     end
@@ -2199,12 +2204,17 @@ clearMarkers = function()
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
+    local mysteryWasActive = M._mysteryAt ~= nil
     M._mysteryAt = nil
     M._mysteryEffect = nil
     M._mysteryBag = nil
+    M._repairStartChances = 0
     M._fieldRepairAt = nil
     M._fieldRepairVel = nil
     if M._stopMysterySound then M._stopMysterySound() end
+    if mysteryWasActive then
+        pcall(function() guihooks.trigger("KunetskaMystery", { show = false }) end)
+    end
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
             core_groundMarkers.setPath(nil)
@@ -2911,6 +2921,7 @@ local function onPrepare(rawData)
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
     M._mysteryBag = nil
+    M._repairStartChances = 0
     M._fieldRepairAt = nil
     M._fieldRepairVel = nil
     if (mode == "race" or mode == "derby") and M._roulette and #(M._roulette.models or {}) > 0 then
@@ -3665,7 +3676,9 @@ function M.onPreRender(dt)
             local vp = veh and veh:getPosition()
             if vp then
                 if shieldTimer > 0 then
-                    debugDrawer:drawSphere(vec3(vp.x, vp.y, vp.z + 1.0), 2.4, ColorF(0.2, 0.95, 0.6, 0.25))
+                    -- Ground ring instead of a sphere: a 2.4 m translucent bubble
+                    -- around the car filled the cockpit view.
+                    debugDrawer:drawCylinder(vec3(vp.x, vp.y, vp.z + 0.1), vec3(vp.x, vp.y, vp.z + 0.35), 2.6, ColorF(0.2, 0.95, 0.6, 0.22))
                     debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 4.2),
                         "ЩИТ " .. math.ceil(shieldTimer) .. "с", ColorF(0.35, 1, 0.65, 1),
                         true, false, ColorI(0, 0, 0, 190))
@@ -3754,6 +3767,7 @@ function M.onUpdate(dt)
         M._mysteryAt = nil
         M._mysteryEffect = nil
         M._stopMysterySound()
+        pcall(function() guihooks.trigger("KunetskaMystery", { show = false }) end)
         if eff then applyPowerup({ type = eff }) end
     end
     -- Keep the field-repair gearbox type fresh, and restore the saved speed
@@ -4113,7 +4127,37 @@ end
 
 function M.ke_repair_checkpoint()
     if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
-        showToast("ШТРАФ ЗА РЕМОНТ", "Пройденных чекпоинтов нет — дисквалификация.", "warning", 4)
+        -- Nobody has passed a checkpoint yet, so this is the start line, not a
+        -- DNF. Give the driver two chances to be put back on the grid.
+        M._repairStartChances = M._repairStartChances or 0
+        if M._repairStartChances < 2 then
+            M._repairStartChances = M._repairStartChances + 1
+            local startPos = racePath.startPos
+                or (racePath.route and racePath.route[1] and racePath.route[1].pos)
+                or getOriginPos()
+            local aim = checkpoints[1] or finishPos
+            local dir = aim and (aim - startPos) or vec3(0, 1, 0)
+            dir.z = 0
+            if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+            local veh = be and be:getPlayerVehicle(0)
+            if veh and startPos then
+                local rot = quatFromDir(dir, vec3(0, 0, 1))
+                local called = false
+                if spawn and spawn.safeTeleport then
+                    called = pcall(spawn.safeTeleport, veh, startPos, rot, nil, nil, nil, nil, false)
+                end
+                if not called then
+                    pcall(function()
+                        veh:setPositionRotation(startPos.x, startPos.y, startPos.z + 0.8, rot.x, rot.y, rot.z, rot.w)
+                    end)
+                end
+            end
+            playEventSound("penalty")
+            showToast("ШТРАФ ЗА РЕМОНТ", "Возврат на старт (" .. M._repairStartChances .. "/2).", "warning", 4)
+            return
+        end
+        playEventSound("penalty")
+        showToast("ШТРАФ ЗА РЕМОНТ", "Шансы на старт закончились — дисквалификация.", "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_repair_no_checkpoint", "") end
         return
     end
