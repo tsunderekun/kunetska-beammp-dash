@@ -2663,6 +2663,26 @@ local function pushRaceResult(show)
     end)
 end
 
+local function resetRaceTransientState()
+    brokenStrikes = 0
+    brokenCheckTimer = 0
+    colSampleTimer = 0
+    lastVel = nil
+    hitCooldown = 0
+    crashCooldown = 0
+    crashSampleTimer = 0
+    prevSampleVel = nil
+    prevSampleSpeed = 0
+    tempFreezeTimer = 0
+    debuffTimer = 0
+    activeDebuffs = {}
+    shieldTimer = 0
+    pendingRepairVel = nil
+    pendingRepairTimer = 0
+    pendingPotatoTp = nil
+    potatoOutCooldown = 0
+end
+
 local function onPrepare(rawData)
     if type(rawData) ~= "string" then return end
     local parts = {}
@@ -2693,23 +2713,7 @@ local function onPrepare(rawData)
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
     checkpointsEnabled = (parts[22] == "1")
-    brokenStrikes = 0
-    brokenCheckTimer = 0
-    colSampleTimer = 0
-    lastVel = nil
-    hitCooldown = 0
-    crashCooldown = 0
-    crashSampleTimer = 0
-    prevSampleVel = nil
-    prevSampleSpeed = 0
-    tempFreezeTimer = 0
-    debuffTimer = 0
-    activeDebuffs = {}
-    shieldTimer = 0
-    pendingRepairVel = nil
-    pendingRepairTimer = 0
-    pendingPotatoTp = nil
-    potatoOutCooldown = 0
+    resetRaceTransientState()
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     elseif rawPu == "mixed" then powerupMode = "mixed"
