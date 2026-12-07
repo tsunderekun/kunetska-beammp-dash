@@ -14,6 +14,7 @@ local CMD_FILE   = "/tmp/kunetska_events_cmd.txt"
 local STATE_FILE = "/tmp/kunetska_events_state.json"
 local FUN_SETTINGS_FILE = PLUGIN_DIR .. "/fun_settings.txt"
 local FUN_STATE_FILE = "/tmp/kunetska_fun_state.json"
+local PLAYERS_FILE = "/tmp/kunetska_players.json"
 local FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 
 local FALLBACK_POOL = {
@@ -164,6 +165,20 @@ local function writeFunStateJson()
     f:write(payload)
     f:close()
     os.rename(tmp, FUN_STATE_FILE)
+end
+
+local function writePlayersJson()
+    local players = MP.GetPlayers() or {}
+    local rows = {}
+    for pid, name in pairs(players) do
+        rows[#rows + 1] = string.format('{"id":%d,"name":"%s"}',
+            tonumber(pid) or 0, jsonEscape(name))
+    end
+    table.sort(rows)
+    local f = io.open(PLAYERS_FILE, "w")
+    if not f then return end
+    f:write('{"players":[' .. table.concat(rows, ",") .. '],"updated":' .. os.time() .. '}')
+    f:close()
 end
 
 local function loadFunSettings()
@@ -614,6 +629,7 @@ function ke_onPlayerJoin(playerID)
         MP.TriggerClientEvent(playerID, "ke_music_seed", tostring(state.car_seed))
     end
     if broadcastFreeRoam then broadcastFreeRoam(playerID) end
+    writePlayersJson()
 end
 
 local function sendSessionStatsToChat(targetPid)
@@ -825,7 +841,11 @@ local function broadcast(msg)
 end
 
 broadcastFreeRoam = function(targetPid)
-    local allowed = state.froam_enabled and (state.phase == "idle" or state.phase == "finished")
+    local phaseOk = state.phase == "idle" or state.phase == "finished"
+    local spectatorOk = targetPid and targetPid > 0
+        and (state.phase == "countdown" or state.phase == "racing")
+        and not state.participants[targetPid]
+    local allowed = state.froam_enabled and (phaseOk or spectatorOk)
         and not duelState.active and not potatoState.active
     MP.TriggerClientEvent(targetPid or -1, "ke_froam", allowed and funPayload() or "off")
     writeFunStateJson()
@@ -930,33 +950,51 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     local cpFlag = state.checkpoints_enabled and "1" or "0"
 
     local slotIdx = 0
+    local selected = state.race_selection
+    local anySelected = selected and next(selected) ~= nil
+    if anySelected then
+        local onlineSelected = 0
+        for pid in pairs(players) do
+            if selected[pid] then onlineSelected = onlineSelected + 1 end
+        end
+        if onlineSelected == 0 then
+            anySelected = false
+            broadcast("Выбранные участники не в сети — стартуем со всеми.")
+        end
+    end
     for pid, pname in pairs(players) do
-        state.participants[pid] = {
-            name = pname,
-            finished = false,
-            finish_time = nil,
-            place = nil,
-            resets = 0,
-            penalty_sec = 0,
-            disq = false,
-            dist = nil,
-            damage_points = 0,
-            time_points = 0,
-            repair_points = 0,
-            score = 0,
-            hits = 0,
-            shield_until = 0,
-            shield_absorbed = 0,
-            free_repairs = 0,
-            damage_mult_until = 0,
-            damage_mult = 1,
-            derby_armor_until = 0,
-        }
-        local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
-            model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
-            state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
-        MP.TriggerClientEvent(pid, "ke_prepare", payload)
-        slotIdx = slotIdx + 1
+        if not anySelected or selected[pid] then
+            state.participants[pid] = {
+                name = pname,
+                finished = false,
+                finish_time = nil,
+                place = nil,
+                resets = 0,
+                penalty_sec = 0,
+                disq = false,
+                dist = nil,
+                damage_points = 0,
+                time_points = 0,
+                repair_points = 0,
+                score = 0,
+                hits = 0,
+                shield_until = 0,
+                shield_absorbed = 0,
+                free_repairs = 0,
+                damage_mult_until = 0,
+                damage_mult = 1,
+                derby_armor_until = 0,
+            }
+            local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
+                model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
+                state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
+            MP.TriggerClientEvent(pid, "ke_prepare", payload)
+            slotIdx = slotIdx + 1
+        end
+    end
+    -- Players left out of the race keep their free-roam spheres.
+    for pid in pairs(players) do
+        if not state.participants[pid] then broadcastFreeRoam(pid) end
     end
 
     if startInfo and startInfo.dist then
@@ -1959,6 +1997,7 @@ function ke_onPlayerDisconnect(playerID)
         writeStateJson()
         checkAllFinished()
     end
+    writePlayersJson()
 end
 
 function ke_onChatMessage(playerID, playerName, message)
@@ -2252,6 +2291,12 @@ local function processCommandLine(line)
         local radNum = tonumber(rad)
         local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
         startRace(allowRep, radNum, useRs, true)
+    elseif line:match("^SET_RACE_SELECTION|") then
+        local raw = line:match("^SET_RACE_SELECTION|(.*)$") or ""
+        state.race_selection = {}
+        for id in raw:gmatch("(%d+)") do
+            state.race_selection[tonumber(id)] = true
+        end
     elseif line:match("^START_RACE") then
         local rep, rad, rs = line:match("^START_RACE|([01])|([%d%.]+)|?([01]?)")
         local allowRep = (rep == "1")
@@ -2391,6 +2436,7 @@ function ke_onTick()
     tickNightEvent()
     tickNightTrackBroadcast()
     if tickCounter % 4 == 0 then writeFunStateJson() end
+    if tickCounter % 4 == 0 then writePlayersJson() end
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
 
     -- Check dashboard command file every 500ms. Rename first so a command
@@ -2562,6 +2608,7 @@ function ke_onInit()
     MP.CreateEventTimer("ke_tick", 500)
     writeStateJson()
     writeFunStateJson()
+    writePlayersJson()
     print("[KunetskaEvents] Server plugin initialized!")
 end
 

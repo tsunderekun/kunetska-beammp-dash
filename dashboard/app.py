@@ -2116,6 +2116,7 @@ EVENTS_POOL_CFG_PATH = os.path.join(EVENTS_DIR, 'pool_config.json')
 EVENTS_ACTIVE_POOL_PATH = os.path.join(EVENTS_DIR, 'active_pool.txt')
 EVENTS_STATE_PATH = '/tmp/kunetska_events_state.json'
 EVENTS_CMD_PATH = '/tmp/kunetska_events_cmd.txt'
+EVENTS_PLAYERS_PATH = '/tmp/kunetska_players.json'
 FUN_CONFIG_PATH = os.path.join(EVENTS_DIR, 'fun_config.json')
 FUN_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'fun_settings.txt')
 FUN_STATE_PATH = '/tmp/kunetska_fun_state.json'
@@ -2903,6 +2904,23 @@ def send_events_cmd(line):
     with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
         f.write(line.strip() + '\n')
 
+def queue_race_selection(data):
+    """Send the dashboard's participant list before a race start command."""
+    ids = data.get('player_ids') if isinstance(data, dict) else None
+    if not isinstance(ids, list):
+        # No selection supplied (older UI): clear any previous selection.
+        send_events_cmd('SET_RACE_SELECTION|')
+        return
+    clean = []
+    for value in ids:
+        try:
+            pid = int(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if pid > 0:
+            clean.append(str(pid))
+    send_events_cmd('SET_RACE_SELECTION|' + ','.join(clean))
+
 @app.route('/api/events/status')
 def api_events_status():
     state = {'phase': 'idle', 'mode': 'race', 'car_name': '', 'participants': [], 'finish_order': [], 'finish': None}
@@ -2954,6 +2972,34 @@ def api_events_status():
         'server_time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'pool_count': pool_count,
     })
+
+@app.route('/api/events/players')
+def api_events_players():
+    players = []
+    updated = None
+    try:
+        if os.path.exists(EVENTS_PLAYERS_PATH):
+            with open(EVENTS_PLAYERS_PATH, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                updated = data.get('updated')
+                raw = data.get('players')
+                if isinstance(raw, list):
+                    for item in raw:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            pid = int(item.get('id'))
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        players.append({
+                            'id': pid,
+                            'name': str(item.get('name') or pid),
+                        })
+    except Exception:
+        players = []
+    players.sort(key=lambda p: p['name'].lower())
+    return jsonify({'players': players, 'updated': updated})
 
 @app.route('/api/events/pool', methods=['GET', 'POST'])
 def api_events_pool():
@@ -3160,6 +3206,7 @@ def api_events_action():
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
+        queue_race_selection(data)
         return _queue_events_command(f"START_AUTO|{rep}|{rad}|{rs}")
 
     if action == 'start_race':
@@ -3173,6 +3220,7 @@ def api_events_action():
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
+        queue_race_selection(data)
         return _queue_events_command(f"START_RACE|{rep}|{rad}|{rs}")
 
     if action == 'start_derby':
@@ -3185,6 +3233,7 @@ def api_events_action():
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
+        queue_race_selection(data)
         return _queue_events_command(f"START_DERBY|{rep}|{rad}|{rs}")
 
     if action == 'roll_car':
@@ -3213,6 +3262,7 @@ def api_events_action():
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         if None in (mn, mx, rad):
             return _events_bad_param_response('distance or radius')
+        queue_race_selection(data)
         return _queue_events_command(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
 
     if action == 'start_random_derby':
@@ -3226,6 +3276,7 @@ def api_events_action():
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         if None in (mn, mx, rad):
             return _events_bad_param_response('distance or radius')
+        queue_race_selection(data)
         return _queue_events_command(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
 
     if action == 'stop_race':

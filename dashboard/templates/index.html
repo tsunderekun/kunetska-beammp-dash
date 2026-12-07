@@ -2626,6 +2626,16 @@
             </div>
           </div>
 
+          <div class="ev-filter-block" style="margin-bottom: 14px;">
+            <span class="ev-filter-label">Участники заезда</span>
+            <div id="ev-player-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+              <button class="btn" type="button" onclick="selectAllRacePlayers(true)">Все</button>
+              <button class="btn" type="button" onclick="selectAllRacePlayers(false)">Никого</button>
+              <span class="ev-subtle" id="ev-player-hint">Отмеченные игроки получат машину и попадут в зачёт.</span>
+            </div>
+          </div>
+
           <div class="ev-settings-grid">
             <fieldset class="ev-fieldset">
               <legend>Формат</legend>
@@ -3054,6 +3064,10 @@
       mode: 'race',
       finish: null
     };
+    let evPlayers = [];
+    let evPlayersRendered = false;
+    let evSelectedIds = new Set();
+    let evPlayersFetchAt = 0;
 
     var funFormDirty = false;
     let funConfigLoaded = false;
@@ -3161,7 +3175,7 @@
       if (tabId === 'chat') { fetchChatFeed(); }
       if (tabId === 'config') { fetchConfig(); }
       if (tabId === 'time') { fetchChronosConfig(); }
-      if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); }
+      if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
       if (tabId === 'fun') { fetchFunStatus(); }
 
@@ -5078,6 +5092,12 @@
       if (action === 'stop_potato' && !confirm('Остановить горячую картошку, если она запущена?')) return;
 
       return withBusy(btn, async () => {
+        const player_ids = selectedRacePlayers();
+        const startActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto'];
+        if (startActions.includes(action) && evPlayersRendered && player_ids && player_ids.length === 0) {
+          toast('Выбери хотя бы одного участника заезда', 'warning');
+          return;
+        }
         const repair_mode = document.getElementById('ev-repair-mode').value;
         const allow_repair = (repair_mode === 'allow');
         const random_start = document.getElementById('ev-random-start').checked;
@@ -5088,7 +5108,7 @@
           await api('/api/events/action', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action, allow_repair, random_start, radius, mode })
+            body: JSON.stringify({ action, allow_repair, random_start, radius, mode, player_ids })
           });
           toast('Команда отправлена на сервер', 'success');
           setTimeout(fetchEventsStatus, 400);
@@ -5146,6 +5166,56 @@
       return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     }
 
+    function selectedRacePlayers() {
+      if (!evPlayersRendered) return null;
+      return Array.from(evSelectedIds);
+    }
+
+    function syncRacePlayerSelection() {
+      evSelectedIds = new Set(
+        Array.from(document.querySelectorAll('.ev-player-check:checked')).map(el => String(el.value))
+      );
+    }
+
+    function selectAllRacePlayers(on) {
+      document.querySelectorAll('.ev-player-check').forEach(el => { el.checked = !!on; });
+      syncRacePlayerSelection();
+    }
+
+    function renderRacePlayers() {
+      const box = document.getElementById('ev-player-list');
+      if (!box) return;
+      if (!evPlayers.length) {
+        box.innerHTML = '<span class="ev-subtle">Нет игроков онлайн</span>';
+        evPlayersRendered = false;
+        evSelectedIds = new Set();
+        return;
+      }
+      if (!evPlayersRendered) {
+        evSelectedIds = new Set(evPlayers.map(p => String(p.id)));
+        evPlayersRendered = true;
+      }
+      const ids = new Set(evPlayers.map(p => String(p.id)));
+      Array.from(evSelectedIds).forEach(id => { if (!ids.has(id)) evSelectedIds.delete(id); });
+      box.innerHTML = evPlayers.map(p => {
+        const id = String(p.id);
+        const checked = evSelectedIds.has(id) ? ' checked' : '';
+        return '<label class="ev-check" style="display:inline-flex;align-items:center;gap:6px;margin:0;">'
+          + `<input type="checkbox" class="custom-check ev-player-check" value="${id}"${checked} onchange="syncRacePlayerSelection()">`
+          + `<span>${escapeHtml(p.name)}</span></label>`;
+      }).join('');
+    }
+
+    async function fetchEventsPlayers() {
+      try {
+        const d = await api('/api/events/players');
+        evPlayers = Array.isArray(d.players) ? d.players : [];
+        renderRacePlayers();
+      } catch (e) {
+        // Keep the last known list if the endpoint is temporarily unavailable.
+      }
+    }
+
     async function fetchEventsStatus() {
       if (eventsStatusInFlight) return;
       eventsStatusInFlight = true;
@@ -5160,6 +5230,12 @@
         evControlState.mode = st.mode || 'race';
         evControlState.finish = st.finish || null;
         applyEventsControlState();
+
+        const nowMs = Date.now();
+        if (nowMs - evPlayersFetchAt > 5000) {
+          evPlayersFetchAt = nowMs;
+          fetchEventsPlayers();
+        }
 
         const blockEl = document.getElementById('ev-phase-block');
         if (blockEl) blockEl.dataset.phase = phase;

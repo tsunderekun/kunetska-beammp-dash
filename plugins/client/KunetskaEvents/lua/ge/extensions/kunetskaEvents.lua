@@ -2808,6 +2808,7 @@ local function onPrepare(rawData)
 end
 
 local function onCountdown(val)
+    if not finishPos then return end
     if val == "GO" then
         pendingTeleport = nil
         if not finishPos then
@@ -3660,7 +3661,7 @@ function M.onUpdate(dt)
         showMsg("ФИНИШ!", 5)
         pushRaceResult(true)
         pushRaceCountdown(nil, false)
-        stopRaceMusic()
+        -- Keep the soundtrack until the whole race ends (ke_stop).
         if TriggerServerEvent then
             TriggerServerEvent("ke_arrived", "")
         end
