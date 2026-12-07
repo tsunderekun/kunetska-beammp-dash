@@ -3069,8 +3069,8 @@
       finish: null
     };
     let evPlayers = [];
-    let evPlayersRendered = false;
-    let evSelectedIds = new Set();
+    let evSelectionInitialized = false;
+    let evUnselectedIds = new Set();
     let evPlayersFetchAt = 0;
 
     var funFormDirty = false;
@@ -5101,7 +5101,7 @@
       return withBusy(btn, async () => {
         const player_ids = selectedRacePlayers();
         const startActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto'];
-        if (startActions.includes(action) && evPlayersRendered && player_ids && player_ids.length === 0) {
+        if (startActions.includes(action) && evSelectionInitialized && player_ids && player_ids.length === 0) {
           toast('Выбери хотя бы одного участника заезда', 'warning');
           return;
         }
@@ -5174,19 +5174,25 @@
     }
 
     function selectedRacePlayers() {
-      if (!evPlayersRendered) return null;
-      return Array.from(evSelectedIds);
+      if (!evSelectionInitialized) return null;
+      const ids = evPlayers.map(p => String(p.id));
+      return ids.filter(id => !evUnselectedIds.has(id));
     }
 
     function syncRacePlayerSelection() {
-      evSelectedIds = new Set(
-        Array.from(document.querySelectorAll('.ev-player-check:checked')).map(el => String(el.value))
-      );
+      evUnselectedIds = new Set();
+      document.querySelectorAll('.ev-player-check').forEach(el => {
+        if (!el.checked) evUnselectedIds.add(String(el.value));
+      });
     }
 
     function selectAllRacePlayers(on) {
       document.querySelectorAll('.ev-player-check').forEach(el => { el.checked = !!on; });
-      syncRacePlayerSelection();
+      if (on) {
+        evUnselectedIds = new Set();
+      } else {
+        evUnselectedIds = new Set(evPlayers.map(p => String(p.id)));
+      }
     }
 
     function renderRacePlayers() {
@@ -5194,19 +5200,21 @@
       if (!box) return;
       if (!evPlayers.length) {
         box.innerHTML = '<span class="ev-subtle">Нет игроков онлайн</span>';
-        evPlayersRendered = false;
-        evSelectedIds = new Set();
+        evSelectionInitialized = false;
+        evUnselectedIds = new Set();
         return;
       }
-      if (!evPlayersRendered) {
-        evSelectedIds = new Set(evPlayers.map(p => String(p.id)));
-        evPlayersRendered = true;
+      if (!evSelectionInitialized) {
+        // First non-empty list: everyone is selected by default.
+        evUnselectedIds = new Set();
+        evSelectionInitialized = true;
       }
+      // New players default to checked; only explicit unchecks are remembered.
       const ids = new Set(evPlayers.map(p => String(p.id)));
-      Array.from(evSelectedIds).forEach(id => { if (!ids.has(id)) evSelectedIds.delete(id); });
+      Array.from(evUnselectedIds).forEach(id => { if (!ids.has(id)) evUnselectedIds.delete(id); });
       box.innerHTML = evPlayers.map(p => {
         const id = String(p.id);
-        const checked = evSelectedIds.has(id) ? ' checked' : '';
+        const checked = evUnselectedIds.has(id) ? '' : ' checked';
         return '<label class="ev-check" style="display:inline-flex;align-items:center;gap:6px;margin:0;">'
           + `<input type="checkbox" class="custom-check ev-player-check" value="${id}"${checked} onchange="syncRacePlayerSelection()">`
           + `<span>${escapeHtml(p.name)}</span></label>`;
