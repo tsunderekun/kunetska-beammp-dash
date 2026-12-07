@@ -222,14 +222,20 @@ local raceMusic = {
     files = nil,
     seed = nil,
     order = nil,
-    pos = 1,
-    sourceId = nil,
-    source = nil,
     active = false,
-    checkTimer = 0,
     ducked = false,
     muted = false,
 }
+
+-- Playback lives in the HUD CEF player (HTML5 audio + XHR/blob). Lua only owns
+-- the shuffle order and the volume/mute/duck state, so it never double-plays.
+M._emitRaceMusic = function(payload)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMusic", payload)
+        end
+    end)
+end
 
 local function loadRaceMusicVolume()
     pcall(function()
@@ -279,12 +285,8 @@ local function getRaceMusicFiles()
 end
 
 local function applyRaceMusicVolume()
-    if raceMusic.source and type(raceMusic.source.setVolume) == "function" then
-        pcall(function()
-            local scale = (raceMusic.ducked and 0.25 or 1)
-            local volume = raceMusic.muted and 0 or (raceMusic.volume * scale)
-            raceMusic.source:setVolume(volume)
-        end)
+    if M._emitRaceMusic then
+        M._emitRaceMusic({ action = "volume", volume = raceMusic.volume, muted = raceMusic.muted })
     end
     if nightTrackId then
         pcall(function()
@@ -298,26 +300,16 @@ end
 
 setRaceMusicDuck = function(duck)
     raceMusic.ducked = duck and true or false
+    if M._emitRaceMusic then
+        M._emitRaceMusic({ action = "duck", ducked = raceMusic.ducked })
+    end
     applyRaceMusicVolume()
 end
 
 local function stopRaceMusic()
     raceMusic.active = false
-    raceMusic.checkTimer = 0
-    local id = raceMusic.sourceId
-    raceMusic.sourceId = nil
-    raceMusic.source = nil
-    if not id then return end
-    pcall(function()
-        local snd = scenetree and scenetree.findObjectById and scenetree.findObjectById(id)
-        if snd then
-            if type(snd.stop) == "function" then snd:stop(-1) end
-            if type(snd.setVolume) == "function" then snd:setVolume(0) end
-        end
-        if Engine and Engine.Audio and Engine.Audio.deleteSource then
-            Engine.Audio.deleteSource(id)
-        end
-    end)
+    raceMusic.order = nil
+    if M._emitRaceMusic then M._emitRaceMusic({ action = "stop" }) end
 end
 
 -- Deterministic shuffle shared by every client: the server sends the race
@@ -338,52 +330,6 @@ local function buildMusicOrder(seed, count)
     return order
 end
 
-local function playRaceMusicTrack(pos)
-    local files = getRaceMusicFiles()
-    if #files == 0 then return false end
-    if not raceMusic.order or #raceMusic.order ~= #files then
-        raceMusic.order = buildMusicOrder(raceMusic.seed or 1, #files)
-    end
-    local count = #raceMusic.order
-    pos = ((pos - 1) % count) + 1
-    raceMusic.pos = pos
-    local fileIndex = raceMusic.order[pos]
-    stopRaceMusic()
-    local file = findSoundFile(files[fileIndex])
-    if not file then return false end
-    local ok, id = pcall(function()
-        -- AudioMusic is the 2D music bus (same one as the main theme), so the
-        -- cockpit interior filter does not muffle the race soundtrack.
-        return Engine.Audio.createSource("AudioMusic", file)
-    end)
-    if not ok or not id or id == 0 then return false end
-    local snd = nil
-    pcall(function() snd = scenetree.findObjectById(id) end)
-    if not snd then
-        pcall(function() Engine.Audio.deleteSource(id) end)
-        return false
-    end
-    local started = pcall(function()
-        if type(snd.setVolume) == "function" then
-            local scale = (raceMusic.ducked and 0.25 or 1)
-            snd:setVolume(raceMusic.muted and 0 or (raceMusic.volume * scale))
-        end
-        snd:play(0) -- play once; updateRaceMusic starts the next track
-    end)
-    if not started then
-        pcall(function()
-            if type(snd.stop) == "function" then snd:stop(-1) end
-            Engine.Audio.deleteSource(id)
-        end)
-        return false
-    end
-    raceMusic.sourceId = id
-    raceMusic.source = snd
-    raceMusic.active = true
-    raceMusic.checkTimer = 0
-    return true
-end
-
 local function startRaceMusic(seed)
     if raceMusic.active then return true end
     local files = getRaceMusicFiles()
@@ -391,9 +337,57 @@ local function startRaceMusic(seed)
     if seed ~= nil then raceMusic.seed = tonumber(seed) end
     raceMusic.seed = raceMusic.seed or 1
     raceMusic.order = buildMusicOrder(raceMusic.seed, #files)
-    raceMusic.pos = 1
-    return playRaceMusicTrack(1)
+
+    -- Hand the HUD an ordered list of VFS-root paths; it XHRs each file itself.
+    local tracks = {}
+    for _, fileIndex in ipairs(raceMusic.order) do
+        local path = files[fileIndex]
+        if path then
+            path = tostring(path)
+            if path:sub(1, 1) ~= "/" then path = "/" .. path end
+            tracks[#tracks + 1] = path
+        end
+    end
+    if #tracks == 0 then return false end
+
+    raceMusic.active = true
+    if M._emitRaceMusic then
+        M._emitRaceMusic({
+            action = "start",
+            tracks = tracks,
+            volume = raceMusic.volume,
+            muted = raceMusic.muted,
+            ducked = raceMusic.ducked,
+        })
+    end
+    return true
 end
+
+-- The HUD app calls this after mounting/reloading. If a race is already
+-- playing, re-send the current shuffled playlist so a late HUD still gets music.
+function ke_musicHudReady()
+    if not raceMusic.active then return end
+    local files = getRaceMusicFiles()
+    if #files == 0 then return end
+    local tracks = {}
+    for _, fileIndex in ipairs(raceMusic.order or {}) do
+        local path = files[fileIndex]
+        if path then
+            path = tostring(path)
+            if path:sub(1, 1) ~= "/" then path = "/" .. path end
+            tracks[#tracks + 1] = path
+        end
+    end
+    if #tracks == 0 then return end
+    M._emitRaceMusic({
+        action = "start",
+        tracks = tracks,
+        volume = raceMusic.volume,
+        muted = raceMusic.muted,
+        ducked = raceMusic.ducked,
+    })
+end
+M.ke_musicHudReady = ke_musicHudReady
 
 local function onMusicSeed(raw)
     local seed = tonumber(raw)
@@ -406,35 +400,11 @@ local function onMusicSeed(raw)
 end
 
 local function updateRaceMusic(dt)
-    -- AudioMusic is a 2D bus: never call setTransform on the race source.
-    -- Positioning it at/behind the camera is what made the cabin music muddy.
+    -- Playback and track advancement live in the HUD CEF player; Lua only
+    -- persists the volume setting (debounced via saveTimer).
     if raceMusic.saveTimer > 0 then
         raceMusic.saveTimer = raceMusic.saveTimer - dt
         if raceMusic.saveTimer <= 0 then saveRaceMusicVolume() end
-    end
-    if not raceMusic.active then return end
-    raceMusic.checkTimer = raceMusic.checkTimer + dt
-    if raceMusic.checkTimer < 0.5 then return end
-    raceMusic.checkTimer = 0
-    local snd = raceMusic.source
-    if not snd then
-        stopRaceMusic()
-        return
-    end
-    local playing = true
-    pcall(function()
-        if type(snd.isPlaying) == "function" then
-            playing = snd:isPlaying()
-        end
-    end)
-    if not playing then
-        -- Skip unplayable tracks instead of killing the playlist forever.
-        local ok = playRaceMusicTrack(raceMusic.pos + 1)
-        local tries = 0
-        while not ok and tries < 3 do
-            ok = playRaceMusicTrack(raceMusic.pos + 1)
-            tries = tries + 1
-        end
     end
 end
 
@@ -558,7 +528,14 @@ end
 -- Server-driven "ДИНАСТИЯ" evening track. Uses the same 2D AudioMusic source
 -- as the night sphere, but with its own cut file.
 function M.onDynastyTrack(raw)
-    local duration = tonumber(tostring(raw or ""):match("([^|]+)")) or 22
+    -- Packet: duration|eventId. The server retries for the whole event, so a
+    -- retry that carries the same id must not restart a track already playing.
+    local duration, eventId = tostring(raw or ""):match("([^|]+)|?([^|]*)")
+    duration = tonumber(duration) or 22
+    if eventId ~= "" and eventId == M._dynastyTrackEventId and nightTrackTimeLeft > 0 then
+        return
+    end
+    M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
     if startNightTrack(duration, "art/sound/ke_dynasty.ogg") then
         showToast("ДИНАСТИЯ", "Вечер на трассе...", "info", 4)
     end
@@ -2223,7 +2200,8 @@ clearMarkers = function()
     M._balance = nil
     M._balanceNextAt = nil
     M._catchupOrb = nil
-    M._catchupNextAt = nil
+    M._catchupCpIdx = nil
+    M._dynastyTrackEventId = nil
     -- Drop any pending roulette HUD resend too.
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
@@ -2940,7 +2918,8 @@ local function onPrepare(rawData)
     M._balance = nil
     M._balanceNextAt = nil
     M._catchupOrb = nil
-    M._catchupNextAt = nil
+    M._catchupCpIdx = nil
+    M._dynastyTrackEventId = nil
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
@@ -3947,52 +3926,39 @@ function M.onUpdate(dt)
     local pos = veh:getPosition()
     if not pos then return end
 
-    -- Balance gives trailing players a catch-up SPHERE, not an automatic
-    -- impulse. The orb is local to this player, spawns ahead on the route and
-    -- only exists while they are far enough behind the leader.
-    if not derbyMode and M._balance and M._balance.mode == "chase"
-        and (M._balance.level or 0) > 0 and raceGoTime > 15 then
+    -- Balance gives trailing players a catch-up SPHERE placed on their next
+    -- checkpoint, so the orb sits on the racing line (and is collected while
+    -- passing the checkpoint) instead of spawning 120 m off-road.
+    local chasing = (not derbyMode) and M._balance
+        and M._balance.mode == "chase" and (M._balance.level or 0) > 0
+        and raceGoTime > 15
+    if checkpointsEnabled and chasing and checkpoints[currentCpIdx] then
         local level = M._balance.level
         if level > 3 then level = 3 end
-        local now = os.clock()
+        local cp = checkpoints[currentCpIdx]
+        -- Spawn only when the next checkpoint changes, so a collected orb does
+        -- not immediately respawn on the same checkpoint.
+        if M._catchupCpIdx ~= currentCpIdx then
+            M._catchupOrb = {
+                pos = vec3(cp.x, cp.y, cp.z + 1.0),
+                cpIdx = currentCpIdx,
+                active = true,
+                level = level,
+            }
+            M._catchupCpIdx = currentCpIdx
+        end
         local orb = M._catchupOrb
-        if orb then
-            if pos:distance(orb.pos) <= 3.2 then
-                M._catchupOrb = nil
-                M._catchupNextAt = now + (18 - level * 2)
-                applyPowerup({ type = "boost", catchup = true, level = level })
-            elseif now >= (orb.expiresAt or 0) then
-                M._catchupOrb = nil
-                M._catchupNextAt = now + 8
-            end
-        elseif now >= (M._catchupNextAt or 0) then
-            local target = nil
-            local route = racePath.route
-            if route and M._routeIdx then
-                local seg = route[M._routeIdx] or route[#route]
-                local ahead = (seg and seg.dist or 0) + 120
-                if ahead < (racePath.len or 0) then
-                    target = pointAtDistance(route, ahead)
-                end
-            end
-            if not target then
-                local dir = veh:getDirectionVector()
-                if dir then
-                    dir:normalize()
-                    target = pos + dir * 120
-                end
-            end
-            if target then
-                M._catchupOrb = {
-                    pos = vec3(target.x, target.y, target.z + 1.0),
-                    active = true,
-                    expiresAt = now + 12,
-                    level = level,
-                }
-            end
+        -- Same 30 m radius as the checkpoint trigger, so it cannot be missed
+        -- by a driver who simply stays on the road.
+        if orb and orb.active and pos:distance(orb.pos) <= 30 then
+            M._catchupOrb = nil
+            -- Index stays at this checkpoint: no respawn until the next one.
+            applyPowerup({ type = "boost", catchup = true, level = level })
         end
     else
+        -- Not chasing, checkpoints off, or no next checkpoint: no orb at all.
         M._catchupOrb = nil
+        M._catchupCpIdx = nil
     end
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip

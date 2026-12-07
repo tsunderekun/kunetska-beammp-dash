@@ -6,6 +6,7 @@ if not ke_uiIsMusicMuted then function ke_uiIsMusicMuted() return false end end
 if not ke_uiSetMusicVolume then function ke_uiSetMusicVolume() end end
 if not ke_uiSetMusicMuted then function ke_uiSetMusicMuted() end end
 if not ke_rouletteDone then function ke_rouletteDone() end end
+if not ke_musicHudReady then function ke_musicHudReady() end end
 
 -- registerCoreModule is deprecated in newer builds but still the reliable way
 -- to make BeamNG call onExtensionLoaded and keep the client event handlers

@@ -681,6 +681,21 @@ function ke_onPlayerJoin(playerID)
     if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
         MP.TriggerClientEvent(playerID, "ke_music_seed", tostring(state.car_seed))
     end
+    -- Late joiners during a "Династия" evening would otherwise hear nothing:
+    -- send the remaining seconds with the current event id.
+    if state.evening_until and os.time() < state.evening_until then
+        local b = state.evening_track_broadcast
+        if not b then
+            b = {
+                id = tostring(os.time()) .. "-d" .. tostring(math.random(1000, 9999)),
+                next_at = os.time() + 1,
+                until_at = state.evening_until,
+            }
+            state.evening_track_broadcast = b
+        end
+        local left = math.max(1, state.evening_until - os.time())
+        MP.TriggerClientEvent(playerID, "ke_dynasty_track", tostring(left) .. "|" .. b.id)
+    end
     if broadcastFreeRoam then broadcastFreeRoam(playerID) end
     writePlayersJson()
 end
@@ -1575,13 +1590,16 @@ local function startEveningEvent(seconds)
     state.evening_until = os.time() + (seconds or 22)
     writeChronosCommand("settime 18:30")
     local id = tostring(os.time()) .. "-d" .. tostring(math.random(1000, 9999))
+    -- Keep the retry window open for the whole event so players who are still
+    -- loading (or join later) eventually receive it.
     state.evening_track_broadcast = {
         duration = seconds or 22,
         id = id,
         next_at = os.time() + 1,
-        until_at = os.time() + 4,
+        until_at = state.evening_until,
     }
-    MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(seconds or 22) .. "|" .. id)
+    local left = math.max(1, state.evening_until - os.time())
+    MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(left) .. "|" .. id)
     broadcast(string.format("ДИНАСТИЯ! Вечер на трассе на %d сек.", seconds or 22))
 end
 
@@ -1611,7 +1629,9 @@ local function tickEveningTrackBroadcast()
     end
     if now >= b.next_at then
         b.next_at = now + 1
-        MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(b.duration) .. "|" .. b.id)
+        -- Retries carry the remaining seconds, never the original duration.
+        local left = math.max(1, (state.evening_until or now) - now)
+        MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(left) .. "|" .. b.id)
     end
 end
 
