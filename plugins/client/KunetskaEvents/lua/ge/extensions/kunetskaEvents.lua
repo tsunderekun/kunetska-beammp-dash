@@ -2063,6 +2063,9 @@ clearMarkers = function()
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
+    M._pendingSpawn = nil
+    M._rouletteDone = nil
+    M._rouletteSpawnDeadline = nil
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
             core_groundMarkers.setPath(nil)
@@ -2757,6 +2760,9 @@ local function onPrepare(rawData)
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
+    M._pendingSpawn = nil
+    M._rouletteDone = nil
+    M._rouletteSpawnDeadline = nil
     if (mode == "race" or mode == "derby") and M._roulette and #(M._roulette.models or {}) > 0 then
         -- Roulette race: repaint the car to the colour this player landed on
         -- and hand the full spin list to the HUD so it can animate it.
@@ -2764,7 +2770,13 @@ local function onPrepare(rawData)
         local pg = math.random(5, 95) / 100
         local pb = math.random(5, 95) / 100
         M._carPaint = { x = pr, y = pg, z = pb }
-        spawnOrReplaceCar(model, chosenCfg, M._carPaint)
+        -- Spawn only after the HUD roulette finishes (or after the timeout
+        -- below if the HUD app is missing).
+        M._pendingSpawn = { model = model, cfg = chosenCfg, paint = M._carPaint }
+        M._rouletteDone = nil
+        local cd = tonumber(M._roulette.cd) or 10
+        local anim = math.max(1.0, math.min(4.8, cd - 4))
+        M._rouletteSpawnDeadline = os.clock() + anim + 1.2
         local displayCfg = (cfg ~= "__random__" and cfg or "случайный")
         if cfg == "__random__" and type(chosenCfg) == "string" and chosenCfg ~= "" and chosenCfg ~= "__random__" then
             -- Show the config that actually dropped instead of the placeholder.
@@ -3579,6 +3591,18 @@ end
 
 function M.onUpdate(dt)
     local ok, err = pcall(function()
+    -- Spawn the roulette car only after the HUD finishes the spin (or after
+    -- the timeout if the HUD app is not loaded). This keeps the order:
+    -- roulette first, then the car appears.
+    if M._pendingSpawn and (M._rouletteDone or os.clock() >= (M._rouletteSpawnDeadline or 0)) then
+        local spawn = M._pendingSpawn
+        M._pendingSpawn = nil
+        M._rouletteDone = nil
+        M._rouletteSpawnDeadline = nil
+        spawnOrReplaceCar(spawn.model, spawn.cfg, spawn.paint)
+        if preStartFreeze then setVehicleFreeze(true) end
+        teleportTimer = 0
+    end
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
     updateLeaderboardHud(dt)
@@ -3827,6 +3851,11 @@ end
 
 -- Roulette spin data pushed right before ke_prepare for race/derby events:
 -- "modelsCsv|configsCsv|countdownSeconds" (CSV fields split on ';').
+function ke_rouletteDone()
+    M._rouletteDone = true
+end
+M.ke_rouletteDone = ke_rouletteDone
+
 function M.ke_roulette(raw)
     if type(raw) ~= "string" then return end
     local parts = {}

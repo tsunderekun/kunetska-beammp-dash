@@ -540,6 +540,17 @@ function hideRoulette() {
   clearRouletteTimers()
   rouletteVisible.value = false
   rouletteDone.value = false
+  notifyRouletteDone()
+}
+
+function notifyRouletteDone() {
+  // The Lua client spawns the car only after the roulette finishes; this is
+  // the acknowledgement. Guarded because the extension may not be loaded yet.
+  engineLua(
+    '(ke_rouletteDone and ke_rouletteDone()) '
+    + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.ke_rouletteDone and extensions.kunetskaEvents.ke_rouletteDone()) '
+    + 'or nil'
+  )
 }
 
 function setRouletteValue(key, value) {
@@ -658,6 +669,7 @@ function applyRoulette(payload) {
             if (gen !== rouletteGen) return
             rouletteStage.value = 3
             rouletteDone.value = true
+            notifyRouletteDone()
             rouletteHideTimer = setTimeout(() => {
               rouletteHideTimer = null
               if (gen !== rouletteGen) return
