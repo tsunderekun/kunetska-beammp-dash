@@ -65,6 +65,7 @@ local state = {
     dnf_broken = true,
     checkpoints_enabled = false,
     balance_enabled = true,
+    sabotage_target = "random",
     finish_radius = 15,
     froam_enabled = false,
     froam_seed = 0,
@@ -246,6 +247,10 @@ local function loadSettings()
                 state.powerups_enabled = (v ~= "off")
             elseif k == "balance_enabled" then
                 state.balance_enabled = (v == "1")
+            elseif k == "sabotage_target" then
+                if v == "random" or v == "self" or v == "first" or v == "second" then
+                    state.sabotage_target = v
+                end
             end
         end
     end
@@ -1371,6 +1376,35 @@ local function topStandingCandidates(excludePid, maxPlace)
     return candidates
 end
 
+-- Target modes for "порча" spheres: random / self / first / second.
+local function pickSabotageCandidates(casterPid, mode)
+    local out = {}
+    if mode == "self" then
+        local c = state.participants[casterPid]
+        if c and not c.finished and not c.disq then
+            out[1] = { pid = casterPid, p = c }
+        end
+        return out
+    end
+    local standings = buildStandings()
+    if mode == "first" or mode == "second" then
+        local want = (mode == "first") and 1 or 2
+        for _, item in ipairs(standings) do
+            if item.place == want and not item.p.finished and not item.p.disq then
+                out[1] = item
+                break
+            end
+        end
+        return out
+    end
+    for _, item in ipairs(standings) do
+        if item.pid ~= casterPid and not item.p.finished and not item.p.disq then
+            out[#out + 1] = item
+        end
+    end
+    return out
+end
+
 local function pickLeaderPid(excludePid)
     for _, item in ipairs(buildStandings()) do
         if item.pid ~= excludePid and not item.p.finished then
@@ -1750,12 +1784,15 @@ function ke_onPowerup(playerID, data)
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
         or kind == "troll_boost" or kind == "derby_steal" then
-        -- Sabotage only places 1-2 (never the caster, never place 3+).
-        -- No eligible target -> shield instead of a random lower-place hit.
-        local candidates = topStandingCandidates(playerID, 2)
+        local mode = state.sabotage_target or "random"
+        if kind == "derby_steal" and mode == "self" then
+            broadcast(string.format("%s хотел отжать очки у себя — не вышло.", p.name))
+            return
+        end
+        local candidates = pickSabotageCandidates(playerID, mode)
         if #candidates == 0 then
             p.shield_until = math.max(p.shield_until or 0, os.time() + 5)
-            broadcast(string.format("%s хотел подложить свинью, но в топ-2 нет цели — получил щит!", p.name))
+            broadcast(string.format("%s хотел подложить свинью, но цели нет — получил щит!", p.name))
             return
         end
         local now = os.time()
@@ -1820,7 +1857,11 @@ function ke_onPowerup(playerID, data)
                 payload, label = "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ"
             end
             MP.TriggerClientEvent(targetPid, "ke_target_debuff", payload)
-            broadcast(string.format("%s подложил свинью %s: %s!", p.name, tp.name, label))
+            if targetPid == playerID then
+                broadcast(string.format("%s сам наступил на порчу: %s!", p.name, label))
+            else
+                broadcast(string.format("%s подложил свинью %s: %s!", p.name, tp.name, label))
+            end
         end
     end
 end
@@ -2317,6 +2358,11 @@ local function processCommandLine(line)
         state.checkpoints_enabled = (line:match("^SET_CHECKPOINTS|([01])") == "1")
     elseif line:match("^SET_BALANCE|([01])") then
         state.balance_enabled = (line:match("^SET_BALANCE|([01])") == "1")
+    elseif line:match("^SET_SABOTAGE_TARGET|(%a+)") then
+        local st = line:match("^SET_SABOTAGE_TARGET|(%a+)")
+        if st == "random" or st == "self" or st == "first" or st == "second" then
+            state.sabotage_target = st
+        end
     elseif line:match("^DNF_PLAYER|(%d+)") then
         local tPid = tonumber(line:match("^DNF_PLAYER|(%d+)"))
         if tPid and state.participants[tPid] and not state.participants[tPid].finished and not state.participants[tPid].disq then

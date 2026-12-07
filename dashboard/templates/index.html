@@ -2652,6 +2652,18 @@
               <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
                 В дерби автоматически включается отдельный дерби-набор сфер; «Выкл» отключает сферы полностью.
               </div>
+              <label class="ev-field">
+                <span class="ev-field-label">Цель порчи</span>
+                <select id="ev-sabotage-target" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                  <option value="random">Случайный игрок</option>
+                  <option value="self">Тот, кто взял сферу</option>
+                  <option value="first">1 место</option>
+                  <option value="second">2 место</option>
+                </select>
+              </label>
+              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+                Куда попадёт эффект сфер «Порча».
+              </div>
               <label class="ev-check">
                 <input type="checkbox" id="ev-random-start" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Общий рандом-старт (1–4 км от финиша)</span>
@@ -2794,8 +2806,13 @@
                 <option value="900">до 900 л.с. (S2)</option>
               </select>
             </div>
+            <div class="ev-filter-block">
+              <span class="ev-filter-label">Коробка передач</span>
+              <div id="ev-trans-chips" class="ev-class-chips" role="group" aria-label="Коробка передач в пуле"></div>
+            </div>
           </div>
           <p id="ev-power-note" class="ev-filter-note">Лимит мощности выключен — в пул попадают все выбранные машины.</p>
+          <p id="ev-transmission-note" class="ev-filter-note">Фильтр по коробке передач выключен. Моды без данных о коробке передач не фильтруются.</p>
 
           <div class="ev-power-legend" aria-label="Классы мощности">
             <span class="ev-power-legend-title">Класс мощности:</span>
@@ -4674,6 +4691,14 @@
       {id: 'offroad', label: 'Внедорожники'},
       {id: 'other', label: 'Прочее'}
     ];
+    const EV_FALLBACK_TRANSMISSIONS = [
+      {id: 'automatic', label: 'Автомат'},
+      {id: 'manual', label: 'Механика'},
+      {id: 'cvt', label: 'Вариатор (CVT)'},
+      {id: 'dct', label: 'DCT'},
+      {id: 'sequential', label: 'Секвентальная'},
+      {id: 'other', label: 'Другая'}
+    ];
     let evFilterSaveTimer = null;
 
     function setEventsActionsEnabled(enabled) {
@@ -4769,6 +4794,8 @@
         evPoolData = d;
         document.getElementById('ev-repair-mode').value = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
         document.getElementById('ev-powerup-mode').value = d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade');
+        const sabotageEl = document.getElementById('ev-sabotage-target');
+        if (sabotageEl) sabotageEl.value = d.sabotage_target || 'random';
         document.getElementById('ev-random-start').checked = (d.random_start !== false);
         document.getElementById('ev-bomzh-filter').checked = (d.bomzh_filter !== false);
         const balanceEl = document.getElementById('ev-balance');
@@ -4784,8 +4811,10 @@
         const powerEl = document.getElementById('ev-max-power');
         if (powerEl) powerEl.value = String(d.max_power_hp || 0);
         renderPoolClassChips();
+        renderPoolTransmissionChips();
         renderEventsPool();
         renderPoolPowerNote(d.pool_stats);
+        renderPoolTransmissionNote(d.pool_stats);
         eventsPoolLoaded = true;
         const poolStats = d.pool_stats || {};
         evControlState.poolCount = Number(poolStats.active_count);
@@ -4852,6 +4881,71 @@
       updatePoolCounter();
       clearTimeout(evFilterSaveTimer);
       evFilterSaveTimer = setTimeout(() => saveEventsPool(true), 300);
+    }
+
+    function renderPoolTransmissionChips() {
+      const box = document.getElementById('ev-trans-chips');
+      if (!box) return;
+      const options = (evPoolData.transmission_options && evPoolData.transmission_options.length)
+        ? evPoolData.transmission_options
+        : EV_FALLBACK_TRANSMISSIONS;
+      const selected = new Set(
+        Array.isArray(evPoolData.transmissions)
+          ? evPoolData.transmissions
+          : options.map(t => t.id)
+      );
+      box.innerHTML = options.map(t => `
+        <label class="ev-class-chip ${selected.has(t.id) ? 'is-on' : ''}">
+          <input type="checkbox" class="ev-trans-chk" data-transmission="${escapeHtml(t.id)}"
+                 ${selected.has(t.id) ? 'checked' : ''} onchange="onPoolTransmissionFilterChange(this)">
+          <span>${escapeHtml(t.label)}</span>
+        </label>
+      `).join('');
+    }
+
+    function selectedPoolTransmissions() {
+      const chips = document.querySelectorAll('.ev-trans-chk');
+      if (!chips.length) return null; // not rendered yet -> no mask
+      return new Set(Array.from(chips)
+        .filter(chk => chk.checked)
+        .map(chk => chk.getAttribute('data-transmission')));
+    }
+
+    function onPoolTransmissionFilterChange(el) {
+      if (el && el.closest) {
+        const chip = el.closest('.ev-class-chip');
+        if (chip) chip.classList.toggle('is-on', el.checked);
+      }
+      clearTimeout(evFilterSaveTimer);
+      evFilterSaveTimer = setTimeout(() => saveEventsPool(true), 300);
+    }
+
+    function renderPoolTransmissionNote(stats) {
+      const el = document.getElementById('ev-transmission-note');
+      if (!el) return;
+      const options = (evPoolData.transmission_options && evPoolData.transmission_options.length)
+        ? evPoolData.transmission_options
+        : EV_FALLBACK_TRANSMISSIONS;
+      const selected = selectedPoolTransmissions();
+      const allIds = options.map(t => t.id);
+      const active = !!selected && allIds.some(id => !selected.has(id));
+      if (!active) {
+        el.textContent = 'Фильтр по коробке передач выключен. Моды без данных о коробке передач не фильтруются.';
+        return;
+      }
+      const labels = options.filter(t => selected.has(t.id)).map(t => t.label);
+      const s = stats || evPoolData.pool_stats || {};
+      const parts = [
+        `Коробка передач: ${labels.length ? labels.join(', ') : 'ничего не выбрано'}.`
+      ];
+      if (s.skipped_transmission_configs !== undefined) {
+        parts.push(`Отфильтровано конфигов: ${Number(s.skipped_transmission_configs) || 0}.`);
+      }
+      if (s.unknown_transmission_configs !== undefined) {
+        parts.push(`Без данных о коробке передач сохранено: ${Number(s.unknown_transmission_configs) || 0}.`);
+      }
+      parts.push('Моды без данных о коробке передач не фильтруются.');
+      el.textContent = parts.join(' ');
     }
 
     function renderPoolPowerNote(stats) {
@@ -5026,6 +5120,7 @@
         const repair_mode = document.getElementById('ev-repair-mode').value;
         const allow_repair = (repair_mode === 'allow');
         const powerup_mode = document.getElementById('ev-powerup-mode').value;
+        const sabotage_target = (document.getElementById('ev-sabotage-target') || {}).value || 'random';
         const powerups_enabled = (powerup_mode !== 'off');
         const random_start = document.getElementById('ev-random-start').checked;
         const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
@@ -5038,6 +5133,8 @@
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
+        const selectedTransmissions = selectedPoolTransmissions();
+        const transmissions = selectedTransmissions ? Array.from(selectedTransmissions) : undefined;
         const min_power_hp = parseInt((document.getElementById('ev-min-power') || {}).value || '0', 10) || 0;
         const max_power_hp = parseInt((document.getElementById('ev-max-power') || {}).value || '0', 10) || 0;
         if (max_power_hp > 0 && min_power_hp > max_power_hp) {
@@ -5049,11 +5146,12 @@
           const d = await api('/api/events/pool', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, min_power_hp, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
+            body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, allow_repair, repair_mode, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
           });
           if (!silent) toast(`Пул сохранён. Активно машин: ${d.active_count}`, 'success');
           evPoolData.pool_stats = d.pool_stats;
           renderPoolPowerNote(d.pool_stats);
+          renderPoolTransmissionNote(d.pool_stats);
           evControlState.poolCount = Number(d.active_count) || 0;
           applyEventsControlState();
           return d;

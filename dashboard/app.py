@@ -2136,6 +2136,19 @@ EVENTS_VEHICLE_CLASSES = [
 EVENTS_CLASS_LABELS = dict(EVENTS_VEHICLE_CLASSES)
 EVENTS_CLASS_KEYS = tuple(key for key, _label in EVENTS_VEHICLE_CLASSES)
 
+# Transmission types persisted in pool_config.json.  `Transmission` in
+# BeamNG's info_<config>.json is normalized case-insensitively to these keys.
+EVENTS_TRANSMISSIONS = [
+    ("automatic", "Автомат"),
+    ("manual", "Механика"),
+    ("cvt", "Вариатор (CVT)"),
+    ("dct", "DCT"),
+    ("sequential", "Секвентальная"),
+    ("other", "Другая"),
+]
+EVENTS_TRANSMISSION_LABELS = dict(EVENTS_TRANSMISSIONS)
+EVENTS_TRANSMISSION_KEYS = tuple(key for key, _label in EVENTS_TRANSMISSIONS)
+
 # Maximum-power options, in horsepower.  0 means "no limit".
 EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 
@@ -2333,6 +2346,51 @@ def _load_vanilla_power_ps():
         data = {}
     _VANILLA_POWER_CACHE['mtime'] = st.st_mtime_ns
     _VANILLA_POWER_CACHE['data'] = data
+    return data
+
+
+# Vanilla transmission types ship in the same info_<config>.json files but are
+# extracted next to the power data because the BeamMP host has no game content.
+_VANILLA_TRANSMISSION_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'vanilla_transmission.json')
+_VANILLA_TRANSMISSION_CACHE = {'mtime': None, 'data': {}}
+
+
+def _normalize_transmission(value):
+    """Map a raw Transmission value to a known key, or None if unknown."""
+    if not isinstance(value, str):
+        return None
+    key = value.strip().lower()
+    return key if key in EVENTS_TRANSMISSION_LABELS else None
+
+
+def _load_vanilla_transmission():
+    """model -> {config_name: normalized transmission} from the shipped JSON."""
+    try:
+        st = os.stat(_VANILLA_TRANSMISSION_PATH)
+    except OSError:
+        return {}
+    if _VANILLA_TRANSMISSION_CACHE['mtime'] == st.st_mtime_ns:
+        return _VANILLA_TRANSMISSION_CACHE['data']
+    try:
+        with open(_VANILLA_TRANSMISSION_PATH, 'r', encoding='utf-8') as f:
+            raw = json.load(f)
+    except Exception:
+        raw = {}
+    data = {}
+    if isinstance(raw, dict):
+        for model, configs in raw.items():
+            if not isinstance(configs, dict):
+                continue
+            clean = {}
+            for config_name, transmission in configs.items():
+                normalized = _normalize_transmission(transmission)
+                if normalized:
+                    clean[str(config_name)] = normalized
+            if clean:
+                data[str(model)] = clean
+    _VANILLA_TRANSMISSION_CACHE['mtime'] = st.st_mtime_ns
+    _VANILLA_TRANSMISSION_CACHE['data'] = data
     return data
 
 
@@ -2580,6 +2638,24 @@ def _sanitize_power_limit(value):
     return power if power in EVENTS_POWER_LIMITS else 0
 
 
+def _sanitize_transmissions(value):
+    """Return the persisted transmission mask, falling back to 'all'."""
+    if value is None:
+        return list(EVENTS_TRANSMISSION_KEYS)
+    if not isinstance(value, (list, tuple, set)):
+        return list(EVENTS_TRANSMISSION_KEYS)
+    seen = []
+    for raw in value:
+        key = _normalize_transmission(raw)
+        if key and key not in seen:
+            seen.append(key)
+    return seen
+
+
+def _sanitize_sabotage_target(value):
+    return value if value in ('random', 'self', 'first', 'second') else 'random'
+
+
 def _build_events_pool_config(mod_vehicles):
     default_vanilla = [c['model'] for c in ROULETTE_VANILLA_CARS
                        if c.get('default_enabled', True)]
@@ -2589,6 +2665,7 @@ def _build_events_pool_config(mod_vehicles):
         'enabled_vanilla': default_vanilla,
         'enabled_mods': default_mods,
         'vehicle_classes': list(EVENTS_CLASS_KEYS),
+        'transmissions': list(EVENTS_TRANSMISSION_KEYS),
         'min_power_hp': 0,
         'max_power_hp': 0,
         'allow_repair': False,
@@ -2603,6 +2680,7 @@ def _build_events_pool_config(mod_vehicles):
         'dnf_broken': True,
         'checkpoints_enabled': False,
         'balance_enabled': True,
+        'sabotage_target': 'random',
         'finish_radius': 15
     }
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -2615,6 +2693,8 @@ def _build_events_pool_config(mod_vehicles):
                     cfg['enabled_mods'] = saved['enabled_mods']
                 if 'vehicle_classes' in saved:
                     cfg['vehicle_classes'] = _sanitize_vehicle_classes(saved['vehicle_classes'])
+                if 'transmissions' in saved:
+                    cfg['transmissions'] = _sanitize_transmissions(saved['transmissions'])
                 if 'min_power_hp' in saved:
                     cfg['min_power_hp'] = _sanitize_power_limit(saved['min_power_hp'])
                 if 'max_power_hp' in saved:
@@ -2644,6 +2724,8 @@ def _build_events_pool_config(mod_vehicles):
                     cfg['checkpoints_enabled'] = bool(saved['checkpoints_enabled'])
                 if 'balance_enabled' in saved:
                     cfg['balance_enabled'] = bool(saved['balance_enabled'])
+                if 'sabotage_target' in saved:
+                    cfg['sabotage_target'] = _sanitize_sabotage_target(saved['sabotage_target'])
                 if 'finish_radius' in saved:
                     cfg['finish_radius'] = int(saved['finish_radius'])
         except Exception:
@@ -2684,6 +2766,7 @@ def write_events_settings_file(cfg):
         f"dnf_broken={'1' if cfg.get('dnf_broken', True) else '0'}",
         f"checkpoints_enabled={'1' if cfg.get('checkpoints_enabled', False) else '0'}",
         f"balance_enabled={'1' if cfg.get('balance_enabled', True) else '0'}",
+        f"sabotage_target={cfg.get('sabotage_target', 'random')}",
         f"random_start={'1' if cfg.get('random_start', True) else '0'}",
         f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
         f"collision_mode={cfg.get('collision_mode', 'off')}",
@@ -2772,6 +2855,17 @@ def _pool_min_power_limit(cfg):
     return _sanitize_power_limit(cfg.get('min_power_hp', 0))
 
 
+def _pool_transmission_mask(cfg):
+    raw = cfg.get('transmissions')
+    if raw is None:
+        return set(EVENTS_TRANSMISSION_KEYS)
+    return set(_sanitize_transmissions(raw))
+
+
+def _transmission_filter_active(cfg):
+    return _pool_transmission_mask(cfg) != set(EVENTS_TRANSMISSION_KEYS)
+
+
 def _filter_configs_by_power(configs, config_power, min_limit, max_limit):
     """Drop configs outside the hp window.
 
@@ -2800,6 +2894,29 @@ def _filter_configs_by_power(configs, config_power, min_limit, max_limit):
     return kept, skipped, unknown, unknown_skipped
 
 
+def _filter_configs_by_transmission(configs, transmission_map, allowed):
+    """Drop configs whose known transmission type is disabled.
+
+    Unknown transmissions (or a model with no data at all) are kept: we cannot
+    prove they are excluded, and silently removing a whole car would be worse.
+    """
+    kept = []
+    skipped = 0
+    unknown = 0
+    allowed = set(allowed or ())
+    mapping = transmission_map if isinstance(transmission_map, dict) else {}
+    for config_name in configs:
+        transmission = _normalize_transmission(mapping.get(config_name))
+        if transmission is None:
+            kept.append(config_name)
+            unknown += 1
+        elif transmission in allowed:
+            kept.append(config_name)
+        else:
+            skipped += 1
+    return kept, skipped, unknown
+
+
 def build_active_pool_entries(cfg, mod_vehicles):
     """Build active_pool.txt lines plus filter statistics (no file write)."""
     enabled_v = set(cfg.get('enabled_vanilla', []))
@@ -2807,6 +2924,8 @@ def build_active_pool_entries(cfg, mod_vehicles):
     allowed_classes = _pool_class_mask(cfg)
     power_limit = _pool_power_limit(cfg)
     min_power_limit = _pool_min_power_limit(cfg)
+    allowed_transmissions = _pool_transmission_mask(cfg)
+    transmission_filter_active = allowed_transmissions != set(EVENTS_TRANSMISSION_KEYS)
     lines = ['# model|display_name|comma_separated_configs']
     stats = {
         'active_count': 0,
@@ -2817,10 +2936,14 @@ def build_active_pool_entries(cfg, mod_vehicles):
         'filtered_configs': 0,
         'unknown_power_configs': 0,
         'unknown_power_skipped': 0,
+        'skipped_vehicles_transmission': 0,
+        'skipped_transmission_configs': 0,
+        'unknown_transmission_configs': 0,
         'power_limit_hp': power_limit,
         'min_power_hp': min_power_limit,
     }
     vanilla_power = _load_vanilla_power_ps()
+    vanilla_transmission = _load_vanilla_transmission()
     for vc in ROULETTE_VANILLA_CARS:
         if vc['model'] not in enabled_v:
             continue
@@ -2854,6 +2977,16 @@ def build_active_pool_entries(cfg, mod_vehicles):
                 # Pin the exact configs server-side so every client spawns the
                 # same variant instead of each rolling its own __random__.
                 configs = sorted(hp_map.keys())
+        if transmission_filter_active and configs:
+            trans_map = vanilla_transmission.get(vc['model']) or {}
+            kept, skipped, unknown = _filter_configs_by_transmission(
+                configs, trans_map, allowed_transmissions)
+            stats['skipped_transmission_configs'] += skipped
+            stats['unknown_transmission_configs'] += unknown
+            if not kept:
+                stats['skipped_vehicles_transmission'] += 1
+                continue
+            configs = kept
         safe_name = vc['name'].replace('|', ' ')
         cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
         lines.append(f"{vc['model']}|{safe_name}|{cfgs}")
@@ -2889,6 +3022,28 @@ def build_active_pool_entries(cfg, mod_vehicles):
                     or (min_power_limit > 0 and int(power_hp) < min_power_limit)):
                 stats['skipped_vehicles_power'] += 1
                 continue
+        if transmission_filter_active and configs:
+            # Mods only participate when they ship real per-config data; the
+            # scanner currently does not extract it, so they stay unknown.
+            raw_transmission = mv.get('config_transmission')
+            if not isinstance(raw_transmission, dict):
+                raw_transmission = mv.get('transmission')
+            if isinstance(raw_transmission, str):
+                normalized = _normalize_transmission(raw_transmission)
+                raw_transmission = (
+                    {config_name: normalized for config_name in configs}
+                    if normalized else {}
+                )
+            elif not isinstance(raw_transmission, dict):
+                raw_transmission = {}
+            kept, skipped, unknown = _filter_configs_by_transmission(
+                configs, raw_transmission, allowed_transmissions)
+            stats['skipped_transmission_configs'] += skipped
+            stats['unknown_transmission_configs'] += unknown
+            if not kept:
+                stats['skipped_vehicles_transmission'] += 1
+                continue
+            configs = kept
         safe_name = mv['name'].replace('|', ' ')
         cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
         lines.append(f"{mv['model']}|{safe_name}|{cfgs}")
@@ -3056,16 +3211,32 @@ def api_events_pool():
             )
         else:
             power_note = 'Фильтр мощности выключен — в пул попадают все выбранные машины.'
+        allowed_transmissions = _pool_transmission_mask(cfg)
+        if allowed_transmissions != set(EVENTS_TRANSMISSION_KEYS):
+            enabled_labels = [label for key, label in EVENTS_TRANSMISSIONS
+                              if key in allowed_transmissions]
+            transmission_note = (
+                'Фильтр по коробке передач: '
+                + (', '.join(enabled_labels) if enabled_labels else 'ничего не выбрано')
+                + '. Моды без данных о коробке передач не фильтруются.'
+            )
+        else:
+            transmission_note = ('Фильтр по коробке передач выключен — '
+                                 'в пул попадают все выбранные машины.')
         return jsonify({
             'vanilla': vanilla_list,
             'mods': mod_list,
             'classes': [{'id': key, 'label': label}
                         for key, label in EVENTS_VEHICLE_CLASSES],
             'vehicle_classes': cfg['vehicle_classes'],
+            'transmissions': cfg['transmissions'],
+            'transmission_options': [{'id': key, 'label': label}
+                                     for key, label in EVENTS_TRANSMISSIONS],
             'min_power_hp': cfg['min_power_hp'],
             'max_power_hp': cfg['max_power_hp'],
             'power_limits': list(EVENTS_POWER_LIMITS),
             'power_filter_note': power_note,
+            'transmission_filter_note': transmission_note,
             'pool_stats': pool_stats,
             'allow_repair': cfg['allow_repair'],
             'random_start': cfg['random_start'],
@@ -3079,6 +3250,7 @@ def api_events_pool():
             'dnf_broken': cfg['dnf_broken'],
             'checkpoints_enabled': cfg['checkpoints_enabled'],
             'balance_enabled': cfg['balance_enabled'],
+            'sabotage_target': cfg['sabotage_target'],
             'finish_radius': cfg['finish_radius']
         })
     else:
@@ -3098,6 +3270,7 @@ def api_events_pool():
             'enabled_vanilla': data.get('enabled_vanilla', []),
             'enabled_mods': data.get('enabled_mods', []),
             'vehicle_classes': _sanitize_vehicle_classes(data.get('vehicle_classes')),
+            'transmissions': _sanitize_transmissions(data.get('transmissions')),
             'min_power_hp': _sanitize_power_limit(data.get('min_power_hp', 0)),
             'max_power_hp': _sanitize_power_limit(data.get('max_power_hp', 0)),
             'allow_repair': bool(data.get('allow_repair', False)),
@@ -3111,6 +3284,7 @@ def api_events_pool():
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
             'balance_enabled': bool(data.get('balance_enabled', True)),
+            'sabotage_target': _sanitize_sabotage_target(data.get('sabotage_target', 'random')),
             'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq') else 'disq',
             'finish_radius': _num('finish_radius', 15, 5, 150)
         }
@@ -3137,6 +3311,7 @@ def api_events_pool():
         send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
         send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
         send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
+        send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
         return jsonify({
             'success': True,
             'active_count': pool_stats['active_count'],

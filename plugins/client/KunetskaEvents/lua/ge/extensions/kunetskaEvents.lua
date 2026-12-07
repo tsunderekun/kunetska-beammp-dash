@@ -594,11 +594,9 @@ local TARGET_PICKUPS = {
     troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
 }
 local HARDCORE_PICKUPS = {
-    "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
     "target_trampoline", "target_break_panels", "target_fire", "target_flat_tire", "troll_boost",
-    "night", "jump", "trampoline", "break_panels",
-    "flat_tire", "fire",
+    "night",
 }
 
 -- Dedicated derby pool: every row has at least one self and one targeted orb.
@@ -653,8 +651,6 @@ local freeRoam = {
     pickups = { "boost", "field_repair", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
     arcade = { "boost", "shield", "refuel", "field_repair" },
     hardcore = {
-        "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire", "flat_tire", "fire",
-        "jump", "trampoline", "break_panels",
         "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
         "target_jump", "target_trampoline", "target_break_panels", "target_fire",
         "target_flat_tire", "troll_boost",
@@ -844,6 +840,25 @@ M._stopMysterySound = function()
             Engine.Audio.deleteSource(id)
         end
     end)
+end
+
+-- Field repair needs to know automatic vs manual. The gearbox type lives in
+-- vehicle Lua, so ask the vehicle and send the result back through GELua.
+M._gearboxType = ""
+function M.setGearboxType(t)
+    M._gearboxType = tostring(t or "")
+end
+
+M._queryGearboxType = function()
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh or not veh.queueLuaCommand then return end
+    veh:queueLuaCommand([[
+        local gb = powertrain and powertrain.getDevice and powertrain.getDevice("gearbox")
+        local t = gb and gb.type or ""
+        if obj and obj.queueGameEngineLua then
+            obj:queueGameEngineLua("if extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.setGearboxType then extensions.kunetskaEvents.setGearboxType('" .. tostring(t) .. "') end")
+        end
+    ]])
 end
 
 -- ---- Temporary fire debuff ------------------------------------------------
@@ -1284,7 +1299,19 @@ local function applyPowerup(pu)
         if M._mysteryAt then return end
         local list = M._mysteryEffects
         if not list or #list == 0 then return end
-        local eff = list[math.random(1, #list)]
+        -- Draw without replacement: a full shuffled bag guarantees that the
+        -- same effect does not repeat until every effect has been seen once.
+        local bag = M._mysteryBag
+        if not bag or #bag == 0 then
+            bag = {}
+            for i = 1, #list do bag[i] = list[i] end
+            for i = #bag, 2, -1 do
+                local j = math.random(1, i)
+                bag[i], bag[j] = bag[j], bag[i]
+            end
+            M._mysteryBag = bag
+        end
+        local eff = table.remove(bag, 1)
         if not M._playMysterySound() then
             applyPowerup({ type = eff })
             return
@@ -1297,7 +1324,7 @@ local function applyPowerup(pu)
     local targetInfo = TARGET_PICKUPS[pu.type]
     if targetInfo then
         playEventSound("powerup")
-        showToast("ПОДЛОЖИЛ СВИНЬЮ!", targetInfo.label .. " — случайному сопернику!", "warning", 4)
+        showToast("ПОДЛОЖИЛ СВИНЬЮ!", targetInfo.label .. " — цель выбирает сервер.", "warning", 4)
         if TriggerServerEvent then
             if pu.froam then
                 TriggerServerEvent("ke_froam_sabotage", pu.type)
@@ -1399,7 +1426,13 @@ local function applyPowerup(pu)
     end
     playEventSound("powerup")
     if pu.type == "boost" then
-        showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
+        local level = math.max(1, math.min(3, tonumber(pu.level) or 1))
+        local impulse = pu.catchup and (8 + level * 3) or 16
+        if pu.catchup then
+            showToast("ДОГОНЯЮЩИЙ БУСТ!", string.format("Отставание %d м — рывок вперёд!", (M._balance and M._balance.gap) or 0), "success", 3)
+        else
+            showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
+        end
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -1408,7 +1441,7 @@ local function applyPowerup(pu)
                     dir:normalize()
                     -- Cluster 0 does not exist on most vehicles; use the ref node.
                     local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
-                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * 16, dir.y * 16, dir.z * 2.5)
+                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * impulse, dir.y * impulse, dir.z * (pu.catchup and 1.5 or 2.5))
                 end
             end
         end)
@@ -1428,11 +1461,22 @@ local function applyPowerup(pu)
         showToast("СТОПОР ЛИДЕРА!", "Лидер гонки заморожен на 2 сек!", "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "freeze_leader") end
     elseif pu.type == "field_repair" then
-        showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина остановлена, нейтраль. Ремонт без штрафа.", "success", 4)
+        local gb = tostring(M._gearboxType or "")
+        local isAuto = (gb == "automaticGearbox" or gb == "cvtGearbox" or gb == "dctGearbox")
+        if isAuto then
+            showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена, передача сохранена, скорость возвращена.", "success", 4)
+        else
+            showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена, нейтраль, скорость возвращена.", "success", 4)
+        end
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "field_repair") end
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
+                local v = veh:getVelocity()
+                if v then
+                    M._fieldRepairVel = vec3(v.x, v.y, v.z)
+                    M._fieldRepairAt = os.clock() + 0.25
+                end
                 -- recovery.recoverInPlace() only moves the car to the last
                 -- recovery point; safeTeleport with resetVehicle=true is the
                 -- game's own "repair vehicle here".
@@ -1443,24 +1487,13 @@ local function applyPowerup(pu)
                 elseif veh.queueLuaCommand then
                     veh:queueLuaCommand("if beamstate and beamstate.reset then beamstate.reset() end")
                 end
-                -- Field repair must stop the car and leave it in neutral.
-                local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
-                pcall(function()
-                    veh:applyClusterVelocityScaleAdd(refNode, 0, 0, 0, 0)
-                end)
                 if veh.queueLuaCommand then
-                    veh:queueLuaCommand([[
-                        if controller and controller.mainController and controller.mainController.shiftToGearIndex then
-                            controller.mainController.shiftToGearIndex(0)
-                        end
-                        if v then
-                            if v.setVelocity then
-                                v:setVelocity(vec3(0, 0, 0))
-                            elseif v.applyClusterVelocityScaleAdd then
-                                v:applyClusterVelocityScaleAdd(v:getRefNodeId() or 0, 0, 0, 0, 0)
-                            end
-                        end
-                    ]])
+                    if isAuto then
+                        -- Keep automatics in drive if the reset dumped them into N.
+                        veh:queueLuaCommand("if electrics and electrics.values and (electrics.values.gearIndex or 0) == 0 and controller and controller.mainController and controller.mainController.shiftToGearIndex then controller.mainController.shiftToGearIndex(1) end")
+                    else
+                        veh:queueLuaCommand("if controller and controller.mainController and controller.mainController.shiftToGearIndex then controller.mainController.shiftToGearIndex(0) end")
+                    end
                 end
             end
         end)
@@ -2157,6 +2190,8 @@ clearMarkers = function()
     -- Catch-up assist only lives for the duration of a race.
     M._balance = nil
     M._balanceNextAt = nil
+    M._catchupOrb = nil
+    M._catchupNextAt = nil
     -- Drop any pending roulette HUD resend too.
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
@@ -2166,6 +2201,9 @@ clearMarkers = function()
     M._rouletteSpawnDeadline = nil
     M._mysteryAt = nil
     M._mysteryEffect = nil
+    M._mysteryBag = nil
+    M._fieldRepairAt = nil
+    M._fieldRepairVel = nil
     if M._stopMysterySound then M._stopMysterySound() end
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
@@ -2259,6 +2297,9 @@ local function spawnOrReplaceCar(model, cfg, paint)
     else
         pcall(core_vehicles.spawnNewVehicle, model, opts)
     end
+    -- The new car has its own gearbox; re-query it on the next frame.
+    M._gearboxType = ""
+    M._gearboxQueryAt = 0
 end
 
 local function getOriginPos()
@@ -2861,12 +2902,17 @@ local function onPrepare(rawData)
     -- Fresh race: drop any catch-up assist / roulette HUD state from the last event.
     M._balance = nil
     M._balanceNextAt = nil
+    M._catchupOrb = nil
+    M._catchupNextAt = nil
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
+    M._mysteryBag = nil
+    M._fieldRepairAt = nil
+    M._fieldRepairVel = nil
     if (mode == "race" or mode == "derby") and M._roulette and #(M._roulette.models or {}) > 0 then
         -- Roulette race: repaint the car to the colour this player landed on
         -- and hand the full spin list to the HUD so it can animate it.
@@ -3577,6 +3623,13 @@ function M.onPreRender(dt)
                     end
                 end
             end
+            if M._catchupOrb and M._catchupOrb.active then
+                local cp = M._catchupOrb.pos
+                debugDrawer:drawSphere(cp, 1.5, ColorF(0.2, 0.75, 1.0, 0.85))
+                if not pvp or pvp:distance(cp) <= POWERUP_LABEL_RADIUS then
+                    debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 2.2), "ДОГОНЯЮЩИЙ БУСТ", ColorF(0.4, 0.9, 1.0, 1), true, false, ColorI(0, 0, 0, 180))
+                end
+            end
         end
 
         if freeRoam.enabled and not raceActive then
@@ -3703,6 +3756,33 @@ function M.onUpdate(dt)
         M._stopMysterySound()
         if eff then applyPowerup({ type = eff }) end
     end
+    -- Keep the field-repair gearbox type fresh, and restore the saved speed
+    -- after the repair reset has settled.
+    if os.clock() >= (M._gearboxQueryAt or 0) then
+        M._gearboxQueryAt = os.clock() + 10
+        M._queryGearboxType()
+    end
+    if M._fieldRepairAt and os.clock() >= M._fieldRepairAt then
+        local rv = M._fieldRepairVel
+        M._fieldRepairAt = nil
+        M._fieldRepairVel = nil
+        if rv then
+            local veh = be and be:getPlayerVehicle(0)
+            if veh then
+                local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+                pcall(function()
+                    veh:applyClusterVelocityScaleAdd(refNode, 0, rv.x, rv.y, rv.z)
+                end)
+                if veh.queueLuaCommand then
+                    pcall(function()
+                        veh:queueLuaCommand(string.format(
+                            "if v and v.setVelocity then v:setVelocity(vec3(%.3f, %.3f, %.3f)) end",
+                            rv.x, rv.y, rv.z))
+                    end)
+                end
+            end
+        end
+    end
     -- Spawn the roulette car only after the HUD finishes the spin (or after
     -- the timeout if the HUD app is not loaded). This keeps the order:
     -- roulette first, then the car appears.
@@ -3826,27 +3906,52 @@ function M.onUpdate(dt)
     local pos = veh:getPosition()
     if not pos then return end
 
-    -- Catch-up assist: a short forward nudge for a player chasing the leader.
-    -- The server only sends ke_balance while a distance race is running.
-    if raceActive and not derbyMode and M._balance and M._balance.mode == "chase"
-        and (M._balance.level or 0) > 0 and raceGoTime > 15
-        and not finishFreeze and not freezeActive and not pendingTeleport and not pendingRepairVel then
+    -- Balance gives trailing players a catch-up SPHERE, not an automatic
+    -- impulse. The orb is local to this player, spawns ahead on the route and
+    -- only exists while they are far enough behind the leader.
+    if not derbyMode and M._balance and M._balance.mode == "chase"
+        and (M._balance.level or 0) > 0 and raceGoTime > 15 then
+        local level = M._balance.level
+        if level > 3 then level = 3 end
         local now = os.clock()
-        if now >= (M._balanceNextAt or 0) then
-            local level = M._balance.level
-            if level > 3 then level = 3 end
-            M._balanceNextAt = now + (18 - level * 2)
-            local impulse = 4 + level * 2
-            pcall(function()
+        local orb = M._catchupOrb
+        if orb then
+            if pos:distance(orb.pos) <= 3.2 then
+                M._catchupOrb = nil
+                M._catchupNextAt = now + (18 - level * 2)
+                applyPowerup({ type = "boost", catchup = true, level = level })
+            elseif now >= (orb.expiresAt or 0) then
+                M._catchupOrb = nil
+                M._catchupNextAt = now + 8
+            end
+        elseif now >= (M._catchupNextAt or 0) then
+            local target = nil
+            local route = racePath.route
+            if route and M._routeIdx then
+                local seg = route[M._routeIdx] or route[#route]
+                local ahead = (seg and seg.dist or 0) + 120
+                if ahead < (racePath.len or 0) then
+                    target = pointAtDistance(route, ahead)
+                end
+            end
+            if not target then
                 local dir = veh:getDirectionVector()
                 if dir then
                     dir:normalize()
-                    local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
-                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * impulse, dir.y * impulse, dir.z * 0.5)
+                    target = pos + dir * 120
                 end
-            end)
-            showToast("ДОГОНЯЮЩИЙ БУСТ", string.format("Отставание %d м — рывок вперёд!", M._balance.gap or 0), "success", 3)
+            end
+            if target then
+                M._catchupOrb = {
+                    pos = vec3(target.x, target.y, target.z + 1.0),
+                    active = true,
+                    expiresAt = now + 12,
+                    level = level,
+                }
+            end
         end
+    else
+        M._catchupOrb = nil
     end
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip
