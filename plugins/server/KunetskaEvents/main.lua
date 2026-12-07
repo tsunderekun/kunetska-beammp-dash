@@ -51,6 +51,7 @@ local state = {
     night_track_broadcast = nil, -- retry state for synchronising ke_night_track
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     last_winner = nil,
+    prepare_payloads = {},  -- [pid] = last ke_prepare payload for late-start recovery
     pending_random_race = nil,
     random_start = true,
     pending_start_race = nil,
@@ -974,6 +975,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.race_start_time = 0
     state.grace_until = 0
     state.participants = {}
+    state.prepare_payloads = {}
     state.taken_powerups = {}
     state.leader_pid = nil
     state.finish_order = {}
@@ -1034,6 +1036,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
                 state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
             MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(model, cfg, cdSec))
             MP.TriggerClientEvent(pid, "ke_prepare", payload)
+            state.prepare_payloads[pid] = payload
             slotIdx = slotIdx + 1
         end
     end
@@ -2645,6 +2648,27 @@ function ke_onTick()
             writeStateJson()
         end
         if tickCounter % 4 == 0 then sendBalanceUpdates() end
+
+        -- Late-start recovery: a client can miss ke_prepare while the mod is
+        -- still loading/syncing. Re-send the exact prepare payload and GO.
+        if now - (state.race_start_time or now) >= 8 then
+            for pid, p in pairs(state.participants) do
+                if not p.finished and not p.disq and not p.dist
+                    and (p.prepare_resends or 0) < 5
+                    and now - (p.last_prepare_resend or 0) >= 8 then
+                    local payload = state.prepare_payloads and state.prepare_payloads[pid]
+                    if payload then
+                        p.last_prepare_resend = now
+                        p.prepare_resends = (p.prepare_resends or 0) + 1
+                        -- Empty roulette data forces an immediate car spawn.
+                        MP.TriggerClientEvent(pid, "ke_roulette", "||0")
+                        MP.TriggerClientEvent(pid, "ke_prepare", payload)
+                        MP.TriggerClientEvent(pid, "ke_countdown", "GO")
+                        MP.SendChatMessage(pid, "[Кунецка] Поздний старт: машина выдана, поехали!")
+                    end
+                end
+            end
+        end
     end
 
     -- Live standings HUD: at most one packet per second while racing, plus a
