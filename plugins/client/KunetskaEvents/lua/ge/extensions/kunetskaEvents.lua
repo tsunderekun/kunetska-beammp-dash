@@ -1907,15 +1907,17 @@ end
 local function checkpointScore(route, dist, junctionGrid, gridCell)
     local p = pointAtDistance(route, dist)
     if not p then return 1e9 end
-    -- Junction = very bad. Then take the sharpest turn in a window from
-    -- slightly behind to 70 m ahead, so a checkpoint is never placed on the
-    -- approach to a turn.
+    -- Junction = very bad. Then take the sharpest turn in a long window
+    -- ahead (220 m): at speed a checkpoint 70 m before a 90-degree corner is
+    -- still a trap, because the driver only sees the turn after the trigger.
     local score = isNearJunction(p, junctionGrid, gridCell, 30) and 1000 or 0
     local total = route[#route].dist or 0
-    for d = math.max(0, dist - 20), math.min(total, dist + 70), 10 do
-        score = score + routeTurnAngleDeg(route, d, 18)
+    local worst = 0
+    for d = math.max(0, dist - 20), math.min(total, dist + 220), 20 do
+        local ang = routeTurnAngleDeg(route, d, 20)
+        if ang > worst then worst = ang end
     end
-    return score
+    return score + worst
 end
 
 local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
@@ -1932,6 +1934,15 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
             local baseD = routeLen * (i / (cpCount + 1))
             local nextD = (i < cpCount) and (routeLen * ((i + 1) / (cpCount + 1))) or routeLen
             local maxD = math.min(routeLen - 60, nextD - 75)
+            -- If a sharp turn is close ahead, move the checkpoint past it:
+            -- the driver should turn first, then cross the trigger on a straight.
+            for d = baseD, math.min(routeLen, baseD + 220), 20 do
+                if routeTurnAngleDeg(route, d, 20) >= 35 then
+                    local shifted = d + 50
+                    if shifted <= maxD then baseD = shifted end
+                    break
+                end
+            end
             -- Pick the straightest spot between the ideal distance and the
             -- next checkpoint, instead of blindly shifting by a fixed amount.
             local bestD = baseD
