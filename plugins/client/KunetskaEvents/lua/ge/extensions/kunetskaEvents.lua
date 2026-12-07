@@ -139,7 +139,7 @@ local function stopNightTrack()
     end)
 end
 
-local function startNightTrack(duration)
+local function startNightTrack(duration, customFile)
     stopNightTrack()
     if not (Engine and Engine.Audio and Engine.Audio.createSource
         and scenetree and scenetree.findObjectById) then
@@ -147,9 +147,14 @@ local function startNightTrack(duration)
     end
 
     local file = nil
-    for _, candidate in ipairs(NIGHT_TRACK_FILES) do
-        file = findSoundFile(candidate)
-        if file then break end
+    if customFile then
+        file = findSoundFile(customFile)
+        if not file then return false end
+    else
+        for _, candidate in ipairs(NIGHT_TRACK_FILES) do
+            file = findSoundFile(candidate)
+            if file then break end
+        end
     end
     if not file then return false end
 
@@ -550,6 +555,16 @@ local function showMsg(txt, ttl)
 end
 
 
+-- Server-driven "ДИНАСТИЯ" evening track. Uses the same 2D AudioMusic source
+-- as the night sphere, but with its own cut file.
+function M.onDynastyTrack(raw)
+    local duration = tonumber(tostring(raw or ""):match("([^|]+)")) or 22
+    if startNightTrack(duration, "art/sound/ke_dynasty.ogg") then
+        showToast("ДИНАСТИЯ", "Вечер на трассе...", "info", 4)
+    end
+end
+
+
 -- ================= ARCADE POWERUPS =================
 local powerups = {}
 local shieldTimer = 0
@@ -616,7 +631,7 @@ local DERBY_PICKUPS = {
 -- field_repair no longer spawns in any pool: repairs go through the checkpoint
 -- penalty flow instead. Its handler stays for old saves that still send it.
 local BUFF_TYPES = {
-    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel", "dynasty",
 }
 local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
@@ -643,8 +658,8 @@ local freeRoam = {
     origin = nil,
     playerSalt = 0,
     pool = "fun",
-    pickups = { "boost", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline" },
-    arcade = { "boost", "shield", "refuel" },
+    pickups = { "boost", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline", "dynasty" },
+    arcade = { "boost", "shield", "refuel", "dynasty" },
     hardcore = {
         "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
         "target_jump", "target_trampoline", "target_break_panels", "target_fire",
@@ -772,6 +787,7 @@ local POWERUP_META = {
     misfire         = { label = "ТРОИТ ДВИЖОК",    color = ColorF(0.75, 0.15, 0.45, 0.6) },
     flat_tire       = { label = "ПРОКОЛ КОЛЕСА",   color = ColorF(0.6, 0.1, 0.1, 0.6) },
     fire            = { label = "ПОДЖОГ (10с)",    color = ColorF(1.0, 0.4, 0.05, 0.65) },
+    dynasty         = { label = "ДИНАСТИЯ",        color = ColorF(0.9, 0.65, 0.2, 0.7) },
     mystery         = { label = "???",             color = ColorF(0.75, 0.4, 1.0, 0.7) },
 }
 
@@ -791,7 +807,7 @@ M._mysteryColor = function()
 end
 
 M._mysteryEffects = {
-    "boost", "shield", "time_bonus", "clear_penalties", "refuel",
+    "boost", "shield", "time_bonus", "clear_penalties", "refuel", "dynasty",
     "night", "cigarette", "disco", "confetti",
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
     "flat_tire", "fire", "break_panels", "jump", "trampoline",
@@ -1373,6 +1389,17 @@ local function applyPowerup(pu)
             else
                 startNightTrack(25)
             end
+        end
+        return
+    elseif pu.type == "dynasty" then
+        playEventSound("penalty")
+        showToast("ДИНАСТИЯ!", "Вечер на трассе и трек «ДИНАСТИЯ».", "success", 4)
+        if pu.froam then
+            if M.onDynastyTrack then M.onDynastyTrack("22") end
+        elseif TriggerServerEvent then
+            TriggerServerEvent("ke_powerup", "dynasty")
+        else
+            if M.onDynastyTrack then M.onDynastyTrack("22") end
         end
         return
     elseif pu.type == "jump" then
@@ -4216,6 +4243,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_potato_tp_near", onPotatoTpNear)
         addSafeHandler("ke_music_seed", onMusicSeed)
         addSafeHandler("ke_night_track", onNightTrack)
+        addSafeHandler("ke_dynasty_track", M.onDynastyTrack)
         addSafeHandler("ke_froam", freeRoam.onConfig)
         addSafeHandler("ke_fun_action", freeRoam.onAction)
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
@@ -4252,6 +4280,7 @@ M.ke_potato_req_arena = onPotatoReqArena
 M.ke_potato_tp_near = onPotatoTpNear
 M.ke_music_seed = onMusicSeed
 M.ke_night_track = onNightTrack
+M.ke_dynasty_track = M.onDynastyTrack
 M.ke_froam = freeRoam.onConfig
 M.ke_fun_action = freeRoam.onAction
 

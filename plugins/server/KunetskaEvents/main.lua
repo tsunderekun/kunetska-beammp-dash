@@ -49,6 +49,9 @@ local state = {
     night_until = nil,      -- temporary ChronosMP night event end time
     night_restore_time = nil, -- HH:MM to restore after the night event
     night_track_broadcast = nil, -- retry state for synchronising ke_night_track
+    evening_until = nil,    -- temporary ChronosMP evening event ("Династия")
+    evening_restore_time = nil,
+    evening_track_broadcast = nil,
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     last_winner = nil,
     prepare_payloads = {},  -- [pid] = last ke_prepare payload for late-start recovery
@@ -1563,6 +1566,55 @@ local function tickNightTrackBroadcast()
     end
 end
 
+-- "Династия": evening time + a 22 s track cut. Same pattern as the night
+-- event, but with its own restore timer and client track event.
+local function startEveningEvent(seconds)
+    if not state.evening_until then
+        state.evening_restore_time = readChronosTime()
+    end
+    state.evening_until = os.time() + (seconds or 22)
+    writeChronosCommand("settime 18:30")
+    local id = tostring(os.time()) .. "-d" .. tostring(math.random(1000, 9999))
+    state.evening_track_broadcast = {
+        duration = seconds or 22,
+        id = id,
+        next_at = os.time() + 1,
+        until_at = os.time() + 4,
+    }
+    MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(seconds or 22) .. "|" .. id)
+    broadcast(string.format("ДИНАСТИЯ! Вечер на трассе на %d сек.", seconds or 22))
+end
+
+local function restoreEveningNow()
+    if not state.evening_until then return end
+    local restore = state.evening_restore_time or "12:00"
+    state.evening_until = nil
+    state.evening_restore_time = nil
+    state.evening_track_broadcast = nil
+    writeChronosCommand("settime " .. restore)
+    broadcast("Вечер закончился. Время возвращено на " .. restore .. ".")
+end
+
+local function tickEveningEvent()
+    if state.evening_until and os.time() >= state.evening_until then
+        restoreEveningNow()
+    end
+end
+
+local function tickEveningTrackBroadcast()
+    local b = state.evening_track_broadcast
+    if not b then return end
+    local now = os.time()
+    if now > b.until_at then
+        state.evening_track_broadcast = nil
+        return
+    end
+    if now >= b.next_at then
+        b.next_at = now + 1
+        MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(b.duration) .. "|" .. b.id)
+    end
+end
+
 function ke_onPosUpdate(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -1783,6 +1835,8 @@ function ke_onPowerup(playerID, data)
             until_at = os.time() + 4,
         }
         MP.TriggerClientEvent(-1, "ke_night_track", tostring(duration) .. "|" .. eventId)
+    elseif kind == "dynasty" then
+        startEveningEvent(22)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
@@ -2595,6 +2649,8 @@ function ke_onTick()
     tickCounter = tickCounter + 1
     tickNightEvent()
     tickNightTrackBroadcast()
+    tickEveningEvent()
+    tickEveningTrackBroadcast()
     if tickCounter % 4 == 0 then writeFunStateJson() end
     if tickCounter % 4 == 0 then writePlayersJson() end
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
