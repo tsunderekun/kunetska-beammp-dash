@@ -1428,28 +1428,40 @@ local function applyPowerup(pu)
         showToast("СТОПОР ЛИДЕРА!", "Лидер гонки заморожен на 2 сек!", "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "freeze_leader") end
     elseif pu.type == "field_repair" then
-        showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена на ходу без штрафа!", "success", 4)
+        showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина остановлена, нейтраль. Ремонт без штрафа.", "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "field_repair") end
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
-                local v = veh:getVelocity()
-                if v then
-                    pendingRepairVel = vec3(v.x, v.y, v.z)
-                    pendingRepairTimer = 0.15
-                end
                 -- recovery.recoverInPlace() only moves the car to the last
-                -- recovery point; it does not repair damage. safeTeleport with
-                -- resetVehicle=true is the game's own "repair vehicle here".
+                -- recovery point; safeTeleport with resetVehicle=true is the
+                -- game's own "repair vehicle here".
+                local vp = veh:getPosition()
+                if vp and spawn and spawn.safeTeleport then
+                    local rot = quatFromDir(veh:getDirectionVector())
+                    spawn.safeTeleport(veh, vp, rot, nil, nil, nil, nil, true)
+                elseif veh.queueLuaCommand then
+                    veh:queueLuaCommand("if beamstate and beamstate.reset then beamstate.reset() end")
+                end
+                -- Field repair must stop the car and leave it in neutral.
+                local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
                 pcall(function()
-                    local vp = veh:getPosition()
-                    if vp and spawn and spawn.safeTeleport then
-                        local rot = quatFromDir(veh:getDirectionVector())
-                        spawn.safeTeleport(veh, vp, rot, nil, nil, nil, nil, true)
-                    elseif veh.queueLuaCommand then
-                        veh:queueLuaCommand("if beamstate and beamstate.reset then beamstate.reset() end")
-                    end
+                    veh:applyClusterVelocityScaleAdd(refNode, 0, 0, 0, 0)
                 end)
+                if veh.queueLuaCommand then
+                    veh:queueLuaCommand([[
+                        if controller and controller.mainController and controller.mainController.shiftToGearIndex then
+                            controller.mainController.shiftToGearIndex(0)
+                        end
+                        if v then
+                            if v.setVelocity then
+                                v:setVelocity(vec3(0, 0, 0))
+                            elseif v.applyClusterVelocityScaleAdd then
+                                v:applyClusterVelocityScaleAdd(v:getRefNodeId() or 0, 0, 0, 0, 0)
+                            end
+                        end
+                    ]])
+                end
             end
         end)
     elseif pu.type == "swap_car" then
