@@ -735,7 +735,7 @@ function freeRoam.rand(state, max)
     return state, (state % max) + 1
 end
 
-function freeRoam.clear()
+function freeRoam.clear(keepBags)
     freeRoam.spheres = {}
     freeRoam.anchors = {}
     freeRoam.origin = nil
@@ -743,7 +743,10 @@ function freeRoam.clear()
     freeRoam.pickupCooldown = 0
     -- A new config/seed (or leaving free roam) gets a fresh no-repeat bag, so
     -- the next build really changes types instead of continuing the old draw.
-    M._froamBags = nil
+    -- Respawns/rebuilds pass keepBags so a session never resets the sequence.
+    if not keepBags then
+        M._froamBags = nil
+    end
     activeDebuffs = {}
 end
 
@@ -773,6 +776,10 @@ function freeRoam.onConfig(raw)
     local en, pool, seed, count, radius, respawn, interval, rev =
         t:match("^([01])|(%a+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
     if not en then return end
+    -- Only a real seed/rev/pool change starts a new no-repeat sequence. The
+    -- server may resend the same config on refresh, which must not reshuffle
+    -- the bag and hand out the same first orb again.
+    local prevSeed, prevRev, prevPool = freeRoam.seed, freeRoam.rev, freeRoam.pool
     freeRoam.enabled = (en == "1")
     if pool == "fun" or pool == "arcade" or pool == "mixed" or pool == "hardcore" then
         freeRoam.pool = pool
@@ -783,7 +790,9 @@ function freeRoam.onConfig(raw)
     freeRoam.respawn = math.max(5, math.min(300, tonumber(respawn) or 25))
     freeRoam.refreshEvery = math.max(5, math.min(300, tonumber(interval) or 30))
     freeRoam.rev = tonumber(rev) or 0
-    freeRoam.clear()
+    local unchanged = freeRoam.seed == prevSeed and freeRoam.rev == prevRev
+        and freeRoam.pool == prevPool
+    freeRoam.clear(unchanged)
     if freeRoam.enabled then freeRoam.regenerate(true) end
 end
 
@@ -884,6 +893,8 @@ M._mysteryBagForSeed = function(seed)
 end
 -- Repair usage from the start line: two grid resets, then disqualification.
 M._repairStartChances = 0
+M._repairChancesSeed = nil
+M._mysteryBagSeed = nil
 
 M._playMysterySound = function()
     local file = findSoundFile("art/sound/ke_mystery.ogg")
@@ -920,6 +931,20 @@ M._stopMysterySound = function()
         if snd and type(snd.stop) == "function" then snd:stop(-1) end
         if Engine and Engine.Audio and Engine.Audio.deleteSource then
             Engine.Audio.deleteSource(id)
+        end
+    end)
+end
+
+-- Cancel a wheel that is still spinning (recovery ke_prepare, stop, or a new
+-- race). Clears the pending effect as well, so a stale roll cannot fire after
+-- the widget was hidden, and always tears the AudioMusic source down.
+M._cancelMysteryWheel = function()
+    M._mysteryAt = nil
+    M._mysteryEffect = nil
+    if M._stopMysterySound then M._stopMysterySound() end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMystery", { show = false })
         end
     end)
 end
@@ -2375,7 +2400,9 @@ clearMarkers = function()
     M._mysteryAt = nil
     M._mysteryEffect = nil
     M._mysteryBag = nil
+    M._mysteryBagSeed = nil
     M._repairStartChances = 0
+    M._repairChancesSeed = nil
     M._fieldRepairAt = nil
     M._fieldRepairVel = nil
     -- Always tear the mystery wheel down: the sound may still be looping and
@@ -2632,6 +2659,17 @@ function freeRoam.build(origin)
 end
 
 local function onPickRandomFinish(rawData)
+    -- On foot there is no reliable origin: getOriginPos() returns (0,0,0),
+    -- which would place the finish near the world origin. Ask the server to
+    -- fall back to its own default instead of sending a bogus position.
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_send_pos", "NONE")
+        end
+        showMsg("Сядь в машину, чтобы поставить финиш!", 4)
+        return
+    end
     local mode, minDist, maxDist = "auto", 700, 3200
     if type(rawData) == "string" and rawData ~= "" then
         local m, mn, mx = rawData:match("([^|]+)|([^|]+)|([^|]+)")
@@ -2686,6 +2724,15 @@ local function onPickRandomFinish(rawData)
 end
 
 local function onPickRandomStart(rawData)
+    -- Same on-foot guard as the finish picker: without a vehicle the client
+    -- cannot validate the requested start area, so let the server decide.
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_send_start", "NONE")
+        end
+        return
+    end
     local fx, fy, fz, mn, mx = 0, 0, 0, 1000, 4000
     if type(rawData) == "string" and rawData ~= "" then
         local a, b, c, d, e = rawData:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
@@ -3052,8 +3099,9 @@ local function resetRaceTransientState()
     pendingRepairTimer = 0
     pendingPotatoTp = nil
     potatoOutCooldown = 0
-    M._mysteryAt = nil
-    M._mysteryEffect = nil
+    -- A new prepare/recovery must not leave the wheel looping or its corner
+    -- widget visible after the pending effect was cleared.
+    if M._cancelMysteryWheel then M._cancelMysteryWheel() end
 end
 
 local function onPrepare(rawData)
@@ -3093,6 +3141,10 @@ local function onPrepare(rawData)
     -- (repair start chances, debuffs, shield, crash counters).
     if not wasRacing then
         resetRaceTransientState()
+    else
+        -- Recovery while a mystery wheel is still spinning: stop the sound and
+        -- hide the widget, otherwise it keeps playing into the restarted race.
+        if M._cancelMysteryWheel then M._cancelMysteryWheel() end
     end
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
@@ -3131,10 +3183,19 @@ local function onPrepare(rawData)
     M._rouletteSpawnDeadline = nil
     M._repairDebounceAt = nil
     M._finishLockToastAt = nil
-    if not wasRacing then
-        -- Initial prepare of a new race: fresh mystery order and repair chances.
+    if not M._mysteryBag or M._mysteryBagSeed ~= seed then
+        -- Built once per race seed. A recovery ke_prepare with the same seed
+        -- keeps the bag (and its remaining draws) instead of reshuffling it.
         M._mysteryBag = M._mysteryBagForSeed(seed)
+        M._mysteryBagSeed = seed
+    end
+    if M._repairChancesSeed ~= seed then
+        -- A duplicate/recovery prepare with the same seed must not hand back
+        -- reset chances that were already used at the start line.
+        M._repairChancesSeed = seed
         M._repairStartChances = 0
+    end
+    if not wasRacing then
         M._fieldRepairAt = nil
         M._fieldRepairVel = nil
     end
@@ -4337,6 +4398,26 @@ function M.ke_balance(raw)
         parts[#parts + 1] = token
     end
     local mode = parts[1] or ""
+    -- Balance disabled by the server: tear down any chase state immediately so
+    -- a catch-up orb cannot linger on the next checkpoint (and no phantom
+    -- boost state survives). "pack" is a soft pack-race mode with no orb.
+    if mode == "off" or mode == "0" or mode == "" then
+        M._balance = nil
+        M._catchupOrb = nil
+        M._catchupCpIdx = nil
+        return
+    end
+    if mode == "pack" then
+        M._catchupOrb = nil
+        M._catchupCpIdx = nil
+        M._balance = {
+            mode = mode,
+            level = tonumber(parts[2]) or 0,
+            gap = tonumber(parts[3]) or 0,
+            place = tonumber(parts[4]) or 0,
+        }
+        return
+    end
     -- Catch-up boost is delivered by an orb placed on the next checkpoint.
     -- With checkpoints disabled there is no safe on-line place for it, so the
     -- client would show a phantom boost that never spawns. Drop the state
@@ -4347,7 +4428,14 @@ function M.ke_balance(raw)
             print("[KunetskaEvents] ke_balance chase ignored: checkpoints are disabled, no catch-up orb can be placed")
         end
         M._balance = nil
+        M._catchupOrb = nil
+        M._catchupCpIdx = nil
         return
+    end
+    if mode ~= "chase" then
+        -- Leader/pack/off: no catch-up orb belongs on the route.
+        M._catchupOrb = nil
+        M._catchupCpIdx = nil
     end
     M._balance = {
         mode = mode,
@@ -4365,6 +4453,9 @@ function M.ke_repair_checkpoint()
         return
     end
     M._repairDebounceAt = now
+    -- Never burn a start chance while the player has no vehicle to put back.
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return end
     if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
         -- Nobody has passed a checkpoint yet, so this is the start line, not a
         -- DNF. Give the driver two chances to be put back on the grid.
@@ -4378,8 +4469,7 @@ function M.ke_repair_checkpoint()
             local dir = aim and (aim - startPos) or vec3(0, 1, 0)
             dir.z = 0
             if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-            local veh = be and be:getPlayerVehicle(0)
-            if veh and startPos then
+            if startPos then
                 local rot = quatFromDir(dir, vec3(0, 0, 1))
                 local called = false
                 if spawn and spawn.safeTeleport then
@@ -4405,7 +4495,6 @@ function M.ke_repair_checkpoint()
     local dir = nextCp and (nextCp - cp) or vec3(0, 1, 0)
     dir.z = 0
     if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-    local veh = be and be:getPlayerVehicle(0)
     if veh then
         local rot = quatFromDir(dir, vec3(0, 0, 1))
         local called = false

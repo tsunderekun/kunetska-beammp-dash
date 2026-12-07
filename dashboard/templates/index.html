@@ -2300,6 +2300,7 @@
               <select id="mapSelect" aria-label="Выбор карты" class="input-field" onchange="onMapSelectChange(this.value)" style="padding: 10px 12px; font-size: 13px;">
                 <option value="">Загрузка карт...</option>
               </select>
+              <p id="map-disabled-note" class="ev-mini-note" style="display:none; margin:6px 0 0; color:#f59e0b;"></p>
             </div>
 
             <div>
@@ -2516,7 +2517,7 @@
               </div>
             </div>
             <div class="chat-compose-row">
-              <input type="text" id="chatInput" placeholder="Введите сообщение для игроков" aria-label="Сообщение в игровой чат" class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
+              <input type="text" id="chatInput" maxlength="500" placeholder="Введите сообщение для игроков" aria-label="Сообщение в игровой чат" class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
               <button class="btn btn-primary" onclick="sendChatMessage()">Отправить</button>
             </div>
             <div class="chat-presets">
@@ -2630,9 +2631,9 @@
             <span class="ev-filter-label">Участники заезда</span>
             <div id="ev-player-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
             <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
-              <button class="btn" type="button" onclick="selectAllRacePlayers(true)">Все</button>
-              <button class="btn" type="button" onclick="selectAllRacePlayers(false)">Никого</button>
-              <span class="ev-subtle" id="ev-player-hint">Отмеченные игроки получат машину и попадут в зачёт.</span>
+              <button class="btn" type="button" onclick="selectAllRacePlayers(true)" title="Отметить всех игроков онлайн">Все</button>
+              <button class="btn" type="button" onclick="selectAllRacePlayers(false)" title="Снять всех участников. Запуск с пустым списком заблокирован — выбери хотя бы одного игрока.">Снять всех</button>
+              <span class="ev-subtle" id="ev-player-hint">Отмеченные игроки получат машину и попадут в зачёт. Без выбранных игроков старт заблокирован.</span>
             </div>
           </div>
 
@@ -2767,7 +2768,11 @@
         <div class="card">
           <div class="card-title">
             <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано / в пуле <span id="ev-pool-in-pool">—</span>)</span>
-            <div style="display:flex; gap:8px;">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <label class="ev-check" style="font-size:11px; color:var(--text-muted);" title="Разрешает сохранить пул без машин. Заезд без машин запускается только после отдельного подтверждения.">
+                <input type="checkbox" id="ev-allow-empty" class="custom-check" onchange="onAllowEmptyChange(this)">
+                <span>Разрешить пустой пул</span>
+              </label>
               <button class="btn btn-sm" id="ev-save-pool-btn" data-ev-action onclick="saveEventsPool(false, this)">Сохранить пул</button>
             </div>
           </div>
@@ -3100,7 +3105,7 @@
     var funFormDirty = false;
     let funConfigLoaded = false;
     let funStatusInFlight = false;
-    const funControlState = { online: false, phase: 'idle', freeRoam: false, spheres: 0 };
+    const funControlState = { online: false, phase: 'idle', freeRoam: false, active: false, spheres: 0, spectators: 0 };
 
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
@@ -3540,6 +3545,13 @@
 
     // ================= TIME LOGIC =================
     async function setTimeVal(val) {
+      val = String(val || '').trim();
+      // The backend accepts only a bare HH:MM; reject before hitting the API
+      // so a typo/paste cannot reach the Chronos command file.
+      if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(val)) {
+        toast('Неверное время. Ожидается HH:MM (00:00–23:59).', 'error');
+        return false;
+      }
       const gap = timeGapMinutes(currentInGameTime, val);
       if (gap > 60) {
         const ok = confirm(`Перевести время с ${currentInGameTime} на ${val}? Скачок ${gap} мин.`);
@@ -3656,6 +3668,7 @@
     // ================= MAPS LOGIC =================
     let mapsCache = {current_map: '', stock_maps: [], mod_maps: []};
     const MAP_PREVIEW_PLACEHOLDER = '/static/img/placeholder-map.svg';
+    const MAP_PATH_RE = /^\/levels\/[A-Za-z0-9_.-]+\/info\.json$/;
 
     function findMapEntry(key) {
       if (!key) return null;
@@ -3725,6 +3738,20 @@
           }
         }
 
+        const disabledNote = document.getElementById('map-disabled-note');
+        if (disabledNote) {
+          const disabledModMaps = (d.mod_maps || [])
+            .filter(m => m && m.enabled === false);
+          if (disabledModMaps.length > 0) {
+            disabledNote.style.display = 'block';
+            disabledNote.textContent = `Скрыто карт из отключённых модов: ${disabledModMaps.length}. `
+              + 'Включите мод во вкладке «Моды», чтобы его карта появилась в списке.';
+          } else {
+            disabledNote.style.display = 'none';
+            disabledNote.textContent = '';
+          }
+        }
+
         const stockGroup = document.createElement('optgroup');
         stockGroup.label = 'СТАНДАРТНЫЕ КАРТЫ BEAMNG';
         d.stock_maps.forEach(m => {
@@ -3748,6 +3775,9 @@
     async function applySelectedMap() {
       const mapPath = document.getElementById('customMapInput').value.trim();
       if (!mapPath) return toast('Укажите путь к карте', 'error');
+      if (!MAP_PATH_RE.test(mapPath)) {
+        return toast('Неверный путь. Ожидается /levels/<имя>/info.json без кавычек и переводов строк.', 'error');
+      }
       const restart = document.getElementById('restartAfterMapChange').checked;
       if (!confirm(`Установить карту "${formatMapName(mapPath)}"${restart ? ' и перезагрузить сервер' : ''}?`)) return;
 
@@ -3758,14 +3788,16 @@
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({map: mapPath, restart})
         });
-        const d = await res.json();
-        if (d.success) {
-          toast('Карта успешно установлена!', 'success');
-          fetchMaps();
-          setTimeout(updateStatus, 1500);
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.success) {
+          toast(d.error || `Не удалось установить карту (${res.status})`, 'error');
+          return;
         }
+        toast('Карта успешно установлена!', 'success');
+        fetchMaps();
+        setTimeout(updateStatus, 1500);
       } catch (e) {
-        toast('Ошибка применения карты', 'error');
+        toast(`Ошибка применения карты: ${e.message}`, 'error');
       }
     }
 
@@ -4605,8 +4637,17 @@
 
     async function sendChatMessage() {
       const inp = document.getElementById('chatInput');
-      const msg = inp.value.trim();
+      // Newlines/control chars would allow a second server command; keep the
+      // payload on one line and within the backend limit.
+      const msg = String(inp.value || '')
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
       if (!msg) return;
+      if (msg.length > 500) {
+        toast('Сообщение длиннее 500 символов — сократите его', 'warning');
+        return;
+      }
       try {
         await api('/api/chat', {
           method: 'POST',
@@ -4834,7 +4875,9 @@
         if (!poolLoaded) hint = 'Пул машин загружается.';
         else if (saving) hint = 'Сохранение настроек пула…';
         else if (!online) hint = 'Сервер не в сети — запуск недоступен.';
-        else if (poolCount <= 0) hint = 'В пуле нет машин — отметьте и сохраните хотя бы одну.';
+        else if (poolCount <= 0) hint = allowEmptyPool()
+          ? 'Пул пуст — старт без машин потребует подтверждения.'
+          : 'В пуле нет машин — отметьте и сохраните хотя бы одну.';
         else if (!finishReady) hint = 'Точка финиша не задана — выберите рандом-финиш или задайте финиш.';
         else if (phaseBusy) hint = phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
         hintEl.textContent = hint;
@@ -5134,6 +5177,9 @@
     }
 
     function powerTextHtml(obj) {
+      if (obj && obj.has_power_data === false) {
+        return '<span style="color:#f59e0b;" title="В данных панели нет мощности для этой машины — фильтр по л.с. её не учитывает.">нет данных</span>';
+      }
       const max = obj.power_max_hp ?? obj.power_hp;
       if (!max) {
         return '<span style="color:#94a3b8;" title="Нет info-файлов мощности — конфиги не фильтруются по л.с.">мощность ?</span>';
@@ -5185,6 +5231,7 @@
               <span>${escapeHtml(v.class_label || 'Прочее')}</span>
               ${powerBadgeHtml(v)}
               ${powerTextHtml(v)}
+              ${v.has_transmission_data === false ? '<span style="color:#f59e0b;" title="Нет данных о коробке передач — фильтр по КПП для этой машины не применяется.">КПП ?</span>' : ''}
             </div>
           </div>
         </label>
@@ -5239,6 +5286,21 @@
 
     let evSaveQueued = false;
 
+    function allowEmptyPool() {
+      const el = document.getElementById('ev-allow-empty');
+      return !!(el && el.checked);
+    }
+
+    function onAllowEmptyChange(el) {
+      if (!el || !el.checked) return;
+      const ok = confirm(
+        'Сохранить пул без машин?\n\n'
+        + 'Рулетка не сможет выдать машину, а заезд без машин запускается '
+        + 'только отдельным подтверждением.'
+      );
+      if (!ok) el.checked = false;
+    }
+
     async function saveEventsPool(silent, btn) {
       const modGridEmpty = document.querySelectorAll('.ev-mod-chk').length === 0;
       const vanGridEmpty = document.querySelectorAll('.ev-van-chk').length === 0;
@@ -5264,6 +5326,13 @@
       const run = async () => {
         const enabled_mods = Array.from(document.querySelectorAll('.ev-mod-chk:checked')).map(c => c.getAttribute('data-id'));
         const enabled_vanilla = Array.from(document.querySelectorAll('.ev-van-chk:checked')).map(c => c.getAttribute('data-model'));
+        if (enabled_mods.length === 0 && enabled_vanilla.length === 0 && !allowEmptyPool()) {
+          // Keep the UI in sync with the pool the server actually has instead
+          // of silently leaving the disk one empty.
+          toast('Пул пуст — отметьте хотя бы одну машину или включите «Разрешить пустой пул».', 'warning');
+          try { await fetchEventsPool(); } catch (_) { /* already toasted */ }
+          return null;
+        }
         const repair_mode = document.getElementById('ev-repair-mode').value;
         const allow_repair = (repair_mode === 'allow');
         const powerup_mode = document.getElementById('ev-powerup-mode').value;
@@ -5301,7 +5370,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;
@@ -5383,8 +5452,11 @@
           return;
         }
         if (Number(evControlState.poolCount) <= 0) {
-          toast('В пуле нет машин — отметьте и сохраните хотя бы одну', 'warning');
-          return;
+          if (!allowEmptyPool()) {
+            toast('В пуле нет машин — отметьте и сохраните хотя бы одну', 'warning');
+            return;
+          }
+          if (!confirm('В пуле нет машин. Запустить заезд без машин?')) return;
         }
         if (phaseBusy) {
           toast('Заезд уже идёт — сначала остановите текущий', 'warning');
@@ -5700,21 +5772,30 @@
         funControlState.online = !!d.online;
         funControlState.phase = phase;
         funControlState.freeRoam = !!d.free_roam;
+        funControlState.active = !!d.active;
         funControlState.spheres = Number(d.spheres_active) || 0;
+        const spectators = d.online ? (Number(d.spectators) || 0) : 0;
+        funControlState.spectators = spectators;
         if (!funConfigLoaded && !funFormDirty) applyFunConfigToForm(cfg);
         setFunStat('fun-stat-online', d.online ? 'on' : 'off', d.online ? 'В сети' : 'Не в сети');
         setFunStat('fun-stat-phase', phase === 'racing' ? 'warn' : 'idle',
           EVENT_PHASE_LABELS[phase] || 'Ожидание');
-        setFunStat('fun-stat-freeroam', d.free_roam ? 'on' : 'off',
-          d.free_roam ? 'Активен' : 'Не активен');
+        // During a race non-participants may still roam: show them as
+        // spectators instead of a flat "free roam is off".
+        const freeRoamText = d.free_roam
+          ? 'Активен'
+          : (spectators > 0 ? `Наблюдатели: ${spectators}` : 'Не активен');
+        setFunStat('fun-stat-freeroam', d.free_roam ? 'on' : (spectators > 0 ? 'warn' : 'off'), freeRoamText);
         const enabled = !!cfg.enabled;
         let sphereText = 'Выключены';
         if (enabled) {
-          sphereText = d.free_roam ? `${funControlState.spheres} активн.` : 'Ждут свободного рума';
+          sphereText = d.active
+            ? `${funControlState.spheres} активн.`
+            : (spectators > 0 ? 'Только у наблюдателей' : 'Ждут свободного рума');
         }
-        setFunStat('fun-stat-spheres', enabled && d.free_roam ? 'on' : (enabled ? 'warn' : 'off'), sphereText);
+        setFunStat('fun-stat-spheres', enabled && d.active ? 'on' : (enabled ? 'warn' : 'off'), sphereText);
         const badge = document.getElementById('nav-fun-badge');
-        if (badge) badge.textContent = enabled && d.free_roam ? String(funControlState.spheres) : 'Выкл';
+        if (badge) badge.textContent = enabled && d.active ? String(funControlState.spheres) : 'Выкл';
         const upd = document.getElementById('fun-updated-at');
         if (upd) upd.textContent = d.server_updated
           ? `обновлено ${d.server_updated}`

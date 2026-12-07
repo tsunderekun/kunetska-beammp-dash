@@ -531,14 +531,6 @@ def _player_count():
         return len(players), 'players_file'
     return 0, 'unavailable'
 
-def send_chronos_cmd(line):
-    try:
-        with open(CMD_TXT_PATH, 'w') as f:
-            f.write(line.strip() + '\n')
-        return True
-    except Exception:
-        return False
-
 def parse_toml_simple(filepath):
     data = {}
     if not os.path.exists(filepath):
@@ -554,20 +546,109 @@ def parse_toml_simple(filepath):
             data[k] = v
     return data
 
+
+def get_server_config():
+    """Flat key -> raw value view of ServerConfig.toml (empty if unreadable)."""
+    try:
+        return parse_toml_simple(CONFIG_PATH)
+    except Exception:
+        return {}
+
+
+def server_display_name(default='Kunetska BeamMP'):
+    """BeamMP server name for generated scripts, flattened to one safe line."""
+    try:
+        raw = get_server_config().get('Name')
+    except Exception:
+        raw = None
+    if not isinstance(raw, str):
+        return default
+    name = re.sub(r'[\r\n\t]+', ' ', raw).strip().strip('"\'')
+    name = re.sub(r'\s{2,}', ' ', name).strip()
+    return name[:80] or default
+
+
+_TOML_KEY_RE = re.compile(r'[A-Za-z0-9_.\-]+')
+_MAP_PATH_RE = re.compile(r'/levels/[A-Za-z0-9_.\-]+/info\.json')
+
+
+def _is_safe_map_path(value):
+    """True for a plain stock/mod map path that can be written to TOML."""
+    if not isinstance(value, str):
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return False
+    text = value.strip()
+    if not text or len(text) > 256:
+        return False
+    if any(ch in text for ch in ('"', '\\', '\r', '\n', '\t', '|', '`')):
+        return False
+    return _MAP_PATH_RE.fullmatch(text) is not None
+
+
+def _known_enabled_map_paths():
+    """Map paths the server can actually load: stock maps + enabled mod maps."""
+    paths = {item['path'] for item in STOCK_MAPS}
+    try:
+        for entry in scan_mod_maps():
+            if entry.get('enabled'):
+                paths.add(entry['path'])
+    except Exception:
+        app.logger.exception('map list failed while validating map path')
+    return paths
+
+
 def set_toml_key(filepath, key, value):
+    """Set a scalar TOML key atomically.
+
+    Only a plain identifier key and a single-line value without TOML string
+    metacharacters are accepted, so a caller cannot inject a new key/value or
+    a ``"`` that closes the string early.
+    """
+    if not isinstance(key, str) or not _TOML_KEY_RE.fullmatch(key):
+        return False
+    if not isinstance(value, str):
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return False
+    value = value.strip()
+    if not value or len(value) > 256:
+        return False
+    if any(ch in value for ch in ('"', '\\', '\r', '\n', '\t')):
+        return False
     if not os.path.exists(filepath):
         return False
-    with open(filepath, 'r', encoding='utf-8') as f:
-        content = f.read()
-    pattern = rf'^{key}\s*=.*$'
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            content = f.read()
+    except OSError:
+        return False
+    pattern = rf'^{re.escape(key)}\s*=.*$'
     new_line = f'{key} = "{value}"'
     if re.search(pattern, content, flags=re.MULTILINE):
-        new_content = re.sub(pattern, new_line, content, flags=re.MULTILINE)
+        new_content = re.sub(pattern, lambda _m: new_line, content, flags=re.MULTILINE)
     else:
         new_content = content + f'\n{new_line}\n'
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(new_content)
+    try:
+        _atomic_write_text(filepath, new_content)
+    except OSError:
+        return False
     return True
+
+
+def send_chronos_cmd(line):
+    """Write one Chronos command line; control characters cannot add commands."""
+    if not isinstance(line, str):
+        return False
+    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', line).strip()
+    if not text or len(text) > 600:
+        return False
+    try:
+        with open(CMD_TXT_PATH, 'w', encoding='utf-8') as f:
+            f.write(text + '\n')
+        return True
+    except Exception:
+        return False
 
 def scan_mod_maps():
     mod_maps = []
@@ -1209,7 +1290,7 @@ def _status_race_snapshot():
 
 def _status_fun_snapshot(online=False):
     """Compact free-roam/fun summary for the global status poll and nav badge."""
-    snapshot = {'enabled': False, 'active': False, 'free_roam': False, 'spheres': 0}
+    snapshot = {'enabled': False, 'active': False, 'free_roam': False, 'spheres': 0, 'spectators': 0}
     try:
         cfg = load_fun_config()
         state = _read_fun_state()
@@ -1218,18 +1299,24 @@ def _status_fun_snapshot(online=False):
     if not isinstance(state, dict):
         state = {}
     enabled = _as_bool(state.get('enabled'), _as_bool(cfg.get('enabled'), False))
+    spectators = _fun_spectators(state)
     phase = 'idle'
     try:
         phase = _read_events_state().get('phase') or 'idle'
     except Exception:
         phase = 'idle'
     free_roam = bool(online and phase in ('idle', 'finished'))
-    active = bool(enabled and free_roam)
+    spectators_active = bool(online and spectators > 0
+                             and phase in ('countdown', 'racing'))
+    # `active` means the fun layer is running somewhere on the server: either
+    # whole-server free roam or the spectator layer during a race.
+    active = bool(enabled and (free_roam or spectators_active))
     if isinstance(state.get('active'), bool):
         active = bool(active and state.get('active'))
     snapshot['enabled'] = enabled
     snapshot['free_roam'] = free_roam
     snapshot['active'] = active
+    snapshot['spectators'] = spectators if online else 0
     snapshot['spheres'] = _safe_int(state.get('spheres'), 0, 0, 9999) if active else 0
     return snapshot
 
@@ -1388,11 +1475,22 @@ def api_maps_set():
     data, error = _request_json_dict()
     if error:
         return error
-    map_path = data.get('map', '').strip()
-    if not map_path:
+    raw_map = data.get('map')
+    if not isinstance(raw_map, str) or not raw_map.strip():
         return jsonify({'error': 'Map path required'}), 400
-    set_toml_key(CONFIG_PATH, 'Map', map_path)
-    if data.get('restart', True):
+    map_path = raw_map.strip()
+    if not _is_safe_map_path(raw_map):
+        return jsonify({'error': 'Недопустимый путь карты. Ожидается /levels/<имя>/info.json.'}), 400
+    # Disabled mods are not loaded by the server, so their maps would fail
+    # after a restart.  Only stock maps and maps from active archives are OK.
+    if map_path not in _known_enabled_map_paths():
+        return jsonify({
+            'error': ('Карта не найдена среди стандартных или включённых модовых карт. '
+                      'Включите мод или укажите существующий путь.')
+        }), 400
+    if not set_toml_key(CONFIG_PATH, 'Map', map_path):
+        return jsonify({'error': 'Не удалось записать карту в ServerConfig.toml'}), 500
+    if _as_bool(data.get('restart', True), True):
         run_beammp_service('restart')
     return jsonify({'success': True, 'current_map': map_path})
 
@@ -1402,13 +1500,25 @@ def api_time():
     if error:
         return error
     action = data.get('action')
-    val = data.get('value', '')
     if action == 'settime':
-        send_chronos_cmd(f"settime {val}")
+        raw_val = data.get('value', '')
+        # Only a bare "HH:MM" may reach the Chronos command file.  Anything
+        # else (newlines, extra arguments, non-strings) is rejected outright.
+        if not isinstance(raw_val, str):
+            return jsonify({'error': 'Время должно быть строкой в формате HH:MM'}), 400
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_val):
+            return jsonify({'error': 'Время не должно содержать переводы строк и управляющие символы'}), 400
+        val = raw_val.strip()
+        if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', val):
+            return jsonify({'error': 'Неверное время. Ожидается HH:MM (00:00–23:59).'}), 400
+        if not send_chronos_cmd(f"settime {val}"):
+            return jsonify({'error': 'Не удалось отправить команду времени'}), 500
     elif action == 'freeze':
-        send_chronos_cmd("freeze")
+        if not send_chronos_cmd("freeze"):
+            return jsonify({'error': 'Не удалось отправить команду времени'}), 500
     elif action == 'unfreeze':
-        send_chronos_cmd("unfreeze")
+        if not send_chronos_cmd("unfreeze"):
+            return jsonify({'error': 'Не удалось отправить команду времени'}), 500
     else:
         return jsonify({'error': 'Unknown action'}), 400
     time.sleep(0.3)
@@ -1427,8 +1537,16 @@ def api_time_config():
         if error:
             return error
         content = data.get('content', '')
-        with open(CHRONOS_CONFIG_PATH, 'w', encoding='utf-8') as f:
-            f.write(content)
+        if not isinstance(content, str):
+            return jsonify({'error': 'content должен быть строкой'}), 400
+        if len(content) > 512 * 1024:
+            return jsonify({'error': 'Файл конфигурации слишком большой'}), 400
+        try:
+            os.makedirs(os.path.dirname(CHRONOS_CONFIG_PATH), exist_ok=True)
+            _atomic_write_text(CHRONOS_CONFIG_PATH, content)
+        except OSError:
+            app.logger.exception('Failed to write Chronos config')
+            return jsonify({'error': 'Не удалось сохранить конфигурацию'}), 500
         # issue chronos-reload via console
         try:
             subprocess.run(['screen', '-S', BEAMMP_SCREEN, '-X', 'stuff', "chronos-reload\n"], check=True)
@@ -1436,15 +1554,28 @@ def api_time_config():
             pass
         return jsonify({'success': True})
 
+CHAT_MAX_LENGTH = 500
+
+
 @app.route('/api/chat', methods=['POST'])
 def api_chat():
     data, error = _request_json_dict()
     if error:
         return error
-    msg = data.get('message', '').strip()
+    raw_msg = data.get('message')
+    if not isinstance(raw_msg, str):
+        return jsonify({'error': 'Сообщение должно быть строкой'}), 400
+    # Newlines/control chars would allow a second Chronos command line.
+    msg = re.sub(r'[\x00-\x1f\x7f]+', ' ', raw_msg)
+    msg = re.sub(r'\s{2,}', ' ', msg).strip()
     if not msg:
         return jsonify({'error': 'Empty message'}), 400
-    send_chronos_cmd(f"say {msg}")
+    if len(msg) > CHAT_MAX_LENGTH:
+        return jsonify({
+            'error': f'Слишком длинное сообщение: {len(msg)} символов (максимум {CHAT_MAX_LENGTH}).'
+        }), 400
+    if not send_chronos_cmd(f"say {msg}"):
+        return jsonify({'error': 'Не удалось отправить сообщение'}), 500
     return jsonify({'success': True})
 
 # ----------------- CLIENT MODS & BULK ACTIONS ----------------- #
@@ -1828,12 +1959,7 @@ def api_mods_restore():
 
 @app.route('/api/mods/cleanup-manifest')
 def api_mods_cleanup_manifest():
-    server_name = "Kunetska BeamMP"
-    try:
-        cfg = get_server_config()
-        server_name = cfg.get('General', {}).get('Name', 'Kunetska BeamMP').strip('\"\'')
-    except Exception:
-        pass
+    server_name = server_display_name()
 
     active_mods_dict = {}
     if os.path.exists(MODS_DIR):
@@ -1867,13 +1993,8 @@ def _bat_safe_title(value):
 @app.route('/api/mods/cleanup-script')
 def api_mods_cleanup_script():
     fmt = request.args.get('format', 'bat')
-    
-    server_name = "Kunetska BeamMP"
-    try:
-        cfg = get_server_config()
-        server_name = cfg.get('General', {}).get('Name', 'Kunetska BeamMP').strip('\"\'')
-    except Exception:
-        pass
+
+    server_name = server_display_name()
 
     active_mods_dict = {}
     if os.path.exists(MODS_DIR):
@@ -2323,20 +2444,22 @@ def api_server_plugins_file():
         plugin = data.get('plugin', '')
         filename = data.get('file', 'config.lua')
         content = data.get('content', '')
+        if not isinstance(content, str):
+            return jsonify({'error': 'content должен быть строкой'}), 400
+        if len(content) > 512 * 1024:
+            return jsonify({'error': 'Файл плагина слишком большой'}), 400
         restart = _as_bool(data.get('restart', True), True)
-        
+
         target = get_safe_plugin_file_path(plugin, filename)
         if not target:
             return jsonify({'error': 'Недопустимый путь к файлу'}), 400
-            
+
         try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, 'w', encoding='utf-8') as f:
-                f.write(content)
+            _atomic_write_text(target, content)
             if restart:
                 run_beammp_service('restart')
             return jsonify({'success': True})
-        except Exception as e:
+        except OSError as e:
             return jsonify({'error': str(e)}), 500
 
 @app.route('/api/server-plugins/upload', methods=['POST'])
@@ -2413,9 +2536,17 @@ def api_config():
         if error:
             return error
         content = data.get('content', '')
-        with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
-            f.write(content)
-        if data.get('restart'):
+        if not isinstance(content, str):
+            return jsonify({'error': 'content должен быть строкой'}), 400
+        if len(content) > 512 * 1024:
+            return jsonify({'error': 'Файл конфигурации слишком большой'}), 400
+        try:
+            os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+            _atomic_write_text(CONFIG_PATH, content)
+        except OSError:
+            app.logger.exception('Failed to write ServerConfig.toml')
+            return jsonify({'error': 'Не удалось сохранить конфигурацию'}), 500
+        if _as_bool(data.get('restart'), False):
             run_beammp_service('restart')
         return jsonify({'success': True})
 
@@ -3242,8 +3373,7 @@ def write_fun_settings_file(cfg):
         f"froam_interval={cfg.get('interval', 30)}",
         f"froam_pool={cfg.get('pool', 'fun')}",
     ]
-    with open(FUN_SETTINGS_PATH, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
+    _atomic_write_text(FUN_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
 
 def _read_fun_state():
@@ -3255,6 +3385,27 @@ def _read_fun_state():
         return state if isinstance(state, dict) else {}
     except Exception:
         return {}
+
+
+def _fun_spectators(fun_state):
+    """Optional spectator count published by newer KunetskaEvents builds.
+
+    Current servers do not write it yet, so a missing/invalid value degrades
+    to 0 instead of breaking the free-roam panel.
+    """
+    if not isinstance(fun_state, dict):
+        return 0
+    for key in ('spectators', 'spectator_count'):
+        value = fun_state.get(key)
+        if isinstance(value, bool):
+            continue
+        try:
+            count = int(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 0 <= count <= 9999:
+            return count
+    return 0
 
 
 def _pool_class_mask(cfg):
@@ -3504,9 +3655,45 @@ def write_active_pool_file(cfg, mod_vehicles):
     write_events_settings_file(cfg)
     return stats
 
+_EVENTS_CMD_LOCK = threading.Lock()
+_EVENTS_CMD_MAX_LEN = 300
+
+
+def _events_cmd_line(line):
+    """One safe command line; control chars can never split into two commands."""
+    if not isinstance(line, str):
+        return None
+    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', line).strip()
+    if not text or len(text) > _EVENTS_CMD_MAX_LEN:
+        return None
+    return text
+
+
 def send_events_cmd(line):
-    with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
-        f.write(line.strip() + '\n')
+    """Append a command for KunetskaEvents and force it to disk.
+
+    The plugin still reads and truncates ``/tmp/kunetska_events_cmd.txt`` on
+    its own schedule, so a command queued exactly while it is truncating can
+    still be lost.  The lock serialises dashboard writers and flush+fsync
+    makes each append durable before the HTTP request returns; with the
+    protocol unchanged a cross-process lock is not possible (the server is a
+    separate Lua process).
+    """
+    text = _events_cmd_line(line)
+    if text is None:
+        return False
+    with _EVENTS_CMD_LOCK:
+        directory = os.path.dirname(EVENTS_CMD_PATH)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
+            f.write(text + '\n')
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+    return True
 
 def _fresh_online_ids():
     """Set of online player ids, or None when the players file is stale."""
@@ -3710,16 +3897,28 @@ def api_events_pool():
                 'не сможет отфильтровать стоковые машины. Переустановите панель.')
         enabled_missing_power = [m for m in missing_power if m in enabled_v]
         enabled_missing_trans = [m for m in missing_transmission if m in enabled_v]
-        if (power_limit > 0 or min_power_limit > 0) and enabled_missing_power:
+        power_filter_active = power_limit > 0 or min_power_limit > 0
+        transmission_filter_active = allowed_transmissions != set(EVENTS_TRANSMISSION_KEYS)
+        no_data_models = sorted(set(enabled_missing_power) & set(enabled_missing_trans))
+        if power_filter_active and enabled_missing_power:
             data_warnings.append(
                 'Нет данных о мощности (конфиги не фильтруются): '
                 + ', '.join(enabled_missing_power[:10])
                 + (' и др.' if len(enabled_missing_power) > 10 else '') + '.')
-        if allowed_transmissions != set(EVENTS_TRANSMISSION_KEYS) and enabled_missing_trans:
+        if transmission_filter_active and enabled_missing_trans:
             data_warnings.append(
                 'Нет данных о коробке передач (конфиги не фильтруются): '
                 + ', '.join(enabled_missing_trans[:10])
                 + (' и др.' if len(enabled_missing_trans) > 10 else '') + '.')
+        # large_roller has no power/transmission rows in the shipped JSON.  Name
+        # it even when both filters are off so the operator is not surprised by
+        # an unfilterable/empty-config entry in active_pool.txt.
+        if not power_filter_active and not transmission_filter_active and no_data_models:
+            data_warnings.append(
+                'Нет данных о мощности и коробке передач: '
+                + ', '.join(no_data_models[:10])
+                + (' и др.' if len(no_data_models) > 10 else '')
+                + ' — фильтры по этим параметрам для них не действуют.')
         if not active_pool_exists:
             data_warnings.append(
                 'active_pool.txt отсутствует — пул ещё не сохранён из панели.')
@@ -4180,9 +4379,17 @@ def api_fun_status():
     except Exception:
         online = False
     server_active = fun_state.get('active')
+    spectators = _fun_spectators(fun_state)
+    # Free roam is the idle/finished state.  A newer server can also keep
+    # non-participants in free roam during a race; expose that separately as
+    # "spectators" instead of claiming the whole server is in free roam.
     free_roam = bool(online and (phase == 'idle' or phase == 'finished')
                      and server_active is not False)
-    active = bool(effective['enabled'] and free_roam)
+    spectators_active = bool(online and spectators > 0
+                             and phase in ('countdown', 'racing'))
+    # The fun layer can be active for spectators mid-race; `free_roam` stays
+    # false there so the UI can label it correctly.
+    active = bool(effective['enabled'] and (free_roam or spectators_active))
     if server_active is not None:
         active = bool(active and server_active)
     spheres = 0
@@ -4199,6 +4406,8 @@ def api_fun_status():
         'online': online,
         'phase': phase,
         'free_roam': free_roam,
+        'spectators': spectators,
+        'spectators_active': spectators_active,
         'config': cfg,
         'effective': effective,
         'active': active,

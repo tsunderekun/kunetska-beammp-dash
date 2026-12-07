@@ -58,6 +58,8 @@ local state = {
     pending_random_race = nil,
     pending_start_race = nil,
     race_selection = nil,   -- [pid] = true from the dashboard, nil/* = all players
+    start_info = nil,       -- grid point/dir of the current race (for late joins)
+    race_next_slot = 0,     -- next free grid slot index during countdown
     random_start = true,
     bomzh_filter = true,
     collision_mode = "off",
@@ -161,14 +163,25 @@ end
 
 
 local function writeFunStateJson()
-    local active = state.froam_enabled and (state.phase == "idle" or state.phase == "finished")
+    -- Spectators are online players that are not on the grid during a race.
+    -- They keep their free-roam spheres, so "active" can be true mid-race.
+    local racePhase = (state.phase == "countdown" or state.phase == "racing")
+    local spectators = 0
+    if state.froam_enabled and racePhase then
+        local players = MP.GetPlayers() or {}
+        for pid in pairs(players) do
+            if not state.participants[pid] then spectators = spectators + 1 end
+        end
+    end
+    local active = state.froam_enabled
         and not state.duel_active and not state.potato_active
+        and ((state.phase == "idle") or (state.phase == "finished") or spectators > 0)
     local payload = string.format(
-        '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"pool":"%s","seed":%d,"active":%s,"spheres":%d,"updated":%d}',
+        '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"pool":"%s","seed":%d,"active":%s,"spheres":%d,"spectators":%d,"updated":%d}',
         tostring(state.froam_enabled), state.froam_count, state.froam_radius,
         state.froam_respawn, state.froam_interval, jsonEscape(state.froam_pool or "fun"),
         state.froam_seed or 0,
-        tostring(active), active and state.froam_count or 0, os.time()
+        tostring(active), active and state.froam_count or 0, spectators, os.time()
     )
     local tmp = FUN_STATE_FILE .. ".tmp"
     local f = io.open(tmp, "w")
@@ -303,6 +316,10 @@ local function loadFinishPoint()
     x, y, z, r = tonumber(x), tonumber(y), tonumber(z), tonumber(r)
     if x and y and z then
         state.finish = { x = x, y = y, z = z, radius = r or state.finish_radius or 15, label = label }
+        -- Keep the scalar radius in sync with the restored point. loadSettings
+        -- mirrors finish_radius back onto finish.radius, so a stale default
+        -- here used to silently shrink the saved finish circle.
+        state.finish_radius = state.finish.radius
     end
 end
 
@@ -691,6 +708,9 @@ function ke_onTelemetry(playerID, data)
 end
 
 local broadcastFreeRoam
+-- Forward declaration: the actual implementation lives next to the race
+-- launcher so it can reuse the participant/payload builders.
+local addCountdownParticipant
 
 function ke_onPlayerJoin(playerID)
     syncRadarsToClients(playerID)
@@ -702,32 +722,32 @@ function ke_onPlayerJoin(playerID)
     -- current retry id, otherwise the sky stays dark but the track is silent.
     if state.night_until and os.time() < state.night_until then
         local b = state.night_track_broadcast
-        if not b then
-            b = {
-                id = tostring(os.time()) .. "-n" .. tostring(math.random(1000, 9999)),
-                next_at = os.time() + 1,
-                until_at = state.night_until,
-            }
-            state.night_track_broadcast = b
-        end
+        -- Retries must reuse the event id so clients that already play the
+        -- track do not restart it. If the retry slot is missing, build a
+        -- stable per-event id for this joiner only instead of installing a
+        -- brand new global id (which would restart the track for everyone).
+        local id = b and b.id or ("resume-" .. tostring(state.night_until) .. "-n")
         local left = math.max(1, state.night_until - os.time())
-        MP.TriggerClientEvent(playerID, "ke_night_track", tostring(left) .. "|" .. b.id)
+        MP.TriggerClientEvent(playerID, "ke_night_track", tostring(left) .. "|" .. id)
     end
     -- Late joiners during a "Династия" evening would otherwise hear nothing:
     -- send the remaining seconds with the current event id.
     if state.evening_until and os.time() < state.evening_until
         and not (state.night_until and os.time() < state.night_until) then
         local b = state.evening_track_broadcast
-        if not b then
-            b = {
-                id = tostring(os.time()) .. "-d" .. tostring(math.random(1000, 9999)),
-                next_at = os.time() + 1,
-                until_at = state.evening_until,
-            }
-            state.evening_track_broadcast = b
-        end
+        -- Same retry-id rule as the night event: never install a fresh global
+        -- id from a late join, or every client restarts the track.
+        local id = b and b.id or ("resume-" .. tostring(state.evening_until) .. "-d")
         local left = math.max(1, state.evening_until - os.time())
-        MP.TriggerClientEvent(playerID, "ke_dynasty_track", tostring(left) .. "|" .. b.id)
+        MP.TriggerClientEvent(playerID, "ke_dynasty_track", tostring(left) .. "|" .. id)
+    end
+    -- A player who joins during the countdown must not be silently ignored:
+    -- put them on the grid with the next slot and the same car. During an
+    -- active race they are a spectator and keep free-roam spheres instead.
+    if state.phase == "countdown" and addCountdownParticipant then
+        addCountdownParticipant(playerID)
+    elseif state.phase == "racing" then
+        MP.SendChatMessage(playerID, "[Кунецка] Заезд уже идёт — ты в свободном руме до следующего старта.")
     end
     if broadcastFreeRoam then broadcastFreeRoam(playerID) end
     writePlayersJson()
@@ -950,6 +970,80 @@ local function broadcast(msg)
     MP.SendChatMessage(-1, "[Кунецка] " .. msg)
 end
 
+-- True while any event owns the track/free roam. Used to reject overlapping
+-- launches from stale dashboard/chat requests.
+local function raceEventBusy()
+    return state.phase == "countdown" or state.phase == "racing"
+        or duelState.active or potatoState.active
+end
+
+-- Fresh participant record shared by the race launcher and countdown late
+-- joins so both paths produce identical fields.
+local function newRaceParticipant(pname)
+    return {
+        name = pname,
+        finished = false,
+        finish_time = nil,
+        place = nil,
+        resets = 0,
+        penalty_sec = 0,
+        disq = false,
+        dist = nil,
+        damage_points = 0,
+        time_points = 0,
+        repair_points = 0,
+        score = 0,
+        hits = 0,
+        shield_until = 0,
+        shield_absorbed = 0,
+        free_repairs = 0,
+        damage_mult_until = 0,
+        damage_mult = 1,
+        derby_armor_until = 0,
+    }
+end
+
+-- ke_prepare payload builder. The field order is the client protocol;
+-- never reorder it.
+local function racePreparePayload(slotIdx, startInfo)
+    local repairFlag = state.allow_repair and "1" or "0"
+    local bomzhFlag = state.bomzh_filter and "1" or "0"
+    local hasStartFlag = startInfo and "1" or "0"
+    local sx = startInfo and startInfo.x or 0
+    local sy = startInfo and startInfo.y or 0
+    local sz = startInfo and startInfo.z or 0
+    local dx = startInfo and startInfo.dx or 0
+    local dy = startInfo and startInfo.dy or 1
+    local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
+    local dnfFlag = state.dnf_broken and "1" or "0"
+    local cpFlag = state.checkpoints_enabled and "1" or "0"
+    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
+        state.car_model, state.car_config, state.car_seed or 0, state.car_name,
+        state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
+        state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag,
+        state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
+end
+
+-- Add a player who joined during the countdown to the grid with the next
+-- free slot. Uses the stored grid point so the client can teleport normally.
+addCountdownParticipant = function(playerID)
+    if state.phase ~= "countdown" or state.participants[playerID] then return false end
+    local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    local slot = tonumber(state.race_next_slot) or 0
+    state.race_next_slot = slot + 1
+    state.participants[playerID] = newRaceParticipant(pname)
+    local payload = racePreparePayload(slot, state.start_info)
+    -- Short spin so the spawn is not delayed far past GO.
+    local cdLeft = math.max(1, math.ceil((state.countdown_left or 2) / 2))
+    MP.TriggerClientEvent(playerID, "ke_roulette",
+        roulettePayload(state.car_model, state.car_config, math.min(4, cdLeft)))
+    MP.TriggerClientEvent(playerID, "ke_prepare", payload)
+    state.prepare_payloads[playerID] = payload
+    writeStateJson()
+    broadcast(string.format("%s присоединился к заезду на позднем старте!", pname))
+    return true
+end
+
 broadcastFreeRoam = function(targetPid)
     local phaseOk = state.phase == "idle" or state.phase == "finished"
     local spectatorOk = targetPid and targetPid >= 0
@@ -990,6 +1084,8 @@ local function startRollOnly()
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.race_selection = nil
+    state.start_info = nil
+    state.race_next_slot = 0
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
     local dnfFlag = state.dnf_broken and "1" or "0"
@@ -1062,12 +1158,12 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         return false
     end
     state.phase = "countdown"
-    broadcastFreeRoam(-1)
     state.mode = derby and "derby" or "race"
     state.car_model = model
     state.car_name = name
     state.car_config = cfg
     state.car_seed = seed
+    state.start_info = startInfo or nil
     local cdSec = math.max(3, math.min(30, tonumber(state.countdown_sec) or 10))
     state.countdown_left = cdSec * 2
     state.countdown_announced = {}
@@ -1078,55 +1174,21 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.taken_powerups = {}
     state.finish_order = {}
 
-    local repairFlag = state.allow_repair and "1" or "0"
-    local bomzhFlag = state.bomzh_filter and "1" or "0"
-    local hasStartFlag = startInfo and "1" or "0"
-    local sx = startInfo and startInfo.x or 0
-    local sy = startInfo and startInfo.y or 0
-    local sz = startInfo and startInfo.z or 0
-    local dx = startInfo and startInfo.dx or 0
-    local dy = startInfo and startInfo.dy or 1
-    -- These were previously undefined file-locals from startRollOnly(), so the
-    -- client received the literal string "nil": hardcore/off, DNF and
-    -- checkpoints settings were silently ignored for every race.
-    local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
-    local dnfFlag = state.dnf_broken and "1" or "0"
-    local cpFlag = state.checkpoints_enabled and "1" or "0"
-
     local slotIdx = 0
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
-            state.participants[pid] = {
-                name = pname,
-                finished = false,
-                finish_time = nil,
-                place = nil,
-                resets = 0,
-                penalty_sec = 0,
-                disq = false,
-                dist = nil,
-                damage_points = 0,
-                time_points = 0,
-                repair_points = 0,
-                score = 0,
-                hits = 0,
-                shield_until = 0,
-                shield_absorbed = 0,
-                free_repairs = 0,
-                damage_mult_until = 0,
-                damage_mult = 1,
-                derby_armor_until = 0,
-            }
-            local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
-                model, cfg, seed, name, state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
-                state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag, state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
+            state.participants[pid] = newRaceParticipant(pname)
+            local payload = racePreparePayload(slotIdx, startInfo)
             MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(model, cfg, cdSec))
             MP.TriggerClientEvent(pid, "ke_prepare", payload)
             state.prepare_payloads[pid] = payload
             slotIdx = slotIdx + 1
         end
     end
-    -- Players left out of the race keep their free-roam spheres.
+    state.race_next_slot = slotIdx
+    -- Clear the fun layer for the grid first, then hand spheres back to the
+    -- players who are not racing. Order matters: the last packet wins.
+    broadcastFreeRoam(-1)
     for pid in pairs(players) do
         if not state.participants[pid] then broadcastFreeRoam(pid) end
     end
@@ -1243,14 +1305,22 @@ end
 
 local function stopRace(reason)
     local wasActive = (state.phase ~= "idle")
+    -- Clear catch-up/leader assist on every client that was on the grid so a
+    -- stale chase tag does not survive into the next free-roam session.
+    for pid in pairs(state.participants) do
+        MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+    end
     state.phase = "idle"
     state.countdown_left = 0
+    state.countdown_announced = {}
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.participants = {}
     state.taken_powerups = {}
     state.prepare_payloads = {}
     state.race_selection = nil
+    state.start_info = nil
+    state.race_next_slot = 0
     state.finish_order = {}
     -- A night/dynasty event may still be running: keep its track retry state
     -- alive so the next tick can re-send it after ke_stop cleared the client.
@@ -1281,6 +1351,9 @@ local function checkAllFinished()
     end
     if doneCount >= activeCount then
         state.phase = "finished"
+        for pid in pairs(state.participants) do
+            MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+        end
         MP.TriggerClientEvent(-1, "ke_stop", "Все финишировали!")
         broadcast("Все участники завершили заезд!")
         if broadcastFreeRoam then broadcastFreeRoam(-1) end
@@ -1354,6 +1427,9 @@ end
 
 function ke_onSendPos(playerID, data)
     if state.phase ~= "idle" and state.phase ~= "finished" then
+        -- A picker reply that arrives after the event changed must not leave a
+        -- pending launch behind.
+        state.pending_random_race = nil
         MP.SendChatMessage(playerID, "[Кунецка] Нельзя менять финиш во время заезда/старта.")
         return
     end
@@ -1629,10 +1705,13 @@ local function writeChronosCommand(cmd)
     return true
 end
 
-local function persistTimedEvent(file, untilT, base)
+local function persistTimedEvent(file, untilT, base, eventId)
     local f = io.open(file, "w")
     if not f then return end
-    f:write(string.format("%d|%s\n", untilT, tostring(base or "")))
+    -- Format: until|base[|eventId]. The id is optional so files written by an
+    -- older plugin version keep loading.
+    f:write(string.format("%d|%s|%s\n", untilT, tostring(base or ""),
+        (tostring(eventId or ""):gsub("[|\r\n]", ""))))
     f:close()
 end
 
@@ -1661,8 +1740,8 @@ local function startNightEvent(seconds)
     state.night_until = now + dur
     state.night_restore_time = state.chronos_base_time
     writeChronosCommand("settime " .. NIGHT_TIME)
-    persistTimedEvent(NIGHT_STATE_FILE, state.night_until, state.chronos_base_time)
     local id = tostring(now) .. "-n" .. tostring(math.random(1000, 9999))
+    persistTimedEvent(NIGHT_STATE_FILE, state.night_until, state.chronos_base_time, id)
     state.night_track_broadcast = {
         duration = dur,
         id = id,
@@ -1746,8 +1825,8 @@ local function startEveningEvent(seconds)
     state.evening_until = now + dur
     state.evening_restore_time = state.chronos_base_time
     writeChronosCommand("settime " .. EVENING_TIME)
-    persistTimedEvent(EVENING_STATE_FILE, state.evening_until, state.chronos_base_time)
     local id = tostring(now) .. "-d" .. tostring(math.random(1000, 9999))
+    persistTimedEvent(EVENING_STATE_FILE, state.evening_until, state.chronos_base_time, id)
     state.evening_track_broadcast = {
         duration = dur,
         id = id,
@@ -1805,23 +1884,25 @@ end
 
 local function readTimedEventFile(path)
     local f = io.open(path, "r")
-    if not f then return nil, nil end
+    if not f then return nil, nil, nil end
     local line = f:read("*l") or ""
     f:close()
-    local untilT, base = line:match("^(%d+)|(.*)$")
+    -- until|base[|eventId]; the id is optional for pre-upgrade files.
+    local untilT, base, eventId = line:match("^(%d+)|([^|]*)|?(.*)$")
     untilT = tonumber(untilT)
     if not untilT or untilT <= 0 then
         os.remove(path)
-        return nil, nil
+        return nil, nil, nil
     end
-    return untilT, ((base and base ~= "") and base or nil)
+    eventId = (eventId ~= nil and eventId ~= "") and eventId or nil
+    return untilT, ((base and base ~= "") and base or nil), eventId
 end
 
 -- Resume or expire persistent night/evening state after a plugin restart.
 local function loadTimedEventsState()
     local now = os.time()
-    local nUntil, nBase = readTimedEventFile(NIGHT_STATE_FILE)
-    local eUntil, eBase = readTimedEventFile(EVENING_STATE_FILE)
+    local nUntil, nBase, nId = readTimedEventFile(NIGHT_STATE_FILE)
+    local eUntil, eBase, eId = readTimedEventFile(EVENING_STATE_FILE)
     local base = nBase or eBase
     local nightActive = (nUntil and nUntil > now) or false
     local eveningActive = (eUntil and eUntil > now) or false
@@ -1850,12 +1931,14 @@ local function loadTimedEventsState()
     end
 
     if nightActive then
-        local id = tostring(now) .. "-n" .. tostring(math.random(1000, 9999))
+        -- Reuse the persisted event id so clients that are still playing the
+        -- track during a plugin reload do not restart it.
+        local id = nId or (tostring(now) .. "-n" .. tostring(math.random(1000, 9999)))
         state.night_track_broadcast = { id = id, next_at = now + 1, until_at = nUntil }
     end
     -- Never run both tracks at once; if legacy state has both, night wins.
     if eveningActive and not nightActive then
-        local id = tostring(now) .. "-d" .. tostring(math.random(1000, 9999))
+        local id = eId or (tostring(now) .. "-d" .. tostring(math.random(1000, 9999)))
         state.evening_track_broadcast = { id = id, next_at = now + 1, until_at = eUntil }
     end
 end
@@ -2201,20 +2284,34 @@ local FREE_ROAM_TARGETS = {
 }
 
 function ke_onFreeRoamSabotage(playerID, data)
-    if not state.froam_enabled or (state.phase ~= "idle" and state.phase ~= "finished")
-        or duelState.active or potatoState.active then return end
+    if not state.froam_enabled or duelState.active or potatoState.active then return end
+    local phaseOk = (state.phase == "idle" or state.phase == "finished")
+    -- Spectators keep the free-roam layer during a race and may use its
+    -- spheres. Racers themselves may not.
+    local spectator = (state.phase == "countdown" or state.phase == "racing")
+        and not state.participants[playerID]
+    if not (phaseOk or spectator) then
+        if state.participants[playerID] then
+            MP.SendChatMessage(playerID, "[Кунецка] Во время заезда порча доступна только наблюдателям.")
+        end
+        return
+    end
     local kind = tostring(data or "")
     local spec = FREE_ROAM_TARGETS[kind]
     if not spec then return end
     local players = MP.GetPlayers() or {}
     local candidates = {}
     for pid, name in pairs(players) do
-        if pid ~= playerID then
+        -- Mid-race the free-roam layer belongs to spectators only, so never
+        -- hit an actual racer with it.
+        if pid ~= playerID and (phaseOk or not state.participants[pid]) then
             candidates[#candidates + 1] = { pid = pid, name = name }
         end
     end
     if #candidates == 0 then
-        MP.SendChatMessage(playerID, "[Кунецка] В свободном руме нет других игроков для порчи.")
+        MP.SendChatMessage(playerID, phaseOk
+            and "[Кунецка] В свободном руме нет других игроков для порчи."
+            or "[Кунецка] Сейчас нет других наблюдателей для порчи.")
         return
     end
     local target = candidates[math.random(1, #candidates)]
@@ -2440,6 +2537,11 @@ function ke_repair_no_checkpoint(playerID, data)
     checkAllFinished()
 end
 
+-- Per-player destructive-command cooldown. Declared before the disconnect
+-- handler so a leaving player's keys can be dropped instead of growing the
+-- table forever on old servers without MP.IsPlayerAdmin.
+local adminRateLimit = {}
+
 function ke_onPlayerDisconnect(playerID)
     if state.pending_start_race and state.pending_start_race.asked_pid == playerID then
         local pr = state.pending_start_race
@@ -2451,10 +2553,22 @@ function ke_onPlayerDisconnect(playerID)
         MP.SendChatMessage(-1, "[Кунецка] Клиент выбора финиша вышел — запуск отменён.")
     end
     state.prepare_payloads[playerID] = nil
+    -- Drop per-player recovery/claim timers even if the participant record is
+    -- inspected again before the removal below.
+    local dp = state.participants[playerID]
+    if dp then
+        dp.recovery_go_at = nil
+        dp.prepare_resends = nil
+        dp.last_claim_at = nil
+    end
     if state.taken_powerups then
         for id, owner in pairs(state.taken_powerups) do
             if owner == playerID then state.taken_powerups[id] = nil end
         end
+    end
+    local pidPrefix = tostring(playerID) .. ":"
+    for key in pairs(adminRateLimit) do
+        if key:sub(1, #pidPrefix) == pidPrefix then adminRateLimit[key] = nil end
     end
     duelInvites[playerID] = nil
     for pid, inv in pairs(duelInvites) do
@@ -2480,8 +2594,9 @@ end
 
 -- Admin-only chat commands when BeamMP can tell us the player's rank; on older
 -- servers without MP.IsPlayerAdmin fall back to a light per-player rate limit
--- so normal admin use keeps working.
-local adminRateLimit = {}
+-- so normal admin use keeps working. /setfinish is intentionally not rank
+-- gated: it only moves a checkpoint and the server owner must be able to place
+-- it even when BeamMP cannot report a rank for them.
 
 local function playerIsAdmin(pid)
     if type(MP.IsPlayerAdmin) ~= "function" then return nil end
@@ -2515,9 +2630,13 @@ function ke_onChatMessage(playerID, playerName, message)
     local low = msg:lower()
 
     local adminCommands = {
-        ["/stoprace"] = true, ["/setfinish"] = true, ["/randomfinish"] = true,
+        ["/stoprace"] = true, ["/randomfinish"] = true,
         ["/rf"] = true, ["/auto"] = true, ["/derby"] = true,
     }
+    -- /setfinish is deliberately available to everyone: it only asks the
+    -- client for its position and moves a checkpoint, so the owner must not be
+    -- hard-blocked when BeamMP reports no rank. Destructive commands above
+    -- keep the admin check and the 5s fallback limit.
     if adminCommands[low] or low:match("^/addradar") then
         local key = low:match("^/[%w]+") or low
         if not guardAdminCommand(playerID, key) then return 1 end
@@ -2549,6 +2668,10 @@ function ke_onChatMessage(playerID, playerName, message)
         startRace(nil, nil, nil, true)
         return 1
     elseif low == "/randomderby" then
+        if raceEventBusy() then
+            MP.SendChatMessage(playerID, "[Кунецка] Сейчас идёт другой ивент — подождите окончания.")
+            return 1
+        end
         state.pending_random_race = { allow_repair = state.allow_repair, radius = state.finish_radius or 15, derby = true }
         if not requestRandomFinish(playerID, "auto", 700, 3200) then
             state.pending_random_race = nil
@@ -2760,7 +2883,15 @@ local function processCommandLine(line)
             state.checkpoints_enabled = (cp == "1")
         end
     elseif line:match("^SET_BALANCE|([01])") then
+        local prev = state.balance_enabled
         state.balance_enabled = (line:match("^SET_BALANCE|([01])") == "1")
+        -- Clients must drop a chase/leader tag that is no longer being
+        -- refreshed, otherwise the HUD keeps showing a stale catch-up boost.
+        if prev and not state.balance_enabled then
+            for pid in pairs(state.participants) do
+                MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+            end
+        end
     elseif line:match("^SET_SABOTAGE_TARGET|([%w_]+)") then
         local st = line:match("^SET_SABOTAGE_TARGET|([%w_]+)")
         if st == "random" then
@@ -2826,17 +2957,27 @@ local function processCommandLine(line)
         startAutoEvent(nil, allowRep, tonumber(rad), useRs)
     elseif line:match("^START_RANDOM_DERBY") then
         local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_DERBY|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
-        if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
-        state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15, derby = true }
-        if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+        if raceEventBusy() then
             state.pending_random_race = nil
+            broadcast("Случайный финиш не выбран: идёт заезд/старт.")
+        else
+            if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
+            state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15, derby = true }
+            if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+                state.pending_random_race = nil
+            end
         end
     elseif line:match("^START_RANDOM_RACE") then
         local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_RACE|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
-        if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
-        state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15 }
-        if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+        if raceEventBusy() then
             state.pending_random_race = nil
+            broadcast("Случайный финиш не выбран: идёт заезд/старт.")
+        else
+            if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
+            state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15 }
+            if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+                state.pending_random_race = nil
+            end
         end
     elseif line:match("^START_DERBY") then
         local rep, rad, rs = line:match("^START_DERBY|([01])|([%d%.]+)|?([01]?)")
