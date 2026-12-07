@@ -62,23 +62,31 @@
       :class="{ 'kl-music-muted': musicMuted }"
       title="Громкость гоночного саундтрека"
     >
+      <div class="kl-music-row">
+        <button
+          type="button"
+          class="kl-mute"
+          :class="{ 'kl-mute-off': musicMuted }"
+          :title="musicMuted ? 'Включить музыку' : 'Выключить музыку'"
+          @click="toggleMusicMute"
+        >♪</button>
+        <input
+          class="kl-music-range"
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          :value="musicVolume"
+          @input="onMusicVolume"
+        />
+        <span class="kl-music-val">{{ musicVolume }}%</span>
+      </div>
       <button
+        v-if="musicHintVisible"
         type="button"
-        class="kl-mute"
-        :class="{ 'kl-mute-off': musicMuted }"
-        :title="musicMuted ? 'Включить музыку' : 'Выключить музыку'"
-        @click="toggleMusicMute"
-      >♪</button>
-      <input
-        class="kl-music-range"
-        type="range"
-        min="0"
-        max="100"
-        step="1"
-        :value="musicVolume"
-        @input="onMusicVolume"
-      />
-      <span class="kl-music-val">{{ musicVolume }}%</span>
+        class="kl-music-hint"
+        @click="onMusicHintClick"
+      >нажми, чтобы включить музыку</button>
     </div>
   </div>
 
@@ -167,7 +175,7 @@
               <div class="kr-title">{{ isDerby ? 'ИТОГИ ДЕРБИ' : 'ИТОГИ ЗАЕЗДА' }}</div>
               <div class="kr-sub">Место · Пилот · Результат</div>
             </div>
-            <div class="kr-count" @click="resultVisible = false" style="cursor:pointer" title="Закрыть">{{ players.length }} пил. · ✕</div>
+            <div class="kr-count" @click="dismissResult" style="cursor:pointer" title="Закрыть">{{ players.length }} пил. · ✕</div>
           </header>
 
           <div v-if="players.length" class="kr-table">
@@ -257,6 +265,17 @@ function engineLua(command, callback) {
   }
 }
 
+function resetMusicRetries() {
+  // A late extension load (or a fresh KunetskaMusic start) proves the music
+  // API exists now, so give the state probe a fresh budget instead of
+  // leaving the volume/mute controls empty for the rest of the session.
+  musicRetry = 0
+  if (musicRetryTimer) {
+    clearTimeout(musicRetryTimer)
+    musicRetryTimer = null
+  }
+}
+
 function loadMusicState() {
   // modScript defines safe stubs for these globals, so a direct call is safe
   // even while the Lua extension is still loading. engineLua only accepts a
@@ -273,6 +292,7 @@ function loadMusicState() {
       }
       return
     }
+    musicRetry = 0
     engineLua('ke_uiGetMusicVolume()', (vol) => {
       const volume = Number(vol)
       if (Number.isFinite(volume)) {
@@ -303,6 +323,9 @@ const resultVisible = ref(false)
 const musicVolume = ref(65)
 const musicMuted = ref(false)
 const musicAvailable = ref(false)
+// Autoplay policy hint: shown only while the browser refuses to start the
+// soundtrack before the first gesture. It never blocks game input.
+const musicHintVisible = ref(false)
 
 // Local mirror of what the race soundtrack should sound like. Lua is the
 // source of truth (it persists the volume) and pushes it through KunetskaMusic,
@@ -324,6 +347,9 @@ const mysteryRunId = ref(0)
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
+// Whether the local player's finish result is meant to stay available; set by
+// KunetskaRaceResult and cleared by keepalive/stop/prepare events.
+let resultActive = false
 let musicRetry = 0
 let musicRetryTimer = null
 
@@ -443,13 +469,27 @@ function applyStandings(data) {
     // Never leave the pre-race roulette on screen once the race has started.
     hideRoulette()
   }
-  if (phase.value === 'finished' && resultVisible.value) {
-    // Let the player read the final table, then give the screen back.
-    if (resultTimer) clearTimeout(resultTimer)
-    resultTimer = setTimeout(() => {
-      resultVisible.value = false
-      resultTimer = null
-    }, 8000)
+  if (phase.value === 'idle' || phase.value === 'countdown' || phase.value === 'finished') {
+    // ke_prepare (idle/countdown) and ke_stop/race end cancel the mystery
+    // reel: the corner panel and every one of its timers go with the race.
+    if (mysteryVisible.value) hideMystery()
+  }
+  if (phase.value === 'finished') {
+    // Let the player read the final table, then give the screen back. If the
+    // local player finished earlier, the table was held during "racing"; make
+    // sure it is up as the phase flips and keep the usual 8 s reading window.
+    if (previousPhase !== 'finished' && resultActive) {
+      resultVisible.value = true
+    }
+    if (resultVisible.value) {
+      armResultAutoHide(RESULT_FINISH_MS, false)
+    }
+  } else if ((phase.value === 'idle' || phase.value === 'countdown')
+      && previousPhase === 'racing'
+      && resultVisible.value) {
+    // Race stopped/reset before it reached "finished": keep the old short
+    // auto-hide instead of holding the table forever.
+    armResultAutoHide(RESULT_AUTOHIDE_MS, false)
   }
 }
 
@@ -494,20 +534,61 @@ function applyCountdown(payload) {
   }
 }
 
+/* ===== Full-screen result overlay lifecycle ===== */
+// Normal reading window, final-table window and a long safety net for a race
+// that keeps running long after the local player crossed the line.
+const RESULT_AUTOHIDE_MS = 12000
+const RESULT_FINISH_MS = 8000
+const RESULT_SAFETY_MS = 60000
+
+function clearResultTimer() {
+  if (!resultTimer) return
+  clearTimeout(resultTimer)
+  resultTimer = null
+}
+
+function armResultAutoHide(ms, holdWhileRacing = false) {
+  clearResultTimer()
+  resultTimer = setTimeout(() => {
+    resultTimer = null
+    if (holdWhileRacing && resultActive && resultVisible.value && phase.value === 'racing') {
+      // The local player finished but the race goes on: keep the standings
+      // up and re-arm the safety net instead of hiding under a live race.
+      armResultAutoHide(RESULT_SAFETY_MS, true)
+      return
+    }
+    resultVisible.value = false
+  }, ms)
+}
+
+function dismissResult() {
+  resultActive = false
+  resultVisible.value = false
+  clearResultTimer()
+}
+
 function applyResult(payload) {
   if (!payload || typeof payload !== 'object') return
-  resultVisible.value = payload.show !== false
-  if (resultTimer) {
-    clearTimeout(resultTimer)
-    resultTimer = null
+  const show = payload.show !== false
+  resultVisible.value = show
+  resultActive = show
+  clearResultTimer()
+  if (!show) {
+    // ke_prepare/ke_stop send show=false; the mystery reel must not outlive
+    // the race either.
+    if (mysteryVisible.value) hideMystery()
+    return
   }
-  if (resultVisible.value) {
-    // Never leave the full-screen result stuck if the next event is lost
-    // (duel stop, manual race stop, disconnect).
-    resultTimer = setTimeout(() => {
-      resultVisible.value = false
-      resultTimer = null
-    }, 12000)
+  if (phase.value === 'racing') {
+    // Local finish while the race is still running: stay visible (60 s safety
+    // net, re-armed while the phase is still "racing").
+    armResultAutoHide(RESULT_SAFETY_MS, true)
+  } else if (phase.value === 'finished') {
+    armResultAutoHide(RESULT_FINISH_MS, false)
+  } else {
+    // Detached/stopped result keeps the previous 12 s behaviour and is the
+    // final backstop if the next event is lost (duel stop, disconnect).
+    armResultAutoHide(RESULT_AUTOHIDE_MS, false)
   }
 }
 
@@ -814,6 +895,22 @@ function applyMystery(payload) {
   }, durationMs)
 }
 
+function setMusicHint(show) {
+  const next = show === true
+  if (musicHintVisible.value === next) return
+  musicHintVisible.value = next
+}
+
+function onMusicHintClick() {
+  // The click itself is the gesture that unlocks playback; the global
+  // capture listener may already have handled it, so this is a safe retry.
+  if (!musicNeedsGesture) {
+    setMusicHint(false)
+    return
+  }
+  onMusicGesture()
+}
+
 function onMusicVolume(event) {
   const value = Math.max(0, Math.min(100, Math.round(Number(event?.target?.value ?? musicVolume.value))))
   musicVolume.value = value
@@ -834,6 +931,9 @@ function toggleMusicMute() {
   musicMuted.value = !musicMuted.value
   const muted = musicMuted.value
   musicGain.muted = muted
+  // Unmuting restores the level the slider shows; the mute echo itself never
+  // rewrites the slider (see readMusicGain).
+  syncMusicHud()
   applyMusicGain()
   engineLua(`ke_uiSetMusicMuted(${muted})`)
 }
@@ -863,11 +963,20 @@ function applyMusicGain() {
 
 function readMusicGain(payload) {
   if (!payload || typeof payload !== 'object') return
+  const muted = payload.muted === undefined
+    ? musicGain.muted
+    : (payload.muted === true || payload.muted === 1 || payload.muted === '1')
   if (payload.volume !== undefined && payload.volume !== null && payload.volume !== '') {
-    musicGain.volume = clamp01(payload.volume, musicGain.volume)
+    const next = clamp01(payload.volume, musicGain.volume)
+    // A mute echo may carry volume 0 while the level the user picked is still
+    // meaningful. Keep the level so unmuting is not silent and the slider
+    // does not snap to 0 behind the user's back.
+    if (!(muted && next === 0 && musicGain.volume > 0)) {
+      musicGain.volume = next
+    }
   }
   if (payload.muted !== undefined) {
-    musicGain.muted = payload.muted === true || payload.muted === 1 || payload.muted === '1'
+    musicGain.muted = muted
   }
   if (payload.ducked !== undefined) {
     musicGain.ducked = payload.ducked === true || payload.ducked === 1 || payload.ducked === '1'
@@ -916,30 +1025,47 @@ function musicBlobType(path) {
 
 function startMusicPlayback() {
   if (!musicPlayer) return
-  if (!musicPlayer.getAttribute('src')) return
+  const src = musicPlayer.getAttribute('src')
+  if (!src) return
+  // Remember which load asked for playback. A load that was superseded must
+  // not skip anything: the element's own error event already advanced the
+  // playlist for the failed file, and a second skip would jump two tracks.
+  const seq = musicLoadSeq
   let result
   try {
     result = musicPlayer.play()
   } catch (err) {
     result = null
   }
-  if (!result || typeof result.catch !== 'function') return
-  result.catch((err) => {
+  const onPlayed = () => {
+    if (seq !== musicLoadSeq) return
+    musicNeedsGesture = false
+    setMusicHint(false)
+  }
+  const onFailed = (err) => {
     const name = err && err.name ? String(err.name) : ''
     // A load that was superseded by the next track aborts the old play().
     if (name === 'AbortError') return
-    if (!musicPlayer || !musicPlayer.getAttribute('src')) return
+    if (seq !== musicLoadSeq) return
+    if (!musicPlayer || musicPlayer.getAttribute('src') !== src) return
     if (name === 'NotAllowedError' || name === 'SecurityError') {
       // Autoplay policy: the game UI has not seen a gesture yet. The track is
       // not lost; the next click or key starts it. Reported once, not looped.
       musicNeedsGesture = true
+      setMusicHint(true)
       armMusicGesture()
       return
     }
     // Any other refusal means this file cannot play as attached; move on.
     musicNeedsGesture = false
-    skipMusicTrack()
-  })
+    skipMusicTrack(seq)
+  }
+  if (!result) return
+  if (typeof result.then === 'function') {
+    result.then(onPlayed, onFailed)
+  } else if (typeof result.catch === 'function') {
+    result.catch(onFailed)
+  }
 }
 
 function onMusicGesture() {
@@ -947,6 +1073,12 @@ function onMusicGesture() {
   if (!musicNeedsGesture) return
   musicNeedsGesture = false
   startMusicPlayback()
+}
+
+function onMusicPlaying() {
+  // The element confirms audible playback: the gesture hint is obsolete.
+  musicNeedsGesture = false
+  setMusicHint(false)
 }
 
 function armMusicGesture() {
@@ -986,6 +1118,13 @@ function attachMusicBuffer(buffer, path) {
     musicPlayer.src = nextUrl || path
   } catch (err) {
     revokeMusicBlob()
+    if (previous) {
+      try {
+        URL.revokeObjectURL(previous)
+      } catch (revokeErr) {
+        // Nothing left to revoke.
+      }
+    }
     skipMusicTrack()
     return
   }
@@ -1110,6 +1249,7 @@ function stopRaceMusic() {
   musicFailStreak = 0
   musicNeedsGesture = false
   musicSkippedSrc = ''
+  setMusicHint(false)
   disarmMusicGesture()
   if (musicPlayer) {
     try {
@@ -1184,10 +1324,18 @@ function onMusicError() {
 function applyMusicEvent(payload) {
   if (!payload || typeof payload !== 'object') return
   const action = String(payload.action || '')
+  // Any KunetskaMusic event proves the extension is loaded now, even if the
+  // initial state probe already exhausted its retries.
+  resetMusicRetries()
   switch (action) {
-    case 'start':
+    case 'start': {
+      const stateMissing = !musicAvailable.value
       startRaceMusic(payload)
+      // Controls may still be empty after a probe that gave up before the
+      // extension loaded; fetch the persisted volume/mute once it is here.
+      if (stateMissing) loadMusicState()
       break
+    }
     case 'stop':
       stopRaceMusic()
       break
@@ -1217,6 +1365,7 @@ function initRaceMusic() {
   musicPlayer.preload = 'auto'
   musicPlayer.addEventListener('ended', onMusicEnded)
   musicPlayer.addEventListener('error', onMusicError)
+  musicPlayer.addEventListener('playing', onMusicPlaying)
   applyMusicGain()
 }
 
@@ -1225,6 +1374,7 @@ function disposeRaceMusic() {
   if (musicPlayer) {
     musicPlayer.removeEventListener('ended', onMusicEnded)
     musicPlayer.removeEventListener('error', onMusicError)
+    musicPlayer.removeEventListener('playing', onMusicPlaying)
   }
   musicPlayer = null
 }
@@ -1275,11 +1425,19 @@ onMounted(() => {
   }, 1000)
 
   initRaceMusic()
+  // Fresh mount: forget any retry budget left over from a previous instance
+  // (HMR/reload) so the state probe starts clean.
+  resetMusicRetries()
   loadMusicState()
   // The Lua client re-sends the active playlist if the HUD mounts late or is
   // reloaded mid-race. modScript defines a no-op stub, so a direct call is
   // safe (and parseable by engineLua) while the extension is still loading.
-  engineLua('ke_musicHudReady()')
+  engineLua('ke_musicHudReady()', () => {
+    // The reply proves the music API answered; if the first probe gave up
+    // before the extension loaded, retry the volume/mute state now.
+    resetMusicRetries()
+    if (!musicAvailable.value) loadMusicState()
+  })
 })
 
 onUnmounted(() => {
@@ -1290,12 +1448,11 @@ onUnmounted(() => {
   events.off('KunetskaRaceResult', applyResult)
   events.off('KunetskaMystery', applyMystery)
   events.off('KunetskaMusic', applyMusicEvent)
+  // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
-  if (musicRetryTimer) {
-    clearTimeout(musicRetryTimer)
-    musicRetryTimer = null
-  }
+  resetMusicRetries()
   clearRouletteTimers()
+  // Invalidates and clears the mystery reel interval/hide/schedule timers.
   clearMysteryTimers()
   if (tickTimer) {
     clearInterval(tickTimer)
@@ -1305,10 +1462,7 @@ onUnmounted(() => {
     clearTimeout(countdownTimer)
     countdownTimer = null
   }
-  if (resultTimer) {
-    clearTimeout(resultTimer)
-    resultTimer = null
-  }
+  clearResultTimer()
 })
 </script>
 
@@ -1567,13 +1721,19 @@ onUnmounted(() => {
 .kl-music {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: 0.4rem;
+  flex-direction: column;
+  gap: 0.15rem;
   padding: 0.25rem 0.25rem 0.05rem;
   margin-top: 0.1rem;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   pointer-events: auto;
   user-select: none;
+}
+
+.kl-music-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .kl-mute {
@@ -1623,6 +1783,27 @@ onUnmounted(() => {
   font-size: 0.66rem;
   color: rgba(255, 255, 255, 0.62);
   font-variant-numeric: tabular-nums;
+}
+
+.kl-music-hint {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #ff9b3d;
+  font: inherit;
+  font-size: 0.6rem;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  text-align: left;
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.kl-music-hint:hover {
+  opacity: 1;
+  text-decoration: underline;
 }
 
 /* ===== Race intro: centred car name + Forza-style class card ===== */

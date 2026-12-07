@@ -201,10 +201,13 @@ end
 
 local function onNightTrack(raw)
     -- Packet: duration|eventId. Retries from the server share the id and must
-    -- not restart the track for players who already received it.
+    -- not restart the track for players who already received it. Night and
+    -- dynasty share the same single AudioMusic source/timer, so an event id
+    -- already playing on either path is not restarted.
     local duration, eventId = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     duration = tonumber(duration) or 25
-    if eventId ~= "" and eventId == nightTrackEventId and nightTrackTimeLeft > 0 then
+    if eventId ~= "" and nightTrackTimeLeft > 0
+        and (eventId == nightTrackEventId or eventId == M._dynastyTrackEventId) then
         return
     end
     nightTrackEventId = (eventId ~= "" and eventId) or nil
@@ -220,11 +223,16 @@ local raceMusic = {
     volume = 0.65,
     saveTimer = 0,
     files = nil,
+    emptyScanAt = nil,
     seed = nil,
     order = nil,
     active = false,
     ducked = false,
     muted = false,
+    hudReady = false,
+    hudSeen = false,
+    startedAt = 0,
+    warned = false,
 }
 
 -- Playback lives in the HUD CEF player (HTML5 audio + XHR/blob). Lua only owns
@@ -259,8 +267,15 @@ local function saveRaceMusicVolume()
     end)
 end
 
-local function getRaceMusicFiles()
-    if raceMusic.files then return raceMusic.files end
+local function getRaceMusicFiles(rescan)
+    if raceMusic.files and #raceMusic.files > 0 then return raceMusic.files end
+    -- An empty scan is never cached forever: ke_prepare and the HUD-ready
+    -- handshake force a rescan. Other callers are rate-limited so an install
+    -- without the playlist does not hit the filesystem every frame.
+    if not rescan and raceMusic.emptyScanAt
+        and (os.clock() - raceMusic.emptyScanAt) < 10 then
+        return {}
+    end
     local files = {}
     pcall(function()
         local function scan(ext)
@@ -279,8 +294,13 @@ local function getRaceMusicFiles()
         if not scan("*.ogg") then scan("*.mp3") end
         table.sort(files)
     end)
-    raceMusic.files = files
-    print("[KunetskaEvents] Race music tracks: " .. tostring(#files))
+    if #files > 0 then
+        raceMusic.files = files
+        raceMusic.emptyScanAt = nil
+        print("[KunetskaEvents] Race music tracks: " .. tostring(#files))
+    else
+        raceMusic.emptyScanAt = os.clock()
+    end
     return files
 end
 
@@ -288,11 +308,14 @@ local function applyRaceMusicVolume()
     if M._emitRaceMusic then
         M._emitRaceMusic({ action = "volume", volume = raceMusic.volume, muted = raceMusic.muted })
     end
+    -- Night/dynasty tracks are event audio, not part of the race soundtrack:
+    -- keep them at their own fixed level and never mute them with race music.
+    -- Only the HUD race player is affected by volume/mute/duck.
     if nightTrackId then
         pcall(function()
             local ns = scenetree and scenetree.findObjectById and scenetree.findObjectById(nightTrackId)
             if ns and type(ns.setVolume) == "function" then
-                ns:setVolume(raceMusic.muted and 0 or (NIGHT_TRACK_VOLUME * raceMusic.volume))
+                ns:setVolume(NIGHT_TRACK_VOLUME)
             end
         end)
     end
@@ -309,6 +332,8 @@ end
 local function stopRaceMusic()
     raceMusic.active = false
     raceMusic.order = nil
+    raceMusic.hudReady = false
+    raceMusic.warned = false
     if M._emitRaceMusic then M._emitRaceMusic({ action = "stop" }) end
 end
 
@@ -332,7 +357,9 @@ end
 
 local function startRaceMusic(seed)
     if raceMusic.active then return true end
-    local files = getRaceMusicFiles()
+    -- Start is a natural rescan point: the playlist may have been mounted while
+    -- the countdown was running.
+    local files = getRaceMusicFiles(true)
     if #files == 0 then return false end
     if seed ~= nil then raceMusic.seed = tonumber(seed) end
     raceMusic.seed = raceMusic.seed or 1
@@ -351,6 +378,8 @@ local function startRaceMusic(seed)
     if #tracks == 0 then return false end
 
     raceMusic.active = true
+    raceMusic.startedAt = os.clock()
+    raceMusic.warned = false
     if M._emitRaceMusic then
         M._emitRaceMusic({
             action = "start",
@@ -366,8 +395,10 @@ end
 -- The HUD app calls this after mounting/reloading. If a race is already
 -- playing, re-send the current shuffled playlist so a late HUD still gets music.
 function ke_musicHudReady()
+    raceMusic.hudReady = true
+    raceMusic.hudSeen = true
     if not raceMusic.active then return end
-    local files = getRaceMusicFiles()
+    local files = getRaceMusicFiles(true)
     if #files == 0 then return end
     local tracks = {}
     for _, fileIndex in ipairs(raceMusic.order or {}) do
@@ -396,7 +427,9 @@ local function onMusicSeed(raw)
         stopRaceMusic()
     end
     raceMusic.seed = seed
-    startRaceMusic(seed)
+    -- Store only. Playback starts at GO (onCountdown calls startRaceMusic), so
+    -- the soundtrack never leaks into the countdown / intro.
+    if raceActive then startRaceMusic(seed) end
 end
 
 local function updateRaceMusic(dt)
@@ -405,6 +438,15 @@ local function updateRaceMusic(dt)
     if raceMusic.saveTimer > 0 then
         raceMusic.saveTimer = raceMusic.saveTimer - dt
         if raceMusic.saveTimer <= 0 then saveRaceMusicVolume() end
+    end
+    -- No Lua fallback and no double-play: if the HUD music player never
+    -- reports ready, the soundtrack simply stays silent. Log it once so a
+    -- missing/broken HUD app is diagnosable instead of a mystery.
+    if raceMusic.active and not raceMusic.hudReady and not raceMusic.hudSeen
+        and not raceMusic.warned
+        and (os.clock() - (raceMusic.startedAt or 0)) > 8 then
+        raceMusic.warned = true
+        print("[KunetskaEvents] Race music is active but the HUD music player never reported ready (kunetskaMusic app missing?)")
     end
 end
 
@@ -532,7 +574,10 @@ function M.onDynastyTrack(raw)
     -- retry that carries the same id must not restart a track already playing.
     local duration, eventId = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     duration = tonumber(duration) or 22
-    if eventId ~= "" and eventId == M._dynastyTrackEventId and nightTrackTimeLeft > 0 then
+    -- Night and dynasty share one track timer/source; do not restart an event
+    -- track that is already playing for the same id on either path.
+    if eventId ~= "" and nightTrackTimeLeft > 0
+        and (eventId == M._dynastyTrackEventId or eventId == nightTrackEventId) then
         return
     end
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
@@ -696,6 +741,9 @@ function freeRoam.clear()
     freeRoam.origin = nil
     freeRoam.refreshAt = 0
     freeRoam.pickupCooldown = 0
+    -- A new config/seed (or leaving free roam) gets a fresh no-repeat bag, so
+    -- the next build really changes types instead of continuing the old draw.
+    M._froamBags = nil
     activeDebuffs = {}
 end
 
@@ -704,7 +752,11 @@ function freeRoam.regenerate(force)
     local veh = be and be:getPlayerVehicle(0)
     local vp = veh and veh:getPosition()
     if not vp then return end
-    if not force and freeRoam.origin and freeRoam.origin:distance(vp) < freeRoam.radius * 0.8 then
+    -- Churn threshold: never rebuild just because the player crossed 0.8 r on
+    -- a tiny radius; the spawn ring itself is capped at 350 m, so small radii
+    -- would otherwise rebuild every few hundred metres.
+    local reach = math.max(freeRoam.radius * 0.8, math.min(freeRoam.radius, 350) + 50)
+    if not force and freeRoam.origin and freeRoam.origin:distance(vp) < reach then
         return
     end
     freeRoam.origin = vec3(vp.x, vp.y, vp.z)
@@ -1425,9 +1477,9 @@ local function applyPowerup(pu)
     elseif pu.type == "night" then
         playEventSound("penalty")
         if pu.froam then
-            -- Free-roam orbs are local bubbles; the server ignores race
-            -- powerups outside a race, so run the night locally.
-            showToast("НОЧЬ!", "Локальная ночь на 25 сек.", "warning", 5)
+            -- Free-roam orbs are local bubbles and audio-only: only the local
+            -- track plays, the sky/time of day does not change.
+            showToast("НОЧЬ!", "Локальный трек на 25 сек. Небо не меняется.", "info", 5)
             startNightTrack(25)
         else
             showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
@@ -1442,13 +1494,18 @@ local function applyPowerup(pu)
         return
     elseif pu.type == "dynasty" then
         playEventSound("penalty")
-        showToast("ДИНАСТИЯ!", "Вечер на трассе и трек «ДИНАСТИЯ».", "success", 4)
         if pu.froam then
+            -- Audio-only in free roam: the server does not move the time of
+            -- day for a local bubble, so never promise an evening sky.
+            showToast("ДИНАСТИЯ!", "Локальный трек «ДИНАСТИЯ» на 22 сек. Небо не меняется.", "info", 4)
             if M.onDynastyTrack then M.onDynastyTrack("22") end
-        elseif TriggerServerEvent then
-            TriggerServerEvent("ke_powerup", "dynasty")
         else
-            if M.onDynastyTrack then M.onDynastyTrack("22") end
+            showToast("ДИНАСТИЯ!", "Вечер на трассе и трек «ДИНАСТИЯ».", "success", 4)
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_powerup", "dynasty")
+            elseif M.onDynastyTrack then
+                M.onDynastyTrack("22")
+            end
         end
         return
     elseif pu.type == "jump" then
@@ -1600,8 +1657,13 @@ function freeRoam.update(dt)
     -- Do not wipe uncollected spheres on a timer: they must stay until the
     -- player either picks them or leaves the bubble. Only a real config change
     -- or a long drive to a new area regenerates the layout.
-    if not freeRoam.origin or freeRoam.origin:distance(vp) > freeRoam.radius * 0.8 then
+    if not freeRoam.origin then
         freeRoam.regenerate(true)
+    else
+        local reach = math.max(freeRoam.radius * 0.8, math.min(freeRoam.radius, 350) + 50)
+        if freeRoam.origin:distance(vp) > reach then
+            freeRoam.regenerate(true)
+        end
     end
     -- The configured interval only brings back already-collected spheres; it
     -- never clears or moves orbs the player has not reached yet.
@@ -1615,9 +1677,14 @@ function freeRoam.update(dt)
     end
     for _, s in ipairs(freeRoam.spheres) do
         if not s.active and s.respawnAt and freeRoam.elapsed >= s.respawnAt then
-            if #freeRoam.anchors > 0 then
-                local p = freeRoam.anchors[((s.id * 31 + freeRoam.rev) % #freeRoam.anchors) + 1]
-                s.pos = vec3(p.x, p.y, p.z + 1.0)
+            -- Respawn at the orb's own recorded home spot. The old
+            -- (id*31+rev)%#anchors hash collided for ids #anchors apart.
+            local home = s.home
+            if not home and #freeRoam.anchors > 0 then
+                home = freeRoam.anchors[((s.id - 1 + freeRoam.rev) % #freeRoam.anchors) + 1]
+            end
+            if home then
+                s.pos = vec3(home.x, home.y, home.z + 1.0)
                 s.active = true
                 s.respawnAt = nil
             end
@@ -1898,14 +1965,18 @@ local function updatePowerups(dt)
     local best, bestDist = nil, PICKUP_RADIUS
     for _, pu in ipairs(powerups) do
         if pu.active then
-            if pu.claiming and pu.claimAt and os.time() - pu.claimAt > 3 then
-                pu.claiming = false
-            end
-            if not pu.claiming then
-                local d = vp:distance(pu.pos)
-                if d <= bestDist then
-                    best = pu
-                    bestDist = d
+            -- While the mystery wheel is spinning, its orb must not be claimed
+            -- again: the second ??? would be consumed with no effect.
+            if not (M._mysteryAt and pu.type == "mystery") then
+                if pu.claiming and pu.claimAt and os.time() - pu.claimAt > 3 then
+                    pu.claiming = false
+                end
+                if not pu.claiming then
+                    local d = vp:distance(pu.pos)
+                    if d <= bestDist then
+                        best = pu
+                        bestDist = d
+                    end
                 end
             end
         end
@@ -1924,13 +1995,18 @@ local function updatePowerups(dt)
 end
 
 local function onPowerupGranted(raw)
-    local id, kind = tostring(raw or ""):match("([^|]+)|?([^|]*)")
-    local pu = findPowerupById(id)
+    -- Packets are "id|kind" for a normal grant. The old server could send
+    -- "|shield" / "0|shield" (no numeric orb id), so the first field must be
+    -- allowed to be empty instead of being swallowed by the id match.
+    local id, kind = tostring(raw or ""):match("^([^|]*)|?(.*)$")
+    id, kind = id or "", kind or ""
+    local pu = (id ~= "") and findPowerupById(id) or nil
     if pu then
         pu.active = false
         pu.claiming = false
         applyPowerup({ type = (kind ~= "" and kind) or pu.type })
-    elseif kind and kind ~= "" then
+    elseif kind ~= "" then
+        -- Numeric id unknown (0 / stale row) but the kind is authoritative.
         applyPowerup({ type = kind })
     end
 end
@@ -2266,6 +2342,7 @@ clearMarkers = function()
     finishFreeze = false
     finishPos = nil
     raceActive = false
+    derbyMode = false
     racePath.route = nil
     racePath.len = 0
     racePath.startPos = nil
@@ -2282,10 +2359,12 @@ clearMarkers = function()
     hitCooldown = 0
     -- Catch-up assist only lives for the duration of a race.
     M._balance = nil
-    M._balanceNextAt = nil
+    M._balanceCpHint = nil
     M._catchupOrb = nil
     M._catchupCpIdx = nil
     M._dynastyTrackEventId = nil
+    M._repairDebounceAt = nil
+    M._finishLockToastAt = nil
     -- Drop any pending roulette HUD resend too.
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
@@ -2293,17 +2372,20 @@ clearMarkers = function()
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
-    local mysteryWasActive = M._mysteryAt ~= nil
     M._mysteryAt = nil
     M._mysteryEffect = nil
     M._mysteryBag = nil
     M._repairStartChances = 0
     M._fieldRepairAt = nil
     M._fieldRepairVel = nil
+    -- Always tear the mystery wheel down: the sound may still be looping and
+    -- the HUD overlay may still be visible after a stop/DNF.
     if M._stopMysterySound then M._stopMysterySound() end
-    if mysteryWasActive then
-        pcall(function() guihooks.trigger("KunetskaMystery", { show = false }) end)
-    end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMystery", { show = false })
+        end
+    end)
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
             core_groundMarkers.setPath(nil)
@@ -2493,12 +2575,19 @@ function freeRoam.build(origin)
     -- The configured radius is the bubble size; the spawn ring is capped.
     local spawnR = math.min(freeRoam.radius or 1000, 350)
     local pool = {}
+    -- collectRoadCandidates can fall back to relaxed/any nodes far outside the
+    -- requested band, so every candidate is re-checked against the spawn ring.
+    local function addPoolPoint(p)
+        if p and p:distance(origin) <= spawnR then
+            pool[#pool + 1] = p
+        end
+    end
     for _, r in ipairs(collectRoadCandidates(origin, 40, spawnR)) do
-        pool[#pool + 1] = r.pos
+        addPoolPoint(r.pos)
     end
     if #pool < freeRoam.count then
         for _, p in ipairs(collectPoiCandidates(origin, 50, spawnR)) do
-            pool[#pool + 1] = p.pos
+            addPoolPoint(p.pos)
         end
     end
     local spawns = collectPoiCandidates(origin, 0, 1e9)
@@ -2531,6 +2620,9 @@ function freeRoam.build(origin)
         freeRoam.spheres[i] = {
             id = i,
             type = freeRoam.pickType(),
+            -- `home` is the original spawn spot: respawns always return here
+            -- instead of recomputing an anchor/hash (which could drift).
+            home = vec3(p.x, p.y, p.z),
             pos = vec3(p.x, p.y, p.z + 1.0),
             active = true,
         }
@@ -2780,6 +2872,7 @@ local hudAuto = {
     tries = 0,
     timer = 0,
     done = false,
+    failed = false,
 }
 
 local function ensureLeaderboardHud()
@@ -2822,10 +2915,16 @@ local function ensureLeaderboardHud()
     return false
 end
 
-local function queueLeaderboardHud()
-    if hudAuto.done then return end
+-- isNewRace is true only from ke_prepare. onStandings re-queues every tick as
+-- a safety net for late joiners, so it must NOT reset the try counter or the
+-- auto-add would scan layouts forever instead of giving up.
+local function queueLeaderboardHud(isNewRace)
+    if isNewRace then
+        hudAuto.failed = false
+        hudAuto.tries = 0
+    end
+    if hudAuto.done or hudAuto.failed then return end
     hudAuto.pending = true
-    hudAuto.tries = 0
     hudAuto.timer = 0
 end
 
@@ -2841,7 +2940,9 @@ local function updateLeaderboardHud(dt)
         -- The app may have mounted after ke_prepare; re-send the intro now.
         if raceIntroVisible and pushRaceIntro then pushRaceIntro() end
     elseif hudAuto.tries >= 12 then
-        hudAuto.pending = false -- ~6 s max, then give up silently
+        hudAuto.pending = false
+        hudAuto.failed = true -- ~6 s max, then stop scanning layouts this race
+        print("[KunetskaEvents] HUD auto-add gave up after 12 tries")
     end
 end
 
@@ -2963,6 +3064,8 @@ local function onPrepare(rawData)
     end
     local model = parts[1]
     if not model or model == "" or #parts < 10 then return end
+    -- A recovery ke_prepare can arrive while the race is already running.
+    local wasRacing = raceActive
     local cfg = parts[2]
     local seed = tonumber(parts[3]) or 1
     local carName = parts[4] or model
@@ -2985,7 +3088,12 @@ local function onPrepare(rawData)
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
     checkpointsEnabled = (parts[22] == "1")
-    resetRaceTransientState()
+    -- A re-sent ke_prepare during an active race/recovery must not hand out a
+    -- fresh reset: only the initial prepare clears transient race state
+    -- (repair start chances, debuffs, shield, crash counters).
+    if not wasRacing then
+        resetRaceTransientState()
+    end
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     elseif rawPu == "mixed" then powerupMode = "mixed"
@@ -2996,14 +3104,22 @@ local function onPrepare(rawData)
     derbyMode = (mode == "derby")
     localFinished = false
     finishFreeze = false
-    raceMusic.seed = tonumber(parts[3]) or raceMusic.seed
-    stopRaceMusic()
+    local prepareSeed = tonumber(parts[3])
+    -- A playlist added while the game is running is picked up on the next race.
+    getRaceMusicFiles(true)
+    -- Same seed during recovery: keep the soundtrack running instead of
+    -- stopping it with no later GO to restart it.
+    if not (wasRacing and raceMusic.active and prepareSeed ~= nil
+        and prepareSeed == raceMusic.seed) then
+        stopRaceMusic()
+    end
+    raceMusic.seed = prepareSeed or raceMusic.seed
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     -- Fresh race: drop any catch-up assist / roulette HUD state from the last event.
     M._balance = nil
-    M._balanceNextAt = nil
+    M._balanceCpHint = nil
     M._catchupOrb = nil
     M._catchupCpIdx = nil
     M._dynastyTrackEventId = nil
@@ -3013,10 +3129,15 @@ local function onPrepare(rawData)
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
-    M._mysteryBag = M._mysteryBagForSeed(seed)
-    M._repairStartChances = 0
-    M._fieldRepairAt = nil
-    M._fieldRepairVel = nil
+    M._repairDebounceAt = nil
+    M._finishLockToastAt = nil
+    if not wasRacing then
+        -- Initial prepare of a new race: fresh mystery order and repair chances.
+        M._mysteryBag = M._mysteryBagForSeed(seed)
+        M._repairStartChances = 0
+        M._fieldRepairAt = nil
+        M._fieldRepairVel = nil
+    end
     if (mode == "race" or mode == "derby") and M._roulette and #(M._roulette.models or {}) > 0 then
         -- Roulette race: repaint the car to the colour this player landed on
         -- and hand the full spin list to the HUD so it can animate it.
@@ -3127,7 +3248,7 @@ local function onPrepare(rawData)
         playEventSound("prepare")
         local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
         showMsg("Кунецка-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
-        queueLeaderboardHud()
+        queueLeaderboardHud(true)
     else
         clearMarkers()
         playEventSound("prepare")
@@ -3846,10 +3967,18 @@ end
 
 local function addSafeHandler(name, handler)
     if not AddEventHandler then return end
-    AddEventHandler(name, function(...)
+    local wrapper = function(...)
         local ok, err = pcall(handler, ...)
         if not ok then logClientError(name, err) end
-    end)
+    end
+    M._handlers = M._handlers or {}
+    -- A reload must not leave the previous wrapper attached (or the event
+    -- would fire twice). Replace it if one is already recorded.
+    if M._handlers[name] and RemoveEventHandler then
+        pcall(RemoveEventHandler, name, M._handlers[name])
+    end
+    M._handlers[name] = wrapper
+    AddEventHandler(name, wrapper)
 end
 
 function M.onUpdate(dt)
@@ -4016,6 +4145,11 @@ function M.onUpdate(dt)
     -- Balance gives trailing players a catch-up SPHERE placed on their next
     -- checkpoint, so the orb sits on the racing line (and is collected while
     -- passing the checkpoint) instead of spawning 120 m off-road.
+    if not checkpointsEnabled then
+        -- No checkpoints -> no valid catch-up orb. Ignore chase entirely so a
+        -- server-side balance toggle cannot leave a phantom boost state.
+        M._balance = nil
+    end
     local chasing = (not derbyMode) and M._balance
         and M._balance.mode == "chase" and (M._balance.level or 0) > 0
         and raceGoTime > 15
@@ -4088,7 +4222,12 @@ function M.onUpdate(dt)
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
         if pos:distance(finishPos) <= finishRadius and racePath.finishLockedAt <= 0 then
             racePath.finishLockedAt = 4
-            showToast("ФИНИШ ЗАКРЫТ", string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), "warning", 4)
+            -- The lock re-arms every 4 s while the driver sits in the finish
+            -- zone; the toast itself is capped to once per 6 s.
+            if not M._finishLockToastAt or os.clock() - M._finishLockToastAt >= 6 then
+                M._finishLockToastAt = os.clock()
+                showToast("ФИНИШ ЗАКРЫТ", string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), "warning", 4)
+            end
         end
     elseif pos:distance(finishPos) <= finishRadius then
         clearMarkers()
@@ -4197,8 +4336,21 @@ function M.ke_balance(raw)
     for token in (raw .. "|"):gmatch("([^|]*)|") do
         parts[#parts + 1] = token
     end
+    local mode = parts[1] or ""
+    -- Catch-up boost is delivered by an orb placed on the next checkpoint.
+    -- With checkpoints disabled there is no safe on-line place for it, so the
+    -- client would show a phantom boost that never spawns. Drop the state
+    -- instead (dashboard makes the dependency explicit) and say so once.
+    if mode == "chase" and not checkpointsEnabled then
+        if not M._balanceCpHint then
+            M._balanceCpHint = true
+            print("[KunetskaEvents] ke_balance chase ignored: checkpoints are disabled, no catch-up orb can be placed")
+        end
+        M._balance = nil
+        return
+    end
     M._balance = {
-        mode = parts[1] or "",
+        mode = mode,
         level = tonumber(parts[2]) or 0,
         gap = tonumber(parts[3]) or 0,
         place = tonumber(parts[4]) or 0,
@@ -4206,6 +4358,13 @@ function M.ke_balance(raw)
 end
 
 function M.ke_repair_checkpoint()
+    -- onVehicleEdited + onVehicleReset can both report the same repair. Ignore
+    -- a duplicate within ~2 s so one repair never burns both start chances.
+    local now = os.clock()
+    if M._repairDebounceAt and (now - M._repairDebounceAt) < 2.0 then
+        return
+    end
+    M._repairDebounceAt = now
     if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
         -- Nobody has passed a checkpoint yet, so this is the start line, not a
         -- DNF. Give the driver two chances to be put back on the grid.
@@ -4264,9 +4423,12 @@ function M.ke_repair_checkpoint()
 end
 
 function M.onExtensionLoaded()
+    -- Idempotent: a second load must not register every handler twice.
+    if M._loaded then return end
+    M._loaded = true
     print("[KunetskaEvents] Client extension loaded")
     loadRaceMusicVolume()
-    getRaceMusicFiles()
+    getRaceMusicFiles(true)
     if AddEventHandler then
         addSafeHandler("ke_prepare", onPrepare)
         addSafeHandler("ke_countdown", onCountdown)
@@ -4338,6 +4500,15 @@ M.ke_froam = freeRoam.onConfig
 M.ke_fun_action = freeRoam.onAction
 
 function M.onExtensionUnloaded()
+    -- Remove every wrapper addSafeHandler installed so reloading the extension
+    -- cannot double-fire ke_* events.
+    if RemoveEventHandler and M._handlers then
+        for name, wrapper in pairs(M._handlers) do
+            pcall(RemoveEventHandler, name, wrapper)
+        end
+    end
+    M._handlers = nil
+    M._loaded = false
     pcall(function() clearMarkers() end)
     pcall(stopRaceMusic)
     pcall(freeRoam.clear)

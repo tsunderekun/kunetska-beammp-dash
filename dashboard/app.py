@@ -36,6 +36,121 @@ def safe_clean_filename(name):
 
 secure_filename = safe_clean_filename
 
+# Mod archives that ship with the server/plugins.  They can be listed and
+# downloaded, but never toggled, deleted, restored or overwritten through the
+# dashboard.
+PROTECTED_MOD_FILES = frozenset({'beammp.zip', 'chronosmp.zip', 'kunetskaevents.zip'})
+
+_TRUE_STRINGS = frozenset({'1', 'true', 'on', 'yes'})
+
+
+def _validate_mod_name(name, allow_protected=False, allow_path=False):
+    """Return a safe ``*.zip`` basename or ``None``.
+
+    ``secure_filename`` may return '' or '.' for hostile input, so the result
+    is checked again here.  Only a plain basename with a .zip suffix is ever
+    accepted, and the server's own archives are protected by default.
+    ``allow_path`` is only for multipart uploads, where some clients send a
+    fake directory prefix; the sanitised basename is still used.
+    """
+    if not isinstance(name, str):
+        return None
+    raw = name.strip()
+    if not allow_path and ('/' in raw or '\\' in raw or '..' in raw):
+        return None
+    clean = secure_filename(name)
+    if not clean or clean in ('.', '..'):
+        return None
+    if not clean.lower().endswith('.zip'):
+        return None
+    if clean.lower() in PROTECTED_MOD_FILES and not allow_protected:
+        return None
+    return clean
+
+
+def _existing_mod_source(name):
+    """Absolute path of an existing client mod (active first, then disabled)."""
+    for directory in (MODS_DIR, DISABLED_MODS_DIR):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _as_bool(value, default=False):
+    """Strict boolean: only True/1/'1'/'true'/'on'/'yes' are truthy."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUE_STRINGS
+    return default
+
+
+def _safe_int(value, default, lo=None, hi=None):
+    """Clamp an arbitrary JSON value to an int, or fall back to ``default``."""
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if lo is not None:
+        number = max(lo, number)
+    if hi is not None:
+        number = min(hi, number)
+    return number
+
+
+def _safe_choice(value, default, allowed):
+    return value if isinstance(value, str) and value in allowed else default
+
+
+def _atomic_write_text(path, text):
+    """Write ``text`` to ``path`` via a temp file + os.replace (no torn files)."""
+    directory = os.path.dirname(path) or '.'
+    os.makedirs(directory, exist_ok=True)
+    tmp = os.path.join(directory, '.tmp-%s-%s' % (os.path.basename(path), secrets.token_hex(6)))
+    try:
+        with open(tmp, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _atomic_write_json(path, data):
+    _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _request_json_dict():
+    """Return ``(dict, None)`` or ``(None, (response, status))``.
+
+    Endpoints that assume a JSON object must not 500 when a list/string body
+    arrives; answer 400 instead.
+    """
+    data = request.get_json(silent=True)
+    if data is None:
+        return {}, None
+    if not isinstance(data, dict):
+        return None, (jsonify({'error': 'Invalid JSON body'}), 400)
+    return data, None
+
+
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024 * 1024  # 2 GB max upload
 
@@ -85,9 +200,20 @@ LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 300
 LOGIN_LOCK_SECONDS = 60
 
+# X-Forwarded-For is only honoured when the direct peer is a configured proxy.
+DASHBOARD_TRUSTED_PROXIES = {
+    ip.strip() for ip in os.environ.get('DASHBOARD_TRUSTED_PROXIES', '').split(',') if ip.strip()
+}
+
 
 def _client_ip():
-    return request.headers.get('X-Forwarded-For', request.remote_addr or '?').split(',')[0].strip()
+    remote = request.remote_addr or '?'
+    if remote in DASHBOARD_TRUSTED_PROXIES:
+        forwarded = request.headers.get('X-Forwarded-For', '')
+        first = forwarded.split(',')[0].strip()
+        if first:
+            return first
+    return remote
 
 
 def _login_lock_remaining(ip):
@@ -329,14 +455,81 @@ def get_server_process(force=False):
         _SERVER_PROCESS_CACHE = {'ts': now, 'data': data}
         return dict(data)
 
+CHRONOS_STALE_SECONDS = 15
+
+
 def get_chronos_state():
-    if os.path.exists(STATUS_JSON_PATH):
-        try:
+    """Read ChronosMP's status file, flagging missing/stale data explicitly."""
+    state = None
+    try:
+        st = os.stat(STATUS_JSON_PATH)
+        if time.time() - st.st_mtime <= CHRONOS_STALE_SECONDS:
             with open(STATUS_JSON_PATH, 'r') as f:
-                return json.load(f)
-        except Exception:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                state = loaded
+    except Exception:
+        state = None
+    if state is None:
+        return {
+            'time': '12:00', 'raw_time': 0, 'frozen': False, 'players': 0,
+            'available': False, 'stale': True, 'source': 'fallback',
+        }
+    return {
+        'time': state.get('time', '12:00'),
+        'raw_time': state.get('raw_time', 0),
+        'frozen': state.get('frozen', False),
+        'players': state.get('players', 0),
+        'available': True, 'stale': False, 'source': 'chronos',
+    }
+
+
+PLAYERS_STALE_SECONDS = 15
+
+
+def _read_players_file():
+    """Return ``(players, updated, fresh)`` from /tmp/kunetska_players.json."""
+    players = []
+    updated = None
+    fresh = False
+    try:
+        st = os.stat(EVENTS_PLAYERS_PATH)
+        with open(EVENTS_PLAYERS_PATH, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            raw = data.get('players')
+            if isinstance(raw, list):
+                for item in raw:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        pid = int(item.get('id'))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    players.append({'id': pid, 'name': str(item.get('name') or pid)})
+            updated = data.get('updated')
+            try:
+                updated_num = float(updated)
+            except (TypeError, ValueError, OverflowError):
+                updated_num = st.st_mtime
+            fresh = (time.time() - updated_num) <= PLAYERS_STALE_SECONDS
+    except Exception:
+        players = []
+    return players, updated, fresh
+
+
+def _player_count():
+    """Player count with an explicit source (ChronosMP, players file, unknown)."""
+    chronos = get_chronos_state()
+    if chronos.get('available'):
+        try:
+            return max(0, int(chronos.get('players') or 0)), 'chronos'
+        except (TypeError, ValueError):
             pass
-    return {'time': '12:00', 'raw_time': 0, 'frozen': False, 'players': 0}
+    players, _updated, fresh = _read_players_file()
+    if fresh:
+        return len(players), 'players_file'
+    return 0, 'unavailable'
 
 def send_chronos_cmd(line):
     try:
@@ -391,6 +584,7 @@ def scan_mod_maps():
             'name': f"{clean_name} ({entry['zip']})",
             'path': '/' + entry['member_path'],
             'type': 'mod',
+            'enabled': os.path.normcase(entry['directory']) == os.path.normcase(MODS_DIR),
             'mod_file': entry['zip'],
             'has_preview': has_preview,
             'preview_url': _preview_url(
@@ -622,7 +816,7 @@ def _build_mod_preview_index():
 
 
 def _get_mod_preview_index():
-    signature = _mod_scan_signature()
+    signature = _mod_files_signature()
     cached = _MOD_PREVIEW_INDEX
     if cached['data'] is not None and cached['signature'] == signature:
         return cached['data']
@@ -707,7 +901,7 @@ def _build_map_preview_index():
 
 
 def _get_map_preview_index():
-    signature = _mod_scan_signature()
+    signature = _mod_files_signature()
     cached = _MAP_PREVIEW_INDEX
     if cached['data'] is not None and cached['signature'] == signature:
         return cached['data']
@@ -905,9 +1099,19 @@ def _stock_map_item(map_def):
 # ----------------- ROUTES ----------------- #
 
 def _safe_next(target):
-    if not target:
+    """Only allow a local absolute path with exactly one leading slash."""
+    if not isinstance(target, str) or not target:
         return url_for('index')
     if not target.startswith('/') or target.startswith('//'):
+        return url_for('index')
+    if '\\' in target:
+        return url_for('index')
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return url_for('index')
+    try:
+        if urlparse(target).netloc:
+            return url_for('index')
+    except Exception:
         return url_for('index')
     return target
 
@@ -1003,6 +1207,33 @@ def _status_race_snapshot():
     return snapshot
 
 
+def _status_fun_snapshot(online=False):
+    """Compact free-roam/fun summary for the global status poll and nav badge."""
+    snapshot = {'enabled': False, 'active': False, 'free_roam': False, 'spheres': 0}
+    try:
+        cfg = load_fun_config()
+        state = _read_fun_state()
+    except Exception:
+        return snapshot
+    if not isinstance(state, dict):
+        state = {}
+    enabled = _as_bool(state.get('enabled'), _as_bool(cfg.get('enabled'), False))
+    phase = 'idle'
+    try:
+        phase = _read_events_state().get('phase') or 'idle'
+    except Exception:
+        phase = 'idle'
+    free_roam = bool(online and phase in ('idle', 'finished'))
+    active = bool(enabled and free_roam)
+    if isinstance(state.get('active'), bool):
+        active = bool(active and state.get('active'))
+    snapshot['enabled'] = enabled
+    snapshot['free_roam'] = free_roam
+    snapshot['active'] = active
+    snapshot['spheres'] = _safe_int(state.get('spheres'), 0, 0, 9999) if active else 0
+    return snapshot
+
+
 def _feature_availability():
     """Which optional event/Chronos features have their server + client mods."""
     events_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua'))
@@ -1021,6 +1252,7 @@ def api_status():
     chronos = get_chronos_state()
     config = parse_toml_simple(CONFIG_PATH)
     disk = get_disk_info()
+    player_total, players_source = _player_count()
     
     active_mods_count = len([f for f in os.listdir(MODS_DIR) if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']]) if os.path.exists(MODS_DIR) else 0
     disabled_mods_count = len([f for f in os.listdir(DISABLED_MODS_DIR) if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']]) if os.path.exists(DISABLED_MODS_DIR) else 0
@@ -1035,9 +1267,12 @@ def api_status():
         'memory_mb': proc['memory_mb'],
         'uptime': proc['uptime'],
         'time': chronos.get('time', '12:00'),
+        'time_available': bool(chronos.get('available')),
+        'time_source': chronos.get('source', 'fallback'),
         'raw_time': chronos.get('raw_time', 0),
         'frozen': chronos.get('frozen', False),
-        'players': chronos.get('players', 0),
+        'players': player_total,
+        'players_source': players_source,
         'server_name': config.get('Name', 'BeamMP Server'),
         'map': config.get('Map', '/levels/gridmap_v2/info.json'),
         'port': config.get('Port', '30814'),
@@ -1048,6 +1283,7 @@ def api_status():
         'active_server_mods': active_server_mods,
         'disabled_server_mods': disabled_server_mods,
         'race': _status_race_snapshot(),
+        'fun': _status_fun_snapshot(proc['running']),
         'features': _feature_availability(),
         'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'updated_at_ts': int(time.time()),
@@ -1056,7 +1292,9 @@ def api_status():
 
 @app.route('/api/server/action', methods=['POST'])
 def api_server_action():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action')
     if action not in ['start', 'stop', 'restart']:
         return jsonify({'error': 'Invalid action'}), 400
@@ -1147,7 +1385,9 @@ def api_maps_preview():
 
 @app.route('/api/maps/set', methods=['POST'])
 def api_maps_set():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     map_path = data.get('map', '').strip()
     if not map_path:
         return jsonify({'error': 'Map path required'}), 400
@@ -1158,7 +1398,9 @@ def api_maps_set():
 
 @app.route('/api/time', methods=['POST'])
 def api_time():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action')
     val = data.get('value', '')
     if action == 'settime':
@@ -1181,7 +1423,9 @@ def api_time_config():
                 cfg_text = f.read()
         return jsonify({'content': cfg_text})
     else:
-        data = request.json or {}
+        data, error = _request_json_dict()
+        if error:
+            return error
         content = data.get('content', '')
         with open(CHRONOS_CONFIG_PATH, 'w', encoding='utf-8') as f:
             f.write(content)
@@ -1194,7 +1438,9 @@ def api_time_config():
 
 @app.route('/api/chat', methods=['POST'])
 def api_chat():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     msg = data.get('message', '').strip()
     if not msg:
         return jsonify({'error': 'Empty message'}), 400
@@ -1219,6 +1465,7 @@ def list_mods_in_dir(directory, is_enabled=True, preview_index=None):
                     'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M'),
                     'mtime_ts': st.st_mtime,
                     'enabled': is_enabled,
+                    'protected': f.lower() in PROTECTED_MOD_FILES,
                     'has_preview': has_preview,
                     'preview_url': _preview_url(
                         '/api/mods/preview', file=f, v=int(st.st_mtime)
@@ -1313,51 +1560,57 @@ def api_mods_preview():
 
 @app.route('/api/mods/batch-action', methods=['POST'])
 def api_mods_batch_action():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action') # 'enable', 'disable', 'delete', 'backup'
     filenames = data.get('filenames', [])
-    restart = data.get('restart', True)
-    
-    if not action or not isinstance(filenames, list) or len(filenames) == 0:
+    restart = _as_bool(data.get('restart', True), True)
+
+    if action not in ('enable', 'disable', 'delete', 'backup'):
+        return jsonify({'error': 'Invalid action'}), 400
+    if not isinstance(filenames, list) or len(filenames) == 0:
         return jsonify({'error': 'Action and filenames required'}), 400
-    
+
+    targets = []
+    for raw_name in filenames:
+        fname = _validate_mod_name(raw_name)
+        if not fname:
+            return jsonify({'error': f'Invalid mod filename: {raw_name!r}'}), 400
+        targets.append(fname)
+
     processed = 0
-    for fname in filenames:
-        fname = secure_filename(fname)
-        if not fname.endswith('.zip'):
-            continue
-        
+    for fname in targets:
         src_active = os.path.join(MODS_DIR, fname)
         src_disabled = os.path.join(DISABLED_MODS_DIR, fname)
         src_backup = os.path.join(BACKUP_DIR, fname)
 
         if action == 'disable':
-            if os.path.exists(src_active):
+            if os.path.isfile(src_active):
                 shutil.move(src_active, os.path.join(DISABLED_MODS_DIR, fname))
                 processed += 1
         elif action == 'enable':
-            if os.path.exists(src_disabled):
+            if os.path.isfile(src_disabled):
                 shutil.move(src_disabled, os.path.join(MODS_DIR, fname))
                 processed += 1
-            elif os.path.exists(src_backup):
+            elif os.path.isfile(src_backup):
                 shutil.copy2(src_backup, os.path.join(MODS_DIR, fname))
                 processed += 1
         elif action == 'delete':
             target_location = data.get('location', 'client')
             if target_location == 'backup':
-                if os.path.exists(src_backup):
+                if os.path.isfile(src_backup):
                     os.remove(src_backup)
                     processed += 1
             else:
-                if os.path.exists(src_active):
-                    os.remove(src_active)
-                    processed += 1
-                if os.path.exists(src_disabled):
-                    os.remove(src_disabled)
-                    processed += 1
+                for path in (src_active, src_disabled):
+                    if os.path.isfile(path):
+                        os.remove(path)
+                        processed += 1
         elif action == 'backup':
             # Move to backup
-            src = src_active if os.path.exists(src_active) else (src_disabled if os.path.exists(src_disabled) else None)
+            src = src_active if os.path.isfile(src_active) else (
+                src_disabled if os.path.isfile(src_disabled) else None)
             if src:
                 shutil.move(src, os.path.join(BACKUP_DIR, fname))
                 processed += 1
@@ -1369,22 +1622,27 @@ def api_mods_batch_action():
 
 @app.route('/api/mods/toggle', methods=['POST'])
 def api_mods_toggle():
-    data = request.json or {}
-    fname = secure_filename(data.get('filename', ''))
+    data, error = _request_json_dict()
+    if error:
+        return error
+    fname = _validate_mod_name(data.get('filename', ''))
     target_state = data.get('enable') # True = enable, False = disable
-    restart = data.get('restart', True)
-    
-    if not fname.endswith('.zip') or target_state is None:
+    restart = _as_bool(data.get('restart', True), True)
+
+    if not fname or target_state is None:
         return jsonify({'error': 'Invalid arguments'}), 400
+    target_state = _as_bool(target_state)
 
     src_active = os.path.join(MODS_DIR, fname)
     src_disabled = os.path.join(DISABLED_MODS_DIR, fname)
+    if not os.path.isfile(src_active) and not os.path.isfile(src_disabled):
+        return jsonify({'error': 'File not found'}), 404
 
     if target_state: # wants enabled
-        if os.path.exists(src_disabled):
+        if os.path.isfile(src_disabled):
             shutil.move(src_disabled, src_active)
     else: # wants disabled
-        if os.path.exists(src_active):
+        if os.path.isfile(src_active):
             shutil.move(src_active, src_disabled)
 
     if restart:
@@ -1394,8 +1652,12 @@ def api_mods_toggle():
 
 @app.route('/api/mods/sync-diff', methods=['POST'])
 def api_mods_sync_diff():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     client_files = data.get('files', [])
+    if not isinstance(client_files, list):
+        return jsonify({'error': 'files must be a list'}), 400
     
     server_mods = {}
     for d in [MODS_DIR, DISABLED_MODS_DIR]:
@@ -1458,39 +1720,43 @@ def api_mods_upload():
     file = request.files['file']
     if not file or file.filename == '':
         return jsonify({'error': 'No selected file'}), 400
-    fname = secure_filename(file.filename)
-    if not fname.endswith('.zip'):
-        return jsonify({'error': 'Only .zip mod files allowed'}), 400
+    fname = _validate_mod_name(file.filename, allow_path=True)
+    if not fname:
+        return jsonify({'error': 'Only .zip mod files allowed (server archives are protected)'}), 400
     dest_path = os.path.join(MODS_DIR, fname)
     if os.path.exists(dest_path):
         shutil.copy2(dest_path, os.path.join(BACKUP_DIR, fname))
     file.save(dest_path)
-    if request.form.get('restart') == 'true':
+    if _as_bool(request.form.get('restart'), False):
         run_beammp_service('restart')
     return jsonify({'success': True, 'filename': fname})
 
 @app.route('/api/mods/delete', methods=['POST'])
 def api_mods_delete():
-    data = request.json or {}
-    fname = secure_filename(data.get('filename', ''))
-    src = os.path.join(MODS_DIR, fname)
-    if not os.path.exists(src):
-        src = os.path.join(DISABLED_MODS_DIR, fname)
-    if os.path.exists(src):
+    data, error = _request_json_dict()
+    if error:
+        return error
+    fname = _validate_mod_name(data.get('filename', ''))
+    if not fname:
+        return jsonify({'error': 'Invalid mod filename'}), 400
+    src = _existing_mod_source(fname)
+    if src and os.path.isfile(src):
         shutil.move(src, os.path.join(BACKUP_DIR, fname))
-        if data.get('restart'):
+        if _as_bool(data.get('restart'), False):
             run_beammp_service('restart')
         return jsonify({'success': True})
     return jsonify({'error': 'File not found'}), 404
 
 @app.route('/api/mods/delete-permanent', methods=['POST'])
 def api_mods_delete_permanent():
-    data = request.json or {}
-    fname = safe_clean_filename(data.get('filename', ''))
+    data, error = _request_json_dict()
+    if error:
+        return error
+    fname = _validate_mod_name(data.get('filename', ''))
     location = data.get('location')  # 'backup' or 'client'
-    
+
     if not fname:
-        return jsonify({'error': 'Filename required'}), 400
+        return jsonify({'error': 'Invalid mod filename'}), 400
 
     deleted = False
     if location == 'backup':
@@ -1500,27 +1766,31 @@ def api_mods_delete_permanent():
     else:
         # If unspecified, prioritize active/disabled client mods so backups are never deleted accidentally
         dirs_to_check = [MODS_DIR, DISABLED_MODS_DIR]
-        if not any(os.path.exists(os.path.join(d, fname)) for d in dirs_to_check):
+        if not any(os.path.isfile(os.path.join(d, fname)) for d in dirs_to_check):
             dirs_to_check = [BACKUP_DIR]
 
     for d in dirs_to_check:
         p = os.path.join(d, fname)
-        if os.path.exists(p):
+        if os.path.isfile(p):
             os.remove(p)
             deleted = True
 
     if deleted:
-        if data.get('restart') and location != 'backup':
+        if _as_bool(data.get('restart'), False) and location != 'backup':
             run_beammp_service('restart')
         return jsonify({'success': True, 'deleted_from': location or 'client'})
     return jsonify({'error': 'File not found'}), 404
 
 @app.route('/api/mods/backup/delete', methods=['POST'])
 def api_mods_backup_delete():
-    data = request.json or {}
-    fname = secure_filename(data.get('filename', ''))
+    data, error = _request_json_dict()
+    if error:
+        return error
+    fname = _validate_mod_name(data.get('filename', ''))
+    if not fname:
+        return jsonify({'error': 'Invalid mod filename'}), 400
     src = os.path.join(BACKUP_DIR, fname)
-    if os.path.exists(src):
+    if os.path.isfile(src):
         os.remove(src)
         return jsonify({'success': True})
     return jsonify({'error': 'Backup not found'}), 404
@@ -1540,14 +1810,18 @@ def api_mods_backup_purge():
 
 @app.route('/api/mods/restore', methods=['POST'])
 def api_mods_restore():
-    data = request.json or {}
-    fname = secure_filename(data.get('filename', ''))
+    data, error = _request_json_dict()
+    if error:
+        return error
+    fname = _validate_mod_name(data.get('filename', ''))
+    if not fname:
+        return jsonify({'error': 'Invalid mod filename'}), 400
     src = os.path.join(BACKUP_DIR, fname)
-    if not os.path.exists(src):
+    if not os.path.isfile(src):
         src = os.path.join(DISABLED_MODS_DIR, fname)
-    if os.path.exists(src):
+    if os.path.isfile(src):
         shutil.copy2(src, os.path.join(MODS_DIR, fname))
-        if data.get('restart'):
+        if _as_bool(data.get('restart'), False):
             run_beammp_service('restart')
         return jsonify({'success': True})
     return jsonify({'error': 'Backup not found'}), 404
@@ -1576,6 +1850,20 @@ def api_mods_cleanup_manifest():
         'mods': active_mods_dict
     })
 
+def _ps_escape_string(value):
+    """Escape a value for a double-quoted PowerShell string literal."""
+    text = re.sub(r'[\r\n\t]+', ' ', str(value or ''))
+    return (text.replace('`', '``')
+                .replace('"', '`"')
+                .replace('$', '`$'))
+
+
+def _bat_safe_title(value):
+    """Strip cmd.exe metacharacters/newlines from a `title` argument."""
+    text = re.sub(r'[\r\n\t|&<>^%"]+', ' ', str(value or ''))
+    return text.strip()[:80] or 'BeamMP'
+
+
 @app.route('/api/mods/cleanup-script')
 def api_mods_cleanup_script():
     fmt = request.args.get('format', 'bat')
@@ -1596,10 +1884,16 @@ def api_mods_cleanup_script():
                 h = get_file_sha256_short(p)
                 active_mods_dict[base] = h
 
+    # Single-quoted PowerShell string: only ' needs doubling.  Control chars
+    # are dropped so a hostile mod name cannot break out of the literal.
     mods_json = json.dumps(active_mods_dict, ensure_ascii=False)
-    manifest_url = request.host_url.rstrip('/') + '/api/mods/cleanup-manifest'
+    mods_json = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', mods_json)
+    mods_json = mods_json.replace("'", "''")
+    manifest_url = _ps_escape_string(
+        request.host_url.rstrip('/') + '/api/mods/cleanup-manifest')
+    server_name_ps = _ps_escape_string(server_name)
 
-    ps_code = f'''$serverName = "{server_name}"
+    ps_code = f'''$serverName = "{server_name_ps}"
 $manifestUrl = "{manifest_url}"
 $modsJson = '{mods_json}'
 $serverMods = $modsJson | ConvertFrom-Json
@@ -1785,7 +2079,7 @@ if ($confirm -eq '' -or $confirm -match '^(y|yes|д|да)$') {{
 
     bat_code = f"""@echo off
 chcp 65001 >nul
-title {server_name} - Очистка кэша модов
+title {_bat_safe_title(server_name)} - Очистка кэша модов
 powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {b64}
 pause
 exit /b %errorlevel%
@@ -1799,10 +2093,12 @@ exit /b %errorlevel%
 
 @app.route('/api/mods/download/<filename>')
 def api_mods_download(filename):
-    fname = secure_filename(filename)
-    if os.path.exists(os.path.join(MODS_DIR, fname)):
+    fname = _validate_mod_name(filename, allow_protected=True)
+    if not fname:
+        return jsonify({'error': 'Invalid mod filename'}), 400
+    if os.path.isfile(os.path.join(MODS_DIR, fname)):
         return send_from_directory(MODS_DIR, fname, as_attachment=True)
-    if os.path.exists(os.path.join(DISABLED_MODS_DIR, fname)):
+    if os.path.isfile(os.path.join(DISABLED_MODS_DIR, fname)):
         return send_from_directory(DISABLED_MODS_DIR, fname, as_attachment=True)
     return jsonify({'error': 'File not found'}), 404
 
@@ -1939,13 +2235,16 @@ def api_server_plugins():
 
 @app.route('/api/server-plugins/toggle', methods=['POST'])
 def api_server_plugins_toggle():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     name = safe_clean_filename(data.get('name', ''))
     target_state = data.get('enable') # True = enable, False = disable
-    restart = data.get('restart', True)
-    
+    restart = _as_bool(data.get('restart', True), True)
+
     if not name or target_state is None:
         return jsonify({'error': 'Invalid arguments'}), 400
+    target_state = _as_bool(target_state)
 
     src_active = os.path.join(SERVER_MODS_DIR, name)
     src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
@@ -1964,10 +2263,12 @@ def api_server_plugins_toggle():
 
 @app.route('/api/server-plugins/batch', methods=['POST'])
 def api_server_plugins_batch():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action') # 'enable', 'disable', 'delete'
     names = data.get('names', [])
-    restart = data.get('restart', True)
+    restart = _as_bool(data.get('restart', True), True)
     
     if not action or not isinstance(names, list):
         return jsonify({'error': 'Invalid parameters'}), 400
@@ -2016,11 +2317,13 @@ def api_server_plugins_file():
         except Exception as e:
             return jsonify({'error': str(e), 'content': ''}), 500
     else:
-        data = request.json or {}
+        data, error = _request_json_dict()
+        if error:
+            return error
         plugin = data.get('plugin', '')
         filename = data.get('file', 'config.lua')
         content = data.get('content', '')
-        restart = data.get('restart', True)
+        restart = _as_bool(data.get('restart', True), True)
         
         target = get_safe_plugin_file_path(plugin, filename)
         if not target:
@@ -2071,6 +2374,9 @@ def api_server_plugins_upload():
 @app.route('/api/logs')
 def api_logs():
     lines_req = request.args.get('lines', 150, type=int)
+    if lines_req is None:
+        lines_req = 150
+    lines_req = max(1, min(5000, lines_req))
     lines = []
     if os.path.exists(LOG_PATH):
         try:
@@ -2082,7 +2388,9 @@ def api_logs():
 
 @app.route('/api/console', methods=['POST'])
 def api_console():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     cmd = data.get('command', '').strip()
     if not cmd:
         return jsonify({'error': 'Empty command'}), 400
@@ -2101,7 +2409,9 @@ def api_config():
                 content = f.read()
         return jsonify({'content': content})
     else:
-        data = request.json or {}
+        data, error = _request_json_dict()
+        if error:
+            return error
         content = data.get('content', '')
         with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
             f.write(content)
@@ -2151,6 +2461,11 @@ EVENTS_TRANSMISSION_KEYS = tuple(key for key, _label in EVENTS_TRANSMISSIONS)
 
 # Maximum-power options, in horsepower.  0 means "no limit".
 EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
+
+# Enumerations persisted in pool_config.json / settings.txt.
+EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
+EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
+EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery')
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -2449,6 +2764,8 @@ def _json_loads_tolerant(raw):
 _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
 _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
 _MOD_CACHE_LOCK = threading.RLock()
+_EVENTS_POOL_LOCK = threading.RLock()
+_POOL_WARNINGS_LOGGED = {'key': None}
 MOD_SCAN_CACHE_TTL = 10.0
 
 
@@ -2458,13 +2775,11 @@ def invalidate_events_pool_cache():
     _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
 
 
-def _mod_scan_signature():
-    """Cheap fingerprint of everything that can change the vehicle pool.
+def _mod_files_signature():
+    """Cheap fingerprint of the client mod archives (no archive is opened).
 
-    Uses directory entries + per-zip mtime/size (no archive is opened) plus
-    pool_config.json, so adding, replacing or removing a mod invalidates the
-    cache immediately.  Any filesystem error degrades to a changing signature
-    instead of raising.
+    Used by caches that depend on the zips alone, so a pool_config.json save
+    does not force a rescan of every archive.
     """
     entries = []
     for directory in (MODS_DIR, DISABLED_MODS_DIR):
@@ -2481,17 +2796,30 @@ def _mod_scan_signature():
                 entries.append((directory, name, st.st_mtime_ns, st.st_size))
             except OSError:
                 entries.append((directory, name, None, None))
+    return tuple(entries)
+
+
+def _pool_config_signature():
     try:
         st = os.stat(EVENTS_POOL_CFG_PATH)
-        cfg_sig = (st.st_mtime_ns, st.st_size)
+        return (st.st_mtime_ns, st.st_size)
     except OSError:
-        cfg_sig = None
-    return (tuple(entries), cfg_sig)
+        return None
+
+
+def _mod_scan_signature():
+    """Fingerprint of everything that can change the vehicle pool config.
+
+    Combines the zip listing with pool_config.json so callers that cache the
+    resolved config invalidate immediately.  Any filesystem error degrades to a
+    changing signature instead of raising.
+    """
+    return (_mod_files_signature(), _pool_config_signature())
 
 
 def scan_modded_vehicles():
     global _MOD_VEHICLES_CACHE
-    signature = _mod_scan_signature()
+    signature = _mod_files_signature()
     now = time.monotonic()
     cached = _MOD_VEHICLES_CACHE
     if cached['data'] is not None and cached['signature'] == signature and (now - cached['ts']) < MOD_SCAN_CACHE_TTL:
@@ -2638,6 +2966,27 @@ def _sanitize_power_limit(value):
     return power if power in EVENTS_POWER_LIMITS else 0
 
 
+def _sanitize_id_list(value, known):
+    """Intersect a submitted id list with the known ids.
+
+    Returns ``(list, dropped)`` or ``(None, [])`` when the value is not a list
+    (the caller answers 400 rather than persisting a value that would break
+    active_pool.txt generation).
+    """
+    if not isinstance(value, (list, tuple)):
+        return None, []
+    kept = []
+    dropped = []
+    for raw in value:
+        key = raw.strip() if isinstance(raw, str) else ''
+        if key and key in known:
+            if key not in kept:
+                kept.append(key)
+        else:
+            dropped.append(str(raw))
+    return kept, dropped
+
+
 def _sanitize_transmissions(value):
     """Return the persisted transmission mask, falling back to 'all'."""
     if value is None:
@@ -2659,7 +3008,31 @@ def _sanitize_sabotage_target(value):
     return 'top_self'
 
 
+def _to_str_list(value, default):
+    """Coerce a persisted list to a clean list of strings.
+
+    Returns ``(list, was_valid)``; a non-list value falls back to ``default``
+    and reports it so the caller can surface a warning.
+    """
+    if not isinstance(value, (list, tuple)):
+        return list(default), False
+    out = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        key = item.strip()
+        if key and key not in out:
+            out.append(key)
+    return out, True
+
+
 def _build_events_pool_config(mod_vehicles):
+    """Build the effective pool config, sanitising each key independently.
+
+    A single malformed key (e.g. ``countdown_sec = "oops"``) used to raise and
+    silently reset every key after it.  Each key now has its own safe parser; a
+    bad value falls back to the default and is recorded in ``_warnings``.
+    """
     default_vanilla = [c['model'] for c in ROULETTE_VANILLA_CARS
                        if c.get('default_enabled', True)]
     default_mods = [m['id'] for m in mod_vehicles if not m['is_heavy']]
@@ -2686,54 +3059,91 @@ def _build_events_pool_config(mod_vehicles):
         'sabotage_target': 'top_self',
         'finish_radius': 15
     }
+    warnings = []
     if os.path.exists(EVENTS_POOL_CFG_PATH):
+        saved = None
         try:
             with open(EVENTS_POOL_CFG_PATH, 'r', encoding='utf-8') as f:
                 saved = json.load(f)
-                if 'enabled_vanilla' in saved:
-                    cfg['enabled_vanilla'] = saved['enabled_vanilla']
-                if 'enabled_mods' in saved:
-                    cfg['enabled_mods'] = saved['enabled_mods']
-                if 'vehicle_classes' in saved:
-                    cfg['vehicle_classes'] = _sanitize_vehicle_classes(saved['vehicle_classes'])
-                if 'transmissions' in saved:
-                    cfg['transmissions'] = _sanitize_transmissions(saved['transmissions'])
-                if 'min_power_hp' in saved:
-                    cfg['min_power_hp'] = _sanitize_power_limit(saved['min_power_hp'])
-                if 'max_power_hp' in saved:
-                    cfg['max_power_hp'] = _sanitize_power_limit(saved['max_power_hp'])
-                if 'allow_repair' in saved:
-                    cfg['allow_repair'] = bool(saved['allow_repair'])
-                if 'random_start' in saved:
-                    cfg['random_start'] = bool(saved['random_start'])
-                if 'bomzh_filter' in saved:
-                    cfg['bomzh_filter'] = bool(saved['bomzh_filter'])
-                if 'collision_mode' in saved and saved['collision_mode'] in ('off', 'penalty', 'freeze', 'disq'):
-                    cfg['collision_mode'] = saved['collision_mode']
-                if 'collision_both' in saved:
-                    cfg['collision_both'] = bool(saved['collision_both'])
-                if 'countdown_sec' in saved:
-                    cfg['countdown_sec'] = max(3, min(30, int(saved['countdown_sec'])))
-                if 'powerups_enabled' in saved:
-                    cfg['powerups_enabled'] = bool(saved['powerups_enabled'])
-                    cfg['powerup_mode'] = 'arcade' if saved['powerups_enabled'] else 'off'
-                if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore', 'mixed', 'mystery'):
-                    cfg['powerup_mode'] = saved['powerup_mode']
-                if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq'):
-                    cfg['repair_mode'] = saved['repair_mode']
-                if 'dnf_broken' in saved:
-                    cfg['dnf_broken'] = bool(saved['dnf_broken'])
-                if 'checkpoints_enabled' in saved:
-                    cfg['checkpoints_enabled'] = bool(saved['checkpoints_enabled'])
-                if 'balance_enabled' in saved:
-                    cfg['balance_enabled'] = bool(saved['balance_enabled'])
-                if 'sabotage_target' in saved:
-                    cfg['sabotage_target'] = _sanitize_sabotage_target(saved['sabotage_target'])
-                if 'finish_radius' in saved:
-                    cfg['finish_radius'] = int(saved['finish_radius'])
+        except Exception:
+            warnings.append('pool_config.json повреждён — применены настройки по умолчанию.')
+        if not isinstance(saved, dict):
+            if saved is not None:
+                warnings.append('pool_config.json имеет неверный формат — применены настройки по умолчанию.')
+            saved = {}
+
+        def _warn(key, value):
+            warnings.append(f'Настройка «{key}» имела неверное значение, применено значение по умолчанию.')
+
+        if 'enabled_vanilla' in saved:
+            cfg['enabled_vanilla'], ok = _to_str_list(saved['enabled_vanilla'], default_vanilla)
+            if not ok:
+                _warn('enabled_vanilla', saved['enabled_vanilla'])
+        if 'enabled_mods' in saved:
+            cfg['enabled_mods'], ok = _to_str_list(saved['enabled_mods'], default_mods)
+            if not ok:
+                _warn('enabled_mods', saved['enabled_mods'])
+        if 'vehicle_classes' in saved:
+            cfg['vehicle_classes'] = _sanitize_vehicle_classes(saved['vehicle_classes'])
+        if 'transmissions' in saved:
+            cfg['transmissions'] = _sanitize_transmissions(saved['transmissions'])
+        if 'min_power_hp' in saved:
+            cfg['min_power_hp'] = _sanitize_power_limit(saved['min_power_hp'])
+        if 'max_power_hp' in saved:
+            cfg['max_power_hp'] = _sanitize_power_limit(saved['max_power_hp'])
+        for key in ('random_start', 'bomzh_filter', 'collision_both', 'dnf_broken',
+                    'checkpoints_enabled', 'balance_enabled'):
+            if key in saved:
+                cfg[key] = _as_bool(saved.get(key), cfg[key])
+        if 'collision_mode' in saved:
+            cfg['collision_mode'] = _safe_choice(
+                saved.get('collision_mode'), cfg['collision_mode'], EVENTS_COLLISION_MODES)
+        if 'countdown_sec' in saved:
+            cfg['countdown_sec'] = _safe_int(saved.get('countdown_sec'), cfg['countdown_sec'], 3, 30)
+        if 'finish_radius' in saved:
+            cfg['finish_radius'] = _safe_int(saved.get('finish_radius'), cfg['finish_radius'], 5, 150)
+        if 'sabotage_target' in saved:
+            cfg['sabotage_target'] = _sanitize_sabotage_target(saved.get('sabotage_target'))
+        # repair_mode is the single source of truth; allow_repair is derived.
+        # Legacy configs only had allow_repair, so honour it when repair_mode
+        # is absent (an old allow_repair=true must not silently become disq).
+        if 'repair_mode' in saved:
+            cfg['repair_mode'] = _safe_choice(
+                saved.get('repair_mode'), cfg['repair_mode'], EVENTS_REPAIR_MODES)
+        elif 'allow_repair' in saved:
+            cfg['repair_mode'] = 'allow' if _as_bool(saved.get('allow_repair')) else 'disq'
+        cfg['allow_repair'] = cfg['repair_mode'] == 'allow'
+        # powerup_mode / powerups_enabled kept consistent, mode wins.
+        if 'powerup_mode' in saved:
+            cfg['powerup_mode'] = _safe_choice(
+                saved.get('powerup_mode'), cfg['powerup_mode'], EVENTS_POWERUP_MODES)
+        elif 'powerups_enabled' in saved:
+            cfg['powerups_enabled'] = _as_bool(saved.get('powerups_enabled'), True)
+            if not cfg['powerups_enabled']:
+                cfg['powerup_mode'] = 'off'
+        cfg['powerups_enabled'] = cfg['powerup_mode'] != 'off'
+        # Checkpoint repair needs checkpoints; keep the effective config valid.
+        if cfg['repair_mode'] == 'checkpoint':
+            cfg['checkpoints_enabled'] = True
+        if cfg['balance_enabled'] and not cfg['checkpoints_enabled']:
+            cfg['checkpoints_enabled'] = True
+            warnings.append('Баланс заезда использует чекпоинты — они включены автоматически.')
+        # A legacy min > max would otherwise block unrelated saves forever.
+        if cfg['max_power_hp'] > 0 and cfg['min_power_hp'] > cfg['max_power_hp']:
+            warnings.append(
+                'Сохранённый минимум мощности был больше максимума — минимум сброшен в 0.')
+            cfg['min_power_hp'] = 0
+    cfg['_warnings'] = warnings
+    if warnings:
+        try:
+            key = tuple(warnings)
+            if _POOL_WARNINGS_LOGGED['key'] != key:
+                _POOL_WARNINGS_LOGGED['key'] = key
+                app.logger.warning('pool_config sanitised: %s', '; '.join(warnings))
         except Exception:
             pass
     return cfg, mod_vehicles
+
 
 
 def load_events_pool_config():
@@ -2763,23 +3173,28 @@ def load_events_pool_config():
 EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
 
 def write_events_settings_file(cfg):
+    # repair_mode is authoritative; allow_repair is derived from it here too so
+    # settings.txt can never disagree with pool_config.json.
+    repair_mode = _safe_choice(cfg.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
+    allow_repair = repair_mode == 'allow'
+    countdown = _safe_int(cfg.get('countdown_sec'), 10, 3, 30)
+    radius = _safe_int(cfg.get('finish_radius'), 15, 5, 150)
     lines = [
-        f"allow_repair={'1' if cfg.get('allow_repair') else '0'}",
-        f"repair_mode={cfg.get('repair_mode', 'disq')}",
-        f"dnf_broken={'1' if cfg.get('dnf_broken', True) else '0'}",
-        f"checkpoints_enabled={'1' if cfg.get('checkpoints_enabled', False) else '0'}",
-        f"balance_enabled={'1' if cfg.get('balance_enabled', True) else '0'}",
-        f"sabotage_target={cfg.get('sabotage_target', 'top_self')}",
-        f"random_start={'1' if cfg.get('random_start', True) else '0'}",
-        f"bomzh_filter={'1' if cfg.get('bomzh_filter', True) else '0'}",
-        f"collision_mode={cfg.get('collision_mode', 'off')}",
-        f"collision_both={'1' if cfg.get('collision_both', True) else '0'}",
-        f"countdown_sec={cfg.get('countdown_sec', 10)}",
-        f"powerup_mode={cfg.get('powerup_mode', 'arcade')}",
-        f"finish_radius={cfg.get('finish_radius', 15)}",
+        f"allow_repair={'1' if allow_repair else '0'}",
+        f"repair_mode={repair_mode}",
+        f"dnf_broken={'1' if _as_bool(cfg.get('dnf_broken'), True) else '0'}",
+        f"checkpoints_enabled={'1' if _as_bool(cfg.get('checkpoints_enabled'), False) else '0'}",
+        f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
+        f"sabotage_target={_sanitize_sabotage_target(cfg.get('sabotage_target'))}",
+        f"random_start={'1' if _as_bool(cfg.get('random_start'), True) else '0'}",
+        f"bomzh_filter={'1' if _as_bool(cfg.get('bomzh_filter'), True) else '0'}",
+        f"collision_mode={_safe_choice(cfg.get('collision_mode'), 'off', EVENTS_COLLISION_MODES)}",
+        f"collision_both={'1' if _as_bool(cfg.get('collision_both'), True) else '0'}",
+        f"countdown_sec={countdown}",
+        f"powerup_mode={_safe_choice(cfg.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)}",
+        f"finish_radius={radius}",
     ]
-    with open(EVENTS_SETTINGS_PATH, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
+    _atomic_write_text(EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
 def _sanitize_fun_config(data):
     if not isinstance(data, dict):
@@ -2796,8 +3211,7 @@ def _sanitize_fun_config(data):
     if pool not in ('fun', 'arcade', 'mixed', 'hardcore'):
         pool = 'fun'
     return {
-        'enabled': (data.get('enabled') is True
-                    or str(data.get('enabled', '')).lower() in ('1', 'true', 'yes', 'on')),
+        'enabled': _as_bool(data.get('enabled'), False),
         'count': _int('count', 12, 1, 40),
         'radius': _int('radius', 1000, 100, 5000),
         'respawn': _int('respawn', 25, 5, 300),
@@ -2920,6 +3334,22 @@ def _filter_configs_by_transmission(configs, transmission_map, allowed):
     return kept, skipped, unknown
 
 
+_POOL_MODEL_RE = re.compile(r'[A-Za-z0-9_.\-]+')
+
+
+def _pool_model(value):
+    """Only plain BeamNG model keys may become active_pool.txt line prefixes."""
+    text = str(value or '').strip()
+    return text if text and _POOL_MODEL_RE.fullmatch(text) else None
+
+
+def _pool_text(value, limit=160):
+    """Flatten a display name/config for the pipe-delimited active_pool.txt."""
+    text = re.sub(r'[\r\n|,]+', ' ', str(value if value is not None else ''))
+    text = re.sub(r'\s{2,}', ' ', text).strip()
+    return text[:limit]
+
+
 def build_active_pool_entries(cfg, mod_vehicles):
     """Build active_pool.txt lines plus filter statistics (no file write)."""
     enabled_v = set(cfg.get('enabled_vanilla', []))
@@ -2942,13 +3372,18 @@ def build_active_pool_entries(cfg, mod_vehicles):
         'skipped_vehicles_transmission': 0,
         'skipped_transmission_configs': 0,
         'unknown_transmission_configs': 0,
+        'skipped_invalid_lines': 0,
         'power_limit_hp': power_limit,
         'min_power_hp': min_power_limit,
     }
     vanilla_power = _load_vanilla_power_ps()
     vanilla_transmission = _load_vanilla_transmission()
     for vc in ROULETTE_VANILLA_CARS:
-        if vc['model'] not in enabled_v:
+        model = _pool_model(vc.get('model'))
+        if not model:
+            stats['skipped_invalid_lines'] += 1
+            continue
+        if model not in enabled_v:
             continue
         if vc.get('vehicle_class', 'other') not in allowed_classes:
             stats['skipped_classes'] += 1
@@ -2981,7 +3416,7 @@ def build_active_pool_entries(cfg, mod_vehicles):
                 # same variant instead of each rolling its own __random__.
                 configs = sorted(hp_map.keys())
         if transmission_filter_active and configs:
-            trans_map = vanilla_transmission.get(vc['model']) or {}
+            trans_map = vanilla_transmission.get(model) or {}
             kept, skipped, unknown = _filter_configs_by_transmission(
                 configs, trans_map, allowed_transmissions)
             stats['skipped_transmission_configs'] += skipped
@@ -2990,13 +3425,17 @@ def build_active_pool_entries(cfg, mod_vehicles):
                 stats['skipped_vehicles_transmission'] += 1
                 continue
             configs = kept
-        safe_name = vc['name'].replace('|', ' ')
-        cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
-        lines.append(f"{vc['model']}|{safe_name}|{cfgs}")
+        safe_name = _pool_text(vc.get('name') or model)
+        cfgs = ','.join(filter(None, (_pool_text(c, 200) for c in configs)))
+        lines.append(f"{model}|{safe_name}|{cfgs}")
         stats['active_count'] += 1
         stats['active_vanilla'] += 1
     for mv in mod_vehicles:
         if mv['id'] not in enabled_m:
+            continue
+        model = _pool_model(mv.get('model'))
+        if not model:
+            stats['skipped_invalid_lines'] += 1
             continue
         if mv.get('vehicle_class', 'other') not in allowed_classes:
             stats['skipped_classes'] += 1
@@ -3047,18 +3486,21 @@ def build_active_pool_entries(cfg, mod_vehicles):
                 stats['skipped_vehicles_transmission'] += 1
                 continue
             configs = kept
-        safe_name = mv['name'].replace('|', ' ')
-        cfgs = ','.join(c.replace('|', '').replace(',', '') for c in configs)
-        lines.append(f"{mv['model']}|{safe_name}|{cfgs}")
+        safe_name = _pool_text(mv.get('name') or model)
+        cfgs = ','.join(filter(None, (_pool_text(c, 200) for c in configs)))
+        lines.append(f"{model}|{safe_name}|{cfgs}")
         stats['active_count'] += 1
         stats['active_mods'] += 1
     return lines, stats
 
 
+def write_active_pool_lines(lines):
+    _atomic_write_text(EVENTS_ACTIVE_POOL_PATH, '\n'.join(lines) + '\n')
+
+
 def write_active_pool_file(cfg, mod_vehicles):
     lines, stats = build_active_pool_entries(cfg, mod_vehicles)
-    with open(EVENTS_ACTIVE_POOL_PATH, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
+    write_active_pool_lines(lines)
     write_events_settings_file(cfg)
     return stats
 
@@ -3066,13 +3508,30 @@ def send_events_cmd(line):
     with open(EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
         f.write(line.strip() + '\n')
 
+def _fresh_online_ids():
+    """Set of online player ids, or None when the players file is stale."""
+    players, _updated, fresh = _read_players_file()
+    if not fresh:
+        return None
+    return {str(p['id']) for p in players}
+
+
 def queue_race_selection(data):
-    """Send the dashboard's participant list before a race start command."""
+    """Send the dashboard's participant list before a race start command.
+
+    ``'*'`` is the explicit all-players marker.  An empty list means "clear the
+    selection" (the plugin then races everyone), so callers must not send one
+    unless that is intended.  A non-empty list that matches no fresh online
+    player is rejected instead of silently falling back to everyone.
+    """
     ids = data.get('player_ids') if isinstance(data, dict) else None
+    if ids == '*':
+        send_events_cmd('SET_RACE_SELECTION|*')
+        return None
     if not isinstance(ids, list):
         # No selection supplied (older UI): clear any previous selection.
         send_events_cmd('SET_RACE_SELECTION|')
-        return
+        return None
     clean = []
     for value in ids:
         try:
@@ -3081,7 +3540,12 @@ def queue_race_selection(data):
             continue
         if pid >= 0:
             clean.append(str(pid))
+    online = _fresh_online_ids()
+    if clean and online is not None and not (set(clean) & online):
+        return ('Выбранные участники не в сети. Обнови список игроков '
+                'или запусти заезд для всех.')
     send_events_cmd('SET_RACE_SELECTION|' + ','.join(clean))
+    return None
 
 @app.route('/api/events/status')
 def api_events_status():
@@ -3108,13 +3572,7 @@ def api_events_status():
     except Exception:
         online = False
 
-    players = 0
-    try:
-        players = int(get_chronos_state().get('players', 0) or 0)
-        if players < 0:
-            players = 0
-    except (TypeError, ValueError, AttributeError):
-        players = 0
+    players, players_source = _player_count()
 
     pool_count = 0
     try:
@@ -3129,55 +3587,68 @@ def api_events_status():
     return jsonify({
         'state': state,
         'config': cfg,
+        'warnings': cfg.get('_warnings', []) if isinstance(cfg, dict) else [],
         'online': online,
         'players': players,
+        'players_source': players_source,
         'server_time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'pool_count': pool_count,
     })
 
 @app.route('/api/events/players')
 def api_events_players():
-    players = []
-    updated = None
-    try:
-        if os.path.exists(EVENTS_PLAYERS_PATH):
-            with open(EVENTS_PLAYERS_PATH, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                updated = data.get('updated')
-                raw = data.get('players')
-                if isinstance(raw, list):
-                    for item in raw:
-                        if not isinstance(item, dict):
-                            continue
-                        try:
-                            pid = int(item.get('id'))
-                        except (TypeError, ValueError, OverflowError):
-                            continue
-                        players.append({
-                            'id': pid,
-                            'name': str(item.get('name') or pid),
-                        })
-    except Exception:
-        players = []
+    players, updated, fresh = _read_players_file()
     players.sort(key=lambda p: p['name'].lower())
-    return jsonify({'players': players, 'updated': updated})
+    return jsonify({'players': players, 'updated': updated, 'fresh': fresh})
 
 @app.route('/api/events/pool', methods=['GET', 'POST'])
 def api_events_pool():
     if request.method == 'GET':
         cfg, mod_vehicles = load_events_pool_config()
-        if not os.path.exists(EVENTS_ACTIVE_POOL_PATH):
-            pool_stats = write_active_pool_file(cfg, mod_vehicles)
-        else:
-            _, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
-        enabled_v = set(cfg['enabled_vanilla'])
-        enabled_m = set(cfg['enabled_mods'])
+        # Read-only: report a missing/stale active_pool.txt instead of writing.
+        try:
+            _pool_lines, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
+        except Exception:
+            # A corrupt legacy config/data file must not take the whole page
+            # down; the UI falls back to the selected-vehicle counters.
+            app.logger.exception('failed to build pool stats for GET')
+            pool_stats = {}
+        active_pool_exists = os.path.isfile(EVENTS_ACTIVE_POOL_PATH)
+        active_pool_count = None
+        pool_stale = True
+        if active_pool_exists:
+            try:
+                with open(EVENTS_ACTIVE_POOL_PATH, 'r', encoding='utf-8') as f:
+                    active_pool_count = sum(
+                        1 for line in f
+                        if line.strip() and not line.lstrip().startswith('#'))
+                pool_mtime = os.stat(EVENTS_ACTIVE_POOL_PATH).st_mtime_ns
+                try:
+                    cfg_mtime = os.stat(EVENTS_POOL_CFG_PATH).st_mtime_ns
+                except OSError:
+                    cfg_mtime = 0
+                pool_stale = (
+                    active_pool_count != int(pool_stats.get('active_count') or 0)
+                    or pool_mtime < cfg_mtime)
+            except Exception:
+                active_pool_count = None
+                pool_stale = True
+        enabled_v = set(cfg.get('enabled_vanilla') or [])
+        enabled_m = set(cfg.get('enabled_mods') or [])
         vanilla_power = _load_vanilla_power_ps()
+        vanilla_transmission = _load_vanilla_transmission()
         vanilla_list = []
+        missing_power = []
+        missing_transmission = []
         for c in ROULETTE_VANILLA_CARS:
             ps_map = vanilla_power.get(c['model']) or {}
             hp_values = [hp for hp in (_ps_to_hp(ps) for ps in ps_map.values()) if hp]
+            trans_map = vanilla_transmission.get(c['model']) or {}
+            has_transmission = bool(trans_map)
+            if not hp_values:
+                missing_power.append(c['model'])
+            if not has_transmission:
+                missing_transmission.append(c['model'])
             vanilla_list.append({
                 **c,
                 'class_label': _vehicle_class_label(c.get('vehicle_class', 'other')),
@@ -3185,6 +3656,8 @@ def api_events_pool():
                 'power_min_hp': round(min(hp_values)) if hp_values else None,
                 'config_count': len(ps_map),
                 'power_source': 'info_config' if hp_values else None,
+                'has_power_data': bool(hp_values),
+                'has_transmission_data': has_transmission,
                 'enabled': c['model'] in enabled_v,
             })
         mod_list = [
@@ -3226,6 +3699,34 @@ def api_events_pool():
         else:
             transmission_note = ('Фильтр по коробке передач выключен — '
                                  'в пул попадают все выбранные машины.')
+        data_warnings = []
+        if not vanilla_power:
+            data_warnings.append(
+                'vanilla_power_ps.json не найден — фильтр мощности не сможет '
+                'отфильтровать стоковые машины. Переустановите панель.')
+        if not vanilla_transmission:
+            data_warnings.append(
+                'vanilla_transmission.json не найден — фильтр по коробке передач '
+                'не сможет отфильтровать стоковые машины. Переустановите панель.')
+        enabled_missing_power = [m for m in missing_power if m in enabled_v]
+        enabled_missing_trans = [m for m in missing_transmission if m in enabled_v]
+        if (power_limit > 0 or min_power_limit > 0) and enabled_missing_power:
+            data_warnings.append(
+                'Нет данных о мощности (конфиги не фильтруются): '
+                + ', '.join(enabled_missing_power[:10])
+                + (' и др.' if len(enabled_missing_power) > 10 else '') + '.')
+        if allowed_transmissions != set(EVENTS_TRANSMISSION_KEYS) and enabled_missing_trans:
+            data_warnings.append(
+                'Нет данных о коробке передач (конфиги не фильтруются): '
+                + ', '.join(enabled_missing_trans[:10])
+                + (' и др.' if len(enabled_missing_trans) > 10 else '') + '.')
+        if not active_pool_exists:
+            data_warnings.append(
+                'active_pool.txt отсутствует — пул ещё не сохранён из панели.')
+        elif pool_stale:
+            data_warnings.append(
+                f'active_pool.txt устарел: строк {active_pool_count}, '
+                f'в конфиге {pool_stats.get("active_count")} — сохраните пул.')
         return jsonify({
             'vanilla': vanilla_list,
             'mods': mod_list,
@@ -3240,7 +3741,16 @@ def api_events_pool():
             'power_limits': list(EVENTS_POWER_LIMITS),
             'power_filter_note': power_note,
             'transmission_filter_note': transmission_note,
+            'data_warnings': data_warnings,
+            'warnings': cfg.get('_warnings', []),
             'pool_stats': pool_stats,
+            'pool_stale': pool_stale,
+            'active_pool_exists': active_pool_exists,
+            'active_pool_count': active_pool_count,
+            'power_data_loaded': bool(vanilla_power),
+            'transmission_data_loaded': bool(vanilla_transmission),
+            'power_data_models': len(vanilla_power),
+            'transmission_data_models': len(vanilla_transmission),
             'allow_repair': cfg['allow_repair'],
             'random_start': cfg['random_start'],
             'bomzh_filter': cfg['bomzh_filter'],
@@ -3257,68 +3767,149 @@ def api_events_pool():
             'finish_radius': cfg['finish_radius']
         })
     else:
-        data = request.json or {}
-        if not isinstance(data, dict):
-            return jsonify({'success': False, 'error': 'Некорректный запрос'}), 400
-        _, mod_vehicles = load_events_pool_config()
+        data, error = _request_json_dict()
+        if error:
+            return error
 
-        def _num(name, default, lo, hi):
+        with _EVENTS_POOL_LOCK:
+            cfg, mod_vehicles = load_events_pool_config()
+            known_vanilla = set(ROULETTE_VANILLA_MODELS)
+            known_mods = {m['id'] for m in mod_vehicles}
+
+            enabled_vanilla, dropped_vanilla = _sanitize_id_list(
+                data.get('enabled_vanilla'), known_vanilla)
+            if enabled_vanilla is None:
+                return jsonify({
+                    'success': False,
+                    'error': 'enabled_vanilla должен быть списком известных моделей.'
+                }), 400
+            enabled_mods, dropped_mods = _sanitize_id_list(
+                data.get('enabled_mods'), known_mods)
+            if enabled_mods is None:
+                return jsonify({
+                    'success': False,
+                    'error': 'enabled_mods должен быть списком известных модов.'
+                }), 400
+
+            vehicle_classes = _sanitize_vehicle_classes(data.get('vehicle_classes'))
+            transmissions = _sanitize_transmissions(data.get('transmissions'))
+            if not vehicle_classes:
+                return jsonify({
+                    'success': False,
+                    'error': 'Выберите хотя бы один класс машин — иначе пул будет пуст.'
+                }), 400
+            if not transmissions:
+                return jsonify({
+                    'success': False,
+                    'error': 'Выберите хотя бы один тип коробки передач — иначе пул будет пуст.'
+                }), 400
+
+            min_power_hp = _sanitize_power_limit(data.get('min_power_hp', 0))
+            max_power_hp = _sanitize_power_limit(data.get('max_power_hp', 0))
+            if max_power_hp > 0 and min_power_hp > max_power_hp:
+                return jsonify({
+                    'success': False,
+                    'error': 'Минимум мощности больше максимума — сохранение отменено.'
+                }), 400
+
+            allow_empty = _as_bool(data.get('allow_empty'), False)
+            warnings = []
+            if dropped_vanilla or dropped_mods:
+                warnings.append(
+                    'Неизвестные машины исключены из пула: '
+                    + str(len(dropped_vanilla) + len(dropped_mods)) + '.')
+            if not enabled_vanilla and not enabled_mods and not allow_empty:
+                return jsonify({
+                    'success': False,
+                    'error': 'Не выбрано ни одной машины. Отметьте машины и сохраните пул.'
+                }), 400
+
+            # repair_mode is the single source of truth: the legacy
+            # allow_repair flag in the request is ignored.
+            repair_mode = _safe_choice(
+                data.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
+            powerup_mode = _safe_choice(
+                data.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)
+            cfg = {
+                'enabled_vanilla': enabled_vanilla,
+                'enabled_mods': enabled_mods,
+                'vehicle_classes': vehicle_classes,
+                'transmissions': transmissions,
+                'min_power_hp': min_power_hp,
+                'max_power_hp': max_power_hp,
+                'allow_repair': repair_mode == 'allow',
+                'random_start': _as_bool(data.get('random_start'), True),
+                'bomzh_filter': _as_bool(data.get('bomzh_filter'), True),
+                'collision_mode': _safe_choice(
+                    data.get('collision_mode'), 'off', EVENTS_COLLISION_MODES),
+                'collision_both': _as_bool(data.get('collision_both'), True),
+                'countdown_sec': _safe_int(data.get('countdown_sec'), 10, 3, 30),
+                'powerups_enabled': powerup_mode != 'off',
+                'powerup_mode': powerup_mode,
+                'dnf_broken': _as_bool(data.get('dnf_broken'), True),
+                'checkpoints_enabled': _as_bool(data.get('checkpoints_enabled'), False),
+                'balance_enabled': _as_bool(data.get('balance_enabled'), True),
+                'sabotage_target': _sanitize_sabotage_target(
+                    data.get('sabotage_target', 'top_self')),
+                'repair_mode': repair_mode,
+                'finish_radius': _safe_int(data.get('finish_radius'), 15, 5, 150),
+            }
+            if repair_mode == 'checkpoint':
+                # Rollback needs checkpoints; enable them together with the mode.
+                cfg['checkpoints_enabled'] = True
+            if cfg['balance_enabled'] and not cfg['checkpoints_enabled']:
+                # Catch-up spheres are placed at checkpoints.
+                cfg['checkpoints_enabled'] = True
+
+            # Build before persisting: a config that cannot produce a pool is
+            # rejected instead of leaving a broken active_pool.txt behind.
             try:
-                value = int(data.get(name, default))
-            except (TypeError, ValueError, OverflowError):
-                value = default
-            return max(lo, min(hi, value))
+                pool_lines, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
+            except Exception:
+                app.logger.exception('Failed to build active pool')
+                return jsonify({
+                    'success': False,
+                    'error': 'Не удалось собрать пул машин — настройки не сохранены.'
+                }), 400
 
-        cfg = {
-            'enabled_vanilla': data.get('enabled_vanilla', []),
-            'enabled_mods': data.get('enabled_mods', []),
-            'vehicle_classes': _sanitize_vehicle_classes(data.get('vehicle_classes')),
-            'transmissions': _sanitize_transmissions(data.get('transmissions')),
-            'min_power_hp': _sanitize_power_limit(data.get('min_power_hp', 0)),
-            'max_power_hp': _sanitize_power_limit(data.get('max_power_hp', 0)),
-            'allow_repair': bool(data.get('allow_repair', False)),
-            'random_start': bool(data.get('random_start', True)),
-            'bomzh_filter': bool(data.get('bomzh_filter', True)),
-            'collision_mode': data.get('collision_mode', 'off') if data.get('collision_mode') in ('off', 'penalty', 'freeze', 'disq') else 'off',
-            'collision_both': bool(data.get('collision_both', True)),
-            'countdown_sec': _num('countdown_sec', 10, 3, 30),
-            'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
-            'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed', 'mystery') else 'arcade',
-            'dnf_broken': bool(data.get('dnf_broken', True)),
-            'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
-            'balance_enabled': bool(data.get('balance_enabled', True)),
-            'sabotage_target': _sanitize_sabotage_target(data.get('sabotage_target', 'top_self')),
-            'repair_mode': data.get('repair_mode', 'disq') if data.get('repair_mode') in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq') else 'disq',
-            'finish_radius': _num('finish_radius', 15, 5, 150)
-        }
-        if cfg['max_power_hp'] > 0 and cfg['min_power_hp'] > cfg['max_power_hp']:
-            return jsonify({
-                'success': False,
-                'error': 'Минимум мощности больше максимума — сохранение отменено.'
-            }), 400
-        if cfg['repair_mode'] == 'checkpoint':
-            # Rollback needs checkpoints; enable them together with the mode.
-            cfg['checkpoints_enabled'] = True
-        with open(EVENTS_POOL_CFG_PATH, 'w', encoding='utf-8') as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
-        pool_stats = write_active_pool_file(cfg, mod_vehicles)
-        invalidate_events_pool_cache()
-        send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
-        send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
-        send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
-        send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
-        send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
-        send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
-        send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
-        send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
-        send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
-        send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
-        send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
-        send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
+            if int(pool_stats.get('active_count') or 0) <= 0 and not allow_empty:
+                return jsonify({
+                    'success': False,
+                    'error': ('После фильтров в пуле не осталось машин. '
+                              'Ослабьте фильтры или выберите машины.'),
+                    'pool_stats': pool_stats,
+                }), 400
+
+            try:
+                _atomic_write_json(EVENTS_POOL_CFG_PATH, cfg)
+                write_active_pool_lines(pool_lines)
+                write_events_settings_file(cfg)
+            except Exception:
+                app.logger.exception('Failed to persist events pool config')
+                return jsonify({
+                    'success': False,
+                    'error': 'Не удалось сохранить настройки пула на диск.'
+                }), 500
+
+            invalidate_events_pool_cache()
+            send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
+            send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
+            send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
+            send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
+            send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
+            send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
+            send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
+            send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
+            send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
+            send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
+            send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
+            send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
         return jsonify({
             'success': True,
             'active_count': pool_stats['active_count'],
             'pool_stats': pool_stats,
+            'config': cfg,
+            'warnings': warnings,
         })
 
 def _read_events_state():
@@ -3374,9 +3965,9 @@ def _events_bad_param_response(name):
 
 @app.route('/api/events/action', methods=['POST'])
 def api_events_action():
-    data = request.json or {}
-    if not isinstance(data, dict):
-        return jsonify({'success': False, 'error': 'Invalid JSON body'}), 400
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action', '')
     if not isinstance(action, str) or not action:
         return jsonify({'success': False, 'error': 'Action required'}), 400
@@ -3386,12 +3977,14 @@ def api_events_action():
         # so a pre-set finish point is not required here.
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rep = '1' if cfg['allow_repair'] else '0'
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
-        queue_race_selection(data)
+        selection_error = queue_race_selection(data)
+        if selection_error:
+            return jsonify({'success': False, 'error': selection_error}), 409
         return _queue_events_command(f"START_AUTO|{rep}|{rad}|{rs}")
 
     if action == 'start_race':
@@ -3400,12 +3993,14 @@ def api_events_action():
             return _events_finish_missing_response()
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rep = '1' if cfg['allow_repair'] else '0'
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
-        queue_race_selection(data)
+        selection_error = queue_race_selection(data)
+        if selection_error:
+            return jsonify({'success': False, 'error': selection_error}), 409
         return _queue_events_command(f"START_RACE|{rep}|{rad}|{rs}")
 
     if action == 'start_derby':
@@ -3413,12 +4008,14 @@ def api_events_action():
             return _events_finish_missing_response()
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rep = '1' if cfg['allow_repair'] else '0'
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
-        queue_race_selection(data)
+        selection_error = queue_race_selection(data)
+        if selection_error:
+            return jsonify({'success': False, 'error': selection_error}), 409
         return _queue_events_command(f"START_DERBY|{rep}|{rad}|{rs}")
 
     if action == 'roll_car':
@@ -3439,7 +4036,7 @@ def api_events_action():
     if action == 'start_random_race':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rep = '1' if cfg['allow_repair'] else '0'
         mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
         mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
         mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
@@ -3447,13 +4044,15 @@ def api_events_action():
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         if None in (mn, mx, rad):
             return _events_bad_param_response('distance or radius')
-        queue_race_selection(data)
+        selection_error = queue_race_selection(data)
+        if selection_error:
+            return jsonify({'success': False, 'error': selection_error}), 409
         return _queue_events_command(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
 
     if action == 'start_random_derby':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if data.get('allow_repair', cfg['allow_repair']) else '0'
+        rep = '1' if cfg['allow_repair'] else '0'
         mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
         mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
         mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
@@ -3461,7 +4060,9 @@ def api_events_action():
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         if None in (mn, mx, rad):
             return _events_bad_param_response('distance or radius')
-        queue_race_selection(data)
+        selection_error = queue_race_selection(data)
+        if selection_error:
+            return jsonify({'success': False, 'error': selection_error}), 409
         return _queue_events_command(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
 
     if action == 'stop_race':
@@ -3510,7 +4111,9 @@ def api_telemetry_stats():
 
 @app.route('/api/telemetry/action', methods=['POST'])
 def api_telemetry_action():
-    data = request.json or {}
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action', '')
     if action == 'add_radar':
         name = re.sub(r'[\r\n\t|]+', ' ', str(data.get('name', ''))).strip()[:64] or 'Камера'
@@ -3539,14 +4142,13 @@ def api_fun_config():
 
 @app.route('/api/fun/config', methods=['POST'])
 def api_fun_config_save():
-    data = request.json or {}
-    if not isinstance(data, dict):
-        return jsonify({'success': False, 'error': 'Invalid JSON body'}), 400
+    data, error = _request_json_dict()
+    if error:
+        return error
     cfg = _sanitize_fun_config(data)
     seed = int(time.time())
     try:
-        with open(FUN_CONFIG_PATH, 'w', encoding='utf-8') as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        _atomic_write_json(FUN_CONFIG_PATH, cfg)
         write_fun_settings_file(cfg)
         send_events_cmd(
             f"SET_FROAM|{'1' if cfg['enabled'] else '0'}|{cfg['count']}|{cfg['radius']}|"
@@ -3563,6 +4165,12 @@ def api_fun_status():
     cfg = load_fun_config()
     events_state = _read_events_state()
     fun_state = _read_fun_state()
+    # The server's state file is the freshest source once it has written one.
+    effective = dict(cfg)
+    for key in ('enabled', 'count', 'radius', 'respawn', 'interval', 'pool'):
+        if key in fun_state:
+            effective[key] = fun_state[key]
+    effective = _sanitize_fun_config(effective)
     phase = events_state.get('phase')
     if not isinstance(phase, str) or not phase:
         phase = 'idle'
@@ -3574,7 +4182,7 @@ def api_fun_status():
     server_active = fun_state.get('active')
     free_roam = bool(online and (phase == 'idle' or phase == 'finished')
                      and server_active is not False)
-    active = bool(cfg['enabled'] and free_roam)
+    active = bool(effective['enabled'] and free_roam)
     if server_active is not None:
         active = bool(active and server_active)
     spheres = 0
@@ -3592,6 +4200,7 @@ def api_fun_status():
         'phase': phase,
         'free_roam': free_roam,
         'config': cfg,
+        'effective': effective,
         'active': active,
         'spheres_active': spheres,
         'server_state': fun_state,
@@ -3601,9 +4210,9 @@ def api_fun_status():
 
 @app.route('/api/fun/action', methods=['POST'])
 def api_fun_action():
-    data = request.json or {}
-    if not isinstance(data, dict):
-        return jsonify({'success': False, 'error': 'Invalid JSON body'}), 400
+    data, error = _request_json_dict()
+    if error:
+        return error
     action = data.get('action', '')
     allowed = {'confetti_all', 'disco_all', 'jump_all'}
     if action not in allowed:

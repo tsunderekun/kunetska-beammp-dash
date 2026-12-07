@@ -18,5 +18,5 @@
   "vue": true,
   "category": "Gameplay",
   "isAuxiliary": false,
-  "interactive": "no"
+  "interactive": "optional"
 }

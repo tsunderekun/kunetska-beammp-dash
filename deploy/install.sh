@@ -31,8 +31,17 @@ sudo apt-get install -y -qq python3 python3-venv python3-pip python3-pam zip scr
 echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
+TRANSMISSION_DATA_MISSING=0
 if [ -f "$REPO_DIR/dashboard/vanilla_power_ps.json" ]; then
   cp "$REPO_DIR/dashboard/vanilla_power_ps.json" "$DASHBOARD_DIR/vanilla_power_ps.json"
+else
+  echo "[!] WARNING: dashboard/vanilla_power_ps.json is missing - the power filter will treat all vehicles as unknown."
+fi
+if [ -f "$REPO_DIR/dashboard/vanilla_transmission.json" ]; then
+  cp "$REPO_DIR/dashboard/vanilla_transmission.json" "$DASHBOARD_DIR/vanilla_transmission.json"
+else
+  TRANSMISSION_DATA_MISSING=1
+  echo "[!] WARNING: dashboard/vanilla_transmission.json is missing - the transmission filter will treat all vehicles as unknown."
 fi
 cp -r "$REPO_DIR/dashboard/templates/." "$DASHBOARD_DIR/templates/"
 cp -r "$REPO_DIR/dashboard/static/." "$DASHBOARD_DIR/static/"
@@ -98,5 +107,10 @@ sudo systemctl enable beammp-dashboard
 sudo systemctl restart beammp-dashboard
 
 echo ""
+if [ "$TRANSMISSION_DATA_MISSING" -eq 1 ]; then
+  echo "[!] WARNING: vanilla_transmission.json was not deployed."
+  echo "    The transmission filter will keep every config (all types unknown)."
+  echo "    Copy dashboard/vanilla_transmission.json to $DASHBOARD_DIR and restart the dashboard."
+fi
 echo "[OK] Done! Dashboard is running on http://$(hostname -I | awk '{print $1}'):$DASHBOARD_PORT"
 echo "[!] Restart your $BEAMMP_SERVICE service once so BeamMP Server loads KunetskaEvents."
