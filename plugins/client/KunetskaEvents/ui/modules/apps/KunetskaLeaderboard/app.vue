@@ -894,9 +894,13 @@ function musicPathCandidates(path) {
   const raw = String(path || '').trim()
   if (!raw) return []
   // The VFS path normally arrives as "/art/sound/..."; the game's own UI asks
-  // for that exact string. Try it as given first, then the leading-slash form.
+  // for that exact string. Try it as given first, then the leading-slash and
+  // local:// forms so a different mount layout still works.
   const list = [raw]
   if (raw.charAt(0) !== '/') list.push(`/${raw}`)
+  if (!raw.startsWith('local://')) {
+    list.push(raw.startsWith('/') ? `local://local${raw}` : `local://local/${raw}`)
+  }
   return list
 }
 
@@ -1029,6 +1033,7 @@ function loadMusicTrack(seq, index, attempt) {
   const fail = () => {
     if (seq !== musicLoadSeq) return
     if (xhr && musicXhr === xhr) musicXhr = null
+    try { console.warn('[KunetskaMusic] track load failed:', path) } catch (err) {}
     if (attempt + 1 < paths.length) {
       loadMusicTrack(seq, index, attempt + 1)
     } else {
