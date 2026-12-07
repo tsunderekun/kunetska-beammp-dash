@@ -781,7 +781,70 @@ local POWERUP_META = {
     misfire         = { label = "ТРОИТ ДВИЖОК",    color = ColorF(0.75, 0.15, 0.45, 0.6) },
     flat_tire       = { label = "ПРОКОЛ КОЛЕСА",   color = ColorF(0.6, 0.1, 0.1, 0.6) },
     fire            = { label = "ПОДЖОГ (10с)",    color = ColorF(1.0, 0.4, 0.05, 0.65) },
+    mystery         = { label = "???",             color = ColorF(0.75, 0.4, 1.0, 0.7) },
 }
+
+-- Mystery sphere: the colour is random per orb and never reveals the effect.
+M._mysteryColor = function()
+    local palette = {
+        ColorF(0.95, 0.25, 0.55, 0.7),
+        ColorF(0.25, 0.85, 0.95, 0.7),
+        ColorF(0.55, 0.95, 0.3, 0.7),
+        ColorF(1.0, 0.75, 0.2, 0.7),
+        ColorF(0.8, 0.35, 1.0, 0.7),
+        ColorF(1.0, 0.45, 0.2, 0.7),
+        ColorF(0.3, 0.55, 1.0, 0.7),
+        ColorF(0.95, 0.9, 0.3, 0.7),
+    }
+    return palette[math.random(1, #palette)]
+end
+
+M._mysteryEffects = {
+    "boost", "shield", "time_bonus", "field_repair", "clear_penalties", "refuel",
+    "night", "cigarette", "disco", "confetti",
+    "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
+    "flat_tire", "fire", "break_panels", "jump", "trampoline",
+}
+M._mysterySoundDuration = 5.0
+
+M._playMysterySound = function()
+    local file = findSoundFile("art/sound/ke_mystery.ogg")
+    if not file then return false end
+    local ok, id = pcall(function()
+        -- AudioMusic is the 2D bus, so the wheel is audible in the cockpit too.
+        return Engine.Audio.createSource("AudioMusic", file)
+    end)
+    if not ok or not id or id == 0 then return false end
+    local snd = nil
+    pcall(function() snd = scenetree.findObjectById(id) end)
+    if not snd then
+        pcall(function() Engine.Audio.deleteSource(id) end)
+        return false
+    end
+    local started = pcall(function()
+        if type(snd.setVolume) == "function" then snd:setVolume(1.0) end
+        snd:play(0)
+    end)
+    if not started then
+        pcall(function() Engine.Audio.deleteSource(id) end)
+        return false
+    end
+    M._mysterySoundId = id
+    return true
+end
+
+M._stopMysterySound = function()
+    local id = M._mysterySoundId
+    M._mysterySoundId = nil
+    if not id then return end
+    pcall(function()
+        local snd = scenetree.findObjectById(id)
+        if snd and type(snd.stop) == "function" then snd:stop(-1) end
+        if Engine and Engine.Audio and Engine.Audio.deleteSource then
+            Engine.Audio.deleteSource(id)
+        end
+    end)
+end
 
 -- ---- Temporary fire debuff ------------------------------------------------
 -- Vehicle-side API from lua/vehicle/fire.lua:
@@ -977,6 +1040,9 @@ local function pickPickupType(mode, row, slot, isDerby)
     if isDerby then
         return DERBY_PICKUPS[((row * 3 + slot - 1) % #DERBY_PICKUPS) + 1]
     end
+    if mode == "mystery" then
+        return "mystery"
+    end
     if mode == "hardcore" then
         return HARDCORE_PICKUPS[((row * 3 + slot - 1) % #HARDCORE_PICKUPS) + 1]
     elseif mode == "arcade" then
@@ -1024,7 +1090,9 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
                     local offset = (slot - 2) * halfWidth * 0.72
                     local t = pickPickupType(mode, row, slot, isDerby)
                     local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
-                    powerups[#powerups + 1] = { id = nextId, type = t, pos = pos, active = true }
+                    local pu = { id = nextId, type = t, pos = pos, active = true }
+                    if t == "mystery" then pu.color = M._mysteryColor() end
+                    powerups[#powerups + 1] = pu
                     nextId = nextId + 1
                 end
             end
@@ -1083,7 +1151,9 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
             local offset = (slot - 2) * halfWidth * 0.72
             local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
             local t = pickPickupType(mode, row, slot, isDerby)
-            powerups[#powerups + 1] = { id = nextId, type = t, pos = pos, active = true }
+            local pu = { id = nextId, type = t, pos = pos, active = true }
+            if t == "mystery" then pu.color = M._mysteryColor() end
+            powerups[#powerups + 1] = pu
             nextId = nextId + 1
         end
     end
@@ -1208,6 +1278,22 @@ end
 
 local function applyPowerup(pu)
     if pu and pu.froam and not freeRoam.isPickup(pu.type) then return end
+    if pu.type == "mystery" then
+        -- The orb only says "???". Play the wheel sound, then reveal the effect
+        -- after it finishes (M.onUpdate applies M._mysteryEffect).
+        if M._mysteryAt then return end
+        local list = M._mysteryEffects
+        if not list or #list == 0 then return end
+        local eff = list[math.random(1, #list)]
+        if not M._playMysterySound() then
+            applyPowerup({ type = eff })
+            return
+        end
+        M._mysteryEffect = eff
+        M._mysteryAt = os.clock() + (M._mysterySoundDuration or 5.0) + 0.05
+        showToast("???", "Колесо судьбы крутится... Что выпадет?", "info", 5)
+        return
+    end
     local targetInfo = TARGET_PICKUPS[pu.type]
     if targetInfo then
         playEventSound("powerup")
@@ -2066,6 +2152,9 @@ clearMarkers = function()
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
+    M._mysteryAt = nil
+    M._mysteryEffect = nil
+    if M._stopMysterySound then M._stopMysterySound() end
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
             core_groundMarkers.setPath(nil)
@@ -2707,6 +2796,8 @@ local function resetRaceTransientState()
     pendingRepairTimer = 0
     pendingPotatoTp = nil
     potatoOutCooldown = 0
+    M._mysteryAt = nil
+    M._mysteryEffect = nil
 end
 
 local function onPrepare(rawData)
@@ -2743,6 +2834,7 @@ local function onPrepare(rawData)
     if rawPu == "0" or rawPu == "off" then powerupMode = "off"
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     elseif rawPu == "mixed" then powerupMode = "mixed"
+    elseif rawPu == "mystery" then powerupMode = "mystery"
     else powerupMode = "arcade" end
 
     lastPreparedMode = mode
@@ -3465,7 +3557,7 @@ function M.onPreRender(dt)
             for _, pu in ipairs(powerups) do
                 if pu.active then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                    debugDrawer:drawSphere(pu.pos, 1.1, meta.color)
+                    debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
                     -- Show the name only when the driver is approaching it;
                     -- otherwise labels are readable across the whole map.
                     if not pvp or pvp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
@@ -3481,7 +3573,7 @@ function M.onPreRender(dt)
             for _, pu in ipairs(freeRoam.spheres) do
                 if pu.active then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                    debugDrawer:drawSphere(pu.pos, 1.1, meta.color)
+                    debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
                     if not fvp or fvp:distance(pu.pos) <= 90 then
                         debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0),
                             meta.label, ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 180))
@@ -3591,6 +3683,14 @@ end
 
 function M.onUpdate(dt)
     local ok, err = pcall(function()
+    -- Resolve the mystery sphere only after its wheel sound finishes.
+    if M._mysteryAt and os.clock() >= M._mysteryAt then
+        local eff = M._mysteryEffect
+        M._mysteryAt = nil
+        M._mysteryEffect = nil
+        M._stopMysterySound()
+        if eff then applyPowerup({ type = eff }) end
+    end
     -- Spawn the roulette car only after the HUD finishes the spin (or after
     -- the timeout if the HUD app is not loaded). This keeps the order:
     -- roulette first, then the car appears.

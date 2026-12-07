@@ -2634,7 +2634,7 @@ def _build_events_pool_config(mod_vehicles):
                 if 'powerups_enabled' in saved:
                     cfg['powerups_enabled'] = bool(saved['powerups_enabled'])
                     cfg['powerup_mode'] = 'arcade' if saved['powerups_enabled'] else 'off'
-                if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore', 'mixed'):
+                if 'powerup_mode' in saved and saved['powerup_mode'] in ('off', 'arcade', 'hardcore', 'mixed', 'mystery'):
                     cfg['powerup_mode'] = saved['powerup_mode']
                 if 'repair_mode' in saved and saved['repair_mode'] in ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq'):
                     cfg['repair_mode'] = saved['repair_mode']
@@ -3107,7 +3107,7 @@ def api_events_pool():
             'collision_both': bool(data.get('collision_both', True)),
             'countdown_sec': _num('countdown_sec', 10, 3, 30),
             'powerups_enabled': data.get('powerup_mode', 'arcade') != 'off',
-            'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed') else 'arcade',
+            'powerup_mode': data.get('powerup_mode', 'arcade') if data.get('powerup_mode') in ('off', 'arcade', 'hardcore', 'mixed', 'mystery') else 'arcade',
             'dnf_broken': bool(data.get('dnf_broken', True)),
             'checkpoints_enabled': bool(data.get('checkpoints_enabled', False)),
             'balance_enabled': bool(data.get('balance_enabled', True)),

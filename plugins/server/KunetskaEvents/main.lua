@@ -1066,6 +1066,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         broadcast("Режим трассы: АРКАДА (собирай баффы по пути!)")
     elseif state.powerup_mode == "mixed" then
         broadcast("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)")
+    elseif state.powerup_mode == "mystery" then
+        broadcast("Режим трассы: ??? (на трассе случайные эффекты — бафф, дебафф или прикол!)")
     end
     if derby then
         broadcast("РЕЖИМ ДЕРБИ: тарань соперников! Очки = урон + время - ремонт.")
@@ -2326,7 +2328,7 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_POWERUP_MODE|(%a+)") then
         local pm = line:match("^SET_POWERUP_MODE|(%a+)")
-        if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" then
+        if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" or pm == "mystery" then
             state.powerup_mode = pm
             state.powerups_enabled = (pm ~= "off")
         end
