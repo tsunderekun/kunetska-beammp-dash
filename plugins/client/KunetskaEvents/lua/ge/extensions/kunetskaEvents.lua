@@ -694,7 +694,6 @@ function freeRoam.clear()
     freeRoam.refreshAt = 0
     freeRoam.pickupCooldown = 0
     activeDebuffs = {}
-    pendingSwap = nil
 end
 
 function freeRoam.regenerate(force)

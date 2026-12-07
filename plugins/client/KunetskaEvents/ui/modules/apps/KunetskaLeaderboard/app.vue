@@ -192,9 +192,9 @@ function loadMusicState() {
   // guard the call and also try the extension table. The extension can still
   // be loading when this app mounts on game start.
   engineLua(
-    'if ke_uiHasRaceMusic then return ke_uiHasRaceMusic() end; '
-    + 'if extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.hasRaceMusic then return extensions.kunetskaEvents.hasRaceMusic() end; '
-    + 'return false',
+    '(ke_uiHasRaceMusic and ke_uiHasRaceMusic()) '
+    + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.hasRaceMusic and extensions.kunetskaEvents.hasRaceMusic()) '
+    + 'or false',
     (result) => {
       musicAvailable.value = luaBool(result)
       if (!musicAvailable.value) {
@@ -205,9 +205,9 @@ function loadMusicState() {
         return
       }
       engineLua(
-        'if ke_uiGetMusicVolume then return ke_uiGetMusicVolume() end; '
-        + 'if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.getMusicVolume() end; '
-        + 'return 0.65',
+        '(ke_uiGetMusicVolume and ke_uiGetMusicVolume()) '
+        + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.getMusicVolume and extensions.kunetskaEvents.getMusicVolume()) '
+        + 'or 0.65',
         (vol) => {
           const volume = Number(vol)
           if (Number.isFinite(volume)) {
@@ -216,9 +216,9 @@ function loadMusicState() {
         }
       )
       engineLua(
-        'if ke_uiIsMusicMuted then return ke_uiIsMusicMuted() end; '
-        + 'if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.isMusicMuted() end; '
-        + 'return false',
+        '(ke_uiIsMusicMuted and ke_uiIsMusicMuted()) '
+        + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.isMusicMuted and extensions.kunetskaEvents.isMusicMuted()) '
+        + 'or false',
         (muted) => { musicMuted.value = luaBool(muted) }
       )
     }
@@ -388,8 +388,9 @@ function onMusicVolume(event) {
   }
   const fraction = value / 100
   engineLua(
-    `if ke_uiSetMusicVolume then return ke_uiSetMusicVolume(${fraction}) end; `
-    + `if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.setMusicVolume(${fraction}) end`
+    `(ke_uiSetMusicVolume and ke_uiSetMusicVolume(${fraction})) `
+    + `or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicVolume and extensions.kunetskaEvents.setMusicVolume(${fraction})) `
+    + 'or nil'
   )
 }
 
@@ -397,8 +398,9 @@ function toggleMusicMute() {
   musicMuted.value = !musicMuted.value
   const muted = musicMuted.value
   engineLua(
-    `if ke_uiSetMusicMuted then return ke_uiSetMusicMuted(${muted}) end; `
-    + `if extensions and extensions.kunetskaEvents then return extensions.kunetskaEvents.setMusicMuted(${muted}) end`
+    `(ke_uiSetMusicMuted and ke_uiSetMusicMuted(${muted})) `
+    + `or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicMuted and extensions.kunetskaEvents.setMusicMuted(${muted})) `
+    + 'or nil'
   )
 }
 
