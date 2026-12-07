@@ -236,41 +236,26 @@ function engineLua(command, callback) {
 }
 
 function loadMusicState() {
-  // BeamNG shows a fatal UI error when engineLua calls a missing global, so
-  // guard the call and also try the extension table. The extension can still
-  // be loading when this app mounts on game start.
-  engineLua(
-    '(ke_uiHasRaceMusic and ke_uiHasRaceMusic()) '
-    + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.hasRaceMusic and extensions.kunetskaEvents.hasRaceMusic()) '
-    + 'or false',
-    (result) => {
-      musicAvailable.value = luaBool(result)
-      if (!musicAvailable.value) {
-        if (musicRetry < 10) {
-          musicRetry += 1
-          setTimeout(loadMusicState, 1000)
-        }
-        return
+  // modScript defines safe stubs for these globals, so a direct call is safe
+  // even while the Lua extension is still loading. engineLua only accepts a
+  // simple function-call statement, not an `or` expression.
+  engineLua('ke_uiHasRaceMusic()', (result) => {
+    musicAvailable.value = luaBool(result)
+    if (!musicAvailable.value) {
+      if (musicRetry < 10) {
+        musicRetry += 1
+        setTimeout(loadMusicState, 1000)
       }
-      engineLua(
-        '(ke_uiGetMusicVolume and ke_uiGetMusicVolume()) '
-        + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.getMusicVolume and extensions.kunetskaEvents.getMusicVolume()) '
-        + 'or 0.65',
-        (vol) => {
-          const volume = Number(vol)
-          if (Number.isFinite(volume)) {
-            musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
-          }
-        }
-      )
-      engineLua(
-        '(ke_uiIsMusicMuted and ke_uiIsMusicMuted()) '
-        + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.isMusicMuted and extensions.kunetskaEvents.isMusicMuted()) '
-        + 'or false',
-        (muted) => { musicMuted.value = luaBool(muted) }
-      )
+      return
     }
-  )
+    engineLua('ke_uiGetMusicVolume()', (vol) => {
+      const volume = Number(vol)
+      if (Number.isFinite(volume)) {
+        musicVolume.value = Math.max(0, Math.min(100, Math.round(volume * 100)))
+      }
+    })
+    engineLua('ke_uiIsMusicMuted()', (muted) => { musicMuted.value = luaBool(muted) })
+  })
 }
 
 const mode = ref('race')
@@ -545,12 +530,9 @@ function hideRoulette() {
 
 function notifyRouletteDone() {
   // The Lua client spawns the car only after the roulette finishes; this is
-  // the acknowledgement. Guarded because the extension may not be loaded yet.
-  engineLua(
-    '(ke_rouletteDone and ke_rouletteDone()) '
-    + 'or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.ke_rouletteDone and extensions.kunetskaEvents.ke_rouletteDone()) '
-    + 'or nil'
-  )
+  // the acknowledgement. modScript defines a no-op stub if the extension is
+  // not loaded, so a direct call is safe and parseable by engineLua.
+  engineLua('ke_rouletteDone()')
 }
 
 function setRouletteValue(key, value) {
@@ -690,21 +672,13 @@ function onMusicVolume(event) {
     engineLua('ke_uiSetMusicMuted(false)')
   }
   const fraction = value / 100
-  engineLua(
-    `(ke_uiSetMusicVolume and ke_uiSetMusicVolume(${fraction})) `
-    + `or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicVolume and extensions.kunetskaEvents.setMusicVolume(${fraction})) `
-    + 'or nil'
-  )
+  engineLua(`ke_uiSetMusicVolume(${fraction})`)
 }
 
 function toggleMusicMute() {
   musicMuted.value = !musicMuted.value
   const muted = musicMuted.value
-  engineLua(
-    `(ke_uiSetMusicMuted and ke_uiSetMusicMuted(${muted})) `
-    + `or (extensions and extensions.kunetskaEvents and extensions.kunetskaEvents.setMusicMuted and extensions.kunetskaEvents.setMusicMuted(${muted})) `
-    + 'or nil'
-  )
+  engineLua(`ke_uiSetMusicMuted(${muted})`)
 }
 
 function fmtTime(sec) {
