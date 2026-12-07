@@ -2921,7 +2921,7 @@ def queue_race_selection(data):
             pid = int(value)
         except (TypeError, ValueError, OverflowError):
             continue
-        if pid > 0:
+        if pid >= 0:
             clean.append(str(pid))
     send_events_cmd('SET_RACE_SELECTION|' + ','.join(clean))
 
