@@ -7,7 +7,8 @@ if not ke_uiSetMusicVolume then function ke_uiSetMusicVolume() end end
 if not ke_uiSetMusicMuted then function ke_uiSetMusicMuted() end end
 if not ke_rouletteDone then function ke_rouletteDone() end end
 
-local M = load("kunetskaEvents")
-if type(M) == "table" and setExtensionUnloadMode then
-    setExtensionUnloadMode(M, "manual")
-end
+-- registerCoreModule is deprecated in newer builds but still the reliable way
+-- to make BeamNG call onExtensionLoaded and keep the client event handlers
+-- registered. Dropping it silently broke ke_prepare/ke_pick_random_start.
+load("kunetskaEvents")
+registerCoreModule("kunetskaEvents")
