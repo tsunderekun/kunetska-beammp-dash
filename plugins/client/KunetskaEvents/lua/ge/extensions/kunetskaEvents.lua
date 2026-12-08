@@ -3369,6 +3369,8 @@ local function onStop(reason)
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
+    -- A proposal belongs to the idle lobby; drop it when a race stops.
+    if M._emitRaceProposal then M._emitRaceProposal(false) end
     -- Keep the final standings on screen if the local player had finished;
     -- only clear them when the race stops before that.
     if not localFinished then
@@ -4474,6 +4476,69 @@ function ke_use_boost()
 end
 M.ke_use_boost = ke_use_boost
 
+-- ================= PLAYER-PROPOSED RACE =================
+-- Protocol: client -> ke_propose_race (empty), ke_vote_race|1 / ke_vote_race|0.
+-- Inbound ke_race_proposal: "show|proposer|seconds|yes|no" or "hide"/"0".
+M._emitRaceProposal = function(show, proposer, seconds, yes, no)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRaceProposal", {
+                show = show and true or false,
+                proposer = tostring(proposer or ""),
+                seconds = tonumber(seconds) or 0,
+                yes = tonumber(yes) or 0,
+                no = tonumber(no) or 0,
+            })
+        end
+    end)
+end
+
+function M.onRaceProposal(raw)
+    local text = tostring(raw or "")
+    local show, proposer, seconds, yes, no = false, "", 0, 0, 0
+    local ok = pcall(function()
+        local parts = {}
+        for token in (text .. "|"):gmatch("([^|]*)|") do
+            parts[#parts + 1] = token
+        end
+        if (parts[1] or "") == "show" then
+            show = true
+            proposer = tostring(parts[2] or "")
+            seconds = tonumber(parts[3]) or 0
+            yes = tonumber(parts[4]) or 0
+            no = tonumber(parts[5]) or 0
+        end
+    end)
+    if not ok then show = false end
+    if M._emitRaceProposal then
+        M._emitRaceProposal(show, proposer, seconds, yes, no)
+    end
+end
+
+function M.proposeRace()
+    if TriggerServerEvent then TriggerServerEvent("ke_propose_race", "") end
+    return true
+end
+
+function M.voteRace(vote)
+    local isYes = (vote == 1 or vote == "1" or vote == true)
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_vote_race", isYes and "1" or "0")
+    end
+    return true
+end
+
+-- Global bridges for engineLua. modScript owns no-op stubs for early clicks.
+function ke_propose_race()
+    return M.proposeRace()
+end
+M.ke_propose_race = ke_propose_race
+
+function ke_vote_race(vote)
+    return M.voteRace(vote)
+end
+M.ke_vote_race = ke_vote_race
+
 function M.ke_repair_checkpoint()
     -- onVehicleEdited + onVehicleReset can both report the same repair. Ignore
     -- a duplicate within ~2 s so one repair never burns both start chances.
@@ -4582,6 +4647,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
+        addSafeHandler("ke_race_proposal", M.onRaceProposal)
     end
 end
 
@@ -4616,6 +4682,7 @@ M.ke_night_track = onNightTrack
 M.ke_dynasty_track = M.onDynastyTrack
 M.ke_froam = freeRoam.onConfig
 M.ke_fun_action = freeRoam.onAction
+M.ke_race_proposal = M.onRaceProposal
 
 function M.onExtensionUnloaded()
     -- Remove every wrapper addSafeHandler installed so reloading the extension

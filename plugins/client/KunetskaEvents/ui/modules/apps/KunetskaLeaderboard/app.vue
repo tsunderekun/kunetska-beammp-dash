@@ -52,6 +52,15 @@
 
     <div v-else class="kl-empty">{{ emptyLabel }}</div>
 
+    <button
+      v-if="proposeVisible"
+      type="button"
+      class="kl-propose"
+      :disabled="proposalOpen"
+      :title="proposalOpen ? 'Голосование уже идёт' : 'Предложить случайный заезд всем игрокам'"
+      @click="proposeRace"
+    >Предложить заезд</button>
+
     <div v-if="isDerby && players.length" class="kl-footnote">
       Очки = урон + время − ремонт
     </div>
@@ -252,7 +261,7 @@
           type="button"
           class="kb-btn"
           :disabled="boostCharges < 1"
-          :title="boostCharges > 0 ? `Потратить заряд буста (${boostCharges}/${boostMax})` : 'Нет зарядов буста'"
+          :title="(boostCharges > 0 ? `Потратить заряд буста (${boostCharges}/${boostMax})` : 'Нет зарядов буста') + ' · клавиша T (меняется в управлении)'"
           @click="useBoost"
         >
           <span class="kb-label">БУСТ</span>
@@ -269,7 +278,48 @@
         <div class="kb-bar">
           <span class="kb-bar-fill" :style="{ width: boostBarPct }"></span>
         </div>
-        <span class="kb-meta">{{ boostCharges }}/{{ boostMax }}<template v-if="boostLevel > 0"> · LV{{ boostLevel }}</template></span>
+        <span class="kb-meta">{{ boostCharges }}/{{ boostMax }}<template v-if="boostLevel > 0"> · LV{{ boostLevel }}</template> · T</span>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- Player-proposed random race: Yes/No vote dialog. Only the panel takes
+       pointer events, so the rest of the screen never blocks game input. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="proposalOpen" class="krp-overlay">
+        <div class="krp-panel">
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">ПРЕДЛОЖЕНИЕ ЗАЕЗДА</span>
+          </div>
+          <div class="krp-from">
+            <span class="krp-name">{{ proposalProposer || 'Пилот' }}</span>
+            предлагает случайный заезд
+          </div>
+          <div class="krp-timer">
+            <span class="krp-secs">{{ proposalSeconds }}</span>
+            <span class="krp-unit">сек</span>
+          </div>
+          <div class="krp-counts">
+            <span class="krp-yes-count">Да {{ proposalYes }}</span>
+            <span class="krp-no-count">Нет {{ proposalNo }}</span>
+          </div>
+          <div class="krp-actions">
+            <button
+              type="button"
+              class="krp-btn krp-btn-yes"
+              :disabled="proposalVoted"
+              @click="voteRace(1)"
+            >Да</button>
+            <button
+              type="button"
+              class="krp-btn krp-btn-no"
+              :disabled="proposalVoted"
+              @click="voteRace(0)"
+            >Нет</button>
+          </div>
+        </div>
       </div>
     </Transition>
   </Teleport>
@@ -383,6 +433,15 @@ const boostProgress = ref(0)
 const boostLevel = ref(0)
 const boostBarPct = computed(() => `${Math.round(Math.max(0, Math.min(1, boostProgress.value)) * 100)}%`)
 
+// Player-proposed random race. Lua pushes { show, proposer, seconds, yes, no }
+// via KunetskaRaceProposal; the HUD only mirrors it and sends votes back.
+const proposalOpen = ref(false)
+const proposalProposer = ref('')
+const proposalSeconds = ref(0)
+const proposalYes = ref(0)
+const proposalNo = ref(0)
+const proposalVoted = ref(false)
+
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
@@ -391,6 +450,7 @@ let resultTimer = null
 let resultActive = false
 let musicRetry = 0
 let musicRetryTimer = null
+let proposalTimer = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
 // started once a KunetskaMusic { action = "start" } arrives. Playback happens in
@@ -443,6 +503,8 @@ const emptyLabel = computed(() => {
   if (phase.value === 'finished') return 'Заезд завершён'
   return 'Ожидание заезда'
 })
+// Proposal is a lobby action: only between races, never during start/race.
+const proposeVisible = computed(() => phase.value === 'idle' || phase.value === 'finished')
 
 const isCountdownGo = computed(() => String(countdown.value).toUpperCase() === 'GO')
 const resultFooter = computed(() => {
@@ -487,6 +549,11 @@ function applyStandings(data) {
   elapsed.value = Math.max(0, Math.trunc(toNumber(data.elapsed, 0)))
   const list = Array.isArray(data.players) ? data.players : []
   players.value = list.map(normalizePlayer)
+
+  // A proposal vote is lobby-only; drop it the moment start/race begins.
+  if ((phase.value === 'countdown' || phase.value === 'racing') && proposalOpen.value) {
+    hideProposal()
+  }
 
   if (!rouletteVisible.value
       && (previousPhase === 'racing' || previousPhase === 'finished')
@@ -1432,6 +1499,57 @@ function useBoost() {
   engineLua('ke_use_boost()')
 }
 
+/* ===== Player-proposed random race ===== */
+// Payload from Lua: { show, proposer, seconds, yes, no }. show=false closes.
+function clearProposalTimer() {
+  if (!proposalTimer) return
+  clearInterval(proposalTimer)
+  proposalTimer = null
+}
+
+function hideProposal() {
+  clearProposalTimer()
+  proposalOpen.value = false
+  proposalVoted.value = false
+}
+
+function startProposalTimer() {
+  clearProposalTimer()
+  // Local countdown only; the server owns the result and sends "hide".
+  proposalTimer = setInterval(() => {
+    if (proposalSeconds.value > 0) proposalSeconds.value -= 1
+  }, 1000)
+}
+
+function applyProposal(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideProposal()
+    return
+  }
+  // Never show a vote while the start sequence / race is live.
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    hideProposal()
+    return
+  }
+  if (!proposalOpen.value) proposalVoted.value = false
+  proposalProposer.value = String(payload.proposer || '')
+  proposalSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
+  proposalYes.value = Math.max(0, Math.round(toNumber(payload.yes, 0)))
+  proposalNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
+  proposalOpen.value = true
+  startProposalTimer()
+}
+
+function proposeRace() {
+  // modScript defines a no-op stub, so early clicks cannot fatal.
+  engineLua('ke_propose_race()')
+}
+
+function voteRace(vote) {
+  proposalVoted.value = true
+  engineLua(vote === 1 ? 'ke_vote_race(1)' : 'ke_vote_race(0)')
+}
+
 function initRaceMusic() {
   if (musicPlayer) return
   try {
@@ -1498,6 +1616,7 @@ onMounted(() => {
   events.on('KunetskaMystery', applyMystery)
   events.on('KunetskaMusic', applyMusicEvent)
   events.on('KunetskaBoost', applyBoost)
+  events.on('KunetskaRaceProposal', applyProposal)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -1528,12 +1647,14 @@ onUnmounted(() => {
   events.off('KunetskaMystery', applyMystery)
   events.off('KunetskaMusic', applyMusicEvent)
   events.off('KunetskaBoost', applyBoost)
+  events.off('KunetskaRaceProposal', applyProposal)
   // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
   resetMusicRetries()
   clearRouletteTimers()
   // Invalidates and clears the mystery reel interval/hide/schedule timers.
   clearMysteryTimers()
+  clearProposalTimer()
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -1786,6 +1907,34 @@ onUnmounted(() => {
   color: rgba(255, 255, 255, 0.42);
   font-size: 0.78rem;
   letter-spacing: 0.04em;
+}
+
+.kl-propose {
+  flex: 0 0 auto;
+  margin: 0 0.15rem 0.35rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid rgba(255, 155, 61, 0.5);
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(255, 155, 61, 0.2), rgba(255, 155, 61, 0.1));
+  color: #ffd46a;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.kl-propose:hover:not(:disabled) {
+  background: rgba(255, 155, 61, 0.28);
+  box-shadow: 0 0 14px rgba(255, 155, 61, 0.3);
+}
+
+.kl-propose:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .kl-footnote {
@@ -2555,5 +2704,157 @@ onUnmounted(() => {
 .kb-fade-leave-to {
   opacity: 0;
   transform: translateY(8px);
+}
+
+/* ===== Player-proposed race vote dialog ===== */
+.krp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.krp-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: 17rem;
+  padding: 0.7rem 0.85rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 155, 61, 0.45);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.95), rgba(9, 11, 15, 0.96));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(8px);
+  color: #e9edf3;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.krp-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(233, 237, 243, 0.68);
+}
+
+.krp-dot {
+  flex: 0 0 auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #ff9b3d;
+  box-shadow: 0 0 8px rgba(255, 155, 61, 0.9);
+}
+
+.krp-from {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: rgba(233, 237, 243, 0.8);
+}
+
+.krp-name {
+  font-weight: 800;
+  color: #ffd46a;
+}
+
+.krp-timer {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.krp-secs {
+  font-size: 1.9rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  text-shadow: 0 0 16px rgba(255, 155, 61, 0.45);
+}
+
+.krp-unit {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  color: rgba(233, 237, 243, 0.5);
+}
+
+.krp-counts {
+  display: flex;
+  justify-content: center;
+  gap: 1.1rem;
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.krp-yes-count {
+  color: #57d98a;
+}
+
+.krp-no-count {
+  color: #ff7a7a;
+}
+
+.krp-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
+}
+
+.krp-btn {
+  flex: 1 1 0;
+  padding: 0.42rem 0.5rem;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.krp-btn-yes {
+  border: 1px solid rgba(87, 217, 138, 0.55);
+  background: rgba(87, 217, 138, 0.14);
+  color: #8ff0b4;
+}
+
+.krp-btn-yes:hover:not(:disabled) {
+  background: rgba(87, 217, 138, 0.26);
+  box-shadow: 0 0 12px rgba(87, 217, 138, 0.3);
+}
+
+.krp-btn-no {
+  border: 1px solid rgba(255, 122, 122, 0.5);
+  background: rgba(255, 122, 122, 0.12);
+  color: #ffa8a8;
+}
+
+.krp-btn-no:hover:not(:disabled) {
+  background: rgba(255, 122, 122, 0.24);
+  box-shadow: 0 0 12px rgba(255, 122, 122, 0.28);
+}
+
+.krp-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.krp-fade-enter-active,
+.krp-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.krp-fade-enter-from,
+.krp-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
 }
 </style>

@@ -32,7 +32,7 @@ local FALLBACK_POOL = {
 
 local FINISH_TIMEOUT_DEFAULT = 45
 local FINISH_TIMEOUT_MIN = 30
-local FINISH_TIMEOUT_MAX = 60
+local FINISH_TIMEOUT_MAX = 120
 
 local function clampFinishTimeout(value)
     return math.max(FINISH_TIMEOUT_MIN, math.min(FINISH_TIMEOUT_MAX, tonumber(value) or FINISH_TIMEOUT_DEFAULT))
@@ -73,9 +73,11 @@ local state = {
     collision_mode = "off",
     collision_both = true,
     countdown_sec = 10,
-    finish_timeout_sec = FINISH_TIMEOUT_DEFAULT, -- post-first-finish limit (30..60)
+    finish_timeout_sec = FINISH_TIMEOUT_DEFAULT, -- post-first-finish limit (30..120)
     finish_deadline = nil,  -- os.time() deadline once the first participant finishes
     finish_warned = {},     -- countdown thresholds already announced
+    finish_warn_steps = {}, -- thresholds selected for the current deadline
+    proposal = nil,         -- player-proposed random race: { active, votes, ... }
     powerups_enabled = true,
     powerup_mode = "arcade",
     repair_mode = "disq",
@@ -97,6 +99,7 @@ local state = {
 local function clearFinishDeadline()
     state.finish_deadline = nil
     state.finish_warned = {}
+    state.finish_warn_steps = {}
 end
 
 local tickCounter = 0
@@ -150,9 +153,18 @@ local function writeStateJson()
         elapsed = os.time() - state.race_start_time
     end
 
+    local proposalJson = "null"
+    if state.proposal then
+        local pr = state.proposal
+        proposalJson = string.format(
+            '{"active":%s,"proposer":"%s","yes":%d,"no":%d,"seconds_left":%d,"cooldown_until":%d}',
+            tostring(pr.active), jsonEscape(pr.proposer_name or ""), pr.yes or 0, pr.no or 0,
+            math.max(0, math.ceil((pr.expires_at or 0) - os.time())), pr.cooldown_until or 0)
+    end
+
     local payload = string.format(
         '{"phase":"%s","mode":"%s","car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
-        '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","finish_radius":%.1f}',
+        '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","finish_radius":%.1f,"proposal":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.car_model),
@@ -170,7 +182,8 @@ local function writeStateJson()
         jsonEscape(state.collision_mode or "off"),
         tostring(state.collision_both),
         jsonEscape(state.repair_mode or "disq"),
-        tonumber(state.finish_radius) or 15
+        tonumber(state.finish_radius) or 15,
+        proposalJson
     )
     f:write(payload)
     f:close()
@@ -722,9 +735,13 @@ function ke_onTelemetry(playerID, data)
 end
 
 local broadcastFreeRoam
--- Forward declaration: the actual implementation lives next to the race
--- launcher so it can reuse the participant/payload builders.
+-- Forward declarations: the actual implementations live next to the race
+-- launcher so they can reuse the participant/payload builders.
 local addCountdownParticipant
+-- Proposal helpers are assigned in the player-proposed race section below,
+-- but launch/stop/join paths earlier in the file need them.
+local closeProposal
+local proposalPayload
 
 function ke_onPlayerJoin(playerID)
     syncRadarsToClients(playerID)
@@ -762,6 +779,10 @@ function ke_onPlayerJoin(playerID)
         addCountdownParticipant(playerID)
     elseif state.phase == "racing" then
         MP.SendChatMessage(playerID, "[Кунецка] Заезд уже идёт — ты в свободном руме до следующего старта.")
+    end
+    -- A player joining mid-vote must see the running proposal in the HUD.
+    if state.proposal and state.proposal.active and proposalPayload then
+        MP.TriggerClientEvent(playerID, "ke_race_proposal", proposalPayload(state.proposal, os.time()))
     end
     if broadcastFreeRoam then broadcastFreeRoam(playerID) end
     writePlayersJson()
@@ -823,6 +844,7 @@ end
 local function startPotato(durationSec)
     state.pending_start_race = nil
     state.pending_random_race = nil
+    if closeProposal then closeProposal(nil, true) end
     if state.phase == "countdown" or state.phase == "racing" then
         MP.SendChatMessage(-1, "[Картошка] Сейчас идёт заезд — дождитесь финиша.")
         return false
@@ -941,6 +963,7 @@ function ke_onDuelFinish(playerID, data)
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.race_selection = nil
+    if closeProposal then closeProposal(nil, true) end
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         stopDuel("Не удалось найти дорогу для финиша дуэли.")
@@ -1122,6 +1145,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     -- different event already took over. Never let it start a second race.
     state.pending_start_race = nil
     state.pending_random_race = nil
+    if closeProposal then closeProposal(nil, true) end
     if state.phase == "countdown" or state.phase == "racing" then
         broadcast("Заезд уже идёт — новый старт отменён.")
         return false
@@ -1331,6 +1355,7 @@ local function stopRace(reason)
     state.countdown_announced = {}
     state.pending_start_race = nil
     state.pending_random_race = nil
+    if closeProposal then closeProposal(nil, true) end
     state.participants = {}
     state.taken_powerups = {}
     state.prepare_payloads = {}
@@ -1384,7 +1409,18 @@ end
 -- at the finish is the only way to bank time points, so the remaining players
 -- need the same deadline to reach the finish. It is deliberately not used for
 -- duels/potato, which have their own deadlines.
-local FINISH_WARN_STEPS = { 30, 10, 5 }
+local FINISH_WARN_THRESHOLDS = { 60, 30, 10, 5 }
+
+-- Thresholds announced for the current timeout. Filtering per timeout avoids
+-- repeating the full limit as a countdown right after the first finish:
+-- 120/90 -> 60/30/10/5, 60/45 -> 30/10/5, 30 -> 10/5.
+local function finishWarnSteps(timeout)
+    local steps = {}
+    for _, sec in ipairs(FINISH_WARN_THRESHOLDS) do
+        if sec < timeout then steps[#steps + 1] = sec end
+    end
+    return steps
+end
 
 local function maybeStartFinishDeadline()
     if state.phase ~= "racing" or state.finish_deadline then return end
@@ -1400,9 +1436,7 @@ local function maybeStartFinishDeadline()
     state.finish_timeout_sec = timeout
     state.finish_deadline = os.time() + timeout
     state.finish_warned = {}
-    -- The launch message already states the full timeout; do not repeat it as
-    -- a "30 seconds left" countdown on the very first tick.
-    if timeout <= 30 then state.finish_warned[30] = true end
+    state.finish_warn_steps = finishWarnSteps(timeout)
     broadcast(string.format("Первый финиш! У остальных %d сек.", timeout))
 end
 
@@ -1412,7 +1446,7 @@ local function tickFinishDeadline()
     local left = state.finish_deadline - now
     if left > 0 then
         state.finish_warned = state.finish_warned or {}
-        for _, sec in ipairs(FINISH_WARN_STEPS) do
+        for _, sec in ipairs(state.finish_warn_steps or {}) do
             if left <= sec and not state.finish_warned[sec] then
                 state.finish_warned[sec] = true
                 broadcast(string.format("До конца лимита после первого финиша: %d сек.", sec))
@@ -1452,6 +1486,208 @@ local function requestRandomFinish(targetPid, mode, minDist, maxDist)
     MP.TriggerClientEvent(pid, "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
     return true
 end
+
+-- ================= PLAYER-PROPOSED RANDOM RACE =================
+-- Any player may propose a random race when nothing else is running. The
+-- proposal is accepted by a simple majority vote in the HUD; no admin needed.
+local PROPOSAL_DURATION = 20
+local PROPOSAL_COOLDOWN = 60
+local PROPOSE_RATE_LIMIT = 10
+
+local proposalProposeAt = {} -- [pid] = os.time() of the last proposal attempt
+
+local function proposalPlayerCount()
+    local players = MP.GetPlayers() or {}
+    local n = 0
+    for _ in pairs(players) do n = n + 1 end
+    return n, players
+end
+
+-- Required yes votes: majority of online players, but never fewer than two.
+local function proposalRequiredYes(online)
+    return math.max(2, math.ceil(online / 2))
+end
+
+local function proposalSanitizeName(name)
+    return tostring(name or ""):gsub("[|\r\n]", " ")
+end
+
+proposalPayload = function(pr, now)
+    local left = math.max(0, math.ceil((pr.expires_at or 0) - (now or os.time())))
+    return string.format("show|%s|%d|%d|%d",
+        proposalSanitizeName(pr.proposer_name), left, pr.yes or 0, pr.no or 0)
+end
+
+local function proposalRecount(pr)
+    local players = MP.GetPlayers() or {}
+    local yes, no = 0, 0
+    for pid, vote in pairs(pr.votes) do
+        if players[pid] then
+            if vote then yes = yes + 1 else no = no + 1 end
+        else
+            pr.votes[pid] = nil
+        end
+    end
+    pr.yes, pr.no = yes, no
+end
+
+local function broadcastProposalShow()
+    local pr = state.proposal
+    if not pr or not pr.active then return end
+    MP.TriggerClientEvent(-1, "ke_race_proposal", proposalPayload(pr, os.time()))
+end
+
+local function proposalCanStart()
+    return (state.phase == "idle" or state.phase == "finished")
+        and not duelState.active and not potatoState.active
+end
+
+-- Clears the proposal and starts the global 60s cooldown. Silent when a race
+-- launch/stop path takes over the HUD; the expiry/cancel path passes a reason.
+closeProposal = function(reason, silent)
+    local pr = state.proposal
+    if not pr then return end
+    local wasActive = pr.active
+    pr.active = false
+    pr.proposer_pid = nil
+    pr.proposer_name = ""
+    pr.expires_at = 0
+    pr.votes = {}
+    pr.yes = 0
+    pr.no = 0
+    pr.last_show_sec = nil
+    if wasActive then
+        pr.cooldown_until = os.time() + PROPOSAL_COOLDOWN
+    end
+    MP.TriggerClientEvent(-1, "ke_race_proposal", "hide")
+    if wasActive and reason and not silent then
+        broadcast(reason)
+    end
+end
+
+local function startProposalRace()
+    local pr = state.proposal
+    if not pr or not pr.active then return false end
+    local name = pr.proposer_name
+    local yes, no = pr.yes or 0, pr.no or 0
+    -- Close before launching so the HUD is clear and a second start cannot
+    -- reuse the same vote.
+    closeProposal(nil, true)
+    if not proposalCanStart() then
+        broadcast("Голосование за заезд закрыто: уже идёт другой ивент.")
+        return false
+    end
+    if state.pending_start_race or state.pending_random_race then
+        broadcast("Голосование за заезд закрыто: уже запускается другой заезд.")
+        return false
+    end
+    local online = proposalPlayerCount()
+    if online < 2 then
+        broadcast("Голосование за заезд отменено: недостаточно игроков.")
+        return false
+    end
+    state.pending_random_race = {
+        allow_repair = state.allow_repair,
+        radius = state.finish_radius,
+        random_start = true,
+        derby = false,
+    }
+    if requestRandomFinish(nil, "auto", 700, 3200) then
+        broadcast(string.format("Голосование принято (Да: %d, Нет: %d)! %s запускает случайный заезд...",
+            yes, no, name))
+        return true
+    end
+    state.pending_random_race = nil
+    if state.finish then
+        broadcast("Не удалось запросить случайный финиш — стартуем с текущей точкой.")
+        return startRace(false, nil, true, false)
+    end
+    broadcast("Голосование прошло, но запустить заезд не удалось: нет игроков/точки финиша.")
+    return false
+end
+
+function ke_propose_race(playerID, data)
+    local now = os.time()
+    -- Per-player attempt limit, on top of the global cooldown.
+    if now - (proposalProposeAt[playerID] or 0) < PROPOSE_RATE_LIMIT then
+        MP.SendChatMessage(playerID, "[Кунецка] Не так часто — предложение можно отправить раз в 10 сек.")
+        return
+    end
+    proposalProposeAt[playerID] = now
+    if state.phase ~= "idle" and state.phase ~= "finished" then
+        MP.SendChatMessage(playerID, "[Кунецка] Предложить заезд можно только между заездами.")
+        return
+    end
+    if duelState.active or potatoState.active then
+        MP.SendChatMessage(playerID, "[Кунецка] Сейчас идёт другой ивент — предложение недоступно.")
+        return
+    end
+    local pr = state.proposal
+    if pr and pr.active then
+        MP.SendChatMessage(playerID, "[Кунецка] Уже идёт голосование за заезд — голосуй в HUD.")
+        return
+    end
+    if pr and now < (pr.cooldown_until or 0) then
+        MP.SendChatMessage(playerID, string.format(
+            "[Кунецка] Новое предложение будет доступно через %d сек.",
+            math.max(1, pr.cooldown_until - now)))
+        return
+    end
+    if state.pending_start_race or state.pending_random_race then
+        MP.SendChatMessage(playerID, "[Кунецка] Сейчас уже выбирается финиш/старт — попробуй через пару секунд.")
+        return
+    end
+    local online = proposalPlayerCount()
+    if online < 2 then
+        MP.SendChatMessage(playerID, "[Кунецка] Для заезда нужно минимум 2 игрока онлайн.")
+        return
+    end
+    local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    state.proposal = {
+        active = true,
+        proposer_pid = playerID,
+        proposer_name = pname,
+        expires_at = now + PROPOSAL_DURATION,
+        votes = {},
+        yes = 0,
+        no = 0,
+        cooldown_until = (pr and pr.cooldown_until) or 0,
+        last_show_sec = nil,
+    }
+    broadcast(string.format("%s предлагает заезд! Голосуйте в HUD: Да/Нет (20с).", pname))
+    broadcastProposalShow()
+end
+
+function ke_vote_race(playerID, data)
+    local pr = state.proposal
+    if not pr or not pr.active then return end
+    if not proposalCanStart() then
+        closeProposal("Голосование за заезд отменено: уже идёт другой ивент.")
+        return
+    end
+    local raw = tostring(data or ""):lower()
+    local vote
+    if raw == "1" or raw == "yes" or raw == "true" then
+        vote = true
+    elseif raw == "0" or raw == "no" or raw == "false" then
+        vote = false
+    else
+        return
+    end
+    local _, players = proposalPlayerCount()
+    if not players[playerID] then return end
+    -- One vote per player; voting again replaces the previous choice.
+    pr.votes[playerID] = vote
+    proposalRecount(pr)
+    local online = proposalPlayerCount()
+    if online >= 2 and pr.yes >= proposalRequiredYes(online) then
+        startProposalRace()
+    else
+        pr.last_show_sec = nil
+        broadcastProposalShow()
+    end
+end
+
 
 -- Randomly picks derby or classic race, then asks the client for a random
 -- finish. Keeps the chosen mode in pending_random_race so ke_onSendPos can
@@ -2625,6 +2861,18 @@ function ke_onPlayerDisconnect(playerID)
         state.pending_random_race = nil
         MP.SendChatMessage(-1, "[Кунецка] Клиент выбора финиша вышел — запуск отменён.")
     end
+    -- Drop this player's vote from a running proposal and refresh the HUD.
+    proposalProposeAt[playerID] = nil
+    if state.proposal and state.proposal.active then
+        local pr = state.proposal
+        pr.votes[playerID] = nil
+        proposalRecount(pr)
+        if proposalPlayerCount() == 0 then
+            closeProposal("Голосование за заезд отменено: нет игроков.")
+        else
+            broadcastProposalShow()
+        end
+    end
     state.prepare_payloads[playerID] = nil
     -- Drop per-player recovery/claim timers even if the participant record is
     -- inspected again before the removal below.
@@ -2847,6 +3095,7 @@ function ke_onChatMessage(playerID, playerName, message)
         end
         state.pending_start_race = nil
         state.pending_random_race = nil
+        if closeProposal then closeProposal(nil, true) end
         duelState.active = true
         state.duel_active = true
         duelState.phase = "picking"
@@ -3300,6 +3549,38 @@ function ke_onTick()
         MP.SendChatMessage(-1, "[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.")
     end
 
+    -- Player-proposed random race: close on a conflicting event, start when
+    -- the yes threshold is reached, otherwise expire after the 20s window.
+    if state.proposal and state.proposal.active then
+        local pr = state.proposal
+        local now = os.time()
+        if not proposalCanStart() or state.pending_start_race or state.pending_random_race then
+            closeProposal("Голосование за заезд отменено: уже идёт другой ивент.")
+        else
+            proposalRecount(pr)
+            local online = proposalPlayerCount()
+            if online == 0 then
+                closeProposal("Голосование за заезд отменено: нет игроков.")
+            elseif pr.yes >= proposalRequiredYes(online) then
+                startProposalRace()
+            elseif now >= (pr.expires_at or 0) then
+                if pr.yes > pr.no and pr.yes >= 2 then
+                    startProposalRace()
+                else
+                    closeProposal(string.format(
+                        "Голосование за заезд не прошло (Да: %d, Нет: %d).",
+                        pr.yes or 0, pr.no or 0))
+                end
+            else
+                local left = math.max(0, math.ceil((pr.expires_at or 0) - now))
+                if left ~= pr.last_show_sec then
+                    pr.last_show_sec = left
+                    broadcastProposalShow()
+                end
+            end
+        end
+    end
+
     if state.phase == "countdown" then
         if next(state.participants) == nil then
             stopRace("Все участники вышли.")
@@ -3448,6 +3729,8 @@ function ke_onInit()
     MP.RegisterEvent("onPlayerJoin", "ke_onPlayerJoin")
     MP.RegisterEvent("ke_pos_update", "ke_onPosUpdate")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
+    MP.RegisterEvent("ke_propose_race", "ke_propose_race")
+    MP.RegisterEvent("ke_vote_race", "ke_vote_race")
     MP.RegisterEvent("ke_tick", "ke_onTick")
     MP.CreateEventTimer("ke_tick", 500)
     writeStateJson()

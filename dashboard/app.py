@@ -3234,7 +3234,7 @@ def _build_events_pool_config(mod_vehicles):
             cfg['countdown_sec'] = _safe_int(saved.get('countdown_sec'), cfg['countdown_sec'], 3, 30)
         if 'finish_timeout_sec' in saved:
             cfg['finish_timeout_sec'] = _safe_int(
-                saved.get('finish_timeout_sec'), cfg['finish_timeout_sec'], 30, 60)
+                saved.get('finish_timeout_sec'), cfg['finish_timeout_sec'], 30, 120)
         if 'finish_radius' in saved:
             cfg['finish_radius'] = _safe_int(saved.get('finish_radius'), cfg['finish_radius'], 5, 150)
         if 'sabotage_target' in saved:
@@ -3310,7 +3310,7 @@ def write_events_settings_file(cfg):
     repair_mode = _safe_choice(cfg.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
     allow_repair = repair_mode == 'allow'
     countdown = _safe_int(cfg.get('countdown_sec'), 10, 3, 30)
-    finish_timeout = _safe_int(cfg.get('finish_timeout_sec'), 45, 30, 60)
+    finish_timeout = _safe_int(cfg.get('finish_timeout_sec'), 45, 30, 120)
     radius = _safe_int(cfg.get('finish_radius'), 15, 5, 150)
     lines = [
         f"allow_repair={'1' if allow_repair else '0'}",
@@ -4047,7 +4047,7 @@ def api_events_pool():
                     data.get('collision_mode'), 'off', EVENTS_COLLISION_MODES),
                 'collision_both': _as_bool(data.get('collision_both'), True),
                 'countdown_sec': _safe_int(data.get('countdown_sec'), 10, 3, 30),
-                'finish_timeout_sec': _safe_int(data.get('finish_timeout_sec'), 45, 30, 60),
+                'finish_timeout_sec': _safe_int(data.get('finish_timeout_sec'), 45, 30, 120),
                 'powerups_enabled': powerup_mode != 'off',
                 'powerup_mode': powerup_mode,
                 'dnf_broken': _as_bool(data.get('dnf_broken'), True),

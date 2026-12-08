@@ -1,0 +1,9 @@
+{
+  "bindings":[
+    {
+      "action":"kunetska_boost",
+      "actionMap":"Normal",
+      "control":"t"
+    }
+  ]
+}
