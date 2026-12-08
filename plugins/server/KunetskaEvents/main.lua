@@ -30,6 +30,14 @@ local FALLBACK_POOL = {
     { model = "vivace",    name = "Cherrier Vivace",      configs = {} },
 }
 
+local FINISH_TIMEOUT_DEFAULT = 45
+local FINISH_TIMEOUT_MIN = 30
+local FINISH_TIMEOUT_MAX = 60
+
+local function clampFinishTimeout(value)
+    return math.max(FINISH_TIMEOUT_MIN, math.min(FINISH_TIMEOUT_MAX, tonumber(value) or FINISH_TIMEOUT_DEFAULT))
+end
+
 local state = {
     phase = "idle",         -- idle | countdown | racing | finished
     mode = "race",          -- race | roll
@@ -65,6 +73,9 @@ local state = {
     collision_mode = "off",
     collision_both = true,
     countdown_sec = 10,
+    finish_timeout_sec = FINISH_TIMEOUT_DEFAULT, -- post-first-finish limit (30..60)
+    finish_deadline = nil,  -- os.time() deadline once the first participant finishes
+    finish_warned = {},     -- countdown thresholds already announced
     powerups_enabled = true,
     powerup_mode = "arcade",
     repair_mode = "disq",
@@ -82,6 +93,11 @@ local state = {
     froam_pool = "fun",
     froam_rev = 0,
 }
+
+local function clearFinishDeadline()
+    state.finish_deadline = nil
+    state.finish_warned = {}
+end
 
 local tickCounter = 0
 local lastStandingsAt = 0
@@ -262,6 +278,8 @@ local function loadSettings()
             elseif k == "collision_mode" then state.collision_mode = v
             elseif k == "collision_both" then state.collision_both = (v == "1")
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
+            elseif k == "finish_timeout" then
+                state.finish_timeout_sec = clampFinishTimeout(v)
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
             elseif k == "checkpoints_enabled" then state.checkpoints_enabled = (v == "1")
             elseif k == "finish_radius" then state.finish_radius = tonumber(v) or state.finish_radius
@@ -283,10 +301,6 @@ local function loadSettings()
     f:close()
     -- A checkpoint repair policy needs checkpoints generated on the client.
     if state.repair_mode == "checkpoint" then
-        state.checkpoints_enabled = true
-    end
-    -- Catch-up boost spheres are placed on checkpoints.
-    if state.balance_enabled and not state.checkpoints_enabled then
         state.checkpoints_enabled = true
     end
     if state.finish and state.finish_radius then
@@ -1086,6 +1100,7 @@ local function startRollOnly()
     state.race_selection = nil
     state.start_info = nil
     state.race_next_slot = 0
+    clearFinishDeadline()
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
     local dnfFlag = state.dnf_broken and "1" or "0"
@@ -1169,6 +1184,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.countdown_announced = {}
     state.race_start_time = 0
     state.grace_until = 0
+    clearFinishDeadline()
     state.participants = {}
     state.prepare_payloads = {}
     state.taken_powerups = {}
@@ -1322,6 +1338,7 @@ local function stopRace(reason)
     state.start_info = nil
     state.race_next_slot = 0
     state.finish_order = {}
+    clearFinishDeadline()
     -- A night/dynasty event may still be running: keep its track retry state
     -- alive so the next tick can re-send it after ke_stop cleared the client.
     if duelState.active then
@@ -1351,6 +1368,7 @@ local function checkAllFinished()
     end
     if doneCount >= activeCount then
         state.phase = "finished"
+        clearFinishDeadline()
         for pid in pairs(state.participants) do
             MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
         end
@@ -1359,6 +1377,59 @@ local function checkAllFinished()
         if broadcastFreeRoam then broadcastFreeRoam(-1) end
         writeStateJson()
     end
+end
+
+-- Post-first-finish limit. The clock starts when the first participant
+-- finishes and applies to classic races and derby alike: in derby, arriving
+-- at the finish is the only way to bank time points, so the remaining players
+-- need the same deadline to reach the finish. It is deliberately not used for
+-- duels/potato, which have their own deadlines.
+local FINISH_WARN_STEPS = { 30, 10, 5 }
+
+local function maybeStartFinishDeadline()
+    if state.phase ~= "racing" or state.finish_deadline then return end
+    local remaining = 0
+    for _, p in pairs(state.participants) do
+        if not p.finished and not p.disq then
+            remaining = remaining + 1
+        end
+    end
+    -- Everyone is already done: checkAllFinished() closes the race instead.
+    if remaining == 0 then return end
+    local timeout = clampFinishTimeout(state.finish_timeout_sec)
+    state.finish_timeout_sec = timeout
+    state.finish_deadline = os.time() + timeout
+    state.finish_warned = {}
+    -- The launch message already states the full timeout; do not repeat it as
+    -- a "30 seconds left" countdown on the very first tick.
+    if timeout <= 30 then state.finish_warned[30] = true end
+    broadcast(string.format("Первый финиш! У остальных %d сек.", timeout))
+end
+
+local function tickFinishDeadline()
+    if state.phase ~= "racing" or not state.finish_deadline then return end
+    local now = os.time()
+    local left = state.finish_deadline - now
+    if left > 0 then
+        state.finish_warned = state.finish_warned or {}
+        for _, sec in ipairs(FINISH_WARN_STEPS) do
+            if left <= sec and not state.finish_warned[sec] then
+                state.finish_warned[sec] = true
+                broadcast(string.format("До конца лимита после первого финиша: %d сек.", sec))
+            end
+        end
+        return
+    end
+    -- Deadline reached: everyone still on track is disqualified. Finished and
+    -- already-disqualified players keep their result.
+    for pid, p in pairs(state.participants) do
+        if not p.finished and not p.disq then
+            p.disq = true
+            MP.TriggerClientEvent(pid, "ke_disq", "Время после первого финиша истекло")
+        end
+    end
+    broadcast("Время после первого финиша истекло — оставшиеся сняты с дистанции.")
+    stopRace("Время после первого финиша истекло.")
 end
 
 local function requestRandomFinish(targetPid, mode, minDist, maxDist)
@@ -2006,6 +2077,7 @@ function ke_onArrived(playerID, data)
 
         broadcast(string.format("[ДЕРБИ] %s: %d очков (урон %d + время %d - ремонт %d), место %d.",
             p.name, p.score, p.damage_points or 0, p.time_points or 0, p.repair_points or 0, myPlace))
+        maybeStartFinishDeadline()
         writeStateJson()
         checkAllFinished()
         return
@@ -2049,6 +2121,7 @@ function ke_onArrived(playerID, data)
     local medal = (myPlace == 1 and "1 МЕСТО") or (myPlace == 2 and "2 место") or (myPlace == 3 and "3 место") or (myPlace .. " место")
     local penTxt = pen > 0 and string.format(" (вкл. +%dс штраф)", pen) or (pen < 0 and string.format(" (бонус %dс)", pen) or "")
     broadcast(string.format("%s: %s! Итог: %s%s", medal, p.name, formatTime(totalTime), penTxt))
+    maybeStartFinishDeadline()
     writeStateJson()
     checkAllFinished()
 end
@@ -2870,6 +2943,9 @@ local function processCommandLine(line)
     elseif line:match("^SET_COUNTDOWN|(%d+)") then
         local cs = tonumber(line:match("^SET_COUNTDOWN|(%d+)")) or 10
         state.countdown_sec = math.max(3, math.min(30, cs))
+    elseif line:match("^SET_FINISH_TIMEOUT|(%d+)") then
+        local ft = tonumber(line:match("^SET_FINISH_TIMEOUT|(%d+)"))
+        if ft then state.finish_timeout_sec = clampFinishTimeout(ft) end
     elseif line:match("^SET_POWERUPS|([01])") then
         local pu = line:match("^SET_POWERUPS|([01])")
         state.powerups_enabled = (pu == "1")
@@ -3310,6 +3386,10 @@ function ke_onTick()
             end
         end
     end
+
+    -- Post-first-finish timeout: checked outside the racing branch so a stop
+    -- in the same tick is immediately reflected by the standings-clear pass.
+    tickFinishDeadline()
 
     -- Live standings HUD: at most one packet per second while racing, plus a
     -- single clearing packet when the phase changes away from racing.

@@ -243,6 +243,36 @@
       </div>
     </Transition>
   </Teleport>
+
+  <!-- Accumulated catch-up boost: compact bottom-left panel/button. -->
+  <Teleport to="body">
+    <Transition name="kb-fade">
+      <div v-if="boostVisible" class="kb-panel" :class="{ 'kb-ready': boostCharges > 0 }">
+        <button
+          type="button"
+          class="kb-btn"
+          :disabled="boostCharges < 1"
+          :title="boostCharges > 0 ? `Потратить заряд буста (${boostCharges}/${boostMax})` : 'Нет зарядов буста'"
+          @click="useBoost"
+        >
+          <span class="kb-label">БУСТ</span>
+          <span class="kb-count">×{{ boostCharges }}</span>
+        </button>
+        <div class="kb-pips">
+          <span
+            v-for="i in boostMax"
+            :key="i"
+            class="kb-pip"
+            :class="{ 'kb-pip-on': i <= boostCharges }"
+          ></span>
+        </div>
+        <div class="kb-bar">
+          <span class="kb-bar-fill" :style="{ width: boostBarPct }"></span>
+        </div>
+        <span class="kb-meta">{{ boostCharges }}/{{ boostMax }}<template v-if="boostLevel > 0"> · LV{{ boostLevel }}</template></span>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup>
@@ -343,6 +373,15 @@ const mysteryVisible = ref(false)
 const mysteryLabel = ref('???')
 const mysteryDurationMs = ref(5000)
 const mysteryRunId = ref(0)
+
+// Accumulated catch-up boost panel. Lua owns the numbers and pushes them via
+// the KunetskaBoost event; the bar/pips are pure presentation.
+const boostVisible = ref(false)
+const boostCharges = ref(0)
+const boostMax = ref(3)
+const boostProgress = ref(0)
+const boostLevel = ref(0)
+const boostBarPct = computed(() => `${Math.round(Math.max(0, Math.min(1, boostProgress.value)) * 100)}%`)
 
 let tickTimer = null
 let countdownTimer = null
@@ -473,6 +512,11 @@ function applyStandings(data) {
     // ke_prepare (idle/countdown) and ke_stop/race end cancel the mystery
     // reel: the corner panel and every one of its timers go with the race.
     if (mysteryVisible.value) hideMystery()
+  }
+  if (phase.value === 'idle' || phase.value === 'finished') {
+    // The boost panel belongs to a live race; reset it on stop/new prepare
+    // even if the last Lua packet was missed.
+    if (boostVisible.value || boostCharges.value > 0) resetBoostPanel()
   }
   if (phase.value === 'finished') {
     // Let the player read the final table, then give the screen back. If the
@@ -1354,6 +1398,40 @@ function applyMusicEvent(payload) {
   }
 }
 
+/* ===== Accumulated catch-up boost ===== */
+// Payload from Lua: { charges, max, progress, level, active }.
+function applyBoost(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const active = luaBool(payload.active)
+  const max = Math.max(1, Math.round(toNumber(payload.max, 3)))
+  const charges = Math.max(0, Math.min(max, Math.round(toNumber(payload.charges, 0))))
+  boostMax.value = max
+  boostCharges.value = charges
+  boostProgress.value = Math.max(0, Math.min(1, toNumber(payload.progress, 0)))
+  boostLevel.value = Math.max(0, Math.round(toNumber(payload.level, 0)))
+  boostVisible.value = active
+  if (!active) {
+    // A stop/reset sends active=false: clear the counters so the next race
+    // starts clean even if the panel was mid-animation.
+    boostCharges.value = 0
+    boostProgress.value = 0
+    boostLevel.value = 0
+  }
+}
+
+function resetBoostPanel() {
+  boostVisible.value = false
+  boostCharges.value = 0
+  boostProgress.value = 0
+  boostLevel.value = 0
+}
+
+function useBoost() {
+  // modScript defines a no-op stub, so this is safe before the extension
+  // finishes loading. engineLua accepts only a plain function-call statement.
+  engineLua('ke_use_boost()')
+}
+
 function initRaceMusic() {
   if (musicPlayer) return
   try {
@@ -1419,6 +1497,7 @@ onMounted(() => {
   events.on('KunetskaRaceResult', applyResult)
   events.on('KunetskaMystery', applyMystery)
   events.on('KunetskaMusic', applyMusicEvent)
+  events.on('KunetskaBoost', applyBoost)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -1448,6 +1527,7 @@ onUnmounted(() => {
   events.off('KunetskaRaceResult', applyResult)
   events.off('KunetskaMystery', applyMystery)
   events.off('KunetskaMusic', applyMusicEvent)
+  events.off('KunetskaBoost', applyBoost)
   // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
   resetMusicRetries()
@@ -2362,6 +2442,117 @@ onUnmounted(() => {
 
 .kmz-fade-enter-from,
 .kmz-fade-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* ===== Accumulated catch-up boost: bottom-left panel ===== */
+.kb-panel {
+  position: fixed;
+  left: 1.1rem;
+  bottom: 1.1rem;
+  z-index: 8500;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  width: 9.4rem;
+  padding: 0.45rem 0.55rem 0.5rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 155, 61, 0.3);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.92), rgba(9, 11, 15, 0.92));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(8px);
+  color: #e9edf3;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  pointer-events: none;
+  user-select: none;
+}
+
+.kb-btn {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid rgba(255, 155, 61, 0.42);
+  border-radius: 7px;
+  background: rgba(255, 155, 61, 0.1);
+  color: #ffd46a;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.kb-btn:hover:not(:disabled) {
+  background: rgba(255, 155, 61, 0.2);
+}
+
+.kb-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.kb-ready .kb-btn {
+  box-shadow: 0 0 12px rgba(255, 155, 61, 0.35);
+}
+
+.kb-count {
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.kb-pips {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.kb-pip {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.kb-pip-on {
+  background: linear-gradient(90deg, #ff9b3d, #ffd46a);
+  box-shadow: 0 0 8px rgba(255, 155, 61, 0.55);
+}
+
+.kb-bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.kb-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3fa9f5, #ff9b3d);
+  transition: width 0.18s linear;
+}
+
+.kb-meta {
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: rgba(233, 237, 243, 0.5);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-fade-enter-active,
+.kb-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.kb-fade-enter-from,
+.kb-fade-leave-to {
   opacity: 0;
   transform: translateY(8px);
 }

@@ -3181,6 +3181,7 @@ def _build_events_pool_config(mod_vehicles):
         'collision_mode': 'off',
         'collision_both': True,
         'countdown_sec': 10,
+        'finish_timeout_sec': 45,
         'powerups_enabled': True,
         'powerup_mode': 'arcade',
         'repair_mode': 'disq',
@@ -3231,6 +3232,9 @@ def _build_events_pool_config(mod_vehicles):
                 saved.get('collision_mode'), cfg['collision_mode'], EVENTS_COLLISION_MODES)
         if 'countdown_sec' in saved:
             cfg['countdown_sec'] = _safe_int(saved.get('countdown_sec'), cfg['countdown_sec'], 3, 30)
+        if 'finish_timeout_sec' in saved:
+            cfg['finish_timeout_sec'] = _safe_int(
+                saved.get('finish_timeout_sec'), cfg['finish_timeout_sec'], 30, 60)
         if 'finish_radius' in saved:
             cfg['finish_radius'] = _safe_int(saved.get('finish_radius'), cfg['finish_radius'], 5, 150)
         if 'sabotage_target' in saved:
@@ -3256,9 +3260,6 @@ def _build_events_pool_config(mod_vehicles):
         # Checkpoint repair needs checkpoints; keep the effective config valid.
         if cfg['repair_mode'] == 'checkpoint':
             cfg['checkpoints_enabled'] = True
-        if cfg['balance_enabled'] and not cfg['checkpoints_enabled']:
-            cfg['checkpoints_enabled'] = True
-            warnings.append('Баланс заезда использует чекпоинты — они включены автоматически.')
         # A legacy min > max would otherwise block unrelated saves forever.
         if cfg['max_power_hp'] > 0 and cfg['min_power_hp'] > cfg['max_power_hp']:
             warnings.append(
@@ -3309,6 +3310,7 @@ def write_events_settings_file(cfg):
     repair_mode = _safe_choice(cfg.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
     allow_repair = repair_mode == 'allow'
     countdown = _safe_int(cfg.get('countdown_sec'), 10, 3, 30)
+    finish_timeout = _safe_int(cfg.get('finish_timeout_sec'), 45, 30, 60)
     radius = _safe_int(cfg.get('finish_radius'), 15, 5, 150)
     lines = [
         f"allow_repair={'1' if allow_repair else '0'}",
@@ -3322,6 +3324,7 @@ def write_events_settings_file(cfg):
         f"collision_mode={_safe_choice(cfg.get('collision_mode'), 'off', EVENTS_COLLISION_MODES)}",
         f"collision_both={'1' if _as_bool(cfg.get('collision_both'), True) else '0'}",
         f"countdown_sec={countdown}",
+        f"finish_timeout={finish_timeout}",
         f"powerup_mode={_safe_choice(cfg.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)}",
         f"finish_radius={radius}",
     ]
@@ -3956,6 +3959,7 @@ def api_events_pool():
             'collision_mode': cfg['collision_mode'],
             'collision_both': cfg['collision_both'],
             'countdown_sec': cfg['countdown_sec'],
+            'finish_timeout_sec': cfg['finish_timeout_sec'],
             'powerups_enabled': cfg['powerups_enabled'],
             'powerup_mode': cfg['powerup_mode'],
             'repair_mode': cfg['repair_mode'],
@@ -4043,6 +4047,7 @@ def api_events_pool():
                     data.get('collision_mode'), 'off', EVENTS_COLLISION_MODES),
                 'collision_both': _as_bool(data.get('collision_both'), True),
                 'countdown_sec': _safe_int(data.get('countdown_sec'), 10, 3, 30),
+                'finish_timeout_sec': _safe_int(data.get('finish_timeout_sec'), 45, 30, 60),
                 'powerups_enabled': powerup_mode != 'off',
                 'powerup_mode': powerup_mode,
                 'dnf_broken': _as_bool(data.get('dnf_broken'), True),
@@ -4055,9 +4060,6 @@ def api_events_pool():
             }
             if repair_mode == 'checkpoint':
                 # Rollback needs checkpoints; enable them together with the mode.
-                cfg['checkpoints_enabled'] = True
-            if cfg['balance_enabled'] and not cfg['checkpoints_enabled']:
-                # Catch-up spheres are placed at checkpoints.
                 cfg['checkpoints_enabled'] = True
 
             # Build before persisting: a config that cannot produce a pool is
@@ -4097,6 +4099,7 @@ def api_events_pool():
             send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
             send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
             send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
+            send_events_cmd(f"SET_FINISH_TIMEOUT|{cfg['finish_timeout_sec']}")
             send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
             send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
             send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")

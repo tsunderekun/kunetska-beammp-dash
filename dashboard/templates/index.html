@@ -2673,8 +2673,11 @@
               </label>
               <label class="ev-check">
                 <input type="checkbox" id="ev-balance" class="custom-check" checked onchange="saveEventsPool(true)">
-                <span>Баланс заезда (догоняющий буст + щит лидеру)</span>
+                <span>Баланс заезда (накопление бустов + щит лидеру)</span>
               </label>
+              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+                Бусты копятся зарядами — игрок активирует их кнопкой в игре; лидер периодически получает щит.
+              </div>
               <label class="ev-check">
                 <input type="checkbox" id="ev-checkpoints" class="custom-check" onchange="saveEventsPool(true)">
                 <span>Гонка по чекпоинтам (3–16 точек)</span>
@@ -2711,6 +2714,17 @@
                 <input type="checkbox" id="ev-collision-both" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Штрафовать обоих при столкновении</span>
               </label>
+              <label class="ev-field">
+                <span class="ev-field-label">Лимит после первого финиша</span>
+                <select id="ev-finish-timeout" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                  <option value="30">30 сек</option>
+                  <option value="45" selected>45 сек</option>
+                  <option value="60">60 сек</option>
+                </select>
+              </label>
+              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+                Отсчёт запускается, когда финиширует первый участник. Остальные должны успеть до истечения лимита.
+              </div>
             </fieldset>
 
             <fieldset class="ev-fieldset">
@@ -4889,18 +4903,13 @@
       const cp = document.getElementById('ev-checkpoints');
       if (!modeEl || !cp) return;
       const forced = modeEl.value === 'checkpoint';
-      const balanceEl = document.getElementById('ev-balance');
-      const balanceForces = !forced && balanceEl && balanceEl.checked;
-      if (forced || balanceForces) cp.checked = true;
+      if (forced) cp.checked = true;
       cp.disabled = forced;
       const note = document.getElementById('ev-checkpoints-note');
       if (note) {
         if (forced) {
           note.style.display = 'block';
           note.textContent = 'Чекпоинты включены автоматически: режим «откинуть до чекпоинта» без них невозможен.';
-        } else if (balanceForces) {
-          note.style.display = 'block';
-          note.textContent = 'Баланс заезда использует чекпоинты, поэтому они включены автоматически.';
         } else {
           note.style.display = 'none';
           note.textContent = '';
@@ -4940,6 +4949,7 @@
       setValue('ev-collision-mode', d.collision_mode || 'off');
       setChecked('ev-collision-both', d.collision_both !== false);
       setValue('ev-countdown-sec', d.countdown_sec || 10);
+      setValue('ev-finish-timeout', d.finish_timeout_sec || 45);
       setValue('ev-finish-radius', d.finish_radius || 15);
       setValue('ev-min-power', d.min_power_hp || 0);
       setValue('ev-max-power', d.max_power_hp || 0);
@@ -5309,8 +5319,8 @@
         return null;
       }
 
-      // Keep dependent controls (repair mode / balance -> checkpoints) in sync
-      // before reading the form.
+      // Keep dependent controls (repair mode -> checkpoints) in sync before
+      // reading the form.
       applyRepairModeDependentControls();
 
       // A queued debounce must not fire a second save on top of this one.
@@ -5342,11 +5352,11 @@
         const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
         const balance_enabled = document.getElementById('ev-balance').checked;
         const dnf_broken = document.getElementById('ev-dnf-broken').checked;
-        let checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
-        if (balance_enabled) checkpoints_enabled = true;
+        const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
         const collision_mode = document.getElementById('ev-collision-mode').value;
         const collision_both = document.getElementById('ev-collision-both').checked;
         const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
+        const finish_timeout_sec = parseInt(document.getElementById('ev-finish-timeout').value || '45', 10);
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
@@ -5370,7 +5380,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_radius, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;

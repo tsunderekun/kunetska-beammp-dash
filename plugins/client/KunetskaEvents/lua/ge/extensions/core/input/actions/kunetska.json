@@ -1,0 +1,10 @@
+{
+  "kunetska_boost": {
+    "cat": "gameplay",
+    "order": 500,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useBoost then extensions.kunetskaEvents.useBoost() end",
+    "title": "Kunetska Boost",
+    "desc": "Spend one accumulated catch-up boost"
+  }
+}

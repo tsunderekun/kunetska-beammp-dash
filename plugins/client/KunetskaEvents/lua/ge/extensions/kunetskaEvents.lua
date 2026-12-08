@@ -1,6 +1,13 @@
 -- KunetskaEvents Client Extension
 local M = {}
 
+-- Accumulated catch-up boost. Charges build up while the player is chasing
+-- and are spent manually, so no checkpoint/orb placement is involved.
+M._boostMax = 3
+M._boostCharges = 0
+M._boostProgress = 0
+M._boostLevel = 0
+
 local finishPos = nil
 local finishRadius = 15
 local raceActive = false
@@ -1589,13 +1596,8 @@ local function applyPowerup(pu)
     end
     playEventSound("powerup")
     if pu.type == "boost" then
-        local level = math.max(1, math.min(3, tonumber(pu.level) or 1))
-        local impulse = pu.catchup and (8 + level * 3) or 16
-        if pu.catchup then
-            showToast("ДОГОНЯЮЩИЙ БУСТ!", string.format("Отставание %d м — рывок вперёд!", (M._balance and M._balance.gap) or 0), "success", 3)
-        else
-            showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
-        end
+        local impulse = 16
+        showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -1604,7 +1606,7 @@ local function applyPowerup(pu)
                     dir:normalize()
                     -- Cluster 0 does not exist on most vehicles; use the ref node.
                     local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
-                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * impulse, dir.y * impulse, dir.z * (pu.catchup and 1.5 or 2.5))
+                    veh:applyClusterVelocityScaleAdd(refNode, 1.0, dir.x * impulse, dir.y * impulse, dir.z * 2.5)
                 end
             end
         end)
@@ -2382,11 +2384,9 @@ clearMarkers = function()
     clearCheckpoints()
     lastVel = nil
     hitCooldown = 0
-    -- Catch-up assist only lives for the duration of a race.
+    -- Catch-up boost charges only live for the duration of a race.
     M._balance = nil
-    M._balanceCpHint = nil
-    M._catchupOrb = nil
-    M._catchupCpIdx = nil
+    M._resetBoost(true)
     M._dynastyTrackEventId = nil
     M._repairDebounceAt = nil
     M._finishLockToastAt = nil
@@ -3169,11 +3169,9 @@ local function onPrepare(rawData)
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
-    -- Fresh race: drop any catch-up assist / roulette HUD state from the last event.
+    -- Fresh race: reset accumulated boost charges and drop stale balance state.
     M._balance = nil
-    M._balanceCpHint = nil
-    M._catchupOrb = nil
-    M._catchupCpIdx = nil
+    M._resetBoost(true)
     M._dynastyTrackEventId = nil
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
@@ -3909,13 +3907,6 @@ function M.onPreRender(dt)
                     end
                 end
             end
-            if M._catchupOrb and M._catchupOrb.active then
-                local cp = M._catchupOrb.pos
-                debugDrawer:drawSphere(cp, 1.5, ColorF(0.2, 0.75, 1.0, 0.85))
-                if not pvp or pvp:distance(cp) <= POWERUP_LABEL_RADIUS then
-                    debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 2.2), "ДОГОНЯЮЩИЙ БУСТ", ColorF(0.4, 0.9, 1.0, 1), true, false, ColorI(0, 0, 0, 180))
-                end
-            end
         end
 
         if freeRoam.enabled and not raceActive then
@@ -4096,6 +4087,7 @@ function M.onUpdate(dt)
     updateNightTrack(dt)
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
+    M._updateBoost(dt)
     freeRoam.update(dt)
     -- Tick timed debuffs once per frame for both race and free roam.
     updateActiveDebuffs(dt)
@@ -4202,46 +4194,6 @@ function M.onUpdate(dt)
 
     local pos = veh:getPosition()
     if not pos then return end
-
-    -- Balance gives trailing players a catch-up SPHERE placed on their next
-    -- checkpoint, so the orb sits on the racing line (and is collected while
-    -- passing the checkpoint) instead of spawning 120 m off-road.
-    if not checkpointsEnabled then
-        -- No checkpoints -> no valid catch-up orb. Ignore chase entirely so a
-        -- server-side balance toggle cannot leave a phantom boost state.
-        M._balance = nil
-    end
-    local chasing = (not derbyMode) and M._balance
-        and M._balance.mode == "chase" and (M._balance.level or 0) > 0
-        and raceGoTime > 15
-    if checkpointsEnabled and chasing and checkpoints[currentCpIdx] then
-        local level = M._balance.level
-        if level > 3 then level = 3 end
-        local cp = checkpoints[currentCpIdx]
-        -- Spawn only when the next checkpoint changes, so a collected orb does
-        -- not immediately respawn on the same checkpoint.
-        if M._catchupCpIdx ~= currentCpIdx then
-            M._catchupOrb = {
-                pos = vec3(cp.x, cp.y, cp.z + 1.0),
-                cpIdx = currentCpIdx,
-                active = true,
-                level = level,
-            }
-            M._catchupCpIdx = currentCpIdx
-        end
-        local orb = M._catchupOrb
-        -- Same 30 m radius as the checkpoint trigger, so it cannot be missed
-        -- by a driver who simply stays on the road.
-        if orb and orb.active and pos:distance(orb.pos) <= 30 then
-            M._catchupOrb = nil
-            -- Index stays at this checkpoint: no respawn until the next one.
-            applyPowerup({ type = "boost", catchup = true, level = level })
-        end
-    else
-        -- Not chasing, checkpoints off, or no next checkpoint: no orb at all.
-        M._catchupOrb = nil
-        M._catchupCpIdx = nil
-    end
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip
     -- frozen/teleport/repair frames so a teleport cannot add hundreds of meters.
@@ -4390,7 +4342,8 @@ function M.ke_roulette(raw)
 end
 
 -- Catch-up / balance tick from the server during a race:
--- "mode|level|gapMeters|place".
+-- "mode|level|gapMeters|place". Every mode is stored regardless of whether
+-- checkpoints are enabled: boost accumulation is driven by the balance mode.
 function M.ke_balance(raw)
     if type(raw) ~= "string" then return end
     local parts = {}
@@ -4398,52 +4351,128 @@ function M.ke_balance(raw)
         parts[#parts + 1] = token
     end
     local mode = parts[1] or ""
-    -- Balance disabled by the server: tear down any chase state immediately so
-    -- a catch-up orb cannot linger on the next checkpoint (and no phantom
-    -- boost state survives). "pack" is a soft pack-race mode with no orb.
     if mode == "off" or mode == "0" or mode == "" then
+        -- Balance disabled: drop chase state but keep charges already earned.
         M._balance = nil
-        M._catchupOrb = nil
-        M._catchupCpIdx = nil
+        M._boostLevel = 0
+        M._emitBoost()
         return
     end
-    if mode == "pack" then
-        M._catchupOrb = nil
-        M._catchupCpIdx = nil
-        M._balance = {
-            mode = mode,
-            level = tonumber(parts[2]) or 0,
-            gap = tonumber(parts[3]) or 0,
-            place = tonumber(parts[4]) or 0,
-        }
-        return
-    end
-    -- Catch-up boost is delivered by an orb placed on the next checkpoint.
-    -- With checkpoints disabled there is no safe on-line place for it, so the
-    -- client would show a phantom boost that never spawns. Drop the state
-    -- instead (dashboard makes the dependency explicit) and say so once.
-    if mode == "chase" and not checkpointsEnabled then
-        if not M._balanceCpHint then
-            M._balanceCpHint = true
-            print("[KunetskaEvents] ke_balance chase ignored: checkpoints are disabled, no catch-up orb can be placed")
-        end
-        M._balance = nil
-        M._catchupOrb = nil
-        M._catchupCpIdx = nil
-        return
-    end
-    if mode ~= "chase" then
-        -- Leader/pack/off: no catch-up orb belongs on the route.
-        M._catchupOrb = nil
-        M._catchupCpIdx = nil
-    end
+    local level = tonumber(parts[2]) or 0
     M._balance = {
         mode = mode,
-        level = tonumber(parts[2]) or 0,
+        level = level,
         gap = tonumber(parts[3]) or 0,
         place = tonumber(parts[4]) or 0,
     }
+    M._boostLevel = level
+    M._emitBoost()
 end
+
+-- ================= ACCUMULATED CATCH-UP BOOST =================
+-- Emits the HUD payload {charges, max, progress, level, active}. Called on
+-- state changes plus the throttled tick in M._updateBoost, never per frame.
+M._emitBoost = function()
+    local charges = M._boostCharges or 0
+    local level = M._boostLevel or 0
+    local active = raceActive and not derbyMode and not localFinished
+        and (charges > 0 or (M._balance and M._balance.mode == "chase" and level > 0))
+    local progress = M._boostProgress or 0
+    if progress < 0 then progress = 0 elseif progress > 1 then progress = 1 end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaBoost", {
+                charges = charges,
+                max = M._boostMax or 3,
+                progress = progress,
+                level = level,
+                active = active and true or false,
+            })
+        end
+    end)
+    M._boostEmitAt = os.clock()
+    M._boostSig = tostring(charges) .. "|" .. tostring(level) .. "|" .. tostring(active)
+    return active
+end
+
+-- Reset charges/progress/level. A new race and stop/clearMarkers pass emit so
+-- the HUD hides the panel at once instead of waiting for the next tick.
+M._resetBoost = function(emit)
+    M._boostCharges = 0
+    M._boostProgress = 0
+    M._boostLevel = 0
+    M._boostSig = nil
+    if emit then M._emitBoost() end
+end
+
+-- Per-frame accumulator. Rate is one charge per (12 - level*2) seconds:
+-- level 1 = 10 s, level 2 = 8 s, level 3 = 6 s. Only chases accumulate;
+-- existing charges stay put when the player stops chasing.
+M._updateBoost = function(dt)
+    local level = tonumber(M._boostLevel) or 0
+    if level < 0 then level = 0 elseif level > 3 then level = 3 end
+    local charges = M._boostCharges or 0
+    local maxCharges = M._boostMax or 3
+    local chasing = raceActive and not derbyMode and not localFinished and M._balance
+        and M._balance.mode == "chase" and level > 0
+    if chasing and dt and dt > 0 and charges < maxCharges then
+        local progress = (M._boostProgress or 0) + dt / (12 - level * 2)
+        while progress >= 1 and charges < maxCharges do
+            charges = charges + 1
+            progress = progress - 1
+        end
+        if charges >= maxCharges then progress = 0 end
+        M._boostCharges = charges
+        M._boostProgress = progress
+    end
+    local active = raceActive and not derbyMode and not localFinished and (charges > 0 or chasing)
+    local sig = tostring(charges) .. "|" .. tostring(level) .. "|" .. tostring(active)
+    local now = os.clock()
+    if sig ~= M._boostSig then
+        M._emitBoost()
+    elseif active and (now - (M._boostEmitAt or 0)) >= 0.25 then
+        M._emitBoost()
+    end
+end
+
+-- Spend one charge for a manual forward impulse. Not available in derby or
+-- free roam, while frozen, or during a pending grid teleport.
+function M.useBoost()
+    local charges = M._boostCharges or 0
+    if charges <= 0 then
+        showToast("БУСТ", "Нет зарядов буста", "info", 2.5)
+        return false
+    end
+    if not raceActive or derbyMode or localFinished or pendingTeleport or freezeActive then
+        showToast("БУСТ", "Буст доступен только в заезде", "info", 2.0)
+        return false
+    end
+    M._boostCharges = charges - 1
+    local level = tonumber(M._boostLevel) or 0
+    if level < 0 then level = 0 elseif level > 3 then level = 3 end
+    local impulse = 8 + level * 2
+    if impulse < 8 then impulse = 8 elseif impulse > 14 then impulse = 14 end
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        if not veh then return end
+        local dir = veh.getDirectionVector and veh:getDirectionVector()
+        if not dir then return end
+        dir:normalize()
+        local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+        veh:applyClusterVelocityScaleAdd(refNode, 1.0,
+            dir.x * impulse, dir.y * impulse, dir.z * 1.5)
+    end)
+    playEventSound("powerup")
+    showToast("БУСТ!", "БУСТ! Осталось " .. tostring(M._boostCharges), "success", 2.5)
+    M._emitBoost()
+    return true
+end
+
+-- Global bridge for the HUD button and the Controls action.
+function ke_use_boost()
+    return M.useBoost()
+end
+M.ke_use_boost = ke_use_boost
 
 function M.ke_repair_checkpoint()
     -- onVehicleEdited + onVehicleReset can both report the same repair. Ignore
