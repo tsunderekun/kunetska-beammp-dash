@@ -2516,6 +2516,15 @@ local function getOriginPos()
         local p = veh:getPosition()
         if p then return p end
     end
+    -- On foot / free camera there is no player vehicle; use the camera so a
+    -- random finish/start can still be picked around the player's view.
+    local ok, tr = pcall(function()
+        return getCameraTransform and getCameraTransform()
+    end)
+    if ok and tr then
+        local p = tr.pos or tr.position
+        if p and p.x then return vec3(p.x, p.y, p.z) end
+    end
     return vec3(0, 0, 0)
 end
 
@@ -2659,15 +2668,14 @@ function freeRoam.build(origin)
 end
 
 local function onPickRandomFinish(rawData)
-    -- On foot there is no reliable origin: getOriginPos() returns (0,0,0),
-    -- which would place the finish near the world origin. Ask the server to
-    -- fall back to its own default instead of sending a bogus position.
-    local veh = be and be:getPlayerVehicle(0)
-    if not veh then
+    -- On foot we can still use the camera as the origin; only report NONE if
+    -- there is no usable position at all.
+    local origin = getOriginPos()
+    if not origin or origin:length() < 1 then
         if TriggerServerEvent then
             TriggerServerEvent("ke_send_pos", "NONE")
         end
-        showMsg("Сядь в машину, чтобы поставить финиш!", 4)
+        showMsg("Не удалось определить позицию для случайного финиша.", 4)
         return
     end
     local mode, minDist, maxDist = "auto", 700, 3200
@@ -2724,15 +2732,6 @@ local function onPickRandomFinish(rawData)
 end
 
 local function onPickRandomStart(rawData)
-    -- Same on-foot guard as the finish picker: without a vehicle the client
-    -- cannot validate the requested start area, so let the server decide.
-    local veh = be and be:getPlayerVehicle(0)
-    if not veh then
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_send_start", "NONE")
-        end
-        return
-    end
     local fx, fy, fz, mn, mx = 0, 0, 0, 1000, 4000
     if type(rawData) == "string" and rawData ~= "" then
         local a, b, c, d, e = rawData:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")

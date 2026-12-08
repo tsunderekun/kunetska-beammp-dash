@@ -1569,6 +1569,7 @@ local function startProposalRace()
     local pr = state.proposal
     if not pr or not pr.active then return false end
     local name = pr.proposer_name
+    local proposerPid = pr.proposer_pid
     local yes, no = pr.yes or 0, pr.no or 0
     -- Close before launching so the HUD is clear and a second start cannot
     -- reuse the same vote.
@@ -1591,8 +1592,9 @@ local function startProposalRace()
         radius = state.finish_radius,
         random_start = true,
         derby = false,
+        proposal = true,
     }
-    if requestRandomFinish(nil, "auto", 700, 3200) then
+    if requestRandomFinish(proposerPid, "auto", 700, 3200) then
         broadcast(string.format("Голосование принято (Да: %d, Нет: %d)! %s запускает случайный заезд...",
             yes, no, name))
         return true
@@ -1742,8 +1744,14 @@ function ke_onSendPos(playerID, data)
     end
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
+        local pending = state.pending_random_race
         state.pending_random_race = nil
-        MP.SendChatMessage(playerID, "[Кунецка] Клиент не смог выбрать точку финиша — отмена.")
+        if pending and pending.proposal and state.finish then
+            broadcast("Случайный финиш не выбран — стартуем с текущей точкой.")
+            startRace(pending.allow_repair, pending.radius, pending.random_start, pending.derby)
+        else
+            MP.SendChatMessage(playerID, "[Кунецка] Клиент не смог выбрать точку финиша — отмена.")
+        end
         return
     end
     local parts = {}
@@ -3545,8 +3553,14 @@ function ke_onTick()
 
     if state.pending_random_race and state.pending_random_race.deadline
         and os.time() > state.pending_random_race.deadline then
+        local pr = state.pending_random_race
         state.pending_random_race = nil
-        MP.SendChatMessage(-1, "[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.")
+        if pr.proposal and state.finish then
+            broadcast("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.")
+            startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby)
+        else
+            MP.SendChatMessage(-1, "[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.")
+        end
     end
 
     -- Player-proposed random race: close on a conflicting event, start when
