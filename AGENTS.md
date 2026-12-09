@@ -73,9 +73,12 @@
 ## Структура
 
 - `dashboard/app.py` — Flask backend, API, PAM, файловый мост.
+- `dashboard/p0_backend.py` — SQLite, история/профили/сезоны, манифест модов, бэкапы, расписания, RBAC, аудит.
 - `dashboard/templates/index.html` — панель.
 - `dashboard/templates/login.html` — вход.
 - `dashboard/static/css/tokens.css` — палитра и компоненты.
+- `dashboard/static/js/p0.js` — вкладки «История» и «Система».
+- `docs/contracts/p0.md` — интерфейсы P0.
 - `plugins/server/KunetskaEvents/main.lua` — серверный мод.
 - `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` — клиентская логика.
 - `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.vue` — HUD.
@@ -84,6 +87,7 @@
 - `deploy/install.sh` — установка панели и модов.
 - `deploy/install_beammp_server.sh` — установка BeamMP с нуля.
 - `scripts/verify_ui.py` — Playwright UI/a11y аудит.
+- `scripts/check_lua_limits.py` — лимиты LuaJIT и тесты.
 - `docs/` — документация. `docs/roadmap.md` — приоритеты.
 
 ## Проверки перед коммитом
@@ -99,15 +103,17 @@
 
 - Релиз `v1.0.0`, документация разложена по `docs/`.
 - Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды, радары.
-- Внешняя зависимость, которую надо убрать: ChronosMP для времени суток.
-- Слабые места: нет БД сезонов/профилей, нет публичных результатов, нет лога инцидентов, нет манифеста модов, нет своих бэкапов/restore/cron/RBAC.
+- P0-ядро сделано: свой time sync, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
+- ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP.
+- Осталось из P0: пресеты рейс-директора, детект срезки (`cut`), полный `heat_final`/`figure8`, короткая дистанция для `drag`, ротация `events.ndjson`.
+- Слабые места P1: ghosting/синие флаги/лимит ресетов/ready-check, crash-loop detection, свой mod update/rollback.
 
 ## Приоритеты
 
 Полный план — в `docs/roadmap.md`. Коротко:
 
-- P0: свой time sync вместо ChronosMP, SQLite + профили/сезоны, рейс-директор и форматы, лог инцидентов, манифест модов, бэкапы/cron/RBAC, формализованный JSON-мост.
-- P1: ghosting/синие флаги/лимит ресетов/ready-check, crash-loop detection, свой mod update/rollback.
+- P0 осталось: пресеты, cut detection, полный heat/final и figure8, drag-дистанция, ротация журнала.
+- P1: ghosting/синие флаги/лимит ресетов/ready-check, crash-loop detection, свой mod update/rollback, проверка целостности модов.
 - P2: календарь и «Race now», EN-локализация, повторы, AI-грид как R&D.
 - P3, в самом конце: Telegram/Discord, Prometheus/Grafana, Docker/Pterodactyl.
 

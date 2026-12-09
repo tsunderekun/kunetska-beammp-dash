@@ -1,0 +1,329 @@
+/* ==========================================================================
+   p0.css — history / incidents / system screens for the P0 API
+   --------------------------------------------------------------------------
+   Loaded after tokens.css. All colour, type and spacing comes from the
+   tokens.css custom properties; this file only adds layout and the few
+   states the existing dashboard does not have (inline notes, KPI grid,
+   incident-kind chips, locked controls, dense action cells).
+   Square geometry is already enforced globally by index.html.
+   ========================================================================== */
+
+/* Toolbars and inline forms ------------------------------------------------ */
+.p0-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.p0-toolbar .input-field {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.p0-toolbar .p0-select {
+  min-width: 180px;
+}
+
+.p0-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--rc-border-subtle);
+  background: var(--rc-surface-inset);
+}
+
+.p0-inline-form[hidden] {
+  display: none;
+}
+
+.p0-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.p0-field > span {
+  color: var(--rc-text-dim);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: var(--rc-fw-semibold);
+  letter-spacing: var(--rc-tracking-wider);
+  text-transform: uppercase;
+}
+
+.p0-field .input-field {
+  min-height: var(--rc-control-height);
+  min-width: 150px;
+  padding: 6px 10px;
+  font-size: var(--rc-fs-13);
+}
+
+.p0-field--sm .input-field {
+  min-width: 96px;
+}
+
+/* Section hints and feedback ---------------------------------------------- */
+.p0-note {
+  margin-top: 10px;
+  color: var(--rc-text-muted);
+  font-size: var(--rc-fs-12);
+  line-height: var(--rc-lh-normal);
+}
+
+.p0-note.is-error { color: var(--rc-danger); }
+.p0-note.is-ok { color: var(--rc-ok); }
+.p0-note.is-warn { color: var(--rc-warn); }
+
+.p0-hint {
+  color: var(--rc-text-muted);
+  font-size: var(--rc-fs-12);
+  line-height: var(--rc-lh-normal);
+  margin: -6px 0 12px;
+}
+
+.p0-dim { color: var(--rc-text-muted); }
+.p0-mono {
+  font-family: var(--rc-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.p0-total {
+  color: var(--rc-text-secondary);
+  font-family: var(--rc-font-mono);
+  font-size: var(--rc-fs-12);
+  white-space: nowrap;
+}
+
+/* Warning strip (e.g. mod manifest over the 500 MB budget) ----------------- */
+.p0-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rc-warn-border);
+  background: var(--rc-warn-soft);
+  color: var(--rc-warn);
+  font-size: var(--rc-fs-12);
+  font-weight: var(--rc-fw-medium);
+  line-height: var(--rc-lh-normal);
+}
+
+.p0-warn[hidden] { display: none; }
+
+/* Empty / loading rows ----------------------------------------------------- */
+.p0-empty td,
+.p0-empty-cell {
+  padding: 18px 12px;
+  color: var(--rc-text-muted);
+  text-align: center;
+}
+
+/* Tables ------------------------------------------------------------------ */
+.p0-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.p0-actions .btn + .btn {
+  margin-left: 6px;
+}
+
+.p0-truncate {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.p0-sha {
+  color: var(--rc-text-muted);
+  font-family: var(--rc-font-mono);
+  font-size: 11px;
+}
+
+/* Incident kind chips ----------------------------------------------------- */
+.p0-kind {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-secondary);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: var(--rc-fw-semibold);
+  letter-spacing: var(--rc-tracking-wider);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.p0-kind[data-kind="contact"] {
+  border-color: var(--rc-warn-border);
+  background: var(--rc-warn-soft);
+  color: var(--rc-warn);
+}
+
+.p0-kind[data-kind="cut"] {
+  border-color: var(--rc-accent-border);
+  background: var(--rc-accent-soft);
+  color: var(--rc-accent);
+}
+
+.p0-kind[data-kind="reset"] {
+  border-color: var(--rc-border-strong);
+  color: var(--rc-text-muted);
+}
+
+.p0-kind[data-kind="dq"] {
+  border-color: var(--rc-danger-border);
+  background: var(--rc-danger-soft);
+  color: var(--rc-danger);
+}
+
+/* KPI grid used by the player profile modal ------------------------------- */
+.p0-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.p0-kpi {
+  padding: 10px 12px;
+  border: 1px solid var(--rc-border-subtle);
+  background: var(--rc-surface-inset);
+}
+
+.p0-kpi-label {
+  color: var(--rc-text-dim);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: var(--rc-fw-semibold);
+  letter-spacing: var(--rc-tracking-wider);
+  text-transform: uppercase;
+}
+
+.p0-kpi-value {
+  margin-top: 4px;
+  color: var(--rc-text);
+  font-family: var(--rc-font-mono);
+  font-size: var(--rc-fs-22);
+  font-weight: var(--rc-fw-semibold);
+  line-height: var(--rc-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.p0-kpi-value.is-muted {
+  color: var(--rc-text-muted);
+  font-size: var(--rc-fs-17);
+}
+
+.p0-subhead {
+  margin: 16px 0 8px;
+  color: var(--rc-text-secondary);
+  font-size: var(--rc-fs-12);
+  font-weight: var(--rc-fw-semibold);
+  letter-spacing: var(--rc-tracking-wide);
+  text-transform: uppercase;
+}
+
+.p0-subhead:first-child { margin-top: 0; }
+
+/* RBAC / role controls ---------------------------------------------------- */
+.p0-role-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.p0-role-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--rc-border-strong);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-secondary);
+  font-family: var(--rc-font-mono);
+  font-size: 11px;
+  font-weight: var(--rc-fw-semibold);
+  letter-spacing: var(--rc-tracking-wide);
+  text-transform: uppercase;
+}
+
+.p0-role-badge[data-role="admin"] {
+  border-color: var(--rc-accent-border);
+  background: var(--rc-accent-soft);
+  color: var(--rc-accent);
+}
+
+.p0-role-badge[data-role="viewer"] {
+  border-color: var(--rc-border);
+  color: var(--rc-text-muted);
+}
+
+.p0-locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.p0-role-select {
+  width: auto;
+  min-width: 130px;
+  min-height: var(--rc-control-height-sm);
+  padding: 4px 8px;
+  font-family: var(--rc-font-mono);
+  font-size: 12px;
+}
+
+/* Modals ------------------------------------------------------------------ */
+.p0-modal-sm { max-width: 460px; }
+.p0-modal-lg { max-width: 880px; }
+
+.p0-profile-body .table-container {
+  margin-bottom: 4px;
+}
+
+/* Responsive -------------------------------------------------------------- */
+@media (max-width: 900px) {
+  #pane-history .table-container table { min-width: 620px; }
+  #pane-system .table-container table { min-width: 640px; }
+
+  .p0-inline-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .p0-field .input-field,
+  .p0-field--sm .input-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .p0-toolbar {
+    width: 100%;
+  }
+
+  .p0-toolbar .input-field,
+  .p0-toolbar .p0-select {
+    width: 100%;
+  }
+
+  .p0-truncate { max-width: 180px; }
+}
+
+@media (max-width: 640px) {
+  .p0-kpis { grid-template-columns: repeat(2, 1fr); }
+  .p0-actions .btn + .btn { margin-left: 0; margin-top: 6px; }
+  .p0-truncate { max-width: 140px; }
+}

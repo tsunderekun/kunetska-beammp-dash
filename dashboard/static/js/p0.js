@@ -1,0 +1,1505 @@
+/* ==========================================================================
+   p0.js — dashboard UI for the /api/p0/ contract
+   --------------------------------------------------------------------------
+   Owns: race history, seasons, player profiles, incidents, mod manifest,
+   backups, schedules, RBAC and audit.
+
+   Hooks into the existing panel only through:
+     · window.P0.onShowHistory / window.P0.onShowSystem (called by switchNavTab)
+     · the existing global api(), toast() and modal/toast classes
+   Everything else is self-contained. All HTTP goes through credentials-included
+   fetch (window.api already does that) and every render is HTML-escaped.
+   ========================================================================== */
+
+(function () {
+  'use strict';
+
+  var ACTIVE_ROLES = ['admin', 'operator', 'viewer'];
+  var MOD_SIZE_LIMIT = 500 * 1024 * 1024;
+
+  var state = {
+    user: '',
+    role: 'viewer',
+    roleKnown: false,
+    seasons: [],
+    seasonId: '',
+    history: [],
+    historyLimit: 50,
+    players: [],
+    incidents: [],
+    incidentRaceId: '',
+    incidentPlayer: '',
+    incidentKind: '',
+    backups: [],
+    schedules: [],
+    busy: {}
+  };
+
+  var confirmResolver = null;
+  var modalReturnFocus = null;
+
+  /* ------------------------------------------------------------------ util */
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function p0Esc(value) {
+    return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function p0Pick(obj, keys, fallback) {
+    if (!obj || typeof obj !== 'object') return fallback;
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj[keys[i]];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return fallback;
+  }
+
+  function p0Array(data, keys) {
+    if (Array.isArray(data)) return data;
+    if (!data || typeof data !== 'object') return [];
+    var allKeys = (keys || []).concat(['items', 'data', 'list', 'rows']);
+    for (var i = 0; i < allKeys.length; i++) {
+      if (Array.isArray(data[allKeys[i]])) return data[allKeys[i]];
+    }
+    return [];
+  }
+
+  function p0Bool(value) {
+    return value === true || value === 1 || value === '1' || value === 'true';
+  }
+
+  function p0Num(value, fallback) {
+    var n = Number(value);
+    return isFinite(n) ? n : (fallback === undefined ? 0 : fallback);
+  }
+
+  function p0Date(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    var ms;
+    var n = Number(value);
+    if (isFinite(n) && n > 0) {
+      ms = n > 1e12 ? n : n * 1000;
+    } else {
+      var parsed = Date.parse(String(value));
+      if (isNaN(parsed)) return String(value);
+      ms = parsed;
+    }
+    try {
+      return new Date(ms).toLocaleString('ru-RU', {
+        day: '2-digit', month: '2-digit', year: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      });
+    } catch (e) {
+      return String(value);
+    }
+  }
+
+  function p0Time(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    var n = Number(value);
+    if (!isFinite(n) || n <= 0) {
+      return typeof value === 'string' ? value : '—';
+    }
+    var minutes = Math.floor(n / 60);
+    var seconds = n - minutes * 60;
+    return minutes + ':' + (seconds < 10 ? '0' : '') + seconds.toFixed(3);
+  }
+
+  function p0Size(bytes) {
+    var n = Number(bytes);
+    if (!isFinite(n) || n < 0) return '—';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function p0SetNote(id, text, kind) {
+    var el = $(id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'p0-note' + (kind ? ' is-' + kind : '');
+    el.hidden = !text;
+  }
+
+  function p0Toast(message, type) {
+    if (typeof window.toast === 'function') {
+      window.toast(message, type || 'info');
+    } else if (window.console) {
+      window.console.log('[p0]', type || 'info', message);
+    }
+  }
+
+  function p0Error(err) {
+    if (!err) return 'Неизвестная ошибка';
+    return err.message || String(err);
+  }
+
+  function p0Fail(noteId, err, prefix, toastIt) {
+    var msg = (prefix ? prefix + ': ' : '') + p0Error(err);
+    if (err && err.status === 403) msg = (prefix ? prefix + ': ' : '') + 'недостаточно прав (403)';
+    p0SetNote(noteId, msg, 'error');
+    if (toastIt) p0Toast(msg, 'error');
+    return err;
+  }
+
+  function p0Guard(key, fn) {
+    if (state.busy[key]) return Promise.resolve(null);
+    state.busy[key] = true;
+    return Promise.resolve()
+      .then(fn)
+      .catch(function (err) {
+        if (window.console) window.console.warn('[p0]', key, err);
+        return null;
+      })
+      .then(function (result) {
+        delete state.busy[key];
+        return result;
+      });
+  }
+
+  function p0Busy(button, fn) {
+    if (!button) return Promise.resolve().then(fn);
+    if (button.dataset.busy === '1') return Promise.resolve(null);
+    var wasDisabled = button.disabled;
+    button.dataset.busy = '1';
+    button.disabled = true;
+    return Promise.resolve()
+      .then(fn)
+      .then(function (result) {
+        delete button.dataset.busy;
+        button.disabled = wasDisabled;
+        return result;
+      }, function (err) {
+        delete button.dataset.busy;
+        button.disabled = wasDisabled;
+        throw err;
+      });
+  }
+
+  function p0JsonBody(payload) {
+    return {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    };
+  }
+
+  // window.api() from index.html; fallback keeps the module usable if the
+  // inline script is ever split again.
+  function p0Api(path, options) {
+    if (typeof window.api === 'function') return window.api(path, options || {});
+    var opts = Object.assign({ credentials: 'same-origin' }, options || {});
+    return fetch(path, opts).then(function (res) {
+      return res.text().then(function (text) {
+        var data = {};
+        if (text) {
+          try { data = JSON.parse(text); } catch (e) { data = { raw: text }; }
+        }
+        if (!res.ok || (data && data.error)) {
+          var msg = (data && (data.error || data.message)) || ('HTTP ' + res.status);
+          var err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------ roles */
+
+  function p0RoleRank(role) {
+    if (role === 'admin') return 3;
+    if (role === 'operator') return 2;
+    return 1;
+  }
+
+  function p0Can(minRole) {
+    return p0RoleRank(state.role) >= p0RoleRank(minRole || 'operator');
+  }
+
+  function p0ApplyRoleGating() {
+    var nodes = document.querySelectorAll('[data-p0-min-role]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var allowed = p0Can(el.getAttribute('data-p0-min-role'));
+      if (el.dataset.busy === '1') continue;
+      if (allowed) {
+        if (el.dataset.p0Locked === '1') {
+          el.disabled = false;
+          el.classList.remove('p0-locked');
+          el.removeAttribute('aria-disabled');
+          el.title = '';
+          delete el.dataset.p0Locked;
+        }
+      } else {
+        el.disabled = true;
+        el.classList.add('p0-locked');
+        el.setAttribute('aria-disabled', 'true');
+        el.title = 'Недостаточно прав: нужна роль ' + el.getAttribute('data-p0-min-role');
+        el.dataset.p0Locked = '1';
+      }
+    }
+    p0SyncSeasonActivate();
+    p0RenderRoleBadge();
+    p0RenderBackups(state.backups);
+    p0RenderSchedules(state.schedules);
+  }
+
+  // The activate button is disabled by role AND by season state, so its
+  // disabled flag cannot be owned by the generic [data-p0-min-role] pass.
+  function p0SyncSeasonActivate() {
+    var activate = $('p0-season-activate');
+    if (!activate || activate.dataset.busy === '1') return;
+    var current = null;
+    for (var i = 0; i < state.seasons.length; i++) {
+      if (state.seasons[i].id === state.seasonId) current = state.seasons[i];
+    }
+    activate.disabled = !current || current.active || !p0Can('operator');
+    if (!current) activate.title = 'Сначала создайте сезон';
+    else if (current.active) activate.title = 'Сезон уже активен';
+    else if (!p0Can('operator')) activate.title = 'Недостаточно прав: нужна роль operator';
+    else activate.title = '';
+    if (activate.disabled) {
+      activate.classList.add('p0-locked');
+      activate.setAttribute('aria-disabled', 'true');
+    } else {
+      activate.classList.remove('p0-locked');
+      activate.removeAttribute('aria-disabled');
+    }
+  }
+
+  function p0RenderRoleBadge() {
+    var badge = $('p0-role-label');
+    if (!badge) return;
+    badge.textContent = state.roleKnown ? state.role : 'роль неизвестна';
+    badge.dataset.role = state.role;
+    badge.title = state.roleKnown ? '' : 'GET /api/p0/rbac не ответил — интерфейс работает в режиме чтения';
+  }
+
+  function p0UserRole(payload) {
+    if (!payload) return '';
+    if (typeof payload === 'string') return payload.toLowerCase();
+    var direct = p0Pick(payload, ['role', 'current_role', 'my_role', 'user_role'], '');
+    if (direct) return String(direct).toLowerCase();
+    var me = payload.me || payload.current_user || payload.current;
+    if (me && typeof me === 'object') {
+      var role = p0Pick(me, ['role'], '');
+      if (role) return String(role).toLowerCase();
+    }
+    if (typeof me === 'string') {
+      var users = p0UserList(payload);
+      for (var i = 0; i < users.length; i++) {
+        if (users[i].user === me) return users[i].role;
+      }
+    }
+    // p0_backend GET /api/p0/rbac answers {owner, roles:{user: role}}.
+    if (payload.owner && state.user && payload.owner === state.user) return 'admin';
+    if (payload.roles && typeof payload.roles === 'object' && !Array.isArray(payload.roles)) {
+      var own = payload.roles[state.user];
+      if (own) return String(own).toLowerCase();
+    }
+    return '';
+  }
+
+  function p0UserList(payload) {
+    var source = null;
+    if (Array.isArray(payload)) {
+      source = payload;
+    } else if (payload && typeof payload === 'object') {
+      var keys = ['users', 'roles', 'items', 'list', 'rows'];
+      for (var i = 0; i < keys.length; i++) {
+        if (Array.isArray(payload[keys[i]])) { source = payload[keys[i]]; break; }
+      }
+      if (!source && payload.roles && typeof payload.roles === 'object') {
+        source = Object.keys(payload.roles).map(function (name) {
+          return { user: name, role: payload.roles[name] };
+        });
+      }
+    }
+    var out = [];
+    (source || []).forEach(function (row) {
+      if (typeof row === 'string') {
+        out.push({ user: row, role: 'viewer' });
+        return;
+      }
+      var user = p0Pick(row, ['user', 'username', 'name', 'login'], '');
+      var role = String(p0Pick(row, ['role', 'user_role'], 'viewer')).toLowerCase();
+      if (user) out.push({ user: String(user), role: ACTIVE_ROLES.indexOf(role) >= 0 ? role : 'viewer' });
+    });
+    if (payload && typeof payload === 'object' && !Array.isArray(payload) && payload.owner) {
+      var hasOwner = out.some(function (row) { return row.user === payload.owner; });
+      if (!hasOwner) out.unshift({ user: String(payload.owner), role: 'admin' });
+    }
+    return out;
+  }
+
+  /* --------------------------------------------------------- normalization */
+
+  function p0NormRace(raw) {
+    var results = p0Array(raw, ['results', 'race_results', 'finishers']);
+    var participants = p0Pick(raw, ['participants', 'participant_count', 'participants_count', 'players'], null);
+    var participantCount = 0;
+    if (Array.isArray(participants)) participantCount = participants.length;
+    else if (participants !== null) participantCount = p0Num(participants, 0);
+    if (!participantCount) participantCount = results.length;
+
+    var winner = p0Pick(raw, ['winner', 'winner_name', 'first_place', 'first'], '');
+    if (winner && typeof winner === 'object') winner = p0Pick(winner, ['name', 'player_name'], '');
+    if (!winner) {
+      for (var i = 0; i < results.length; i++) {
+        if (p0Num(p0Pick(results[i], ['place', 'position'], 0)) === 1) {
+          winner = p0Pick(results[i], ['name', 'player_name'], '');
+          break;
+        }
+      }
+    }
+
+    return {
+      id: String(p0Pick(raw, ['race_id', 'id', 'raceId'], '')),
+      mode: String(p0Pick(raw, ['mode', 'race_mode'], '')),
+      format: String(p0Pick(raw, ['format', 'race_format'], '')),
+      car: String(p0Pick(raw, ['car', 'vehicle'], '')),
+      track: String(p0Pick(raw, ['track', 'map'], '')),
+      startedAt: p0Pick(raw, ['started_at', 'start_ts', 'started', 'ts'], null),
+      endedAt: p0Pick(raw, ['ended_at', 'end_ts', 'ended'], null),
+      reason: String(p0Pick(raw, ['reason', 'end_reason'], '')),
+      winner: String(winner || ''),
+      participants: participantCount,
+      results: results
+    };
+  }
+
+  function p0ModeLabel(mode) {
+    return ({ race: 'Заезд', derby: 'Дерби' })[mode] || mode || '—';
+  }
+
+  function p0FormatLabel(format) {
+    return ({
+      sprint: 'Спринт',
+      heat_final: 'Хит + финал',
+      drag: 'Драг',
+      rally: 'Ралли',
+      figure8: 'Восьмёрка',
+      derby: 'Дерби'
+    })[format] || format || '—';
+  }
+
+  function p0ReasonLabel(reason) {
+    return ({
+      all_finished: 'Все финишировали',
+      timeout: 'Таймаут',
+      stopped: 'Остановлен'
+    })[reason] || reason || '—';
+  }
+
+  function p0KindLabel(kind) {
+    return ({ contact: 'Контакт', cut: 'Срезка', reset: 'Ресет', dq: 'DQ' })[kind] || kind || '—';
+  }
+
+  function p0NormIncident(raw) {
+    return {
+      id: p0Pick(raw, ['id', 'incident_id'], ''),
+      raceId: String(p0Pick(raw, ['race_id', 'raceId'], '')),
+      ts: p0Pick(raw, ['ts', 'time', 'created_at'], null),
+      pid: p0Pick(raw, ['pid', 'player_id'], ''),
+      name: String(p0Pick(raw, ['name', 'player_name'], '')),
+      kind: String(p0Pick(raw, ['kind', 'type'], '')).toLowerCase(),
+      detail: String(p0Pick(raw, ['detail', 'details', 'reason'], '')),
+      otherPid: p0Pick(raw, ['other_pid', 'other_player_id'], ''),
+      otherName: String(p0Pick(raw, ['other_name', 'other_player', 'other'], ''))
+    };
+  }
+
+  function p0NormSeason(raw) {
+    return {
+      id: String(p0Pick(raw, ['id', 'season_id'], '')),
+      name: String(p0Pick(raw, ['name', 'title'], '')),
+      startsAt: p0Pick(raw, ['starts_at', 'start'], null),
+      endsAt: p0Pick(raw, ['ends_at', 'end'], null),
+      active: p0Bool(p0Pick(raw, ['active', 'is_active'], false))
+    };
+  }
+
+  function p0NormMod(raw) {
+    var enabled = p0Pick(raw, ['enabled', 'active', 'is_active'], null);
+    var status = String(p0Pick(raw, ['status', 'state'], ''));
+    if (!status) status = p0Bool(enabled) ? 'active' : 'disabled';
+    if (status === 'enabled' || status === 'on') status = 'active';
+    if (status === 'off') status = 'disabled';
+    return {
+      name: String(p0Pick(raw, ['name', 'filename', 'file'], '')),
+      status: status,
+      size: p0Num(p0Pick(raw, ['size', 'size_bytes', 'bytes'], 0), 0),
+      sha: String(p0Pick(raw, ['sha256', 'sha', 'hash'], '')),
+      mtime: p0Pick(raw, ['mtime', 'modified', 'mtime_iso', 'updated_at'], null),
+      version: String(p0Pick(raw, ['version', 'ver'], ''))
+    };
+  }
+
+  function p0NormBackup(raw) {
+    return {
+      name: String(p0Pick(raw, ['name', 'filename', 'file', 'id'], '')),
+      createdAt: p0Pick(raw, ['created_at', 'created', 'mtime', 'ts'], null),
+      size: p0Num(p0Pick(raw, ['size', 'size_bytes', 'bytes'], 0), 0),
+      kind: String(p0Pick(raw, ['kind', 'type'], ''))
+    };
+  }
+
+  function p0NormSchedule(raw) {
+    var seconds = p0Pick(raw, ['interval_seconds', 'interval_sec', 'every_seconds'], null);
+    var minutes = p0Pick(raw, ['interval_minutes', 'every_minutes', 'minutes'], null);
+    if (seconds === null && minutes !== null) seconds = p0Num(minutes, 0) * 60;
+    if (minutes === null && seconds !== null) minutes = p0Num(seconds, 0) / 60;
+    return {
+      id: String(p0Pick(raw, ['id', 'schedule_id'], '')),
+      name: String(p0Pick(raw, ['name', 'title'], '')),
+      action: String(p0Pick(raw, ['action', 'kind', 'type', 'task'], '')).toLowerCase(),
+      seconds: seconds === null ? null : p0Num(seconds, 0),
+      minutes: minutes === null ? '' : minutes,
+      nextRun: p0Pick(raw, ['next_run', 'next_at', 'next', 'next_ts'], null),
+      lastRun: p0Pick(raw, ['last_run', 'last_at'], null),
+      enabled: p0Bool(p0Pick(raw, ['enabled', 'active'], true))
+    };
+  }
+
+  /* ------------------------------------------------------------- rendering */
+
+  function p0EmptyRow(colspan, text) {
+    return '<tr class="p0-empty"><td colspan="' + colspan + '">' + p0Esc(text) + '</td></tr>';
+  }
+
+  function p0RenderSeasonSelect() {
+    var select = $('p0-season-select');
+    if (!select) return;
+    var html = state.seasons.map(function (season) {
+      var label = season.name || ('Сезон ' + season.id);
+      if (season.active) label += ' · активный';
+      return '<option value="' + p0Esc(season.id) + '">' + p0Esc(label) + '</option>';
+    }).join('');
+    if (!html) html = '<option value="">Сезонов нет</option>';
+    select.innerHTML = html;
+    if (state.seasonId) select.value = state.seasonId;
+    p0SyncSeasonActivate();
+  }
+
+  function p0RenderLeaderboard(data) {
+    var body = $('p0-season-body');
+    if (!body) return;
+    var rows = p0Array(data, ['leaderboard', 'standings', 'points', 'season_points', 'rows']);
+    if (!rows.length) {
+      body.innerHTML = p0EmptyRow(3, 'В этом сезоне очков пока нет.');
+      return;
+    }
+    body.innerHTML = rows.map(function (row, index) {
+      var place = p0Pick(row, ['place', 'position'], index + 1);
+      var name = p0Pick(row, ['name', 'player_name', 'username', 'player'], '—');
+      var points = p0Pick(row, ['points', 'score', 'total'], 0);
+      return '<tr>' +
+        '<td class="p0-mono">' + p0Esc(place) + '</td>' +
+        '<td>' + p0Esc(name) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(points) + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0RenderHistory() {
+    var body = $('p0-history-body');
+    if (!body) return;
+    if (!state.history.length) {
+      body.innerHTML = p0EmptyRow(7, 'Заездов пока нет — история появится после первого заезда.');
+      return;
+    }
+    body.innerHTML = state.history.map(function (race) {
+      var date = p0Date(race.startedAt || race.endedAt);
+      var id = p0Esc(race.id);
+      return '<tr>' +
+        '<td class="p0-mono">' + p0Esc(date) + '</td>' +
+        '<td>' + p0Esc(p0ModeLabel(race.mode)) + '</td>' +
+        '<td>' + p0Esc(p0FormatLabel(race.format)) + '</td>' +
+        '<td>' + p0Esc(race.winner || '—') + '</td>' +
+        '<td class="p0-mono">' + p0Esc(race.participants) + '</td>' +
+        '<td>' + p0Esc(p0ReasonLabel(race.reason)) + '</td>' +
+        '<td class="p0-actions">' +
+          '<button type="button" class="btn btn-sm" data-p0-action="race-incidents" data-race="' + id + '">Инциденты</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0RenderPlayers() {
+    var body = $('p0-players-body');
+    if (!body) return;
+    if (!state.players.length) {
+      body.innerHTML = p0EmptyRow(6, 'Игроков пока нет.');
+      return;
+    }
+    body.innerHTML = state.players.map(function (player) {
+      var pid = p0Esc(player.pid);
+      return '<tr>' +
+        '<td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(player.races) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(player.wins) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(player.podiums) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(p0Time(player.bestTime)) + '</td>' +
+        '<td class="p0-actions">' +
+          '<button type="button" class="btn btn-sm" data-p0-action="open-profile" data-pid="' + pid + '">Профиль</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0RenderRoleOptions(selected) {
+    return ACTIVE_ROLES.map(function (role) {
+      return '<option value="' + role + '"' + (role === selected ? ' selected' : '') + '>' + role + '</option>';
+    }).join('');
+  }
+
+  function p0RenderRbac(users) {
+    var body = $('p0-rbac-body');
+    if (!body) return;
+    if (!users.length) {
+      body.innerHTML = p0EmptyRow(3, 'Список пользователей пуст.');
+      return;
+    }
+    var admin = p0Can('admin');
+    body.innerHTML = users.map(function (row) {
+      var isSelf = row.user === state.user;
+      return '<tr>' +
+        '<td>' + p0Esc(row.user) + (isSelf ? ' <span class="p0-dim">(вы)</span>' : '') + '</td>' +
+        '<td><select class="input-field p0-role-select" data-p0-role-user="' + p0Esc(row.user) + '"' +
+          (admin ? '' : ' disabled title="Изменять роли может только admin"') + '>' +
+          p0RenderRoleOptions(row.role) +
+        '</select></td>' +
+        '<td class="p0-actions">' +
+          '<button type="button" class="btn btn-sm" data-p0-action="save-role" data-user="' + p0Esc(row.user) + '"' +
+          (admin ? '' : ' disabled title="Изменять роли может только admin"') +
+          '>Сохранить</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+    if (!admin) p0SetNote('p0-rbac-note', 'Изменение ролей доступно только роли admin.', 'warn');
+  }
+
+  function p0RenderAudit(entries) {
+    var body = $('p0-audit-body');
+    if (!body) return;
+    if (!entries.length) {
+      body.innerHTML = p0EmptyRow(4, 'Записей аудита пока нет.');
+      return;
+    }
+    body.innerHTML = entries.map(function (entry) {
+      var detail = entry.detail;
+      if (detail && typeof detail === 'object') detail = JSON.stringify(detail);
+      detail = String(detail || '');
+      if (detail.length > 160) detail = detail.slice(0, 157) + '…';
+      return '<tr>' +
+        '<td class="p0-mono">' + p0Esc(p0Date(entry.ts)) + '</td>' +
+        '<td>' + p0Esc(entry.user || '—') + '</td>' +
+        '<td class="p0-mono">' + p0Esc(entry.action || '—') + '</td>' +
+        '<td><span class="p0-truncate" title="' + p0Esc(detail) + '">' + p0Esc(detail) + '</span></td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0RenderMods(data) {
+    var body = $('p0-mods-body');
+    if (!body) return;
+    var mods = p0Array(data, ['mods', 'manifest', 'files']).map(p0NormMod);
+    var total = p0Pick(data, ['total_size', 'total_bytes', 'size_total'], null);
+    if (total === null) {
+      total = mods.reduce(function (sum, mod) { return sum + mod.size; }, 0);
+    }
+    total = p0Num(total, 0);
+    var limit = p0Num(p0Pick(data, ['limit_bytes', 'size_limit', 'limit'], MOD_SIZE_LIMIT), MOD_SIZE_LIMIT);
+
+    var totalEl = $('p0-mods-total');
+    if (totalEl) totalEl.textContent = 'Всего: ' + mods.length + ' · ' + p0Size(total);
+
+    var warning = $('p0-mods-warning');
+    if (warning) {
+      var over = p0Bool(p0Pick(data, ['over_limit', 'limit_exceeded'], false)) || (limit > 0 && total > limit);
+      warning.hidden = !over;
+      warning.textContent = over
+        ? 'Модпак больше ' + p0Size(limit) + ': ' + p0Size(total) + '. Клиенты будут дольше входить, стоит почистить старые архивы.'
+        : '';
+    }
+
+    if (!mods.length) {
+      body.innerHTML = p0EmptyRow(6, 'Манифест пуст или ещё не построен. Нажмите «Пересчитать».');
+      return;
+    }
+    body.innerHTML = mods.map(function (mod) {
+      var sha = mod.sha ? mod.sha.slice(0, 12) : '—';
+      var active = mod.status === 'active';
+      return '<tr>' +
+        '<td><span class="p0-truncate" title="' + p0Esc(mod.name) + '">' + p0Esc(mod.name) + '</span></td>' +
+        '<td><span class="status-badge' + (active ? ' is-ok' : '') + '">' + p0Esc(active ? 'active' : 'disabled') + '</span></td>' +
+        '<td class="p0-mono">' + p0Esc(p0Size(mod.size)) + '</td>' +
+        '<td><span class="p0-sha" title="' + p0Esc(mod.sha) + '">' + p0Esc(mod.sha ? sha + '…' : '—') + '</span></td>' +
+        '<td class="p0-mono">' + p0Esc(p0Date(mod.mtime)) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(mod.version || '—') + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0RenderBackups(backups) {
+    var body = $('p0-backups-body');
+    if (!body) return;
+    backups = Array.isArray(backups) ? backups : [];
+    var canRestore = p0Can('admin');
+    var canDelete = p0Can('operator');
+    if (!backups.length) {
+      body.innerHTML = p0EmptyRow(4, 'Бэкапов пока нет. Создайте первый.');
+      return;
+    }
+    body.innerHTML = backups.map(function (backup) {
+      var name = p0Esc(backup.name);
+      return '<tr>' +
+        '<td class="p0-mono"><span class="p0-truncate" title="' + name + '">' + name + '</span></td>' +
+        '<td class="p0-mono">' + p0Esc(p0Date(backup.createdAt)) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(p0Size(backup.size)) + '</td>' +
+        '<td class="p0-actions">' +
+          '<button type="button" class="btn btn-sm" data-p0-action="restore-backup" data-name="' + name + '"' +
+            (canRestore ? '' : ' disabled title="Восстановление доступно только admin"') + '>Восстановить</button>' +
+          '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="delete-backup" data-name="' + name + '"' +
+            (canDelete ? '' : ' disabled title="Удаление доступно ролям operator и admin"') + '>Удалить</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0RenderSchedules(schedules) {
+    var body = $('p0-schedules-body');
+    if (!body) return;
+    schedules = Array.isArray(schedules) ? schedules : [];
+    var canDelete = p0Can('operator');
+    if (!schedules.length) {
+      body.innerHTML = p0EmptyRow(6, 'Расписаний нет.');
+      return;
+    }
+    body.innerHTML = schedules.map(function (task) {
+      var id = p0Esc(task.id);
+      var interval = '—';
+      if (task.seconds !== null && task.seconds > 0) {
+        interval = task.seconds % 60 === 0
+          ? 'каждые ' + p0Esc(task.seconds / 60) + ' мин'
+          : 'каждые ' + p0Esc(task.seconds) + ' сек';
+      }
+      var next = task.nextRun ? p0Date(task.nextRun) : '—';
+      var actionLabel = task.action === 'restart' ? 'Рестарт' : task.action === 'backup' ? 'Бэкап' : (task.action || '—');
+      var taskLabel = task.name || actionLabel;
+      return '<tr>' +
+        '<td class="p0-mono">' + p0Esc(task.id) + '</td>' +
+        '<td><span class="p0-truncate" title="' + p0Esc(taskLabel) + '">' + p0Esc(taskLabel) + '</span>' +
+          (task.name ? ' <span class="p0-dim">(' + p0Esc(actionLabel) + ')</span>' : '') + '</td>' +
+        '<td>' + interval + '</td>' +
+        '<td class="p0-mono">' + p0Esc(next) + '</td>' +
+        '<td>' + (task.enabled ? 'Активно' : 'Выключено') + '</td>' +
+        '<td class="p0-actions">' +
+          '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="delete-schedule" data-id="' + id + '"' +
+            (canDelete ? '' : ' disabled title="Удаление доступно ролям operator и admin"') + '>Удалить</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  /* --------------------------------------------------------------- loading */
+
+  function p0LoadRbac() {
+    return p0Guard('rbac', function () {
+      return p0Api('/api/p0/rbac').then(function (data) {
+        var role = p0UserRole(data);
+        if (role && ACTIVE_ROLES.indexOf(role) >= 0) {
+          state.role = role;
+          state.roleKnown = true;
+        } else {
+          state.role = 'viewer';
+          state.roleKnown = false;
+        }
+        p0ApplyRoleGating();
+        p0RenderRbac(p0UserList(data));
+        if (!state.roleKnown) {
+          p0SetNote('p0-rbac-note', 'Роль не определена — интерфейс работает в режиме чтения.', 'warn');
+        } else if (!p0Can('admin')) {
+          p0SetNote('p0-rbac-note', 'Изменение ролей доступно только роли admin. Текущая роль: ' + state.role + '.', 'warn');
+        } else {
+          p0SetNote('p0-rbac-note', '', '');
+        }
+        return data;
+      }).catch(function (err) {
+        state.role = 'viewer';
+        state.roleKnown = false;
+        p0ApplyRoleGating();
+        if (err && err.status === 403) {
+          p0SetNote('p0-rbac-note', 'Роли скрыты: GET /api/p0/rbac отвечает только роли admin. Интерфейс в режиме чтения.', 'warn');
+        } else {
+          p0SetNote('p0-rbac-note', 'Не удалось получить роли: ' + p0Error(err) + '. Интерфейс в режиме чтения.', 'error');
+        }
+        throw err;
+      });
+    });
+  }
+
+  function p0LoadSeasons() {
+    return p0Guard('seasons', function () {
+      return p0Api('/api/p0/seasons').then(function (data) {
+        state.seasons = p0Array(data, ['seasons', 'items', 'list']).map(p0NormSeason);
+        var known = state.seasons.some(function (season) { return season.id === state.seasonId; });
+        if (!known) {
+          var active = null;
+          state.seasons.forEach(function (season) { if (season.active && !active) active = season; });
+          state.seasonId = active ? active.id : (state.seasons[0] ? state.seasons[0].id : '');
+        }
+        p0RenderSeasonSelect();
+        if (!state.seasons.length) {
+          p0SetNote('p0-season-note', 'Сезонов пока нет — создайте первый.', '');
+        } else {
+          p0SetNote('p0-season-note', '', '');
+        }
+        return p0LoadLeaderboard();
+      }).catch(function (err) {
+        p0Fail('p0-season-note', err, 'Сезоны');
+      });
+    });
+  }
+
+  function p0LoadLeaderboard() {
+    var query = state.seasonId ? '?season_id=' + encodeURIComponent(state.seasonId) : '';
+    return p0Guard('leaderboard', function () {
+      return p0Api('/api/p0/leaderboard' + query).then(function (data) {
+        p0RenderLeaderboard(data);
+      }).catch(function (err) {
+        var body = $('p0-season-body');
+        if (body) body.innerHTML = p0EmptyRow(3, 'Не удалось загрузить таблицу очков.');
+        p0Fail('p0-season-note', err, 'Таблица очков');
+      });
+    });
+  }
+
+  function p0LoadHistory() {
+    return p0Guard('history', function () {
+      var limit = p0Num(state.historyLimit, 50);
+      return p0Api('/api/p0/history?limit=' + limit).then(function (data) {
+        state.history = p0Array(data, ['history', 'races', 'items', 'rows']).map(p0NormRace);
+        p0RenderHistory();
+        p0FillRaceFilter();
+        p0SetNote('p0-history-note', '', '');
+      }).catch(function (err) {
+        var body = $('p0-history-body');
+        if (body) body.innerHTML = p0EmptyRow(7, 'История недоступна.');
+        p0Fail('p0-history-note', err, 'История');
+      });
+    });
+  }
+
+  function p0LoadPlayers() {
+    return p0Guard('players', function () {
+      return p0Api('/api/p0/players?limit=100').then(function (data) {
+        state.players = p0Array(data, ['players', 'items', 'rows']).map(function (raw) {
+          return {
+            pid: p0Pick(raw, ['pid', 'id', 'player_id'], ''),
+            name: String(p0Pick(raw, ['name', 'player_name', 'username'], '')),
+            races: p0Num(p0Pick(raw, ['races', 'race_count', 'starts'], 0)),
+            wins: p0Num(p0Pick(raw, ['wins', 'victories'], 0)),
+            podiums: p0Num(p0Pick(raw, ['podiums', 'top3'], 0)),
+            bestTime: p0Pick(raw, ['best_time', 'best_lap', 'pb'], null)
+          };
+        });
+        p0RenderPlayers();
+        p0SetNote('p0-players-note', '', '');
+      }).catch(function (err) {
+        var body = $('p0-players-body');
+        if (body) body.innerHTML = p0EmptyRow(6, 'Игроки недоступны.');
+        p0Fail('p0-players-note', err, 'Игроки');
+      });
+    });
+  }
+
+  function p0FillRaceFilter() {
+    var select = $('p0-incident-race');
+    if (!select) return;
+    var current = state.incidentRaceId;
+    var options = '<option value="">Все заезды</option>' + state.history.map(function (race) {
+      var label = (race.id || '—') + ' · ' + p0Date(race.startedAt) + ' · ' + p0ModeLabel(race.mode);
+      return '<option value="' + p0Esc(race.id) + '">' + p0Esc(label) + '</option>';
+    }).join('');
+    select.innerHTML = options;
+    select.value = current;
+    if (select.value !== current) {
+      select.value = '';
+      state.incidentRaceId = '';
+    }
+  }
+
+  function p0LoadIncidents() {
+    return p0Guard('incidents', function () {
+      var query = '/api/p0/incidents?limit=100';
+      if (state.incidentRaceId) query += '&race_id=' + encodeURIComponent(state.incidentRaceId);
+      return p0Api(query).then(function (data) {
+        state.incidents = p0Array(data, ['incidents', 'items', 'rows']).map(p0NormIncident);
+        p0RenderIncidents();
+        p0SetNote('p0-incidents-note', '', '');
+      }).catch(function (err) {
+        state.incidents = [];
+        p0RenderIncidents();
+        p0Fail('p0-incidents-note', err, 'Инциденты');
+      });
+    });
+  }
+
+  function p0RenderIncidents() {
+    var body = $('p0-incidents-body');
+    if (!body) return;
+    var player = state.incidentPlayer.trim().toLowerCase();
+    var kind = state.incidentKind;
+    var rows = state.incidents.filter(function (row) {
+      if (kind && row.kind !== kind) return false;
+      if (!player) return true;
+      return String(row.name).toLowerCase().indexOf(player) >= 0 ||
+        String(row.pid).toLowerCase() === player ||
+        String(row.otherName).toLowerCase().indexOf(player) >= 0;
+    });
+    if (!rows.length) {
+      body.innerHTML = p0EmptyRow(6, state.incidents.length ? 'Под фильтр ничего не подходит.' : 'Инцидентов нет.');
+      return;
+    }
+    body.innerHTML = rows.map(function (row) {
+      return '<tr>' +
+        '<td class="p0-mono">' + p0Esc(p0Date(row.ts)) + '</td>' +
+        '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(row.raceId || '—') + '</span></td>' +
+        '<td>' + p0Esc(row.name || ('PID ' + row.pid)) + '</td>' +
+        '<td><span class="p0-kind" data-kind="' + p0Esc(row.kind) + '">' + p0Esc(p0KindLabel(row.kind)) + '</span></td>' +
+        '<td><span class="p0-truncate" title="' + p0Esc(row.detail) + '">' + p0Esc(row.detail || '—') + '</span></td>' +
+        '<td>' + p0Esc(row.otherName || (row.otherPid !== '' && row.otherPid !== null ? 'PID ' + row.otherPid : '—')) + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function p0LoadMods() {
+    return p0Guard('mods', function () {
+      return p0Api('/api/p0/mods').then(function (data) {
+        p0RenderMods(data);
+        p0SetNote('p0-mods-note', '', '');
+      }).catch(function (err) {
+        var body = $('p0-mods-body');
+        if (body) body.innerHTML = p0EmptyRow(6, 'Манифест недоступен.');
+        p0Fail('p0-mods-note', err, 'Манифест модов');
+      });
+    });
+  }
+
+  function p0LoadBackups() {
+    return p0Guard('backups', function () {
+      return p0Api('/api/p0/backups').then(function (data) {
+        state.backups = p0Array(data, ['backups', 'items', 'files']).map(p0NormBackup);
+        p0RenderBackups(state.backups);
+        p0SetNote('p0-backups-note', '', '');
+      }).catch(function (err) {
+        state.backups = [];
+        var body = $('p0-backups-body');
+        if (body) body.innerHTML = p0EmptyRow(4, 'Бэкапы недоступны.');
+        p0Fail('p0-backups-note', err, 'Бэкапы');
+      });
+    });
+  }
+
+  function p0LoadSchedules() {
+    return p0Guard('schedules', function () {
+      return p0Api('/api/p0/schedules').then(function (data) {
+        state.schedules = p0Array(data, ['schedules', 'items', 'tasks']).map(p0NormSchedule);
+        p0RenderSchedules(state.schedules);
+        p0SetNote('p0-schedules-note', '', '');
+      }).catch(function (err) {
+        state.schedules = [];
+        var body = $('p0-schedules-body');
+        if (body) body.innerHTML = p0EmptyRow(6, 'Расписания недоступны.');
+        p0Fail('p0-schedules-note', err, 'Расписания');
+      });
+    });
+  }
+
+  function p0LoadAudit() {
+    return p0Guard('audit', function () {
+      return p0Api('/api/p0/audit?limit=100').then(function (data) {
+        p0RenderAudit(p0Array(data, ['audit', 'entries', 'items', 'rows']).map(function (raw) {
+          return {
+            ts: p0Pick(raw, ['ts', 'time', 'created_at'], null),
+            user: String(p0Pick(raw, ['user', 'username', 'actor'], '')),
+            action: String(p0Pick(raw, ['action', 'event'], '')),
+            detail: p0Pick(raw, ['detail', 'details', 'payload'], '')
+          };
+        }));
+        p0SetNote('p0-audit-note', '', '');
+      }).catch(function (err) {
+        var body = $('p0-audit-body');
+        if (body) body.innerHTML = p0EmptyRow(4, 'Аудит недоступен.');
+        p0Fail('p0-audit-note', err, 'Аудит');
+      });
+    });
+  }
+
+  /* --------------------------------------------------------- player profile */
+
+  function p0OpenProfile(pid) {
+    if (pid === '' || pid === null || pid === undefined) return;
+    modalReturnFocus = document.activeElement;
+    var modal = $('p0ProfileModal');
+    var body = $('p0-profile-body');
+    var title = $('p0-profile-title');
+    if (!modal || !body) return;
+    if (title) title.textContent = 'Профиль игрока';
+    body.innerHTML = '<div class="p0-dim">Загрузка профиля…</div>';
+    modal.style.display = 'flex';
+    var closeBtn = $('p0-profile-close');
+    if (closeBtn) closeBtn.focus();
+
+    p0Api('/api/p0/players/' + encodeURIComponent(pid)).then(function (data) {
+      var player = (data && (data.player || data.profile)) || data || {};
+      var results = p0Array(data, ['results', 'recent', 'recent_results', 'races']);
+      var incidents = p0Array(data, ['incidents', 'player_incidents']);
+      var name = String(p0Pick(player, ['name', 'player_name', 'username'], 'PID ' + pid));
+      if (title) title.textContent = 'Профиль: ' + name;
+
+      var kpis = [
+        ['Заездов', p0Num(p0Pick(player, ['races', 'race_count', 'starts'], 0))],
+        ['Побед', p0Num(p0Pick(player, ['wins', 'victories'], 0))],
+        ['Подиумов', p0Num(p0Pick(player, ['podiums', 'top3'], 0))],
+        ['Лучшее время', p0Time(p0Pick(player, ['best_time', 'best_lap', 'pb'], null)), true],
+        ['Инцидентов', p0Num(p0Pick(player, ['incidents', 'incident_count'], incidents.length))]
+      ];
+      var html = '<div class="p0-kpis">' + kpis.map(function (kpi) {
+        return '<div class="p0-kpi">' +
+          '<div class="p0-kpi-label">' + p0Esc(kpi[0]) + '</div>' +
+          '<div class="p0-kpi-value' + (kpi[2] ? ' is-muted' : '') + '">' + p0Esc(kpi[1]) + '</div>' +
+          '</div>';
+      }).join('') + '</div>';
+
+      html += '<div class="p0-subhead">Последние результаты</div>';
+      if (!results.length) {
+        html += '<div class="p0-dim">Результатов пока нет.</div>';
+      } else {
+        html += '<div class="table-container"><table><thead><tr>' +
+          '<th>Дата</th><th>Заезд</th><th>Место</th><th>Время</th><th>Штраф</th><th>Очки</th><th>Статус</th>' +
+          '</tr></thead><tbody>' + results.slice(0, 20).map(function (row) {
+            var disq = p0Bool(p0Pick(row, ['disq', 'dq'], false));
+            var dnf = p0Bool(p0Pick(row, ['dnf'], false));
+            var status = disq ? 'DQ' : dnf ? 'DNF' : 'Финиш';
+            return '<tr>' +
+              '<td class="p0-mono">' + p0Esc(p0Date(p0Pick(row, ['started_at', 'ts', 'ended_at'], null))) + '</td>' +
+              '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(p0Pick(row, ['race_id', 'id'], '—')) + '</span></td>' +
+              '<td class="p0-mono">' + p0Esc(p0Pick(row, ['place', 'position'], '—')) + '</td>' +
+              '<td class="p0-mono">' + p0Esc(p0Time(p0Pick(row, ['finish_time', 'time'], null))) + '</td>' +
+              '<td class="p0-mono">' + p0Esc(p0Pick(row, ['penalty_sec', 'penalty'], 0)) + '</td>' +
+              '<td class="p0-mono">' + p0Esc(p0Pick(row, ['score', 'points'], 0)) + '</td>' +
+              '<td>' + p0Esc(status) + '</td>' +
+              '</tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+
+      html += '<div class="p0-subhead">Инциденты</div>';
+      if (!incidents.length) {
+        html += '<div class="p0-dim">Инцидентов нет.</div>';
+      } else {
+        html += '<div class="table-container"><table><thead><tr>' +
+          '<th>Время</th><th>Заезд</th><th>Тип</th><th>Деталь</th><th>Другой игрок</th>' +
+          '</tr></thead><tbody>' + incidents.slice(0, 20).map(function (row) {
+            var inc = p0NormIncident(row);
+            return '<tr>' +
+              '<td class="p0-mono">' + p0Esc(p0Date(inc.ts)) + '</td>' +
+              '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(inc.raceId || '—') + '</span></td>' +
+              '<td><span class="p0-kind" data-kind="' + p0Esc(inc.kind) + '">' + p0Esc(p0KindLabel(inc.kind)) + '</span></td>' +
+              '<td><span class="p0-truncate" title="' + p0Esc(inc.detail) + '">' + p0Esc(inc.detail || '—') + '</span></td>' +
+              '<td>' + p0Esc(inc.otherName || (inc.otherPid !== '' ? 'PID ' + inc.otherPid : '—')) + '</td>' +
+              '</tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+
+      body.innerHTML = html;
+    }).catch(function (err) {
+      body.innerHTML = '<div class="p0-note is-error">Не удалось загрузить профиль: ' + p0Esc(p0Error(err)) + '</div>';
+      if (err && err.status === 403) p0Toast('Профиль недоступен: недостаточно прав', 'error');
+    });
+  }
+
+  function p0CloseProfile() {
+    var modal = $('p0ProfileModal');
+    if (modal) modal.style.display = 'none';
+    if (modalReturnFocus && document.contains(modalReturnFocus)) {
+      modalReturnFocus.focus();
+      modalReturnFocus = null;
+    }
+  }
+
+  /* --------------------------------------------------------------- confirm */
+
+  function p0Confirm(options) {
+    return new Promise(function (resolve) {
+      var modal = $('p0ConfirmModal');
+      if (!modal) { resolve(false); return; }
+      var title = $('p0-confirm-title');
+      var text = $('p0-confirm-text');
+      var ok = $('p0-confirm-ok');
+      if (title) title.textContent = (options && options.title) || 'Подтверждение';
+      if (text) text.textContent = (options && options.text) || '';
+      if (ok) ok.textContent = (options && options.okLabel) || 'Подтвердить';
+      modalReturnFocus = document.activeElement;
+      modal.style.display = 'flex';
+      if (ok) ok.focus();
+      confirmResolver = resolve;
+    });
+  }
+
+  function p0CloseConfirm(result) {
+    var modal = $('p0ConfirmModal');
+    if (modal) modal.style.display = 'none';
+    var resolver = confirmResolver;
+    confirmResolver = null;
+    if (resolver) resolver(!!result);
+    if (modalReturnFocus && document.contains(modalReturnFocus)) {
+      modalReturnFocus.focus();
+      modalReturnFocus = null;
+    }
+  }
+
+  /* --------------------------------------------------------------- actions */
+
+  function p0CreateSeason(form) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    var nameEl = $('p0-season-name');
+    var startEl = $('p0-season-start');
+    var endEl = $('p0-season-end');
+    var name = (nameEl && nameEl.value || '').trim();
+    if (!name) { p0Toast('Укажите название сезона', 'warning'); return Promise.resolve(); }
+    var payload = { name: name };
+    if (startEl && startEl.value) {
+      var startMs = Date.parse(startEl.value + 'T00:00:00');
+      if (!isNaN(startMs)) payload.starts_at = Math.floor(startMs / 1000);
+    }
+    if (endEl && endEl.value) {
+      var endMs = Date.parse(endEl.value + 'T23:59:59');
+      if (!isNaN(endMs)) payload.ends_at = Math.floor(endMs / 1000);
+    }
+    var submit = form ? form.querySelector('button[type="submit"]') : null;
+    return p0Busy(submit, function () {
+      return p0Api('/api/p0/seasons', p0JsonBody(payload)).then(function () {
+        p0Toast('Сезон создан', 'success');
+        if (form) {
+          form.reset();
+          form.hidden = true;
+        }
+        return p0LoadSeasons();
+      }).catch(function (err) {
+        p0Fail('p0-season-note', err, 'Создание сезона', true);
+      });
+    });
+  }
+
+  function p0ActivateSeason(button) {
+    if (!state.seasonId) { p0Toast('Сначала выберите сезон', 'warning'); return Promise.resolve(); }
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    return p0Busy(button, function () {
+      return p0Api('/api/p0/seasons/' + encodeURIComponent(state.seasonId) + '/activate', p0JsonBody({}))
+        .then(function () {
+          p0Toast('Сезон активирован', 'success');
+          return p0LoadSeasons();
+        }).catch(function (err) {
+          p0Fail('p0-season-note', err, 'Активация сезона', true);
+        });
+    }).then(function () {
+      // p0Busy restores the previous disabled flag; the season state owns it.
+      p0SyncSeasonActivate();
+    });
+  }
+
+  function p0CreateBackup(button) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    return p0Busy(button, function () {
+      return p0Api('/api/p0/backups/run', Object.assign(p0JsonBody({}), { timeout: 60000 }))
+        .then(function (data) {
+          var created = data && data.backup && typeof data.backup === 'object' ? data.backup : (data || {});
+          var name = p0Pick(created, ['name', 'filename'], '');
+          p0Toast('Бэкап создан' + (name ? ': ' + name : ''), 'success');
+          return p0LoadBackups();
+        }).catch(function (err) {
+          p0Fail('p0-backups-note', err, 'Создание бэкапа', true);
+        });
+    });
+  }
+
+  function p0RestoreBackup(name, button) {
+    if (!p0Can('admin')) { p0Toast('Восстановление доступно только admin', 'error'); return Promise.resolve(); }
+    return p0Confirm({
+      title: 'Восстановить бэкап?',
+      text: 'Файлы из «' + name + '» будут записаны поверх текущих. Сервер может потребовать рестарта.',
+      okLabel: 'Восстановить'
+    }).then(function (ok) {
+      if (!ok) return null;
+      return p0Busy(button, function () {
+        return p0Api('/api/p0/backups/restore', Object.assign(p0JsonBody({ name: name }), { timeout: 60000 }))
+          .then(function (data) {
+            p0Toast((data && data.message) || 'Бэкап восстановлен', 'success');
+            return p0LoadBackups();
+          }).catch(function (err) {
+            p0Fail('p0-backups-note', err, 'Восстановление', true);
+          });
+      });
+    });
+  }
+
+  function p0DeleteBackup(name, button) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    return p0Confirm({
+      title: 'Удалить бэкап?',
+      text: 'Файл «' + name + '» будет удалён без возможности отката.',
+      okLabel: 'Удалить'
+    }).then(function (ok) {
+      if (!ok) return null;
+      return p0Busy(button, function () {
+        return p0Api('/api/p0/backups/' + encodeURIComponent(name), { method: 'DELETE' })
+          .then(function () {
+            p0Toast('Бэкап удалён', 'success');
+            return p0LoadBackups();
+          }).catch(function (err) {
+            p0Fail('p0-backups-note', err, 'Удаление бэкапа', true);
+          });
+      });
+    });
+  }
+
+  function p0CreateSchedule(form) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    var actionEl = $('p0-schedule-action');
+    var minutesEl = $('p0-schedule-minutes');
+    var action = actionEl ? actionEl.value : 'backup';
+    var minutes = p0Num(minutesEl ? minutesEl.value : 0, 0);
+    if (action !== 'restart' && action !== 'backup') {
+      p0Toast('Поддерживаются только restart и backup', 'warning');
+      return Promise.resolve();
+    }
+    if (!isFinite(minutes) || minutes < 1 || minutes > 525600) {
+      p0Toast('Интервал: от 1 до 525600 минут', 'warning');
+      return Promise.resolve();
+    }
+    var minutesInt = Math.round(minutes);
+    var submit = form ? form.querySelector('button[type="submit"]') : null;
+    return p0Busy(submit, function () {
+      // p0_backend expects {name, action, interval_seconds}.
+      return p0Api('/api/p0/schedules', p0JsonBody({
+        name: (action === 'backup' ? 'Бэкап' : 'Рестарт') + ' каждые ' + minutesInt + ' мин',
+        action: action,
+        interval_seconds: minutesInt * 60
+      }))
+        .then(function () {
+          p0Toast('Расписание создано', 'success');
+          if (form) form.reset();
+          return p0LoadSchedules();
+        }).catch(function (err) {
+          p0Fail('p0-schedules-note', err, 'Создание расписания', true);
+        });
+    });
+  }
+
+  function p0DeleteSchedule(id, button) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    return p0Confirm({
+      title: 'Удалить расписание?',
+      text: 'Задача #' + id + ' больше не будет запускаться.',
+      okLabel: 'Удалить'
+    }).then(function (ok) {
+      if (!ok) return null;
+      return p0Busy(button, function () {
+        return p0Api('/api/p0/schedules/' + encodeURIComponent(id), { method: 'DELETE' })
+          .then(function () {
+            p0Toast('Расписание удалено', 'success');
+            return p0LoadSchedules();
+          }).catch(function (err) {
+            p0Fail('p0-schedules-note', err, 'Удаление расписания', true);
+          });
+      });
+    });
+  }
+
+  function p0SaveRole(user, button) {
+    if (!p0Can('admin')) { p0Toast('Изменять роли может только admin', 'error'); return Promise.resolve(); }
+    var row = button ? button.closest('tr') : null;
+    var select = row ? row.querySelector('[data-p0-role-user]') : null;
+    var role = select ? select.value : '';
+    if (!user || ACTIVE_ROLES.indexOf(role) < 0) {
+      p0Toast('Выберите роль из списка', 'warning');
+      return Promise.resolve();
+    }
+    return p0Busy(button, function () {
+      return p0Api('/api/p0/rbac', p0JsonBody({ user: user, role: role }))
+        .then(function () {
+          p0Toast('Роль обновлена: ' + user + ' → ' + role, 'success');
+          return p0LoadRbac();
+        }).catch(function (err) {
+          p0Fail('p0-rbac-note', err, 'Смена роли', true);
+        });
+    });
+  }
+
+  function p0RefreshMods(button) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
+    return p0Busy(button, function () {
+      return p0Api('/api/p0/mods/refresh', Object.assign(p0JsonBody({}), { timeout: 30000 }))
+        .then(function (data) {
+          var count = p0Array(data, ['mods', 'manifest', 'files']).length;
+          p0Toast('Манифест пересчитан' + (count ? ': ' + count + ' модов' : ''), 'success');
+          return p0LoadMods();
+        }).catch(function (err) {
+          p0Fail('p0-mods-note', err, 'Пересчёт манифеста', true);
+        });
+    });
+  }
+
+  /* ---------------------------------------------------------------- events */
+
+  function p0BindEvents() {
+    var season = $('p0-season-select');
+    if (season) {
+      season.addEventListener('change', function () {
+        state.seasonId = season.value;
+        p0RenderSeasonSelect();
+        p0LoadLeaderboard();
+      });
+    }
+
+    var seasonNew = $('p0-season-new');
+    if (seasonNew) {
+      seasonNew.addEventListener('click', function () {
+        var form = $('p0-season-form');
+        if (!form) return;
+        form.hidden = !form.hidden;
+        if (!form.hidden) {
+          var nameEl = $('p0-season-name');
+          if (nameEl) nameEl.focus();
+        }
+      });
+    }
+
+    var seasonForm = $('p0-season-form');
+    if (seasonForm) {
+      seasonForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        p0CreateSeason(seasonForm);
+      });
+    }
+
+    var seasonCancel = $('p0-season-cancel');
+    if (seasonCancel) {
+      seasonCancel.addEventListener('click', function () {
+        var form = $('p0-season-form');
+        if (form) {
+          form.reset();
+          form.hidden = true;
+        }
+      });
+    }
+
+    var seasonActivate = $('p0-season-activate');
+    if (seasonActivate) {
+      seasonActivate.addEventListener('click', function () { p0ActivateSeason(seasonActivate); });
+    }
+
+    var historyLimit = $('p0-history-limit');
+    if (historyLimit) {
+      historyLimit.addEventListener('change', function () {
+        state.historyLimit = p0Num(historyLimit.value, 50);
+        p0LoadHistory();
+      });
+    }
+
+    var historyRefresh = $('p0-history-refresh');
+    if (historyRefresh) {
+      historyRefresh.addEventListener('click', function () { p0LoadHistory(); });
+    }
+
+    var playersRefresh = $('p0-players-refresh');
+    if (playersRefresh) {
+      playersRefresh.addEventListener('click', function () { p0LoadPlayers(); });
+    }
+
+    var incidentRace = $('p0-incident-race');
+    if (incidentRace) {
+      incidentRace.addEventListener('change', function () {
+        state.incidentRaceId = incidentRace.value;
+        p0LoadIncidents();
+      });
+    }
+
+    var incidentPlayer = $('p0-incident-player');
+    if (incidentPlayer) {
+      incidentPlayer.addEventListener('input', function () {
+        state.incidentPlayer = incidentPlayer.value;
+        p0RenderIncidents();
+      });
+    }
+
+    var incidentKind = $('p0-incident-kind');
+    if (incidentKind) {
+      incidentKind.addEventListener('change', function () {
+        state.incidentKind = incidentKind.value;
+        p0RenderIncidents();
+      });
+    }
+
+    var incidentRefresh = $('p0-incident-refresh');
+    if (incidentRefresh) {
+      incidentRefresh.addEventListener('click', function () { p0LoadIncidents(); });
+    }
+
+    var modsRefresh = $('p0-mods-refresh');
+    if (modsRefresh) {
+      modsRefresh.addEventListener('click', function () { p0RefreshMods(modsRefresh); });
+    }
+
+    var backupsRefresh = $('p0-backups-refresh');
+    if (backupsRefresh) {
+      backupsRefresh.addEventListener('click', function () { p0LoadBackups(); });
+    }
+
+    var backupsRun = $('p0-backups-run');
+    if (backupsRun) {
+      backupsRun.addEventListener('click', function () { p0CreateBackup(backupsRun); });
+    }
+
+    var scheduleForm = $('p0-schedule-form');
+    if (scheduleForm) {
+      scheduleForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        p0CreateSchedule(scheduleForm);
+      });
+    }
+
+    var schedulesRefresh = $('p0-schedules-refresh');
+    if (schedulesRefresh) {
+      schedulesRefresh.addEventListener('click', function () { p0LoadSchedules(); });
+    }
+
+    var rbacRefresh = $('p0-rbac-refresh');
+    if (rbacRefresh) {
+      rbacRefresh.addEventListener('click', function () { p0LoadRbac(); });
+    }
+
+    var auditRefresh = $('p0-audit-refresh');
+    if (auditRefresh) {
+      auditRefresh.addEventListener('click', function () { p0LoadAudit(); });
+    }
+
+    var profileClose = $('p0-profile-close');
+    if (profileClose) {
+      profileClose.addEventListener('click', p0CloseProfile);
+    }
+
+    var profileModal = $('p0ProfileModal');
+    if (profileModal) {
+      profileModal.addEventListener('click', function (event) {
+        if (event.target === profileModal) p0CloseProfile();
+      });
+    }
+
+    var confirmCancel = $('p0-confirm-cancel');
+    if (confirmCancel) {
+      confirmCancel.addEventListener('click', function () { p0CloseConfirm(false); });
+    }
+
+    var confirmOk = $('p0-confirm-ok');
+    if (confirmOk) {
+      confirmOk.addEventListener('click', function () { p0CloseConfirm(true); });
+    }
+
+    var confirmModal = $('p0ConfirmModal');
+    if (confirmModal) {
+      confirmModal.addEventListener('click', function (event) {
+        if (event.target === confirmModal) p0CloseConfirm(false);
+      });
+    }
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      var confirmEl = $('p0ConfirmModal');
+      if (confirmEl && getComputedStyle(confirmEl).display !== 'none') {
+        p0CloseConfirm(false);
+        return;
+      }
+      var profileEl = $('p0ProfileModal');
+      if (profileEl && getComputedStyle(profileEl).display !== 'none') {
+        p0CloseProfile();
+      }
+    });
+
+    // Delegated actions so table rows can stay as plain HTML strings.
+    document.addEventListener('click', function (event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      var el = target.closest('[data-p0-action]');
+      if (!el) return;
+      var action = el.getAttribute('data-p0-action');
+      if (action === 'open-profile') {
+        p0OpenProfile(el.getAttribute('data-pid'));
+      } else if (action === 'race-incidents') {
+        state.incidentRaceId = el.getAttribute('data-race') || '';
+        var raceSelect = $('p0-incident-race');
+        if (raceSelect) raceSelect.value = state.incidentRaceId;
+        p0LoadIncidents();
+        var incidentsCard = $('p0-incidents-card');
+        if (incidentsCard) incidentsCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (action === 'restore-backup') {
+        p0RestoreBackup(el.getAttribute('data-name'), el);
+      } else if (action === 'delete-backup') {
+        p0DeleteBackup(el.getAttribute('data-name'), el);
+      } else if (action === 'delete-schedule') {
+        p0DeleteSchedule(el.getAttribute('data-id'), el);
+      } else if (action === 'save-role') {
+        p0SaveRole(el.getAttribute('data-user'), el);
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------- lifecycle */
+
+  function p0OnShowHistory() {
+    p0LoadSeasons();
+    p0LoadHistory();
+    p0LoadPlayers();
+    p0LoadIncidents();
+  }
+
+  function p0OnShowSystem() {
+    p0LoadMods();
+    p0LoadBackups();
+    p0LoadSchedules();
+    p0LoadRbac();
+    p0LoadAudit();
+  }
+
+  function p0Init() {
+    var userEl = $('p0-current-user');
+    state.user = userEl ? (userEl.textContent || '').trim() : '';
+    p0BindEvents();
+    p0ApplyRoleGating();
+    p0LoadRbac();
+  }
+
+  window.P0 = {
+    onShowHistory: p0OnShowHistory,
+    onShowSystem: p0OnShowSystem,
+    openProfile: p0OpenProfile,
+    refreshRole: p0LoadRbac,
+    _state: state
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', p0Init);
+  } else {
+    p0Init();
+  }
+})();

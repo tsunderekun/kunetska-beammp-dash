@@ -10,6 +10,7 @@ if not ke_musicHudReady then function ke_musicHudReady() end end
 if not ke_use_boost then function ke_use_boost() end end
 if not ke_propose_race then function ke_propose_race() end end
 if not ke_vote_race then function ke_vote_race() end end
+if not ke_raceFormatHudReady then function ke_raceFormatHudReady() end end
 
 -- registerCoreModule is deprecated in newer builds but still the reliable way
 -- to make BeamNG call onExtensionLoaded and keep the client event handlers

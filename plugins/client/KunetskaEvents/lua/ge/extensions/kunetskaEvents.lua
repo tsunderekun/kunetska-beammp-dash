@@ -1514,7 +1514,7 @@ local function applyPowerup(pu)
             showToast("НОЧЬ!", "Локальный трек на 25 сек. Небо не меняется.", "info", 5)
             startNightTrack(25)
         else
-            showToast("НОЧЬ!", "ChronosMP опускает ночь на трассу на 20-30 сек.", "warning", 5)
+            showToast("НОЧЬ!", "Сервер переводит трассу на ночное время на 20-30 сек.", "warning", 5)
             -- The server broadcasts ke_night_track to every client, so the
             -- caller only starts the track locally in single-player.
             if TriggerServerEvent then
@@ -4086,6 +4086,7 @@ function M.onUpdate(dt)
     end
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
+    M._timeReportTick()
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
     M._updateBoost(dt)
@@ -4604,6 +4605,140 @@ function M.ke_repair_checkpoint()
     showToast("ШТРАФ ЗА РЕМОНТ", "Возврат на последний чекпоинт.", "warning", 4)
 end
 
+-- ================= TIME SYNC =================
+-- Own time sync instead of ChronosMP. The server sends ke_time_set ("HH:MM");
+-- the client applies it with ge_utils.setTimeOfDay and answers ke_time_request
+-- with ke_time_report so the server can restore the day baseline.
+M._timeState = M._timeState or {
+    reported = false,   -- a report was accepted by the server this session
+    spawnReported = false, -- first spawn after load already forced a report
+    retryAt = 0,
+    retries = 0,
+}
+
+M._parseTimeOfDay = function(raw)
+    local hh, mm = tostring(raw or ""):match("^%s*(%d%d?)%s*[:%.,]%s*(%d%d?)%s*$")
+    local h, m = tonumber(hh), tonumber(mm)
+    if not h or not m or h > 23 or m > 59 then return nil end
+    return h, m
+end
+
+-- Applies "HH:MM". Returns false for a malformed payload or a map without a
+-- TimeOfDay object (main menu, mission still loading); never raises.
+function M.ke_time_set(raw)
+    local ok, applied = pcall(function()
+        local h, m = M._parseTimeOfDay(raw)
+        if not h then return false end
+        if type(setTimeOfDay) ~= "function" then return false end
+        -- ge_utils.setTimeOfDay returns false when no TimeOfDay object exists.
+        if setTimeOfDay(string.format("%02d:%02d", h, m)) == false then return false end
+        -- ge_utils only moves the scene object. core_environment also refreshes
+        -- night lights, so let it re-apply the same normalized time. Best
+        -- effort only: the scene time is already set above.
+        if core_environment and core_environment.setTimeOfDay then
+            local normalized = ((h * 3600 + m * 60) / 86400 + 0.5) % 1
+            pcall(core_environment.setTimeOfDay, { time = normalized })
+        end
+        return true
+    end)
+    if not ok then logClientError("ke_time_set", applied) end
+    return ok and applied == true
+end
+
+-- Sends "HH:MM" (getTimeOfDay(true) returns "HH:MM:SS"). False when the map
+-- has no TimeOfDay yet or there is nobody to send to.
+function M.ke_time_report()
+    local text
+    local ok, err = pcall(function()
+        if type(getTimeOfDay) ~= "function" then return end
+        local raw = getTimeOfDay(true)
+        if type(raw) == "string" then text = raw:match("^(%d%d:%d%d)") end
+    end)
+    if not ok then
+        logClientError("ke_time_report", err)
+        return false
+    end
+    if not text or not TriggerServerEvent then return false end
+    local sent = pcall(TriggerServerEvent, "ke_time_report", text)
+    if sent then
+        M._timeState.reported = true
+        M._timeState.retryAt = 0
+        M._timeState.retries = 0
+    end
+    return sent
+end
+
+function M.ke_time_request()
+    M.ke_time_report()
+end
+
+-- Retry until the map provides a TimeOfDay object, then stop polling. The
+-- backoff drops to one attempt per 5 min after ~60 s so a menu-only session
+-- never keeps asking.
+M._timeReportTick = function(force)
+    local st = M._timeState
+    if st.reported and not force then return end
+    local now = os.clock()
+    if not force and now < (st.retryAt or 0) then return end
+    if M.ke_time_report() then
+        st.reported = true
+        return
+    end
+    st.retries = (st.retries or 0) + 1
+    st.retryAt = now + ((st.retries >= 20) and 300 or 3)
+end
+
+-- BeamNG calls this from extensions.hook for every spawned vehicle. The first
+-- spawn after load is the safe point to report: the map and TimeOfDay exist,
+-- the player is in the world and BeamMP is connected.
+function M.onVehicleSpawned(vehicleID)
+    local ok, err = pcall(function()
+        local st = M._timeState
+        if not st or st.spawnReported then return end
+        st.spawnReported = true
+        M._timeReportTick(true)
+    end)
+    if not ok then logClientError("onVehicleSpawned", err) end
+end
+
+-- ================= RACE FORMAT HUD =================
+-- ke_race_format payload is one of sprint|heat_final|drag|rally|derby|figure8.
+-- Unknown payloads clear the label instead of showing garbage.
+M.RACE_FORMAT_LABELS = {
+    sprint = "СПРИНТ",
+    heatfinal = "ХИТ+ФИНАЛ",
+    drag = "ДРАГ",
+    rally = "РАЛЛИ",
+    derby = "ДЕРБИ",
+    figure8 = "ВОСЬМЁРКА",
+}
+M._raceFormatKey = ""
+
+M._emitRaceFormat = function(raw)
+    local text = tostring(raw or ""):lower():match("^([^|%s]*)") or ""
+    -- heat_final -> heatfinal, figure-8 -> figure8, sprint -> sprint
+    local key = text:gsub("[^%w]", "")
+    local label = M.RACE_FORMAT_LABELS[key]
+    if not label then key = "" end
+    M._raceFormatKey = key
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRaceFormat", { format = key, label = label or "" })
+        end
+    end)
+end
+
+function M.ke_race_format(raw)
+    M._emitRaceFormat(raw)
+end
+
+-- Late-mounting HUD asks for the current label instead of waiting for the next
+-- race start. modScript keeps a no-op stub for the early call.
+function ke_raceFormatHudReady()
+    M._emitRaceFormat(M._raceFormatKey)
+end
+M.ke_raceFormatHudReady = ke_raceFormatHudReady
+
 function M.onExtensionLoaded()
     -- Idempotent: a second load must not register every handler twice.
     if M._loaded then return end
@@ -4647,7 +4782,13 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
+        addSafeHandler("ke_time_set", M.ke_time_set)
+        addSafeHandler("ke_time_request", M.ke_time_request)
+        addSafeHandler("ke_race_format", M.ke_race_format)
     end
+    -- First time report happens as soon as the scene has a TimeOfDay object.
+    -- Safe in the main menu: getTimeOfDay returns nil and the tick backs off.
+    M._timeReportTick()
 end
 
 M.ke_prepare = onPrepare

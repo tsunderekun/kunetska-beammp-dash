@@ -280,17 +280,32 @@ def dashboard_guard():
         if origin:
             try:
                 if urlparse(origin).netloc != request.host:
+                    if request.path.startswith('/api/p0/'):
+                        return jsonify({'success': False, 'error': 'Cross-origin request rejected'}), 403
                     return jsonify({'error': 'Cross-origin request rejected'}), 403
             except Exception:
+                if request.path.startswith('/api/p0/'):
+                    return jsonify({'success': False, 'error': 'Bad Origin'}), 403
                 return jsonify({'error': 'Bad Origin'}), 403
 
     if request.endpoint in ('login', 'static'):
         return None
     if request.path.startswith('/static/'):
         return None
-    if session.get('user'):
+    username = session.get('user')
+    if username:
+        if (request.method in ('POST', 'PUT', 'PATCH', 'DELETE')
+                and request.endpoint != 'logout'
+                and not request.path.startswith('/api/p0/')):
+            if user_role(username) not in ('admin', 'operator'):
+                message = 'Operator or admin role required'
+                if request.path.startswith('/api/'):
+                    return jsonify({'success': False, 'error': message}), 403
+                return message, 403
         return None
     if request.path.startswith('/api/'):
+        if request.path.startswith('/api/p0/'):
+            return jsonify({'success': False, 'error': 'Unauthorized'}), 401
         return jsonify({'error': 'Unauthorized', 'login': url_for('login')}), 401
     return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
 
@@ -327,6 +342,8 @@ def dashboard_error_handler(exc):
     if isinstance(exc, HTTPException):
         code = exc.code or 500
         if request.path.startswith('/api/'):
+            if request.path.startswith('/api/p0/'):
+                return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error'}), code
             return jsonify({'error': exc.description or exc.name or 'HTTP error'}), code
         return exc
     try:
@@ -366,10 +383,7 @@ SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server')
 DISABLED_SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server_Disabled')
 BACKUP_DIR = os.path.join(BEAMMP_DIR, 'mods_backup_old')
 CONFIG_PATH = os.path.join(BEAMMP_DIR, 'ServerConfig.toml')
-CHRONOS_CONFIG_PATH = os.path.join(SERVER_MODS_DIR, 'ChronosMP/config.lua')
 LOG_PATH = os.path.join(BEAMMP_DIR, 'Server.log')
-STATUS_JSON_PATH = '/tmp/beammp_status.json'
-CMD_TXT_PATH = '/tmp/beammp_time_cmd.txt'
 
 _hash_cache = {}
 def get_file_sha256_short(path):
@@ -455,32 +469,33 @@ def get_server_process(force=False):
         _SERVER_PROCESS_CACHE = {'ts': now, 'data': data}
         return dict(data)
 
-CHRONOS_STALE_SECONDS = 15
+EVENTS_STATE_STALE_SECONDS = 15
 
 
 def get_chronos_state():
-    """Read ChronosMP's status file, flagging missing/stale data explicitly."""
-    state = None
+    """Read time state published by KunetskaEvents, with freshness metadata."""
+    state = {}
+    stale = True
     try:
-        st = os.stat(STATUS_JSON_PATH)
-        if time.time() - st.st_mtime <= CHRONOS_STALE_SECONDS:
-            with open(STATUS_JSON_PATH, 'r') as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict):
-                state = loaded
+        st = os.stat(EVENTS_STATE_PATH)
+        stale = time.time() - st.st_mtime > EVENTS_STATE_STALE_SECONDS
+        with open(EVENTS_STATE_PATH, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            state = loaded
     except Exception:
-        state = None
-    if state is None:
-        return {
-            'time': '12:00', 'raw_time': 0, 'frozen': False, 'players': 0,
-            'available': False, 'stale': True, 'source': 'fallback',
-        }
+        pass
+    raw_time = state.get('time')
+    valid_time = isinstance(raw_time, str) and re.fullmatch(
+        r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', raw_time) is not None
     return {
-        'time': state.get('time', '12:00'),
-        'raw_time': state.get('raw_time', 0),
-        'frozen': state.get('frozen', False),
-        'players': state.get('players', 0),
-        'available': True, 'stale': False, 'source': 'chronos',
+        'time': raw_time if valid_time else '',
+        'raw_time': 0,
+        'frozen': False,
+        'players': 0,
+        'available': bool(valid_time and not stale),
+        'stale': stale,
+        'source': 'kunetska',
     }
 
 
@@ -519,16 +534,14 @@ def _read_players_file():
 
 
 def _player_count():
-    """Player count with an explicit source (ChronosMP, players file, unknown)."""
-    chronos = get_chronos_state()
-    if chronos.get('available'):
-        try:
-            return max(0, int(chronos.get('players') or 0)), 'chronos'
-        except (TypeError, ValueError):
-            pass
+    """Return online players from the players file, then the state snapshot."""
     players, _updated, fresh = _read_players_file()
     if fresh:
         return len(players), 'players_file'
+    state = _read_events_state()
+    participants = state.get('participants') if isinstance(state, dict) else None
+    if isinstance(participants, (list, tuple, dict)):
+        return len(participants), 'state'
     return 0, 'unavailable'
 
 def parse_toml_simple(filepath):
@@ -635,20 +648,6 @@ def set_toml_key(filepath, key, value):
         return False
     return True
 
-
-def send_chronos_cmd(line):
-    """Write one Chronos command line; control characters cannot add commands."""
-    if not isinstance(line, str):
-        return False
-    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', line).strip()
-    if not text or len(text) > 600:
-        return False
-    try:
-        with open(CMD_TXT_PATH, 'w', encoding='utf-8') as f:
-            f.write(text + '\n')
-        return True
-    except Exception:
-        return False
 
 def scan_mod_maps():
     mod_maps = []
@@ -1322,21 +1321,22 @@ def _status_fun_snapshot(online=False):
 
 
 def _feature_availability():
-    """Which optional event/Chronos features have their server + client mods."""
+    """Which event features are available; retain the legacy chronos key."""
     events_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua'))
     events_client = os.path.isfile(os.path.join(MODS_DIR, 'KunetskaEvents.zip'))
-    chronos_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'ChronosMP', 'main.lua'))
-    chronos_client = os.path.isfile(os.path.join(MODS_DIR, 'ChronosMP.zip'))
+    events_state = bool(_read_events_state())
+    events_available = bool((events_server and events_client) or events_state)
     return {
         'events': bool(events_server and events_client),
-        'chronos': bool(chronos_server and chronos_client),
+        'time': events_available,
+        'chronos': events_available,
     }
 
 
 @app.route('/api/status')
 def api_status():
     proc = get_server_process()
-    chronos = get_chronos_state()
+    time_state = get_chronos_state()
     config = parse_toml_simple(CONFIG_PATH)
     disk = get_disk_info()
     player_total, players_source = _player_count()
@@ -1353,11 +1353,11 @@ def api_status():
         'cpu': proc['cpu'],
         'memory_mb': proc['memory_mb'],
         'uptime': proc['uptime'],
-        'time': chronos.get('time', '12:00'),
-        'time_available': bool(chronos.get('available')),
-        'time_source': chronos.get('source', 'fallback'),
-        'raw_time': chronos.get('raw_time', 0),
-        'frozen': chronos.get('frozen', False),
+        'time': time_state.get('time', ''),
+        'time_available': bool(time_state.get('available')),
+        'time_source': time_state.get('source', 'kunetska'),
+        'raw_time': time_state.get('raw_time', 0),
+        'frozen': time_state.get('frozen', False),
         'players': player_total,
         'players_source': players_source,
         'server_name': config.get('Name', 'BeamMP Server'),
@@ -1502,7 +1502,7 @@ def api_time():
     action = data.get('action')
     if action == 'settime':
         raw_val = data.get('value', '')
-        # Only a bare "HH:MM" may reach the Chronos command file.  Anything
+        # Only a bare "HH:MM" may reach the event command file.  Anything
         # else (newlines, extra arguments, non-strings) is rejected outright.
         if not isinstance(raw_val, str):
             return jsonify({'error': 'Время должно быть строкой в формате HH:MM'}), 400
@@ -1511,50 +1511,34 @@ def api_time():
         val = raw_val.strip()
         if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', val):
             return jsonify({'error': 'Неверное время. Ожидается HH:MM (00:00–23:59).'}), 400
-        if not send_chronos_cmd(f"settime {val}"):
+        if not send_events_cmd(f"SET_TIME|{val}"):
             return jsonify({'error': 'Не удалось отправить команду времени'}), 500
-    elif action == 'freeze':
-        if not send_chronos_cmd("freeze"):
-            return jsonify({'error': 'Не удалось отправить команду времени'}), 500
-    elif action == 'unfreeze':
-        if not send_chronos_cmd("unfreeze"):
-            return jsonify({'error': 'Не удалось отправить команду времени'}), 500
+    elif action in ('freeze', 'unfreeze'):
+        return jsonify({'error': 'Заморозка времени не поддерживается синхронизацией KunetskaEvents.'}), 400
     else:
         return jsonify({'error': 'Unknown action'}), 400
-    time.sleep(0.3)
     return jsonify({'success': True, 'state': get_chronos_state()})
 
 @app.route('/api/time/config', methods=['GET', 'POST'])
 def api_time_config():
-    if request.method == 'GET':
-        cfg_text = ""
-        if os.path.exists(CHRONOS_CONFIG_PATH):
-            with open(CHRONOS_CONFIG_PATH, 'r', encoding='utf-8') as f:
-                cfg_text = f.read()
-        return jsonify({'content': cfg_text})
-    else:
-        data, error = _request_json_dict()
-        if error:
-            return error
-        content = data.get('content', '')
-        if not isinstance(content, str):
-            return jsonify({'error': 'content должен быть строкой'}), 400
-        if len(content) > 512 * 1024:
-            return jsonify({'error': 'Файл конфигурации слишком большой'}), 400
-        try:
-            os.makedirs(os.path.dirname(CHRONOS_CONFIG_PATH), exist_ok=True)
-            _atomic_write_text(CHRONOS_CONFIG_PATH, content)
-        except OSError:
-            app.logger.exception('Failed to write Chronos config')
-            return jsonify({'error': 'Не удалось сохранить конфигурацию'}), 500
-        # issue chronos-reload via console
-        try:
-            subprocess.run(['screen', '-S', BEAMMP_SCREEN, '-X', 'stuff', "chronos-reload\n"], check=True)
-        except Exception:
-            pass
-        return jsonify({'success': True})
+    return jsonify({'error': 'ChronosMP config is no longer used'}), 410
 
 CHAT_MAX_LENGTH = 500
+
+
+def send_screen_command(line):
+    """Send one sanitized command to the configured BeamMP screen session."""
+    if not isinstance(line, str):
+        return False
+    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', line).strip()
+    if not text or len(text) > 600:
+        return False
+    try:
+        subprocess.run(['screen', '-S', BEAMMP_SCREEN, '-X', 'stuff', text + '\n'], check=True)
+        return True
+    except Exception:
+        app.logger.exception('Failed to send command to BeamMP screen')
+        return False
 
 
 @app.route('/api/chat', methods=['POST'])
@@ -1565,7 +1549,7 @@ def api_chat():
     raw_msg = data.get('message')
     if not isinstance(raw_msg, str):
         return jsonify({'error': 'Сообщение должно быть строкой'}), 400
-    # Newlines/control chars would allow a second Chronos command line.
+    # Newlines/control chars would allow a second console command.
     msg = re.sub(r'[\x00-\x1f\x7f]+', ' ', raw_msg)
     msg = re.sub(r'\s{2,}', ' ', msg).strip()
     if not msg:
@@ -1574,7 +1558,7 @@ def api_chat():
         return jsonify({
             'error': f'Слишком длинное сообщение: {len(msg)} символов (максимум {CHAT_MAX_LENGTH}).'
         }), 400
-    if not send_chronos_cmd(f"say {msg}"):
+    if not send_screen_command(f"say {msg}"):
         return jsonify({'error': 'Не удалось отправить сообщение'}), 500
     return jsonify({'success': True})
 
@@ -2514,14 +2498,15 @@ def api_console():
     data, error = _request_json_dict()
     if error:
         return error
-    cmd = data.get('command', '').strip()
+    cmd = data.get('command', '')
+    if not isinstance(cmd, str):
+        return jsonify({'error': 'Command must be a string'}), 400
+    cmd = cmd.strip()
     if not cmd:
         return jsonify({'error': 'Empty command'}), 400
-    try:
-        subprocess.run(['screen', '-S', BEAMMP_SCREEN, '-X', 'stuff', f"{cmd}\n"], check=True)
-        return jsonify({'success': True})
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    if not send_screen_command(cmd):
+        return jsonify({'error': 'Failed to send command'}), 500
+    return jsonify({'success': True})
 
 @app.route('/api/config', methods=['GET', 'POST'])
 def api_config():
@@ -2597,6 +2582,7 @@ EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
 EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
 EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery')
+EVENTS_RACE_FORMATS = ('sprint', 'heat_final', 'drag', 'rally', 'figure8', 'derby')
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -3185,6 +3171,7 @@ def _build_events_pool_config(mod_vehicles):
         'powerups_enabled': True,
         'powerup_mode': 'arcade',
         'repair_mode': 'disq',
+        'race_format': 'sprint',
         'dnf_broken': True,
         'checkpoints_enabled': False,
         'balance_enabled': True,
@@ -3247,6 +3234,8 @@ def _build_events_pool_config(mod_vehicles):
                 saved.get('repair_mode'), cfg['repair_mode'], EVENTS_REPAIR_MODES)
         elif 'allow_repair' in saved:
             cfg['repair_mode'] = 'allow' if _as_bool(saved.get('allow_repair')) else 'disq'
+        cfg['race_format'] = _safe_choice(
+            saved.get('race_format'), 'sprint', EVENTS_RACE_FORMATS)
         cfg['allow_repair'] = cfg['repair_mode'] == 'allow'
         # powerup_mode / powerups_enabled kept consistent, mode wins.
         if 'powerup_mode' in saved:
@@ -3308,6 +3297,7 @@ def write_events_settings_file(cfg):
     # repair_mode is authoritative; allow_repair is derived from it here too so
     # settings.txt can never disagree with pool_config.json.
     repair_mode = _safe_choice(cfg.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
+    race_format = _safe_choice(cfg.get('race_format'), 'sprint', EVENTS_RACE_FORMATS)
     allow_repair = repair_mode == 'allow'
     countdown = _safe_int(cfg.get('countdown_sec'), 10, 3, 30)
     finish_timeout = _safe_int(cfg.get('finish_timeout_sec'), 45, 30, 120)
@@ -3315,6 +3305,7 @@ def write_events_settings_file(cfg):
     lines = [
         f"allow_repair={'1' if allow_repair else '0'}",
         f"repair_mode={repair_mode}",
+        f"race_format={race_format}",
         f"dnf_broken={'1' if _as_bool(cfg.get('dnf_broken'), True) else '0'}",
         f"checkpoints_enabled={'1' if _as_bool(cfg.get('checkpoints_enabled'), False) else '0'}",
         f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
@@ -3963,6 +3954,7 @@ def api_events_pool():
             'powerups_enabled': cfg['powerups_enabled'],
             'powerup_mode': cfg['powerup_mode'],
             'repair_mode': cfg['repair_mode'],
+            'race_format': cfg['race_format'],
             'dnf_broken': cfg['dnf_broken'],
             'checkpoints_enabled': cfg['checkpoints_enabled'],
             'balance_enabled': cfg['balance_enabled'],
@@ -4031,6 +4023,8 @@ def api_events_pool():
             # allow_repair flag in the request is ignored.
             repair_mode = _safe_choice(
                 data.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
+            race_format = _safe_choice(
+                data.get('race_format'), 'sprint', EVENTS_RACE_FORMATS)
             powerup_mode = _safe_choice(
                 data.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)
             cfg = {
@@ -4056,6 +4050,7 @@ def api_events_pool():
                 'sabotage_target': _sanitize_sabotage_target(
                     data.get('sabotage_target', 'top_self')),
                 'repair_mode': repair_mode,
+                'race_format': race_format,
                 'finish_radius': _safe_int(data.get('finish_radius'), 15, 5, 150),
             }
             if repair_mode == 'checkpoint':
@@ -4102,6 +4097,7 @@ def api_events_pool():
             send_events_cmd(f"SET_FINISH_TIMEOUT|{cfg['finish_timeout_sec']}")
             send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
             send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
+            send_events_cmd(f"SET_RACE_FORMAT|{cfg['race_format']}")
             send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
             send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
@@ -4435,6 +4431,20 @@ def api_fun_action():
         app.logger.exception('Failed to queue fun action')
         return jsonify({'success': False, 'error': 'Failed to queue action'}), 500
     return jsonify({'success': True, 'queued': True, 'action': action})
+
+
+# P0 storage, RBAC and maintenance APIs. Registration is isolated so existing
+# dashboard routes and response shapes remain unchanged.
+try:
+    from .p0_backend import register_p0_routes, user_role
+except ImportError:
+    from p0_backend import register_p0_routes, user_role
+
+_DASHBOARD_ALLOWED_USERS_ORDERED = [
+    item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
+]
+register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
+                    _DASHBOARD_ALLOWED_USERS_ORDERED)
 
 
 if __name__ == '__main__':

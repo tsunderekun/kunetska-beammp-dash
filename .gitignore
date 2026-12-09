@@ -7,3 +7,6 @@ venv/
 pool_config.json
 active_pool.txt
 .playwright-mcp/
+dashboard/data/
+dashboard/backups/
+*.sqlite3

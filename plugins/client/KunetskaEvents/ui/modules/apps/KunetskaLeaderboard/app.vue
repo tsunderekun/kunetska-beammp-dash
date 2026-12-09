@@ -4,6 +4,11 @@
       <div class="kl-head-left">
         <span class="kl-mode">{{ modeLabel }}</span>
         <span class="kl-phase">{{ phaseLabel }}</span>
+        <span
+          v-if="formatLabel && formatLabel !== modeLabel"
+          class="kl-format"
+          :title="`Формат заезда: ${formatLabel}`"
+        >{{ formatLabel }}</span>
       </div>
       <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
     </header>
@@ -442,6 +447,10 @@ const proposalYes = ref(0)
 const proposalNo = ref(0)
 const proposalVoted = ref(false)
 
+// Current race format, pushed by Lua through KunetskaRaceFormat. Empty means
+// no format arrived or the payload was unknown: the header chip stays hidden.
+const raceFormat = ref('')
+
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
@@ -488,6 +497,17 @@ const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
 
 const modeLabel = computed(() => (isDerby.value ? 'ДЕРБИ' : 'ЗАЕЗД'))
+// Keys are the payload with separators stripped (heat_final -> heatfinal), so
+// "heat final", "figure-8" and the canonical forms all resolve to one label.
+const FORMAT_LABELS = {
+  sprint: 'СПРИНТ',
+  heatfinal: 'ХИТ+ФИНАЛ',
+  drag: 'ДРАГ',
+  rally: 'РАЛЛИ',
+  derby: 'ДЕРБИ',
+  figure8: 'ВОСЬМЁРКА',
+}
+const formatLabel = computed(() => FORMAT_LABELS[raceFormat.value] || '')
 const phaseLabel = computed(() => {
   switch (phase.value) {
     case 'countdown': return 'СТАРТ'
@@ -1499,6 +1519,15 @@ function useBoost() {
   engineLua('ke_use_boost()')
 }
 
+/* ===== Race format label ===== */
+// Payload from Lua: { format, label }. format is one of sprint|heat_final|drag|
+// rally|derby|figure8; an unknown value clears the chip instead of showing it.
+function applyRaceFormat(payload) {
+  const raw = payload && typeof payload === 'object' ? payload.format : payload
+  const key = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  raceFormat.value = Object.prototype.hasOwnProperty.call(FORMAT_LABELS, key) ? key : ''
+}
+
 /* ===== Player-proposed random race ===== */
 // Payload from Lua: { show, proposer, seconds, yes, no }. show=false closes.
 function clearProposalTimer() {
@@ -1617,6 +1646,7 @@ onMounted(() => {
   events.on('KunetskaMusic', applyMusicEvent)
   events.on('KunetskaBoost', applyBoost)
   events.on('KunetskaRaceProposal', applyProposal)
+  events.on('KunetskaRaceFormat', applyRaceFormat)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -1636,6 +1666,9 @@ onMounted(() => {
     resetMusicRetries()
     if (!musicAvailable.value) loadMusicState()
   })
+  // Ask Lua for a format pushed before this app mounted (the HUD can be added
+  // automatically after ke_prepare). modScript defines a no-op stub.
+  engineLua('ke_raceFormatHudReady()')
 })
 
 onUnmounted(() => {
@@ -1648,6 +1681,7 @@ onUnmounted(() => {
   events.off('KunetskaMusic', applyMusicEvent)
   events.off('KunetskaBoost', applyBoost)
   events.off('KunetskaRaceProposal', applyProposal)
+  events.off('KunetskaRaceFormat', applyRaceFormat)
   // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
   resetMusicRetries()
@@ -1718,6 +1752,26 @@ onUnmounted(() => {
   font-size: 0.66rem;
   letter-spacing: 0.08em;
   color: rgba(255, 255, 255, 0.55);
+}
+
+.kl-format {
+  flex: 0 0 auto;
+  padding: 0.02rem 0.28rem;
+  border: 1px solid rgba(255, 155, 61, 0.45);
+  border-radius: 3px;
+  background: rgba(255, 155, 61, 0.12);
+  color: #ffb066;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.kl-mode-derby .kl-format {
+  border-color: rgba(255, 95, 95, 0.45);
+  background: rgba(255, 95, 95, 0.12);
+  color: #ff8c8c;
 }
 
 .kl-elapsed {
