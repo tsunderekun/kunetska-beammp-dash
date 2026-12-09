@@ -363,6 +363,12 @@
 #p0-crash-health[data-health="error"] { border-color: var(--rc-danger-border); background: var(--rc-danger-soft); color: var(--rc-danger); }
 #p0-crash-health[data-health="ok"] { border-color: var(--rc-ok-border); background: var(--rc-ok-soft); color: var(--rc-ok); }
 
+/* Bundle rollback ----------------------------------------------------------- */
+#p0-bundle-current-body td:nth-child(3),
+#p0-bundle-snapshots-body td:first-child { overflow-wrap: anywhere; }
+#p0-bundle-snapshots-body .p0-actions { min-width: 210px; }
+#p0-bundle-snapshots-body .btn { margin: 2px; }
+
 /* Race presets ------------------------------------------------------------- */
 .race-presets-bar {
   display: flex;

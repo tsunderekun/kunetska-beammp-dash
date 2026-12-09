@@ -3385,6 +3385,32 @@
           <div class="p0-note" id="p0-crash-note" hidden></div>
         </div>
 
+        <div class="card" id="p0-bundle-card">
+          <div class="card-title">
+            <span>KunetskaEvents: snapshot и откат</span>
+            <div class="p0-toolbar">
+              <span class="p0-total" id="p0-bundle-current-version">Версия не загружена</span>
+              <button type="button" class="btn btn-sm btn-primary" id="p0-bundle-snapshot" data-p0-min-role="admin">Сделать snapshot</button>
+              <button type="button" class="btn btn-sm" id="p0-bundle-refresh">Обновить</button>
+            </div>
+          </div>
+          <div class="p0-hint">Ручной снимок текущего server/client bundle. Откат заменяет только main.lua, modules.json, settings.txt (если есть) и KunetskaEvents.zip. Автозагрузка из GitHub и автоматический рестарт не выполняются; после отката нужны рестарт сервера и переподключение клиентов.</div>
+          <div class="table-container p0-diagnostics-table">
+            <table>
+              <thead><tr><th>Файл</th><th style="width: 110px;">Размер</th><th style="width: 320px;">SHA-256</th></tr></thead>
+              <tbody id="p0-bundle-current-body"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-subhead">Snapshots <span class="p0-total" id="p0-bundle-count"></span></div>
+          <div class="table-container p0-diagnostics-table">
+            <table>
+              <thead><tr><th>ID</th><th style="width: 150px;">Создан</th><th style="width: 90px;">Версия</th><th style="width: 100px;">Размер</th><th style="width: 210px; text-align: right;">Действия</th></tr></thead>
+              <tbody id="p0-bundle-snapshots-body"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-bundle-note" role="status" aria-live="polite" hidden></div>
+        </div>
+
         <div class="card" id="p0-integrity-card">
           <div class="card-title">
             <span>Целостность клиентских модов</span>

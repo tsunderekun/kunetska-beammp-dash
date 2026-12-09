@@ -35,6 +35,8 @@
     crashEvents: [],
     crashSnapshots: [],
     integrity: [],
+    bundleStatus: null,
+    bundleSnapshots: [],
     modules: [],
     moduleRevision: '',
     modulePresets: [],
@@ -260,6 +262,7 @@
     p0RenderModules(state.modules);
     p0RenderRacePresets();
     p0RenderDiagnosticsControls();
+    p0RenderBundle();
   }
 
   function p0RenderDiagnosticsControls() {
@@ -267,6 +270,102 @@
     if (baseline) baseline.disabled = !state.roleKnown || state.role !== 'admin';
     var scan = $('p0-crash-scan');
     if (scan) scan.disabled = !state.roleKnown || !p0Can('operator');
+  }
+
+  function p0RenderBundle() {
+    var status = state.bundleStatus || {};
+    var version = $('p0-bundle-current-version');
+    if (version) version.textContent = 'Версия ' + (status.version || 'не определена');
+    var currentBody = $('p0-bundle-current-body');
+    var currentFiles = status.files || {};
+    var labels = {
+      server_main: 'Server · main.lua', server_modules: 'Server · modules.json',
+      server_settings: 'Server · settings.txt', client_zip: 'Client · KunetskaEvents.zip'
+    };
+    if (currentBody) {
+      var keys = Object.keys(labels);
+      currentBody.innerHTML = keys.map(function (key) {
+        var file = currentFiles[key] || {};
+        return '<tr><td>' + p0Esc(labels[key]) + (file.present ? '' : ' <span class="p0-dim">(нет файла)</span>') + '</td>' +
+          '<td class="p0-mono">' + p0Esc(file.present ? p0Size(file.size) : '—') + '</td>' +
+          '<td class="p0-mono">' + p0Esc(file.sha256 || '—') + '</td></tr>';
+      }).join('');
+    }
+    var count = $('p0-bundle-count');
+    if (count) count.textContent = (status.snapshot_count || state.bundleSnapshots.length || 0) + ' / 10';
+    var body = $('p0-bundle-snapshots-body');
+    if (!body) return;
+    if (!state.bundleSnapshots.length) {
+      body.innerHTML = p0EmptyRow(5, 'Snapshots пока нет.');
+      return;
+    }
+    var admin = state.roleKnown && state.role === 'admin';
+    body.innerHTML = state.bundleSnapshots.map(function (snapshot) {
+      var id = String(snapshot.id || '');
+      return '<tr><td class="p0-mono">' + p0Esc(id) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(p0Date(snapshot.created_at)) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(snapshot.version || '—') + '</td>' +
+        '<td class="p0-mono">' + p0Esc(p0Size(snapshot.size)) + '</td>' +
+        '<td class="p0-actions">' +
+          '<button type="button" class="btn btn-sm" data-p0-action="bundle-rollback" data-id="' + p0Esc(id) + '"' +
+            (admin ? '' : ' disabled title="Откат доступен только admin"') + '>Откатить</button>' +
+          '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="bundle-delete" data-id="' + p0Esc(id) + '"' +
+            (admin ? '' : ' disabled title="Удаление доступно только admin"') + '>Удалить</button>' +
+        '</td></tr>';
+    }).join('');
+  }
+
+  function p0LoadBundle() {
+    return p0Guard('bundle', function () {
+      return Promise.all([p0Api('/api/p0/bundle/status'), p0Api('/api/p0/bundle/snapshots')]).then(function (values) {
+        state.bundleStatus = values[0] || {};
+        state.bundleSnapshots = p0Array(values[1], ['snapshots']);
+        p0RenderBundle();
+        p0SetNote('p0-bundle-note', '', '');
+      }).catch(function (err) {
+        state.bundleSnapshots = [];
+        p0RenderBundle();
+        p0Fail('p0-bundle-note', err, 'Bundle');
+      });
+    });
+  }
+
+  function p0BundleAction(action, id, button) {
+    if (!state.roleKnown || state.role !== 'admin') {
+      p0Toast('Операция доступна только роли admin', 'error');
+      return Promise.resolve();
+    }
+    var deleting = action === 'delete';
+    return p0Confirm({
+      title: deleting ? 'Удалить snapshot?' : 'Откатить bundle?',
+      text: deleting ? 'Snapshot «' + id + '» будет удалён без возможности восстановления.' :
+        'Файлы текущего bundle будут заменены snapshot «' + id + '». Автоматического рестарта не будет; серверу нужен рестарт, клиентам — переподключение.',
+      okLabel: deleting ? 'Удалить' : 'Откатить'
+    }).then(function (ok) {
+      if (!ok) return null;
+      return p0Busy(button, function () {
+        var path = deleting ? '/api/p0/bundle/snapshots/' + encodeURIComponent(id) : '/api/p0/bundle/rollback';
+        var options = deleting ? { method: 'DELETE' } : p0JsonBody({ id: id });
+        return p0Api(path, options).then(function (data) {
+          p0SetNote('p0-bundle-note', deleting ? 'Snapshot удалён.' :
+            'Bundle восстановлен. Требуются рестарт сервера и переподключение клиентов.', 'ok');
+          if (!deleting && data && data.restart_required && data.reconnect_required) {
+            p0Toast('Bundle восстановлен. Рестарт и переподключение не выполнялись.', 'success');
+          }
+          return p0LoadBundle();
+        }).catch(function (err) { p0Fail('p0-bundle-note', err, deleting ? 'Удаление snapshot' : 'Откат bundle', true); });
+      });
+    });
+  }
+
+  function p0CreateBundleSnapshot(button) {
+    if (!state.roleKnown || state.role !== 'admin') return;
+    p0Busy(button, function () {
+      return p0Api('/api/p0/bundle/snapshot', p0JsonBody({})).then(function () {
+        p0SetNote('p0-bundle-note', 'Snapshot создан.', 'ok');
+        return p0LoadBundle();
+      }).catch(function (err) { p0Fail('p0-bundle-note', err, 'Создание snapshot', true); });
+    });
   }
 
   // The activate button is disabled by role AND by season state, so its
@@ -1747,6 +1846,10 @@
     if (crashRefresh) crashRefresh.addEventListener('click', p0LoadCrashDiagnostics);
     var crashScan = $('p0-crash-scan');
     if (crashScan) crashScan.addEventListener('click', function () { p0ScanCrashDiagnostics(crashScan); });
+    var bundleRefresh = $('p0-bundle-refresh');
+    if (bundleRefresh) bundleRefresh.addEventListener('click', p0LoadBundle);
+    var bundleSnapshot = $('p0-bundle-snapshot');
+    if (bundleSnapshot) bundleSnapshot.addEventListener('click', function () { p0CreateBundleSnapshot(bundleSnapshot); });
     var integrityRefresh = $('p0-integrity-refresh');
     if (integrityRefresh) integrityRefresh.addEventListener('click', p0LoadIntegrity);
     var integrityBaseline = $('p0-integrity-baseline');
@@ -1921,6 +2024,10 @@
         p0SaveRole(el.getAttribute('data-user'), el);
       } else if (action === 'module-toggle') {
         p0ModuleChange([el.getAttribute('data-id')], el.getAttribute('data-action'), el);
+      } else if (action === 'bundle-rollback') {
+        p0BundleAction('rollback', el.getAttribute('data-id'), el);
+      } else if (action === 'bundle-delete') {
+        p0BundleAction('delete', el.getAttribute('data-id'), el);
       }
     });
   }
@@ -1937,6 +2044,7 @@
   function p0OnShowSystem() {
     p0LoadMods();
     p0LoadCrashDiagnostics();
+    p0LoadBundle();
     p0LoadIntegrity();
     p0LoadBackups();
     p0LoadSchedules();

@@ -54,6 +54,8 @@ Toggle пишет `modules.json` и `modules.runtime`. Изменения при
 
 Отдельно показываются crash-loop события и pre-crash snapshots: конфиг, настройки KunetskaEvents, манифест модов и хвост лога. Есть baseline целостности модов: `ok`, `changed`, `missing`, `unknown`.
 
+Там же ведутся версии bundle: текущая версия и хеши `main.lua`, `modules.json`, `settings.txt` и клиентского zip. Можно сделать ручной snapshot, откатиться к нему и удалить старый снимок. Авто-скачивания обновлений нет.
+
 Viewer получает только чтение. Мутации требуют `operator` или `admin`, а роли, baseline и restore — только `admin`.
 
 ## Карты и время

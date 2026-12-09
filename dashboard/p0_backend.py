@@ -29,6 +29,15 @@ _BACKUP_RE = re.compile(r'^kunetska-(\d{8}T\d{6}Z)-([a-f0-9]{8})\.tar\.gz$')
 _MODULE_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
 _MODULE_VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')
 _MODULE_LOCK = threading.RLock()
+_BUNDLE_LOCK = threading.RLock()
+_BUNDLE_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[a-f0-9]{8}$')
+_BUNDLE_FILES = {
+    'server_main': 'Resources/Server/KunetskaEvents/main.lua',
+    'server_modules': 'Resources/Server/KunetskaEvents/modules.json',
+    'server_settings': 'Resources/Server/KunetskaEvents/settings.txt',
+    'client_zip': 'Resources/Client/KunetskaEvents.zip',
+}
+_BUNDLE_REQUIRED = frozenset({'server_main', 'server_modules', 'client_zip'})
 _CRASH_SCAN_LOCK = threading.Lock()
 _DIAGNOSTICS_STARTED = False
 _CRASH_MARKERS = (
@@ -799,6 +808,199 @@ def _prune_backups(backups_dir, retention):
             pass
 
 
+def _bundle_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as source:
+        for chunk in iter(lambda: source.read(262144), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _bundle_checked_path(root, relative, allow_missing_leaf=True):
+    if relative not in _BUNDLE_FILES.values():
+        raise ValueError('Invalid bundle path')
+    root = os.path.abspath(root)
+    path = root
+    parts = relative.split('/')
+    for index, part in enumerate(parts):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            raise ValueError('Bundle path contains a symbolic link')
+        if index < len(parts) - 1 and os.path.lexists(path) and not os.path.isdir(path):
+            raise ValueError('Bundle path is occupied')
+    if not allow_missing_leaf and not os.path.isfile(path):
+        raise FileNotFoundError('Bundle file is missing')
+    return path
+
+
+def _bundle_version(modules_path):
+    try:
+        with open(modules_path, 'r', encoding='utf-8') as source:
+            manifest = json.load(source)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    version = manifest.get('bundle_version') if isinstance(manifest, dict) else None
+    return version if isinstance(version, str) and len(version) <= 80 else None
+
+
+def _bundle_current(beammp_dir):
+    files = {}
+    for key, relative in _BUNDLE_FILES.items():
+        try:
+            path = _bundle_checked_path(beammp_dir, relative)
+        except ValueError:
+            files[key] = {'path': relative, 'sha256': None, 'size': None, 'present': False}
+            continue
+        try:
+            if not os.path.isfile(path) or os.path.islink(path):
+                files[key] = {'path': relative, 'sha256': None, 'size': None, 'present': False}
+                continue
+            stat = os.stat(path)
+            files[key] = {'path': relative, 'sha256': _bundle_sha256(path),
+                          'size': stat.st_size, 'present': True}
+        except OSError:
+            files[key] = {'path': relative, 'sha256': None, 'size': None, 'present': False}
+    try:
+        version_path = _bundle_checked_path(beammp_dir, _BUNDLE_FILES['server_modules'])
+        version = _bundle_version(version_path)
+    except ValueError:
+        version = None
+    return {'version': version, 'files': files,
+            'size': sum(item['size'] or 0 for item in files.values())}
+
+
+def _bundle_snapshot_meta(snapshot_dir, snapshot_id):
+    if not isinstance(snapshot_id, str) or not _BUNDLE_ID_RE.fullmatch(snapshot_id):
+        raise ValueError('Invalid snapshot id')
+    meta_path = os.path.join(snapshot_dir, snapshot_id, 'meta.json')
+    root = os.path.realpath(snapshot_dir)
+    target = os.path.realpath(os.path.dirname(meta_path))
+    if os.path.commonpath((root, target)) != root or os.path.islink(os.path.dirname(meta_path)):
+        raise ValueError('Invalid snapshot path')
+    try:
+        with open(meta_path, 'r', encoding='utf-8') as source:
+            meta = json.load(source)
+    except FileNotFoundError:
+        raise FileNotFoundError('Snapshot not found')
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError('Snapshot metadata is invalid')
+    if (not isinstance(meta, dict) or set(meta) != {'id', 'created_at', 'version', 'size', 'files'}
+            or meta.get('id') != snapshot_id or not isinstance(meta.get('created_at'), str)
+            or not isinstance(meta.get('version'), str) or not isinstance(meta.get('size'), int)
+            or meta['size'] < 0 or not isinstance(meta.get('files'), dict)):
+        raise ValueError('Snapshot metadata is invalid')
+    files = meta['files']
+    if set(files) - set(_BUNDLE_FILES) or not _BUNDLE_REQUIRED.issubset(files):
+        raise ValueError('Snapshot file list is invalid')
+    if meta['size'] != sum(info.get('size', -1) for info in files.values() if isinstance(info, dict)):
+        raise ValueError('Snapshot total size is invalid')
+    for key, info in files.items():
+        if (not isinstance(info, dict) or set(info) != {'path', 'sha256', 'size'}
+                or info.get('path') != _BUNDLE_FILES[key]
+                or not isinstance(info.get('size'), int) or info['size'] < 0
+                or not isinstance(info.get('sha256'), str)
+                or not re.fullmatch(r'[a-f0-9]{64}', info['sha256'])):
+            raise ValueError('Snapshot file metadata is invalid')
+        file_path = os.path.join(snapshot_dir, snapshot_id, *info['path'].split('/'))
+        # Snapshots store payload under fixed, normalized relative paths.
+        if os.path.commonpath((os.path.realpath(os.path.join(snapshot_dir, snapshot_id)),
+                               os.path.realpath(file_path))) != os.path.realpath(os.path.join(snapshot_dir, snapshot_id)):
+            raise ValueError('Snapshot file path is invalid')
+        if not os.path.isfile(file_path) or os.path.islink(file_path):
+            raise ValueError('Snapshot file is missing')
+        if os.path.getsize(file_path) != info['size'] or _bundle_sha256(file_path) != info['sha256']:
+            raise ValueError('Snapshot file failed integrity validation')
+    return meta
+
+
+def _bundle_list_snapshots(snapshot_dir):
+    snapshots = []
+    try:
+        names = os.listdir(snapshot_dir)
+    except FileNotFoundError:
+        return snapshots
+    for name in names:
+        if not _BUNDLE_ID_RE.fullmatch(name):
+            continue
+        try:
+            meta = _bundle_snapshot_meta(snapshot_dir, name)
+        except (ValueError, FileNotFoundError, OSError):
+            continue
+        snapshots.append({key: meta.get(key) for key in ('id', 'created_at', 'version', 'size', 'files')})
+    return sorted(snapshots, key=lambda item: (item.get('created_at') or '', item['id']), reverse=True)
+
+
+def _bundle_prune(snapshot_dir, keep=10):
+    for item in _bundle_list_snapshots(snapshot_dir)[keep:]:
+        shutil.rmtree(os.path.join(snapshot_dir, item['id']))
+
+
+def _bundle_restore(snapshot_dir, beammp_dir, snapshot_id):
+    meta = _bundle_snapshot_meta(snapshot_dir, snapshot_id)
+    replacements = []
+    for key, info in meta['files'].items():
+        destination = _bundle_checked_path(beammp_dir, info['path'])
+        parent = os.path.dirname(destination)
+        os.makedirs(parent, exist_ok=True)
+        if os.path.islink(destination) or (os.path.exists(destination) and not os.path.isfile(destination)):
+            raise ValueError('Bundle destination is occupied')
+        source = os.path.join(snapshot_dir, snapshot_id, *info['path'].split('/'))
+        replacements.append((destination, source))
+
+    # Stage every new file and every previous value before replacing any target.
+    staged, originals = [], []
+    preserve_originals = False
+    try:
+        for destination, source in replacements:
+            parent = os.path.dirname(destination)
+            fd, temporary = tempfile.mkstemp(prefix='.bundle-restore-', suffix='.tmp', dir=parent)
+            staged.append((destination, temporary))
+            with os.fdopen(fd, 'wb') as out, open(source, 'rb') as inp:
+                shutil.copyfileobj(inp, out)
+                out.flush()
+                os.fsync(out.fileno())
+            if os.path.isfile(destination):
+                fd, backup = tempfile.mkstemp(prefix='.bundle-before-', suffix='.tmp', dir=parent)
+                originals.append((destination, backup))
+                with os.fdopen(fd, 'wb') as out, open(destination, 'rb') as inp:
+                    shutil.copyfileobj(inp, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+            else:
+                originals.append((destination, None))
+
+        applied = []
+        try:
+            for destination, temporary in staged:
+                os.replace(temporary, destination)
+                applied.append(destination)
+        except Exception:
+            recovery_errors = []
+            original_map = dict(originals)
+            for destination in reversed(applied):
+                backup = original_map[destination]
+                try:
+                    if backup:
+                        os.replace(backup, destination)
+                    elif os.path.exists(destination):
+                        os.remove(destination)
+                except OSError:
+                    recovery_errors.append(destination)
+            if recovery_errors:
+                preserve_originals = True
+                raise OSError('Restore failed and rollback needs manual recovery')
+            raise
+    finally:
+        for _destination, path in staged + ([] if preserve_originals else originals):
+            if path:
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                except OSError:
+                    pass
+    return meta
+
+
 def _backup_restore(archive_path, beammp_dir, backups_dir):
     required = {'ServerConfig.toml', 'Resources/Server',
                 'Resources/Server/KunetskaEvents/settings.txt'}
@@ -854,6 +1056,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     crash_log_path = crash_log_path or os.path.join(beammp_dir, 'Server.log')
     snapshots_dir = snapshots_dir or os.environ.get(
         'KUNETSKA_CRASH_SNAPSHOTS_DIR', os.path.join(dashboard_dir, 'data', 'crash_snapshots'))
+    bundle_snapshots_dir = os.environ.get(
+        'KUNETSKA_BUNDLE_SNAPSHOTS_DIR', os.path.join(dashboard_dir, 'data', 'bundle_snapshots'))
     _init_db(db_path)
     _ensure_bootstrap_roles(db_path, list(allowed_users))
 
@@ -875,6 +1079,138 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     def audited(action, detail):
         with _DB_LOCK, _connect(db_path) as conn:
             _audit(conn, session.get('user', ''), action, detail)
+
+    def bundle_audit(action, result, snapshot_id=None, code=None):
+        detail = {'result': result}
+        if snapshot_id and _BUNDLE_ID_RE.fullmatch(snapshot_id):
+            detail['id'] = snapshot_id
+        if code:
+            detail['code'] = str(code)[:64]
+        with _DB_LOCK, _connect(db_path) as conn:
+            _audit(conn, session.get('user', ''), action, detail)
+
+    def bundle_mutation(action, operation):
+        username = session.get('user', '')
+        role = user_role(username)
+        if role != 'admin':
+            try:
+                bundle_audit(action, 'denied', code='admin_required')
+            except Exception:
+                app.logger.exception('Failed to audit denied bundle mutation')
+            return _response_error('Admin role required', 403)
+        snapshot_id = None
+        try:
+            result = operation()
+            snapshot_id = result.get('id') if isinstance(result, dict) else None
+            bundle_audit(action, 'success', snapshot_id=snapshot_id)
+            return jsonify({'success': True, **result})
+        except FileNotFoundError as exc:
+            code, status, message = 'not_found', 404, str(exc) or 'Snapshot not found'
+        except ValueError as exc:
+            code, status, message = 'invalid_request', 400, str(exc)
+        except OSError:
+            app.logger.exception('Bundle mutation I/O failed: %s', action)
+            code, status, message = 'io_error', 500, 'Bundle file operation failed'
+        except Exception:
+            app.logger.exception('Bundle mutation failed: %s', action)
+            code, status, message = 'internal_error', 500, 'Bundle operation failed'
+        try:
+            bundle_audit(action, 'failed', snapshot_id=snapshot_id, code=code)
+        except Exception:
+            app.logger.exception('Failed to audit bundle mutation failure')
+        return jsonify({'success': False, 'error': message, 'code': code}), status
+
+    @app.get('/api/p0/bundle/status')
+    def p0_bundle_status():
+        denied = guard()
+        if denied:
+            return denied
+        current = _bundle_current(beammp_dir)
+        return jsonify({'success': True, **current,
+                        'snapshot_count': len(_bundle_list_snapshots(bundle_snapshots_dir))})
+
+    @app.get('/api/p0/bundle/snapshots')
+    def p0_bundle_snapshots():
+        denied = guard()
+        if denied:
+            return denied
+        return jsonify({'success': True, 'snapshots': _bundle_list_snapshots(bundle_snapshots_dir)})
+
+    @app.post('/api/p0/bundle/snapshot')
+    def p0_bundle_snapshot():
+        def create_snapshot():
+            with _BUNDLE_LOCK:
+                current = _bundle_current(beammp_dir)
+                missing = [key for key in _BUNDLE_REQUIRED if not current['files'][key]['present']]
+                if missing or not current['version']:
+                    raise ValueError('Required bundle files or bundle_version are missing')
+                stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+                fingerprint = hashlib.sha256(json.dumps(current['files'], sort_keys=True).encode()).hexdigest()
+                snapshot_id = stamp + '-' + hashlib.sha256(
+                    (stamp + fingerprint + os.urandom(16).hex()).encode()).hexdigest()[:8]
+                os.makedirs(bundle_snapshots_dir, exist_ok=True)
+                target = os.path.join(bundle_snapshots_dir, snapshot_id)
+                if os.path.lexists(target):
+                    raise ValueError('Snapshot destination already exists')
+                temporary = tempfile.mkdtemp(prefix='.bundle-snapshot-', dir=bundle_snapshots_dir)
+                try:
+                    files = {}
+                    for key, info in current['files'].items():
+                        if not info['present']:
+                            if key == 'server_settings':
+                                continue
+                            raise ValueError('Required bundle file is missing')
+                        relative = info['path']
+                        output = os.path.join(temporary, *relative.split('/'))
+                        os.makedirs(os.path.dirname(output), exist_ok=True)
+                        shutil.copy2(os.path.join(beammp_dir, *relative.split('/')), output)
+                        if os.path.getsize(output) != info['size'] or _bundle_sha256(output) != info['sha256']:
+                            raise ValueError('Bundle changed while snapshot was being created')
+                        files[key] = {k: info[k] for k in ('path', 'sha256', 'size')}
+                    if _bundle_version(os.path.join(temporary, *_BUNDLE_FILES['server_modules'].split('/'))) != current['version']:
+                        raise ValueError('Bundle manifest changed while snapshot was being created')
+                    now_ns = time.time_ns()
+                    meta = {'id': snapshot_id,
+                            'created_at': time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now_ns / 1e9)) +
+                                '.%06dZ' % ((now_ns % 1_000_000_000) // 1000),
+                            'version': current['version'], 'size': sum(item['size'] for item in files.values()),
+                            'files': files}
+                    with open(os.path.join(temporary, 'meta.json'), 'w', encoding='utf-8') as output:
+                        json.dump(meta, output, ensure_ascii=False, indent=2)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    os.replace(temporary, target)
+                    _bundle_prune(bundle_snapshots_dir, 10)
+                    return meta
+                finally:
+                    if os.path.isdir(temporary):
+                        shutil.rmtree(temporary, ignore_errors=True)
+        return bundle_mutation('bundle.snapshot', create_snapshot)
+
+    @app.post('/api/p0/bundle/rollback')
+    def p0_bundle_rollback():
+        def rollback():
+            data = _json_body()
+            snapshot_id = data.get('id')
+            if not isinstance(snapshot_id, str) or not _BUNDLE_ID_RE.fullmatch(snapshot_id):
+                raise ValueError('Invalid snapshot id')
+            with _BUNDLE_LOCK:
+                meta = _bundle_restore(bundle_snapshots_dir, beammp_dir, snapshot_id)
+            return {'id': snapshot_id, 'version': meta.get('version'),
+                    'restart_required': True, 'reconnect_required': True}
+        return bundle_mutation('bundle.rollback', rollback)
+
+    @app.delete('/api/p0/bundle/snapshots/<snapshot_id>')
+    def p0_bundle_snapshot_delete(snapshot_id):
+        def delete_snapshot():
+            if not _BUNDLE_ID_RE.fullmatch(snapshot_id):
+                raise ValueError('Invalid snapshot id')
+            with _BUNDLE_LOCK:
+                _bundle_snapshot_meta(bundle_snapshots_dir, snapshot_id)
+                target = os.path.join(bundle_snapshots_dir, snapshot_id)
+                shutil.rmtree(target)
+            return {'id': snapshot_id}
+        return bundle_mutation('bundle.delete', delete_snapshot)
 
     def p0_endpoint(fn=None, *, admin=False, mutate=False, do_ingest=True):
         if fn is None:
