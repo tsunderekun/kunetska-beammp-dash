@@ -371,6 +371,11 @@ def _init_db(db_path):
               name TEXT PRIMARY KEY, flags TEXT NOT NULL, updated_at INTEGER NOT NULL,
               updated_by TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS race_presets (
+              id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, config TEXT NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+              created_by TEXT NOT NULL, updated_by TEXT NOT NULL
+            );
         ''')
         # Older development databases may have been created before optional
         # race season assignment was introduced.
@@ -814,7 +819,8 @@ def _backup_restore(archive_path, beammp_dir, backups_dir):
         shutil.rmtree(temp_root, ignore_errors=True)
 
 
-def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allowed_users):
+def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allowed_users,
+                       apply_race_preset_config=None):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
@@ -1210,6 +1216,112 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                     'SELECT pid,name,place,finish_time,penalty_sec,score,disq,dnf FROM race_results WHERE race_id=? ORDER BY place IS NULL,place',
                     (race['id'],))]
         return jsonify({'success': True, 'races': races})
+
+    race_preset_fields = frozenset({
+        'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
+        'collision_both', 'dnf_broken', 'balance_enabled', 'powerup_mode',
+        'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
+        'bomzh_filter', 'sabotage_target', 'enabled_mods', 'enabled_vanilla',
+        'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
+    })
+
+    @app.get('/api/p0/presets')
+    @p0_endpoint
+    def p0_race_presets():
+        with _connect(db_path) as conn:
+            rows = [dict(row) for row in conn.execute(
+                'SELECT id,name,config,updated_at,updated_by FROM race_presets ORDER BY name')]
+        for row in rows:
+            try:
+                row['config'] = json.loads(row['config'])
+            except (TypeError, json.JSONDecodeError):
+                row['config'] = {}
+        return jsonify({'success': True, 'presets': rows})
+
+    @app.post('/api/p0/presets')
+    @p0_endpoint(mutate=True)
+    def p0_race_preset_save():
+        data = _json_body()
+        name = data.get('name')
+        config = data.get('config')
+        if (not isinstance(name, str) or not name.strip() or len(name.strip()) > 80
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)):
+            raise ValueError('A preset name of 1–80 characters is required')
+        if not isinstance(config, dict) or not config:
+            raise ValueError('A config object is required')
+        unknown = set(config) - race_preset_fields
+        if unknown:
+            raise ValueError('Unsupported preset config field: ' + ', '.join(sorted(unknown)))
+        if 'race_format' in config and config['race_format'] not in ('sprint', 'drag', 'rally', 'derby'):
+            raise ValueError('race_format must be sprint, drag, rally or derby')
+        for key in ('enabled_mods', 'enabled_vanilla', 'vehicle_classes', 'transmissions'):
+            if key in config and (not isinstance(config[key], list)
+                                  or any(not isinstance(item, str) for item in config[key])):
+                raise ValueError(f'{key} must be a list of strings')
+        for key in ('checkpoints_enabled', 'collision_both', 'dnf_broken', 'balance_enabled',
+                    'random_start', 'bomzh_filter'):
+            if key in config and not isinstance(config[key], bool):
+                raise ValueError(f'{key} must be boolean')
+        for key in ('finish_timeout_sec', 'countdown_sec', 'finish_radius',
+                    'min_power_hp', 'max_power_hp'):
+            if key in config and (isinstance(config[key], bool) or not isinstance(config[key], int)):
+                raise ValueError(f'{key} must be an integer')
+        clean_config = {key: config[key] for key in race_preset_fields if key in config}
+        now = int(time.time())
+        username = session['user']
+        with _DB_LOCK, _connect(db_path) as conn:
+            existing = conn.execute('SELECT id,created_at,created_by FROM race_presets WHERE name=?',
+                                    (name.strip(),)).fetchone()
+            conn.execute('''INSERT INTO race_presets(name,config,created_at,updated_at,created_by,updated_by)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+                config=excluded.config,updated_at=excluded.updated_at,updated_by=excluded.updated_by''',
+                (name.strip(), json.dumps(clean_config, ensure_ascii=False, separators=(',', ':')),
+                 now, now, username, username))
+            row = conn.execute('''SELECT id,name,config,created_at,updated_at,created_by,updated_by
+                                  FROM race_presets WHERE name=?''', (name.strip(),)).fetchone()
+            _audit(conn, username, 'race.preset.save', {'id': row['id'], 'name': row['name']})
+        result = dict(row)
+        result['config'] = json.loads(result['config'])
+        return jsonify({'success': True, 'preset': result}), (200 if existing else 201)
+
+    @app.delete('/api/p0/presets/<int:preset_id>')
+    @p0_endpoint(admin=True, mutate=True)
+    def p0_race_preset_delete(preset_id):
+        with _DB_LOCK, _connect(db_path) as conn:
+            row = conn.execute('SELECT name FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+            if not row:
+                return _response_error('Preset not found', 404)
+            conn.execute('DELETE FROM race_presets WHERE id=?', (preset_id,))
+            _audit(conn, session['user'], 'race.preset.delete', {'id': preset_id, 'name': row['name']})
+        return jsonify({'success': True, 'id': preset_id})
+
+    @app.post('/api/p0/presets/<int:preset_id>/apply')
+    @p0_endpoint(mutate=True)
+    def p0_race_preset_apply(preset_id):
+        if apply_race_preset_config is None:
+            return _response_error('Race preset apply is unavailable', 503)
+        data = _json_body()
+        with _connect(db_path) as conn:
+            row = conn.execute('SELECT name,config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+        if not row:
+            return _response_error('Preset not found', 404)
+        try:
+            config = json.loads(row['config'])
+        except (TypeError, json.JSONDecodeError):
+            return _response_error('Preset config is invalid', 422)
+        if not isinstance(config, dict) or set(config) - race_preset_fields:
+            return _response_error('Preset config is invalid', 422)
+        result, status = apply_race_preset_config(config)
+        with _DB_LOCK, _connect(db_path) as conn:
+            _audit(conn, session['user'], 'race.preset.apply', {
+                'id': preset_id, 'name': row['name'],
+                'result': 'applied' if status < 400 else 'failed',
+            })
+        if status >= 400:
+            message = result.get('error', 'Preset apply failed') if isinstance(result, dict) else 'Preset apply failed'
+            return jsonify({'success': False, 'error': message, 'result': result}), status
+        return jsonify({'success': True, 'preset': {'id': preset_id, 'name': row['name'],
+            'config': config}, 'config': result.get('config', config)}), status
 
     @app.get('/api/p0/players')
     @p0_endpoint

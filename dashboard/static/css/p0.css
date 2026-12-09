@@ -338,6 +338,22 @@
   font-size: 10px;
 }
 
+/* Race presets ------------------------------------------------------------- */
+.race-presets-bar {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.race-presets-select { flex: 1 1 220px; }
+.race-presets-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.race-presets-actions .btn { min-height: var(--rc-control-height); }
+
 /* Responsive -------------------------------------------------------------- */
 @media (max-width: 900px) {
   #pane-history .table-container table { min-width: 620px; }
@@ -366,6 +382,8 @@
   .p0-truncate { max-width: 180px; }
   .p0-modules-presets { align-items: stretch; flex-direction: column; }
   .p0-modules-table { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .race-presets-bar { align-items: stretch; flex-direction: column; }
+  .race-presets-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
 }
 
 @media (max-width: 640px) {

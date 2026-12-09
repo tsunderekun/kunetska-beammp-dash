@@ -35,6 +35,7 @@
     modules: [],
     moduleRevision: '',
     modulePresets: [],
+    racePresets: [],
     busy: {}
   };
 
@@ -254,6 +255,7 @@
     p0RenderBackups(state.backups);
     p0RenderSchedules(state.schedules);
     p0RenderModules(state.modules);
+    p0RenderRacePresets();
   }
 
   // The activate button is disabled by role AND by season state, so its
@@ -387,10 +389,8 @@
   function p0FormatLabel(format) {
     return ({
       sprint: 'Спринт',
-      heat_final: 'Хит + финал',
       drag: 'Драг',
       rally: 'Ралли',
-      figure8: 'Восьмёрка',
       derby: 'Дерби'
     })[format] || format || '—';
   }
@@ -795,6 +795,124 @@
     }).catch(function (err) {
       p0Fail('p0-modules-presets-note', err, 'Пресеты');
     });
+  }
+
+  function p0RenderRacePresets() {
+    var select = $('race-preset-select');
+    if (!select) return;
+    var selected = select.value;
+    select.innerHTML = state.racePresets.length
+      ? '<option value="">Выберите пресет</option>' + state.racePresets.map(function (preset) {
+        return '<option value="' + p0Esc(preset.id) + '">' + p0Esc(preset.name) + '</option>';
+      }).join('')
+      : '<option value="">Пресетов нет</option>';
+    if (selected && state.racePresets.some(function (preset) { return String(preset.id) === selected; })) {
+      select.value = selected;
+    }
+    var chosen = state.racePresets.some(function (preset) { return String(preset.id) === select.value; });
+    var apply = $('race-preset-apply');
+    var applyStart = $('race-preset-apply-start');
+    var remove = $('race-preset-delete');
+    if (apply) apply.disabled = !chosen || !p0Can('operator');
+    if (applyStart) applyStart.disabled = !chosen || !p0Can('operator');
+    if (remove) remove.disabled = !chosen || !p0Can('admin');
+  }
+
+  function p0LoadRacePresets() {
+    return p0Api('/api/p0/presets').then(function (data) {
+      state.racePresets = p0Array(data, ['presets']);
+      p0RenderRacePresets();
+      p0SetNote('race-presets-note', '', '');
+    }).catch(function (err) {
+      state.racePresets = [];
+      p0RenderRacePresets();
+      p0Fail('race-presets-note', err, 'Пресеты заезда');
+    });
+  }
+
+  function p0RacePresetFormConfig() {
+    function value(id) { var el = $(id); return el ? el.value : ''; }
+    function checked(id) { var el = $(id); return !!(el && el.checked); }
+    function selected(selector, attribute) {
+      return Array.prototype.map.call(document.querySelectorAll(selector), function (el) {
+        return el.getAttribute(attribute);
+      }).filter(Boolean);
+    }
+    return {
+      race_format: value('ev-race-format'),
+      checkpoints_enabled: checked('ev-checkpoints'),
+      repair_mode: value('ev-repair-mode'),
+      collision_mode: value('ev-collision-mode'),
+      collision_both: checked('ev-collision-both'),
+      dnf_broken: checked('ev-dnf-broken'),
+      balance_enabled: checked('ev-balance'),
+      powerup_mode: value('ev-powerup-mode'),
+      finish_timeout_sec: Number(value('ev-finish-timeout')),
+      countdown_sec: Number(value('ev-countdown-sec')),
+      finish_radius: Number(value('ev-finish-radius')),
+      random_start: checked('ev-random-start'),
+      bomzh_filter: checked('ev-bomzh-filter'),
+      sabotage_target: value('ev-sabotage-target'),
+      enabled_mods: selected('.ev-mod-chk:checked', 'data-id'),
+      enabled_vanilla: selected('.ev-van-chk:checked', 'data-model'),
+      vehicle_classes: selected('.ev-class-chk:checked', 'data-class'),
+      transmissions: selected('.ev-trans-chk:checked', 'data-transmission'),
+      min_power_hp: Number(value('ev-min-power')) || 0,
+      max_power_hp: Number(value('ev-max-power')) || 0
+    };
+  }
+
+  function p0SaveRacePreset() {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return; }
+    var name = window.prompt('Название пресета заезда');
+    if (name === null) return;
+    name = name.trim();
+    if (!name) { p0Toast('Укажите название пресета', 'warning'); return; }
+    p0Api('/api/p0/presets', p0JsonBody({ name: name, config: p0RacePresetFormConfig() }))
+      .then(function (data) {
+        p0Toast('Пресет «' + (data.preset && data.preset.name || name) + '» сохранён', 'success');
+        return p0LoadRacePresets().then(function () {
+          var select = $('race-preset-select');
+          if (select && data.preset) select.value = String(data.preset.id);
+          p0RenderRacePresets();
+        });
+      }).catch(function (err) { p0Fail('race-presets-note', err, 'Сохранение пресета', true); });
+  }
+
+  function p0ApplyRacePreset(start) {
+    if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return; }
+    var select = $('race-preset-select');
+    var id = select && select.value;
+    if (!id) { p0Toast('Выберите пресет', 'warning'); return; }
+    var actionEl = $('ev-start-mode');
+    var startAction = actionEl ? actionEl.value : 'start_race';
+    p0Api('/api/p0/presets/' + encodeURIComponent(id) + '/apply', p0JsonBody({}))
+      .then(function (data) {
+        var applied = data.config && typeof window.applyRacePresetFormConfig === 'function'
+          ? window.applyRacePresetFormConfig(data.config) : null;
+        return Promise.resolve(applied).then(function () {
+          if (start && typeof window.startRacePresetAction === 'function') {
+            return window.startRacePresetAction(startAction);
+          }
+          p0Toast('Пресет применён', 'success');
+        });
+      }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение пресета', true); });
+  }
+
+  function p0DeleteRacePreset() {
+    if (!p0Can('admin')) { p0Toast('Удаление доступно только admin', 'error'); return; }
+    var select = $('race-preset-select');
+    var id = select && select.value;
+    var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
+    if (!preset) { p0Toast('Выберите пресет', 'warning'); return; }
+    p0Confirm({ title: 'Удалить пресет?', text: 'Пресет «' + preset.name + '» будет удалён.', okLabel: 'Удалить' })
+      .then(function (ok) {
+        if (!ok) return;
+        return p0Api('/api/p0/presets/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+          p0Toast('Пресет удалён', 'success');
+          return p0LoadRacePresets();
+        }).catch(function (err) { p0Fail('race-presets-note', err, 'Удаление пресета', true); });
+      });
   }
 
   function p0LoadModules() {
@@ -1646,6 +1764,17 @@
       });
     }
 
+    var presetSelect = $('race-preset-select');
+    if (presetSelect) presetSelect.addEventListener('change', p0RenderRacePresets);
+    var presetSave = $('race-preset-save');
+    if (presetSave) presetSave.addEventListener('click', p0SaveRacePreset);
+    var presetApply = $('race-preset-apply');
+    if (presetApply) presetApply.addEventListener('click', function () { p0ApplyRacePreset(false); });
+    var presetApplyStart = $('race-preset-apply-start');
+    if (presetApplyStart) presetApplyStart.addEventListener('click', function () { p0ApplyRacePreset(true); });
+    var presetDelete = $('race-preset-delete');
+    if (presetDelete) presetDelete.addEventListener('click', p0DeleteRacePreset);
+
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
       var confirmEl = $('p0ConfirmModal');
@@ -1710,6 +1839,10 @@
     p0LoadModules();
   }
 
+  function p0OnShowEvents() {
+    p0LoadRacePresets();
+  }
+
   function p0Init() {
     var userEl = $('p0-current-user');
     state.user = userEl ? (userEl.textContent || '').trim() : '';
@@ -1722,6 +1855,7 @@
     onShowHistory: p0OnShowHistory,
     onShowSystem: p0OnShowSystem,
     onShowModules: p0OnShowModules,
+    onShowEvents: p0OnShowEvents,
     openProfile: p0OpenProfile,
     refreshRole: p0LoadRbac,
     _state: state

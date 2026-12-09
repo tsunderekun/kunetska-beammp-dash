@@ -2628,7 +2628,7 @@ EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
 EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
 EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery')
-EVENTS_RACE_FORMATS = ('sprint', 'heat_final', 'drag', 'rally', 'figure8', 'derby')
+EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'derby')
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -4479,6 +4479,21 @@ def api_fun_action():
     return jsonify({'success': True, 'queued': True, 'action': action})
 
 
+# Race presets reuse the normal pool save route. Calling it inside a short
+# request context keeps validation, persistence, and command dispatch in one
+# place rather than maintaining a second settings path.
+def _call_events_route_for_preset(endpoint, payload):
+    with app.test_request_context('/api/events/pool', method='POST', json=payload):
+        response = app.make_response(endpoint())
+        return response.get_json(silent=True) or {}, response.status_code
+
+
+def apply_race_preset_config(config):
+    current, _vehicles = load_events_pool_config()
+    current.update(config)
+    return _call_events_route_for_preset(api_events_pool, current)
+
+
 # P0 storage, RBAC and maintenance APIs. Registration is isolated so existing
 # dashboard routes and response shapes remain unchanged.
 try:
@@ -4490,7 +4505,8 @@ _DASHBOARD_ALLOWED_USERS_ORDERED = [
     item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
 ]
 register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
-                    _DASHBOARD_ALLOWED_USERS_ORDERED)
+                    _DASHBOARD_ALLOWED_USERS_ORDERED,
+                    apply_race_preset_config=apply_race_preset_config)
 
 
 if __name__ == '__main__':

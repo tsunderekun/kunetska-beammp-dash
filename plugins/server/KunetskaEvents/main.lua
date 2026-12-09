@@ -166,6 +166,19 @@ local function logEvent(eventType, dataJson)
     pcall(function()
         local payload = string.format('{"ts":%d,"type":"%s","data":%s}\n',
             os.time(), jsonEscape(eventType), dataJson or "{}")
+        -- Keep a complete race_start/race_end pair in one file. A race is
+        -- considered active from race_start until logRaceEnd closes it.
+        if not state.race_logged_active then
+            local current = io.open("/tmp/kunetska_events.ndjson", "r")
+            if current then
+                local size = current:seek("end") or 0
+                current:close()
+                if size > 8 * 1024 * 1024 then
+                    os.remove("/tmp/kunetska_events.ndjson.1")
+                    os.rename("/tmp/kunetska_events.ndjson", "/tmp/kunetska_events.ndjson.1")
+                end
+            end
+        end
         local f = io.open("/tmp/kunetska_events.ndjson", "a")
         if not f then return end
         f:write(payload)
@@ -198,10 +211,23 @@ end
 
 local function logRaceEnd(reason)
     if not state.race_logged_active then return end
-    state.race_logged_active = false
     pcall(function()
         logEvent("race_end", string.format('{"race_id":"%s","reason":"%s","results":[%s]}',
             jsonEscape(state.race_id or ""), jsonEscape(reason or "stopped"), raceResultsJson()))
+    end)
+    state.race_logged_active = false
+    -- The end record has now landed beside its start. Rotation is safe after
+    -- the pair is closed, even if the race state is still being finalized.
+    pcall(function()
+        local path = "/tmp/kunetska_events.ndjson"
+        local f = io.open(path, "r")
+        if not f then return end
+        local size = f:seek("end") or 0
+        f:close()
+        if size > 8 * 1024 * 1024 then
+            os.remove(path .. ".1")
+            os.rename(path, path .. ".1")
+        end
     end)
 end
 
@@ -1294,6 +1320,7 @@ local function newRaceParticipant(pname)
         repair_points = 0,
         score = 0,
         hits = 0,
+        cut_incident_logged = false,
     }
     if moduleFlags.powerups then
         participant.shield_until = 0
@@ -2533,6 +2560,19 @@ function ke_onPosUpdate(playerID, data)
         p.dist = d
         p.last_pos_at = os.time()
     end
+end
+
+function ke_onCut(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.cut_incident_logged then return end
+    local currentRaw, totalRaw = tostring(data or ""):match("^(%d+)|(%d+)$")
+    local current, total = tonumber(currentRaw), tonumber(totalRaw)
+    if not current or not total or total <= 0 or current < 1 then return end
+    if current > total then return end
+    p.cut_incident_logged = true
+    local passed = current - 1
+    logIncident(playerID, "cut", string.format("checkpoint %d/%d", passed, total))
 end
 
 function ke_onArrived(playerID, data)
@@ -4081,6 +4121,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_race_format_request", "ke_onRaceFormatRequest")
     MP.RegisterEvent("onPlayerJoin", "ke_onPlayerJoin")
     MP.RegisterEvent("ke_pos_update", "ke_onPosUpdate")
+    MP.RegisterEvent("ke_cut", "ke_onCut")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")

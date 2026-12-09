@@ -175,6 +175,9 @@
         <div :key="countdown" class="kc-number" :class="{ 'kc-go': isCountdownGo }">
           {{ countdown }}
         </div>
+        <!-- Drag hint for the last seconds. It rides on the existing
+             KunetskaRaceFormat state, so no extra server event is needed. -->
+        <div v-if="dragCountdown" class="kc-drag">ДРАГ</div>
       </div>
     </Transition>
   </Teleport>
@@ -527,6 +530,9 @@ const emptyLabel = computed(() => {
 const proposeVisible = computed(() => phase.value === 'idle' || phase.value === 'finished')
 
 const isCountdownGo = computed(() => String(countdown.value).toUpperCase() === 'GO')
+// Drag hint under the big countdown. Only drag gets it: the header chip
+// already carries the other formats, and the label stays off the GO frame.
+const dragCountdown = computed(() => raceFormat.value === 'drag' && !isCountdownGo.value)
 const resultFooter = computed(() => {
   if (phase.value === 'finished') return 'Все финишировали'
   if (!players.value.length) return 'Ожидание результатов…'
@@ -2198,8 +2204,10 @@ onUnmounted(() => {
   inset: 0;
   z-index: 9001;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 0.6rem;
   pointer-events: none;
   background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.42) 70%);
 }
@@ -2218,6 +2226,20 @@ onUnmounted(() => {
   font-size: clamp(5rem, 18vw, 13rem);
   letter-spacing: 0.04em;
   text-shadow: 0 0 44px rgba(111, 207, 151, 0.95), 0 8px 30px rgba(0, 0, 0, 0.7);
+}
+
+.kc-drag {
+  padding: 0.12rem 0.5rem;
+  border: 1px solid rgba(255, 155, 61, 0.5);
+  border-radius: 4px;
+  background: rgba(10, 12, 16, 0.6);
+  color: #ffb066;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
 
 @keyframes kc-pop {

@@ -2687,6 +2687,24 @@
 
       <!-- ================= TAB: EVENTS ================= -->
       <section id="pane-events" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-events" aria-hidden="true">
+        <div class="card race-presets-card">
+          <div class="card-title"><span>Пресеты заезда</span><span class="ev-subtle">Сохраняются настройки формата и правил</span></div>
+          <div class="race-presets-bar">
+            <label class="p0-field race-presets-select" for="race-preset-select">
+              <span>Пресет</span>
+              <select id="race-preset-select" class="input-field" aria-label="Выбрать пресет заезда">
+                <option value="">Загрузка…</option>
+              </select>
+            </label>
+            <div class="race-presets-actions">
+              <button type="button" class="btn" id="race-preset-apply" data-p0-min-role="operator">Применить</button>
+              <button type="button" class="btn btn-primary" id="race-preset-apply-start" data-p0-min-role="operator">Применить и запустить</button>
+              <button type="button" class="btn" id="race-preset-save" data-p0-min-role="operator">Сохранить текущие</button>
+              <button type="button" class="btn btn-danger-ghost" id="race-preset-delete" data-p0-min-role="admin">Удалить</button>
+            </div>
+          </div>
+          <p id="race-presets-note" class="p0-note" hidden></p>
+        </div>
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Кунецка-Заезд / ивент-рулетка (одна тачка на всех)</span>
@@ -2808,15 +2826,13 @@
                 <span class="ev-field-label">Формат заезда</span>
                 <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
                   <option value="sprint">Спринт</option>
-                  <option value="heat_final">Хит + финал</option>
                   <option value="drag">Драг</option>
                   <option value="rally">Ралли</option>
-                  <option value="figure8">Восьмёрка</option>
                   <option value="derby">Дерби</option>
                 </select>
               </label>
               <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
-                <code>heat_final</code> и <code>figure8</code> пока запускают обычный заезд; <code>drag</code> не сокращает дистанцию автоматически.
+                <code>drag</code> не сокращает дистанцию автоматически.
               </div>
               <label class="ev-field">
                 <span class="ev-field-label">Ремонт (R / Insert)</span>
@@ -3690,7 +3706,8 @@
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
       if (tabId === 'fun') { fetchFunStatus(); }
-       if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
+        if (tabId === 'events' && window.P0) { window.P0.onShowEvents(); }
+        if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
        if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
        if (tabId === 'modules' && window.P0) { window.P0.onShowModules(); }
 
@@ -5476,7 +5493,12 @@
         if (el) el.checked = !!value;
       };
       const repairMode = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
-      const raceFormats = ['sprint', 'heat_final', 'drag', 'rally', 'figure8', 'derby'];
+      const raceFormats = ['sprint', 'drag', 'rally', 'derby'];
+      if (d.race_format && !raceFormats.includes(d.race_format)) {
+        // Retired formats are not exposed as choices.
+        // Normalize old persisted values to the safe default in the form.
+        setValue('ev-race-format', 'sprint');
+      }
       setValue('ev-race-format', raceFormats.includes(d.race_format) ? d.race_format : 'sprint');
       setValue('ev-repair-mode', repairMode);
       setValue('ev-powerup-mode', d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade'));
@@ -5496,6 +5518,36 @@
       setValue('ev-max-power', d.max_power_hp || 0);
       applyRepairModeDependentControls();
     }
+
+    function applyRacePresetFormConfig(cfg) {
+      if (!cfg) return;
+      applyEventsPoolControls(cfg);
+      if (Array.isArray(cfg.enabled_mods)) {
+        const mods = new Set(cfg.enabled_mods);
+        document.querySelectorAll('.ev-mod-chk').forEach(el => { el.checked = mods.has(el.dataset.id); });
+      }
+      if (Array.isArray(cfg.enabled_vanilla)) {
+        const vanilla = new Set(cfg.enabled_vanilla);
+        document.querySelectorAll('.ev-van-chk').forEach(el => { el.checked = vanilla.has(el.dataset.model); });
+      }
+      if (Array.isArray(cfg.vehicle_classes)) renderPoolClassChips();
+      if (Array.isArray(cfg.transmissions)) renderPoolTransmissionChips();
+      applyPoolClassFilter();
+      if (cfg.min_power_hp !== undefined) document.getElementById('ev-min-power').value = String(cfg.min_power_hp);
+      if (cfg.max_power_hp !== undefined) document.getElementById('ev-max-power').value = String(cfg.max_power_hp);
+      updatePoolCounter();
+      return Promise.resolve(saveEventsPool(true)).then(saved => {
+        if (!saved) throw new Error('Настройки пресета не удалось сохранить');
+        return ensureEventsPoolSaved();
+      });
+    }
+    window.applyRacePresetFormConfig = applyRacePresetFormConfig;
+    window.startRacePresetAction = (action) => {
+      const mode = document.getElementById('ev-start-mode');
+      if (mode) mode.value = action;
+      updateEventStartLabel();
+      return startSelectedEventMode(document.getElementById('ev-start-btn'));
+    };
 
     function renderPoolDataWarnings(d) {
       const el = document.getElementById('ev-data-warning');

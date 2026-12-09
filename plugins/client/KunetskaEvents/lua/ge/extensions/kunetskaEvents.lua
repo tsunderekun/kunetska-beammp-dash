@@ -3180,6 +3180,8 @@ local function onPrepare(rawData)
     M._rouletteSpawnDeadline = nil
     M._repairDebounceAt = nil
     M._finishLockToastAt = nil
+    -- New race: allow one cut report again.
+    M._cutReported = nil
     if not M._mysteryBag or M._mysteryBagSeed ~= seed then
         -- Built once per race seed. A recovery ke_prepare with the same seed
         -- keeps the bag (and its remaining draws) instead of reshuffling it.
@@ -3365,6 +3367,8 @@ local function onStop(reason)
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
+    -- Race over: the once-per-race cut report guard starts fresh next time.
+    M._cutReported = nil
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
@@ -4242,6 +4246,15 @@ function M.onUpdate(dt)
             if not M._finishLockToastAt or os.clock() - M._finishLockToastAt >= 6 then
                 M._finishLockToastAt = os.clock()
                 showToast("ФИНИШ ЗАКРЫТ", string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), "warning", 4)
+            end
+            -- Checkpoints live only on the client, so the server cannot see a
+            -- blocked finish on its own. Report it once per race; the guard is
+            -- reset in onPrepare/onStop, not by the 4 s finish lock.
+            if not M._cutReported then
+                M._cutReported = true
+                if TriggerServerEvent then
+                    TriggerServerEvent("ke_cut", tostring(currentCpIdx) .. "|" .. tostring(#checkpoints))
+                end
             end
         end
     elseif pos:distance(finishPos) <= finishRadius then

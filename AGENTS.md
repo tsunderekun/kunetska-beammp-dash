@@ -108,18 +108,19 @@
 - P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
 - ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
 - Модульная система: `modules.json` + `modules.runtime`, вкладка «Модули», зависимости, аудит, пресеты. Реально отключается только `powerups`; остальные пока «Всегда включён».
-- Осталось из P0: пресеты рейс-директора, детект срезки (`cut`), полный `heat_final`/`figure8`, короткая дистанция для `drag`, ротация `events.ndjson`.
-- Следующие модули на runtime-гейт: `time`, затем `hud`/`history`/`admin`.
-- Слабые места P1: ghosting/синие флаги/лимит ресетов/ready-check, crash-loop detection, свой mod update/rollback.
+- P0: пресеты, cut detection и ротация журнала сделаны. Осталась короткая дистанция для `drag`. `heat_final` и `figure8` отложены до P3.
+- Следующие модули на runtime-гейт: `time`, затем `history`, `hud`; `admin` не гейтится.
+- P1: fairness MVP (лимит ресетов, ready-check, журнал инцидентов), server-side checkpoint evidence, crash-loop detection, свой mod update/rollback, проверка целостности модов.
 
 ## Приоритеты
 
 Полный план — в `docs/roadmap.md`. Коротко:
 
-- P0 осталось: пресеты, cut detection, полный heat/final и figure8, drag-дистанция, ротация журнала.
-- P1: ghosting/синие флаги/лимит ресетов/ready-check, crash-loop detection, свой mod update/rollback, проверка целостности модов.
-- P2: календарь и «Race now», EN-локализация, повторы, AI-грид как R&D.
-- P3, в самом конце: Telegram/Discord, Prometheus/Grafana, Docker/Pterodactyl.
+- P0 осталось: короткая дистанция для `drag`. `heat_final`/`figure8` — P3.
+- P1: fairness MVP (лимит ресетов, ready-check, журнал инцидентов), server-side checkpoint evidence, crash-loop detection, свой mod update/rollback, проверка целостности модов. Ghosting/синие флаги/contact auto-DQ — только после двухклиентского прототипа.
+- P2: «Race now», календарь, аналитика v1, таймлайн инцидентов, EN-хром и навигация. AI-грид и видео-клипы не строим: сервер BeamMP не симулирует физику, `.rpl` не видео.
+- P3, в самом конце: `heat_final`/`figure8`, Telegram/Discord, Prometheus/Grafana, Docker/Pterodactyl.
+- Гейтинг модулей: `history` первым, `time` после ивентов, `hud` после разделения capability, `admin` не гейтится.
 
 ## Как работать с пользователем
 
