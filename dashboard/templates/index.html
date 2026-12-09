@@ -2308,13 +2308,13 @@
             <label><input type="checkbox" id="p0-modules-select-all"> Выбрать модули</label>
             <span id="p0-modules-selected">Выбрано: 0</span>
             <div class="p0-toolbar">
-              <button type="button" class="btn btn-sm" id="p0-modules-enable-selected">Включить</button>
-              <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-modules-disable-selected">Выключить</button>
+              <button type="button" class="btn btn-sm" id="p0-modules-enable-selected" disabled>Включить</button>
+              <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-modules-disable-selected" disabled>Выключить</button>
             </div>
           </div>
           <div class="table-container p0-modules-table">
             <table>
-              <thead><tr><th>Модуль</th><th>Сторона</th><th>Версия</th><th>Состояние</th><th>Здоровье</th><th>Перезапуск</th><th>Зависимости</th><th>Действие</th></tr></thead>
+              <thead><tr><th><span class="p0-dim">Выбор</span></th><th>Модуль</th><th>Сторона</th><th>Версия</th><th>Состояние</th><th>Здоровье</th><th>Требования</th><th>Действие</th></tr></thead>
               <tbody id="p0-modules-body"><tr class="p0-empty"><td colspan="8">Загрузка…</td></tr></tbody>
             </table>
           </div>
@@ -3277,6 +3277,7 @@
             <div class="p0-empty-cell">Загрузка аналитики…</div>
           </div>
 
+          <details><summary>Подробнее</summary>
           <h3 class="p0-subhead">Форматы</h3>
           <div class="table-container p0-analytics-table">
             <table>
@@ -3287,14 +3288,14 @@
 
           <div class="p0-analytics-leader-grid">
             <section>
-              <h3 class="p0-subhead">Лидеры по победам</h3>
+              <h3 class="p0-subhead">Лидеры по победам · <span class="p0-analytics-period">30 дней</span></h3>
               <div class="table-container p0-analytics-table">
                 <table>
                   <thead><tr><th>Игрок</th><th>Побед</th><th>Win rate</th><th>Заездов</th></tr></thead>
                   <tbody id="p0-analytics-leaders"><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
                 </table>
               </div>
-              <h3 class="p0-subhead">Лидеры по подиумам</h3>
+              <h3 class="p0-subhead">Лидеры по подиумам · <span class="p0-analytics-period">30 дней</span></h3>
               <div class="table-container p0-analytics-table">
                 <table>
                   <thead><tr><th>Игрок</th><th>Подиумов</th><th>Заездов</th></tr></thead>
@@ -3303,7 +3304,7 @@
               </div>
             </section>
             <section>
-              <h3 class="p0-subhead">Записи инцидентов</h3>
+              <h3 class="p0-subhead">Записи инцидентов · <span class="p0-analytics-period">30 дней</span></h3>
               <p class="p0-hint">Сводка для контекста: число записей зависит от числа заездов и не является оценкой игрока.</p>
               <div class="table-container p0-analytics-table">
                 <table>
@@ -3323,11 +3324,12 @@
           </div>
           <div class="p0-note" id="p0-analytics-note" aria-live="polite" hidden></div>
           <ul class="p0-analytics-limitations" id="p0-analytics-limitations"></ul>
+          </details>
         </section>
 
         <div class="card">
           <div class="card-title">
-            <span>Сезон и таблица очков</span>
+            <span>Таблица очков · сезон</span>
             <div class="p0-toolbar">
               <select id="p0-season-select" class="input-field p0-select" aria-label="Сезон"></select>
               <button type="button" class="btn btn-sm" id="p0-season-activate" data-p0-min-role="operator">Активировать</button>
@@ -3352,7 +3354,7 @@
             <button type="button" class="btn btn-sm" id="p0-season-cancel">Отмена</button>
           </form>
 
-          <div class="table-container">
+          <div class="table-container" id="p0-season-table">
             <table>
               <thead>
                 <tr>
@@ -3387,7 +3389,6 @@
               <thead>
                 <tr>
                   <th style="width: 140px;">Дата</th>
-                  <th style="width: 90px;">Режим</th>
                   <th style="width: 120px;">Формат</th>
                   <th>Победитель</th>
                   <th style="width: 80px;">Участн.</th>
@@ -3405,7 +3406,7 @@
 
         <div class="card">
           <div class="card-title">
-            <span>Игроки</span>
+            <span>Игроки · всё время</span>
             <div class="p0-toolbar">
               <button type="button" class="btn btn-sm" id="p0-players-refresh">Обновить</button>
             </div>
@@ -3431,18 +3432,6 @@
           <div class="p0-note" id="p0-players-note" hidden></div>
         </div>
 
-        <div class="card">
-          <div class="card-title">
-            <span>Таймлайн инцидентов</span>
-            <div class="p0-toolbar">
-              <select id="p0-timeline-race" class="input-field p0-select" aria-label="Фильтр таймлайна по заезду"><option value="">Все заезды</option></select>
-              <button type="button" class="btn btn-sm" id="p0-timeline-refresh">Обновить</button>
-            </div>
-          </div>
-          <div class="p0-timeline" id="p0-timeline-list" aria-live="polite"><div class="p0-empty-cell">Загрузка…</div></div>
-          <div class="p0-note" id="p0-timeline-note" hidden></div>
-        </div>
-
         <div class="card" id="p0-incidents-card">
           <div class="card-title">
             <span>Инциденты</span>
@@ -3450,6 +3439,17 @@
               <select id="p0-incident-race" class="input-field p0-select" aria-label="Фильтр по заезду">
                 <option value="">Все заезды</option>
               </select>
+              <button type="button" class="btn btn-sm" id="p0-incident-feed" aria-pressed="true">Лента</button>
+              <button type="button" class="btn btn-sm" id="p0-incident-table-mode" aria-pressed="false">Таблица</button>
+              <button type="button" class="btn btn-sm" id="p0-incident-refresh">Обновить</button>
+            </div>
+          </div>
+          <div id="p0-incident-feed-view">
+            <div class="p0-timeline" id="p0-timeline-list" aria-live="polite"><div class="p0-empty-cell">Загрузка…</div></div>
+            <div class="p0-note" id="p0-timeline-note" hidden></div>
+          </div>
+          <div id="p0-incident-table-view" hidden>
+            <div class="p0-toolbar">
               <input type="text" id="p0-incident-player" class="input-field" placeholder="Игрок или PID" aria-label="Фильтр по игроку">
               <select id="p0-incident-kind" class="input-field" aria-label="Тип инцидента">
                 <option value="">Все типы</option>
@@ -3458,9 +3458,7 @@
                 <option value="reset">Ресет</option>
                 <option value="dq">DQ</option>
               </select>
-              <button type="button" class="btn btn-sm" id="p0-incident-refresh">Обновить</button>
             </div>
-          </div>
           <div class="p0-hint">Фильтр по заезду уходит на сервер, игрок и тип фильтруются по уже загруженному списку.</div>
           <div class="table-container">
             <table>
@@ -3480,17 +3478,23 @@
             </table>
           </div>
           <div class="p0-note" id="p0-incidents-note" hidden></div>
+          </div>
         </div>
       </section>
 
       <!-- ================= TAB: SYSTEM / MODS / BACKUPS / RBAC ================= -->
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
-        <div class="card">
+        <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm" id="p0-system-refresh">Обновить всё</button></div>
+        <h2 class="p0-system-group p0-group-state">Состояние</h2>
+        <h2 class="p0-system-group p0-group-files">Релизы и файлы</h2>
+        <h2 class="p0-system-group p0-group-access">Доступ</h2>
+        <div class="card p0-system-mods">
           <div class="card-title">
-            <span>Манифест клиентских модов</span>
+            <span>Клиентские моды и целостность</span>
             <div class="p0-toolbar">
               <span class="p0-total" id="p0-mods-total">—</span>
               <button type="button" class="btn btn-sm" id="p0-mods-refresh" data-p0-min-role="operator">Пересчитать</button>
+              <button type="button" class="btn btn-sm btn-primary" id="p0-integrity-baseline" data-p0-min-role="admin">Обновить baseline</button>
             </div>
           </div>
           <div class="p0-warn" id="p0-mods-warning" hidden></div>
@@ -3499,11 +3503,10 @@
               <thead>
                 <tr>
                   <th>Имя</th>
-                  <th style="width: 110px;">Статус</th>
                   <th style="width: 100px;">Размер</th>
                   <th style="width: 140px;">SHA-256</th>
                   <th style="width: 140px;">Изменён</th>
-                  <th style="width: 100px;">Версия</th>
+                  <th>Целостность</th>
                 </tr>
               </thead>
               <tbody id="p0-mods-body">
@@ -3512,15 +3515,16 @@
             </table>
           </div>
           <div class="p0-note" id="p0-mods-note" hidden></div>
+          <div class="p0-note" id="p0-integrity-note" hidden></div>
+          <span class="p0-total" id="p0-integrity-total"></span>
         </div>
 
-        <div class="card" id="p0-crash-card">
+        <div class="card p0-system-crash" id="p0-crash-card">
           <div class="card-title">
             <span>Сбои сервера</span>
             <div class="p0-toolbar">
               <span class="status-badge" id="p0-crash-health" data-health="unknown">Проверка…</span>
               <button type="button" class="btn btn-sm" id="p0-crash-scan" data-p0-min-role="operator">Сканировать</button>
-              <button type="button" class="btn btn-sm" id="p0-crash-refresh">Обновить</button>
             </div>
           </div>
           <div class="p0-hint">Сигнатуры из Server.log и изменения состояния процесса за последние 10 минут. Снимки только читают исходные файлы; сервер автоматически не перезапускается.</div>
@@ -3540,13 +3544,12 @@
           <div class="p0-note" id="p0-crash-note" hidden></div>
         </div>
 
-        <div class="card" id="p0-bundle-card">
+        <div class="card p0-system-bundle" id="p0-bundle-card">
           <div class="card-title">
             <span>KunetskaEvents: snapshot и откат</span>
             <div class="p0-toolbar">
               <span class="p0-total" id="p0-bundle-current-version">Версия не загружена</span>
               <button type="button" class="btn btn-sm btn-primary" id="p0-bundle-snapshot" data-p0-min-role="admin">Сделать snapshot</button>
-              <button type="button" class="btn btn-sm" id="p0-bundle-refresh">Обновить</button>
             </div>
           </div>
           <div class="p0-hint">Ручной снимок текущего server/client bundle. Откат заменяет только main.lua, modules.json, settings.txt (если есть) и KunetskaEvents.zip. Автозагрузка из GitHub и автоматический рестарт не выполняются; после отката нужны рестарт сервера и переподключение клиентов.</div>
@@ -3566,31 +3569,11 @@
           <div class="p0-note" id="p0-bundle-note" role="status" aria-live="polite" hidden></div>
         </div>
 
-        <div class="card" id="p0-integrity-card">
-          <div class="card-title">
-            <span>Целостность клиентских модов</span>
-            <div class="p0-toolbar">
-              <span class="p0-total" id="p0-integrity-total">—</span>
-              <button type="button" class="btn btn-sm" id="p0-integrity-refresh">Пересчитать</button>
-              <button type="button" class="btn btn-sm btn-primary" id="p0-integrity-baseline" data-p0-min-role="admin">Обновить baseline</button>
-            </div>
-          </div>
-          <div class="p0-hint">Сверка текущих SHA-256 и размеров с сохранённым baseline. Текущие архивы не изменяются.</div>
-          <div class="table-container p0-diagnostics-table">
-            <table>
-              <thead><tr><th>Имя</th><th style="width: 105px;">Состояние</th><th style="width: 120px;">SHA-256</th><th style="width: 120px;">Ожидалось</th><th style="width: 100px;">Размер</th></tr></thead>
-              <tbody id="p0-integrity-body"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="p0-note" id="p0-integrity-note" hidden></div>
-        </div>
-
-        <div class="card">
+        <div class="card p0-system-backups">
           <div class="card-title">
             <span>Бэкапы</span>
             <div class="p0-toolbar">
               <button type="button" class="btn btn-sm btn-primary" id="p0-backups-run" data-p0-min-role="operator">Создать бэкап</button>
-              <button type="button" class="btn btn-sm" id="p0-backups-refresh">Обновить</button>
             </div>
           </div>
           <div class="p0-hint">Восстановление перезаписывает текущие файлы и требует подтверждения. Доступно только роли admin.</div>
@@ -3612,11 +3595,10 @@
           <div class="p0-note" id="p0-backups-note" hidden></div>
         </div>
 
-        <div class="card">
+        <div class="card p0-system-schedules">
           <div class="card-title">
             <span>Расписания</span>
             <div class="p0-toolbar">
-              <button type="button" class="btn btn-sm" id="p0-schedules-refresh">Обновить</button>
             </div>
           </div>
           <form id="p0-schedule-form" class="p0-inline-form">
@@ -3653,12 +3635,11 @@
           <div class="p0-note" id="p0-schedules-note" hidden></div>
         </div>
 
-        <div class="card">
+        <div class="card p0-system-roles">
           <div class="card-title">
             <span>Роли пользователей</span>
             <div class="p0-toolbar">
               <span class="p0-role-badge" id="p0-role-label">…</span>
-              <button type="button" class="btn btn-sm" id="p0-rbac-refresh">Обновить</button>
             </div>
           </div>
           <div class="p0-hint">Роли: admin — всё, включая restore и RBAC; operator — заезды, бэкапы и расписания; viewer — только чтение. Незнакомый пользователь получает viewer.</div>
@@ -3679,11 +3660,10 @@
           <div class="p0-note" id="p0-rbac-note" hidden></div>
         </div>
 
-        <div class="card">
+        <div class="card p0-system-audit">
           <div class="card-title">
             <span>Аудит</span>
             <div class="p0-toolbar">
-              <button type="button" class="btn btn-sm" id="p0-audit-refresh">Обновить</button>
             </div>
           </div>
           <div class="table-container">
