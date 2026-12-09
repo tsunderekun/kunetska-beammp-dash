@@ -24,7 +24,7 @@
 
 - [x] Реестр `modules.json`, dashboard API/UI, зависимости, bulk, пресеты, аудит, `pending_restart`.
 - [x] Runtime-флаг `powerups`: события и tick отключаются, гонки работают с `powerup_mode=off`.
-- [ ] Runtime-флаг `history` — первым, только dashboard, без рестарта.
+- [x] Runtime-флаг `history` — dashboard-only, без рестарта; данные, offset, сезоны и snapshots сохраняются.
 - [ ] Runtime-флаг `time` — после завершения night/evening, с рестартом.
 - [ ] Runtime-флаг `hud` — только после разделения HUD на core/extras.
 - [x] `admin` не гейтится: RBAC/аудит обязательны.

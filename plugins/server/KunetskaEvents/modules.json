@@ -78,8 +78,7 @@
       "client": false,
       "enabled": true,
       "requires": [],
-      "optional": false,
-      "note": "runtime gating not implemented yet",
+      "optional": true,
       "restart_policy": "dashboard_reload",
       "settings": {"ingest_enabled": true},
       "state_files": ["/tmp/kunetska_events.ndjson", "dashboard/data/kunetska.db"]

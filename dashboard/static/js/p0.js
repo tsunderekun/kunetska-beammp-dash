@@ -46,6 +46,7 @@
     bundleSnapshots: [],
     modules: [],
     moduleRevision: '',
+    historyModuleEnabled: true,
     modulePresets: [],
     racePresets: [],
     busy: {}
@@ -271,6 +272,60 @@
     p0RenderCalendar(state.calendar);
     p0RenderDiagnosticsControls();
     p0RenderBundle();
+  }
+
+  function p0HistoryEnabledFrom(data) {
+    if (!data || typeof data !== 'object') return true;
+    if (data.flags && typeof data.flags === 'object' && typeof data.flags.history === 'boolean') {
+      return data.flags.history;
+    }
+    var modules = data.modules;
+    if (Array.isArray(modules)) {
+      for (var i = 0; i < modules.length; i++) {
+        if (modules[i] && modules[i].id === 'history') return modules[i].enabled !== false;
+      }
+    }
+    return true;
+  }
+
+  function p0ApplyHistoryModuleState() {
+    var enabled = state.historyModuleEnabled;
+    var tab = $('nav-tab-history');
+    if (tab) {
+      tab.hidden = !enabled;
+      if (enabled) tab.removeAttribute('aria-hidden');
+      else tab.setAttribute('aria-hidden', 'true');
+    }
+    var note = $('p0-modules-history-note');
+    if (note) {
+      note.textContent = enabled ? '' :
+        'Модуль «История и статистика» выключен: ingest NDJSON и разделы истории недоступны. NDJSON, база, offset, сезоны и снимки сохранены.';
+      note.hidden = enabled;
+      note.className = 'p0-note' + (enabled ? '' : ' is-warn');
+    }
+    if (!enabled) {
+      var profile = $('p0ProfileModal');
+      if (profile && profile.style.display === 'flex') p0CloseProfile();
+      var pane = $('pane-history');
+      if (pane && pane.classList.contains('active') && typeof window.switchNavTab === 'function') {
+        window.switchNavTab('status');
+      }
+    }
+  }
+
+  function p0SetHistoryEnabled(value) {
+    state.historyModuleEnabled = value !== false;
+    p0ApplyHistoryModuleState();
+  }
+
+  function p0LoadModuleFlags() {
+    return p0Api('/api/p0/modules').then(function (data) {
+      p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
+      return data;
+    }).catch(function () {
+      // Registry unavailable: keep History visible rather than hiding it blindly.
+      return null;
+    });
   }
 
   function p0RenderDiagnosticsControls() {
@@ -865,7 +920,7 @@
       var stateLabel = module.optional === false ? 'Всегда включён' : (module.enabled ? 'Включён' : 'Выключен');
       if (health === 'pending_restart') health = 'Ожидает перезапуска';
       var action = module.enabled ? 'disable' : 'enable';
-      var canToggle = module.id === 'powerups' && module.optional === true;
+      var canToggle = module.optional === true;
       return '<tr>' +
         '<td><strong>' + p0Esc(module.name || module.id) + '</strong><span class="p0-module-id">' + p0Esc(module.id) + '</span></td>' +
         '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
@@ -1308,6 +1363,7 @@
       return Promise.all([p0Api('/api/p0/modules'), p0Api('/api/p0/modules/health')]).then(function (values) {
         var data = values[0];
         var health = values[1];
+        p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
         state.moduleRevision = data.revision || '';
         var revision = $('p0-modules-revision');
         if (revision) revision.textContent = data.revision || 'Revision недоступна';
@@ -1337,11 +1393,11 @@
     }
     var unsupported = ids.filter(function (id) {
       return !state.modules.some(function (module) {
-        return module.id === id && module.id === 'powerups' && module.optional === true;
+        return module.id === id && module.optional === true;
       });
     });
     if (unsupported.length) {
-      p0Toast('Переключать можно только модуль «Бонусы и свободная езда».', 'error');
+      p0Toast('У выбранных модулей нет runtime-переключателя.', 'error');
       return Promise.resolve();
     }
     var selected = state.modules.filter(function (module) { return ids.indexOf(module.id) >= 0; });
@@ -1356,10 +1412,14 @@
       });
     });
     var client = selected.some(function (module) { return module.client; });
+    var serverRestart = selected.some(function (module) {
+      return String(module.restart_policy || '') !== 'dashboard_reload';
+    });
     var lines = ['Изменить: ' + selected.map(function (module) { return module.name || module.id; }).join(', ') + '.',
       'Обязательные зависимости: ' + (prerequisites.length ? prerequisites.join(', ') : 'нет') + '.',
       'Активные зависимые модули: ' + (affected.length ? affected.join(', ') : 'нет') + '.',
-      'Требуется перезапуск сервера; автоматического рестарта не будет.',
+      serverRestart ? 'Требуется перезапуск сервера; автоматического рестарта не будет.'
+        : 'Изменение применяется сразу в панели, перезапуск сервера не нужен.',
       'Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.' + (client ? ' Меняется client capability в manifest.' : '')];
     return p0Confirm({ title: action === 'enable' ? 'Включить модули?' : 'Выключить модули?',
       text: lines.join('\n'), okLabel: action === 'enable' ? 'Включить' : 'Выключить' }).then(function (ok) {
@@ -1374,9 +1434,15 @@
       }
       return p0Busy(button, function () {
         return p0Api(path, p0JsonBody(payload)).then(function (data) {
-          if (data.pending_restart) p0SetNote('p0-modules-note', 'Сохранено. Ожидает перезапуска.', 'warn');
-          p0Toast('Флаги модулей сохранены. Ожидает перезапуска.', 'success');
-          return p0LoadModules();
+          return p0LoadModules().then(function () {
+            if (data.pending_restart) {
+              p0SetNote('p0-modules-note', 'Сохранено. Ожидает перезапуска.', 'warn');
+              p0Toast('Флаги модулей сохранены. Ожидает перезапуска.', 'success');
+            } else {
+              p0SetNote('p0-modules-note', 'Сохранено. Применяется в панели.', 'ok');
+              p0Toast('Флаги модулей сохранены.', 'success');
+            }
+          });
         }).catch(function (err) { p0Fail('p0-modules-note', err, 'Изменение модулей', true); });
       });
     });
@@ -2348,6 +2414,10 @@
   /* ------------------------------------------------------------- lifecycle */
 
   function p0OnShowHistory() {
+    if (!state.historyModuleEnabled) {
+      p0ApplyHistoryModuleState();
+      return;
+    }
     p0LoadSeasons();
     p0LoadHistory();
     p0LoadPlayers();
@@ -2382,6 +2452,7 @@
     p0BindEvents();
     p0ApplyRoleGating();
     p0LoadRbac();
+    p0LoadModuleFlags();
   }
 
   window.P0 = {

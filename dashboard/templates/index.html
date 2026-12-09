@@ -2247,6 +2247,7 @@
             <button type="button" class="btn btn-sm" id="p0-modules-restart" onclick="serverAction('restart', this)">Перезапустить сервер</button>
           </div>
           <div class="p0-note" id="p0-modules-health" role="status" aria-live="polite"></div>
+          <div class="p0-note" id="p0-modules-history-note" role="status" aria-live="polite" hidden></div>
           <div class="p0-bulk" id="p0-modules-bulk" hidden>
             <label><input type="checkbox" id="p0-modules-select-all"> Выбрать модули</label>
             <span id="p0-modules-selected">Выбрано: 0</span>
@@ -2272,7 +2273,7 @@
             <button type="button" class="btn btn-sm" id="p0-modules-preset-save">Сохранить пресет</button>
           </div>
           <div class="p0-note" id="p0-modules-presets-note" role="status" aria-live="polite"></div>
-          <div class="p0-hint">Операции меняют только флаги в modules.json. Runtime Lua не выгружается; все изменения применяются после рестарта.</div>
+          <div class="p0-hint">Операции меняют только флаги в modules.json и modules.runtime. Серверные модули применяются после рестарта, история — сразу в панели.</div>
         </div>
       </section>
 

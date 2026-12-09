@@ -116,6 +116,35 @@ def _module_write_runtime(manifest_path, manifest):
     _module_atomic_write(_module_runtime_path(manifest_path), _module_runtime_text(manifest))
 
 
+def _module_runtime_flags(manifest_path):
+    """Read the tolerant line-based runtime projection next to the manifest.
+
+    A missing, unreadable or malformed file means "all modules enabled", which
+    matches the Lua bootstrap. Invalid lines are ignored one by one.
+    """
+    flags = {}
+    try:
+        with open(_module_runtime_path(manifest_path), 'r', encoding='utf-8', errors='replace') as source:
+            lines = source.read(65536).splitlines()
+    except OSError:
+        return flags
+    for line in lines:
+        text = line.strip()
+        if not text or text.startswith('#') or '=' not in text:
+            continue
+        module_id, _separator, value = text.partition('=')
+        module_id, value = module_id.strip(), value.strip()
+        if not _MODULE_ID_RE.fullmatch(module_id) or value not in ('0', '1'):
+            continue
+        flags[module_id] = value == '1'
+    return flags
+
+
+def _module_flag_enabled(manifest_path, module_id):
+    """Resolve one runtime flag. Missing or invalid values default to enabled."""
+    return _module_runtime_flags(manifest_path).get(module_id, True)
+
+
 def _module_version(value):
     if (not isinstance(value, str) or len(value) > 80 or not _MODULE_VERSION_RE.fullmatch(value)
             or any(len(part) > 18 for part in value.split('+', 1)[0].split('-', 1)[0].split('.'))):
@@ -1063,6 +1092,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
     _RBAC_DB_PATH = db_path
+    module_manifest_path = os.environ.get(
+        'KUNETSKA_MODULES_MANIFEST',
+        os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'modules.json'))
     events_path = os.environ.get('KUNETSKA_EVENTS_NDJSON', '/tmp/kunetska_events.ndjson')
     events_state_path = events_state_path or os.environ.get(
         'KUNETSKA_EVENTS_STATE', '/tmp/kunetska_events_state.json')
@@ -1077,6 +1109,10 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
 
     def ingest():
         return _ingest(db_path, events_path)
+
+    def history_module_enabled():
+        """Dashboard-side runtime flag for the history module."""
+        return _module_flag_enabled(module_manifest_path, 'history')
 
     def guard(admin=False, mutate=False):
         username = session.get('user')
@@ -1226,10 +1262,11 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             return {'id': snapshot_id}
         return bundle_mutation('bundle.delete', delete_snapshot)
 
-    def p0_endpoint(fn=None, *, admin=False, mutate=False, do_ingest=True):
+    def p0_endpoint(fn=None, *, admin=False, mutate=False, do_ingest=True, requires_history=False):
         if fn is None:
             return lambda endpoint: p0_endpoint(endpoint, admin=admin, mutate=mutate,
-                                                do_ingest=do_ingest)
+                                                do_ingest=do_ingest,
+                                                requires_history=requires_history)
         def wrapped(*args, **kwargs):
             denied = guard(admin=admin, mutate=mutate)
             if denied:
@@ -1244,7 +1281,13 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                     except Exception:
                         app.logger.exception('Failed to audit denied diagnostics mutation')
                 return denied
-            if do_ingest:
+            history_enabled = True
+            if requires_history or do_ingest:
+                history_enabled = history_module_enabled()
+            if requires_history and not history_enabled:
+                return jsonify({'success': False, 'error': 'History module is disabled',
+                                'code': 'module_disabled'}), 409
+            if do_ingest and history_enabled:
                 ingest()
             try:
                 return fn(*args, **kwargs)
@@ -1500,9 +1543,6 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                    {'count': len(current), 'result': 'updated'})
         return jsonify(integrity_report())
 
-    module_manifest_path = os.environ.get(
-        'KUNETSKA_MODULES_MANIFEST',
-        os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'modules.json'))
     try:
         _recover_module_transaction(db_path, module_manifest_path)
     except Exception:
@@ -1633,6 +1673,10 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                         raise _ModuleError('Enabled modules require this module', 409, 'required_by_enabled',
                                            {'module': module_id, 'dependents': dependents})
             _module_preflight(next_by_id)
+            # Dashboard-only modules apply immediately; only modules with a
+            # launch-time restart policy leave the server restart pending.
+            server_restart_changed = [module_id for module_id in changed
+                                      if by_id[module_id].get('restart_policy') != 'dashboard_reload']
             new_raw = (json.dumps(proposed, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
             new_revision = _module_revision(new_raw)
             if changed:
@@ -1661,8 +1705,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             try:
                 with _DB_LOCK, _connect(db_path) as conn:
                     if changed:
-                        _set_setting(conn, 'modules_pending_restart', '1')
-                        _set_setting(conn, 'modules_applied_revision', old_revision)
+                        if server_restart_changed:
+                            _set_setting(conn, 'modules_pending_restart', '1')
+                            _set_setting(conn, 'modules_applied_revision', old_revision)
                         _set_setting(conn, 'modules_recovery_status', 'clean')
                         _set_setting(conn, 'modules_recovery_journal', '')
                     _audit(conn, session.get('user', ''), action, dict(action_detail, changed=changed,
@@ -1830,7 +1875,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                             if recovery != 'clean' else '')})
 
     @app.get('/api/p0/history')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_history():
         limit = _int_arg('limit', 50, 1, 200)
         with _connect(db_path) as conn:
@@ -2058,13 +2103,13 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         }
 
     @app.get('/api/p0/analytics/summary')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_analytics_summary():
         days = analytics_period_arg()
         return jsonify(analytics_data(days, 10))
 
     @app.get('/api/p0/analytics/players')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_analytics_players():
         days = analytics_period_arg()
         limit = analytics_limit_arg()
@@ -2491,7 +2536,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             _CALENDAR_RUN_LOCK.release()
 
     @app.get('/api/p0/players')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_players():
         limit = _int_arg('limit', 100, 1, 500)
         with _connect(db_path) as conn:
@@ -2500,7 +2545,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'players': players})
 
     @app.get('/api/p0/players/<int:pid>')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_player(pid):
         with _connect(db_path) as conn:
             player = conn.execute('SELECT * FROM players WHERE pid=?', (pid,)).fetchone()
@@ -2514,7 +2559,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'player': dict(player), 'results': results, 'incidents': incidents})
 
     @app.get('/api/p0/leaderboard')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_leaderboard():
         season_id = request.args.get('season_id', type=int)
         with _connect(db_path) as conn:
@@ -2530,14 +2575,14 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'season_id': season_id, 'leaderboard': leaderboard})
 
     @app.get('/api/p0/seasons')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_seasons():
         with _connect(db_path) as conn:
             seasons = [dict(row) for row in conn.execute('SELECT * FROM seasons ORDER BY starts_at DESC,id DESC')]
         return jsonify({'success': True, 'seasons': seasons})
 
     @app.post('/api/p0/seasons')
-    @p0_endpoint(mutate=True)
+    @p0_endpoint(mutate=True, requires_history=True)
     def p0_season_create():
         data = _json_body()
         name = _name(data.get('name'))
@@ -2554,7 +2599,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'id': season_id}), 201
 
     @app.post('/api/p0/seasons/<int:season_id>/activate')
-    @p0_endpoint(mutate=True)
+    @p0_endpoint(mutate=True, requires_history=True)
     def p0_season_activate(season_id):
         with _DB_LOCK, _connect(db_path) as conn:
             if not conn.execute('SELECT 1 FROM seasons WHERE id=?', (season_id,)).fetchone():
@@ -2565,7 +2610,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'season_id': season_id})
 
     @app.get('/api/p0/incidents')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_incidents():
         limit = _int_arg('limit', 100, 1, 500)
         race_id = request.args.get('race_id')
@@ -2578,7 +2623,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'incidents': incidents})
 
     @app.get('/api/p0/incidents/timeline')
-    @p0_endpoint
+    @p0_endpoint(requires_history=True)
     def p0_incidents_timeline():
         limit = _int_arg('limit', 100, 1, 500)
         race_id = request.args.get('race_id')
