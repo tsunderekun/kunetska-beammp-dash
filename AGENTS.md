@@ -109,18 +109,18 @@
 - P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
 - ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
 - Модульная система: `modules.json` + `modules.runtime`, вкладка «Модули», зависимости, аудит, пресеты. Реально отключаются `powerups` (после рестарта) и `history` (сразу, без рестарта); `time`, `hud`, `race`, `admin` пока всегда включены.
-- P0: пресеты, cut detection и ротация журнала сделаны. Осталась короткая дистанция для `drag`. `heat_final` и `figure8` отложены до P3.
+- P0 закрыт: пресеты, cut detection и ротация журнала сделаны. `drag` использует ручной/пресетный финиш; авто-геометрия короткой дистанции не делается. `heat_final` и `figure8` — P3.
 - Следующие модули на runtime-гейт: `time`, затем `hud`; `history` уже гейтится, `admin` не гейтится.
 - P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection, integrity модов и ручной bundle snapshot/rollback сделаны.
-- P2: Race now, календарь, таймлайн инцидентов и аналитика v1 сделаны; остался EN-хром/навигация.
+- P2 закрыт: Race now, календарь, таймлайн инцидентов, аналитика v1 и EN-навигация панели сделаны. EN — только навигация/заголовок; формы, HUD, чат и docs остаются русскими.
 
 ## Приоритеты
 
 Полный план — в `docs/roadmap.md`. Коротко:
 
-- P0 осталось: короткая дистанция для `drag`. `heat_final`/`figure8` — P3.
+- P0 закрыт. `drag` — ручной/пресетный финиш; `heat_final`/`figure8` — P3.
 - P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection, integrity модов и ручной bundle snapshot/rollback сделаны. Ghosting/синие флаги/contact auto-DQ — только после двухклиентского прототипа.
-- P2: Race now, календарь, таймлайн инцидентов и аналитика v1 сделаны; остался EN-хром/навигация. AI-грид и видео-клипы не строим: сервер BeamMP не симулирует физику, `.rpl` не видео.
+- P2 закрыт: Race now, календарь, таймлайн инцидентов, аналитика v1 и EN-навигация панели. AI-грид и видео-клипы не строим: сервер BeamMP не симулирует физику, `.rpl` не видео.
 - P3, в самом конце: `heat_final`/`figure8`, Telegram/Discord, Prometheus/Grafana, Docker/Pterodactyl.
 - Гейтинг модулей: `powerups` и `history` сделаны; `time` после ивентов, `hud` после разделения capability, `admin` не гейтится.
 
