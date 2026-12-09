@@ -10,3 +10,5 @@ active_pool.txt
 dashboard/data/
 dashboard/backups/
 *.sqlite3
+plugins/server/KunetskaEvents/modules.runtime
+plugins/server/KunetskaEvents/time_state.json

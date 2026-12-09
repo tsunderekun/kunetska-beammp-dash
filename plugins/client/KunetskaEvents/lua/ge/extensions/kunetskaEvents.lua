@@ -4086,7 +4086,7 @@ function M.onUpdate(dt)
     end
     updateRadarsAndTelemetry(dt)
     updateNightTrack(dt)
-    M._timeReportTick()
+    M._timeSyncTick()
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
     M._updateBoost(dt)
@@ -4606,12 +4606,9 @@ function M.ke_repair_checkpoint()
 end
 
 -- ================= TIME SYNC =================
--- Own time sync instead of ChronosMP. The server sends ke_time_set ("HH:MM");
--- the client applies it with ge_utils.setTimeOfDay and answers ke_time_request
--- with ke_time_report so the server can restore the day baseline.
+-- The server is authoritative. Clients request and apply snapshots only.
 M._timeState = M._timeState or {
-    reported = false,   -- a report was accepted by the server this session
-    spawnReported = false, -- first spawn after load already forced a report
+    synced = false,
     retryAt = 0,
     retries = 0,
 }
@@ -4623,82 +4620,75 @@ M._parseTimeOfDay = function(raw)
     return h, m
 end
 
--- Applies "HH:MM". Returns false for a malformed payload or a map without a
--- TimeOfDay object (main menu, mission still loading); never raises.
-function M.ke_time_set(raw)
+function M.ke_time_sync(raw)
     local ok, applied = pcall(function()
-        local h, m = M._parseTimeOfDay(raw)
-        if not h then return false end
-        if type(setTimeOfDay) ~= "function" then return false end
-        -- ge_utils.setTimeOfDay returns false when no TimeOfDay object exists.
-        if setTimeOfDay(string.format("%02d:%02d", h, m)) == false then return false end
-        -- ge_utils only moves the scene object. core_environment also refreshes
-        -- night lights, so let it re-apply the same normalized time. Best
-        -- effort only: the scene time is already set above.
-        if core_environment and core_environment.setTimeOfDay then
-            local normalized = ((h * 3600 + m * 60) / 86400 + 0.5) % 1
-            pcall(core_environment.setTimeOfDay, { time = normalized })
+        local hhmm, length, frozen = tostring(raw or ""):match("^(%d%d:%d%d)|(%d+)|([01])$")
+        local h, m = M._parseTimeOfDay(hhmm)
+        length = tonumber(length)
+        if not h or not length or (length ~= 900 and length ~= 1800 and length ~= 7200 and length ~= 86400) then return false end
+        hhmm = string.format("%02d:%02d", h, m)
+        local normalized = ((h * 60 + m) / 1440 + 0.5) % 1
+        local geoApplied = false
+        if ge_utils and type(ge_utils.setTimeOfDay) == "function" then
+            local callOk, result = pcall(ge_utils.setTimeOfDay, hhmm)
+            geoApplied = callOk and result ~= false
         end
+        local envApplied = false
+        if core_environment and type(core_environment.setTimeOfDay) == "function" then
+            local callOk, result = pcall(core_environment.setTimeOfDay, {
+                time = normalized, play = frozen ~= "1", dayLength = length
+            })
+            envApplied = callOk and result ~= false
+        end
+        if not (core_environment and type(core_environment.setTimeOfDay) == "function") then
+            pcall(function()
+                if TimeOfDay then
+                    TimeOfDay.time = normalized
+                    TimeOfDay.play = frozen ~= "1"
+                    geoApplied = true
+                end
+            end)
+        end
+        local wasApplied = geoApplied
+        if core_environment and type(core_environment.setTimeOfDay) == "function" then
+            wasApplied = envApplied
+        end
+        if not wasApplied then
+            M._timeState.synced = false
+            return false
+        end
+        M._timeState.synced, M._timeState.retryAt, M._timeState.retries = true, 0, 0
         return true
     end)
-    if not ok then logClientError("ke_time_set", applied) end
+    if not ok then logClientError("ke_time_sync", applied) end
     return ok and applied == true
 end
 
--- Sends "HH:MM" (getTimeOfDay(true) returns "HH:MM:SS"). False when the map
--- has no TimeOfDay yet or there is nobody to send to.
-function M.ke_time_report()
-    local text
-    local ok, err = pcall(function()
-        if type(getTimeOfDay) ~= "function" then return end
-        local raw = getTimeOfDay(true)
-        if type(raw) == "string" then text = raw:match("^(%d%d:%d%d)") end
-    end)
-    if not ok then
-        logClientError("ke_time_report", err)
-        return false
-    end
-    if not text or not TriggerServerEvent then return false end
-    local sent = pcall(TriggerServerEvent, "ke_time_report", text)
-    if sent then
-        M._timeState.reported = true
-        M._timeState.retryAt = 0
-        M._timeState.retries = 0
-    end
+M._requestTimeSync = function()
+    if not TriggerServerEvent then return false end
+    local sent = pcall(TriggerServerEvent, "ke_time_request", "")
+    if sent then M._timeState.retryAt = os.clock() + 3 end
     return sent
 end
 
-function M.ke_time_request()
-    M.ke_time_report()
-end
-
--- Retry until the map provides a TimeOfDay object, then stop polling. The
--- backoff drops to one attempt per 5 min after ~60 s so a menu-only session
--- never keeps asking.
-M._timeReportTick = function(force)
+M._timeSyncTick = function(force)
     local st = M._timeState
-    if st.reported and not force then return end
+    if st.synced and not force then return end
     local now = os.clock()
     if not force and now < (st.retryAt or 0) then return end
-    if M.ke_time_report() then
-        st.reported = true
-        return
-    end
     st.retries = (st.retries or 0) + 1
-    st.retryAt = now + ((st.retries >= 20) and 300 or 3)
+    M._requestTimeSync()
+    st.retryAt = now + 3
 end
 
--- BeamNG calls this from extensions.hook for every spawned vehicle. The first
--- spawn after load is the safe point to report: the map and TimeOfDay exist,
--- the player is in the world and BeamMP is connected.
-function M.onVehicleSpawned(vehicleID)
+function M.onClientStartMission()
     local ok, err = pcall(function()
         local st = M._timeState
-        if not st or st.spawnReported then return end
-        st.spawnReported = true
-        M._timeReportTick(true)
+        if not st then return end
+        st.synced, st.retries, st.retryAt = false, 0, 0
+        M._timeSyncTick(true)
     end)
-    if not ok then logClientError("onVehicleSpawned", err) end
+    if not ok then logClientError("onClientStartMission", err) end
 end
 
 -- ================= RACE FORMAT HUD =================
@@ -4782,13 +4772,11 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
-        addSafeHandler("ke_time_set", M.ke_time_set)
-        addSafeHandler("ke_time_request", M.ke_time_request)
+        addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
     end
-    -- First time report happens as soon as the scene has a TimeOfDay object.
-    -- Safe in the main menu: getTimeOfDay returns nil and the tick backs off.
-    M._timeReportTick()
+    -- Request immediately; onUpdate retries until the server sync arrives.
+    M._timeSyncTick(true)
 end
 
 M.ke_prepare = onPrepare

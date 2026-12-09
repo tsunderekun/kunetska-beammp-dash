@@ -281,11 +281,13 @@ def dashboard_guard():
             try:
                 if urlparse(origin).netloc != request.host:
                     if request.path.startswith('/api/p0/'):
-                        return jsonify({'success': False, 'error': 'Cross-origin request rejected'}), 403
+                        return jsonify({'success': False, 'error': 'Cross-origin request rejected',
+                                        'code': 'cross_origin', 'details': {}}), 403
                     return jsonify({'error': 'Cross-origin request rejected'}), 403
             except Exception:
                 if request.path.startswith('/api/p0/'):
-                    return jsonify({'success': False, 'error': 'Bad Origin'}), 403
+                    return jsonify({'success': False, 'error': 'Bad Origin',
+                                    'code': 'cross_origin', 'details': {}}), 403
                 return jsonify({'error': 'Bad Origin'}), 403
 
     if request.endpoint in ('login', 'static'):
@@ -305,7 +307,8 @@ def dashboard_guard():
         return None
     if request.path.startswith('/api/'):
         if request.path.startswith('/api/p0/'):
-            return jsonify({'success': False, 'error': 'Unauthorized'}), 401
+            return jsonify({'success': False, 'error': 'Unauthorized',
+                            'code': 'unauthorized', 'details': {}}), 401
         return jsonify({'error': 'Unauthorized', 'login': url_for('login')}), 401
     return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
 
@@ -343,7 +346,8 @@ def dashboard_error_handler(exc):
         code = exc.code or 500
         if request.path.startswith('/api/'):
             if request.path.startswith('/api/p0/'):
-                return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error'}), code
+                return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error',
+                                'code': 'http_error', 'details': {}}), code
             return jsonify({'error': exc.description or exc.name or 'HTTP error'}), code
         return exc
     try:
@@ -471,6 +475,10 @@ def get_server_process(force=False):
 
 EVENTS_STATE_STALE_SECONDS = 15
 
+# Day lengths accepted by SET_DAY_LENGTH and offered by the dashboard.
+TIME_DAY_LENGTH_DEFAULT = 1800
+TIME_DAY_LENGTH_OPTIONS = (900, 1800, 7200, 86400)
+
 
 def get_chronos_state():
     """Read time state published by KunetskaEvents, with freshness metadata."""
@@ -488,12 +496,24 @@ def get_chronos_state():
     raw_time = state.get('time')
     valid_time = isinstance(raw_time, str) and re.fullmatch(
         r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', raw_time) is not None
+    # The mod may explicitly report that the clocks are not initialised yet.
+    # A stale or malformed snapshot still wins over that flag.
+    available = bool(
+        valid_time and not stale
+        and _as_bool(state.get('time_available'), True)
+    )
+    frozen = _as_bool(state.get('time_frozen', state.get('frozen')), False)
+    day_length = _safe_int(
+        state.get('time_day_length', state.get('day_length')),
+        TIME_DAY_LENGTH_DEFAULT, 1)
     return {
         'time': raw_time if valid_time else '',
         'raw_time': 0,
-        'frozen': False,
+        'frozen': frozen,
+        'time_frozen': frozen,
+        'time_day_length': day_length,
         'players': 0,
-        'available': bool(valid_time and not stale),
+        'available': available,
         'stale': stale,
         'source': 'kunetska',
     }
@@ -1355,9 +1375,11 @@ def api_status():
         'uptime': proc['uptime'],
         'time': time_state.get('time', ''),
         'time_available': bool(time_state.get('available')),
+        'time_frozen': bool(time_state.get('time_frozen')),
+        'time_day_length': int(time_state.get('time_day_length') or TIME_DAY_LENGTH_DEFAULT),
         'time_source': time_state.get('source', 'kunetska'),
         'raw_time': time_state.get('raw_time', 0),
-        'frozen': time_state.get('frozen', False),
+        'frozen': time_state.get('time_frozen', False),
         'players': player_total,
         'players_source': players_source,
         'server_name': config.get('Name', 'BeamMP Server'),
@@ -1387,6 +1409,12 @@ def api_server_action():
         return jsonify({'error': 'Invalid action'}), 400
     try:
         run_beammp_service(action, check=True)
+        if action == 'restart':
+            try:
+                from .p0_backend import clear_modules_pending_restart
+            except ImportError:
+                from p0_backend import clear_modules_pending_restart
+            clear_modules_pending_restart()
         return jsonify({'success': True, 'action': action})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -1511,13 +1539,31 @@ def api_time():
         val = raw_val.strip()
         if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', val):
             return jsonify({'error': 'Неверное время. Ожидается HH:MM (00:00–23:59).'}), 400
-        if not send_events_cmd(f"SET_TIME|{val}"):
-            return jsonify({'error': 'Не удалось отправить команду времени'}), 500
-    elif action in ('freeze', 'unfreeze'):
-        return jsonify({'error': 'Заморозка времени не поддерживается синхронизацией KunetskaEvents.'}), 400
+        cmd = f"SET_TIME|{val}"
+    elif action == 'freeze':
+        cmd = 'TIME_FREEZE|1'
+    elif action == 'unfreeze':
+        cmd = 'TIME_FREEZE|0'
+    elif action == 'setdaylength':
+        raw_len = data.get('value')
+        day_length = None
+        if isinstance(raw_len, (str, int)) and not isinstance(raw_len, bool):
+            try:
+                day_length = int(str(raw_len).strip())
+            except (TypeError, ValueError, OverflowError):
+                day_length = None
+        if day_length not in TIME_DAY_LENGTH_OPTIONS:
+            return jsonify({
+                'error': 'Длина суток: допустимо 900, 1800, 7200 или 86400 секунд.'
+            }), 400
+        cmd = f"SET_DAY_LENGTH|{day_length}"
+    elif action == 'sync':
+        cmd = 'TIME_SYNC'
     else:
         return jsonify({'error': 'Unknown action'}), 400
-    return jsonify({'success': True, 'state': get_chronos_state()})
+    if not send_events_cmd(cmd):
+        return jsonify({'error': 'Не удалось отправить команду времени'}), 500
+    return jsonify({'success': True, 'action': action, 'state': get_chronos_state()})
 
 @app.route('/api/time/config', methods=['GET', 'POST'])
 def api_time_config():

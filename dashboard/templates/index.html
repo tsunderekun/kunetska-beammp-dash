@@ -1163,6 +1163,7 @@
       color: var(--text-muted);
       white-space: nowrap;
     }
+    .time-run-state[data-frozen="1"] { color: #fbbf24; }
 
     .time-step-btn-group {
       display: flex;
@@ -1228,6 +1229,45 @@
       background: #ffffff;
       border: 2px solid #2563eb;
       cursor: pointer;
+    }
+
+    .time-controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .time-control-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      padding: 12px;
+      min-width: 0;
+    }
+    .time-control-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .time-control-value {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #93c5fd;
+      word-break: break-word;
+    }
+    .time-control-value.is-frozen { color: #fbbf24; }
+    .time-control-block .input-field { width: 100%; }
+    .time-control-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #time-freeze-btn[aria-pressed="true"] {
+      border-color: #f59e0b;
+      color: #fbbf24;
     }
 
     /* Terminal */
@@ -1861,6 +1901,7 @@
       .time-clock-large { font-size: 42px; }
       .time-digits-box { gap: 12px; }
       .time-presets-grid { grid-template-columns: repeat(2, 1fr); }
+      .time-controls-grid { grid-template-columns: 1fr; }
 
       .filter-toolbar {
         flex-direction: column;
@@ -2062,6 +2103,11 @@
           <span>История и сезоны</span>
         </button>
 
+        <button type="button" class="nav-item" id="nav-tab-modules" role="tab" data-tab="modules" aria-selected="false" aria-controls="pane-modules" tabindex="-1" onclick="switchNavTab('modules')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="5"/></svg>
+          <span>Модули</span>
+        </button>
+
         <div class="nav-section-title" role="presentation">Контент и моды</div>
         <button type="button" class="nav-item" id="nav-tab-mods" role="tab" data-tab="mods" aria-selected="false" aria-controls="pane-mods" tabindex="-1" onclick="switchNavTab('mods')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
@@ -2186,13 +2232,57 @@
         </div>
       </section>
 
+      <section id="pane-modules" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-modules" aria-hidden="true">
+        <div class="card">
+          <div class="card-title">
+            <span>Модули KunetskaEvents</span>
+            <div class="p0-toolbar">
+              <span class="p0-total" id="p0-modules-revision">Реестр не загружен</span>
+              <button type="button" class="btn btn-sm" id="p0-modules-refresh">Обновить</button>
+            </div>
+          </div>
+          <div class="p0-warn" id="p0-modules-pending" role="status" hidden>
+            Изменения ожидают перезапуска сервера. Примените их явным действием «Рестарт» в панели.
+            Клиентский архив не изменяется этим переключателем; переподключение для обновления ZIP не требуется.
+            <button type="button" class="btn btn-sm" id="p0-modules-restart" onclick="serverAction('restart', this)">Перезапустить сервер</button>
+          </div>
+          <div class="p0-note" id="p0-modules-health" role="status" aria-live="polite"></div>
+          <div class="p0-bulk" id="p0-modules-bulk" hidden>
+            <label><input type="checkbox" id="p0-modules-select-all"> Выбрать модули</label>
+            <span id="p0-modules-selected">Выбрано: 0</span>
+            <div class="p0-toolbar">
+              <button type="button" class="btn btn-sm" id="p0-modules-enable-selected">Включить</button>
+              <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-modules-disable-selected">Выключить</button>
+            </div>
+          </div>
+          <div class="table-container p0-modules-table">
+            <table>
+              <thead><tr><th>Модуль</th><th>Сторона</th><th>Версия</th><th>Состояние</th><th>Здоровье</th><th>Перезапуск</th><th>Зависимости</th><th>Действие</th></tr></thead>
+              <tbody id="p0-modules-body"><tr class="p0-empty"><td colspan="8">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-modules-note" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Пресеты модулей</span></div>
+          <div class="p0-modules-presets">
+            <label class="p0-field" for="p0-modules-preset-select"><span>Сохранённые пресеты</span><select id="p0-modules-preset-select" class="input-field" aria-label="Сохранённый пресет модулей"><option value="">Нет пресетов</option></select></label>
+            <button type="button" class="btn btn-sm" id="p0-modules-preset-apply">Применить</button>
+            <label class="p0-field" for="p0-modules-preset-name"><span>Сохранить текущие флаги как</span><input id="p0-modules-preset-name" class="input-field" maxlength="40"></label>
+            <button type="button" class="btn btn-sm" id="p0-modules-preset-save">Сохранить пресет</button>
+          </div>
+          <div class="p0-note" id="p0-modules-presets-note" role="status" aria-live="polite"></div>
+          <div class="p0-hint">Операции меняют только флаги в modules.json. Runtime Lua не выгружается; все изменения применяются после рестарта.</div>
+        </div>
+      </section>
+
       <!-- ================= TAB: TIME OF DAY ================= -->
       <section id="pane-time" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-time" aria-hidden="true">
         <div class="card">
           <div class="card-title">
             <span>Время суток</span>
           </div>
-          <p class="panel-sub" style="margin-bottom: 16px;">Время суток через KunetskaEvents. ChronosMP не нужен.</p>
+          <p class="panel-sub" style="margin-bottom: 16px;">Время суток через KunetskaEvents: установка, заморозка и длина суток.</p>
 
           <!-- Time Hero Display -->
           <div class="time-hero">
@@ -2260,6 +2350,37 @@
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
               <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Сейчас: 12:00</span>
               <button class="btn btn-primary" onclick="applySliderTime()">Применить время</button>
+            </div>
+          </div>
+
+          <!-- Time sync controls -->
+          <div class="time-controls-grid">
+            <div class="time-control-block">
+              <div class="time-control-label">Ход времени</div>
+              <div class="time-control-row">
+                <button type="button" class="btn btn-sm" id="time-freeze-btn" aria-pressed="false"
+                        title="Остановить ход времени" onclick="toggleTimeFreeze(this)">Заморозить</button>
+                <span class="time-control-value" id="time-freeze-state">Время идёт</span>
+              </div>
+            </div>
+            <div class="time-control-block">
+              <label class="time-control-label" for="time-day-length">Длина суток</label>
+              <select class="input-field" id="time-day-length" onchange="setTimeDayLength(this.value, this)">
+                <option value="900">900 — быстро</option>
+                <option value="1800" selected>1800 — обычно</option>
+                <option value="7200">7200 — медленно</option>
+                <option value="86400">86400 — реальное время</option>
+              </select>
+              <div class="time-control-value" id="time-day-length-state">Сейчас: обычно (1800 с)</div>
+            </div>
+            <div class="time-control-block">
+              <div class="time-control-label">Рассылка клиентам</div>
+              <div class="time-control-row">
+                <button type="button" class="btn btn-sm" id="time-sync-btn"
+                        title="Разослать текущее время всем клиентам"
+                        onclick="syncTimeNow(this)">Синхронизировать</button>
+              </div>
+              <div class="time-control-value" id="time-sync-state">Текущее время всем клиентам</div>
             </div>
           </div>
         </div>
@@ -3386,6 +3507,13 @@
     // State
     let currentInGameTime = '12:00';
     let timeSliderDirty = false;
+    let currentTimeFrozen = false;
+    let currentTimeDayLength = 1800;
+    let currentTimeAvailable = true;
+    // Kept briefly after a successful command so a poll that still carries
+    // the previous snapshot cannot flip the toggle back under the user.
+    let timeFreezePendingUntil = 0;
+    let timeDayLengthPendingUntil = 0;
     let currentServerOnline = false;
     let currentServerPlayers = 0;
     let currentServerStale = false;
@@ -3562,8 +3690,9 @@
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
       if (tabId === 'fun') { fetchFunStatus(); }
-      if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
-      if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
+       if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
+       if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
+       if (tabId === 'modules' && window.P0) { window.P0.onShowModules(); }
 
       // On a phone the drawer should get out of the way after choosing a tab.
       closeMobileSidebar();
@@ -3736,14 +3865,29 @@
         const timeHero = document.getElementById('time-hero-clock');
         if (timeHero && !timeSliderDirty) timeHero.innerText = displayTime;
 
+        // Freeze and day length are owned by the mod but shown here.  A
+        // freshly sent command wins over the previous snapshot for a moment.
+        currentTimeAvailable = timeAvailable;
+        if (Date.now() >= timeFreezePendingUntil) {
+          currentTimeFrozen = d.time_frozen === true;
+        }
+        const polledDayLength = Number(d.time_day_length);
+        if (Date.now() >= timeDayLengthPendingUntil && polledDayLength > 0) {
+          currentTimeDayLength = polledDayLength;
+        }
+
         const runState = document.getElementById('time-run-state');
         if (runState) {
-          runState.innerText = timeAvailable ? 'Время идёт' : 'Время недоступно';
+          runState.innerText = !timeAvailable ? 'Время недоступно'
+            : (currentTimeFrozen ? 'Время заморожено' : 'Время идёт');
           runState.title = timeSource ? `Источник времени: ${timeSource}` : '';
           runState.dataset.source = timeSource || 'unknown';
+          runState.dataset.frozen = currentTimeFrozen ? '1' : '0';
         }
 
         if (timeAvailable) updatePhaseBadge(d.time);
+
+        renderTimeControls();
 
         // Keep the canonical Time slider and preview honest while the user is
         // not holding an unapplied selection.
@@ -3953,6 +4097,125 @@
       const m = (mins % 60).toString().padStart(2, '0');
       const ok = await setTimeVal(`${h}:${m}`);
       if (ok) updatePhaseBadge(`${h}:${m}`);
+    }
+
+    function timeDayLengthLabel(seconds) {
+      const labels = {900: 'быстро', 1800: 'обычно', 7200: 'медленно', 86400: 'реальное время'};
+      return labels[seconds] || `${seconds} с`;
+    }
+
+    function renderTimeControls() {
+      const freezeBtn = document.getElementById('time-freeze-btn');
+      if (freezeBtn) {
+        freezeBtn.innerText = currentTimeFrozen ? 'Разморозить' : 'Заморозить';
+        freezeBtn.setAttribute('aria-pressed', currentTimeFrozen ? 'true' : 'false');
+        freezeBtn.title = currentTimeFrozen ? 'Возобновить ход времени' : 'Остановить ход времени';
+      }
+      const freezeState = document.getElementById('time-freeze-state');
+      if (freezeState) {
+        freezeState.innerText = !currentTimeAvailable ? 'Время недоступно'
+          : (currentTimeFrozen ? 'Заморожено' : 'Время идёт');
+        freezeState.classList.toggle('is-frozen', currentTimeFrozen && currentTimeAvailable);
+      }
+      const select = document.getElementById('time-day-length');
+      if (select) {
+        const value = String(currentTimeDayLength);
+        // A value outside the four presets still stays visible instead of
+        // silently snapping the select to 1800.
+        if (!Array.from(select.options).some(o => o.value === value)) {
+          const opt = document.createElement('option');
+          opt.value = value;
+          opt.textContent = `${currentTimeDayLength} с`;
+          select.appendChild(opt);
+        }
+        select.value = value;
+      }
+      const dayLengthState = document.getElementById('time-day-length-state');
+      if (dayLengthState) {
+        dayLengthState.innerText = `Сейчас: ${timeDayLengthLabel(currentTimeDayLength)} (${currentTimeDayLength} с)`;
+      }
+    }
+
+    async function toggleTimeFreeze(btn) {
+      const action = currentTimeFrozen ? 'unfreeze' : 'freeze';
+      return withBusy(btn, async () => {
+        try {
+          const d = await api('/api/time', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action}),
+            timeout: 15000
+          });
+          if (!d.success) return;
+          currentTimeFrozen = action === 'freeze';
+          timeFreezePendingUntil = Date.now() + 4000;
+          renderTimeControls();
+          const runState = document.getElementById('time-run-state');
+          if (runState) {
+            runState.innerText = !currentTimeAvailable ? 'Время недоступно'
+              : (currentTimeFrozen ? 'Время заморожено' : 'Время идёт');
+            runState.dataset.frozen = currentTimeFrozen ? '1' : '0';
+          }
+          toast(currentTimeFrozen ? 'Время заморожено' : 'Время снова идёт', 'success');
+          updateStatus();
+        } catch (e) {
+          toast(`Ошибка управления временем: ${e.message}`, 'error');
+        }
+      });
+    }
+
+    async function setTimeDayLength(value, selectEl) {
+      const seconds = Number(value);
+      const allowed = [900, 1800, 7200, 86400];
+      if (!allowed.includes(seconds)) {
+        toast('Длина суток: допустимо 900, 1800, 7200 или 86400 секунд.', 'error');
+        renderTimeControls();
+        return;
+      }
+      return withBusy(selectEl, async () => {
+        try {
+          const d = await api('/api/time', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: 'setdaylength', value: seconds}),
+            timeout: 15000
+          });
+          if (!d.success) return;
+          currentTimeDayLength = seconds;
+          timeDayLengthPendingUntil = Date.now() + 4000;
+          renderTimeControls();
+          toast(`Длина суток: ${timeDayLengthLabel(seconds)}`, 'success');
+          updateStatus();
+        } catch (e) {
+          // The server kept the old length; put the select back.
+          renderTimeControls();
+          toast(`Ошибка длины суток: ${e.message}`, 'error');
+        }
+      });
+    }
+
+    async function syncTimeNow(btn) {
+      return withBusy(btn, async () => {
+        const stateEl = document.getElementById('time-sync-state');
+        try {
+          const d = await api('/api/time', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: 'sync'}),
+            timeout: 15000
+          });
+          if (!d.success) return;
+          if (stateEl) {
+            const stamp = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+            stateEl.innerText = `Синхронизировано в ${stamp}`;
+          }
+          toast('Текущее время отправлено клиентам', 'success');
+          updateStatus();
+        } catch (e) {
+          if (stateEl) stateEl.innerText = 'Синхронизация не удалась';
+          toast(`Ошибка синхронизации: ${e.message}`, 'error');
+        }
+      });
     }
 
     // ================= MAPS LOGIC =================

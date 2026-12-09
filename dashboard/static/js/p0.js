@@ -32,6 +32,9 @@
     incidentKind: '',
     backups: [],
     schedules: [],
+    modules: [],
+    moduleRevision: '',
+    modulePresets: [],
     busy: {}
   };
 
@@ -250,6 +253,7 @@
     p0RenderRoleBadge();
     p0RenderBackups(state.backups);
     p0RenderSchedules(state.schedules);
+    p0RenderModules(state.modules);
   }
 
   // The activate button is disabled by role AND by season state, so its
@@ -708,6 +712,168 @@
         '</td>' +
         '</tr>';
     }).join('');
+  }
+
+  function p0ModuleSide(module) {
+    var sides = [];
+    if (module.server) sides.push('сервер');
+    if (module.client) sides.push('клиент');
+    return sides.length ? sides.join(' + ') : 'панель';
+  }
+
+  function p0RenderModules(modules) {
+    var body = $('p0-modules-body');
+    if (!body) return;
+    modules = Array.isArray(modules) ? modules : [];
+    state.modules = modules;
+    var admin = state.roleKnown && state.role === 'admin';
+    var bulk = $('p0-modules-bulk');
+    if (bulk) bulk.hidden = !admin;
+    if (!modules.length) {
+      body.innerHTML = p0EmptyRow(8, 'Список модулей недоступен.');
+      return;
+    }
+    body.innerHTML = modules.map(function (module) {
+      var requires = (module.requires || []).map(function (item) {
+        return item.id + (item.range || item.version ? ' ' + (item.range || item.version) : '') +
+          (item.state === 'missing' ? ' (не выполнено)' : '');
+      }).join(', ') || '—';
+      var dependents = (module.dependents || []).filter(function (id) {
+        return modules.some(function (candidate) { return candidate.id === id && candidate.enabled; });
+      });
+      if (dependents.length) requires += ' · используют: ' + dependents.join(', ');
+      var health = String(module.health || (module.enabled ? 'enabled' : 'disabled'));
+      var healthState = health;
+      var stateLabel = module.optional === false ? 'Всегда включён' : (module.enabled ? 'Включён' : 'Выключен');
+      if (health === 'pending_restart') health = 'Ожидает перезапуска';
+      var action = module.enabled ? 'disable' : 'enable';
+      var canToggle = module.id === 'powerups' && module.optional === true;
+      return '<tr>' +
+        '<td><strong>' + p0Esc(module.name || module.id) + '</strong><span class="p0-module-id">' + p0Esc(module.id) + '</span></td>' +
+        '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(module.version || '—') + '</td>' +
+        '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + stateLabel + '</span></td>' +
+        '<td><span class="p0-module-health" data-health="' + p0Esc(healthState) + '">' + p0Esc(health) + '</span></td>' +
+        '<td>' + p0Esc(module.restart_policy || '—') + '</td>' +
+        '<td class="p0-module-deps">' + p0Esc(requires) + '</td>' +
+        '<td class="p0-actions">' + (canToggle ?
+          (admin ? '<button type="button" class="btn btn-sm" data-p0-action="module-toggle" data-id="' + p0Esc(module.id) + '" data-action="' + action + '">' + (module.enabled ? 'Выключить' : 'Включить') + '</button>' : '<span class="p0-dim">Только чтение</span>') :
+          '<span class="p0-dim"' + (module.id === 'core' ? '' : ' title="runtime gating not implemented yet"') + '>' + (module.optional === false ? 'Всегда включён' : 'Нет переключателя') + '</span>') +
+          (admin && canToggle ? '<label class="p0-module-select"><input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="Выбрать ' + p0Esc(module.name || module.id) + '"> Выбрать</label>' : '') +
+        '</td>' +
+        '</tr>';
+    }).join('');
+    p0UpdateModuleSelection();
+  }
+
+  function p0UpdateModuleSelection() {
+    var selected = document.querySelectorAll('[data-module-select]:checked');
+    var label = $('p0-modules-selected');
+    if (label) label.textContent = 'Выбрано: ' + selected.length;
+    var all = $('p0-modules-select-all');
+    if (all) {
+      var boxes = document.querySelectorAll('[data-module-select]');
+      all.checked = boxes.length > 0 && selected.length === boxes.length;
+      all.indeterminate = selected.length > 0 && selected.length < boxes.length;
+    }
+  }
+
+  function p0LoadModulePresets() {
+    return p0Api('/api/p0/modules/presets').then(function (data) {
+      state.modulePresets = p0Array(data, ['presets']);
+      var select = $('p0-modules-preset-select');
+      if (select) {
+        select.innerHTML = state.modulePresets.length ? state.modulePresets.map(function (preset) {
+          return '<option value="' + p0Esc(preset.name) + '">' + p0Esc(preset.name) + '</option>';
+        }).join('') : '<option value="">Нет пресетов</option>';
+      }
+      var admin = state.roleKnown && state.role === 'admin';
+      ['p0-modules-preset-apply', 'p0-modules-preset-save'].forEach(function (id) {
+        var button = $(id);
+        if (button) button.disabled = !admin || (id.indexOf('apply') >= 0 && !state.modulePresets.length);
+      });
+    }).catch(function (err) {
+      p0Fail('p0-modules-presets-note', err, 'Пресеты');
+    });
+  }
+
+  function p0LoadModules() {
+    return p0Guard('modules', function () {
+      return Promise.all([p0Api('/api/p0/modules'), p0Api('/api/p0/modules/health')]).then(function (values) {
+        var data = values[0];
+        var health = values[1];
+        state.moduleRevision = data.revision || '';
+        var revision = $('p0-modules-revision');
+        if (revision) revision.textContent = data.revision || 'Revision недоступна';
+        var pending = $('p0-modules-pending');
+        if (pending) pending.hidden = !data.pending_restart;
+        var healthNote = $('p0-modules-health');
+        if (healthNote) {
+          healthNote.textContent = health.status === 'ok' ? 'Реестр и зависимости в порядке.' :
+            (health.errors && health.errors.length ? health.errors.map(function (item) { return item.error; }).join('; ') : 'Состояние: ' + health.status);
+          healthNote.className = 'p0-note' + (health.status === 'ok' ? ' is-ok' : ' is-warn');
+        }
+        p0RenderModules(data.modules || []);
+        p0SetNote('p0-modules-note', '', '');
+        return p0LoadModulePresets();
+      }).catch(function (err) {
+        var body = $('p0-modules-body');
+        if (body) body.innerHTML = p0EmptyRow(8, 'Не удалось прочитать реестр модулей.');
+        p0Fail('p0-modules-note', err, 'Модули');
+      });
+    });
+  }
+
+  function p0ModuleChange(ids, action, button) {
+    if (!state.roleKnown || state.role !== 'admin') {
+      p0Toast('Переключение модулей доступно только роли admin', 'error');
+      return Promise.resolve();
+    }
+    var unsupported = ids.filter(function (id) {
+      return !state.modules.some(function (module) {
+        return module.id === id && module.id === 'powerups' && module.optional === true;
+      });
+    });
+    if (unsupported.length) {
+      p0Toast('Переключать можно только модуль «Бонусы и свободная езда».', 'error');
+      return Promise.resolve();
+    }
+    var selected = state.modules.filter(function (module) { return ids.indexOf(module.id) >= 0; });
+    var affected = [];
+    var prerequisites = [];
+    selected.forEach(function (module) {
+      if (action === 'enable') (module.requires || []).forEach(function (item) {
+        if (prerequisites.indexOf(item.id) < 0) prerequisites.push(item.id);
+      });
+      if (action === 'disable') (module.dependents || []).forEach(function (id) {
+        if (state.modules.some(function (candidate) { return candidate.id === id && candidate.enabled; }) && affected.indexOf(id) < 0) affected.push(id);
+      });
+    });
+    var client = selected.some(function (module) { return module.client; });
+    var lines = ['Изменить: ' + selected.map(function (module) { return module.name || module.id; }).join(', ') + '.',
+      'Обязательные зависимости: ' + (prerequisites.length ? prerequisites.join(', ') : 'нет') + '.',
+      'Активные зависимые модули: ' + (affected.length ? affected.join(', ') : 'нет') + '.',
+      'Требуется перезапуск сервера; автоматического рестарта не будет.',
+      'Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.' + (client ? ' Меняется client capability в manifest.' : '')];
+    return p0Confirm({ title: action === 'enable' ? 'Включить модули?' : 'Выключить модули?',
+      text: lines.join('\n'), okLabel: action === 'enable' ? 'Включить' : 'Выключить' }).then(function (ok) {
+      if (!ok) return null;
+      var path, payload;
+      if (ids.length === 1) {
+        path = '/api/p0/modules/' + encodeURIComponent(ids[0]) + '/' + action;
+        payload = {};
+      } else {
+        path = '/api/p0/modules/bulk';
+        payload = { action: action, ids: ids };
+      }
+      return p0Busy(button, function () {
+        return p0Api(path, p0JsonBody(payload)).then(function (data) {
+          if (data.pending_restart) p0SetNote('p0-modules-note', 'Сохранено. Ожидает перезапуска.', 'warn');
+          p0Toast('Флаги модулей сохранены. Ожидает перезапуска.', 'success');
+          return p0LoadModules();
+        }).catch(function (err) { p0Fail('p0-modules-note', err, 'Изменение модулей', true); });
+      });
+    });
   }
 
   /* --------------------------------------------------------------- loading */
@@ -1394,6 +1560,63 @@
       auditRefresh.addEventListener('click', function () { p0LoadAudit(); });
     }
 
+    var modulesRefresh = $('p0-modules-refresh');
+    if (modulesRefresh) modulesRefresh.addEventListener('click', p0LoadModules);
+    var moduleBulkAll = $('p0-modules-select-all');
+    if (moduleBulkAll) moduleBulkAll.addEventListener('change', function () {
+      document.querySelectorAll('[data-module-select]').forEach(function (checkbox) { checkbox.checked = moduleBulkAll.checked; });
+      p0UpdateModuleSelection();
+    });
+    var modulesBody = $('p0-modules-body');
+    if (modulesBody) modulesBody.addEventListener('change', function (event) {
+      if (event.target && event.target.matches('[data-module-select]')) p0UpdateModuleSelection();
+    });
+    var enableSelected = $('p0-modules-enable-selected');
+    if (enableSelected) enableSelected.addEventListener('click', function () {
+      var ids = Array.from(document.querySelectorAll('[data-module-select]:checked')).map(function (item) { return item.getAttribute('data-module-select'); });
+      if (ids.length) p0ModuleChange(ids, 'enable', enableSelected);
+    });
+    var disableSelected = $('p0-modules-disable-selected');
+    if (disableSelected) disableSelected.addEventListener('click', function () {
+      var ids = Array.from(document.querySelectorAll('[data-module-select]:checked')).map(function (item) { return item.getAttribute('data-module-select'); });
+      if (ids.length) p0ModuleChange(ids, 'disable', disableSelected);
+    });
+    var presetSave = $('p0-modules-preset-save');
+    if (presetSave) presetSave.addEventListener('click', function () {
+      if (!state.roleKnown || state.role !== 'admin') return;
+      var name = ($('p0-modules-preset-name').value || '').trim();
+      if (!name) { p0SetNote('p0-modules-presets-note', 'Укажите имя пресета.', 'warn'); return; }
+      var flags = {};
+      state.modules.forEach(function (module) {
+        if (module.optional === true && module.id === 'powerups') flags[module.id] = !!module.enabled;
+      });
+      p0Busy(presetSave, function () {
+        return p0Api('/api/p0/modules/presets', p0JsonBody({ name: name, flags: flags })).then(function () {
+          p0SetNote('p0-modules-presets-note', 'Пресет сохранён.', 'ok');
+          return p0LoadModulePresets();
+        }).catch(function (err) { p0Fail('p0-modules-presets-note', err, 'Сохранение пресета', true); });
+      });
+    });
+    var presetApply = $('p0-modules-preset-apply');
+    if (presetApply) presetApply.addEventListener('click', function () {
+      var select = $('p0-modules-preset-select');
+      var name = select && select.value;
+      if (!name || !state.roleKnown || state.role !== 'admin') return;
+      var preset = state.modulePresets.find(function (item) { return item.name === name; });
+      var ids = preset && preset.flags ? Object.keys(preset.flags).filter(function (id) {
+        return state.modules.some(function (module) { return module.id === id && module.id === 'powerups' && module.optional === true; });
+      }) : [];
+      p0Confirm({ title: 'Применить пресет?', text: 'Изменятся флаги: ' + ids.join(', ') + '. Требуется перезапуск сервера. Клиентский архив не изменяется.', okLabel: 'Применить' }).then(function (ok) {
+        if (!ok) return;
+        p0Busy(presetApply, function () {
+          return p0Api('/api/p0/modules/presets/' + encodeURIComponent(name) + '/apply', p0JsonBody({})).then(function (data) {
+            p0SetNote('p0-modules-note', data.pending_restart ? 'Пресет применён. Ожидает перезапуска.' : 'Флаги не изменились.', 'warn');
+            return p0LoadModules();
+          }).catch(function (err) { p0Fail('p0-modules-note', err, 'Применение пресета', true); });
+        });
+      });
+    });
+
     var profileClose = $('p0-profile-close');
     if (profileClose) {
       profileClose.addEventListener('click', p0CloseProfile);
@@ -1460,6 +1683,8 @@
         p0DeleteSchedule(el.getAttribute('data-id'), el);
       } else if (action === 'save-role') {
         p0SaveRole(el.getAttribute('data-user'), el);
+      } else if (action === 'module-toggle') {
+        p0ModuleChange([el.getAttribute('data-id')], el.getAttribute('data-action'), el);
       }
     });
   }
@@ -1481,6 +1706,10 @@
     p0LoadAudit();
   }
 
+  function p0OnShowModules() {
+    p0LoadModules();
+  }
+
   function p0Init() {
     var userEl = $('p0-current-user');
     state.user = userEl ? (userEl.textContent || '').trim() : '';
@@ -1492,6 +1721,7 @@
   window.P0 = {
     onShowHistory: p0OnShowHistory,
     onShowSystem: p0OnShowSystem,
+    onShowModules: p0OnShowModules,
     openProfile: p0OpenProfile,
     refreshRole: p0LoadRbac,
     _state: state

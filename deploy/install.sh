@@ -62,6 +62,9 @@ echo "[3/5] Installing KunetskaEvents server & client mods..."
 mkdir -p "$BEAMMP_DIR/Resources/Server/KunetskaEvents"
 mkdir -p "$BEAMMP_DIR/Resources/Client"
 cp "$REPO_DIR/plugins/server/KunetskaEvents/main.lua" "$BEAMMP_DIR/Resources/Server/KunetskaEvents/main.lua"
+if [ -f "$REPO_DIR/plugins/server/KunetskaEvents/modules.json" ]; then
+  cp "$REPO_DIR/plugins/server/KunetskaEvents/modules.json" "$BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.json"
+fi
 
 (
   cd "$REPO_DIR/plugins/client/KunetskaEvents"

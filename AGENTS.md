@@ -73,13 +73,15 @@
 ## Структура
 
 - `dashboard/app.py` — Flask backend, API, PAM, файловый мост.
-- `dashboard/p0_backend.py` — SQLite, история/профили/сезоны, манифест модов, бэкапы, расписания, RBAC, аудит.
+- `dashboard/p0_backend.py` — SQLite, история/профили/сезоны, манифест модов, модули, бэкапы, расписания, RBAC, аудит.
 - `dashboard/templates/index.html` — панель.
 - `dashboard/templates/login.html` — вход.
 - `dashboard/static/css/tokens.css` — палитра и компоненты.
 - `dashboard/static/js/p0.js` — вкладки «История» и «Система».
 - `docs/contracts/p0.md` — интерфейсы P0.
 - `plugins/server/KunetskaEvents/main.lua` — серверный мод.
+- `plugins/server/KunetskaEvents/modules.json` — реестр модулей.
+- `plugins/server/KunetskaEvents/modules.runtime` — runtime-флаги для Lua (генерируется панелью).
 - `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` — клиентская логика.
 - `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.vue` — HUD.
 - `plugins/client/KunetskaEvents/settings/inputmaps/keyboard_kunetska.diff` — биндинг буста.
@@ -103,9 +105,11 @@
 
 - Релиз `v1.0.0`, документация разложена по `docs/`.
 - Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды, радары.
-- P0-ядро сделано: свой time sync, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
-- ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP.
+- P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
+- ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
+- Модульная система: `modules.json` + `modules.runtime`, вкладка «Модули», зависимости, аудит, пресеты. Реально отключается только `powerups`; остальные пока «Всегда включён».
 - Осталось из P0: пресеты рейс-директора, детект срезки (`cut`), полный `heat_final`/`figure8`, короткая дистанция для `drag`, ротация `events.ndjson`.
+- Следующие модули на runtime-гейт: `time`, затем `hud`/`history`/`admin`.
 - Слабые места P1: ghosting/синие флаги/лимит ресетов/ready-check, crash-loop detection, свой mod update/rollback.
 
 ## Приоритеты

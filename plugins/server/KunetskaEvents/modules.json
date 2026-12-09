@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "bundle_version": "1.0.0",
+  "modules": [
+    {
+      "id": "core",
+      "name": "Ядро",
+      "version": "1.0.0",
+      "server": true,
+      "client": true,
+      "enabled": true,
+      "requires": [],
+      "optional": false,
+      "restart_policy": "server_restart",
+      "settings": {"events_enabled": true},
+      "state_files": ["/tmp/kunetska_events_state.json", "/tmp/kunetska_events.ndjson"]
+    },
+    {
+      "id": "race",
+      "name": "Заезды",
+      "version": "1.0.0",
+      "server": true,
+      "client": true,
+      "enabled": true,
+      "requires": [{"id": "core", "version": ">=1.0.0,<2.0.0"}],
+      "optional": false,
+      "note": "runtime gating not implemented yet",
+      "restart_policy": "server_restart_and_client_reconnect",
+      "settings": {"finish_timeout": 30},
+      "state_files": ["active_pool.txt", "finish_point.txt", "/tmp/kunetska_events_state.json"]
+    },
+    {
+      "id": "time",
+      "name": "Время суток",
+      "version": "1.0.0",
+      "server": true,
+      "client": true,
+      "enabled": true,
+      "requires": [{"id": "core", "version": ">=1.0.0,<2.0.0"}],
+      "optional": false,
+      "note": "runtime gating not implemented yet",
+      "restart_policy": "server_restart_and_client_reconnect",
+      "settings": {"time_sync": true},
+      "state_files": ["/tmp/kunetska_events_state.json", "time_state.json"]
+    },
+    {
+      "id": "powerups",
+      "name": "Бонусы и свободная езда",
+      "version": "1.0.0",
+      "server": true,
+      "client": true,
+      "enabled": true,
+      "requires": [{"id": "core", "version": ">=1.0.0,<2.0.0"}],
+      "optional": true,
+      "restart_policy": "server_restart_and_client_reconnect",
+      "settings": {"powerup_mode": "arcade", "balance_enabled": true},
+      "state_files": ["fun_settings.txt", "/tmp/kunetska_fun_state.json"]
+    },
+    {
+      "id": "hud",
+      "name": "HUD и интерфейс клиента",
+      "version": "1.0.0",
+      "server": false,
+      "client": true,
+      "enabled": true,
+      "requires": [{"id": "core", "version": ">=1.0.0,<2.0.0"}],
+      "optional": false,
+      "note": "runtime gating not implemented yet",
+      "restart_policy": "server_restart_and_client_reconnect",
+      "settings": {"leaderboard_enabled": true},
+      "state_files": []
+    },
+    {
+      "id": "history",
+      "name": "История и статистика",
+      "version": "1.0.0",
+      "server": false,
+      "client": false,
+      "enabled": true,
+      "requires": [],
+      "optional": false,
+      "note": "runtime gating not implemented yet",
+      "restart_policy": "dashboard_reload",
+      "settings": {"ingest_enabled": true},
+      "state_files": ["/tmp/kunetska_events.ndjson", "dashboard/data/kunetska.db"]
+    },
+    {
+      "id": "admin",
+      "name": "Управление и доступ",
+      "version": "1.0.0",
+      "server": false,
+      "client": false,
+      "enabled": true,
+      "requires": [],
+      "optional": false,
+      "note": "runtime gating not implemented yet",
+      "restart_policy": "dashboard_reload",
+      "settings": {"rbac_enabled": true, "audit_enabled": true},
+      "state_files": ["dashboard/data/kunetska.db"]
+    }
+  ]
+}

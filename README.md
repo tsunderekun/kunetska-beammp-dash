@@ -37,6 +37,7 @@ sudo systemctl restart beammp
 | [Клиентский мод и HUD](docs/client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
 | [Команды в игре](docs/commands.md) | Чат-команды заездов, радаров и мини-игр |
 | [UI-аудит](docs/ui-audit.md) | Playwright-проверка вёрстки и доступности |
+| [Архитектура](docs/architecture/modules.md) | Модули, границы и toggle-модель |
 | [Планы](docs/roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [Анкета настроек](docs/friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 

@@ -31,7 +31,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 1. Ставит пакеты `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
 2. Копирует панель в `DASHBOARD_DIR`: `app.py`, шаблоны, статику, `requirements.txt`, данные мощности и коробок передач, скрипт UI-аудита.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
-4. Копирует серверный мод в `Resources/Server/KunetskaEvents/main.lua`.
+4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`.
 5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`.
 6. Добавляет sudoers-правило на `systemctl start`, `stop` и `restart` для сервиса BeamMP.
 7. Создаёт и запускает `beammp-dashboard.service`.

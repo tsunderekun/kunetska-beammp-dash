@@ -5,6 +5,7 @@
 --   /tmp/kunetska_events_state.json
 
 local PLUGIN_DIR = "Resources/Server/KunetskaEvents"
+local MODULE_FLAGS_FILE = PLUGIN_DIR .. "/modules.runtime"
 local POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
 local SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
 local LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
@@ -12,12 +13,48 @@ local RADARS_FILE = PLUGIN_DIR .. "/radars.txt"
 local RADAR_STATS_FILE = "/tmp/kunetska_radar_stats.json"
 local CMD_FILE   = "/tmp/kunetska_events_cmd.txt"
 local STATE_FILE = "/tmp/kunetska_events_state.json"
+local TIME_STATE_FILE = PLUGIN_DIR .. "/time_state.json"
 local FUN_SETTINGS_FILE = PLUGIN_DIR .. "/fun_settings.txt"
 local FUN_STATE_FILE = "/tmp/kunetska_fun_state.json"
 local PLAYERS_FILE = "/tmp/kunetska_players.json"
 local FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 local NIGHT_TIME = "00:00"
 local EVENING_TIME = "18:30"
+
+local moduleFlags = {
+    core = true,
+    race = true,
+    time = true,
+    powerups = true,
+    hud = true,
+    history = true,
+    admin = true,
+}
+
+local function loadModuleFlags()
+    local f = io.open(MODULE_FLAGS_FILE, "r")
+    if f then
+        for line in f:lines() do
+            line = line:gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+            local id = line:match("^([%w_]+)")
+            local rawValue = line:match("^[%w_]+=(.*)$")
+            if id and moduleFlags[id] ~= nil then
+                -- A malformed value is fail-open for that module.
+                if rawValue == "0" then
+                    moduleFlags[id] = false
+                else
+                    moduleFlags[id] = true
+                end
+            end
+        end
+        f:close()
+    end
+    -- These modules are mandatory regardless of the runtime projection.
+    moduleFlags.core = true
+    moduleFlags.race = true
+end
+
+loadModuleFlags()
 
 local FALLBACK_POOL = {
     { model = "covet",     name = "Ibishu Covet",         configs = {} },
@@ -54,9 +91,8 @@ local state = {
     race_start_time = 0,
     grace_until = 0,
     participants = {},      -- [pid] = { name=..., finished=false, finish_time=nil, place=nil, resets=0, disq=false, dist=nil }
-    taken_powerups = {},    -- [powerupId] = pid (shared pickups per race)
-    base_time = nil,        -- HH:MM reported by a client or set manually
-    current_time = nil,     -- last HH:MM applied/observed by this plugin
+    taken_powerups = moduleFlags.powerups and {} or nil, -- [powerupId] = pid (shared pickups per race)
+    current_time = nil,     -- computed authoritative HH:MM
     pending_time_event = nil,
     pending_time_restore = false,
     night_until = nil,      -- temporary night event end time
@@ -87,13 +123,13 @@ local state = {
     finish_warned = {},     -- countdown thresholds already announced
     finish_warn_steps = {}, -- thresholds selected for the current deadline
     proposal = nil,         -- player-proposed random race: { active, votes, ... }
-    powerups_enabled = true,
-    powerup_mode = "arcade",
+    powerups_enabled = moduleFlags.powerups,
+    powerup_mode = moduleFlags.powerups and "arcade" or "off",
     repair_mode = "disq",
     dnf_broken = true,
     checkpoints_enabled = false,
     checkpoints_default = false,
-    balance_enabled = true,
+    balance_enabled = moduleFlags.powerups,
     sabotage_target = "top_self",
     finish_radius = 15,
     froam_enabled = false,
@@ -208,10 +244,101 @@ local function validTime(value)
     return string.format("%02d:%02d", hh, mm)
 end
 
-local beginPendingTimeEvent
-local setTime
+local writeStateJson
+local function currentClockTime() end
+local timeState = { base_todo = nil, base_epoch = nil, day_length = 1800, frozen = false, override = nil }
+local function timeToTodo(value)
+    local time = validTime(value)
+    if not time then return nil end
+    local hh, mm = time:match("^(%d%d):(%d%d)$")
+    return ((tonumber(hh) * 60 + tonumber(mm)) / 1440 + 0.5) % 1
+end
 
-local function writeStateJson()
+local function todoToTime(todo)
+    local minutes = math.floor((((todo + 0.5) % 1) * 1440) + 0.5) % 1440
+    return string.format("%02d:%02d", math.floor(minutes / 60), minutes % 60)
+end
+
+local function baseTodoNow()
+    if timeState.base_todo == nil then return nil end
+    if timeState.frozen then return timeState.base_todo end
+    return (timeState.base_todo + (os.time() - (timeState.base_epoch or os.time())) / (timeState.day_length or 1800)) % 1
+end
+
+local function nowTodo()
+    if timeState.override then return timeToTodo(timeState.override) end
+    return baseTodoNow()
+end
+
+currentClockTime = function()
+    local todo = nowTodo()
+    return todo and todoToTime(todo) or nil
+end
+
+local function persistTimeState()
+    if timeState.base_todo == nil or not timeState.base_epoch then return end
+    local tmp = TIME_STATE_FILE .. ".tmp"
+    local f = io.open(tmp, "w")
+    if not f then return end
+    f:write(string.format('{"base_todo":%.9f,"base_epoch":%d,"day_length":%d,"frozen":%s}\n',
+        timeState.base_todo, timeState.base_epoch, timeState.day_length, tostring(timeState.frozen == true)))
+    f:close()
+    os.rename(tmp, TIME_STATE_FILE)
+end
+
+local function loadTimeState()
+    local f = io.open(TIME_STATE_FILE, "r")
+    if f then
+        local raw = f:read("*all") or ""
+        f:close()
+        local todo = tonumber(raw:match('"base_todo"%s*:%s*([%d%.%-]+)'))
+        local epoch = tonumber(raw:match('"base_epoch"%s*:%s*(%d+)'))
+        local length = tonumber(raw:match('"day_length"%s*:%s*(%d+)'))
+        local frozenValue = raw:match('"frozen"%s*:%s*(%a+)')
+        local frozen = frozenValue == "true"
+        local validLength = length == 900 or length == 1800 or length == 7200 or length == 86400
+        if todo and todo >= 0 and todo < 1 and epoch and epoch > 0
+            and validLength and (frozenValue == "true" or frozenValue == "false") then
+            timeState.base_todo = todo
+            timeState.base_epoch = epoch
+            timeState.day_length = length
+            timeState.frozen = frozen
+            if not frozen then timeState.base_todo = (todo + (os.time() - epoch) / timeState.day_length) % 1 end
+            timeState.base_epoch = os.time()
+            persistTimeState()
+            return
+        end
+    end
+    timeState.base_todo = timeToTodo("12:00")
+    timeState.base_epoch = os.time()
+    timeState.day_length = 1800
+    timeState.frozen = false
+    timeState.override = nil
+    persistTimeState()
+end
+
+local function broadcastTime(playerID)
+    local current = currentClockTime()
+    if not current then return end
+    state.current_time = current
+    local payload = string.format("%s|%d|%d", current, timeState.day_length, timeState.frozen and 1 or 0)
+    MP.TriggerClientEvent(playerID or -1, "ke_time_sync", payload)
+end
+
+local function setClockTime(value)
+    local todo = timeToTodo(value)
+    if not todo then return false end
+    timeState.base_todo, timeState.base_epoch, timeState.override = todo, os.time(), nil
+    state.current_time = validTime(value)
+    persistTimeState()
+    broadcastTime(-1)
+    writeStateJson()
+    return true
+end
+
+local beginPendingTimeEvent
+
+writeStateJson = function()
     local tmpFile = STATE_FILE .. ".tmp"
     local f = io.open(tmpFile, "w")
     if not f then return end
@@ -257,15 +384,19 @@ local function writeStateJson()
             math.max(0, math.ceil((pr.expires_at or 0) - os.time())), pr.cooldown_until or 0)
     end
 
+    local currentTime = currentClockTime()
+    state.current_time = currentTime
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
         '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","finish_radius":%.1f,"proposal":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.race_id or ""),
         jsonEscape(state.race_format or "sprint"),
-        jsonEscape(state.current_time or state.base_time or ""),
-        tostring((state.current_time or state.base_time) ~= nil),
+        jsonEscape(currentTime or ""),
+        tostring(currentTime ~= nil),
+        tostring(timeState.frozen == true),
+        timeState.day_length or 1800,
         jsonEscape(state.car_model),
         jsonEscape(state.car_name),
         jsonEscape(state.car_config),
@@ -275,7 +406,7 @@ local function writeStateJson()
         finishJson,
         table.concat(partsArr, ","),
         table.concat(orderArr, ","),
-        jsonEscape(state.powerup_mode or "arcade"),
+        jsonEscape(moduleFlags.powerups and (state.powerup_mode or "arcade") or "off"),
         tostring(state.checkpoints_enabled),
         tostring(state.dnf_broken),
         jsonEscape(state.collision_mode or "off"),
@@ -295,18 +426,18 @@ local function writeFunStateJson()
     -- They keep their free-roam spheres, so "active" can be true mid-race.
     local racePhase = (state.phase == "countdown" or state.phase == "racing")
     local spectators = 0
-    if state.froam_enabled and racePhase then
+    if moduleFlags.powerups and state.froam_enabled and racePhase then
         local players = MP.GetPlayers() or {}
         for pid in pairs(players) do
             if not state.participants[pid] then spectators = spectators + 1 end
         end
     end
-    local active = state.froam_enabled
+    local active = moduleFlags.powerups and state.froam_enabled
         and not state.duel_active and not state.potato_active
         and ((state.phase == "idle") or (state.phase == "finished") or spectators > 0)
     local payload = string.format(
         '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"pool":"%s","seed":%d,"active":%s,"spheres":%d,"spectators":%d,"updated":%d}',
-        tostring(state.froam_enabled), state.froam_count, state.froam_radius,
+        tostring(moduleFlags.powerups and state.froam_enabled), state.froam_count, state.froam_radius,
         state.froam_respawn, state.froam_interval, jsonEscape(state.froam_pool or "fun"),
         state.froam_seed or 0,
         tostring(active), active and state.froam_count or 0, spectators, os.time()
@@ -354,6 +485,7 @@ local function loadFunSettings()
         end
     end
     f:close()
+    if not moduleFlags.powerups then state.froam_enabled = false end
     if state.froam_enabled and (state.froam_seed or 0) == 0 then
         state.froam_seed = os.time() % 2147483647
     end
@@ -428,6 +560,13 @@ local function loadSettings()
         state.finish.radius = state.finish_radius
     end
     loadFunSettings()
+    if not moduleFlags.powerups then
+        state.powerups_enabled = false
+        state.powerup_mode = "off"
+        state.balance_enabled = false
+        state.froam_enabled = false
+        state.taken_powerups = nil
+    end
 end
 
 local function saveFinishPoint()
@@ -854,16 +993,8 @@ local proposalPayload
 function ke_onPlayerJoin(playerID)
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     logEvent("player_join", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(joinName)))
-    MP.TriggerClientEvent(playerID, "ke_time_request", "")
+    broadcastTime(playerID)
     if state.race_format then MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format) end
-    local now = os.time()
-    if state.night_until and now < state.night_until then
-        MP.TriggerClientEvent(playerID, "ke_time_set", NIGHT_TIME)
-    elseif state.evening_until and now < state.evening_until then
-        MP.TriggerClientEvent(playerID, "ke_time_set", EVENING_TIME)
-    elseif state.base_time then
-        MP.TriggerClientEvent(playerID, "ke_time_set", state.base_time)
-    end
     syncRadarsToClients(playerID)
     -- Late joiners need the race seed to hear the same shuffled playlist.
     if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
@@ -909,39 +1040,11 @@ function ke_onPlayerJoin(playerID)
 end
 
 function ke_onTimeReport(playerID, data)
-    local reported = validTime(data)
-    if not reported then return end
-    state.current_time = reported
-    local now = os.time()
-    if state.night_until and now < state.night_until then
-        state.current_time = NIGHT_TIME
-        MP.TriggerClientEvent(playerID, "ke_time_set", NIGHT_TIME)
-        logEvent("time_set", string.format('{"time":"%s","reason":"night"}', NIGHT_TIME))
-        writeStateJson()
-        return
-    elseif state.evening_until and now < state.evening_until then
-        state.current_time = EVENING_TIME
-        MP.TriggerClientEvent(playerID, "ke_time_set", EVENING_TIME)
-        logEvent("time_set", string.format('{"time":"%s","reason":"evening"}', EVENING_TIME))
-        writeStateJson()
-        return
-    end
-    if state.pending_time_event then
-        state.base_time = reported
-        state.current_time = reported
-        local pending = state.pending_time_event
-        state.pending_time_event = nil
-        beginPendingTimeEvent(pending)
-    elseif state.pending_time_restore then
-        state.base_time = reported
-        state.current_time = reported
-        setTime(reported, "restore")
-        state.pending_time_restore = false
-    elseif not state.base_time then
-        state.base_time = reported
-        state.current_time = reported
-    end
-    writeStateJson()
+    -- Legacy client reports are diagnostic-only; they never set the clock.
+end
+
+function ke_onTimeRequest(playerID, data)
+    broadcastTime(playerID)
 end
 
 function ke_onRaceFormatRequest(playerID, data)
@@ -1177,7 +1280,7 @@ end
 -- Fresh participant record shared by the race launcher and countdown late
 -- joins so both paths produce identical fields.
 local function newRaceParticipant(pname)
-    return {
+    local participant = {
         name = pname,
         finished = false,
         finish_time = nil,
@@ -1191,13 +1294,16 @@ local function newRaceParticipant(pname)
         repair_points = 0,
         score = 0,
         hits = 0,
-        shield_until = 0,
-        shield_absorbed = 0,
-        free_repairs = 0,
-        damage_mult_until = 0,
-        damage_mult = 1,
-        derby_armor_until = 0,
     }
+    if moduleFlags.powerups then
+        participant.shield_until = 0
+        participant.shield_absorbed = 0
+        participant.free_repairs = 0
+        participant.damage_mult_until = 0
+        participant.damage_mult = 1
+        participant.derby_armor_until = 0
+    end
+    return participant
 end
 
 -- ke_prepare payload builder. The field order is the client protocol;
@@ -1211,7 +1317,8 @@ local function racePreparePayload(slotIdx, startInfo)
     local sz = startInfo and startInfo.z or 0
     local dx = startInfo and startInfo.dx or 0
     local dy = startInfo and startInfo.dy or 1
-    local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
+    local puFlag = moduleFlags.powerups
+        and (state.powerup_mode or (state.powerups_enabled and "arcade" or "off")) or "off"
     local dnfFlag = state.dnf_broken and "1" or "0"
     local cpFlag = state.checkpoints_enabled and "1" or "0"
     return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
@@ -1246,7 +1353,7 @@ broadcastFreeRoam = function(targetPid)
     local spectatorOk = targetPid and targetPid >= 0
         and (state.phase == "countdown" or state.phase == "racing")
         and not state.participants[targetPid]
-    local allowed = state.froam_enabled and (phaseOk or spectatorOk)
+    local allowed = moduleFlags.powerups and state.froam_enabled and (phaseOk or spectatorOk)
         and not duelState.active and not potatoState.active
     MP.TriggerClientEvent(targetPid or -1, "ke_froam", allowed and funPayload() or "off")
     writeFunStateJson()
@@ -1275,7 +1382,7 @@ local function startRollOnly()
     state.car_config = cfg
     state.car_seed = seed
     state.participants = {}
-    state.taken_powerups = {}
+    if moduleFlags.powerups then state.taken_powerups = {} end
     state.prepare_payloads = {}
     state.finish_order = {}
     state.pending_start_race = nil
@@ -1285,7 +1392,8 @@ local function startRollOnly()
     state.race_next_slot = 0
     clearFinishDeadline()
     local bomzhFlag = state.bomzh_filter and "1" or "0"
-    local puFlag = state.powerup_mode or (state.powerups_enabled and "arcade" or "off")
+    local puFlag = moduleFlags.powerups
+        and (state.powerup_mode or (state.powerups_enabled and "arcade" or "off")) or "off"
     local dnfFlag = state.dnf_broken and "1" or "0"
     local cpFlag = state.checkpoints_enabled and "1" or "0"
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
@@ -1323,6 +1431,12 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         return false
     end
     if derby == nil then derby = state.race_format == "derby" end
+    if not moduleFlags.powerups then
+        state.powerup_mode = "off"
+        state.powerups_enabled = false
+        state.balance_enabled = false
+        state.taken_powerups = nil
+    end
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
@@ -1360,6 +1474,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.phase = "countdown"
     if derby then state.race_format = "derby" end
     if state.race_format == "derby" then derby = true end
+    broadcastTime(-1)
     state.mode = derby and "derby" or "race"
     state.checkpoints_enabled = state.checkpoints_default or state.repair_mode == "checkpoint"
     if state.race_format == "rally" then state.checkpoints_enabled = true
@@ -1378,7 +1493,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     clearFinishDeadline()
     state.participants = {}
     state.prepare_payloads = {}
-    state.taken_powerups = {}
+    if moduleFlags.powerups then state.taken_powerups = {} end
     state.finish_order = {}
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
 
@@ -1417,13 +1532,13 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     elseif rmode == "checkpoint" then
         broadcast("Внимание: за ремонт (R/Insert) возврат на последний чекпоинт!")
     end
-    if state.powerup_mode == "hardcore" then
+    if moduleFlags.powerups and state.powerup_mode == "hardcore" then
         broadcast("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)")
-    elseif state.powerup_mode == "arcade" then
+    elseif moduleFlags.powerups and state.powerup_mode == "arcade" then
         broadcast("Режим трассы: АРКАДА (собирай баффы по пути!)")
-    elseif state.powerup_mode == "mixed" then
+    elseif moduleFlags.powerups and state.powerup_mode == "mixed" then
         broadcast("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)")
-    elseif state.powerup_mode == "mystery" then
+    elseif moduleFlags.powerups and state.powerup_mode == "mystery" then
         broadcast("Режим трассы: ??? (на трассе случайные эффекты — бафф, дебафф или прикол!)")
     end
     if derby then
@@ -1522,8 +1637,10 @@ local function stopRace(reason)
     end
     -- Clear catch-up/leader assist on every client that was on the grid so a
     -- stale chase tag does not survive into the next free-roam session.
-    for pid in pairs(state.participants) do
-        MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+    if moduleFlags.powerups then
+        for pid in pairs(state.participants) do
+            MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+        end
     end
     state.phase = "idle"
     state.countdown_left = 0
@@ -1532,7 +1649,7 @@ local function stopRace(reason)
     state.pending_random_race = nil
     if closeProposal then closeProposal(nil, true) end
     state.participants = {}
-    state.taken_powerups = {}
+    if moduleFlags.powerups then state.taken_powerups = {} end
     state.prepare_payloads = {}
     state.race_selection = nil
     state.start_info = nil
@@ -1570,8 +1687,10 @@ local function checkAllFinished()
         logRaceEnd("all_finished")
         state.phase = "finished"
         clearFinishDeadline()
-        for pid in pairs(state.participants) do
-            MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+        if moduleFlags.powerups then
+            for pid in pairs(state.participants) do
+                MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+            end
         end
         MP.TriggerClientEvent(-1, "ke_stop", "Все финишировали!")
         broadcast("Все участники завершили заезд!")
@@ -2108,7 +2227,7 @@ end
 --   ke_balance payload: mode|level|gap|place
 --   ke_powerup_granted payload: "0|shield" (dummy id + shield kind)
 local function sendBalanceUpdates()
-    if not state.balance_enabled or state.phase ~= "racing" then return end
+    if not moduleFlags.powerups or not state.balance_enabled or state.phase ~= "racing" then return end
     local active = {}
     for pid, p in pairs(state.participants) do
         local dist = tonumber(p.dist)
@@ -2156,30 +2275,13 @@ end
 local NIGHT_STATE_FILE = "/tmp/kunetska_night.txt"
 local EVENING_STATE_FILE = "/tmp/kunetska_evening.txt"
 
-local function requestBaseTime(forRestore)
-    state.pending_time_restore = (forRestore == true)
-    MP.TriggerClientEvent(-1, "ke_time_request", "")
-end
-
-setTime = function(timeValue, reason)
-    local time = validTime(timeValue)
-    if not time then return false end
-    state.current_time = time
-    MP.TriggerClientEvent(-1, "ke_time_set", time)
-    logEvent("time_set", string.format('{"time":"%s","reason":"%s"}',
-        jsonEscape(time), jsonEscape(reason or "manual")))
-    writeStateJson()
-    return true
-end
-
 local function restoreBaseTime()
-    if state.base_time then
-        setTime(state.base_time, "restore")
-        state.pending_time_restore = false
-        return true
-    end
-    requestBaseTime(true)
-    return false
+    timeState.override = nil
+    state.pending_time_restore = false
+    state.current_time = currentClockTime()
+    broadcastTime(-1)
+    writeStateJson()
+    return state.current_time ~= nil
 end
 
 local function persistTimedEvent(file, untilT, base, eventId)
@@ -2210,14 +2312,12 @@ local function startNightEvent(seconds)
         return false
     end
     local dur = math.max(5, tonumber(seconds) or 25)
-    state.pending_time_event = { time = NIGHT_TIME, duration = dur, kind = "night" }
-    requestBaseTime()
-    broadcast("Запросили текущее время у клиентов — ночь начнётся после ответа.")
-    return true
+    return beginPendingTimeEvent({ time = NIGHT_TIME, duration = dur, kind = "night" })
 end
 
 local function restoreNightNow()
     if not state.night_until then return end
+    local restore = state.night_restore_time or state.evening_restore_time
     state.night_until = nil
     state.night_restore_time = nil
     state.night_track_broadcast = nil
@@ -2226,17 +2326,17 @@ local function restoreNightNow()
     if state.evening_until and now < state.evening_until then
         -- Another temporary event is still running: keep its sky/time, do not
         -- overwrite it with the base restore yet.
-        setTime(EVENING_TIME, "evening")
+        timeState.override = EVENING_TIME
+        broadcastTime(-1)
         broadcast("Ночь закончилась. Время остаётся вечерним («Династия» ещё идёт).")
         return
     end
-    local restore = state.base_time
     state.evening_until = nil
     state.evening_restore_time = nil
     state.evening_track_broadcast = nil
     os.remove(EVENING_STATE_FILE)
-    if restore then setTime(restore, "restore") else restoreBaseTime() end
-    broadcast("Ночь закончилась. Время возвращено на " .. tostring(restore or "прежнее") .. ".")
+    restoreBaseTime()
+    broadcast("Ночь закончилась. Время возвращено на " .. tostring(state.current_time or restore or "прежнее") .. ".")
 end
 
 local function tickNightEvent()
@@ -2279,26 +2379,24 @@ local function startEveningEvent(seconds)
         return false
     end
     local dur = math.max(5, tonumber(seconds) or 22)
-    state.pending_time_event = { time = EVENING_TIME, duration = dur, kind = "evening" }
-    requestBaseTime()
-    broadcast("Запросили текущее время у клиентов — «Династия» начнётся после ответа.")
-    return true
+    return beginPendingTimeEvent({ time = EVENING_TIME, duration = dur, kind = "evening" })
 end
 
 beginPendingTimeEvent = function(pending)
-    if not pending or not state.base_time then return false end
+    if not pending or not currentClockTime() then return false end
     if pending.kind == "night" then
         state.pending_time_event = nil
         local now = os.time()
         local dur = math.max(5, tonumber(pending.duration) or 25)
         state.night_until = now + dur
-        state.night_restore_time = state.base_time
-        setTime(NIGHT_TIME, "night")
+        state.night_restore_time = currentClockTime()
+        timeState.override = NIGHT_TIME
+        broadcastTime(-1)
         local id = tostring(now) .. "-n" .. tostring(math.random(1000, 9999))
-        persistTimedEvent(NIGHT_STATE_FILE, state.night_until, state.base_time, id)
+        persistTimedEvent(NIGHT_STATE_FILE, state.night_until, state.night_restore_time, id)
         state.night_track_broadcast = { duration = dur, id = id, next_at = now + 1, until_at = state.night_until }
         MP.TriggerClientEvent(-1, "ke_night_track", tostring(dur) .. "|" .. id)
-        broadcast(string.format("НОЧЬ НА ТРАССЕ! %d сек, потом время вернётся на %s.", dur, state.base_time))
+        broadcast(string.format("НОЧЬ НА ТРАССЕ! %d сек, потом время вернётся на %s.", dur, state.night_restore_time))
         return true
     end
     if pending.kind == "evening" then
@@ -2306,10 +2404,11 @@ beginPendingTimeEvent = function(pending)
         local now = os.time()
         local dur = math.max(5, tonumber(pending.duration) or 22)
         state.evening_until = now + dur
-        state.evening_restore_time = state.base_time
-        setTime(EVENING_TIME, "evening")
+        state.evening_restore_time = currentClockTime()
+        timeState.override = EVENING_TIME
+        broadcastTime(-1)
         local id = tostring(now) .. "-d" .. tostring(math.random(1000, 9999))
-        persistTimedEvent(EVENING_STATE_FILE, state.evening_until, state.base_time, id)
+        persistTimedEvent(EVENING_STATE_FILE, state.evening_until, state.evening_restore_time, id)
         state.evening_track_broadcast = { duration = dur, id = id, next_at = now + 1, until_at = state.evening_until }
         MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(dur) .. "|" .. id)
         broadcast(string.format("ДИНАСТИЯ! Вечер на трассе на %d сек.", dur))
@@ -2320,23 +2419,24 @@ end
 
 local function restoreEveningNow()
     if not state.evening_until then return end
+    local restore = state.evening_restore_time or state.night_restore_time
     state.evening_until = nil
     state.evening_restore_time = nil
     state.evening_track_broadcast = nil
     os.remove(EVENING_STATE_FILE)
     local now = os.time()
     if state.night_until and now < state.night_until then
-        setTime(NIGHT_TIME, "night")
+        timeState.override = NIGHT_TIME
+        broadcastTime(-1)
         broadcast("Вечер закончился. Время остаётся ночным (ночь ещё идёт).")
         return
     end
-    local restore = state.base_time
     state.night_until = nil
     state.night_restore_time = nil
     state.night_track_broadcast = nil
     os.remove(NIGHT_STATE_FILE)
-    if restore then setTime(restore, "restore") else restoreBaseTime() end
-    broadcast("Вечер закончился. Время возвращено на " .. tostring(restore or "прежнее") .. ".")
+    restoreBaseTime()
+    broadcast("Вечер закончился. Время возвращено на " .. tostring(state.current_time or restore or "прежнее") .. ".")
 end
 
 local function tickEveningEvent()
@@ -2398,13 +2498,16 @@ local function loadTimedEventsState()
     else
         os.remove(EVENING_STATE_FILE)
     end
-    state.base_time = base
+    if base and timeState.base_todo == nil then
+        timeState.base_todo, timeState.base_epoch = timeToTodo(base), now
+        persistTimeState()
+    end
+
+    if nightActive then timeState.override = NIGHT_TIME
+    elseif eveningActive then timeState.override = EVENING_TIME end
 
     if not nightActive and not eveningActive then
-        if base then
-            setTime(base, "restore")
-            broadcast("Время восстановлено после перезапуска: " .. base .. ".")
-        end
+        broadcastTime(-1)
         return
     end
 
@@ -2555,6 +2658,7 @@ function ke_onDnf(playerID, data)
 end
 
 function ke_onDebuffHit(playerID, data)
+    if not moduleFlags.powerups then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -2563,6 +2667,7 @@ function ke_onDebuffHit(playerID, data)
 end
 
 function ke_onPowerup(playerID, data)
+    if not moduleFlags.powerups then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -2769,7 +2874,7 @@ local FREE_ROAM_TARGETS = {
 }
 
 function ke_onFreeRoamSabotage(playerID, data)
-    if not state.froam_enabled or duelState.active or potatoState.active then return end
+    if not moduleFlags.powerups or not state.froam_enabled or duelState.active or potatoState.active then return end
     local phaseOk = (state.phase == "idle" or state.phase == "finished")
     -- Spectators keep the free-roam layer during a race and may use its
     -- spheres. Racers themselves may not.
@@ -2807,6 +2912,7 @@ function ke_onFreeRoamSabotage(playerID, data)
 end
 
 function ke_onPowerupClaim(playerID, data)
+    if not moduleFlags.powerups then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -3319,11 +3425,36 @@ local function processCommandLine(line)
     elseif line:match("^SET_TIME|") then
         local requested = validTime(line:match("^SET_TIME|(.+)$"))
         if requested then
-            state.base_time = requested
-            state.current_time = requested
-            setTime(requested, "manual")
+            setClockTime(requested)
             state.pending_time_restore = false
         end
+    elseif line:match("^TIME_FREEZE|[01]$") then
+        local freeze = line:match("^TIME_FREEZE|(.)$") == "1"
+        local current = nowTodo()
+        if current == nil then current = timeToTodo("12:00") end
+        if current ~= nil then
+            timeState.base_todo = current
+            timeState.base_epoch = os.time()
+            timeState.frozen, timeState.override = freeze, nil
+            persistTimeState()
+            broadcastTime(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_DAY_LENGTH|%d+$") then
+        local length = tonumber(line:match("^SET_DAY_LENGTH|(%d+)$"))
+        if length == 900 or length == 1800 or length == 7200 or length == 86400 then
+            local current = nowTodo()
+            if current == nil then current = timeToTodo("12:00") end
+            if current ~= nil then
+                timeState.base_todo = current
+                timeState.base_epoch, timeState.day_length = os.time(), length
+            end
+            persistTimeState()
+            broadcastTime(-1)
+            writeStateJson()
+        end
+    elseif line == "TIME_SYNC" then
+        broadcastTime(-1)
     elseif line:match("^SET_RACE_FORMAT|") then
         local format = line:match("^SET_RACE_FORMAT|([%w_]+)$")
         if format == "sprint" or format == "heat_final" or format == "drag"
@@ -3399,8 +3530,8 @@ local function processCommandLine(line)
         if ft then state.finish_timeout_sec = clampFinishTimeout(ft) end
     elseif line:match("^SET_POWERUPS|([01])") then
         local pu = line:match("^SET_POWERUPS|([01])")
-        state.powerups_enabled = (pu == "1")
-        state.powerup_mode = (pu == "1") and "arcade" or "off"
+        state.powerups_enabled = moduleFlags.powerups and (pu == "1")
+        state.powerup_mode = moduleFlags.powerups and ((pu == "1") and "arcade" or "off") or "off"
     elseif line:match("^SET_DNF_BROKEN|([01])") then
         state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
     elseif line:match("^SET_CHECKPOINTS|([01])") then
@@ -3411,7 +3542,7 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_BALANCE|([01])") then
         local prev = state.balance_enabled
-        state.balance_enabled = (line:match("^SET_BALANCE|([01])") == "1")
+        state.balance_enabled = moduleFlags.powerups and (line:match("^SET_BALANCE|([01])") == "1")
         -- Clients must drop a chase/leader tag that is no longer being
         -- refreshed, otherwise the HUD keeps showing a stale catch-up boost.
         if prev and not state.balance_enabled then
@@ -3440,8 +3571,8 @@ local function processCommandLine(line)
     elseif line:match("^SET_POWERUP_MODE|(%a+)") then
         local pm = line:match("^SET_POWERUP_MODE|(%a+)")
         if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" or pm == "mystery" then
-            state.powerup_mode = pm
-            state.powerups_enabled = (pm ~= "off")
+            state.powerup_mode = moduleFlags.powerups and pm or "off"
+            state.powerups_enabled = moduleFlags.powerups and (pm ~= "off") or false
         end
     elseif line:match("^SET_REPAIR_MODE|([%w_]+)") then
         local rm = line:match("^SET_REPAIR_MODE|([%w_]+)")
@@ -3453,7 +3584,7 @@ local function processCommandLine(line)
     elseif line:match("^SET_FROAM|") then
         local parts = {}
         for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
-        state.froam_enabled = (parts[2] == "1")
+        state.froam_enabled = moduleFlags.powerups and (parts[2] == "1") or false
         state.froam_count = math.max(1, math.min(40, tonumber(parts[3]) or state.froam_count))
         state.froam_radius = math.max(100, math.min(5000, tonumber(parts[4]) or state.froam_radius))
         state.froam_respawn = math.max(5, math.min(300, tonumber(parts[5]) or state.froam_respawn))
@@ -3464,13 +3595,13 @@ local function processCommandLine(line)
         end
         state.froam_seed = tonumber(parts[8]) or (os.time() % 2147483647)
         state.froam_rev = (state.froam_rev or 0) + 1
-        saveFunSettings()
+        if moduleFlags.powerups then saveFunSettings() end
         writeFunStateJson()
         broadcastFreeRoam(-1)
         broadcast("Приколы: автосферы " .. (state.froam_enabled and "включены" or "выключены") .. ".")
     elseif line:match("^FUN_ACTION|") then
         local action = line:match("^FUN_ACTION|([%w_]+)")
-        if (state.phase == "idle" or state.phase == "finished")
+        if moduleFlags.powerups and (state.phase == "idle" or state.phase == "finished")
             and not duelState.active and not potatoState.active
             and (action == "confetti_all" or action == "disco_all" or action == "jump_all") then
             MP.TriggerClientEvent(-1, "ke_fun_action", action)
@@ -3666,11 +3797,16 @@ end
 
 function ke_onTick()
     tickCounter = tickCounter + 1
+    if tickCounter % 2 == 0 then
+        state.current_time = currentClockTime()
+        writeStateJson()
+        if state.current_time and tickCounter % 24 == 0 then broadcastTime(-1) end
+    end
     tickNightEvent()
     tickNightTrackBroadcast()
     tickEveningEvent()
     tickEveningTrackBroadcast()
-    if tickCounter % 4 == 0 then writeFunStateJson() end
+    if moduleFlags.powerups and tickCounter % 4 == 0 then writeFunStateJson() end
     if tickCounter % 4 == 0 then writePlayersJson() end
     if tickCounter % 10 == 0 then writeRadarStatsJson() end
 
@@ -3809,6 +3945,7 @@ function ke_onTick()
                     stopRace("Все участники вышли.")
                 else
                     state.phase = "racing"
+                    broadcastTime(-1)
                     state.race_start_time = os.time()
                     state.grace_until = os.time() + 12
                     MP.TriggerClientEvent(-1, "ke_countdown", "GO")
@@ -3843,7 +3980,7 @@ function ke_onTick()
         elseif tickCounter % 2 == 0 then
             writeStateJson()
         end
-        if tickCounter % 4 == 0 then sendBalanceUpdates() end
+        if moduleFlags.powerups and tickCounter % 4 == 0 then sendBalanceUpdates() end
 
         -- Deliver a delayed GO for recovery starts so the client's grid
         -- teleport is not cancelled by an immediate countdown packet.
@@ -3909,6 +4046,7 @@ end
 function ke_onInit()
     loadSettings()
     loadFinishPoint()
+    loadTimeState()
     loadTimedEventsState()
     loadRadars()
     -- A command file left over from the previous process must not replay.
@@ -3923,10 +4061,12 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_pos", "ke_onSendPos")
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
-    MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
-    MP.RegisterEvent("ke_powerup", "ke_onPowerup")
-    MP.RegisterEvent("ke_froam_sabotage", "ke_onFreeRoamSabotage")
-    MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
+    if moduleFlags.powerups then
+        MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
+        MP.RegisterEvent("ke_powerup", "ke_onPowerup")
+        MP.RegisterEvent("ke_froam_sabotage", "ke_onFreeRoamSabotage")
+        MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
+    end
     MP.RegisterEvent("ke_dnf", "ke_onDnf")
     MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
     MP.RegisterEvent("ke_potato_arena", "ke_onPotatoArena")
@@ -3937,6 +4077,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_crash", "ke_onCrash")
     MP.RegisterEvent("ke_telemetry", "ke_onTelemetry")
     MP.RegisterEvent("ke_time_report", "ke_onTimeReport")
+    MP.RegisterEvent("ke_time_request", "ke_onTimeRequest")
     MP.RegisterEvent("ke_race_format_request", "ke_onRaceFormatRequest")
     MP.RegisterEvent("onPlayerJoin", "ke_onPlayerJoin")
     MP.RegisterEvent("ke_pos_update", "ke_onPosUpdate")
@@ -3945,6 +4086,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")
     MP.RegisterEvent("ke_tick", "ke_onTick")
     MP.CreateEventTimer("ke_tick", 500)
+    broadcastTime(-1)
     writeStateJson()
     writeFunStateJson()
     writePlayersJson()
