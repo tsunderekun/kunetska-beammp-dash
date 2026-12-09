@@ -88,8 +88,8 @@
 
 ## Проверки перед коммитом
 
-- Lua: разбор через `luaparser` и компиляция через LuaJIT (`lupa.luajit21`), если доступны.
-- Python: `python -m py_compile dashboard/app.py`.
+- Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
+- Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py`.
 - JS из `index.html` и `app.vue`: извлечь скрипт и прогнать `node --check`.
 - JSON: `app.json`, `kunetska.json`, `keyboard_kunetska.diff`.
 - Ссылки в README и `docs/`: проверить, что локальные пути существуют.

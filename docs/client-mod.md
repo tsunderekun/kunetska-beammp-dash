@@ -49,7 +49,13 @@ HUD добавляется через меню HUD-приложений игры
 
 ## Ограничения LuaJIT
 
-Клиентский Lua работает под LuaJIT с жёсткими лимитами: не больше 200 верхнеуровневых `local` и не больше 60 upvalue на функцию. Файл `kunetskaEvents.lua` проверяется компиляцией под LuaJIT.
+Клиентский Lua работает под LuaJIT с жёсткими лимитами: не больше 200 верхнеуровневых `local` и не больше 60 upvalue на функцию. Файл `kunetskaEvents.lua` проверяется скриптом:
+
+```bash
+python scripts/check_lua_limits.py
+```
+
+Скрипт считает top-level `local`, оценивает upvalue по функциям и прогоняет компиляцию через `lupa.luajit21`. Тесты: `python -m unittest scripts.tests.test_check_lua_limits -v`.
 
 Новое состояние добавляй полями таблиц (`racePath`, `freeRoam`, `raceMusic`, `M`), а не новыми `local`. Иначе легко упереться в лимит.
 
