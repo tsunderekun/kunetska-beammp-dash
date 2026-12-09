@@ -385,6 +385,24 @@
 }
 .race-presets-actions .btn { min-height: var(--rc-control-height); }
 
+/* Event settings and infrequent tools use native keyboard-operable disclosure. */
+.ev-rules-title { margin: 18px 0 8px; font-size: 14px; font-weight: 700; }
+.ev-rules { display: grid; gap: 6px; }
+.ev-rule { border: 1px solid var(--card-border); background: var(--card-inner); min-width: 0; }
+.ev-rule > summary, .ev-secondary > summary {
+  cursor: pointer; font-size: 13px; font-weight: 700; padding: 12px; list-style: none;
+}
+.ev-rule > summary::-webkit-details-marker, .ev-secondary > summary::-webkit-details-marker { display: none; }
+.ev-rule > summary::before, .ev-secondary > summary::before { content: "+"; display: inline-block; width: 20px; color: var(--text-muted); }
+.ev-rule[open] > summary::before, .ev-secondary[open] > summary::before { content: "−"; }
+.ev-rule > summary:hover, .ev-secondary > summary:hover { background: var(--surface-hover); }
+.ev-rule > summary span, .ev-secondary > summary span { margin-left: 8px; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.ev-rule-body { padding: 12px; border-top: 1px solid var(--card-border); max-width: 720px; }
+.ev-secondary { padding: 0; }
+.ev-secondary-body { padding: 14px; border-top: 1px solid var(--card-border); }
+.ev-secondary-body .p0-inline-form { margin-top: 12px; }
+.p0-calendar-table .p0-empty td { padding: 10px 12px; }
+
 .p0-calendar-table { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .p0-calendar-table table { min-width: 720px; }
 .p0-timeline { display: grid; gap: 0; border: 1px solid var(--rc-border-subtle); background: var(--rc-surface-inset); }

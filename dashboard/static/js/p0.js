@@ -989,7 +989,7 @@
     if (apply) apply.disabled = !chosen || !p0Can('operator');
     if (applyStart) applyStart.disabled = !chosen || !p0Can('operator');
     if (remove) remove.disabled = !chosen || !p0Can('admin');
-    ['p0-race-now-preset', 'p0-calendar-preset'].forEach(function (id) {
+    ['p0-calendar-preset'].forEach(function (id) {
       var control = $(id);
       if (!control) return;
       var currentValue = control.value;
@@ -1002,7 +1002,7 @@
       }
     });
     var raceNow = $('p0-race-now');
-    var raceNowPreset = $('p0-race-now-preset');
+    var raceNowPreset = select;
     var raceNowChosen = !!(raceNowPreset && raceNowPreset.value &&
       state.racePresets.some(function (preset) { return String(preset.id) === raceNowPreset.value; }));
     if (raceNow) raceNow.disabled = !raceNowChosen || !p0Can('operator');
@@ -1022,7 +1022,7 @@
 
   function p0RaceNow(button) {
     if (!p0Can('operator')) return;
-    var select = $('p0-race-now-preset');
+    var select = $('race-preset-select');
     if (!select || !select.value) {
       p0SetNote('p0-race-now-note', 'Выберите пресет заезда.', 'warn');
       return;
@@ -2347,8 +2347,6 @@
 
     var presetSelect = $('race-preset-select');
     if (presetSelect) presetSelect.addEventListener('change', p0RenderRacePresets);
-    var raceNowPresetSelect = $('p0-race-now-preset');
-    if (raceNowPresetSelect) raceNowPresetSelect.addEventListener('change', p0RenderRacePresets);
     var presetSave = $('race-preset-save');
     if (presetSave) presetSave.addEventListener('click', p0SaveRacePreset);
     var presetApply = $('race-preset-apply');
