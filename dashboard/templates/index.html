@@ -2503,12 +2503,14 @@
       <section id="pane-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-mods" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Клиентские моды (<span id="mods-count-total-header">0</span>)</span>
+            <span>Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span></span>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
               <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">Загрузить .zip</button>
             </div>
           </div>
+          <div id="mods-size-warning" class="p0-warn" hidden></div>
+          <div id="modUploadProgress" class="p0-note" hidden><span id="modUploadText"></span> <button type="button" class="btn btn-sm" onclick="cancelModUpload()">Отменить загрузку</button></div>
 
           <!-- Folder Sync: collapsed toolbar, all controls preserved -->
           <details class="sync-tools" id="modsSyncTools">
@@ -2585,6 +2587,7 @@
 
           <!-- Filter Toolbar -->
           <div class="filter-toolbar">
+            <label><input type="checkbox" id="selectAllCheckbox" class="custom-check" onchange="toggleSelectAllMods(this.checked)"> Выбрать видимые</label>
             <div class="filter-tabs">
               <button class="filter-btn active" id="filter-btn-all" onclick="setModsFilter('all')">Все (<span id="fc-all">0</span>)</button>
               <button class="filter-btn" id="filter-btn-active" onclick="setModsFilter('active')">Активные (<span id="fc-active">0</span>)</button>
@@ -2600,8 +2603,7 @@
           <!-- BULK ACTIONS TOOLBAR -->
           <div class="bulk-actions-bar" id="bulkActionsBar" data-count="0">
             <label class="bulk-select">
-              <input type="checkbox" id="selectAllCheckbox" class="custom-check" onchange="toggleSelectAllMods(this.checked)">
-              <span>Выбрано: <span id="selectedModsCount">0</span></span>
+              <span>Выбрано: <span id="selectedModsCount">0</span> · <span id="selectedModsLocation"></span></span>
             </label>
 
             <div class="bulk-actions-group">
@@ -3253,9 +3255,10 @@
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
-            <button class="btn btn-primary" onclick="saveConfig(this)">Сохранить и перезагрузить</button>
+            <div class="config-actions"><button type="button" class="btn" onclick="toggleConfigSecret()" id="configSecretToggle">Показать AuthKey</button><button type="button" class="btn" onclick="cancelConfigEdits()">Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)">Сохранить и перезагрузить</button></div>
           </div>
-          <textarea id="configTextarea" aria-label="ServerConfig.toml" class="input-field" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
+          <div id="configDirty" class="p0-note" aria-live="polite">Нет изменений</div>
+          <textarea id="configTextarea" aria-label="ServerConfig.toml" class="input-field" oninput="updateConfigDirty()" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
         </div>
       </section>
 
@@ -4662,7 +4665,11 @@
         document.getElementById('fc-active').innerText = rawActiveMods.length;
         document.getElementById('fc-disabled').innerText = rawDisabledMods.length;
         document.getElementById('fc-backup').innerText = rawBackupMods.length;
-        document.getElementById('mods-count-total-header').innerText = rawActiveMods.length + rawDisabledMods.length;
+        const totalBytes = [...rawActiveMods, ...rawDisabledMods].reduce ( (sum, m) => sum + (Number(m.size) || 0), 0);
+        document.getElementById('mods-count-total-header').innerText = `${rawActiveMods.length + rawDisabledMods.length} модов · ${totalBytes >= 1024 ** 3 ? (totalBytes / 1024 ** 3).toFixed(2) + ' ГБ' : (totalBytes / 1024 ** 2).toFixed(1) + ' МБ'}`;
+        const warning = document.getElementById('mods-size-warning');
+        warning.hidden = totalBytes <= 500 * 1024 ** 2;
+        warning.textContent = 'Модпак больше 500 МБ: подключение игроков может занять больше времени.';
 
         renderCurrentModsView();
       } catch (e) {
@@ -4671,6 +4678,7 @@
     }
 
     function setModsFilter(f) {
+      if (currentFilter !== f) selectedMods.clear();
       currentFilter = f;
       document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
       document.getElementById(`filter-btn-${f}`).classList.add('active');
@@ -4678,6 +4686,7 @@
     }
 
     function onModSearchInput() {
+      selectedMods.clear();
       renderCurrentModsView();
     }
 
@@ -4803,7 +4812,7 @@
                    onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             </td>
             <td class="mod-name-cell"><strong style="color: #ffffff;">${escapeHtml(m.name)}</strong>${nameBadge}</td>
-            <td style="color: #a1a1aa;">${m.size_str}</td>
+            <td style="color: #a1a1aa;">${escapeHtml(m.size_str)} ${m.size >= 200 * 1024 ** 2 ? '<span class="p0-kind">крупный</span>' : ''}</td>
             <td style="color: var(--text-dim);">${m.mtime}</td>
             <td class="mods-status-cell">${statusCell}</td>
             <td class="mods-actions-cell">
@@ -4840,23 +4849,28 @@
     function updateSelectionUI() {
       const cnt = selectedMods.size;
       document.getElementById('selectedModsCount').innerText = cnt;
+      document.getElementById('selectedModsLocation').textContent = currentFilter === 'backup' ? 'бэкапы' : 'клиентские моды';
 
       const bar = document.getElementById('bulkActionsBar');
       if (bar) bar.dataset.count = String(cnt);
       document.querySelectorAll('.bulk-count').forEach(el => { el.textContent = `(${cnt})`; });
       document.querySelectorAll('.bulk-action-btn').forEach(btn => { btn.disabled = cnt === 0; });
 
-      const list = getFilteredModsList();
+      const list = getFilteredModsList().filter(m => !m.protected);
       const allCheck = document.getElementById('selectAllCheckbox');
       if (list.length > 0 && list.every(m => selectedMods.has(m.name))) {
         allCheck.checked = true;
       } else {
         allCheck.checked = false;
       }
+      const visibleSelected = list.filter(m => selectedMods.has(m.name)).length;
+      allCheck.indeterminate = visibleSelected > 0 && visibleSelected < list.length;
+      allCheck.disabled = !list.length;
     }
 
     // Single Toggle
     async function toggleSingleMod(filename, enable, btn) {
+      if (!await confirmRestart(`${enable ? 'Включить' : 'Отключить'} мод ${filename}?`)) return;
       return withBusy(btn, async () => {
         try {
           await api('/api/mods/toggle', {
@@ -4897,7 +4911,7 @@
         'backup': 'переместить в бэкап'
       };
 
-      if (!confirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`)) return;
+      if (isBackup ? !confirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`) : !await confirmRestart(`${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`)) return;
 
       toast(`Обработка ${names.length} модов...`, 'info');
       try {
@@ -4928,7 +4942,7 @@
         ? `Удалить бэкап "${filename}"? (активный мод на сервере затронут НЕ будет)`
         : `Удалить мод "${filename}" с сервера?`;
 
-      if (!confirm(promptText)) return;
+      if (isBackup ? !confirm(promptText) : !await confirmRestart(promptText)) return;
       return withBusy(btn, async () => {
         try {
           await api('/api/mods/delete-permanent', {
@@ -4951,6 +4965,7 @@
     }
 
     async function restoreBackup(filename, btn) {
+      if (!await confirmRestart(`Восстановить ${filename}?`)) return;
       return withBusy(btn, async () => {
         try {
           await api('/api/mods/restore', {
@@ -4969,20 +4984,42 @@
 
     async function uploadSingleMod(file) {
       if (!file) return;
-      toast(`Загрузка ${file.name}...`, 'info');
+      if (!await confirmRestart(`Загрузить ${file.name}?`)) return;
       const formData = new FormData();
       formData.append('file', file);
       formData.append('restart', 'true');
       try {
-        const res = await fetch('/api/mods/upload', {method: 'POST', body: formData});
-        const d = await res.json();
-        if (d.success) {
-          toast(`Мод ${d.filename} загружен!`, 'success');
-          fetchMods();
-        }
+        const d = await uploadModWithProgress(formData);
+        toast(`Мод ${d.filename} загружен!`, 'success');
+        fetchMods();
       } catch (e) {
-        toast('Ошибка загрузки', 'error');
+        toast(`Ошибка загрузки: ${e.message}`, 'error');
+      } finally {
+        document.getElementById('modUploadProgress').hidden = true;
+        document.getElementById('modSingleFileInput').value = '';
       }
+    }
+
+    let modUploadRequest = null;
+    function cancelModUpload() { if (modUploadRequest) modUploadRequest.abort(); }
+    function uploadModWithProgress(formData) {
+      return new Promise((resolve, reject) => {
+        const xhr = modUploadRequest = new XMLHttpRequest();
+        document.getElementById('modUploadProgress').hidden = false;
+        xhr.open('POST', '/api/mods/upload');
+        xhr.upload.onprogress = e => {
+          document.getElementById('modUploadText').textContent = `Передано ${(e.loaded / 1024 ** 2).toFixed(1)} / ${(e.total / 1024 ** 2).toFixed(1)} МБ`;
+        };
+        xhr.onload = () => {
+          modUploadRequest = null;
+          let data = {}; try { data = JSON.parse(xhr.responseText); } catch (_) {}
+          if (xhr.status >= 200 && xhr.status < 300 && data.success) resolve(data);
+          else reject(new Error(xhr.status === 413 ? 'Файл превышает допустимый размер (2 ГБ).' : (data.error || `HTTP ${xhr.status}`)));
+        };
+        xhr.onerror = () => { modUploadRequest = null; reject(new Error('Ошибка сети')); };
+        xhr.onabort = () => { modUploadRequest = null; reject(new Error('Загрузка отменена; сервер мог уже получить файл')); };
+        xhr.send(formData);
+      });
     }
 
     // Folder Sync
@@ -5043,7 +5080,9 @@
       `).join('');
     }
 
+    let syncRunning = false;
     function cancelSyncDiff() {
+      if (syncRunning) return;
       document.getElementById('syncDiffPanel').style.display = 'none';
       document.getElementById('folderSyncInput').value = '';
       syncFilesToUpload = [];
@@ -5051,7 +5090,9 @@
     }
 
     async function startSyncProcess() {
-      if (syncFilesToUpload.length === 0) return;
+      if (syncRunning || syncFilesToUpload.length === 0) return;
+      syncRunning = true;
+      if (!await confirmRestart('Загрузить выбранные файлы?')) { syncRunning = false; return; }
       const fileMap = {};
       for (const f of syncSelectedFiles) fileMap[f.name] = f;
 
@@ -5059,10 +5100,13 @@
       document.getElementById('btnStartSync').disabled = true;
 
       const total = syncFilesToUpload.length;
+      let uploaded = 0;
+      const uploadedNames = [];
+      const errors = [];
       for (let i = 0; i < total; i++) {
         const item = syncFilesToUpload[i];
         const fileObj = fileMap[item.name];
-        if (!fileObj) continue;
+        if (!fileObj) { errors.push(`${item.name}: файл не найден`); continue; }
 
         document.getElementById('syncCurrentFile').innerText = `[${i + 1}/${total}] ${item.name} (${item.size_str})`;
         const pct = Math.round((i / total) * 100);
@@ -5071,18 +5115,32 @@
 
         const formData = new FormData();
         formData.append('file', fileObj);
-        formData.append('restart', (i === total - 1) ? 'true' : 'false');
+        formData.append('restart', 'false');
         try {
-          await fetch('/api/mods/upload', {method: 'POST', body: formData});
+          const res = await fetch('/api/mods/upload', {method: 'POST', body: formData});
+          let data = {}; try { data = await res.json(); } catch (_) {}
+          if (!res.ok || !data.success) throw new Error(res.status === 413 ? 'превышен лимит размера' : (data.error || `HTTP ${res.status}`));
+          uploaded++;
+          uploadedNames.push(item.name);
         } catch (e) {
-          console.error(e);
+          errors.push(`${item.name}: ${e.message}`);
         }
       }
 
       document.getElementById('syncProgressFill').style.width = '100%';
       document.getElementById('syncProgressStats').innerText = '100%';
-      toast(`Синхронизировано ${total} модов!`, 'success');
-      setTimeout(() => { cancelSyncDiff(); fetchMods(); }, 1500);
+      let restartError = '';
+      if (uploaded) {
+        try {
+          await api('/api/server/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'restart'}), timeout: 30000});
+        } catch (e) { restartError = ` Перезапуск не подтверждён: ${e.message}. Проверьте состояние сервера.`; }
+      }
+      document.getElementById('syncDiffSummary').textContent = `Загружено ${uploaded} из ${total}. Ошибок: ${errors.length}.${restartError}`;
+      document.getElementById('syncDiskInfo').textContent = (uploadedNames.length ? 'Загружены: ' + uploadedNames.join(', ') + '. ' : '') + (errors.length ? 'Ошибки: ' + errors.join(' · ') : '');
+      document.getElementById('btnStartSync').disabled = false;
+      syncRunning = false;
+      toast(`Загружено ${uploaded} из ${total}; ошибок: ${errors.length}.${restartError}`, errors.length || restartError ? 'error' : 'success');
+      fetchMods();
     }
 
     // ================= SERVER PLUGINS =================
@@ -5106,21 +5164,23 @@
 
       tbody.innerHTML = serverPlugins.map(p => {
         const isAct = p.enabled === true;
+        const protectedPlugin = p.name.toLowerCase() === 'kunetskaevents';
+        const purposes = {kunetskaevents: 'Заезды, игровые события и синхронизация времени. Основной плагин; отключение нарушит работу панели и событий.', chronosmp: 'Сторонняя синхронизация времени; не входит в ядро. Возможен конфликт с KunetskaEvents.', bap: 'Серверное администрирование; отключение уберёт его команды и функции.'};
         const statusCell = `<span class="mod-state" title="${isAct ? 'Включён' : 'Отключён'}" aria-label="${isAct ? 'Включён' : 'Отключён'}"><span class="mod-state-dot ${isAct ? 'is-on' : 'is-off'}"></span><span>${isAct ? 'включён' : 'отключён'}</span></span>`;
 
         return `
           <tr>
             <td><strong style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
-            <td style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(p.desc)}</td>
+            <td style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(purposes[p.name.toLowerCase()] || p.desc || 'Описание отсутствует')}</td>
             <td style="color: #a1a1aa;">${p.size_str}</td>
             <td>${statusCell}</td>
             <td class="plugin-actions-cell">
               <div class="row-actions">
-                <button class="btn btn-sm row-action row-action--wide" onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})" title="${isAct ? 'Отключить' : 'Включить'} плагин" aria-label="${isAct ? 'Отключить' : 'Включить'} ${escapeHtml(p.name)}">
+                <button class="btn btn-sm row-action row-action--wide" ${protectedPlugin && isAct ? 'disabled' : ''} onclick="toggleServerPlugin('${escapeJs(p.name)}', ${!isAct})" title="${isAct ? 'Отключить' : 'Включить'} плагин" aria-label="${isAct ? 'Отключить' : 'Включить'} ${escapeHtml(p.name)}">
                   ${isAct ? 'Отключить' : 'Включить'}
                 </button>
                 <button class="btn btn-sm row-action" onclick="openPluginEditorModal('${escapeJs(p.name)}', this)" title="Открыть файлы плагина" aria-label="Открыть файлы ${escapeHtml(p.name)}">Файлы</button>
-                <button class="btn btn-sm row-action row-action--danger" onclick="deleteServerPlugin('${escapeJs(p.name)}')" title="Удалить плагин" aria-label="Удалить ${escapeHtml(p.name)}">Удалить</button>
+                <button class="btn btn-sm row-action row-action--danger" ${protectedPlugin ? 'disabled' : ''} onclick="deleteServerPlugin('${escapeJs(p.name)}')" title="Удалить плагин" aria-label="Удалить ${escapeHtml(p.name)}">Удалить</button>
               </div>
             </td>
           </tr>
@@ -5129,6 +5189,7 @@
     }
 
     async function toggleServerPlugin(name, enable) {
+      if (!await confirmRestart(`${enable ? 'Включить' : 'Отключить'} плагин ${name}?`)) return;
       try {
         const res = await fetch('/api/server-plugins/toggle', {
           method: 'POST',
@@ -5147,9 +5208,9 @@
     }
 
     async function deleteServerPlugin(name) {
-      if (!confirm(`Безвозвратно удалить плагин "${name}" с сервера?`)) return;
+      if (!await confirmRestart(`Безвозвратно удалить плагин "${name}" с сервера?`)) return;
       try {
-        await fetch('/api/server-plugins/batch', {
+        await api('/api/server-plugins/batch', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({action: 'delete', names: [name], restart: true})
@@ -5163,6 +5224,7 @@
 
     async function uploadServerPlugin(file) {
       if (!file) return;
+      if (!await confirmRestart(`Загрузить плагин ${file.name}?`)) return;
       toast(`Загрузка плагина ${file.name}...`, 'info');
       const formData = new FormData();
       formData.append('file', file);
@@ -5170,10 +5232,10 @@
       try {
         const res = await fetch('/api/server-plugins/upload', {method: 'POST', body: formData});
         const d = await res.json();
-        if (d.success) {
+        if (res.ok && d.success) {
           toast(`Плагин ${d.name} установлен!`, 'success');
           fetchServerPlugins();
-        }
+        } else throw new Error(d.error || `HTTP ${res.status}`);
       } catch (e) {
         toast('Ошибка загрузки плагина', 'error');
       }
@@ -5259,6 +5321,7 @@
 
     async function saveCurrentPluginFile() {
       if (!currentEditingPlugin) return;
+      if (!await confirmRestart('Сохранить файл плагина?')) return;
       const filename = document.getElementById('modalFileSelect').value;
       const content = document.getElementById('modalEditorContent').value;
       toast('Сохранение файла плагина...', 'info');
@@ -5566,19 +5629,61 @@
       }
     }
 
-    // Config
-    async function fetchConfig() {
+    async function confirmRestart(message) {
+      let count = 'неизвестно';
       try {
-        const res = await fetch('/api/config');
-        const d = await res.json();
-        document.getElementById('configTextarea').value = d.content;
+        const status = await api('/api/status');
+        if (Number.isFinite(Number(status.players))) count = String(status.players);
+      } catch (_) {}
+      return confirm(`${message}\n\nСервер будет перезапущен, игроки отключатся. Сейчас игроков: ${count}.`);
+    }
+
+    // Config
+    let configLoaded = null;
+    let configSecretShown = false;
+    let configSecretSource = '';
+    const configMask = '********';
+    function maskConfig(content) {
+      return content.replace(/^(\s*AuthKey\s*=\s*)(["'])([^\r\n]*?)\2/gm, (line, prefix, quote) => prefix + quote + configMask + quote);
+    }
+    function configActual() {
+      const value = document.getElementById('configTextarea').value;
+      if (configSecretShown || configLoaded === null) return value;
+      const original = configSecretSource.match(/^\s*AuthKey\s*=\s*(["'])([^\r\n]*?)\1/gm) || [];
+      let i = 0;
+      return value.replace(/^(\s*AuthKey\s*=\s*)(["'])\*{8}\2/gm, match => original[i++] || match);
+    }
+    function updateConfigDirty() {
+      document.getElementById('configDirty').textContent = configActual() === configLoaded ? 'Нет изменений' : 'Есть несохранённые изменения';
+    }
+    function cancelConfigEdits() {
+      if (configLoaded === null) return;
+      configSecretSource = configLoaded;
+      document.getElementById('configTextarea').value = configSecretShown ? configLoaded : maskConfig(configLoaded);
+      updateConfigDirty();
+    }
+    function toggleConfigSecret() {
+      const value = configActual();
+      configSecretSource = value;
+      configSecretShown = !configSecretShown;
+      document.getElementById('configTextarea').value = configSecretShown ? value : maskConfig(value);
+      document.getElementById('configSecretToggle').textContent = configSecretShown ? 'Скрыть AuthKey' : 'Показать AuthKey';
+      updateConfigDirty();
+    }
+    async function fetchConfig() {
+      if (configLoaded !== null) return;
+      try {
+        const d = await api('/api/config');
+        configLoaded = d.content;
+        cancelConfigEdits();
       } catch (e) {
         console.error(e);
       }
     }
 
     async function saveConfig(btn) {
-      const content = document.getElementById('configTextarea').value;
+      const content = configActual();
+      if (!await confirmRestart('Сохранить конфигурацию?')) return;
       return withBusy(btn, async () => {
         toast('Сохранение конфигурации...', 'info');
         try {
@@ -5588,6 +5693,9 @@
             body: JSON.stringify({content, restart: true}),
             timeout: 30000
           });
+          configLoaded = content;
+          configSecretSource = content;
+          updateConfigDirty();
           toast('Конфигурация сохранена! Сервер перезагружается.', 'success');
         } catch (e) {
           toast(`Ошибка сохранения: ${e.message}`, 'error');

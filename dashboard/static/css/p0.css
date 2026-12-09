@@ -534,6 +534,13 @@
 }
 
 /* Scoped refinements for the operational tabs. */
+#bulkActionsBar[data-count="0"] { display: none; }
+#pane-config .config-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#pane-config #configTextarea { width: 100%; min-width: 0; box-sizing: border-box; }
+@media (max-width: 640px) {
+  #pane-config .card-title, #pane-config .config-actions { align-items: stretch; flex-direction: column; }
+  #pane-config .config-actions .btn { width: 100%; }
+}
 .status-power-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #statusLogPreview.terminal.compact { height: 220px; }
 .map-apply { margin-top: 10px; }

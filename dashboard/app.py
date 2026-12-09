@@ -10,6 +10,7 @@ import threading
 import subprocess
 import shutil
 import zipfile
+import tomllib
 from datetime import datetime, timedelta
 from email.utils import formatdate
 from urllib.parse import urlparse, urlencode
@@ -1660,7 +1661,8 @@ def api_mods():
                     'size': st.st_size,
                     'size_str': format_size(st.st_size),
                     'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M'),
-                    'mtime_ts': st.st_mtime
+                    'mtime_ts': st.st_mtime,
+                    'protected': f.lower() in PROTECTED_MOD_FILES
                 })
 
     return jsonify({
@@ -2396,6 +2398,8 @@ def api_server_plugins_toggle():
     if not name or target_state is None:
         return jsonify({'error': 'Invalid arguments'}), 400
     target_state = _as_bool(target_state)
+    if name.lower() == 'kunetskaevents' and not target_state:
+        return jsonify({'error': 'KunetskaEvents защищён от отключения'}), 403
 
     src_active = os.path.join(SERVER_MODS_DIR, name)
     src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
@@ -2423,6 +2427,8 @@ def api_server_plugins_batch():
     
     if not action or not isinstance(names, list):
         return jsonify({'error': 'Invalid parameters'}), 400
+    if action in ('disable', 'delete') and any(safe_clean_filename(n).lower() == 'kunetskaevents' for n in names):
+        return jsonify({'error': 'KunetskaEvents защищён от отключения и удаления'}), 403
 
     processed = 0
     for name in names:
@@ -2572,14 +2578,22 @@ def api_config():
         if len(content) > 512 * 1024:
             return jsonify({'error': 'Файл конфигурации слишком большой'}), 400
         try:
+            tomllib.loads(content)
+        except tomllib.TOMLDecodeError as exc:
+            return jsonify({'error': f'Некорректный TOML: {exc}'}), 400
+        try:
             os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+            backup_path = None
+            if os.path.exists(CONFIG_PATH):
+                backup_path = CONFIG_PATH + '.backup-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+                shutil.copy2(CONFIG_PATH, backup_path)
             _atomic_write_text(CONFIG_PATH, content)
         except OSError:
             app.logger.exception('Failed to write ServerConfig.toml')
             return jsonify({'error': 'Не удалось сохранить конфигурацию'}), 500
         if _as_bool(data.get('restart'), False):
             run_beammp_service('restart')
-        return jsonify({'success': True})
+        return jsonify({'success': True, 'backup_path': backup_path})
 
 
 # ================= KUNETSKA EVENTS (KUNETSKA RACE / ROULETTE) =================
