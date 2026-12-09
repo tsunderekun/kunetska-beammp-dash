@@ -3210,6 +3210,73 @@
 
       <!-- ================= TAB: HISTORY / SEASONS / INCIDENTS ================= -->
       <section id="pane-history" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-history" aria-hidden="true">
+        <section class="card" id="p0-analytics" aria-labelledby="p0-analytics-title">
+          <div class="card-title">
+            <span id="p0-analytics-title">Аналитика</span>
+            <div class="p0-toolbar">
+              <label class="p0-field p0-field--sm" for="p0-analytics-days">
+                <span>Период</span>
+                <select id="p0-analytics-days" class="input-field" aria-label="Период аналитики">
+                  <option value="7">7 дней</option>
+                  <option value="30" selected>30 дней</option>
+                  <option value="90">90 дней</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-sm" id="p0-analytics-refresh">Обновить</button>
+            </div>
+          </div>
+          <div class="p0-kpis" id="p0-analytics-kpis" aria-live="polite">
+            <div class="p0-empty-cell">Загрузка аналитики…</div>
+          </div>
+
+          <h3 class="p0-subhead">Форматы</h3>
+          <div class="table-container p0-analytics-table">
+            <table>
+              <thead><tr><th>Формат</th><th>Заездов</th><th>Среднее время финиша</th></tr></thead>
+              <tbody id="p0-analytics-formats"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+
+          <div class="p0-analytics-leader-grid">
+            <section>
+              <h3 class="p0-subhead">Лидеры по победам</h3>
+              <div class="table-container p0-analytics-table">
+                <table>
+                  <thead><tr><th>Игрок</th><th>Побед</th><th>Win rate</th><th>Заездов</th></tr></thead>
+                  <tbody id="p0-analytics-leaders"><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
+                </table>
+              </div>
+              <h3 class="p0-subhead">Лидеры по подиумам</h3>
+              <div class="table-container p0-analytics-table">
+                <table>
+                  <thead><tr><th>Игрок</th><th>Подиумов</th><th>Заездов</th></tr></thead>
+                  <tbody id="p0-analytics-podiums"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+            <section>
+              <h3 class="p0-subhead">Записи инцидентов</h3>
+              <p class="p0-hint">Сводка для контекста: число записей зависит от числа заездов и не является оценкой игрока.</p>
+              <div class="table-container p0-analytics-table">
+                <table>
+                  <thead><tr><th>Игрок</th><th>Записей</th><th>Контекст</th></tr></thead>
+                  <tbody id="p0-analytics-incidents"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <h3 class="p0-subhead">Инциденты по типу</h3>
+          <div class="table-container p0-analytics-table">
+            <table>
+              <thead><tr><th>Тип</th><th>Количество</th></tr></thead>
+              <tbody id="p0-analytics-kinds"><tr class="p0-empty"><td colspan="2">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-analytics-note" aria-live="polite" hidden></div>
+          <ul class="p0-analytics-limitations" id="p0-analytics-limitations"></ul>
+        </section>
+
         <div class="card">
           <div class="card-title">
             <span>Сезон и таблица очков</span>

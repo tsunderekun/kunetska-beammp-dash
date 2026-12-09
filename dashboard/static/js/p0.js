@@ -29,6 +29,10 @@
     incidents: [],
     timeline: [],
     timelineRaceId: '',
+    analyticsDays: 30,
+    analyticsSummary: null,
+    analyticsPlayers: [],
+    analyticsPending: false,
     calendar: [],
     incidentRaceId: '',
     incidentPlayer: '',
@@ -1102,6 +1106,116 @@
     }).join('');
   }
 
+  function p0AnalyticsTime(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    return p0Time(value);
+  }
+
+  function p0AnalyticsPercent(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    var n = Number(value);
+    return isFinite(n) ? Math.round(n * 100) + '%' : '—';
+  }
+
+  function p0RenderAnalytics(summary, playerData) {
+    var races = summary.races || {};
+    var incidents = summary.incidents || {};
+    var results = summary.results || {};
+    var sessions = summary.sessions || {};
+    var retention = summary.retention || {};
+    var retention7 = retention['7'];
+    var retention30 = retention['30'];
+    var kpis = [
+      ['Заездов', races.total || 0, 'Финиш: ' + (races.finished || 0) + ' · остановлено: ' + (races.stopped || 0) + ' · таймаут: ' + (races.timeout || 0)],
+      ['Средняя длительность', p0AnalyticsTime(races.average_duration_seconds), 'От старта до завершения заезда'],
+      ['Игроков / сессий', (summary.players && summary.players.unique || 0) + ' / ' + (sessions.count || 0), 'Средняя сессия: ' + p0AnalyticsTime(sessions.average_length_seconds)],
+      ['Retention 7 / 30 дней', p0AnalyticsPercent(retention7 && retention7.rate) + ' / ' + p0AnalyticsPercent(retention30 && retention30.rate), 'Доля игроков из предыдущего равного периода'],
+      ['Инцидентов на заезд', incidents.per_race === null || incidents.per_race === undefined ? '—' : incidents.per_race, 'Чистых заездов: ' + (incidents.clean_races || 0)],
+      ['DNF / DQ', p0AnalyticsPercent(results.dnf_rate) + ' / ' + p0AnalyticsPercent(results.dq_rate), 'Объединённая доля: ' + p0AnalyticsPercent(results.dnf_dq_rate)]
+    ];
+    var kpiRoot = $('p0-analytics-kpis');
+    if (kpiRoot) kpiRoot.innerHTML = kpis.map(function (item) {
+      return '<div class="p0-kpi"><div class="p0-kpi-label">' + p0Esc(item[0]) + '</div><div class="p0-kpi-value">' + p0Esc(item[1]) + '</div><div class="p0-dim">' + p0Esc(item[2]) + '</div></div>';
+    }).join('');
+
+    var formatBody = $('p0-analytics-formats');
+    if (formatBody) {
+      var formats = summary.formats || [];
+      formatBody.innerHTML = formats.length ? formats.map(function (row) {
+        return '<tr><td>' + p0Esc(p0FormatLabel(row.format)) + '</td><td class="p0-mono">' + p0Esc(row.races) + '</td><td class="p0-mono">' + p0Esc(p0AnalyticsTime(row.average_finish_time)) + '</td></tr>';
+      }).join('') : p0EmptyRow(3, 'Заездов за период нет.');
+    }
+
+    var leaders = playerData && playerData.leaders || summary.leaders || {};
+    var leaderBody = $('p0-analytics-leaders');
+    if (leaderBody) {
+      var top = (leaders.wins || []).slice(0, 10);
+      leaderBody.innerHTML = top.length ? top.map(function (player) {
+        return '<tr><td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td><td class="p0-mono">' + p0Esc(player.wins) + '</td><td class="p0-mono">' + p0Esc(p0AnalyticsPercent(player.win_rate)) + '</td><td class="p0-mono">' + p0Esc(player.races) + '</td></tr>';
+      }).join('') : p0EmptyRow(4, 'Результатов за период нет.');
+    }
+
+    var podiumBody = $('p0-analytics-podiums');
+    if (podiumBody) {
+      var podiumTop = (leaders.podiums || []).slice(0, 10);
+      podiumBody.innerHTML = podiumTop.length ? podiumTop.map(function (player) {
+        return '<tr><td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td><td class="p0-mono">' + p0Esc(player.podiums) + '</td><td class="p0-mono">' + p0Esc(player.races) + '</td></tr>';
+      }).join('') : p0EmptyRow(3, 'Результатов за период нет.');
+    }
+
+    var incidentBody = $('p0-analytics-incidents');
+    if (incidentBody) {
+      var incidentPlayers = (leaders.incidents || []).slice(0, 10);
+      incidentBody.innerHTML = incidentPlayers.length ? incidentPlayers.map(function (player) {
+        return '<tr><td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td><td class="p0-mono">' + p0Esc(player.incidents) + '</td><td>' + p0Esc(player.incident_context || '—') + '</td></tr>';
+      }).join('') : p0EmptyRow(3, 'Записей инцидентов нет.');
+    }
+
+    var kindBody = $('p0-analytics-kinds');
+    if (kindBody) {
+      var kinds = incidents.by_kind || [];
+      kindBody.innerHTML = kinds.length ? kinds.map(function (item) {
+        return '<tr><td><span class="p0-kind" data-kind="' + p0Esc(item.kind) + '">' + p0Esc(p0KindLabel(item.kind)) + '</span></td><td class="p0-mono">' + p0Esc(item.count) + '</td></tr>';
+      }).join('') : p0EmptyRow(2, 'Инцидентов за период нет.');
+    }
+    var limits = $('p0-analytics-limitations');
+    if (limits) limits.innerHTML = (summary.limitations || []).map(function (text) { return '<li>' + p0Esc(text) + '</li>'; }).join('');
+  }
+
+  function p0LoadAnalytics() {
+    var days = Number(state.analyticsDays) || 30;
+    return p0Guard('analytics', function () {
+      return Promise.all([
+        p0Api('/api/p0/analytics/summary?days=' + days),
+        p0Api('/api/p0/analytics/players?days=' + days + '&limit=50')
+      ]).then(function (data) {
+        state.analyticsSummary = data[0] || {};
+        state.analyticsPlayers = p0Array(data[1], ['players']);
+        p0RenderAnalytics(state.analyticsSummary, data[1]);
+        p0SetNote('p0-analytics-note', '', '');
+      }).catch(function (err) {
+        var root = $('p0-analytics-kpis');
+        if (root) root.innerHTML = '<div class="p0-empty-cell">Не удалось загрузить аналитику.</div>';
+        p0Fail('p0-analytics-note', err, 'Аналитика');
+      });
+    }).then(function (result) {
+      // A period change during an in-flight request must win over the old data.
+      if (state.analyticsPending) {
+        state.analyticsPending = false;
+        return p0LoadAnalytics();
+      }
+      return result;
+    });
+  }
+
+  function p0RequestAnalytics() {
+    if (state.busy.analytics) {
+      state.analyticsPending = true;
+      return null;
+    }
+    return p0LoadAnalytics();
+  }
+
   function p0RacePresetFormConfig() {
     function value(id) { var el = $(id); return el ? el.value : ''; }
     function checked(id) { var el = $(id); return !!(el && el.checked); }
@@ -1966,6 +2080,16 @@
       historyRefresh.addEventListener('click', function () { p0LoadHistory(); });
     }
 
+    var analyticsDays = $('p0-analytics-days');
+    if (analyticsDays) {
+      analyticsDays.addEventListener('change', function () {
+        state.analyticsDays = Number(analyticsDays.value) || 30;
+        p0RequestAnalytics();
+      });
+    }
+    var analyticsRefresh = $('p0-analytics-refresh');
+    if (analyticsRefresh) analyticsRefresh.addEventListener('click', p0RequestAnalytics);
+
     var playersRefresh = $('p0-players-refresh');
     if (playersRefresh) {
       playersRefresh.addEventListener('click', function () { p0LoadPlayers(); });
@@ -2229,6 +2353,7 @@
     p0LoadPlayers();
     p0LoadIncidents();
     p0LoadTimeline();
+    p0LoadAnalytics();
   }
 
   function p0OnShowSystem() {
