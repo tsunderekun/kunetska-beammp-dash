@@ -1,6 +1,16 @@
 # P1: честность заездов
 
-Статус: проектирование, не контракт реализации. Расширяет `docs/contracts/p0.md` и `docs/contracts/race-formats.md`; текущие `ke_prepare`, `ke_countdown`, `ke_stop`, `ke_standings` и базовые типы NDJSON сохраняются. Владелец фазы, участников, правил и решений — серверный `race` в `plugins/server/KunetskaEvents/main.lua`; клиент только показывает UI и передаёт наблюдения.
+Статус: MVP реализован частично. Работают лимит ресетов, ready-check, серверные доказательства чекпоинтов и журнал инцидентов. Ghosting, синие флаги и auto-DQ за контакт отложены: без двухклиентского прототипа их нельзя обещать. Текст ниже описывает правила и границы; что уже сделано, отмечено в статусе.
+
+## Статус реализации
+
+- **Лимит ресетов** — работает. `SET_RESET_LIMIT|0..5`, по умолчанию 2, `0` выключает правило. Считаются только принятые серверные ресеты во время заезда; grace и окна сфер исключены. После превышения — один DQ и запись `reset limit exceeded`.
+- **Ready-check** — работает, opt-in. Фаза `ready` перед `ke_prepare`, 30 секунд, события `ke_ready_check` и `ke_ready`. По дедлайну неготовые выкидываются; если готовых меньше двух, заезд отменяется. HUD с кнопками сделан.
+- **Checkpoint evidence** — работает. Клиент шлёт `ke_cp` (`index|total`), сервер хранит `cp_progress` и пишет `cut` при разрыве последовательности. Финиш не блокируется, auto-DQ нет.
+- **Журнал инцидентов** — работает в базовом виде: `race_id`, `pid`, `name`, `kind`, `detail`, `other_pid`, `other_name`. Полей `rule_version`, `evidence_level`, `decision`, `counter`, `limit` пока нет.
+- **Ghosting, blue flags, contact auto-DQ** — не реализованы и не включены. Ниже они остаются проектом.
+
+Расширяет `docs/contracts/p0.md` и `docs/contracts/race-formats.md`; текущие `ke_prepare`, `ke_countdown`, `ke_stop`, `ke_standings` и базовые типы NDJSON сохраняются. Владелец фазы, участников, правил и решений — серверный `race` в `plugins/server/KunetskaEvents/main.lua`; клиент только показывает UI и передаёт наблюдения.
 
 ## Границы и доказательность
 
@@ -24,27 +34,27 @@
 
 ### 3. Лимит reset на заезд (S)
 
-Значение задаётся до старта (первый вариант: 2 reset; третья попытка — DQ). Считать только штатный серверный callback `ke_onVehicleReset`/`ke_onVehicleEdited`, не стартовый reset в `state.grace_until`, не `ignore_reset_until` powerup и не ремонтную телеметрию. Каждое принятое действие увеличивает `p.resets`; на превышении один раз `p.disq=true`, запись `reset_limit`, `ke_disq`, обновление таблицы и `checkAllFinished`. HUD показывает `ресеты N/2`. Сброс счётчика только при новой гонке, не при recovery `ke_prepare` (который повторно выдаётся в `ke_onTick`).
+Значение задаётся до старта (по умолчанию 2 reset; третья попытка — DQ). Считать только штатный серверный callback `ke_onVehicleReset`/`ke_onVehicleEdited`, не стартовый reset в `state.grace_until`, не `ignore_reset_until` powerup и не ремонтную телеметрию. Каждое принятое действие увеличивает `p.resets`; на превышении один раз `p.disq=true`, запись `reset limit exceeded`, `ke_disq` и уведомление `ke_fairness_reset` (`resets|limit|dq`), обновление таблицы и `checkAllFinished`. HUD показывает `ресеты N/limit`. Сброс счётчика только при новой гонке, не при recovery `ke_prepare` (который повторно выдаётся в `ke_onTick`).
 
 Поля участника: `resets`, `reset_limit`, `dq_reason`, `reset_seen_at`; гонки: снимок политики. Дедуп по одному reset нельзя делать длинным cooldown: legitimate repairs различны; опираться на callbacks. Edge: callback во время старта игнорировать по grace, но явно не считать его проступком.
 
 ### 4. Ready-check перед стартом (S/M)
 
-После принятия старта/предложения — фаза `ready` перед нынешним countdown. Сервер присылает выбранным участникам `ke_ready_check` (`race_id|deadline_epoch|ready_count|total|required`); клиент показывает «Готов / не готов» и отправляет `ke_ready` (`race_id|1/0`). Сервер проверяет pid в `state.participants`, race id и дедлайн. Ответы агрегируются в `ready_state[pid]`; `ke_fairness_ready` рассылает актуальный статус. Старт при всех готовых; через 30 с неготовые исключаются из состава, если остались готовые; иначе гонка отменяется. Disconnect снимает участника. Не добавлять поздно вошедшего в уже закрытый ready-check.
+После принятия старта/предложения — фаза `ready` перед нынешним countdown. Сервер присылает выбранным участникам `ke_ready_check` (`race_id|deadline_epoch|ready_count|total|required`); клиент показывает «Готов / не готов» и отправляет `ke_ready` (`race_id|1/0`). Сервер проверяет pid в `state.participants`, race id и дедлайн. Голоса лежат в `state.ready_votes[pid]`, актуальные счётчики уходят тем же `ke_ready_check`. Старт при всех готовых; через 30 с неготовые исключаются из состава, если готовых осталось не меньше двух; иначе гонка отменяется. Disconnect снимает участника. Не добавлять поздно вошедшего в уже закрытый ready-check.
 
-Вынести общий launcher: сейчас `launchRaceWithStart` сразу создаёт countdown и `ke_prepare`; proposal в `startProposalRace` ведёт туда же. Ready должен запускаться после финального состава и выбора старта, до `ke_prepare`, чтобы не телепортировать людей в гонку, которая может отмениться. Для MVP не требовать отдельного client UI: кнопка/чатовая команда; затем кнопка в HUD. Таймер — серверный `os.time`, одноразовый переход/отмена.
+Вынести общий launcher: сейчас `launchRaceWithStart` сразу создаёт countdown и `ke_prepare`; proposal в `startProposalRace` ведёт туда же. Ready запускается после финального состава и выбора старта, до `ke_prepare`, чтобы не телепортировать людей в гонку, которая может отмениться. HUD с кнопками «Готов» / «Не готов» уже сделан; голос уходит через `ke_ready`. Таймер — серверный `os.time`, одноразовый переход/отмена.
 
 ### 5. Авто-DQ за нарушения (M; поэтапно)
 
 - **Reset:** после лимита из п. 3 — автоматический DQ; повторная попытка уже дисквалифицированного участника игнорируется.
-- **Cut:** контракт `race-formats.md` подтверждает только клиентское сообщение при попытке финиша с пропущенным CP (`ke_cut`). Пока сервер не проверяет CP, по одному `ke_cut` писать инцидент и отклонять финиш нельзя считать надёжной защитой. Следующий шаг — отправка подтверждения каждого CP с `race_id/index`, сервер проверяет строго возрастающий индекс; пропуск блокирует `ke_arrived`, DQ — только после подтверждённой попытки срезки и повторного предупреждения/политики конкретного формата.
+- **Cut:** контракт `race-formats.md` подтверждает клиентское сообщение при попытке финиша с пропущенным CP (`ke_cut`). Сервер уже принимает `ke_cp` по каждому чекпоинту, хранит `cp_progress` и пишет `cut` при разрыве последовательности. Но финиш пока не блокируется и DQ за срезку не назначается: по одному сигналу это было бы ненадёжно. Следующий шаг — отклонять `ke_arrived` при пропуске, затем DQ после подтверждённой попытки срезки и явной политики формата.
 - **Contact:** текущий `ke_player_hit` строится по локальному поиску объектов, включает скорость и owner pid. Сохранить существующий `collision_mode=disq` как явную настройку, но не вводить новую авто-DQ по сумме клиентских контактов в MVP. Позже — сначала доказуемые инциденты и режим предупреждение/штраф; защита от подделки требует серверной позиции/дистанции и устойчивого окна.
 
-Новые поля: `p.dq_reason`, `p.violation_counts={cut,contact,reset}`, `p.last_incident_id`; событие `ke_fairness_notice` (`race_id|kind|count|limit|action`). Защита от повторного применения: итоговый DQ идемпотентен по pid/race_id. Не менять прежнее поведение ремонта без отдельной настройки и сообщения перед стартом.
+Новые поля: `p.dq_reason`, `p.violation_counts={cut,contact,reset}`, `p.last_incident_id`; для лимита уже используется `ke_fairness_reset` (`resets|limit|warn|dq`). Защита от повторного применения: итоговый DQ идемпотентен по pid/race_id. Не менять прежнее поведение ремонта без отдельной настройки и сообщения перед стартом.
 
 ### 6. Журнал для апелляций (S)
 
-Оставить один append-only writer `logEvent`/`logIncident` и текущие `incident` строки. Расширить `data` необязательными полями: `incident_id`, `rule`, `rule_version`, `source` (`server_callback|client_report`), `race_format`, `race_elapsed`, `route_dist`, `lap` (если появится), `speed_kmh`, `other_pid`, `evidence_level`, `decision`, `counter`, `limit`. Сохранять старые `race_id,pid,name,kind,detail`; новые поля не должны ломать dashboard ingest по `docs/contracts/p0.md`. Контакт без координат не выдавать за точную запись физики. NDJSON хранить для апелляции; не заявлять о наличии реплея.
+Оставить один append-only writer `logEvent`/`logIncident` и текущие `incident` строки. Сейчас пишутся `race_id`, `pid`, `name`, `kind`, `detail`, `other_pid`, `other_name`. План — добавить необязательные `incident_id`, `rule`, `rule_version`, `source` (`server_callback|client_report`), `race_format`, `race_elapsed`, `route_dist`, `lap` (если появится), `speed_kmh`, `evidence_level`, `decision`, `counter`, `limit`. Старые поля сохраняются, новые не должны ломать dashboard ingest по `docs/contracts/p0.md`. Контакт без координат не выдавать за точную запись физики. NDJSON хранить для апелляции; не заявлять о наличии реплея.
 
 ## Пересечения и модули
 
@@ -56,17 +66,17 @@
 - **Repair:** текущие `repair_mode` (disq/penalty/freeze5/checkpoint/allow) сохраняются. Reset-limit — отдельное правило, объявляется рядом; не считать штатный DQ ремонта вторым нарушением.
 - **Proposal:** после принятого голосования запуск проходит ready-check. Отмена/истечение proposal очищает ready state; одновременно proposal и active ready-check запрещены.
 
-Флаги будущего `fairness` capability: `ready_check`, `reset_limit`, `ghosting`, `blue_flags`, `auto_dq_cut`, `auto_dq_contact`, `appeal_log`. До реальной поддержки новые runtime-флаги не включать: `modules.runtime` сейчас не реализует отключение большинства модулей. `core`/`race` обязательны; журнал событий — core/history contract и не выключается флагом отдельного HUD. Отключение UI оставляет серверные правила.
+Флаги будущего `fairness` capability: `ready_check`, `reset_limit`, `ghosting`, `blue_flags`, `auto_dq_cut`, `auto_dq_contact`, `appeal_log`. Отдельного модуля `fairness` пока нет: правила живут в `race` и включаются настройками заезда, а `modules.runtime` сейчас гейтит только `powerups` и `history`. `core`/`race` обязательны; журнал событий — core/history contract и не выключается флагом отдельного HUD. Отключение UI оставляет серверные правила.
 
 ## План, размер и приёмка
 
-| Этап | Размер | Результат |
-|---|---:|---|
-| 0. Контракт журнала + reset-limit | S | расширяемые NDJSON incidents; reset 2/3-й DQ с проверками race id и grace; HUD/чат показывает счётчик и причину |
-| 1. Ready-check + участники | M | интеграция с прямым стартом и proposal; deadline, disconnect, отказ/timeout, очищение состояния |
-| 2. Cut evidence и авто-DQ | M/L | server-side CP sequence в rally/sprint с CP; сначала только reject finish + incident, затем DQ после явного предупреждения и тестов |
-| 3. Контакт-DQ и ghosting feasibility | M исследование, L реализация | независимые two-client прототипы; не включать без подтверждённой синхронизации физики |
-| 4. Blue flag | L, отложить | только после разработки формата с кругами и авторитетного lap progress |
+| Этап | Размер | Статус | Результат |
+|---|---|---:|---|---|
+| 0. Контракт журнала + reset-limit | S | сделано | NDJSON incidents с базовыми полями; reset 2/3-й DQ с проверками race id и grace; HUD показывает счётчик и причину. Расширенные поля журнала — позже |
+| 1. Ready-check + участники | M | сделано | интеграция с прямым стартом и proposal; deadline, disconnect, отказ/timeout, очищение состояния |
+| 2. Cut evidence и авто-DQ | M/L | evidence сделано, DQ нет | server-side CP sequence в rally/sprint с CP уже пишет `cut`; reject finish и DQ после предупреждения — следующий шаг |
+| 3. Контакт-DQ и ghosting feasibility | M исследование, L реализация | отложено | независимые two-client прототипы; не включать без подтверждённой синхронизации физики |
+| 4. Blue flag | L, отложить | отложено | только после разработки формата с кругами и авторитетного lap progress |
 
 **Приёмка:** тесты Lua на reset в countdown grace, allow/checkpoint/powerup окна, повторный callback, third-reset DQ, disconnect и `checkAllFinished`; golden NDJSON сохраняет обязательные поля и dashboard ingest принимает дополнительные данные; ready проверяет чужой pid, старый race id, повторный ответ, timeout, все готовы, никто не готов, disconnect, proposal и поздний join; cut тестирует последовательность CP/дубликат/пропуск/клиентский spoof и финиш; сценарии sprint/rally/drag/derby не получают чужих правил. HUD недоступен — серверные решения и старт остаются корректными, клиент показывает понятный toast при наличии. Ghost acceptance отдельно: 2+ клиента, участник не толкает и не блокируется другими со всех точек наблюдения, состояние сбрасывается при reconnect/stop/timeout; иначе feature остаётся выключенной. Проверить LuaJIT compile и ≤200 top-level locals/≤60 upvalues в клиентском bundle.
 

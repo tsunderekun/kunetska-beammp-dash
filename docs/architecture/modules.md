@@ -1,6 +1,16 @@
 # Модули KunetskaEvents
 
-Статус: проектное предложение. Цель — дать отключаемость функций без разрыва уже работающих заездов, панели и старых клиентских архивов. Это не план немедленного переноса файлов: сначала фиксируются контракты, затем выносится по одному безопасному шву.
+Статус: частично реализовано. Модель B принята и работает: один серверный ресурс `Resources/Server/KunetskaEvents` и один клиентский zip. Реестр `modules.json` и runtime-проекция `modules.runtime` уже в коде, панель умеет включать и выключать модули. Физического разделения на отдельные BeamMP-ресурсы нет.
+
+## Статус реализации
+
+- `powerups` реально отключается: сервер не регистрирует powerup/sabotage/free-roam события, заезды идут с `powerup_mode=off`. Применяется после рестарта BeamMP.
+- `history` отключается сразу, без рестарта: панель перестаёт ингестить NDJSON, History-эндпоинты отвечают 409. Данные, offset и сезоны остаются.
+- `time`, `hud`, `race` и `admin` всегда включены. Runtime-гейта для них нет: `time` ждёт завершения night/evening, `hud` — разделения capability, `admin` не гейтится намеренно.
+- Переключение пишет `modules.json` и рядом `modules.runtime`; Lua читает второй файл при старте. Hot-reload нет.
+- Модель A и отдельные ресурсы на модуль не реализованы. Ниже описаны границы и порядок, если до этого дойдёт.
+
+Цель прежняя — дать отключаемость функций без разрыва уже работающих заездов, панели и старых клиентских архивов. Это не план немедленного переноса файлов: сначала фиксируются контракты, затем выносится по одному безопасному шву.
 
 ## Что связано сейчас
 
@@ -8,25 +18,25 @@
 
 `plugins/server/KunetskaEvents/main.lua` — единая программа, а не набор независимых плагинов.
 
-- Общий `local state` (строки 43–107) смешивает фазу/участников/результаты и `taken_powerups`, синхронизацию времени, powerup-настройки, free-roam, collision/repair и настройки гонки. Например, `launchRaceWithStart` (около 1302) создаёт состояние гонки, выбирает checkpoints и powerups, строит payload; `ke_onPosUpdate`/`ke_onArrived`/`ke_onDnf` (2424, 2435, 2540) меняют результат и состояние, нужное HUD и истории.
-- `ke_onInit` (3909–3954) загружает все настройки/состояния, регистрирует все callbacks и один `ke_tick` 500 мс. Нельзя просто убрать функции: команды и tick ещё ссылаются на них.
-- Межфункциональные швы: `writeStateJson` (214) сериализует настройки гонки, время и powerups; `loadSettings` (379) читает один `settings.txt`, включая repair/checkpoints/powerup/balance; `processCommandLine` (3313) обслуживает файл `/tmp/kunetska_events_cmd.txt`; `ke_onChatMessage` (3134) содержит команды гонки, времени, powerups, мини-игр и администрирования.
+- Общий `local state` (строки 80–158) смешивает фазу/участников/результаты и `taken_powerups`, синхронизацию времени, powerup-настройки, free-roam, collision/repair и настройки гонки. Например, `launchRaceWithStart` (около 1619) создаёт состояние гонки, выбирает checkpoints и powerups, строит payload; `ke_onPosUpdate`/`ke_onArrived`/`ke_onDnf` (2697, 2743, 2848) меняют результат и состояние, нужное HUD и истории.
+- `ke_onInit` (4317–4366) загружает все настройки/состояния, регистрирует все callbacks и один `ke_tick` 500 мс. Нельзя просто убрать функции: команды и tick ещё ссылаются на них.
+- Межфункциональные швы: `writeStateJson` (376) сериализует настройки гонки, время и powerups; `loadSettings` (552) читает один `settings.txt`, включая repair/checkpoints/powerup/balance; `processCommandLine` (3671) обслуживает файл `/tmp/kunetska_events_cmd.txt`; `ke_onChatMessage` (3491) содержит команды гонки, времени, powerups, мини-игр и администрирования.
 - Общие данные/файлы: `Resources/Server/KunetskaEvents/settings.txt`, `active_pool.txt`, `finish_point.txt`, `fun_settings.txt`, `radars.txt`, `leaderboard.txt`; `/tmp/kunetska_events_state.json`, `/tmp/kunetska_fun_state.json`, `/tmp/kunetska_events_cmd.txt`, `/tmp/kunetska_events.ndjson`, `/tmp/kunetska_players.json`. Имена и форматы уже являются интерфейсами с Flask.
 - Пересечения событий: `ke_prepare`, `ke_stop`, `ke_countdown`, `ke_standings` обслуживают несколько клиентских экранов; `ke_time_*` и `ke_night_track`/`ke_dynasty_track` связывают time, night и эффекты; `ke_powerup*`, `ke_balance`, `ke_target_debuff` используют race-участников/лидера; `ke_froam*`, `ke_potato_*`, `ke_duel_finish` зависят от списка игроков и занятости гонкой. Все серверные callbacks зарегистрированы централизованно в `ke_onInit`.
 
 ### Клиент и HUD
 
-- `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` содержит почти всю клиентскую логику. В `M.onExtensionLoaded` (4742–4792) подключаются handlers всех подсистем; `M.onUpdate`, `M.onPreRender` (3882, 4037) обслуживают race, физику/telemetry, powerups, time retry и мини-игры общими тиками. Race state (`raceActive`, `raceMode`, участники/маршрут) используется powerups/checkpoints/boost и HUD.
-- Конкретные швы: обработчики `onPrepare`/`onStop` сбрасывают и race-, и powerup-, и proposal-состояние; блок `TIME SYNC` (4608–4702) публикует `ke_time_set`, `ke_time_request`, `ke_time_report`; блок `RACE FORMAT HUD` (4704–4740) публикует формат. `addSafeHandler` и список подписок (4021, 4749–4788) — единая точка регистрации.
-- Клиентские события → сервер: `ke_send_pos`, `ke_arrived`, `ke_dnf`, `ke_powerup`, `ke_powerup_claim`, `ke_player_hit`, `ke_propose_race`, `ke_vote_race`, `ke_time_report`, `ke_telemetry`, `ke_potato_*`, `ke_duel_finish`. Серверные `ke_*` handlers не версионированы; payload-строки — контракт.
-- Lua → HUD через `guihooks.trigger`: `KunetskaLeaderboard`, `KunetskaRaceIntro`, `KunetskaRaceRoulette`, `KunetskaRaceCountdown`, `KunetskaRaceResult`, `KunetskaMystery`, `KunetskaMusic`, `KunetskaBoost`, `KunetskaRaceProposal`, `KunetskaRaceFormat` (например, вызовы около 3041, 3065, 3498, 4386, 4485, 4726).
-- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.vue` подписан на все эти имена в `onMounted` (1639–1649); он объединяет таблицу, формат, result/intros, proposal, boost и музыкальный плеер. Музыкальные вызовы ещё и ожидают `KunetskaMusic` UI API. Это не один только leaderboard.
+- `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` содержит почти всю клиентскую логику. В `M.onExtensionLoaded` (4878–4929) подключаются handlers всех подсистем; `M.onUpdate`, `M.onPreRender` (4048, 3893) обслуживают race, физику/telemetry, powerups, time retry и мини-игры общими тиками. Race state (`raceActive`, `raceMode`, участники/маршрут) используется powerups/checkpoints/boost и HUD.
+- Конкретные швы: обработчики `onPrepare`/`onStop` сбрасывают и race-, и powerup-, и proposal-состояние; блок `TIME SYNC` (4635–4720) публикует `ke_time_set`, `ke_time_request`, `ke_time_report`; блок `RACE FORMAT HUD` (4721–4757) публикует формат. `addSafeHandler` и список подписок (4032, 4921+) — единая точка регистрации.
+- Клиентские события → сервер: `ke_send_pos`, `ke_arrived`, `ke_dnf`, `ke_powerup`, `ke_powerup_claim`, `ke_player_hit`, `ke_propose_race`, `ke_vote_race`, `ke_time_report`, `ke_telemetry`, `ke_cp`, `ke_ready`, `ke_potato_*`, `ke_duel_finish`. Серверные `ke_*` handlers не версионированы; payload-строки — контракт.
+- Lua → HUD через `guihooks.trigger`: `KunetskaLeaderboard`, `KunetskaRaceIntro`, `KunetskaRaceRoulette`, `KunetskaRaceCountdown`, `KunetskaRaceResult`, `KunetskaMystery`, `KunetskaMusic`, `KunetskaBoost`, `KunetskaRaceProposal`, `KunetskaRaceFormat`, `KunetskaReadyCheck`, `KunetskaFairnessReset`. Это не один только leaderboard.
+- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.vue` подписан на все эти имена в `onMounted` (1863); он объединяет таблицу, формат, result/intros, proposal, boost, ready-check, счётчик ресетов и музыкальный плеер. Музыкальные вызовы ещё и ожидают `KunetskaMusic` UI API.
 - `plugins/client/KunetskaEvents/scripts/KunetskaEvents/modScript.lua` добавляет no-op глобальные мосты, затем `load("kunetskaEvents")` и `registerCoreModule`. `settings/inputmaps/keyboard_kunetska.diff` и `lua/ge/extensions/core/input/actions/kunetska.json` обеспечивают boost binding. Звуки и `art/sound/race/*` входят в тот же клиентский архив.
 
 ### Dashboard
 
-- `dashboard/app.py`: `MODS_DIR`/`DISABLED_MODS_DIR` и `SERVER_MODS_DIR`/`DISABLED_SERVER_MODS_DIR`; `/api/mods/toggle` (1738+) и `/api/server-plugins/toggle` (2341+) переносят zip/директорию, затем обычно вызывают restart. Batch endpoints аналогично. Это переключатель ресурсов целиком, без проверки зависимостей/согласованности; изменения файлов не являются live unload.
-- `dashboard/p0_backend.py:_scan_manifest` (408+) считает клиентские zip, SHA-256, размер, версию и `active/disabled`; база/ингест (`events_offset`, `events_file_identity`) зависит от стабильного `/tmp/kunetska_events.ndjson`. Backup в `_backup_create` (444+) требует весь `Resources/Server` и текущий `settings.txt`.
+- `dashboard/app.py`: `MODS_DIR`/`DISABLED_MODS_DIR` и `SERVER_MODS_DIR`/`DISABLED_SERVER_MODS_DIR`; `/api/mods/toggle` (1784) и `/api/server-plugins/toggle` (2387) переносят zip/директорию, затем обычно вызывают restart. Batch endpoints аналогично. Это переключатель ресурсов целиком, без проверки зависимостей/согласованности; изменения файлов не являются live unload.
+- `dashboard/p0_backend.py:_scan_manifest` (757) считает клиентские zip, SHA-256, размер, версию и `active/disabled`; база/ингест (`events_offset`, `events_file_identity`) зависит от стабильного `/tmp/kunetska_events.ndjson`. Backup в `_backup_create` (793) требует весь `Resources/Server` и текущий `settings.txt`.
 - Следствие: модули панели не равны Lua-плагинам. История и администрирование — функции dashboard/Python; сервер лишь публикует JSON/NDJSON/команды.
 
 ## Предлагаемые границы
@@ -60,33 +70,33 @@
 
 ## Manifest и зависимости
 
-Версионируемый JSON рядом с ресурсом, например `plugins/server/KunetskaEvents/modules.json` (копия/согласованный client manifest в zip). Минимальная схема:
+Версионируемый JSON рядом с ресурсом. Канонический файл — `plugins/server/KunetskaEvents/modules.json`; отдельного манифеста в клиентском zip сейчас нет, поэтому версия клиента не подтверждена. Минимальная схема:
 
 ```json
 {
   "schema_version": 1,
   "modules": [{
-    "name": "race", "version": "1.0.0",
-    "requires": ["core"],
+    "id": "race", "name": "Заезды", "version": "1.0.0",
+    "requires": [{"id": "core", "version": ">=1.0.0,<2.0.0"}],
     "server": true, "client": true,
     "optional": true,
-    "settings": ["race_format", "finish_timeout", "checkpoints_enabled"],
+    "settings": {"finish_timeout": 30},
     "restart_policy": "server_restart_and_client_reconnect"
   }]
 }
 ```
 
-Правило: dependency включается автоматически вместе с зависимым модулем; отключить/удалить dependency можно только после отключения всех его dependents. Циклы, неизвестные имена, повторные имена, несовпадение версий и отсутствующий обязательный модуль — отказ от изменения и понятная ошибка, не best effort. `core` имеет `optional:false`; для чисто серверных модулей `client:false`, для UI-пакета отдельно отметить `server:false`. Позже добавить `api_version`/capabilities, не подменяя ими `version` ресурса.
+Правило из проекта: dependency включается автоматически вместе с зависимым модулем; отключить/удалить dependency можно только после отключения всех его dependents. В текущей реализации автоматического включения нет: панель отвечает `dependency_missing` и просит включить зависимость явно. Циклы, неизвестные имена, повторные имена, несовпадение версий и отсутствующий обязательный модуль — отказ от изменения и понятная ошибка, не best effort. `core` имеет `optional:false`; для чисто серверных модулей `client:false`, для UI-пакета отдельно отметить `server:false`. Позже добавить `api_version`/capabilities, не подменяя ими `version` ресурса.
 
 ## Toggle protocol и клиентская совместимость
 
 1. Считать фактические manifests и файлы в `Resources/Server`, `Server_Disabled`, `Client`, `Client_Disabled`; проверить schema, хеш/версию, зависимости, клиент-серверный комплект и свободное место/пути. До мутации показать diff и требуемый restart/reconnect.
-2. Вычислить полный желаемый graph enabled modules. Отказаться при отсутствующем обязательном артефакте или несовместимой версии. Dashboard сегодня этого не делает — `/api/*toggle` надо расширить до preflight; low-level legacy toggle не должен обходить проверку для KunetskaEvents.
-3. Записать staging-файлы и манифест, проверить JSON/хеш, затем применить одной транзакцией перемещений с backup и журналом операции. Если шаг не прошёл — вернуть каталоги и manifest назад. Не перезапускать между половинными шагами.
-4. Переключение действует только после полного перезапуска BeamMP. Запуск bootstrap сверяет manifests ещё раз; при неконсистентности optional module не регистрирует handlers, пишет ошибку и core продолжает запуск. Не пытаться unregister/load Lua module на лету.
-5. Client zip старой версии: сервер при join сообщает `ke_capabilities` (protocol version + нужные module IDs/версии). Старый клиент не понимает handshake — совместимость сохраняется старым wire contract; модуль с новым обязательным клиентским payload нельзя включать, пока клиентский архив доступен и sync подтверждён. При несовпадении отключить только клиент-зависимую функцию и объяснить переподключение/обновление; не запускать гонку с обязательной механикой, которой клиент не поддерживает. Текущий zip раздаётся BeamMP, dashboard manifest — только аудит, не доказательство, что подключённый клиент уже обновился.
+2. Вычислить полный желаемый graph enabled modules. Отказаться при отсутствующем обязательном артефакте или несовместимой версии. Для KunetskaEvents это уже делает `/api/p0/modules`: проверка зависимостей, версий и optional. Legacy `/api/*toggle` остаётся для файловых zip и capability-флагами KunetskaEvents не управляет.
+3. Записать манифест и runtime-проекцию атомарно, предварительно сохранив предыдущую копию для отката, и добавить запись в журнал. Перемещений каталогов для capability-флагов нет. Если шаг не прошёл — вернуть манифест и runtime назад. Не перезапускать между половинными шагами.
+4. Серверные флаги действуют только после полного перезапуска BeamMP. Lua читает `modules.runtime`; граф зависимостей проверяет панель при записи, а не bootstrap. Не пытаться unregister/load Lua module на лету.
+5. Client zip старой версии: в проекте сервер при join сообщает `ke_capabilities` (protocol version + нужные module IDs/версии). Сейчас handshake не реализован. Старый клиент не понимает такое событие — совместимость сохраняется старым wire contract; модуль с новым обязательным клиентским payload нельзя включать, пока клиентский архив доступен и sync подтверждён. При несовпадении отключить только клиент-зависимую функцию и объяснить переподключение/обновление; не запускать гонку с обязательной механикой, которой клиент не поддерживает. Текущий zip раздаётся BeamMP, dashboard manifest — только аудит, не доказательство, что подключённый клиент уже обновился.
 
-Операции остаются restart policy даже для внутреннего feature flag. Не обещать «мгновенное отключение» игрокам в текущей сессии.
+Операции остаются restart policy даже для внутреннего feature flag. Исключение — dashboard-only `history`: он гейтится сразу, без рестарта. Не обещать «мгновенное отключение» серверных модулей игрокам в текущей сессии.
 
 ## Владение состоянием
 
@@ -102,7 +112,7 @@
 1. **Зафиксировать контракты, без поведения:** manifest schema, таблица событий/GUI hooks, mapping старых settings и тестовые golden payloads. Добавить в дизайн/API список владельцев. Артефакты остаются прежними.
 2. **Выделить безопасные листья:** dashboard `history` и `admin` уже разнесены в Python (`p0_backend.py` vs routes `app.py`); закрепить границы и тесты, не переносить state из Lua. В клиенте отделить документально HUD event contract, оставить один `app.vue`.
 3. **Сборка без логических изменений:** разложить исходник по модулям с одним общим namespace/API, собрать прежний server/client entrypoint. Сравнить поведение/артефакты на тестовых сценариях, прогнать LuaJIT лимиты и client manifest. Если deterministic build невозможен — оставить один source-файл и не рисковать runtime loader.
-4. **Первый реальный toggle — только optional powerups:** добавить default-on flag, preflight, очистку состояния и выключенные handlers; гонка в `powerup_mode=off` должна проходить. Старый settings по-прежнему читается. Rollback — предыдущий bundle + settings backup.
+4. **Первый реальный toggle — optional powerups — сделан:** флаг default-on, preflight, очистка состояния и выключенные handlers есть; гонка в `powerup_mode=off` проходит. Старый settings по-прежнему читается. Rollback — предыдущий bundle + settings backup. Второй toggle, `history`, тоже сделан: он dashboard-only и гейтится без рестарта.
 5. Добавлять `time` или `hud` по одному после контрактных тестов и capability handshake. Race/core последними не делить; модель A рассматривать лишь после нескольких стабильных релизов B и проверки BeamMP.
 
 На каждом этапе: тест старой конфигурации, старого client zip, reconnect, start/stop race, перезапуск с активным NDJSON history, LuaJIT check, dashboard manifest/toggle tests. Без теста на живом сервере — никакого production deploy.

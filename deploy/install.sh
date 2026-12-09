@@ -31,6 +31,7 @@ sudo apt-get install -y -qq python3 python3-venv python3-pip python3-pam zip scr
 echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
+cp "$REPO_DIR/dashboard/p0_backend.py" "$DASHBOARD_DIR/p0_backend.py"
 TRANSMISSION_DATA_MISSING=0
 if [ -f "$REPO_DIR/dashboard/vanilla_power_ps.json" ]; then
   cp "$REPO_DIR/dashboard/vanilla_power_ps.json" "$DASHBOARD_DIR/vanilla_power_ps.json"
@@ -62,8 +63,22 @@ echo "[3/5] Installing KunetskaEvents server & client mods..."
 mkdir -p "$BEAMMP_DIR/Resources/Server/KunetskaEvents"
 mkdir -p "$BEAMMP_DIR/Resources/Client"
 cp "$REPO_DIR/plugins/server/KunetskaEvents/main.lua" "$BEAMMP_DIR/Resources/Server/KunetskaEvents/main.lua"
+MODULE_DIR="$BEAMMP_DIR/Resources/Server/KunetskaEvents"
 if [ -f "$REPO_DIR/plugins/server/KunetskaEvents/modules.json" ]; then
-  cp "$REPO_DIR/plugins/server/KunetskaEvents/modules.json" "$BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.json"
+  OLD_MODULES=""
+  if [ -f "$MODULE_DIR/modules.json" ]; then
+    OLD_MODULES="$(mktemp)"
+    cp "$MODULE_DIR/modules.json" "$OLD_MODULES"
+  fi
+  cp "$REPO_DIR/plugins/server/KunetskaEvents/modules.json" "$MODULE_DIR/modules.json"
+  # Keep user toggles from the previous install and rebuild modules.runtime.
+  if command -v python3 >/dev/null 2>&1; then
+    python3 "$REPO_DIR/scripts/merge_modules_manifest.py" "$OLD_MODULES" "$MODULE_DIR/modules.json" "$MODULE_DIR/modules.runtime" || \
+      echo "[!] Could not merge module flags; check modules.json and modules.runtime by hand."
+  fi
+  if [ -n "$OLD_MODULES" ]; then
+    rm -f "$OLD_MODULES"
+  fi
 fi
 
 (

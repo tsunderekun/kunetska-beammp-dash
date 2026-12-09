@@ -29,14 +29,31 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 ## Что делает install.sh
 
 1. Ставит пакеты `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Копирует панель в `DASHBOARD_DIR`: `app.py`, шаблоны, статику, `requirements.txt`, данные мощности и коробок передач, скрипт UI-аудита.
+2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js` и превью), `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
-4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`.
+4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
 5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`.
 6. Добавляет sudoers-правило на `systemctl start`, `stop` и `restart` для сервиса BeamMP.
 7. Создаёт и запускает `beammp-dashboard.service`.
 
 Если `dashboard/vanilla_transmission.json` не скопировался, установщик предупредит: фильтр коробок передач в этом случае пропускает все конфиги.
+
+## Данные и состояние
+
+Установщик копирует код поверх старой папки и не удаляет накопленные данные. Что лежит рядом:
+
+| Путь | Что там |
+|---|---|
+| `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, профили, сезоны, пресеты, календарь, роли и аудит |
+| `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server` |
+| `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
+| `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
+
+`modules.runtime` — простая проекция `modules.json` для Lua. Если файла нет, сервер считает все модули включёнными. Править его вручную не нужно: toggle в панели перезаписывает файл вместе с манифестом.
+
+`kunetska.db` создаётся при первом запуске панели. Путь можно переопределить переменной `KUNETSKA_DB_PATH`, папку бэкапов — `KUNETSKA_BACKUPS_DIR`. Обе переменные добавляются в `beammp-dashboard.service`, если нужен другой путь.
 
 ## Авторизация
 
@@ -76,6 +93,8 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 | `DASHBOARD_SECRET` | нет | Секрет сессии, лучше хранить в файле |
 | `DASHBOARD_SECRET_FILE` | `.dashboard_secret` в папке панели | Путь к файлу секрета |
 | `DASHBOARD_TRUSTED_PROXIES` | пусто | Прокси, которым можно верить в `X-Forwarded-For` |
+| `KUNETSKA_DB_PATH` | `DASHBOARD_DIR/data/kunetska.db` | Файл SQLite с историей и настройками панели |
+| `KUNETSKA_BACKUPS_DIR` | `DASHBOARD_DIR/backups` | Папка серверных бэкапов |
 
 Установщик с нуля читает ещё несколько переменных:
 
@@ -94,12 +113,41 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 
 ```bash
 cd beammp-suite
-git pull
+git fetch --tags
+git checkout v1.1.0   # если тега ещё нет — git checkout main
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
 
-Установщик перезапускает панель сам. `beammp` нужно перезапустить, чтобы сервер подхватил новый мод. Игрокам после обновления клиентского zip нужно переподключиться.
+Перед обновлением сделай backup и bundle snapshot на вкладке «Система и доступ». Backup покрывает `ServerConfig.toml` и `Resources/Server`, а с галочкой полного архива — ещё клиентские zip. SQLite-база панели в него не входит: если история и роли важны, скопируй `dashboard/data/kunetska.db` отдельно.
+
+Установщик перезапускает панель сам и не трогает `data/`, `backups/` и `.dashboard_secret`. `beammp` нужно перезапустить, чтобы сервер подхватил новый мод и новый `modules.runtime`. Игрокам после обновления клиентского zip нужно переподключиться, иначе останется старый HUD.
+
+`install.sh` сохраняет включённость модулей из прежнего `modules.json` и пересобирает `modules.runtime`. Если манифеста ещё не было, он создаётся с флагами по умолчанию. После обновления проверь вкладку «Модули»: если набор нужно изменить, переключи флаги и перезапусти `beammp`.
+
+## Бэкап и откат
+
+Полный backup сервера:
+
+1. Открой «Система и доступ».
+2. Сделай backup с полным архивом, если нужны и клиентские zip.
+3. Сделай bundle snapshot: в нём `main.lua`, `modules.json`, `settings.txt` и клиентский zip.
+4. Скопируй `dashboard/data/kunetska.db` отдельно, если нужна история.
+
+Откат кода:
+
+```bash
+cd beammp-suite
+git checkout v1.0.0
+bash deploy/install.sh ~/beammp ~/beammp-dashboard
+sudo systemctl restart beammp
+```
+
+Восстанови backup или bundle snapshot до отката кода: в `v1.0.0` вкладки «Система и доступ» уже нет. Восстановление перезаписывает файлы из архива: `ServerConfig.toml`, `settings.txt`, `modules.json`, `modules.runtime`, `time_state.json` и остальные файлы мода. Файлы, которых в архиве не было, остаются на диске.
+
+Если откатываешь только мод, хватит snapshot и рестарта `beammp`. Учти, что `install.sh` из `v1.0.0` копирует старый `main.lua`, но `modules.json` не трогает: в том теге его нет, поэтому файл от `v1.1.0` останется. Старый сервер его просто не читает.
+
+В `v1.0.0` панели `p0_backend.py` и SQLite ещё нет. После отката кода база `kunetska.db` остаётся на диске и не мешает старой панели; она снова понадобится при возврате на `v1.1.0`. Если база не открывается в новой версии, верни копию, снятую до обновления.
 
 ## Проверка
 
@@ -108,9 +156,13 @@ systemctl status beammp
 systemctl status beammp-dashboard
 journalctl -u beammp-dashboard -n 50 --no-pager
 grep -a KunetskaEvents ~/beammp/Server.log | tail -3
+ls -l ~/beammp/Resources/Server/KunetskaEvents/modules.runtime
+ls -l ~/beammp-dashboard/data/kunetska.db
 ```
 
 В логе сервера должна появиться строка `[KunetskaEvents] Server plugin initialized!`. Панель открывается на `http://<ip-сервера>:8080`.
+
+Если `modules.runtime` нет, сервер считает все модули включёнными, а health в панели покажет предупреждение. Файл появится после первого toggle. Если `kunetska.db` нет, панель создаст его сама при старте.
 
 Если панель не стартует, смотри `journalctl -u beammp-dashboard`. Если не работают кнопки питания, проверь файл `/etc/sudoers.d/beammp-dashboard`.
 
