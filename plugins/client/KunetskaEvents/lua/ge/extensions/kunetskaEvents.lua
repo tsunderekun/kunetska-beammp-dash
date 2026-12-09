@@ -3528,20 +3528,40 @@ local function updateRadarsAndTelemetry(dt)
     if not veh then
         lastTelPos = nil
         prevSampleVel = nil
+        M._telVehId = nil
         return
     end
     local pos = veh:getPosition()
     local vel = veh:getVelocity()
     if not pos or not vel then return end
 
-    local speedKmh = vel:length() * 3.6
-
-    -- During freeze/teleport a vehicle can report absurd velocities. Do not
-    -- feed those frames into max speed, distance, radars or crash detection.
-    if freezeActive or pendingTeleport or pendingRepairVel or pendingPotatoTp then
+    -- A car that was just spawned/replaced (roulette, repair, manual swap) can
+    -- return an uninitialised velocity for a frame. Drop that sample and the
+    -- previous car's accumulators instead of letting a garbage "max speed"
+    -- survive for the whole session.
+    local vehId = veh:getID()
+    if vehId ~= M._telVehId then
+        M._telVehId = vehId
         lastTelPos = vec3(pos.x, pos.y, pos.z)
         prevSampleVel = vec3(vel.x, vel.y, vel.z)
-        prevSampleSpeed = speedKmh
+        prevSampleSpeed = 0
+        maxSpeedPeriod = 0
+        accDistMeters = 0
+        return
+    end
+
+    local speedKmh = vel:length() * 3.6
+
+    -- During freeze/teleport a vehicle can report absurd velocities. The same
+    -- happens on some spawn/reset frames without the flags above, so also
+    -- reject non-finite and physically impossible values here. Otherwise
+    -- "%.0f" writes values like 1714155709985075712 into the live stats JSON.
+    local speedOk = speedKmh == speedKmh and speedKmh >= 0 and speedKmh <= 1000
+    if not speedOk or freezeActive or pendingTeleport or pendingRepairVel or pendingPotatoTp then
+        lastTelPos = vec3(pos.x, pos.y, pos.z)
+        prevSampleVel = vec3(vel.x, vel.y, vel.z)
+        prevSampleSpeed = 0
+        maxSpeedPeriod = 0
         return
     end
 

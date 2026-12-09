@@ -969,7 +969,9 @@ function ke_onRadarHit(playerID, data)
     local idStr, spdStr = tostring(data or ""):match("([^|]+)|([^|]+)")
     local id = tonumber(idStr)
     local spd = tonumber(spdStr)
-    if not id or not spd then return end
+    -- Ignore corrupt physics spikes (spawn/reset can report absurd velocity).
+    -- A bad frame must not become a permanent camera record.
+    if not id or not spd or spd ~= spd or spd < 0 or spd > 1000 then return end
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     local st = ensurePlayerStat(pname)
     if st then
@@ -1023,7 +1025,12 @@ function ke_onTelemetry(playerID, data)
     local st = ensurePlayerStat(pname)
     if st then
         st.dist_m = (st.dist_m or 0) + d
-        if spd > (st.max_speed or 0) then st.max_speed = spd end
+        -- The client can report absurd velocities for one frame while a car is
+        -- spawned or rebuilt. Keep the raw distance, but never let such a
+        -- value become max_speed for the whole session.
+        if spd == spd and spd >= 0 and spd <= 1000 and spd > (st.max_speed or 0) then
+            st.max_speed = spd
+        end
     end
 end
 
