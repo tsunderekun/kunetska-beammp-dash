@@ -1351,6 +1351,8 @@ local function newRaceParticipant(pname)
         score = 0,
         hits = 0,
         cut_incident_logged = false,
+        cp_progress = 0,
+        cp_total = 0,
     }
     if moduleFlags.powerups then
         participant.shield_until = 0
@@ -2701,6 +2703,28 @@ function ke_onPosUpdate(playerID, data)
         p.dist = d
         p.last_pos_at = os.time()
     end
+end
+
+function ke_onCheckpoint(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+
+    local indexRaw, totalRaw = tostring(data or ""):match("^(%d+)|(%d+)$")
+    local index, total = tonumber(indexRaw), tonumber(totalRaw)
+    if not index or not total or index == math.huge or total == math.huge
+        or index ~= math.floor(index) or total ~= math.floor(total)
+        or total <= 0 or index < 1 or index > total then
+        return
+    end
+
+    local progress = tonumber(p.cp_progress) or 0
+    if index <= progress then return end
+    if index > progress + 1 then
+        logIncident(playerID, "cut", string.format("checkpoint %d/%d", progress, total))
+    end
+    p.cp_progress = index
+    p.cp_total = total
 end
 
 function ke_onCut(playerID, data)
@@ -4330,6 +4354,7 @@ function ke_onInit()
     MP.RegisterEvent("onPlayerJoin", "ke_onPlayerJoin")
     MP.RegisterEvent("ke_pos_update", "ke_onPosUpdate")
     MP.RegisterEvent("ke_cut", "ke_onCut")
+    MP.RegisterEvent("ke_cp", "ke_onCheckpoint")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")

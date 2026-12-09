@@ -4241,7 +4241,14 @@ function M.onUpdate(dt)
         if cpPos and pos:distance(cpPos) <= 30 then
             playEventSound("powerup")
             showToast("ЧЕКПОИНТ!", string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), "info", 3)
+            local passedCpIdx = currentCpIdx
             currentCpIdx = currentCpIdx + 1
+            -- Checkpoint evidence: send the passed index once per checkpoint.
+            -- The server keeps its own progress and writes a cut incident on a
+            -- gap; it never gates the finish on this event.
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_cp", passedCpIdx .. "|" .. #checkpoints)
+            end
             updateActiveGpsTarget()
         end
     end
