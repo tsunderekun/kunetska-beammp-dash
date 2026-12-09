@@ -2705,6 +2705,34 @@
           </div>
           <p id="race-presets-note" class="p0-note" hidden></p>
         </div>
+        <div class="card">
+          <div class="card-title"><span>Race now</span><span class="ev-subtle">Пресет и старт одним действием</span></div>
+          <div class="race-presets-bar">
+            <label class="p0-field race-presets-select" for="p0-race-now-preset">
+              <span>Пресет заезда</span>
+              <select id="p0-race-now-preset" class="input-field" aria-label="Пресет для немедленного старта">
+                <option value="">Загрузка…</option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-primary" id="p0-race-now" data-p0-min-role="operator">Применить и запустить</button>
+          </div>
+          <p id="p0-race-now-note" class="p0-note" hidden></p>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Календарь ивентов</span><button type="button" class="btn btn-sm" id="p0-calendar-refresh">Обновить</button></div>
+          <form id="p0-calendar-form" class="p0-inline-form">
+            <label class="p0-field"><span>Название</span><input type="text" id="p0-calendar-title" class="input-field" maxlength="120" required placeholder="Вечерний спринт"></label>
+            <label class="p0-field"><span>Дата и время</span><input type="datetime-local" id="p0-calendar-starts" class="input-field" required></label>
+            <label class="p0-field"><span>Пресет</span><select id="p0-calendar-preset" class="input-field"><option value="">Без пресета</option></select></label>
+            <label class="p0-field p0-field--sm"><span>Анонс, минут</span><input type="number" id="p0-calendar-announce" class="input-field" min="0" max="10080" value="10"></label>
+            <button type="submit" class="btn btn-primary btn-sm" data-p0-min-role="operator">Добавить</button>
+          </form>
+          <div class="table-container p0-calendar-table">
+            <table><thead><tr><th>Дата</th><th>Ивент</th><th>Формат</th><th>Пресет</th><th>Статус</th><th>Действия</th></tr></thead>
+              <tbody id="p0-calendar-body"><tr class="p0-empty"><td colspan="6">Загрузка…</td></tr></tbody></table>
+          </div>
+          <div class="p0-note" id="p0-calendar-note" hidden></div>
+        </div>
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Кунецка-Заезд / ивент-рулетка (одна тачка на всех)</span>
@@ -3286,6 +3314,18 @@
             </table>
           </div>
           <div class="p0-note" id="p0-players-note" hidden></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Таймлайн инцидентов</span>
+            <div class="p0-toolbar">
+              <select id="p0-timeline-race" class="input-field p0-select" aria-label="Фильтр таймлайна по заезду"><option value="">Все заезды</option></select>
+              <button type="button" class="btn btn-sm" id="p0-timeline-refresh">Обновить</button>
+            </div>
+          </div>
+          <div class="p0-timeline" id="p0-timeline-list" aria-live="polite"><div class="p0-empty-cell">Загрузка…</div></div>
+          <div class="p0-note" id="p0-timeline-note" hidden></div>
         </div>
 
         <div class="card" id="p0-incidents-card">

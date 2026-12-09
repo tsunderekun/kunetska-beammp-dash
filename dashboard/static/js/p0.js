@@ -27,6 +27,9 @@
     historyLimit: 50,
     players: [],
     incidents: [],
+    timeline: [],
+    timelineRaceId: '',
+    calendar: [],
     incidentRaceId: '',
     incidentPlayer: '',
     incidentKind: '',
@@ -261,6 +264,7 @@
     p0RenderSchedules(state.schedules);
     p0RenderModules(state.modules);
     p0RenderRacePresets();
+    p0RenderCalendar(state.calendar);
     p0RenderDiagnosticsControls();
     p0RenderBundle();
   }
@@ -926,6 +930,23 @@
     if (apply) apply.disabled = !chosen || !p0Can('operator');
     if (applyStart) applyStart.disabled = !chosen || !p0Can('operator');
     if (remove) remove.disabled = !chosen || !p0Can('admin');
+    ['p0-race-now-preset', 'p0-calendar-preset'].forEach(function (id) {
+      var control = $(id);
+      if (!control) return;
+      var currentValue = control.value;
+      var emptyLabel = id === 'p0-calendar-preset' ? 'Без пресета' : 'Выберите пресет';
+      control.innerHTML = '<option value="">' + emptyLabel + '</option>' + state.racePresets.map(function (preset) {
+        return '<option value="' + p0Esc(preset.id) + '">' + p0Esc(preset.name) + '</option>';
+      }).join('');
+      if (currentValue && state.racePresets.some(function (preset) { return String(preset.id) === currentValue; })) {
+        control.value = currentValue;
+      }
+    });
+    var raceNow = $('p0-race-now');
+    var raceNowPreset = $('p0-race-now-preset');
+    var raceNowChosen = !!(raceNowPreset && raceNowPreset.value &&
+      state.racePresets.some(function (preset) { return String(preset.id) === raceNowPreset.value; }));
+    if (raceNow) raceNow.disabled = !raceNowChosen || !p0Can('operator');
   }
 
   function p0LoadRacePresets() {
@@ -938,6 +959,147 @@
       p0RenderRacePresets();
       p0Fail('race-presets-note', err, 'Пресеты заезда');
     });
+  }
+
+  function p0RaceNow(button) {
+    if (!p0Can('operator')) return;
+    var select = $('p0-race-now-preset');
+    if (!select || !select.value) {
+      p0SetNote('p0-race-now-note', 'Выберите пресет заезда.', 'warn');
+      return;
+    }
+    p0Busy(button, function () {
+      return p0Api('/api/p0/race-now', p0JsonBody({ preset_id: Number(select.value) })).then(function () {
+        p0SetNote('p0-race-now-note', 'Настройки применены, команда старта поставлена в очередь.', 'ok');
+      }).catch(function (err) { p0Fail('p0-race-now-note', err, 'Race now', true); });
+    });
+  }
+
+  function p0RenderCalendar(events) {
+    var body = $('p0-calendar-body');
+    if (!body) return;
+    events = Array.isArray(events) ? events : [];
+    if (!events.length) {
+      body.innerHTML = p0EmptyRow(6, 'Запланированных и прошлых ивентов пока нет.');
+      return;
+    }
+    body.innerHTML = events.map(function (item) {
+      var status = String(item.status || 'pending');
+      var preset = state.racePresets.find(function (row) { return String(row.id) === String(item.preset_id); });
+      var actions = '';
+      if (status === 'pending') {
+        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-run" data-id="' + p0Esc(item.id) + '"' +
+          (p0Can('operator') ? '' : ' disabled title="Нужна роль operator"') + '>Запустить</button>';
+        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-cancel" data-id="' + p0Esc(item.id) + '"' +
+          (p0Can('operator') ? '' : ' disabled title="Нужна роль operator"') + '>Отменить</button>';
+      }
+      if (state.roleKnown && state.role === 'admin') {
+        actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="calendar-delete" data-id="' + p0Esc(item.id) + '">Удалить</button>';
+      }
+      return '<tr><td class="p0-mono">' + p0Esc(p0Date(item.starts_at)) + '</td>' +
+        '<td>' + p0Esc(item.title || '—') + (item.error ? '<div class="p0-dim">' + p0Esc(item.error) + '</div>' : '') + '</td>' +
+        '<td>' + p0Esc(p0FormatLabel(item.format)) + '</td>' +
+        '<td>' + p0Esc(preset ? preset.name : (item.preset_id ? 'Пресет удалён' : '—')) + '</td>' +
+        '<td><span class="p0-calendar-status" data-status="' + p0Esc(status) + '">' + p0Esc(status) + '</span></td>' +
+        '<td class="p0-actions">' + (actions || '<span class="p0-dim">—</span>') + '</td></tr>';
+    }).join('');
+  }
+
+  function p0LoadCalendar() {
+    return p0Api('/api/p0/calendar').then(function (data) {
+      state.calendar = p0Array(data, ['events']);
+      p0RenderCalendar(state.calendar);
+      p0SetNote('p0-calendar-note', '', '');
+    }).catch(function (err) {
+      state.calendar = [];
+      p0RenderCalendar(state.calendar);
+      p0Fail('p0-calendar-note', err, 'Календарь');
+    });
+  }
+
+  function p0CreateCalendarEvent(form) {
+    if (!p0Can('operator')) return;
+    var starts = $('p0-calendar-starts');
+    var preset = $('p0-calendar-preset');
+    var payload = {
+      title: ($('p0-calendar-title').value || '').trim(),
+      starts_at: starts && starts.value ? new Date(starts.value).toISOString() : '',
+      preset_id: preset && preset.value ? Number(preset.value) : null,
+      announce_min: p0Num($('p0-calendar-announce').value, 0)
+    };
+    p0Api('/api/p0/calendar', p0JsonBody(payload)).then(function () {
+      form.reset();
+      $('p0-calendar-announce').value = '10';
+      p0SetNote('p0-calendar-note', 'Ивент добавлен в календарь.', 'ok');
+      return p0LoadCalendar();
+    }).catch(function (err) { p0Fail('p0-calendar-note', err, 'Создание ивента', true); });
+  }
+
+  function p0CalendarAction(action, id, button) {
+    var labels = { run: 'запустить сейчас', cancel: 'отменить', delete: 'удалить' };
+    if (action === 'delete' && (!state.roleKnown || state.role !== 'admin')) return;
+    if (action !== 'delete' && !p0Can('operator')) return;
+    p0Confirm({ title: 'Подтвердить: ' + labels[action],
+      text: 'Ивент #' + id + ' будет ' + labels[action] + '.', okLabel: labels[action] }).then(function (ok) {
+      if (!ok) return;
+      var path = '/api/p0/calendar/' + encodeURIComponent(id);
+      var options;
+      if (action === 'delete') options = { method: 'DELETE' };
+      else path += '/' + action, options = p0JsonBody({});
+      p0Busy(button, function () {
+        return p0Api(path, options).then(function () {
+          p0SetNote('p0-calendar-note', action === 'run' ? 'Команда старта поставлена в очередь.' : 'Ивент обновлён.', 'ok');
+          return p0LoadCalendar();
+        }).catch(function (err) { p0Fail('p0-calendar-note', err, 'Календарь', true); });
+      });
+    });
+  }
+
+  function p0FillTimelineRaceFilter() {
+    var select = $('p0-timeline-race');
+    if (!select) return;
+    var current = state.timelineRaceId;
+    select.innerHTML = '<option value="">Все заезды</option>' + state.history.map(function (race) {
+      return '<option value="' + p0Esc(race.id) + '">' + p0Esc(race.id + ' · ' + p0Date(race.startedAt)) + '</option>';
+    }).join('');
+    select.value = current;
+    if (select.value !== current) state.timelineRaceId = '';
+  }
+
+  function p0LoadTimeline() {
+    var query = '/api/p0/incidents/timeline?limit=100';
+    if (state.timelineRaceId) query += '&race_id=' + encodeURIComponent(state.timelineRaceId);
+    return p0Api(query).then(function (data) {
+      state.timeline = p0Array(data, ['timeline']);
+      p0RenderTimeline();
+      p0SetNote('p0-timeline-note', '', '');
+    }).catch(function (err) {
+      state.timeline = [];
+      p0RenderTimeline();
+      p0Fail('p0-timeline-note', err, 'Таймлайн');
+    });
+  }
+
+  function p0RenderTimeline() {
+    var list = $('p0-timeline-list');
+    if (!list) return;
+    if (!state.timeline.length) {
+      list.innerHTML = '<div class="p0-empty-cell">Инцидентов нет.</div>';
+      return;
+    }
+    list.innerHTML = state.timeline.map(function (row) {
+      var other = row.other_player || (row.other_pid ? 'PID ' + row.other_pid : '—');
+      var metadata = [row.race_id ? 'Заезд ' + row.race_id : '', row.mode ? p0ModeLabel(row.mode) : '', row.format ? p0FormatLabel(row.format) : '']
+        .filter(Boolean).join(' · ');
+      return '<article class="p0-timeline-item">' +
+        '<time class="p0-mono p0-timeline-time">' + p0Esc(p0Date(row.ts)) + '</time>' +
+        '<strong class="p0-timeline-player">' + p0Esc(row.player || (row.pid ? 'PID ' + row.pid : '—')) + '</strong>' +
+        '<span class="p0-kind" data-kind="' + p0Esc(row.kind) + '">' + p0Esc(p0KindLabel(row.kind)) + '</span>' +
+        '<span class="p0-timeline-detail">' + p0Esc(row.detail || '—') + '</span>' +
+        '<span class="p0-timeline-other">' + p0Esc(other) + '</span>' +
+        (metadata ? '<span class="p0-timeline-meta">' + p0Esc(metadata) + '</span>' : '') +
+        '</article>';
+    }).join('');
   }
 
   function p0RacePresetFormConfig() {
@@ -1186,6 +1348,7 @@
         state.history = p0Array(data, ['history', 'races', 'items', 'rows']).map(p0NormRace);
         p0RenderHistory();
         p0FillRaceFilter();
+        p0FillTimelineRaceFilter();
         p0SetNote('p0-history-note', '', '');
       }).catch(function (err) {
         var body = $('p0-history-body');
@@ -1837,6 +2000,24 @@
       incidentRefresh.addEventListener('click', function () { p0LoadIncidents(); });
     }
 
+    var timelineRace = $('p0-timeline-race');
+    if (timelineRace) timelineRace.addEventListener('change', function () {
+      state.timelineRaceId = timelineRace.value;
+      p0LoadTimeline();
+    });
+    var timelineRefresh = $('p0-timeline-refresh');
+    if (timelineRefresh) timelineRefresh.addEventListener('click', p0LoadTimeline);
+
+    var calendarForm = $('p0-calendar-form');
+    if (calendarForm) calendarForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      p0CreateCalendarEvent(calendarForm);
+    });
+    var calendarRefresh = $('p0-calendar-refresh');
+    if (calendarRefresh) calendarRefresh.addEventListener('click', p0LoadCalendar);
+    var raceNow = $('p0-race-now');
+    if (raceNow) raceNow.addEventListener('click', function () { p0RaceNow(raceNow); });
+
     var modsRefresh = $('p0-mods-refresh');
     if (modsRefresh) {
       modsRefresh.addEventListener('click', function () { p0RefreshMods(modsRefresh); });
@@ -1976,6 +2157,8 @@
 
     var presetSelect = $('race-preset-select');
     if (presetSelect) presetSelect.addEventListener('change', p0RenderRacePresets);
+    var raceNowPresetSelect = $('p0-race-now-preset');
+    if (raceNowPresetSelect) raceNowPresetSelect.addEventListener('change', p0RenderRacePresets);
     var presetSave = $('race-preset-save');
     if (presetSave) presetSave.addEventListener('click', p0SaveRacePreset);
     var presetApply = $('race-preset-apply');
@@ -2014,6 +2197,12 @@
         p0LoadIncidents();
         var incidentsCard = $('p0-incidents-card');
         if (incidentsCard) incidentsCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (action === 'calendar-run') {
+        p0CalendarAction('run', el.getAttribute('data-id'), el);
+      } else if (action === 'calendar-cancel') {
+        p0CalendarAction('cancel', el.getAttribute('data-id'), el);
+      } else if (action === 'calendar-delete') {
+        p0CalendarAction('delete', el.getAttribute('data-id'), el);
       } else if (action === 'restore-backup') {
         p0RestoreBackup(el.getAttribute('data-name'), el);
       } else if (action === 'delete-backup') {
@@ -2039,6 +2228,7 @@
     p0LoadHistory();
     p0LoadPlayers();
     p0LoadIncidents();
+    p0LoadTimeline();
   }
 
   function p0OnShowSystem() {
@@ -2058,6 +2248,7 @@
 
   function p0OnShowEvents() {
     p0LoadRacePresets();
+    p0LoadCalendar();
   }
 
   function p0Init() {

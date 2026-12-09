@@ -4523,6 +4523,21 @@ def apply_race_preset_config(config):
     return _call_events_route_for_preset(api_events_pool, current)
 
 
+def start_race_event_action(action):
+    """Queue a selected event through the existing action endpoint helper."""
+    with app.test_request_context('/api/events/action', method='POST', json={'action': action}):
+        response = app.make_response(api_events_action())
+        return response.get_json(silent=True) or {}, response.status_code
+
+
+def announce_calendar_event(event):
+    title = re.sub(r'[\x00-\x1f\x7f|]', ' ', str(event.get('title') or 'Ивент'))
+    title = re.sub(r'\s{2,}', ' ', title).strip()[:120]
+    message = 'Ивент «%s» начинается сейчас.' % title
+    if not send_screen_command('say ' + message):
+        raise OSError('Could not queue calendar announcement')
+
+
 # P0 storage, RBAC and maintenance APIs. Registration is isolated so existing
 # dashboard routes and response shapes remain unchanged.
 try:
@@ -4540,7 +4555,11 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     process_state=get_server_process,
                     snapshots_dir=os.environ.get(
                         'KUNETSKA_CRASH_SNAPSHOTS_DIR',
-                        os.path.join(_DASHBOARD_DIR, 'data', 'crash_snapshots')))
+                        os.path.join(_DASHBOARD_DIR, 'data', 'crash_snapshots')),
+                    start_event_action=start_race_event_action,
+                    send_events_cmd=send_events_cmd,
+                    events_state_path=EVENTS_STATE_PATH,
+                    announce_event=announce_calendar_event)
 
 
 if __name__ == '__main__':

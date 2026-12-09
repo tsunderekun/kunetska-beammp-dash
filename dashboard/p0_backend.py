@@ -31,6 +31,8 @@ _MODULE_VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[
 _MODULE_LOCK = threading.RLock()
 _BUNDLE_LOCK = threading.RLock()
 _BUNDLE_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[a-f0-9]{8}$')
+_CALENDAR_RUN_LOCK = threading.Lock()
+_CALENDAR_START_PENDING_UNTIL = 0
 _BUNDLE_FILES = {
     'server_main': 'Resources/Server/KunetskaEvents/main.lua',
     'server_modules': 'Resources/Server/KunetskaEvents/modules.json',
@@ -397,6 +399,14 @@ def _init_db(db_path):
               created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
               created_by TEXT NOT NULL, updated_by TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS race_events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+              starts_at INTEGER NOT NULL, preset_id INTEGER, format TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending', announce_min INTEGER NOT NULL DEFAULT 0,
+              created_at INTEGER NOT NULL, created_by TEXT NOT NULL,
+              started_at INTEGER, error TEXT
+            );
+            CREATE INDEX IF NOT EXISTS race_events_schedule_idx ON race_events(status,starts_at);
             CREATE TABLE IF NOT EXISTS crash_events (
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
               signature TEXT NOT NULL, level TEXT NOT NULL, detail TEXT NOT NULL,
@@ -1046,12 +1056,16 @@ def _backup_restore(archive_path, beammp_dir, backups_dir):
 
 def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allowed_users,
                        apply_race_preset_config=None, crash_log_path=None,
-                       process_state=None, snapshots_dir=None, start_background=True):
+                       process_state=None, snapshots_dir=None, start_background=True,
+                       start_event_action=None, send_events_cmd=None, events_state_path=None,
+                       announce_event=None):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
     _RBAC_DB_PATH = db_path
     events_path = os.environ.get('KUNETSKA_EVENTS_NDJSON', '/tmp/kunetska_events.ndjson')
+    events_state_path = events_state_path or os.environ.get(
+        'KUNETSKA_EVENTS_STATE', '/tmp/kunetska_events_state.json')
     backups_dir = os.environ.get('KUNETSKA_BACKUPS_DIR', os.path.join(dashboard_dir, 'backups'))
     crash_log_path = crash_log_path or os.path.join(beammp_dir, 'Server.log')
     snapshots_dir = snapshots_dir or os.environ.get(
@@ -1842,6 +1856,105 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
     })
 
+    def calendar_phase():
+        try:
+            with open(events_state_path, 'r', encoding='utf-8') as source:
+                state = json.load(source)
+            return state.get('phase') if isinstance(state, dict) else None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+    def calendar_start_is_pending(now=None):
+        global _CALENDAR_START_PENDING_UNTIL
+        now = int(time.time()) if now is None else int(now)
+        phase = calendar_phase()
+        if phase not in ('idle', 'finished'):
+            _CALENDAR_START_PENDING_UNTIL = 0
+            return False
+        if _CALENDAR_START_PENDING_UNTIL and _CALENDAR_START_PENDING_UNTIL <= now:
+            _CALENDAR_START_PENDING_UNTIL = 0
+        return _CALENDAR_START_PENDING_UNTIL > now
+
+    def calendar_apply_and_start(config, preset_id=None):
+        global _CALENDAR_START_PENDING_UNTIL
+        if apply_race_preset_config is None or start_event_action is None:
+            return {'success': False, 'error': 'Race start is unavailable'}, 503
+        result, status = apply_race_preset_config(config)
+        if status >= 400:
+            return {'success': False, 'error': (result or {}).get('error', 'Preset apply failed')}, status
+        applied_config = result.get('config', config) if isinstance(result, dict) else config
+        event_format = applied_config.get('race_format', config.get('race_format', 'sprint'))
+        action = 'start_derby' if event_format == 'derby' else 'start_race'
+        start_result, start_status = start_event_action(action)
+        if start_status >= 400:
+            return {'success': False, 'error': (start_result or {}).get('error', 'Race start failed'),
+                    'applied': True, 'config': applied_config}, start_status
+        _CALENDAR_START_PENDING_UNTIL = int(time.time()) + 120
+        return {'success': True, 'queued': True, 'action': action,
+                'preset_id': preset_id, 'config': applied_config}, start_status
+
+    def calendar_config_for_event(event):
+        if event.get('preset_id') is not None:
+            with _connect(db_path) as conn:
+                preset = conn.execute('SELECT config FROM race_presets WHERE id=?',
+                                      (event['preset_id'],)).fetchone()
+            if not preset:
+                raise LookupError('Selected race preset no longer exists')
+            try:
+                config = json.loads(preset['config'])
+            except (TypeError, json.JSONDecodeError):
+                raise ValueError('Race preset config is invalid')
+            if not isinstance(config, dict) or set(config) - race_preset_fields:
+                raise ValueError('Race preset config is invalid')
+        else:
+            config = {'race_format': event['format']}
+        # Calendar's format is the event's mode contract; keep it authoritative
+        # if a preset was edited after the calendar entry was created.
+        config = dict(config)
+        config['race_format'] = event['format']
+        return config
+
+    def calendar_start_event(event, username, source):
+        if calendar_start_is_pending():
+            message = 'A race start is already queued'
+            with _DB_LOCK, _connect(db_path) as conn:
+                _audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
+                       {'id': event['id'], 'result': 'busy', 'error': message})
+            return {'success': False, 'error': message}, 409
+        phase = calendar_phase()
+        if phase not in ('idle', 'finished'):
+            message = 'A race is already active (phase: %s)' % (phase or 'unknown')
+            with _DB_LOCK, _connect(db_path) as conn:
+                _audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
+                       {'id': event['id'], 'result': 'busy', 'phase': phase})
+            return {'success': False, 'error': message}, 409
+        try:
+            config = calendar_config_for_event(event)
+        except LookupError as exc:
+            with _DB_LOCK, _connect(db_path) as conn:
+                conn.execute("UPDATE race_events SET status='error',error=? WHERE id=?",
+                             (str(exc)[:300], event['id']))
+                _audit(conn, username, 'calendar.error', {'id': event['id'], 'error': str(exc)[:200]})
+            return {'success': False, 'error': str(exc)}, 404
+        except ValueError as exc:
+            with _DB_LOCK, _connect(db_path) as conn:
+                conn.execute("UPDATE race_events SET status='error',error=? WHERE id=?",
+                             (str(exc)[:300], event['id']))
+                _audit(conn, username, 'calendar.error', {'id': event['id'], 'error': str(exc)[:200]})
+            return {'success': False, 'error': str(exc)}, 422
+        result, status = calendar_apply_and_start(config, event.get('preset_id'))
+        with _DB_LOCK, _connect(db_path) as conn:
+            if status < 400:
+                conn.execute("UPDATE race_events SET status='started',started_at=?,error=NULL WHERE id=?",
+                             (int(time.time()), event['id']))
+            else:
+                conn.execute("UPDATE race_events SET status='error',error=? WHERE id=?",
+                             (str(result.get('error', 'Race start failed'))[:300], event['id']))
+            _audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
+                   {'id': event['id'], 'result': 'started' if status < 400 else 'error',
+                    'action': result.get('action'), 'error': result.get('error')})
+        return result, status
+
     @app.get('/api/p0/presets')
     @p0_endpoint
     def p0_race_presets():
@@ -1949,6 +2062,207 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'preset': {'id': preset_id, 'name': row['name'],
             'config': config}, 'config': result.get('config', config)}), status
 
+    @app.post('/api/p0/race-now')
+    @p0_endpoint(mutate=True)
+    def p0_race_now():
+        data = _json_body()
+        preset_id = data.get('preset_id')
+        if preset_id is not None:
+            preset_id = _number(preset_id, None, True)
+            if preset_id is None or preset_id < 1:
+                raise ValueError('preset_id must be a positive integer')
+            with _connect(db_path) as conn:
+                preset = conn.execute('SELECT name,config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+            if not preset:
+                return _response_error('Preset not found', 404)
+            try:
+                config = json.loads(preset['config'])
+            except (TypeError, json.JSONDecodeError):
+                return _response_error('Preset config is invalid', 422)
+        else:
+            config = data.get('config')
+        if not isinstance(config, dict) or set(config) - race_preset_fields:
+            return _response_error('A valid preset_id or config object is required', 400)
+        race_format = config.get('race_format', 'sprint')
+        if race_format not in ('sprint', 'drag', 'rally', 'derby'):
+            return _response_error('race_format must be sprint, drag, rally or derby', 400)
+        if not _CALENDAR_RUN_LOCK.acquire(blocking=False):
+            result = {'success': False, 'error': 'Another event is being started'}
+            with _DB_LOCK, _connect(db_path) as conn:
+                _audit(conn, session['user'], 'race.now', {'preset_id': preset_id, 'result': 'busy'})
+            return jsonify(result), 409
+        try:
+            phase = calendar_phase()
+            pending_start = calendar_start_is_pending()
+            if phase not in ('idle', 'finished') or pending_start:
+                result = {'success': False, 'error': ('A race start is already queued' if pending_start else
+                    'A race is already active (phase: %s)' % (phase or 'unknown'))}
+                with _DB_LOCK, _connect(db_path) as conn:
+                    _audit(conn, session['user'], 'race.now', {'preset_id': preset_id, 'result': 'busy', 'phase': phase})
+                return jsonify(result), 409
+            result, status = calendar_apply_and_start(config, preset_id)
+            with _DB_LOCK, _connect(db_path) as conn:
+                _audit(conn, session['user'], 'race.now', {'preset_id': preset_id,
+                    'format': race_format, 'result': 'queued' if status < 400 else 'failed',
+                    'error': result.get('error')})
+            return jsonify(result), status
+        finally:
+            _CALENDAR_RUN_LOCK.release()
+
+    def calendar_record(row):
+        item = dict(row)
+        item['preset_id'] = int(item['preset_id']) if item.get('preset_id') is not None else None
+        return item
+
+    def _calendar_time(value):
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                parsed = datetime.fromisoformat(text.replace('Z', '+00:00'))
+                return int(parsed.timestamp())
+            except ValueError:
+                return _number(value, None, True)
+        return _number(value, None, True)
+
+    @app.get('/api/p0/calendar')
+    @p0_endpoint
+    def p0_calendar_list():
+        with _connect(db_path) as conn:
+            rows = [calendar_record(row) for row in conn.execute(
+                'SELECT * FROM race_events ORDER BY starts_at,id')]
+        return jsonify({'success': True, 'events': rows})
+
+    @app.post('/api/p0/calendar')
+    @p0_endpoint(mutate=True)
+    def p0_calendar_create():
+        data = _json_body()
+        title = _name(data.get('title'))
+        starts_at = _calendar_time(data.get('starts_at'))
+        preset_id = _number(data.get('preset_id'), None, True)
+        event_format = data.get('format')
+        announce_min = _number(data.get('announce_min', 0), None, True)
+        if not title or len(title) > 120:
+            raise ValueError('title must be 1–120 characters')
+        if starts_at is None or starts_at <= 0:
+            raise ValueError('starts_at must be a valid timestamp or ISO date/time')
+        if preset_id is not None and preset_id < 1:
+            raise ValueError('preset_id must be a positive integer')
+        if announce_min is None or announce_min < 0 or announce_min > 10080:
+            raise ValueError('announce_min must be between 0 and 10080')
+        if preset_id is not None:
+            with _connect(db_path) as conn:
+                preset = conn.execute('SELECT config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+            if not preset:
+                raise ValueError('Preset not found')
+            if event_format is None:
+                try:
+                    event_format = json.loads(preset['config']).get('race_format', 'sprint')
+                except (TypeError, json.JSONDecodeError, AttributeError):
+                    raise ValueError('Preset config is invalid')
+        elif event_format is None:
+            raise ValueError('format is required when no preset is selected')
+        if event_format is None:
+            event_format = 'sprint'
+        if event_format not in ('sprint', 'drag', 'rally', 'derby'):
+            raise ValueError('format must be sprint, drag, rally or derby')
+        now = int(time.time())
+        with _DB_LOCK, _connect(db_path) as conn:
+            cursor = conn.execute('''INSERT INTO race_events
+                (title,starts_at,preset_id,format,status,announce_min,created_at,created_by)
+                VALUES(?,?,?,?,'pending',?,?,?)''',
+                (title, starts_at, preset_id, event_format, announce_min, now, session['user']))
+            event_id = cursor.lastrowid
+            row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
+            _audit(conn, session['user'], 'calendar.create', {'id': event_id, 'preset_id': preset_id,
+                'format': event_format, 'starts_at': starts_at})
+        return jsonify({'success': True, 'event': calendar_record(row)}), 201
+
+    @app.delete('/api/p0/calendar/<int:event_id>')
+    @p0_endpoint(admin=True, mutate=True)
+    def p0_calendar_delete(event_id):
+        with _DB_LOCK, _connect(db_path) as conn:
+            row = conn.execute('SELECT title,status FROM race_events WHERE id=?', (event_id,)).fetchone()
+            if not row:
+                return _response_error('Calendar event not found', 404)
+            conn.execute('DELETE FROM race_events WHERE id=?', (event_id,))
+            conn.execute('DELETE FROM settings WHERE key=?', ('calendar_announced:' + str(event_id),))
+            _audit(conn, session['user'], 'calendar.delete', {'id': event_id, 'title': row['title']})
+        return jsonify({'success': True, 'id': event_id})
+
+    @app.post('/api/p0/calendar/<int:event_id>/cancel')
+    @p0_endpoint(mutate=True)
+    def p0_calendar_cancel(event_id):
+        with _DB_LOCK, _connect(db_path) as conn:
+            row = conn.execute('SELECT status FROM race_events WHERE id=?', (event_id,)).fetchone()
+            if not row:
+                return _response_error('Calendar event not found', 404)
+            if row['status'] != 'pending':
+                return _response_error('Only pending calendar events can be cancelled', 409)
+            conn.execute("UPDATE race_events SET status='cancelled',error=NULL WHERE id=?", (event_id,))
+            conn.execute('DELETE FROM settings WHERE key=?', ('calendar_announced:' + str(event_id),))
+            _audit(conn, session['user'], 'calendar.cancel', {'id': event_id})
+        return jsonify({'success': True, 'id': event_id, 'status': 'cancelled'})
+
+    @app.post('/api/p0/calendar/<int:event_id>/run')
+    @p0_endpoint(mutate=True)
+    def p0_calendar_run_event(event_id):
+        if not _CALENDAR_RUN_LOCK.acquire(blocking=False):
+            return _response_error('Another calendar event is being started', 409)
+        try:
+            with _connect(db_path) as conn:
+                row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
+            if not row:
+                return _response_error('Calendar event not found', 404)
+            if row['status'] != 'pending':
+                return _response_error('Only pending calendar events can be started', 409)
+            result, status = calendar_start_event(calendar_record(row), session['user'], 'manual')
+            return jsonify(result), status
+        finally:
+            _CALENDAR_RUN_LOCK.release()
+
+    def calendar_tick(now):
+        if not _CALENDAR_RUN_LOCK.acquire(blocking=False):
+            return
+        try:
+            with _DB_LOCK, _connect(db_path) as conn:
+                pending = [calendar_record(row) for row in conn.execute(
+                    "SELECT * FROM race_events WHERE status='pending' ORDER BY starts_at,id")]
+            for event in pending:
+                event_id = event['id']
+                announce_at = event['starts_at'] - event['announce_min'] * 60
+                announcement_key = 'calendar_announced:' + str(event_id)
+                if event['announce_min'] > 0 and announce_at <= now:
+                    with _DB_LOCK, _connect(db_path) as conn:
+                        already = _setting(conn, announcement_key) == '1'
+                    if not already and announce_event:
+                        try:
+                            announce_event(event)
+                            with _DB_LOCK, _connect(db_path) as conn:
+                                _set_setting(conn, announcement_key, '1')
+                                _audit(conn, 'scheduler', 'calendar.announce', {'id': event_id})
+                        except Exception as exc:
+                            with _DB_LOCK, _connect(db_path) as conn:
+                                _audit(conn, 'scheduler', 'calendar.announce_error',
+                                       {'id': event_id, 'error': str(exc)[:200]})
+                if event['starts_at'] > now:
+                    continue
+                phase = calendar_phase()
+                if phase not in ('idle', 'finished'):
+                    with _DB_LOCK, _connect(db_path) as conn:
+                        conn.execute("UPDATE race_events SET status='missed',error=? WHERE id=? AND status='pending'",
+                                     ('Server busy at scheduled start (phase: %s)' % (phase or 'unknown'), event_id))
+                        _audit(conn, 'scheduler', 'calendar.missed', {'id': event_id, 'phase': phase})
+                    break
+                if calendar_start_is_pending(now):
+                    break
+                calendar_start_event(event, 'scheduler', 'scheduler')
+                # At most one due start is queued per scheduler tick.
+                break
+        finally:
+            _CALENDAR_RUN_LOCK.release()
+
     @app.get('/api/p0/players')
     @p0_endpoint
     def p0_players():
@@ -2035,6 +2349,25 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 rows = conn.execute('SELECT * FROM incidents ORDER BY ts DESC LIMIT ?', (limit,))
             incidents = [dict(row) for row in rows]
         return jsonify({'success': True, 'incidents': incidents})
+
+    @app.get('/api/p0/incidents/timeline')
+    @p0_endpoint
+    def p0_incidents_timeline():
+        limit = _int_arg('limit', 100, 1, 500)
+        race_id = request.args.get('race_id')
+        with _connect(db_path) as conn:
+            query = '''SELECT i.ts,i.race_id,i.name AS player,i.kind,i.detail,
+                              COALESCE(i.other_name, CASE WHEN i.other_pid IS NOT NULL
+                                THEN CAST(i.other_pid AS TEXT) ELSE '' END) AS other_player,
+                              i.pid,i.other_pid,r.format,r.mode
+                         FROM incidents i LEFT JOIN races r ON r.id=i.race_id'''
+            if race_id:
+                rows = conn.execute(query + ' WHERE i.race_id=? ORDER BY i.ts DESC,i.id DESC LIMIT ?',
+                                    (race_id, limit))
+            else:
+                rows = conn.execute(query + ' ORDER BY i.ts DESC,i.id DESC LIMIT ?', (limit,))
+            timeline = [dict(row) for row in rows]
+        return jsonify({'success': True, 'timeline': timeline})
 
     @app.get('/api/p0/mods')
     @p0_endpoint
@@ -2198,6 +2531,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                         with _DB_LOCK, _connect(db_path) as conn:
                             _audit(conn, 'scheduler', 'schedule.error',
                                    {'id': job['id'], 'action': job['action'], 'error': str(exc)[:300]})
+                calendar_tick(now)
             except Exception:
                 app.logger.exception('P0 scheduler loop failed')
             time.sleep(30)
@@ -2218,3 +2552,5 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                             app.logger.exception('Crash diagnostics scan failed')
                 threading.Thread(target=diagnostics_loop, name='kunetska-crash-diagnostics', daemon=True).start()
                 _DIAGNOSTICS_STARTED = True
+
+    app.extensions['p0_calendar_tick'] = calendar_tick
