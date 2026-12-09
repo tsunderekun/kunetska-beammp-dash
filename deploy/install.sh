@@ -67,10 +67,13 @@ cp "$REPO_DIR/plugins/server/KunetskaEvents/main.lua" "$BEAMMP_DIR/Resources/Ser
   cd "$REPO_DIR/plugins/client/KunetskaEvents"
   rm -f "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip"
   zip_targets=(scripts lua art)
-  # UI apps live in the optional "ui" folder (older mod layouts may not have it).
-  if [ -d ui ]; then
-    zip_targets+=(ui)
-  fi
+  # UI apps and input-map defaults live in optional folders; older mod layouts
+  # may not have them.
+  for extra in ui settings; do
+    if [ -d "$extra" ]; then
+      zip_targets+=("$extra")
+    fi
+  done
   zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" "${zip_targets[@]}"
 )
 
