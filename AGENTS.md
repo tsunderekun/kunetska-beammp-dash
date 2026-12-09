@@ -110,14 +110,14 @@
 - Модульная система: `modules.json` + `modules.runtime`, вкладка «Модули», зависимости, аудит, пресеты. Реально отключается только `powerups`; остальные пока «Всегда включён».
 - P0: пресеты, cut detection и ротация журнала сделаны. Осталась короткая дистанция для `drag`. `heat_final` и `figure8` отложены до P3.
 - Следующие модули на runtime-гейт: `time`, затем `history`, `hud`; `admin` не гейтится.
-- P1: лимит ресетов, ready-check (opt-in), журнал инцидентов и checkpoint evidence сделаны; осталось crash-loop detection, свой mod update/rollback, проверка целостности модов.
+- P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection и integrity модов сделаны; остался свой mod update/rollback.
 
 ## Приоритеты
 
 Полный план — в `docs/roadmap.md`. Коротко:
 
 - P0 осталось: короткая дистанция для `drag`. `heat_final`/`figure8` — P3.
-- P1: лимит ресетов, ready-check (opt-in), журнал инцидентов и checkpoint evidence сделаны; осталось crash-loop detection, свой mod update/rollback, проверка целостности модов. Ghosting/синие флаги/contact auto-DQ — только после двухклиентского прототипа.
+- P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection и integrity модов сделаны; остался свой mod update/rollback. Ghosting/синие флаги/contact auto-DQ — только после двухклиентского прототипа.
 - P2: «Race now», календарь, аналитика v1, таймлайн инцидентов, EN-хром и навигация. AI-грид и видео-клипы не строим: сервер BeamMP не симулирует физику, `.rpl` не видео.
 - P3, в самом конце: `heat_final`/`figure8`, Telegram/Discord, Prometheus/Grafana, Docker/Pterodactyl.
 - Гейтинг модулей: `history` первым, `time` после ивентов, `hud` после разделения capability, `admin` не гейтится.

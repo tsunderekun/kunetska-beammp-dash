@@ -338,6 +338,31 @@
   font-size: 10px;
 }
 
+/* Crash and mod-integrity diagnostics ------------------------------------ */
+.p0-diagnostics-table {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.p0-diagnostics-table table { min-width: 640px; }
+.p0-diag-status {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--rc-border);
+  color: var(--rc-text-muted);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.p0-diag-status[data-status="ok"] { border-color: var(--rc-ok-border); color: var(--rc-ok); }
+.p0-diag-status[data-status="changed"],
+.p0-diag-status[data-status="crash_loop"],
+.p0-diag-status[data-status="error"] { border-color: var(--rc-danger-border); background: var(--rc-danger-soft); color: var(--rc-danger); }
+.p0-diag-status[data-status="missing"],
+.p0-diag-status[data-status="unknown"] { border-color: var(--rc-warn-border); background: var(--rc-warn-soft); color: var(--rc-warn); }
+#p0-crash-health[data-health="error"] { border-color: var(--rc-danger-border); background: var(--rc-danger-soft); color: var(--rc-danger); }
+#p0-crash-health[data-health="ok"] { border-color: var(--rc-ok-border); background: var(--rc-ok-soft); color: var(--rc-ok); }
+
 /* Race presets ------------------------------------------------------------- */
 .race-presets-bar {
   display: flex;
@@ -381,6 +406,7 @@
 
   .p0-truncate { max-width: 180px; }
   .p0-modules-presets { align-items: stretch; flex-direction: column; }
+  .p0-diagnostics-table { width: 100%; max-width: 100%; }
   .p0-modules-table { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
   .race-presets-bar { align-items: stretch; flex-direction: column; }
   .race-presets-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }

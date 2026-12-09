@@ -32,6 +32,9 @@
     incidentKind: '',
     backups: [],
     schedules: [],
+    crashEvents: [],
+    crashSnapshots: [],
+    integrity: [],
     modules: [],
     moduleRevision: '',
     modulePresets: [],
@@ -256,6 +259,14 @@
     p0RenderSchedules(state.schedules);
     p0RenderModules(state.modules);
     p0RenderRacePresets();
+    p0RenderDiagnosticsControls();
+  }
+
+  function p0RenderDiagnosticsControls() {
+    var baseline = $('p0-integrity-baseline');
+    if (baseline) baseline.disabled = !state.roleKnown || state.role !== 'admin';
+    var scan = $('p0-crash-scan');
+    if (scan) scan.disabled = !state.roleKnown || !p0Can('operator');
   }
 
   // The activate button is disabled by role AND by season state, so its
@@ -1181,6 +1192,91 @@
     });
   }
 
+  function p0RenderCrashDiagnostics(health, events, snapshots) {
+    state.crashEvents = events;
+    state.crashSnapshots = snapshots;
+    var badge = $('p0-crash-health');
+    if (badge) {
+      var active = health && health.status === 'crash_loop';
+      badge.textContent = active ? 'Crash loop · ' + p0Num(health.recent_count, 0) : 'Норма';
+      badge.dataset.health = active ? 'error' : 'ok';
+      badge.className = 'status-badge' + (active ? ' is-danger' : ' is-ok');
+    }
+    var body = $('p0-crash-events-body');
+    if (body) body.innerHTML = events.length ? events.map(function (row) {
+      return '<tr><td class="p0-mono">' + p0Esc(p0Date(row.ts)) + '</td>' +
+        '<td><span class="p0-diag-status" data-status="' + p0Esc(row.level) + '">' + p0Esc(row.level) + '</span></td>' +
+        '<td><span class="p0-truncate" title="' + p0Esc(row.detail) + '">' + p0Esc(row.detail || '—') + '</span></td>' +
+        '<td class="p0-mono">' + p0Esc(row.snapshot_dir || '—') + '</td></tr>';
+    }).join('') : p0EmptyRow(4, 'Событий зафиксировано не было.');
+    var snapshotsBody = $('p0-crash-snapshots-body');
+    if (snapshotsBody) snapshotsBody.innerHTML = snapshots.length ? snapshots.map(function (row) {
+      return '<tr><td class="p0-mono">' + p0Esc(p0Date(row.ts)) + '</td>' +
+        '<td>' + p0Esc(row.level || '—') + '</td><td class="p0-mono">' + p0Esc(row.snapshot_dir || '—') + '</td></tr>';
+    }).join('') : p0EmptyRow(3, 'Снимков пока нет.');
+  }
+
+  function p0LoadCrashDiagnostics() {
+    return p0Guard('crash-diagnostics', function () {
+      return Promise.all([
+        p0Api('/api/p0/crash/health'),
+        p0Api('/api/p0/crash/events?limit=50'),
+        p0Api('/api/p0/crash/snapshots')
+      ]).then(function (values) {
+        p0RenderCrashDiagnostics(values[0], p0Array(values[1], ['events']), p0Array(values[2], ['snapshots']));
+        p0SetNote('p0-crash-note', '', '');
+      }).catch(function (err) { p0Fail('p0-crash-note', err, 'Диагностика сбоев'); });
+    });
+  }
+
+  function p0ScanCrashDiagnostics(button) {
+    if (!p0Can('operator')) return;
+    p0Busy(button, function () {
+      return p0Api('/api/p0/crash/scan', p0JsonBody({})).then(function (data) {
+        p0SetNote('p0-crash-note', data.snapshot ? 'Снимок создан: ' + data.snapshot : 'Сканирование завершено.', 'ok');
+        return p0LoadCrashDiagnostics();
+      }).catch(function (err) { p0Fail('p0-crash-note', err, 'Сканирование', true); });
+    });
+  }
+
+  function p0RenderIntegrity(data) {
+    var mods = p0Array(data, ['mods']);
+    state.integrity = mods;
+    var total = $('p0-integrity-total');
+    if (total) total.textContent = 'Всего: ' + p0Num(data.total, mods.length) + ' · OK ' + p0Num(data.ok, 0) +
+      ' · изменено ' + p0Num(data.changed, 0) + ' · нет ' + p0Num(data.missing, 0) + ' · без baseline ' + p0Num(data.unknown, 0);
+    var body = $('p0-integrity-body');
+    if (!body) return;
+    if (!mods.length) { body.innerHTML = p0EmptyRow(5, 'Клиентские моды не найдены.'); return; }
+    var labels = { ok: 'OK', changed: 'Изменён', missing: 'Отсутствует', unknown: 'Без baseline' };
+    body.innerHTML = mods.map(function (mod) {
+      return '<tr><td><span class="p0-truncate" title="' + p0Esc(mod.name) + '">' + p0Esc(mod.name) + '</span></td>' +
+        '<td><span class="p0-diag-status" data-status="' + p0Esc(mod.status) + '">' + p0Esc(labels[mod.status] || mod.status) + '</span></td>' +
+        '<td class="p0-mono">' + p0Esc(mod.sha256 || '—') + '</td>' +
+        '<td class="p0-mono"><span title="' + p0Esc(mod.expected_sha256 || '') + '">' + p0Esc(mod.expected_sha256 ? mod.expected_sha256.slice(0, 12) : '—') + '</span></td>' +
+        '<td class="p0-mono">' + p0Esc(mod.size === null ? '—' : p0Size(mod.size)) + '</td></tr>';
+    }).join('');
+  }
+
+  function p0LoadIntegrity() {
+    return p0Guard('mod-integrity', function () {
+      return p0Api('/api/p0/mods/integrity').then(function (data) {
+        p0RenderIntegrity(data);
+        p0SetNote('p0-integrity-note', '', '');
+      }).catch(function (err) { p0Fail('p0-integrity-note', err, 'Целостность модов'); });
+    });
+  }
+
+  function p0SetIntegrityBaseline(button) {
+    if (!state.roleKnown || state.role !== 'admin') return;
+    p0Busy(button, function () {
+      return p0Api('/api/p0/mods/integrity/baseline', p0JsonBody({})).then(function (data) {
+        p0RenderIntegrity(data);
+        p0SetNote('p0-integrity-note', 'Baseline обновлён для ' + p0Num(data.total, 0) + ' архивов.', 'ok');
+      }).catch(function (err) { p0Fail('p0-integrity-note', err, 'Обновление baseline', true); });
+    });
+  }
+
   function p0LoadBackups() {
     return p0Guard('backups', function () {
       return p0Api('/api/p0/backups').then(function (data) {
@@ -1647,6 +1743,15 @@
       modsRefresh.addEventListener('click', function () { p0RefreshMods(modsRefresh); });
     }
 
+    var crashRefresh = $('p0-crash-refresh');
+    if (crashRefresh) crashRefresh.addEventListener('click', p0LoadCrashDiagnostics);
+    var crashScan = $('p0-crash-scan');
+    if (crashScan) crashScan.addEventListener('click', function () { p0ScanCrashDiagnostics(crashScan); });
+    var integrityRefresh = $('p0-integrity-refresh');
+    if (integrityRefresh) integrityRefresh.addEventListener('click', p0LoadIntegrity);
+    var integrityBaseline = $('p0-integrity-baseline');
+    if (integrityBaseline) integrityBaseline.addEventListener('click', function () { p0SetIntegrityBaseline(integrityBaseline); });
+
     var backupsRefresh = $('p0-backups-refresh');
     if (backupsRefresh) {
       backupsRefresh.addEventListener('click', function () { p0LoadBackups(); });
@@ -1831,6 +1936,8 @@
 
   function p0OnShowSystem() {
     p0LoadMods();
+    p0LoadCrashDiagnostics();
+    p0LoadIntegrity();
     p0LoadBackups();
     p0LoadSchedules();
     p0LoadRbac();

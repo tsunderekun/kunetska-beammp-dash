@@ -3359,6 +3359,51 @@
           <div class="p0-note" id="p0-mods-note" hidden></div>
         </div>
 
+        <div class="card" id="p0-crash-card">
+          <div class="card-title">
+            <span>Сбои сервера</span>
+            <div class="p0-toolbar">
+              <span class="status-badge" id="p0-crash-health" data-health="unknown">Проверка…</span>
+              <button type="button" class="btn btn-sm" id="p0-crash-scan" data-p0-min-role="operator">Сканировать</button>
+              <button type="button" class="btn btn-sm" id="p0-crash-refresh">Обновить</button>
+            </div>
+          </div>
+          <div class="p0-hint">Сигнатуры из Server.log и изменения состояния процесса за последние 10 минут. Снимки только читают исходные файлы; сервер автоматически не перезапускается.</div>
+          <div class="table-container p0-diagnostics-table">
+            <table>
+              <thead><tr><th style="width: 150px;">Время</th><th style="width: 110px;">Маркер</th><th>Деталь</th><th style="width: 150px;">Снимок</th></tr></thead>
+              <tbody id="p0-crash-events-body"><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-subhead">Снимки</div>
+          <div class="table-container p0-diagnostics-table">
+            <table>
+              <thead><tr><th style="width: 150px;">Время</th><th style="width: 110px;">Маркер</th><th>Каталог</th></tr></thead>
+              <tbody id="p0-crash-snapshots-body"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-crash-note" hidden></div>
+        </div>
+
+        <div class="card" id="p0-integrity-card">
+          <div class="card-title">
+            <span>Целостность клиентских модов</span>
+            <div class="p0-toolbar">
+              <span class="p0-total" id="p0-integrity-total">—</span>
+              <button type="button" class="btn btn-sm" id="p0-integrity-refresh">Пересчитать</button>
+              <button type="button" class="btn btn-sm btn-primary" id="p0-integrity-baseline" data-p0-min-role="admin">Обновить baseline</button>
+            </div>
+          </div>
+          <div class="p0-hint">Сверка текущих SHA-256 и размеров с сохранённым baseline. Текущие архивы не изменяются.</div>
+          <div class="table-container p0-diagnostics-table">
+            <table>
+              <thead><tr><th>Имя</th><th style="width: 105px;">Состояние</th><th style="width: 120px;">SHA-256</th><th style="width: 120px;">Ожидалось</th><th style="width: 100px;">Размер</th></tr></thead>
+              <tbody id="p0-integrity-body"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-integrity-note" hidden></div>
+        </div>
+
         <div class="card">
           <div class="card-title">
             <span>Бэкапы</span>

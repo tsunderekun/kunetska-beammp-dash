@@ -52,7 +52,9 @@ Toggle пишет `modules.json` и `modules.runtime`. Изменения при
 
 Вкладка «Система и доступ» ведёт манифест клиентских модов: размер, SHA-256, версия, статус и суммарный объём. Здесь же бэкапы с проверкой восстановления, расписания restart/backup, роли `admin` / `operator` / `viewer` и аудит действий.
 
-Viewer получает только чтение. Мутации требуют `operator` или `admin`, а роли и restore — только `admin`.
+Отдельно показываются crash-loop события и pre-crash snapshots: конфиг, настройки KunetskaEvents, манифест модов и хвост лога. Есть baseline целостности модов: `ok`, `changed`, `missing`, `unknown`.
+
+Viewer получает только чтение. Мутации требуют `operator` или `admin`, а роли, baseline и restore — только `admin`.
 
 ## Карты и время
 

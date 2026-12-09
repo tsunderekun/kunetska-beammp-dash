@@ -29,6 +29,18 @@ _BACKUP_RE = re.compile(r'^kunetska-(\d{8}T\d{6}Z)-([a-f0-9]{8})\.tar\.gz$')
 _MODULE_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
 _MODULE_VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')
 _MODULE_LOCK = threading.RLock()
+_CRASH_SCAN_LOCK = threading.Lock()
+_DIAGNOSTICS_STARTED = False
+_CRASH_MARKERS = (
+    ('segfault', re.compile(r'segfault', re.I)),
+    ('aborted', re.compile(r'\baborted\b', re.I)),
+    ('terminate', re.compile(r'terminate called', re.I)),
+    ('lua_error', re.compile(r'lua error', re.I)),
+    ('exception', re.compile(r'exception', re.I)),
+    ('fatal', re.compile(r'fatal', re.I)),
+    ('crash', re.compile(r'crash', re.I)),
+    ('restart', re.compile(r'restart', re.I)),
+)
 
 
 class _ModuleError(Exception):
@@ -375,6 +387,17 @@ def _init_db(db_path):
               id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, config TEXT NOT NULL,
               created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
               created_by TEXT NOT NULL, updated_by TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS crash_events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
+              signature TEXT NOT NULL, level TEXT NOT NULL, detail TEXT NOT NULL,
+              snapshot_dir TEXT
+            );
+            CREATE INDEX IF NOT EXISTS crash_events_ts_idx ON crash_events(ts DESC);
+            CREATE INDEX IF NOT EXISTS crash_events_signature_ts_idx ON crash_events(signature,ts DESC);
+            CREATE TABLE IF NOT EXISTS mod_integrity (
+              name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL
             );
         ''')
         # Older development databases may have been created before optional
@@ -820,13 +843,17 @@ def _backup_restore(archive_path, beammp_dir, backups_dir):
 
 
 def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allowed_users,
-                       apply_race_preset_config=None):
+                       apply_race_preset_config=None, crash_log_path=None,
+                       process_state=None, snapshots_dir=None, start_background=True):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
     _RBAC_DB_PATH = db_path
     events_path = os.environ.get('KUNETSKA_EVENTS_NDJSON', '/tmp/kunetska_events.ndjson')
     backups_dir = os.environ.get('KUNETSKA_BACKUPS_DIR', os.path.join(dashboard_dir, 'backups'))
+    crash_log_path = crash_log_path or os.path.join(beammp_dir, 'Server.log')
+    snapshots_dir = snapshots_dir or os.environ.get(
+        'KUNETSKA_CRASH_SNAPSHOTS_DIR', os.path.join(dashboard_dir, 'data', 'crash_snapshots'))
     _init_db(db_path)
     _ensure_bootstrap_roles(db_path, list(allowed_users))
 
@@ -856,6 +883,16 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         def wrapped(*args, **kwargs):
             denied = guard(admin=admin, mutate=mutate)
             if denied:
+                if request.method == 'POST' and request.path in (
+                        '/api/p0/crash/scan', '/api/p0/mods/integrity/baseline'):
+                    try:
+                        with _DB_LOCK, _connect(db_path) as conn:
+                            _audit(conn, session.get('user', ''),
+                                   'crash.scan' if request.path.endswith('/crash/scan')
+                                   else 'mods.integrity.baseline',
+                                   {'result': 'denied', 'role': user_role(session.get('user', ''))})
+                    except Exception:
+                        app.logger.exception('Failed to audit denied diagnostics mutation')
                 return denied
             if do_ingest:
                 ingest()
@@ -870,6 +907,248 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 return _response_error('Internal server error', 500)
         wrapped.__name__ = fn.__name__
         return wrapped
+
+    def safe_crash_detail(value):
+        value = re.sub(r'[\x00-\x1f\x7f]', ' ', str(value))
+        value = re.sub(r'(?i)(authkey|password|token|secret)\s*[=:]\s*[^\s,;]+', r'\1=[redacted]', value)
+        value = re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b', '[address]', value)
+        return value[:240]
+
+    def safe_snapshot_line(value):
+        value = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', ' ', str(value))
+        value = re.sub(r'(?i)(authkey|password|token|secret)\s*[=:]\s*[^\s,;]+', r'\1=[redacted]', value)
+        return re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b', '[address]', value)
+
+    def crash_process_state():
+        try:
+            value = process_state() if callable(process_state) else {'running': None, 'pid': None}
+        except Exception:
+            value = {'running': None, 'pid': None}
+        if not isinstance(value, dict):
+            value = {}
+        return {'running': value.get('running') is True,
+                'pid': value.get('pid') if isinstance(value.get('pid'), int) else None}
+
+    def scan_crashes():
+        if not _CRASH_SCAN_LOCK.acquire(blocking=False):
+            return {'success': True, 'busy': True, 'health': 'scanning', 'events_added': 0}
+        try:
+            now = int(time.time())
+            log_identity, log_size, lines = None, 0, []
+            try:
+                stat = os.stat(crash_log_path)
+                log_identity = '%s:%s' % (stat.st_dev, stat.st_ino)
+                log_size = stat.st_size
+                with _connect(db_path) as conn:
+                    old_identity = _setting(conn, 'crash_log_identity')
+                    old_offset = _number(_setting(conn, 'crash_log_offset', '0'), 0, True) or 0
+                start = old_offset if old_identity == log_identity and old_offset <= log_size else max(0, log_size - 4 * 1024 * 1024)
+                # Bound work even if the log grows substantially between scans.
+                start = max(start, log_size - 8 * 1024 * 1024)
+                with open(crash_log_path, 'rb') as source:
+                    source.seek(start)
+                    raw = source.read()
+                lines = raw.decode('utf-8', 'replace').splitlines()[-20000:]
+            except OSError:
+                pass
+            found = {}
+            for line in lines:
+                text = line.strip()
+                if not text:
+                    continue
+                for marker, pattern in _CRASH_MARKERS:
+                    if pattern.search(text):
+                        signature = hashlib.sha256((marker + '\0' + text[:1000]).encode('utf-8', 'replace')).hexdigest()[:32]
+                        found.setdefault(signature, {'signature': signature, 'level': marker,
+                                                     'detail': safe_crash_detail(text)})
+                        break
+            proc = crash_process_state()
+            with _connect(db_path) as conn:
+                previous_running = _setting(conn, 'crash_process_running')
+                previous_pid = _setting(conn, 'crash_process_pid')
+            if previous_running == '1' and not proc['running']:
+                signature = hashlib.sha256(b'process_stop').hexdigest()[:32]
+                found.setdefault(signature, {'signature': signature, 'level': 'process_stop',
+                                             'detail': 'BeamMP process stopped'})
+            if (previous_running == '1' and proc['running'] and previous_pid
+                    and proc['pid'] is not None and previous_pid != str(proc['pid'])):
+                signature = hashlib.sha256(('process_restart:' + str(proc['pid'])).encode()).hexdigest()[:32]
+                found.setdefault(signature, {'signature': signature, 'level': 'process_restart',
+                                             'detail': 'BeamMP process PID changed'})
+            added = 0
+            snapshot = None
+            with _DB_LOCK, _connect(db_path) as conn:
+                if log_identity is not None:
+                    _set_setting(conn, 'crash_log_identity', log_identity)
+                    _set_setting(conn, 'crash_log_offset', log_size)
+                _set_setting(conn, 'crash_process_running', '1' if proc['running'] else '0')
+                _set_setting(conn, 'crash_process_pid', str(proc['pid']) if proc['pid'] is not None else '')
+                cutoff = now - 600
+                for item in found.values():
+                    exists = conn.execute('SELECT id FROM crash_events WHERE signature=? AND ts>=?',
+                                          (item['signature'], cutoff)).fetchone()
+                    if exists:
+                        continue
+                    conn.execute('INSERT INTO crash_events(ts,signature,level,detail,snapshot_dir) VALUES(?,?,?,?,NULL)',
+                                 (now, item['signature'], item['level'], item['detail']))
+                    added += 1
+                recent = [dict(row) for row in conn.execute(
+                    'SELECT id,ts,signature,level,detail,snapshot_dir FROM crash_events WHERE ts>=? ORDER BY ts DESC,id DESC LIMIT 100',
+                    (cutoff,))]
+                loop = len(recent) >= 3
+                if loop:
+                    newest = recent[0]
+                    duplicate_snapshot = conn.execute(
+                        'SELECT snapshot_dir FROM crash_events WHERE signature=? AND ts>=? AND snapshot_dir IS NOT NULL LIMIT 1',
+                        (newest['signature'], cutoff)).fetchone()
+                    if not duplicate_snapshot:
+                        stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))
+                        target = os.path.join(snapshots_dir, stamp)
+                        suffix = 1
+                        while os.path.exists(target):
+                            target = os.path.join(snapshots_dir, stamp + '-' + str(suffix))
+                            suffix += 1
+                        os.makedirs(target, exist_ok=False)
+                        snapshot_files = {
+                            'ServerConfig.toml': os.path.join(beammp_dir, 'ServerConfig.toml'),
+                            'settings.txt': events_settings_path,
+                            'modules.json': os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'modules.json'),
+                        }
+                        for dest_name, source_path in snapshot_files.items():
+                            try:
+                                if os.path.isfile(source_path) and os.path.getsize(source_path) <= 2 * 1024 * 1024:
+                                    with open(source_path, 'r', encoding='utf-8', errors='replace') as source:
+                                        content = source.read(2 * 1024 * 1024)
+                                    content = re.sub(r'(?im)^\s*([^#\n]*(?:authkey|password|token|secret)[^=\n]*=)\s*.*$',
+                                                     r'\1 [redacted]', content)
+                                    content = re.sub(r'(?i)([\"\']?(?:authkey|password|token|secret)[\"\']?\s*:\s*)[\"\'][^\"\']*[\"\']',
+                                                     r'\1\"[redacted]\"', content)
+                                    with open(os.path.join(target, dest_name), 'w', encoding='utf-8') as output:
+                                        output.write(content)
+                            except OSError:
+                                continue
+                        try:
+                            manifest, _total = _scan_manifest(beammp_dir)
+                            with open(os.path.join(target, 'client_mod_manifest.json'), 'w', encoding='utf-8') as handle:
+                                json.dump({'mods': [{'name': row['name'], 'sha256': row['sha256'],
+                                                     'size': row['size'], 'status': row['status']}
+                                                    for row in manifest]}, handle, ensure_ascii=False)
+                        except Exception:
+                            app.logger.exception('Crash snapshot client manifest failed')
+                        try:
+                            with open(os.path.join(target, 'last_300.log'), 'w', encoding='utf-8') as handle:
+                                with open(crash_log_path, 'rb') as log_source:
+                                    log_source.seek(max(0, os.path.getsize(crash_log_path) - 1024 * 1024))
+                                    tail = log_source.read().decode('utf-8', 'replace').splitlines()[-300:]
+                                handle.write('\n'.join(safe_snapshot_line(line) for line in tail) + ('\n' if tail else ''))
+                        except OSError:
+                            pass
+                        meta = {'time': now, 'signature': newest['signature'], 'process': proc}
+                        with open(os.path.join(target, 'meta.json'), 'w', encoding='utf-8') as handle:
+                            json.dump(meta, handle, ensure_ascii=False, separators=(',', ':'))
+                        rel_target = os.path.basename(target)
+                        conn.execute('UPDATE crash_events SET snapshot_dir=? WHERE id=?',
+                                     (rel_target, newest['id']))
+                        snapshot = rel_target
+                conn.execute('DELETE FROM crash_events WHERE ts<?', (now - 30 * 86400,))
+            return {'success': True, 'busy': False, 'events_added': added,
+                    'health': 'crash_loop' if len(recent) >= 3 else 'ok',
+                    'recent_count': len(recent), 'snapshot': snapshot}
+        finally:
+            _CRASH_SCAN_LOCK.release()
+
+    @app.get('/api/p0/crash/events')
+    @p0_endpoint(do_ingest=False)
+    def p0_crash_events():
+        limit = _int_arg('limit', 50, 1, 200)
+        with _connect(db_path) as conn:
+            rows = [dict(row) for row in conn.execute(
+                'SELECT id,ts,signature,level,detail,snapshot_dir FROM crash_events ORDER BY ts DESC,id DESC LIMIT ?',
+                (limit,))]
+        return jsonify({'success': True, 'events': rows})
+
+    @app.get('/api/p0/crash/snapshots')
+    @p0_endpoint(do_ingest=False)
+    def p0_crash_snapshots():
+        with _connect(db_path) as conn:
+            rows = [dict(row) for row in conn.execute(
+                'SELECT ts,signature,level,snapshot_dir FROM crash_events '
+                'WHERE snapshot_dir IS NOT NULL ORDER BY ts DESC LIMIT 50')]
+        return jsonify({'success': True, 'snapshots': rows})
+
+    @app.get('/api/p0/crash/health')
+    @p0_endpoint(do_ingest=False)
+    def p0_crash_health():
+        cutoff = int(time.time()) - 600
+        with _connect(db_path) as conn:
+            count = conn.execute('SELECT COUNT(*) FROM crash_events WHERE ts>=?', (cutoff,)).fetchone()[0]
+            last = conn.execute('SELECT MAX(ts) FROM crash_events WHERE ts>=?', (cutoff,)).fetchone()[0]
+        return jsonify({'success': True, 'status': 'crash_loop' if count >= 3 else 'ok',
+                        'crash_loop': count >= 3, 'window_seconds': 600,
+                        'recent_count': count, 'last_event': last,
+                        'process': crash_process_state()})
+
+    @app.post('/api/p0/crash/scan')
+    @p0_endpoint(mutate=True, do_ingest=False)
+    def p0_crash_scan():
+        result = scan_crashes()
+        audited('crash.scan', {'events_added': result.get('events_added', 0),
+                               'health': result.get('health'), 'busy': result.get('busy', False)})
+        return jsonify(result)
+
+    def integrity_report():
+        current, _total = _scan_manifest(beammp_dir)
+        current_by_name = {item['name']: item for item in current}
+        with _connect(db_path) as conn:
+            baseline = {row['name']: dict(row) for row in conn.execute(
+                'SELECT name,sha256,size,updated_at FROM mod_integrity')}
+        names = sorted(set(current_by_name) | set(baseline), key=str.casefold)
+        mods = []
+        counts = {'ok': 0, 'changed': 0, 'missing': 0, 'unknown': 0}
+        for name in names:
+            present = current_by_name.get(name)
+            expected = baseline.get(name)
+            if not present:
+                status = 'missing'
+                sha = ''
+                size = None
+            elif not expected:
+                status = 'unknown'
+                sha = present['sha256'][:12]
+                size = present['size']
+            elif present['sha256'] != expected['sha256'] or present['size'] != expected['size']:
+                status = 'changed'
+                sha = present['sha256'][:12]
+                size = present['size']
+            else:
+                status = 'ok'
+                sha = present['sha256'][:12]
+                size = present['size']
+            counts[status] += 1
+            mods.append({'name': name, 'sha256': sha,
+                         'expected_sha256': expected['sha256'] if expected else '',
+                         'size': size, 'expected_size': expected['size'] if expected else None,
+                         'status': status, 'updated_at': expected['updated_at'] if expected else None,
+                         'mod_status': present['status'] if present else 'missing'})
+        return {'success': True, 'total': len(mods), **counts, 'mods': mods}
+
+    @app.get('/api/p0/mods/integrity')
+    @p0_endpoint(do_ingest=False)
+    def p0_mods_integrity():
+        return jsonify(integrity_report())
+
+    @app.post('/api/p0/mods/integrity/baseline')
+    @p0_endpoint(admin=True, mutate=True, do_ingest=False)
+    def p0_mods_integrity_baseline():
+        current, _total = _scan_manifest(beammp_dir)
+        now = int(time.time())
+        with _DB_LOCK, _connect(db_path) as conn:
+            conn.execute('DELETE FROM mod_integrity')
+            conn.executemany('INSERT INTO mod_integrity(name,sha256,size,updated_at) VALUES(?,?,?,?)',
+                             [(item['name'], item['sha256'], item['size'], now) for item in current])
+            _audit(conn, session['user'], 'mods.integrity.baseline',
+                   {'count': len(current), 'result': 'updated'})
+        return jsonify(integrity_report())
 
     module_manifest_path = os.environ.get(
         'KUNETSKA_MODULES_MANIFEST',
@@ -1587,8 +1866,19 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 app.logger.exception('P0 scheduler loop failed')
             time.sleep(30)
 
-    global _SCHEDULER_STARTED
-    with _SCHEDULER_LOCK:
-        if not _SCHEDULER_STARTED:
-            threading.Thread(target=scheduler_loop, name='kunetska-p0-scheduler', daemon=True).start()
-            _SCHEDULER_STARTED = True
+    global _SCHEDULER_STARTED, _DIAGNOSTICS_STARTED
+    if start_background:
+        with _SCHEDULER_LOCK:
+            if not _SCHEDULER_STARTED:
+                threading.Thread(target=scheduler_loop, name='kunetska-p0-scheduler', daemon=True).start()
+                _SCHEDULER_STARTED = True
+            if not _DIAGNOSTICS_STARTED:
+                def diagnostics_loop():
+                    while True:
+                        time.sleep(60)
+                        try:
+                            scan_crashes()
+                        except Exception:
+                            app.logger.exception('Crash diagnostics scan failed')
+                threading.Thread(target=diagnostics_loop, name='kunetska-crash-diagnostics', daemon=True).start()
+                _DIAGNOSTICS_STARTED = True

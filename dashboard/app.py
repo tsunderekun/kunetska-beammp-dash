@@ -4535,7 +4535,12 @@ _DASHBOARD_ALLOWED_USERS_ORDERED = [
 ]
 register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     _DASHBOARD_ALLOWED_USERS_ORDERED,
-                    apply_race_preset_config=apply_race_preset_config)
+                    apply_race_preset_config=apply_race_preset_config,
+                    crash_log_path=LOG_PATH,
+                    process_state=get_server_process,
+                    snapshots_dir=os.environ.get(
+                        'KUNETSKA_CRASH_SNAPSHOTS_DIR',
+                        os.path.join(_DASHBOARD_DIR, 'data', 'crash_snapshots')))
 
 
 if __name__ == '__main__':
