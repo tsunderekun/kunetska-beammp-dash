@@ -3212,6 +3212,7 @@ def _build_events_pool_config(mod_vehicles):
         'bomzh_filter': True,
         'collision_mode': 'off',
         'collision_both': True,
+        'reset_limit': 2,
         'countdown_sec': 10,
         'finish_timeout_sec': 45,
         'powerups_enabled': True,
@@ -3263,6 +3264,7 @@ def _build_events_pool_config(mod_vehicles):
         if 'collision_mode' in saved:
             cfg['collision_mode'] = _safe_choice(
                 saved.get('collision_mode'), cfg['collision_mode'], EVENTS_COLLISION_MODES)
+        cfg['reset_limit'] = _sanitize_reset_limit(saved.get('reset_limit', cfg['reset_limit']))
         if 'countdown_sec' in saved:
             cfg['countdown_sec'] = _safe_int(saved.get('countdown_sec'), cfg['countdown_sec'], 3, 30)
         if 'finish_timeout_sec' in saved:
@@ -3339,6 +3341,22 @@ def load_events_pool_config():
 
 EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
 
+
+def _sanitize_reset_limit(value):
+    """Accept only the supported reset-limit choices; unknown values default to 2."""
+    if isinstance(value, bool):
+        return 2
+    try:
+        limit = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 2
+    if isinstance(value, float) and not value.is_integer():
+        return 2
+    if isinstance(value, str) and str(limit) != value.strip():
+        return 2
+    return limit if limit in (0, 1, 2, 3, 5) else 2
+
+
 def write_events_settings_file(cfg):
     # repair_mode is authoritative; allow_repair is derived from it here too so
     # settings.txt can never disagree with pool_config.json.
@@ -3352,6 +3370,7 @@ def write_events_settings_file(cfg):
         f"allow_repair={'1' if allow_repair else '0'}",
         f"repair_mode={repair_mode}",
         f"race_format={race_format}",
+        f"reset_limit={_sanitize_reset_limit(cfg.get('reset_limit', 2))}",
         f"dnf_broken={'1' if _as_bool(cfg.get('dnf_broken'), True) else '0'}",
         f"checkpoints_enabled={'1' if _as_bool(cfg.get('checkpoints_enabled'), False) else '0'}",
         f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
@@ -4001,6 +4020,7 @@ def api_events_pool():
             'powerup_mode': cfg['powerup_mode'],
             'repair_mode': cfg['repair_mode'],
             'race_format': cfg['race_format'],
+            'reset_limit': cfg['reset_limit'],
             'dnf_broken': cfg['dnf_broken'],
             'checkpoints_enabled': cfg['checkpoints_enabled'],
             'balance_enabled': cfg['balance_enabled'],
@@ -4086,6 +4106,7 @@ def api_events_pool():
                 'collision_mode': _safe_choice(
                     data.get('collision_mode'), 'off', EVENTS_COLLISION_MODES),
                 'collision_both': _as_bool(data.get('collision_both'), True),
+                'reset_limit': _sanitize_reset_limit(data.get('reset_limit', 2)),
                 'countdown_sec': _safe_int(data.get('countdown_sec'), 10, 3, 30),
                 'finish_timeout_sec': _safe_int(data.get('finish_timeout_sec'), 45, 30, 120),
                 'powerups_enabled': powerup_mode != 'off',
@@ -4139,6 +4160,7 @@ def api_events_pool():
             send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
             send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
             send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
+            send_events_cmd(f"SET_RESET_LIMIT|{cfg['reset_limit']}")
             send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
             send_events_cmd(f"SET_FINISH_TIMEOUT|{cfg['finish_timeout_sec']}")
             send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
@@ -4152,6 +4174,7 @@ def api_events_pool():
             'success': True,
             'active_count': pool_stats['active_count'],
             'pool_stats': pool_stats,
+            'reset_limit': cfg['reset_limit'],
             'config': cfg,
             'warnings': warnings,
         })

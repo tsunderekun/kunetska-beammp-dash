@@ -3167,6 +3167,7 @@ local function onPrepare(rawData)
     raceMusic.seed = prepareSeed or raceMusic.seed
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
+    if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     -- Fresh race: reset accumulated boost charges and drop stale balance state.
     M._balance = nil
@@ -3372,6 +3373,7 @@ local function onStop(reason)
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
+    if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
     -- Keep the final standings on screen if the local player had finished;
@@ -4742,6 +4744,41 @@ function ke_raceFormatHudReady()
 end
 M.ke_raceFormatHudReady = ke_raceFormatHudReady
 
+-- ================= FAIRNESS RESET LIMIT HUD =================
+-- ke_fairness_reset payload is resets|limit|action, action = warn or dq.
+-- limit 0 means the rule is off: the HUD hides the counter and the notice.
+M._fairnessResetHud = { resets = 0, limit = 0, action = "" }
+
+M._emitFairnessReset = function(resets, limit, action)
+    local data = {
+        resets = resets or 0,
+        limit = limit or 0,
+        action = action or "",
+    }
+    M._fairnessResetHud = data
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaFairnessReset", data)
+        end
+    end)
+end
+
+function M.ke_fairness_reset(raw)
+    local resets, limit, action = tostring(raw or ""):match(
+        "^%s*(%d+)%s*|%s*(%d+)%s*|%s*([%a_]+)%s*$")
+    if not resets or not limit then return end
+    M._emitFairnessReset(tonumber(resets) or 0, tonumber(limit) or 0,
+        tostring(action or ""):lower())
+end
+
+-- Late-mounting HUD asks for the last counter/notice instead of waiting for
+-- the next accepted reset. modScript keeps a no-op stub for the early call.
+function ke_fairnessResetHudReady()
+    local state = M._fairnessResetHud
+    M._emitFairnessReset(state.resets, state.limit, state.action)
+end
+M.ke_fairnessResetHudReady = ke_fairnessResetHudReady
+
 function M.onExtensionLoaded()
     -- Idempotent: a second load must not register every handler twice.
     if M._loaded then return end
@@ -4787,6 +4824,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
+        addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
     end
     -- Request immediately; onUpdate retries until the server sync arrives.
     M._timeSyncTick(true)

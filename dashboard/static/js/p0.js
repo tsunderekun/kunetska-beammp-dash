@@ -844,6 +844,7 @@
       repair_mode: value('ev-repair-mode'),
       collision_mode: value('ev-collision-mode'),
       collision_both: checked('ev-collision-both'),
+      reset_limit: Number(value('ev-reset-limit')),
       dnf_broken: checked('ev-dnf-broken'),
       balance_enabled: checked('ev-balance'),
       powerup_mode: value('ev-powerup-mode'),

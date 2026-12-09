@@ -119,6 +119,7 @@ local state = {
     collision_both = true,
     countdown_sec = 10,
     finish_timeout_sec = FINISH_TIMEOUT_DEFAULT, -- post-first-finish limit (30..120)
+    reset_limit = 2,
     finish_deadline = nil,  -- os.time() deadline once the first participant finishes
     finish_warned = {},     -- countdown thresholds already announced
     finish_warn_steps = {}, -- thresholds selected for the current deadline
@@ -414,7 +415,7 @@ writeStateJson = function()
     state.current_time = currentTime
     local payload = string.format(
         '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
-        '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","finish_radius":%.1f,"proposal":%s}',
+            '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.race_id or ""),
@@ -438,6 +439,7 @@ writeStateJson = function()
         jsonEscape(state.collision_mode or "off"),
         tostring(state.collision_both),
         jsonEscape(state.repair_mode or "disq"),
+        tonumber(state.reset_limit) or 2,
         tonumber(state.finish_radius) or 15,
         proposalJson
     )
@@ -535,6 +537,7 @@ local function funPayload()
 end
 
 local function loadSettings()
+    state.reset_limit = 2
     local f = io.open(SETTINGS_FILE, "r")
     if not f then return end
     for line in f:lines() do
@@ -557,6 +560,8 @@ local function loadSettings()
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
             elseif k == "finish_timeout" then
                 state.finish_timeout_sec = clampFinishTimeout(v)
+            elseif k == "reset_limit" and v:match("^[0-5]$") then
+                state.reset_limit = tonumber(v)
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
             elseif k == "checkpoints_enabled" then
                 state.checkpoints_default = (v == "1")
@@ -1008,6 +1013,7 @@ function ke_onTelemetry(playerID, data)
 end
 
 local broadcastFreeRoam
+local sendStandings
 -- Forward declarations: the actual implementations live next to the race
 -- launcher so they can reuse the participant/payload builders.
 local addCountdownParticipant
@@ -1312,6 +1318,8 @@ local function newRaceParticipant(pname)
         finish_time = nil,
         place = nil,
         resets = 0,
+        reset_limit_resets = 0,
+        repair_checkpoint_pending_until = 0,
         penalty_sec = 0,
         disq = false,
         dist = nil,
@@ -3083,6 +3091,7 @@ function ke_onVehicleEdited(playerID, vehID, data)
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
     if rmode == "allow" then return end
     if rmode == "checkpoint" then
+        p.repair_checkpoint_pending_until = os.time() + 10
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format("%s полез менять детали — возврат на последний чекпоинт!", p.name))
         writeStateJson()
@@ -3116,13 +3125,45 @@ function ke_onVehicleReset(playerID, vehID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    local now = os.time()
+    if (p.repair_checkpoint_pending_until or 0) > 0 then
+        if now <= p.repair_checkpoint_pending_until then
+            p.repair_checkpoint_pending_until = 0
+            return
+        end
+        p.repair_checkpoint_pending_until = 0
+    end
+    if now < (state.grace_until or 0) then return end
+    if now < (p.ignore_reset_until or 0) then return end
+
+    local function recordFairnessReset()
+        p.reset_limit_resets = (p.reset_limit_resets or 0) + 1
+        local count = p.reset_limit_resets
+        local limit = math.max(0, math.min(5, tonumber(state.reset_limit) or 2))
+        if limit > 0 and count > limit and not p.disq then
+            p.disq = true
+            p.dq_reason = p.dq_reason or "reset_limit"
+            logIncident(playerID, "dq", "reset limit exceeded")
+            MP.TriggerClientEvent(playerID, "ke_disq", "Дисквалификация: превышен лимит ресетов!")
+            MP.TriggerClientEvent(-1, "ke_fairness_reset", string.format("%d|%d|dq", count, limit))
+            broadcast(p.name .. " дисквалифицирован за превышение лимита ресетов!")
+            writeStateJson()
+            if sendStandings then sendStandings() end
+            checkAllFinished()
+            return true
+        end
+        MP.TriggerClientEvent(playerID, "ke_fairness_reset", string.format("%d|%d|warn", count, limit))
+        writeStateJson()
+        return false
+    end
+
     if state.mode == "derby" then
-        if os.time() < (p.ignore_reset_until or 0) then return end
         logIncident(playerID, "reset", "vehicle reset/repair")
         if (p.free_repairs or 0) > 0 then
             p.free_repairs = p.free_repairs - 1
             p.resets = (p.resets or 0) + 1
             p.score = standingsScore(p)
+            if recordFairnessReset() then return end
             broadcast(string.format("[ДЕРБИ] %s использовал бесплатный ремонт (осталось %d).",
                 p.name, p.free_repairs))
             writeStateJson()
@@ -3131,14 +3172,15 @@ function ke_onVehicleReset(playerID, vehID, data)
         p.repair_points = (p.repair_points or 0) + 25
         p.resets = (p.resets or 0) + 1
         p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
+        if recordFairnessReset() then return end
         broadcast(string.format("[ДЕРБИ] %s починился: -25 очков (ремонт %d).", p.name, p.repair_points))
         writeStateJson()
         return
     end
 
-    if os.time() < state.grace_until then return end
-    if os.time() < (p.ignore_reset_until or 0) then return end
+    if now < (state.grace_until or 0) then return end
     p.resets = (p.resets or 0) + 1
+    if recordFairnessReset() then return end
     logIncident(playerID, "reset", "vehicle reset/repair")
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
     if rmode == "disq" then
@@ -3157,6 +3199,7 @@ function ke_onVehicleReset(playerID, vehID, data)
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
         broadcast(string.format("%s починился и получил стопор на 5 сек!", p.name))
     elseif rmode == "checkpoint" then
+        p.repair_checkpoint_pending_until = os.time() + 10
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format("%s починился — возврат на последний чекпоинт!", p.name))
         writeStateJson()
@@ -3565,6 +3608,12 @@ local function processCommandLine(line)
     elseif line:match("^SET_COUNTDOWN|(%d+)") then
         local cs = tonumber(line:match("^SET_COUNTDOWN|(%d+)")) or 10
         state.countdown_sec = math.max(3, math.min(30, cs))
+    elseif line:match("^SET_RESET_LIMIT|([0-5])$") then
+        local limit = tonumber(line:match("^SET_RESET_LIMIT|([0-5])$"))
+        if limit and state.phase ~= "countdown" and state.phase ~= "racing" then
+            state.reset_limit = limit
+            writeStateJson()
+        end
     elseif line:match("^SET_FINISH_TIMEOUT|(%d+)") then
         local ft = tonumber(line:match("^SET_FINISH_TIMEOUT|(%d+)"))
         if ft then state.finish_timeout_sec = clampFinishTimeout(ft) end
@@ -3750,7 +3799,7 @@ local function sanitizeStandingsName(name)
     return s
 end
 
-local function sendStandings()
+sendStandings = function()
     local mode = (state.mode == "derby") and "derby" or "race"
     local derby = (mode == "derby")
     local elapsed = 0

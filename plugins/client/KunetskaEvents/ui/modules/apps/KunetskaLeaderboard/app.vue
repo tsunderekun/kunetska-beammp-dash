@@ -9,9 +9,28 @@
           class="kl-format"
           :title="`Формат заезда: ${formatLabel}`"
         >{{ formatLabel }}</span>
+        <span
+          v-if="fairnessLimit > 0"
+          class="kl-resets"
+          :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }"
+          :title="`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`"
+        >ресеты {{ fairnessResets }}/{{ fairnessLimit }}</span>
       </div>
       <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
     </header>
+
+    <!-- Fairness reset notice. In-flow and pointer-transparent, so it never
+         covers the boost/music/mystery/proposal panels or the intro/result
+         overlays, and never blocks game input. -->
+    <Transition name="klf-fade">
+      <div
+        v-if="fairnessNotice"
+        class="kl-fairness-toast"
+        :class="`kl-fairness-${fairnessNotice.kind}`"
+        role="status"
+        aria-live="polite"
+      >{{ fairnessNotice.text }}</div>
+    </Transition>
 
     <div v-if="players.length" class="kl-table">
       <div class="kl-row kl-head" :class="rowModeClass">
@@ -454,6 +473,13 @@ const proposalVoted = ref(false)
 // no format arrived or the payload was unknown: the header chip stays hidden.
 const raceFormat = ref('')
 
+// Fairness reset limit, pushed by Lua through KunetskaFairnessReset as
+// { resets, limit, action }. limit 0 hides the counter; warn/dq also raises a
+// compact notice. The values survive a HUD reload via ke_fairnessResetHudReady.
+const fairnessResets = ref(0)
+const fairnessLimit = ref(0)
+const fairnessNotice = ref(null)
+
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
@@ -463,6 +489,7 @@ let resultActive = false
 let musicRetry = 0
 let musicRetryTimer = null
 let proposalTimer = null
+let fairnessTimer = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
 // started once a KunetskaMusic { action = "start" } arrives. Playback happens in
@@ -1534,6 +1561,60 @@ function applyRaceFormat(payload) {
   raceFormat.value = Object.prototype.hasOwnProperty.call(FORMAT_LABELS, key) ? key : ''
 }
 
+/* ===== Fairness reset limit ===== */
+// Payload from Lua: { resets, limit, action }. action is "warn" (near the
+// limit) or "dq" (limit exceeded). limit 0 disables the rule and hides both
+// the counter and the notice.
+function clearFairnessTimer() {
+  if (!fairnessTimer) return
+  clearTimeout(fairnessTimer)
+  fairnessTimer = null
+}
+
+function hideFairnessNotice() {
+  clearFairnessTimer()
+  fairnessNotice.value = null
+}
+
+function showFairnessNotice(text, kind) {
+  clearFairnessTimer()
+  fairnessNotice.value = { text, kind }
+  // A warning is a glance; a DQ must stay readable but never become a banner
+  // that blocks the race view.
+  fairnessTimer = setTimeout(() => {
+    fairnessTimer = null
+    fairnessNotice.value = null
+  }, kind === 'dq' ? 8000 : 4000)
+}
+
+function resetFairnessHud() {
+  clearFairnessTimer()
+  fairnessResets.value = 0
+  fairnessLimit.value = 0
+  fairnessNotice.value = null
+}
+
+function applyFairnessReset(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const limit = Math.max(0, Math.min(5, Math.round(toNumber(payload.limit, 0))))
+  if (limit <= 0) {
+    resetFairnessHud()
+    return
+  }
+  const resets = Math.max(0, Math.round(toNumber(payload.resets, 0)))
+  const action = String(payload.action || '').toLowerCase()
+  fairnessResets.value = resets
+  fairnessLimit.value = limit
+  if (action === 'dq') {
+    showFairnessNotice(`ДИСКВАЛИФИКАЦИЯ: превышен лимит ресетов (${resets}/${limit})`, 'dq')
+  } else if (action === 'warn') {
+    showFairnessNotice(`Лимит ресетов: ${resets}/${limit}`, 'warn')
+  } else if (fairnessNotice.value && fairnessNotice.value.kind === 'warn') {
+    // A plain counter update must not leave an old warning hanging.
+    hideFairnessNotice()
+  }
+}
+
 /* ===== Player-proposed random race ===== */
 // Payload from Lua: { show, proposer, seconds, yes, no }. show=false closes.
 function clearProposalTimer() {
@@ -1653,6 +1734,7 @@ onMounted(() => {
   events.on('KunetskaBoost', applyBoost)
   events.on('KunetskaRaceProposal', applyProposal)
   events.on('KunetskaRaceFormat', applyRaceFormat)
+  events.on('KunetskaFairnessReset', applyFairnessReset)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -1675,6 +1757,9 @@ onMounted(() => {
   // Ask Lua for a format pushed before this app mounted (the HUD can be added
   // automatically after ke_prepare). modScript defines a no-op stub.
   engineLua('ke_raceFormatHudReady()')
+  // Same for the fairness counter: a mounted-mid-race HUD gets the last
+  // resets/limit pair instead of waiting for the next accepted reset.
+  engineLua('ke_fairnessResetHudReady()')
 })
 
 onUnmounted(() => {
@@ -1688,6 +1773,9 @@ onUnmounted(() => {
   events.off('KunetskaBoost', applyBoost)
   events.off('KunetskaRaceProposal', applyProposal)
   events.off('KunetskaRaceFormat', applyRaceFormat)
+  events.off('KunetskaFairnessReset', applyFairnessReset)
+  // Drop the counter/notice and its timer so a remount starts clean.
+  resetFairnessHud()
   // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
   resetMusicRetries()
@@ -1778,6 +1866,62 @@ onUnmounted(() => {
   border-color: rgba(255, 95, 95, 0.45);
   background: rgba(255, 95, 95, 0.12);
   color: #ff8c8c;
+}
+
+/* Fairness reset counter: compact chip next to the format label. */
+.kl-resets {
+  flex: 0 0 auto;
+  padding: 0.02rem 0.28rem;
+  border: 1px solid rgba(255, 210, 90, 0.45);
+  border-radius: 3px;
+  background: rgba(255, 210, 90, 0.1);
+  color: #ffd25a;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.35;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kl-resets-hot {
+  border-color: rgba(255, 95, 95, 0.6);
+  background: rgba(255, 95, 95, 0.16);
+  color: #ff8c8c;
+}
+
+/* Fairness notice: one in-flow line under the header. pointer-events: none
+   keeps it non-blocking even if the panel is resized to fit it. */
+.kl-fairness-toast {
+  flex: 0 0 auto;
+  margin-top: 0.2rem;
+  padding: 0.18rem 0.3rem;
+  border-left: 3px solid #ffd25a;
+  border-radius: 3px;
+  background: rgba(60, 46, 8, 0.82);
+  color: #ffe6a3;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+  pointer-events: none;
+  white-space: normal;
+}
+
+.kl-fairness-dq {
+  border-left-color: #ff5f5f;
+  background: rgba(72, 12, 12, 0.88);
+  color: #ffb3b3;
+}
+
+.klf-fade-enter-active,
+.klf-fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.klf-fade-enter-from,
+.klf-fade-leave-to {
+  opacity: 0;
 }
 
 .kl-elapsed {

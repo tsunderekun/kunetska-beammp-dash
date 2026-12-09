@@ -2835,6 +2835,16 @@
                 <code>drag</code> не сокращает дистанцию автоматически.
               </div>
               <label class="ev-field">
+                <span class="ev-field-label">Лимит ресетов</span>
+                <select id="ev-reset-limit" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                  <option value="0">0 — выкл</option>
+                  <option value="1">1</option>
+                  <option value="2" selected>2</option>
+                  <option value="3">3</option>
+                  <option value="5">5</option>
+                </select>
+              </label>
+              <label class="ev-field">
                 <span class="ev-field-label">Ремонт (R / Insert)</span>
                 <select id="ev-repair-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRepairModeChange(this)">
                   <option value="disq">Дисквалификация</option>
@@ -5500,6 +5510,8 @@
         setValue('ev-race-format', 'sprint');
       }
       setValue('ev-race-format', raceFormats.includes(d.race_format) ? d.race_format : 'sprint');
+      const resetLimit = [0, 1, 2, 3, 5].includes(Number(d.reset_limit)) ? Number(d.reset_limit) : 2;
+      setValue('ev-reset-limit', resetLimit);
       setValue('ev-repair-mode', repairMode);
       setValue('ev-powerup-mode', d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade'));
       const sabotageEl = document.getElementById('ev-sabotage-target');
@@ -5949,6 +5961,7 @@
         const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
         const collision_mode = document.getElementById('ev-collision-mode').value;
         const collision_both = document.getElementById('ev-collision-both').checked;
+        const reset_limit = parseInt(document.getElementById('ev-reset-limit').value || '2', 10);
         const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
         const finish_timeout_sec = parseInt(document.getElementById('ev-finish-timeout').value || '45', 10);
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
@@ -5974,7 +5987,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;

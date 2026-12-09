@@ -1220,6 +1220,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     race_preset_fields = frozenset({
         'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
         'collision_both', 'dnf_broken', 'balance_enabled', 'powerup_mode',
+        'reset_limit',
         'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
         'bomzh_filter', 'sabotage_target', 'enabled_mods', 'enabled_vanilla',
         'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
@@ -1252,6 +1253,15 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         unknown = set(config) - race_preset_fields
         if unknown:
             raise ValueError('Unsupported preset config field: ' + ', '.join(sorted(unknown)))
+        if 'reset_limit' in config:
+            reset_limit = config['reset_limit']
+            if isinstance(reset_limit, bool):
+                reset_limit = 2
+            elif isinstance(reset_limit, float) and reset_limit.is_integer():
+                reset_limit = int(reset_limit)
+            if not isinstance(reset_limit, int) or reset_limit not in (0, 1, 2, 3, 5):
+                reset_limit = 2
+            config['reset_limit'] = reset_limit
         if 'race_format' in config and config['race_format'] not in ('sprint', 'drag', 'rally', 'derby'):
             raise ValueError('race_format must be sprint, drag, rally or derby')
         for key in ('enabled_mods', 'enabled_vanilla', 'vehicle_classes', 'transmissions'):
