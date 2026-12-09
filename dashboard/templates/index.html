@@ -2251,14 +2251,17 @@
               <span class="sep" aria-hidden="true">·</span>
               <span id="status-hero-uptime">сервер не запущен</span>
             </p>
-            <button class="btn btn-success status-primary-btn" id="status-primary-action" onclick="statusPrimaryAction(this)">Запустить сервер</button>
+            <div class="status-power-actions">
+              <button class="btn btn-primary status-primary-btn" id="status-primary-action" onclick="statusPrimaryAction(this)" disabled>Запустить сервер</button>
+              <button class="btn btn-danger-ghost" id="status-stop-action" onclick="serverAction('stop', this)" disabled>Остановить</button>
+            </div>
           </div>
 
           <div class="status-tower">
             <div class="tower-row">
               <span class="tower-key">Игроки</span>
               <span class="tower-val" id="overview-players">0 / 10</span>
-              <span class="tower-note">онлайн</span>
+              <span class="tower-note" id="status-players-note">состав скрыт</span>
             </div>
             <div class="tower-row">
               <span class="tower-key">Карта</span>
@@ -2340,6 +2343,7 @@
             <span>Время суток</span>
           </div>
           <p class="panel-sub" style="margin-bottom: 16px;">Время суток через KunetskaEvents: установка, заморозка и длина суток.</p>
+          <p id="time-unavailable" class="p0-note is-warn" hidden>Время недоступно: нет актуальных данных от KunetskaEvents.</p>
 
           <!-- Time Hero Display -->
           <div class="time-hero">
@@ -2356,7 +2360,7 @@
 
             <!-- Step Buttons -->
             <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
-              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Точный шаг</div>
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Сдвиг</div>
               <div class="time-step-btn-group">
                 <button class="btn btn-sm" onclick="stepTimeMinutes(-60)" title="Сдвинуть время на час назад">−1 час</button>
                 <button class="btn btn-sm" onclick="stepTimeMinutes(-15)" title="Сдвинуть время на 15 минут назад">−15 мин</button>
@@ -2405,7 +2409,7 @@
             </div>
             <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" aria-label="Время суток" oninput="onSliderChange(this.value)">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
-              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Сейчас: 12:00</span>
+              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Выбрано: 12:00</span>
               <button class="btn btn-primary" onclick="applySliderTime()">Применить время</button>
             </div>
           </div>
@@ -2417,7 +2421,6 @@
               <div class="time-control-row">
                 <button type="button" class="btn btn-sm" id="time-freeze-btn" aria-pressed="false"
                         title="Остановить ход времени" onclick="toggleTimeFreeze(this)">Заморозить</button>
-                <span class="time-control-value" id="time-freeze-state">Время идёт</span>
               </div>
             </div>
             <div class="time-control-block">
@@ -2435,9 +2438,9 @@
               <div class="time-control-row">
                 <button type="button" class="btn btn-sm" id="time-sync-btn"
                         title="Разослать текущее время всем клиентам"
-                        onclick="syncTimeNow(this)">Синхронизировать</button>
+                         onclick="syncTimeNow(this)">Разослать время клиентам</button>
               </div>
-              <div class="time-control-value" id="time-sync-state">Текущее время всем клиентам</div>
+              <div class="time-control-value" id="time-sync-state">Отправляет текущее время всем подключённым клиентам.</div>
             </div>
           </div>
         </div>
@@ -2452,16 +2455,15 @@
 
           <div class="hero-stats-grid" style="grid-template-columns: 1fr; margin-bottom: 16px;">
             <div class="stat-card">
-              <div class="stat-label">ТЕКУЩАЯ УСТАНОВЛЕННАЯ КАРТА:</div>
+              <div class="stat-label">Текущая карта</div>
               <div class="stat-val" id="maps-current-display" style="color: #93c5fd;">Загрузка...</div>
-              <div class="stat-sub" id="maps-current-path">--</div>
             </div>
           </div>
 
           <div style="position: relative; width: 100%; max-width: 520px; aspect-ratio: 16 / 9; margin-bottom: 16px; background: #111318; border: 1px solid var(--card-border); border-radius: 8px; overflow: hidden;">
             <img id="map-preview-img" alt="Превью карты" loading="lazy" decoding="async"
                  src="/static/img/placeholder-map.svg"
-                 onerror="this.onerror=null; this.src='/static/img/placeholder-map.svg';"
+                 onerror="this.hidden=true; document.getElementById('map-preview-caption').textContent='Превью нет';"
                  style="width: 100%; height: 100%; object-fit: cover; display: block;">
             <div id="map-preview-caption" style="position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px; font-size: 12px; font-family: var(--mono); color: #e5e7eb; background: linear-gradient(to top, rgba(0,0,0,0.78), rgba(0,0,0,0)); pointer-events: none;">Превью карты</div>
           </div>
@@ -2475,25 +2477,24 @@
                 <option value="">Загрузка карт...</option>
               </select>
               <p id="map-disabled-note" class="ev-mini-note" style="display:none; margin:6px 0 0; color:#f59e0b;"></p>
+              <p id="map-load-note" class="p0-note" role="status"></p>
+              <button type="button" class="btn btn-sm" id="map-retry" onclick="fetchMaps()" hidden>Повторить</button>
+              <button class="btn btn-primary map-apply" onclick="applySelectedMap()">Применить карту</button>
             </div>
 
-            <div>
+            <details id="custom-map-details">
+              <summary>Другая карта по пути</summary>
               <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
                 Или укажите произвольный путь к info.json:
               </label>
               <input type="text" id="customMapInput" aria-label="Путь к карте" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
-            </div>
+            </details>
 
             <div style="display: flex; align-items: center; gap: 8px;">
               <input type="checkbox" id="restartAfterMapChange" class="custom-check" checked>
               <label for="restartAfterMapChange" style="font-size: 13px; cursor: pointer;">Автоматически перезагрузить сервер после смены карты</label>
             </div>
 
-            <div style="display: flex; justify-content: flex-end; margin-top: 6px;">
-              <button class="btn btn-primary" onclick="applySelectedMap()">
-                Применить выбранную карту
-              </button>
-            </div>
           </div>
         </div>
       </section>
@@ -3112,22 +3113,24 @@
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Статистика вечера и номинации (в игре: /stats)</span>
-            <button class="btn btn-sm btn-danger-ghost" onclick="resetTelemetryStats(this)">Сбросить статистику</button>
+            <button id="tel-reset" class="btn btn-sm btn-danger-ghost" onclick="resetTelemetryStats(this)" disabled>Сбросить статистику</button>
           </div>
+          <p id="tel-updated" class="p0-note" role="status">Нет данных</p>
           <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
           <div id="tel-stats-table" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
         </div>
 
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:16px;">
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:16px; align-items:start;">
           <div class="card">
             <div class="card-title">
               <span>Радары скорости (в игре: /addradar Название)</span>
             </div>
-            <div style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;">
+            <p class="p0-note">Для ручного добавления укажите X, Y, Z позиции игрока в игре. Или установите радар на текущей позиции командой <code>/addradar Название</code>.</p>
+            <form style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;" onsubmit="event.preventDefault(); addRadarManual(document.getElementById('tel-add'))">
               <input type="text" id="tel-radar-name" aria-label="Название радара" placeholder="Название камеры" class="input-field" style="flex:1; min-width:130px; padding:5px 8px; font-size:12px;">
               <input type="text" id="tel-radar-xyz" aria-label="Координаты радара" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
-              <button class="btn btn-primary btn-sm" onclick="addRadarManual(this)">+ Добавить</button>
-            </div>
+              <button id="tel-add" type="submit" class="btn btn-primary btn-sm" disabled>+ Добавить</button>
+            </form>
             <div id="tel-radars-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
           </div>
 
@@ -3155,7 +3158,7 @@
             <div class="fun-stat-value" id="fun-freeroam-text">Не активен</div>
           </div>
           <div class="fun-stat" id="fun-stat-spheres" data-state="off">
-            <div class="fun-stat-label">Сферы</div>
+            <div class="fun-stat-label">Сферы в свободном руме</div>
             <div class="fun-stat-value" id="fun-spheres-text">Выключены</div>
           </div>
         </div>
@@ -3213,7 +3216,7 @@
             <div class="ev-action-group">
               <div class="ev-action-label">Применение</div>
               <div class="ev-action-buttons">
-                <button class="btn btn-primary" id="fun-save-btn" onclick="saveFunConfig(this)">Сохранить и применить</button>
+                <button class="btn btn-primary" id="fun-save-btn" onclick="saveFunConfig(this)" disabled>Сохранить и применить</button>
                 <button class="btn" onclick="fetchFunStatus()">Обновить статус</button>
               </div>
               <p class="ev-action-hint" id="fun-save-hint" aria-live="polite"></p>
@@ -3224,7 +3227,7 @@
         <div class="card">
           <div class="card-title">
             <span>Быстрые приколы</span>
-            <span class="ev-subtle">работают в свободном руме</span>
+            <span class="ev-subtle" id="fun-action-hint">Доступны только в свободном руме при связи с сервером.</span>
           </div>
           <div class="fun-actions-grid" id="fun-actions-grid">
             <div class="fun-action-card">
@@ -3752,7 +3755,10 @@
     let timeDayLengthPendingUntil = 0;
     let currentServerOnline = false;
     let currentServerPlayers = 0;
-    let currentServerStale = false;
+    let currentServerStale = true;
+    let currentServerPhase = null;
+    let telemetryUpdated = '';
+    let telemetryStale = true;
     let activeTab = 'status';
 
     // Event phase vocabulary is shared by the Events screen and the status rail.
@@ -3821,6 +3827,8 @@
     var funFormDirty = false;
     let funConfigLoaded = false;
     let funStatusInFlight = false;
+    let funModuleEnabled = false;
+    let funSavedValues = '';
     const funControlState = { online: false, phase: 'idle', freeRoam: false, active: false, spheres: 0, spectators: 0 };
 
     function toast(msg, type = 'info') {
@@ -3887,9 +3895,12 @@
         el.disabled = wasDisabled;
         // Power buttons get their real state from /api/status; re-apply it
         // so a completed action cannot leave an impossible button enabled.
-        if (typeof el.id === 'string' && el.id.indexOf('btn-power-') === 0) {
+        if (typeof el.id === 'string' && (el.id.indexOf('btn-power-') === 0 || el.id === 'status-primary-action' || el.id === 'status-stop-action')) {
           setPowerControlsState(currentServerOnline);
         }
+        if (el.closest('#pane-fun')) renderFunControls();
+        if (el.closest('#pane-time')) renderTimeAvailability();
+        if (el.closest('#pane-telemetry')) renderTelemetryAvailability();
       }
     }
 
@@ -3984,21 +3995,22 @@
         el.disabled = disabled;
         el.title = title;
       };
-      apply(start, online, online ? 'Сервер уже запущен' : 'Запустить сервер');
-      apply(stop, !online, online ? 'Остановить сервер' : 'Сервер уже остановлен');
-      apply(restart, !online, online ? 'Перезапустить сервер' : 'Сервер остановлен — сначала запустите его');
+      apply(start, currentServerStale || online, online ? 'Сервер уже запущен' : 'Запустить сервер');
+      apply(stop, currentServerStale || !online, online ? 'Остановить сервер' : 'Сервер уже остановлен');
+      apply(restart, currentServerStale || !online, online ? 'Перезапустить сервер' : 'Сервер остановлен — сначала запустите его');
+      apply(document.getElementById('status-stop-action'), currentServerStale || !online, 'Остановить сервер');
 
       const primary = document.getElementById('status-primary-action');
       if (primary && primary.dataset.busy !== '1') {
-        primary.disabled = false;
-        primary.textContent = online ? 'Остановить сервер' : 'Запустить сервер';
-        primary.className = 'btn ' + (online ? 'btn-danger-ghost' : 'btn-success') + ' status-primary-btn';
-        primary.title = online ? 'Остановить сервер' : 'Запустить сервер';
+        primary.disabled = currentServerStale;
+        primary.textContent = online ? 'Перезапустить' : 'Запустить сервер';
+        primary.className = 'btn btn-primary status-primary-btn';
+        primary.title = currentServerStale ? 'Данные устарели' : primary.textContent;
       }
     }
 
     function statusPrimaryAction(btn) {
-      return serverAction(currentServerOnline ? 'stop' : 'start', btn);
+      return serverAction(currentServerOnline ? 'restart' : 'start', btn);
     }
 
     function updateStatusRace(race) {
@@ -4056,6 +4068,11 @@
         currentServerOnline = !!d.online;
         currentServerPlayers = Number(d.players) || 0;
         currentServerStale = false;
+        document.getElementById('status-players-note').textContent = d.online ? 'онлайн · состав скрыт' : 'сервер остановлен';
+        currentServerPhase = (d.race && d.race.phase) || 'idle';
+        setFunStat('fun-stat-phase', currentServerPhase === 'racing' ? 'warn' : 'idle', EVENT_PHASE_LABELS[currentServerPhase] || currentServerPhase);
+        renderFunControls();
+        renderTelemetryAvailability();
 
         // One canonical state readout lives in the status rail. The mobile
         // topbar keeps a compact duplicate because the rail is off-screen there.
@@ -4094,13 +4111,14 @@
         // Time of day is owned by the sidebar badge and the Time screen.
         // A missing/stale time value from the mod is shown as unknown, not 12:00.
         const timeAvailable = d.time_available !== false;
+        document.getElementById('time-unavailable').hidden = timeAvailable;
         const displayTime = timeAvailable ? (d.time || '--:--') : '--:--';
         const timeSource = d.time_source || '';
         currentInGameTime = timeAvailable ? d.time : '';
         const navTime = document.getElementById('nav-time-badge');
         if (navTime) navTime.innerText = displayTime;
         const timeHero = document.getElementById('time-hero-clock');
-        if (timeHero && !timeSliderDirty) timeHero.innerText = displayTime;
+        if (timeHero) timeHero.innerText = displayTime;
 
         // Freeze and day length are owned by the mod but shown here.  A
         // freshly sent command wins over the previous snapshot for a moment.
@@ -4123,6 +4141,8 @@
         }
 
         if (timeAvailable) updatePhaseBadge(d.time);
+        else document.getElementById('time-phase-badge').innerText = 'Нет данных';
+        renderTimeAvailability();
 
         renderTimeControls();
 
@@ -4134,7 +4154,7 @@
           if (mins >= 0) {
             timeSlider.value = String(mins);
             const preview = document.getElementById('slider-preview-time');
-            if (preview) preview.innerText = `Сейчас: ${d.time}`;
+            if (preview) preview.innerText = `Выбрано: ${d.time}`;
           }
         }
 
@@ -4183,6 +4203,15 @@
       } catch (e) {
         console.error(e);
         currentServerStale = true;
+        currentServerPhase = null;
+        setFunStat('fun-stat-phase', 'off', 'Нет данных');
+        renderFunControls();
+        renderTelemetryAvailability();
+        currentTimeAvailable = false;
+        renderTimeAvailability();
+        document.getElementById('time-hero-clock').textContent = '--:--';
+        document.getElementById('time-phase-badge').textContent = 'Нет данных';
+        document.getElementById('time-run-state').textContent = 'Время недоступно';
         const rail = document.getElementById('status-rail');
         const stateEl = document.getElementById('status-state-text');
         if (rail) rail.dataset.state = 'stale';
@@ -4193,6 +4222,9 @@
         if (mobText) mobText.innerText = 'Нет связи';
         const upEl = document.getElementById('status-hero-uptime');
         if (upEl) upEl.innerText = 'данные устарели';
+        setPowerControlsState(currentServerOnline);
+        document.getElementById('status-players-note').textContent = 'данные устарели';
+        ['overview-players', 'overview-map', 'overview-map-sub', 'status-race-phase', 'status-race-timer'].forEach(id => { document.getElementById(id).textContent = '—'; });
       } finally {
         statusInFlight = false;
       }
@@ -4325,7 +4357,6 @@
       const h = Math.floor(mins / 60).toString().padStart(2, '0');
       const m = (mins % 60).toString().padStart(2, '0');
       document.getElementById('slider-preview-time').innerText = `Выбрано: ${h}:${m}`;
-      document.getElementById('time-hero-clock').innerText = `${h}:${m}`;
     }
 
     async function applySliderTime() {
@@ -4333,7 +4364,7 @@
       const h = Math.floor(mins / 60).toString().padStart(2, '0');
       const m = (mins % 60).toString().padStart(2, '0');
       const ok = await setTimeVal(`${h}:${m}`);
-      if (ok) updatePhaseBadge(`${h}:${m}`);
+      if (ok) updateStatus();
     }
 
     function timeDayLengthLabel(seconds) {
@@ -4371,6 +4402,14 @@
       if (dayLengthState) {
         dayLengthState.innerText = `Сейчас: ${timeDayLengthLabel(currentTimeDayLength)} (${currentTimeDayLength} с)`;
       }
+    }
+
+    function renderTimeAvailability() {
+      const available = currentTimeAvailable && !currentServerStale;
+      document.getElementById('time-unavailable').hidden = available;
+      document.querySelectorAll('#pane-time button, #pane-time input, #pane-time select').forEach(el => {
+        if (el.dataset.busy !== '1') el.disabled = !available;
+      });
     }
 
     async function toggleTimeFreeze(btn) {
@@ -4486,14 +4525,18 @@
       if (!img) return;
       const entry = findMapEntry(key);
       const caption = document.getElementById('map-preview-caption');
-      if (caption) caption.textContent = formatMapName(key || '');
-      img.onerror = () => { img.onerror = null; img.src = MAP_PREVIEW_PLACEHOLDER; };
-      img.src = buildMapPreviewUrl(entry, key);
+      const noPreview = !key || (entry ? entry.has_preview === false : key === mapsCache.current_map && mapsCache.current_has_preview === false);
+      if (caption) caption.textContent = noPreview ? 'Превью нет' : 'Превью выбранной карты';
+      img.hidden = false;
+      img.style.display = noPreview ? 'none' : 'block';
+      img.onerror = () => { img.style.display = 'none'; caption.textContent = 'Превью нет'; };
+      if (!noPreview) img.src = buildMapPreviewUrl(entry, key);
     }
 
     async function fetchMaps() {
       try {
         const res = await fetch('/api/maps');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
         mapsCache = {
           current_map: d.current_map || '',
@@ -4503,8 +4546,7 @@
           mod_maps: d.mod_maps || []
         };
         document.getElementById('maps-current-display').innerText = formatMapName(d.current_map);
-        document.getElementById('maps-current-path').innerText = d.current_map;
-        document.getElementById('customMapInput').value = d.current_map;
+        document.getElementById('customMapInput').value = '';
         updateMapPreview(d.current_map);
 
         const sel = document.getElementById('mapSelect');
@@ -4520,7 +4562,7 @@
             availableModMaps.forEach(m => {
               const opt = document.createElement('option');
               opt.value = m.path;
-              opt.innerText = m.name;
+              opt.innerText = `${String(m.name).replace(/\.zip$/i, '')} · мод`;
               if (m.path === d.current_map) opt.selected = true;
               modGroup.appendChild(opt);
             });
@@ -4544,32 +4586,46 @@
 
         const stockGroup = document.createElement('optgroup');
         stockGroup.label = 'СТАНДАРТНЫЕ КАРТЫ BEAMNG';
-        d.stock_maps.forEach(m => {
+        (d.stock_maps || []).forEach(m => {
           const opt = document.createElement('option');
           opt.value = m.path;
-          opt.innerText = m.name;
+          opt.innerText = `${String(m.name).replace(/\.zip$/i, '')} · стандартная`;
           if (m.path === d.current_map) opt.selected = true;
           stockGroup.appendChild(opt);
         });
         sel.appendChild(stockGroup);
+        if (d.current_map && !Array.from(sel.options).some(o => o.value === d.current_map)) {
+          const current = document.createElement('option');
+          current.value = d.current_map;
+          current.textContent = 'Текущая карта (нет в списке)';
+          sel.prepend(current);
+          sel.value = d.current_map;
+        }
+        if (!sel.options.length) sel.innerHTML = '<option value="">Карт нет</option>';
+        document.getElementById('map-load-note').textContent = sel.value ? '' : 'Список карт пуст.';
+        document.getElementById('map-retry').hidden = !!sel.value;
+        updateMapPreview(sel.value);
       } catch (e) {
         console.error(e);
+        document.getElementById('mapSelect').innerHTML = '<option value="">Карты недоступны</option>';
+        document.getElementById('map-load-note').textContent = 'Не удалось загрузить карты.';
+        document.getElementById('map-retry').hidden = false;
       }
     }
 
     function onMapSelectChange(val) {
-      if (val) document.getElementById('customMapInput').value = val;
       updateMapPreview(val);
     }
 
     async function applySelectedMap() {
-      const mapPath = document.getElementById('customMapInput').value.trim();
+      const mapPath = document.getElementById('custom-map-details').open ? document.getElementById('customMapInput').value.trim() : document.getElementById('mapSelect').value;
       if (!mapPath) return toast('Укажите путь к карте', 'error');
       if (!MAP_PATH_RE.test(mapPath)) {
         return toast('Неверный путь. Ожидается /levels/<имя>/info.json без кавычек и переводов строк.', 'error');
       }
       const restart = document.getElementById('restartAfterMapChange').checked;
-      if (!confirm(`Установить карту "${formatMapName(mapPath)}"${restart ? ' и перезагрузить сервер' : ''}?`)) return;
+      const players = currentServerStale ? 'Число игроков неизвестно.' : `Игроков на сервере: ${currentServerPlayers}.`;
+      if (!confirm(`Установить карту "${formatMapName(mapPath)}"?\n${players}${restart ? '\nПерезапуск отключит всех игроков.' : ''}`)) return;
 
       toast('Применение новой карты...', 'info');
       try {
@@ -6581,7 +6637,32 @@
       document.getElementById('fun-pool').value = cfg.pool || 'fun';
       funConfigLoaded = true;
       funFormDirty = false;
+      funSavedValues = funFormValues();
+      renderFunControls();
     }
+
+    function funFormValues() {
+      return JSON.stringify(['fun-enabled', 'fun-interval', 'fun-radius', 'fun-count', 'fun-respawn', 'fun-pool'].map(id => {
+        const el = document.getElementById(id);
+        return el.type === 'checkbox' ? el.checked : el.value;
+      }));
+    }
+
+    function renderFunControls() {
+      const enabled = document.getElementById('fun-enabled');
+      const save = document.getElementById('fun-save-btn');
+      funFormDirty = funConfigLoaded && funFormValues() !== funSavedValues;
+      if (save.dataset.busy !== '1') save.disabled = !funFormDirty || (!funModuleEnabled && enabled.checked);
+      document.getElementById('fun-save-hint').textContent = !funModuleEnabled ? 'Модуль powerups выключен или недоступен: включить автосферы нельзя.' : (funFormDirty ? 'Есть несохранённые изменения' : 'Изменений нет');
+      document.querySelectorAll('#fun-actions-grid button').forEach(button => {
+        if (button.dataset.busy !== '1') button.disabled = !funControlState.online || !funControlState.freeRoam || currentServerStale;
+        button.title = button.disabled ? 'Доступно только в свободном руме при связи с сервером' : '';
+      });
+    }
+    document.querySelectorAll('#pane-fun input, #pane-fun select').forEach(el => {
+      el.addEventListener('input', renderFunControls);
+      el.addEventListener('change', renderFunControls);
+    });
 
     function setFunStat(id, state, text) {
       const box = document.getElementById(id);
@@ -6596,10 +6677,11 @@
       funStatusInFlight = true;
       try {
         const d = await api('/api/fun/status');
+        const modules = await api('/api/p0/modules').catch(() => null);
+        const powerup = modules && (modules.modules || []).find(m => m.id === 'powerups');
+        funModuleEnabled = !!(powerup && powerup.enabled !== false);
         const cfg = d.effective || d.config || {};
-        const phase = d.phase || 'idle';
         funControlState.online = !!d.online;
-        funControlState.phase = phase;
         funControlState.freeRoam = !!d.free_roam;
         funControlState.active = !!d.active;
         funControlState.spheres = Number(d.spheres_active) || 0;
@@ -6607,8 +6689,6 @@
         funControlState.spectators = spectators;
         if (!funConfigLoaded && !funFormDirty) applyFunConfigToForm(cfg);
         setFunStat('fun-stat-online', d.online ? 'on' : 'off', d.online ? 'В сети' : 'Не в сети');
-        setFunStat('fun-stat-phase', phase === 'racing' ? 'warn' : 'idle',
-          EVENT_PHASE_LABELS[phase] || 'Ожидание');
         // During a race non-participants may still roam: show them as
         // spectators instead of a flat "free roam is off".
         const freeRoamText = d.free_roam
@@ -6622,21 +6702,22 @@
             ? `${funControlState.spheres} активн.`
             : (spectators > 0 ? 'Только у наблюдателей' : 'Ждут свободного рума');
         }
-        setFunStat('fun-stat-spheres', enabled && d.active ? 'on' : (enabled ? 'warn' : 'off'), sphereText);
-        const badge = document.getElementById('nav-fun-badge');
-        if (badge) badge.textContent = enabled && d.active ? String(funControlState.spheres) : 'Выкл';
+        setFunStat('fun-stat-spheres', enabled && d.active && funModuleEnabled ? 'on' : (enabled ? 'warn' : 'off'), funModuleEnabled ? sphereText : 'Модуль powerups выключен или недоступен');
+        renderFunControls();
         const upd = document.getElementById('fun-updated-at');
         if (upd) upd.textContent = d.server_updated
           ? `обновлено ${d.server_updated}`
           : 'нет данных от сервера';
       } catch (e) {
-        // Poll failures are expected while the server is offline.
+        funControlState.online = false;
+        renderFunControls();
       } finally {
         funStatusInFlight = false;
       }
     }
 
     async function saveFunConfig(btn) {
+      if (!funFormDirty || (!funModuleEnabled && document.getElementById('fun-enabled').checked)) return;
       return withBusy(btn, async () => {
         const payload = {
           enabled: document.getElementById('fun-enabled').checked,
@@ -6667,8 +6748,8 @@
     }
 
     async function triggerFunAction(action, btn) {
-      if (!funControlState.online) {
-        toast('Сервер не в сети — прикол не отправлен', 'warning');
+      if (!funControlState.online || !funControlState.freeRoam || currentServerStale) {
+        toast('Прикол доступен только в свободном руме при связи с сервером', 'warning');
         return;
       }
       return withBusy(btn, async () => {
@@ -6787,10 +6868,26 @@
 
 
     // ================= RADARS & TELEMETRY =================
+    function renderTelemetryAvailability() {
+      const available = !currentServerStale && currentServerOnline && !telemetryStale;
+      const note = document.getElementById('tel-updated');
+      if (note) note.textContent = (currentServerStale ? 'Нет связи · данные устарели' : !currentServerOnline ? 'Сервер не в сети' : telemetryStale ? 'Данные устарели' : 'Данные актуальны') + (telemetryUpdated ? ` · обновлено в ${telemetryUpdated}` : '');
+      ['tel-reset', 'tel-add'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.dataset.busy !== '1') el.disabled = !available;
+      });
+      document.querySelectorAll('#tel-radars-list button').forEach(el => { if (el.dataset.busy !== '1') el.disabled = !available; });
+    }
+
     async function fetchTelemetryStats() {
       try {
         const res = await fetch('/api/telemetry/stats');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
+        const available = !currentServerStale && currentServerOnline;
+        telemetryUpdated = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        telemetryStale = false;
+        renderTelemetryAvailability();
         const stats = d.stats || [];
         const radars = d.radars || [];
         const feed = d.feed || [];
@@ -6819,9 +6916,9 @@
             </div>
           `;
           tblEl.innerHTML = [...stats].sort((a,b) => b.dist_km - a.dist_km).map(s => `
-            <div style="display:flex; justify-content:space-between; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
+            <div class="telemetry-stat-row">
               <strong>${escapeHtml(s.name)}</strong>
-              <span style="font-family:var(--mono); color:var(--text-muted);">${s.dist_km.toFixed(2)} км • макс ${s.max_speed} км/ч • ${s.crashes} авар.</span>
+              <span>Дистанция: ${s.dist_km.toFixed(2)} км</span><span>Макс. скорость: ${s.max_speed} км/ч</span><span>Аварии: ${s.crashes}</span>
             </div>
           `).join('');
         }
@@ -6838,7 +6935,7 @@
                   ${r.best_speed > 0 ? `Рекорд: ${escapeHtml(r.best_player)} (${r.best_speed} км/ч)` : 'Рекордов пока нет'}
                 </div>
               </div>
-              <button class="btn btn-sm btn-danger" onclick="deleteRadar(${r.id}, this)">✕</button>
+              <button class="btn btn-sm btn-danger" aria-label="Удалить радар ${escapeHtml(r.name)}" onclick="deleteRadar(${r.id}, this)" ${available ? '' : 'disabled'}>✕</button>
             </div>
           `).join('');
         }
@@ -6853,7 +6950,10 @@
             </div>
           `).join('');
         }
-      } catch (e) {}
+      } catch (e) {
+        telemetryStale = true;
+        renderTelemetryAvailability();
+      }
     }
 
     async function addRadarManual(btn) {

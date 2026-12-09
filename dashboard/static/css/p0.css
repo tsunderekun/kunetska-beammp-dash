@@ -530,5 +530,31 @@
   #p0-history-body td:nth-child(5)::before { content: 'Причина: '; }
   #p0-history-body .p0-empty td::before { content: none; }
   #pane-history .table-container:has(#p0-history-body) table { min-width: 0; width: 100%; }
-  #pane-history .table-container:has(#p0-history-body) thead { display: none; }
+#pane-history .table-container:has(#p0-history-body) thead { display: none; }
+}
+
+/* Scoped refinements for the operational tabs. */
+.status-power-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#statusLogPreview.terminal.compact { height: 220px; }
+.map-apply { margin-top: 10px; }
+#map-preview-img[hidden] { display: none !important; }
+.telemetry-stat-row { display: grid; grid-template-columns: minmax(120px, 1fr) repeat(3, minmax(0, 1fr)); gap: 8px 14px; padding: 8px 10px; background: var(--card-inner); }
+.telemetry-stat-row > * { min-width: 0; overflow-wrap: anywhere; }
+.telemetry-stat-row span { color: var(--text-muted); font-size: 12px; }
+#pane-fun .ev-field { max-width: 460px; gap: 12px; }
+@media (max-width: 900px) {
+  #pane-time > .card { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #pane-time .card-title { order: 0; }
+  #pane-time .panel-sub { order: 1; }
+  #pane-time #time-unavailable { order: 2; }
+  #pane-time .time-hero { order: 3; }
+  #pane-time .time-controls-grid { order: 4; margin-bottom: 16px; }
+  #pane-time .time-presets-grid { order: 5; }
+  #pane-time .time-slider-wrap { order: 6; }
+  #pane-time .time-presets-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #pane-time .time-controls-grid { display: flex; flex-direction: column; }
+  #pane-time .time-control-block { min-width: 0; }
+  .map-apply { width: 100%; }
+  .telemetry-stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .telemetry-stat-row strong { grid-column: 1 / -1; }
 }
