@@ -3221,6 +3221,7 @@ def _build_events_pool_config(mod_vehicles):
         'race_format': 'sprint',
         'dnf_broken': True,
         'checkpoints_enabled': False,
+        'ready_check_enabled': False,
         'balance_enabled': True,
         'sabotage_target': 'top_self',
         'finish_radius': 15
@@ -3258,7 +3259,7 @@ def _build_events_pool_config(mod_vehicles):
         if 'max_power_hp' in saved:
             cfg['max_power_hp'] = _sanitize_power_limit(saved['max_power_hp'])
         for key in ('random_start', 'bomzh_filter', 'collision_both', 'dnf_broken',
-                    'checkpoints_enabled', 'balance_enabled'):
+                    'checkpoints_enabled', 'ready_check_enabled', 'balance_enabled'):
             if key in saved:
                 cfg[key] = _as_bool(saved.get(key), cfg[key])
         if 'collision_mode' in saved:
@@ -3373,6 +3374,7 @@ def write_events_settings_file(cfg):
         f"reset_limit={_sanitize_reset_limit(cfg.get('reset_limit', 2))}",
         f"dnf_broken={'1' if _as_bool(cfg.get('dnf_broken'), True) else '0'}",
         f"checkpoints_enabled={'1' if _as_bool(cfg.get('checkpoints_enabled'), False) else '0'}",
+        f"ready_check_enabled={'1' if _as_bool(cfg.get('ready_check_enabled'), False) else '0'}",
         f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
         f"sabotage_target={_sanitize_sabotage_target(cfg.get('sabotage_target'))}",
         f"random_start={'1' if _as_bool(cfg.get('random_start'), True) else '0'}",
@@ -4023,6 +4025,7 @@ def api_events_pool():
             'reset_limit': cfg['reset_limit'],
             'dnf_broken': cfg['dnf_broken'],
             'checkpoints_enabled': cfg['checkpoints_enabled'],
+            'ready_check_enabled': cfg['ready_check_enabled'],
             'balance_enabled': cfg['balance_enabled'],
             'sabotage_target': cfg['sabotage_target'],
             'finish_radius': cfg['finish_radius']
@@ -4113,6 +4116,8 @@ def api_events_pool():
                 'powerup_mode': powerup_mode,
                 'dnf_broken': _as_bool(data.get('dnf_broken'), True),
                 'checkpoints_enabled': _as_bool(data.get('checkpoints_enabled'), False),
+                'ready_check_enabled': _as_bool(
+                    data.get('ready_check_enabled'), cfg.get('ready_check_enabled', False)),
                 'balance_enabled': _as_bool(data.get('balance_enabled'), True),
                 'sabotage_target': _sanitize_sabotage_target(
                     data.get('sabotage_target', 'top_self')),
@@ -4168,6 +4173,7 @@ def api_events_pool():
             send_events_cmd(f"SET_RACE_FORMAT|{cfg['race_format']}")
             send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
             send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
+            send_events_cmd(f"SET_READY_CHECK|{'1' if cfg['ready_check_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
             send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
         return jsonify({

@@ -3167,6 +3167,9 @@ local function onPrepare(rawData)
     raceMusic.seed = prepareSeed or raceMusic.seed
     pushRaceResult(false)
     pushRaceCountdown(nil, false)
+    -- Ready-check belongs to the phase before the start: a fresh prepare (or a
+    -- recovery re-send) closes the vote window instead of leaving it on screen.
+    if M._hideReadyCheck then M._hideReadyCheck() end
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     -- Fresh race: reset accumulated boost charges and drop stale balance state.
@@ -3376,6 +3379,8 @@ local function onStop(reason)
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
+    -- ke_stop ends any phase that could still own a ready-check panel.
+    if M._hideReadyCheck then M._hideReadyCheck() end
     -- Keep the final standings on screen if the local player had finished;
     -- only clear them when the race stops before that.
     if not localFinished then
@@ -4779,6 +4784,90 @@ function ke_fairnessResetHudReady()
 end
 M.ke_fairnessResetHudReady = ke_fairnessResetHudReady
 
+-- ================= READY-CHECK HUD =================
+-- ke_ready_check payload is race_id|deadline_epoch|ready_count|total|required.
+-- The server owns the actual result: the client only mirrors the countdown and
+-- the counters, and sends the local vote back through ke_ready. Ready is a
+-- separate phase before ke_prepare, so it never touches intro/result state.
+M._readyCheck = {
+    show = false,
+    race_id = "",
+    deadline = 0,
+    ready = 0,
+    total = 0,
+    required = 0,
+}
+
+-- seconds is recomputed on every emit, so a late-mounting HUD gets the time
+-- left instead of the original timeout. Deadline 0/past or a cancel payload
+-- (race_id -1, total 0, required 0) is emitted as show=false.
+M._emitReadyCheck = function(state)
+    local data = state or M._readyCheck
+    local seconds = math.max(0, math.floor((tonumber(data.deadline) or 0) - os.time()))
+    local show = (data.show and true or false) and seconds > 0
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaReadyCheck", {
+                show = show,
+                race_id = tostring(data.race_id or ""),
+                seconds = seconds,
+                ready = tonumber(data.ready) or 0,
+                total = tonumber(data.total) or 0,
+                required = tonumber(data.required) or 0,
+            })
+        end
+    end)
+end
+
+M._hideReadyCheck = function()
+    local state = M._readyCheck
+    state.show = false
+    state.deadline = 0
+    M._emitReadyCheck(state)
+end
+
+function M.ke_ready_check(raw)
+    local parts = {}
+    for token in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local raceId = tostring(parts[1] or ""):match("^%s*(-?%d+)%s*$")
+    if not raceId then
+        M._hideReadyCheck()
+        return
+    end
+    local state = M._readyCheck
+    state.race_id = raceId
+    state.deadline = tonumber(parts[2]) or 0
+    state.ready = tonumber(parts[3]) or 0
+    state.total = tonumber(parts[4]) or 0
+    state.required = tonumber(parts[5]) or 0
+    state.show = raceId ~= "-1" and state.deadline > 0
+        and state.total > 0 and state.required > 0
+    M._emitReadyCheck(state)
+end
+
+-- HUD vote. engineLua can only run a plain call, so the bridge takes the
+-- already-joined payload "race_id|1" / "race_id|0" and forwards it to the
+-- server in the same shape. -1 and malformed ids are stale clicks: drop them.
+function ke_ready_vote(raw)
+    local payload = tostring(raw or "")
+    local raceId = payload:match("^(%-?%d+)|")
+    local vote = payload:match("|([01])$")
+    if not raceId or not vote or raceId == "-1" then return false end
+    if not TriggerServerEvent then return false end
+    TriggerServerEvent("ke_ready", raceId .. "|" .. vote)
+    return true
+end
+M.ke_ready_vote = ke_ready_vote
+
+-- Late-mounting HUD asks for the last ready-check state instead of waiting for
+-- the next counter packet. modScript keeps a no-op stub for the early call.
+function ke_readyCheckHudReady()
+    M._emitReadyCheck(M._readyCheck)
+end
+M.ke_readyCheckHudReady = ke_readyCheckHudReady
+
 function M.onExtensionLoaded()
     -- Idempotent: a second load must not register every handler twice.
     if M._loaded then return end
@@ -4825,6 +4914,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
+        addSafeHandler("ke_ready_check", M.ke_ready_check)
     end
     -- Request immediately; onUpdate retries until the server sync arrives.
     M._timeSyncTick(true)

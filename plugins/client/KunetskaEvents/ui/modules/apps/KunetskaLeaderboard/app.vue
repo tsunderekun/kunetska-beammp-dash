@@ -350,6 +350,45 @@
       </div>
     </Transition>
   </Teleport>
+
+  <!-- Ready-check before the start: countdown, "Готовы N/M" and the local vote.
+       The overlay is pointer-transparent; only the panel takes clicks, so the
+       prompt never blocks driving input. The server owns the actual result. -->
+  <Teleport to="body">
+    <Transition name="krc-fade">
+      <div v-if="readyOpen" class="krc-overlay">
+        <div class="krc-panel" role="dialog" aria-label="Проверка готовности к заезду">
+          <header class="krc-head">
+            <span class="krc-dot"></span>
+            <span class="krc-title">ГОТОВНОСТЬ К ЗАЕЗДУ</span>
+          </header>
+          <div class="krc-timer">
+            <span class="krc-secs">{{ readySeconds }}</span>
+            <span class="krc-unit">сек</span>
+          </div>
+          <div class="krc-count">Готовы <strong>{{ readyCount }}/{{ readyTotal }}</strong></div>
+          <div class="krc-bar"><span class="krc-bar-fill" :style="{ width: readyBarPct }"></span></div>
+          <div class="krc-actions">
+            <button
+              type="button"
+              class="krc-btn krc-btn-yes"
+              :class="{ 'krc-btn-on': readyVote === 1 }"
+              :aria-pressed="readyVote === 1"
+              @click="voteReady(1)"
+            >Готов</button>
+            <button
+              type="button"
+              class="krc-btn krc-btn-no"
+              :class="{ 'krc-btn-on': readyVote === 0 }"
+              :aria-pressed="readyVote === 0"
+              @click="voteReady(0)"
+            >Не готов</button>
+          </div>
+          <div class="krc-meta">нужно {{ readyRequired }} · можно передумать</div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup>
@@ -480,6 +519,23 @@ const fairnessResets = ref(0)
 const fairnessLimit = ref(0)
 const fairnessNotice = ref(null)
 
+// Ready-check before the start, pushed by Lua through KunetskaReadyCheck as
+// { show, race_id, seconds, ready, total, required }. The countdown is local;
+// the vote is only a mirror of the latest click, the server owns the result.
+const readyOpen = ref(false)
+const readyRaceId = ref('')
+const readySeconds = ref(0)
+const readyDuration = ref(0)
+const readyCount = ref(0)
+const readyTotal = ref(0)
+const readyRequired = ref(0)
+const readyVote = ref(null)
+const readyBarPct = computed(() => {
+  const duration = readyDuration.value
+  if (!duration || duration <= 0) return '0%'
+  return `${Math.round(Math.max(0, Math.min(1, readySeconds.value / duration)) * 100)}%`
+})
+
 let tickTimer = null
 let countdownTimer = null
 let resultTimer = null
@@ -490,6 +546,7 @@ let musicRetry = 0
 let musicRetryTimer = null
 let proposalTimer = null
 let fairnessTimer = null
+let readyTimer = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
 // started once a KunetskaMusic { action = "start" } arrives. Playback happens in
@@ -606,6 +663,13 @@ function applyStandings(data) {
   // A proposal vote is lobby-only; drop it the moment start/race begins.
   if ((phase.value === 'countdown' || phase.value === 'racing') && proposalOpen.value) {
     hideProposal()
+  }
+
+  // Ready-check lives in its own pre-start phase: a countdown/racing packet
+  // means the window is over. Idle is ambiguous (the HUD may mount before the
+  // ready phase is announced), so ke_prepare/ke_stop close that case instead.
+  if (readyOpen.value && (phase.value === 'countdown' || phase.value === 'racing')) {
+    hideReadyCheck()
   }
 
   if (!rouletteVisible.value
@@ -1615,6 +1679,79 @@ function applyFairnessReset(payload) {
   }
 }
 
+/* ===== Ready-check before the start ===== */
+// Payload from Lua: { show, race_id, seconds, ready, total, required }.
+// A new race_id resets the local vote; counter updates keep it. The local
+// countdown only informs the player — the server excludes late voters and
+// starts or cancels the race on its own deadline.
+function clearReadyTimer() {
+  if (!readyTimer) return
+  clearInterval(readyTimer)
+  readyTimer = null
+}
+
+function hideReadyCheck() {
+  clearReadyTimer()
+  readyOpen.value = false
+  readySeconds.value = 0
+}
+
+function voteReady(vote) {
+  const id = String(readyRaceId.value || '').trim()
+  // A stale click after the window closed must not reach the server.
+  if (!/^-?\d+$/.test(id) || id === '-1') {
+    hideReadyCheck()
+    return
+  }
+  const value = vote === 1 ? 1 : 0
+  readyVote.value = value
+  // modScript defines a no-op stub, so this is safe while Lua is still loading.
+  engineLua(`ke_ready_vote('${id}|${value}')`)
+}
+
+function applyReadyCheck(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideReadyCheck()
+    return
+  }
+  const raceId = String(payload.race_id ?? '').trim()
+  const total = Math.max(0, Math.round(toNumber(payload.total, 0)))
+  const required = Math.max(0, Math.round(toNumber(payload.required, 0)))
+  const seconds = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
+  // Cancelled payloads, disabled checks and an expired timer all close it.
+  if (!/^-?\d+$/.test(raceId) || raceId === '-1'
+      || total <= 0 || required <= 0 || seconds <= 0) {
+    hideReadyCheck()
+    return
+  }
+  if (raceId !== readyRaceId.value) {
+    // A genuinely new race: drop the previous vote and bar length.
+    readyRaceId.value = raceId
+    readyVote.value = null
+    readyDuration.value = seconds
+  } else if (seconds > readyDuration.value) {
+    readyDuration.value = seconds
+  }
+  readySeconds.value = seconds
+  readyCount.value = Math.max(0, Math.min(total, Math.round(toNumber(payload.ready, 0))))
+  readyTotal.value = total
+  readyRequired.value = required
+
+  // Re-arm on every counter packet so the on-screen timer follows the server
+  // deadline instead of drifting with the local clock.
+  clearReadyTimer()
+  readyTimer = setInterval(() => {
+    if (readySeconds.value <= 1) {
+      // Server owns the outcome (start with ready players or cancel); the HUD
+      // just stops showing the prompt once the window is over.
+      hideReadyCheck()
+      return
+    }
+    readySeconds.value -= 1
+  }, 1000)
+  readyOpen.value = true
+}
+
 /* ===== Player-proposed random race ===== */
 // Payload from Lua: { show, proposer, seconds, yes, no }. show=false closes.
 function clearProposalTimer() {
@@ -1735,6 +1872,7 @@ onMounted(() => {
   events.on('KunetskaRaceProposal', applyProposal)
   events.on('KunetskaRaceFormat', applyRaceFormat)
   events.on('KunetskaFairnessReset', applyFairnessReset)
+  events.on('KunetskaReadyCheck', applyReadyCheck)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -1760,6 +1898,9 @@ onMounted(() => {
   // Same for the fairness counter: a mounted-mid-race HUD gets the last
   // resets/limit pair instead of waiting for the next accepted reset.
   engineLua('ke_fairnessResetHudReady()')
+  // A HUD mounted during the ready phase must show the active vote window
+  // without waiting for the next counter packet.
+  engineLua('ke_readyCheckHudReady()')
 })
 
 onUnmounted(() => {
@@ -1774,8 +1915,11 @@ onUnmounted(() => {
   events.off('KunetskaRaceProposal', applyProposal)
   events.off('KunetskaRaceFormat', applyRaceFormat)
   events.off('KunetskaFairnessReset', applyFairnessReset)
+  events.off('KunetskaReadyCheck', applyReadyCheck)
   // Drop the counter/notice and its timer so a remount starts clean.
   resetFairnessHud()
+  // The vote window goes with the HUD instance; the next mount re-asks Lua.
+  hideReadyCheck()
   // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
   resetMusicRetries()
@@ -3074,6 +3218,185 @@ onUnmounted(() => {
 
 .krp-fade-enter-from,
 .krp-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+/* ===== Ready-check before the start ===== */
+/* The overlay is click-through; only the panel accepts pointer events. It
+   sits below intro/result so a phase change never gets covered. */
+.krc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.krc-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 17rem;
+  padding: 0.7rem 0.85rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid rgba(87, 217, 138, 0.45);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.95), rgba(9, 11, 15, 0.96));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(8px);
+  color: #e9edf3;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.krc-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(233, 237, 243, 0.68);
+}
+
+.krc-dot {
+  flex: 0 0 auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #57d98a;
+  box-shadow: 0 0 8px rgba(87, 217, 138, 0.9);
+  animation: krc-pulse 1s ease-in-out infinite;
+}
+
+.krc-timer {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.krc-secs {
+  font-size: 1.9rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  text-shadow: 0 0 16px rgba(87, 217, 138, 0.4);
+}
+
+.krc-unit {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  color: rgba(233, 237, 243, 0.5);
+}
+
+.krc-count {
+  text-align: center;
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  color: rgba(233, 237, 243, 0.8);
+  font-variant-numeric: tabular-nums;
+}
+
+.krc-count strong {
+  font-weight: 800;
+  color: #8ff0b4;
+}
+
+.krc-bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.krc-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #57d98a, #ffd46a);
+  transition: width 0.4s linear;
+}
+
+.krc-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
+}
+
+.krc-btn {
+  flex: 1 1 0;
+  padding: 0.42rem 0.5rem;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.krc-btn-yes {
+  border: 1px solid rgba(87, 217, 138, 0.55);
+  background: rgba(87, 217, 138, 0.14);
+  color: #8ff0b4;
+}
+
+.krc-btn-yes:hover {
+  background: rgba(87, 217, 138, 0.26);
+}
+
+.krc-btn-no {
+  border: 1px solid rgba(255, 122, 122, 0.5);
+  background: rgba(255, 122, 122, 0.12);
+  color: #ffa8a8;
+}
+
+.krc-btn-no:hover {
+  background: rgba(255, 122, 122, 0.24);
+}
+
+/* Selected vote: filled, so a player can see their current answer at a glance
+   and still switch it until the timer runs out. */
+.krc-btn-on.krc-btn-yes {
+  background: #57d98a;
+  border-color: #8ff0b4;
+  color: #0c1a12;
+  box-shadow: 0 0 14px rgba(87, 217, 138, 0.4);
+}
+
+.krc-btn-on.krc-btn-no {
+  background: #ff7a7a;
+  border-color: #ffb0b0;
+  color: #1c0c0c;
+  box-shadow: 0 0 14px rgba(255, 122, 122, 0.35);
+}
+
+.krc-meta {
+  text-align: center;
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: rgba(233, 237, 243, 0.42);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes krc-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.krc-fade-enter-active,
+.krc-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.krc-fade-enter-from,
+.krc-fade-leave-to {
   opacity: 0;
   transform: translateY(-8px);
 }

@@ -2858,6 +2858,10 @@
                 <input type="checkbox" id="ev-dnf-broken" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Выбытие при поломке (двигатель / кардан / полуоси)</span>
               </label>
+              <label class="ev-check">
+                <input type="checkbox" id="ev-ready-check" class="custom-check" checked onchange="saveEventsPool(true)">
+                <span>Ready-check перед стартом (30 сек)</span>
+              </label>
               <label class="ev-field">
                 <span class="ev-field-label">Столкновения</span>
                 <select id="ev-collision-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
@@ -5521,6 +5525,7 @@
       setChecked('ev-balance', d.balance_enabled !== false);
       setChecked('ev-dnf-broken', d.dnf_broken !== false);
       setChecked('ev-checkpoints', !!d.checkpoints_enabled);
+      setChecked('ev-ready-check', d.ready_check_enabled !== false);
       setValue('ev-collision-mode', d.collision_mode || 'off');
       setChecked('ev-collision-both', d.collision_both !== false);
       setValue('ev-countdown-sec', d.countdown_sec || 10);
@@ -5959,6 +5964,7 @@
         const balance_enabled = document.getElementById('ev-balance').checked;
         const dnf_broken = document.getElementById('ev-dnf-broken').checked;
         const checkpoints_enabled = document.getElementById('ev-checkpoints').checked;
+        const ready_check_enabled = document.getElementById('ev-ready-check').checked;
         const collision_mode = document.getElementById('ev-collision-mode').value;
         const collision_both = document.getElementById('ev-collision-both').checked;
         const reset_limit = parseInt(document.getElementById('ev-reset-limit').value || '2', 10);
@@ -5987,7 +5993,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;

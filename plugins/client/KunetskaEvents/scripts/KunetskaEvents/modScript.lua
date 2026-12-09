@@ -12,6 +12,8 @@ if not ke_propose_race then function ke_propose_race() end end
 if not ke_vote_race then function ke_vote_race() end end
 if not ke_raceFormatHudReady then function ke_raceFormatHudReady() end end
 if not ke_fairnessResetHudReady then function ke_fairnessResetHudReady() end end
+if not ke_readyCheckHudReady then function ke_readyCheckHudReady() end end
+if not ke_ready_vote then function ke_ready_vote() end end
 
 -- registerCoreModule is deprecated in newer builds but still the reliable way
 -- to make BeamNG call onExtensionLoaded and keep the client event handlers

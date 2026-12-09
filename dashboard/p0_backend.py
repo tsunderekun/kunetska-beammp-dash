@@ -1220,6 +1220,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     race_preset_fields = frozenset({
         'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
         'collision_both', 'dnf_broken', 'balance_enabled', 'powerup_mode',
+        'ready_check_enabled',
         'reset_limit',
         'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
         'bomzh_filter', 'sabotage_target', 'enabled_mods', 'enabled_vanilla',
@@ -1269,7 +1270,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                                   or any(not isinstance(item, str) for item in config[key])):
                 raise ValueError(f'{key} must be a list of strings')
         for key in ('checkpoints_enabled', 'collision_both', 'dnf_broken', 'balance_enabled',
-                    'random_start', 'bomzh_filter'):
+                    'random_start', 'bomzh_filter', 'ready_check_enabled'):
             if key in config and not isinstance(config[key], bool):
                 raise ValueError(f'{key} must be boolean')
         for key in ('finish_timeout_sec', 'countdown_sec', 'finish_radius',

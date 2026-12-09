@@ -841,6 +841,7 @@
     return {
       race_format: value('ev-race-format'),
       checkpoints_enabled: checked('ev-checkpoints'),
+      ready_check_enabled: checked('ev-ready-check'),
       repair_mode: value('ev-repair-mode'),
       collision_mode: value('ev-collision-mode'),
       collision_both: checked('ev-collision-both'),

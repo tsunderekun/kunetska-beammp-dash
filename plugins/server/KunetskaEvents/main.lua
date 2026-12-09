@@ -78,7 +78,7 @@ local function clampFinishTimeout(value)
 end
 
 local state = {
-    phase = "idle",         -- idle | countdown | racing | finished
+    phase = "idle",         -- idle | ready | countdown | racing | finished
     mode = "race",          -- race | roll
     car_model = "",
     car_name = "",
@@ -87,6 +87,14 @@ local state = {
     finish = nil,           -- { x = 0, y = 0, z = 0, radius = 15 }
     allow_repair = false,
     countdown_left = 0,
+    ready_check_enabled = false,
+    ready_check_override = nil,
+    ready_votes = {},
+    ready_count = 0,
+    ready_total = 0,
+    ready_deadline = 0,
+    ready_required = 0,
+    pending_ready_start = nil,
     countdown_announced = {},
     race_start_time = 0,
     grace_until = 0,
@@ -415,7 +423,8 @@ writeStateJson = function()
     state.current_time = currentTime
     local payload = string.format(
         '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
-            '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s}',
+            '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
+            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.race_id or ""),
@@ -441,7 +450,11 @@ writeStateJson = function()
         jsonEscape(state.repair_mode or "disq"),
         tonumber(state.reset_limit) or 2,
         tonumber(state.finish_radius) or 15,
-        proposalJson
+        proposalJson,
+        tonumber(state.ready_count) or 0,
+        tonumber(state.ready_total) or 0,
+        tonumber(state.ready_deadline) or 0,
+        tonumber(state.ready_required) or 0
     )
     f:write(payload)
     f:close()
@@ -562,6 +575,8 @@ local function loadSettings()
                 state.finish_timeout_sec = clampFinishTimeout(v)
             elseif k == "reset_limit" and v:match("^[0-5]$") then
                 state.reset_limit = tonumber(v)
+            elseif (k == "ready_check_enabled" or k == "ready_check") and state.ready_check_override == nil then
+                state.ready_check_enabled = (v == "1")
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
             elseif k == "checkpoints_enabled" then
                 state.checkpoints_default = (v == "1")
@@ -1021,6 +1036,9 @@ local addCountdownParticipant
 -- but launch/stop/join paths earlier in the file need them.
 local closeProposal
 local proposalPayload
+local clearReadyCheck
+local cancelPendingReady
+local startPendingReadyRace
 
 function ke_onPlayerJoin(playerID)
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -1137,10 +1155,13 @@ local function broadcastPotatoSync(announced)
 end
 
 local function startPotato(durationSec)
+    if state.phase == "ready" and cancelPendingReady then
+        cancelPendingReady("Проверка готовности отменена: начинается Горячая картошка.")
+    end
     state.pending_start_race = nil
     state.pending_random_race = nil
     if closeProposal then closeProposal(nil, true) end
-    if state.phase == "countdown" or state.phase == "racing" then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
         MP.SendChatMessage(-1, "[Картошка] Сейчас идёт заезд — дождитесь финиша.")
         return false
     end
@@ -1254,6 +1275,7 @@ end
 
 function ke_onDuelFinish(playerID, data)
     if not duelState.active or duelState.phase ~= "picking" then return end
+    if state.phase == "ready" and cancelPendingReady then cancelPendingReady("Проверка готовности отменена: начинается дуэль.") end
     if playerID ~= duelState.p1 then return end
     state.pending_start_race = nil
     state.pending_random_race = nil
@@ -1305,7 +1327,7 @@ end
 -- True while any event owns the track/free roam. Used to reject overlapping
 -- launches from stale dashboard/chat requests.
 local function raceEventBusy()
-    return state.phase == "countdown" or state.phase == "racing"
+    return state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or duelState.active or potatoState.active
 end
 
@@ -1396,7 +1418,7 @@ end
 
 local function startRollOnly()
     loadSettings()
-    if state.phase == "countdown" or state.phase == "racing" or duelState.active or potatoState.active then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" or duelState.active or potatoState.active then
         broadcast("Сейчас идёт заезд/дуэль/картошка — дождитесь окончания.")
         return false
     end
@@ -1442,6 +1464,156 @@ local function startRollOnly()
     return true
 end
 
+clearReadyCheck = function(hide, cancelled)
+    local raceId = state.race_id or ""
+    if hide then
+        local payload = cancelled and (raceId .. "|-1|0|0|0") or (raceId .. "|0|0|0|0")
+        MP.TriggerClientEvent(-1, "ke_ready_check", payload)
+    end
+    state.ready_votes = {}
+    state.ready_count = 0
+    state.ready_total = 0
+    state.ready_deadline = 0
+    state.ready_required = 0
+    state.pending_ready_start = nil
+end
+
+cancelPendingReady = function(reason)
+    if state.phase ~= "ready" then
+        clearReadyCheck(true, false)
+        return
+    end
+    clearReadyCheck(true, true)
+    state.phase = "idle"
+    state.participants = {}
+    state.prepare_payloads = {}
+    state.race_next_slot = 0
+    if type(reason) == "string" and reason ~= "" then broadcast(reason) end
+    writeStateJson()
+end
+
+local function recountReady()
+    local count, total = 0, 0
+    for pid in pairs(state.participants) do
+        total = total + 1
+        if state.ready_votes[pid] == true then count = count + 1 end
+    end
+    state.ready_count, state.ready_total = count, total
+    state.ready_required = total
+    return count, total
+end
+
+local function broadcastReadyCheck()
+    local payload = string.format("%s|%d|%d|%d|%d", tostring(state.race_id or ""),
+        tonumber(state.ready_deadline) or 0, tonumber(state.ready_count) or 0,
+        tonumber(state.ready_total) or 0, tonumber(state.ready_required) or 0)
+    for pid in pairs(state.participants) do
+        MP.TriggerClientEvent(pid, "ke_ready_check", payload)
+    end
+end
+
+startPendingReadyRace = function()
+    local pending = state.pending_ready_start
+    if not pending or state.phase ~= "ready" then return false end
+    clearReadyCheck(true, false)
+    state.phase = "countdown"
+    state.countdown_left = pending.cdSec * 2
+    state.countdown_announced = {}
+    local slotIdx = 0
+    local players = MP.GetPlayers() or {}
+    for pid in pairs(state.participants) do
+        local payload = racePreparePayload(slotIdx, pending.startInfo)
+        MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(state.car_model, state.car_config, pending.cdSec))
+        MP.TriggerClientEvent(pid, "ke_prepare", payload)
+        state.prepare_payloads[pid] = payload
+        slotIdx = slotIdx + 1
+    end
+    state.race_next_slot = slotIdx
+    logRaceStart()
+    broadcastFreeRoam(-1)
+    for pid in pairs(players) do
+        if not state.participants[pid] then broadcastFreeRoam(pid) end
+    end
+    if pending.startInfo and pending.startInfo.dist then
+        broadcast(string.format("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Стопор %d сек...",
+            math.floor(pending.startInfo.dist), state.car_name, pending.cdSec))
+    else
+        broadcast(string.format("Всем выдана тачка: %s! Грузимся, стопор %d сек...", state.car_name, pending.cdSec))
+    end
+    local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if rmode == "disq" then broadcast("Внимание: ремонт (R/Insert) ЗАПРЕЩЁН (дисквалификация)!")
+    elseif rmode == "penalty" then broadcast("Внимание: за ремонт (R/Insert) штраф +15 сек!")
+    elseif rmode == "freeze5" then broadcast("Внимание: за ремонт (R/Insert) стопор на 5 сек!")
+    elseif rmode == "checkpoint" then broadcast("Внимание: за ремонт (R/Insert) возврат на последний чекпоинт!") end
+    if moduleFlags.powerups and state.powerup_mode == "hardcore" then broadcast("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)")
+    elseif moduleFlags.powerups and state.powerup_mode == "arcade" then broadcast("Режим трассы: АРКАДА (собирай баффы по пути!)")
+    elseif moduleFlags.powerups and state.powerup_mode == "mixed" then broadcast("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)")
+    elseif moduleFlags.powerups and state.powerup_mode == "mystery" then broadcast("Режим трассы: ??? (на трассе случайные эффекты — бафф, дебафф или прикол!)") end
+    if state.mode == "derby" then broadcast("РЕЖИМ ДЕРБИ: тарань соперников! Очки = урон + время - ремонт.") end
+    writeStateJson()
+    return true
+end
+
+local function beginReadyCheck(startInfo, cdSec)
+    local count, total = recountReady()
+    if total == 0 then
+        state.phase = "idle"
+        clearReadyCheck(false)
+        broadcast("Заезд отменён: нет участников.")
+        writeStateJson()
+        return false
+    end
+    state.pending_ready_start = { startInfo = startInfo, cdSec = cdSec }
+    state.phase = "ready"
+    if not state.ready_check_enabled then return startPendingReadyRace() end
+    state.ready_deadline = os.time() + 30
+    state.ready_required = total
+    broadcastReadyCheck()
+    broadcast(string.format("Проверка готовности: 30 секунд, готовы %d/%d.", count, total))
+    writeStateJson()
+    return true
+end
+
+function ke_onReady(playerID, data)
+    if state.phase ~= "ready" or not state.pending_ready_start then return end
+    local raceId, vote = tostring(data or ""):match("^([^|]+)|([01])$")
+    if raceId ~= tostring(state.race_id or "") or os.time() >= (state.ready_deadline or 0)
+        or not state.participants[playerID] then return end
+    state.ready_votes[playerID] = vote == "1"
+    local count, total = recountReady()
+    broadcastReadyCheck()
+    writeStateJson()
+    if total > 0 and count == total then startPendingReadyRace() end
+end
+
+local function finishReadyTimeout()
+    if state.phase ~= "ready" or os.time() < (state.ready_deadline or 0) then return end
+    local originalTotal = state.ready_total
+    local ready = {}
+    for pid in pairs(state.participants) do
+        if state.ready_votes[pid] == true then ready[pid] = true end
+    end
+    for pid in pairs(state.participants) do
+        if not ready[pid] then
+            state.participants[pid] = nil
+            state.prepare_payloads[pid] = nil
+        end
+    end
+    local count, total = recountReady()
+    if count >= 2 then
+        broadcast(string.format("Время готовности истекло: %d игрока исключено, стартуют %d.", originalTotal - count, count))
+        startPendingReadyRace()
+    else
+        clearReadyCheck(true, true)
+        state.phase = "idle"
+        state.participants = {}
+        state.prepare_payloads = {}
+        state.race_next_slot = 0
+        broadcast("Заезд отменён: к старту готовы меньше двух игроков.")
+        writeStateJson()
+    end
+end
+
 local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby)
     loadSettings()
     -- A start request left pending by a client/dashboard can arrive after a
@@ -1449,7 +1621,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.pending_start_race = nil
     state.pending_random_race = nil
     if closeProposal then closeProposal(nil, true) end
-    if state.phase == "countdown" or state.phase == "racing" then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
         broadcast("Заезд уже идёт — новый старт отменён.")
         return false
     end
@@ -1506,7 +1678,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         broadcast("Пул пуст: все машины отсеяны фильтром классов/мощности. Ослабьте фильтры в дашборде.")
         return false
     end
-    state.phase = "countdown"
+    clearReadyCheck(false)
+    state.phase = "idle"
     if derby then state.race_format = "derby" end
     if state.race_format == "derby" then derby = true end
     broadcastTime(-1)
@@ -1521,7 +1694,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.car_seed = seed
     state.start_info = startInfo or nil
     local cdSec = math.max(3, math.min(30, tonumber(state.countdown_sec) or 10))
-    state.countdown_left = cdSec * 2
+    state.countdown_left = 0
     state.countdown_announced = {}
     state.race_start_time = 0
     state.grace_until = 0
@@ -1532,55 +1705,12 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.finish_order = {}
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
 
-    local slotIdx = 0
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
             state.participants[pid] = newRaceParticipant(pname)
-            local payload = racePreparePayload(slotIdx, startInfo)
-            MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(model, cfg, cdSec))
-            MP.TriggerClientEvent(pid, "ke_prepare", payload)
-            state.prepare_payloads[pid] = payload
-            slotIdx = slotIdx + 1
         end
     end
-    state.race_next_slot = slotIdx
-    logRaceStart()
-    -- Clear the fun layer for the grid first, then hand spheres back to the
-    -- players who are not racing. Order matters: the last packet wins.
-    broadcastFreeRoam(-1)
-    for pid in pairs(players) do
-        if not state.participants[pid] then broadcastFreeRoam(pid) end
-    end
-
-    if startInfo and startInfo.dist then
-        broadcast(string.format("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Стопор %d сек...", math.floor(startInfo.dist), name, cdSec))
-    else
-        broadcast(string.format("Всем выдана тачка: %s! Грузимся, стопор %d сек...", name, cdSec))
-    end
-    local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
-    if rmode == "disq" then
-        broadcast("Внимание: ремонт (R/Insert) ЗАПРЕЩЁН (дисквалификация)!")
-    elseif rmode == "penalty" then
-        broadcast("Внимание: за ремонт (R/Insert) штраф +15 сек!")
-    elseif rmode == "freeze5" then
-        broadcast("Внимание: за ремонт (R/Insert) стопор на 5 сек!")
-    elseif rmode == "checkpoint" then
-        broadcast("Внимание: за ремонт (R/Insert) возврат на последний чекпоинт!")
-    end
-    if moduleFlags.powerups and state.powerup_mode == "hardcore" then
-        broadcast("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)")
-    elseif moduleFlags.powerups and state.powerup_mode == "arcade" then
-        broadcast("Режим трассы: АРКАДА (собирай баффы по пути!)")
-    elseif moduleFlags.powerups and state.powerup_mode == "mixed" then
-        broadcast("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)")
-    elseif moduleFlags.powerups and state.powerup_mode == "mystery" then
-        broadcast("Режим трассы: ??? (на трассе случайные эффекты — бафф, дебафф или прикол!)")
-    end
-    if derby then
-        broadcast("РЕЖИМ ДЕРБИ: тарань соперников! Очки = урон + время - ремонт.")
-    end
-    writeStateJson()
-    return true
+    return beginReadyCheck(startInfo, cdSec)
 end
 
 local function startRace(allowRepair, radiusOverride, useRandomStart, derby)
@@ -1588,7 +1718,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby)
         broadcast("Сейчас идёт дуэль 1x1 — дождитесь её окончания.")
         return false
     end
-    if state.phase == "countdown" or state.phase == "racing" then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
         broadcast("Заезд уже идёт — дождитесь финиша.")
         return false
     end
@@ -1638,7 +1768,7 @@ function ke_onSendStart(playerID, data)
     local pr = state.pending_start_race
     if not pr then return end
     if pr.asked_pid and playerID ~= pr.asked_pid then return end
-    if state.phase == "countdown" or state.phase == "racing"
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or duelState.active or potatoState.active then
         state.pending_start_race = nil
         MP.SendChatMessage(playerID, "[Кунецка] Старт отменён: уже идёт другой ивент.")
@@ -1664,12 +1794,14 @@ end
 
 local function stopRace(reason)
     local wasActive = (state.phase ~= "idle")
+    local wasReady = (state.phase == "ready")
     if wasActive then
         local why = "stopped"
         local text = tostring(reason or ""):lower()
         if text:find("истек", 1, true) or text:find("timeout", 1, true) then why = "timeout" end
         logRaceEnd(why)
     end
+    clearReadyCheck(true, wasReady)
     -- Clear catch-up/leader assist on every client that was on the grid so a
     -- stale chase tag does not survive into the next free-roam session.
     if moduleFlags.powerups then
@@ -1947,6 +2079,7 @@ function ke_propose_race(playerID, data)
         return
     end
     proposalProposeAt[playerID] = now
+    if state.phase == "ready" then cancelPendingReady("Проверка готовности отменена: начато новое предложение заезда.") end
     if state.phase ~= "idle" and state.phase ~= "finished" then
         MP.SendChatMessage(playerID, "[Кунецка] Предложить заезд можно только между заездами.")
         return
@@ -2035,7 +2168,7 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
         return false
     end
 
-    if state.phase == "countdown" or state.phase == "racing"
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or duelState.active or potatoState.active then
         if targetPid and targetPid ~= -1 then
             MP.SendChatMessage(targetPid, "[Кунецка] Сейчас идёт другой ивент — авто-режим не запущен.")
@@ -3277,6 +3410,17 @@ function ke_onPlayerDisconnect(playerID)
     end
     if state.participants[playerID] then
         state.participants[playerID] = nil
+        if state.phase == "ready" then
+            state.ready_votes[playerID] = nil
+            local readyCount, readyTotal = recountReady()
+            if readyTotal == 0 then
+                cancelPendingReady("Заезд отменён: все участники вышли во время проверки готовности.")
+            else
+                broadcastReadyCheck()
+                writeStateJson()
+                if readyCount == readyTotal then startPendingReadyRace() end
+            end
+        end
         writeStateJson()
         if state.phase == "countdown" and next(state.participants) == nil then
             stopRace("Все участники вышли.")
@@ -3464,6 +3608,7 @@ function ke_onChatMessage(playerID, playerName, message)
             return 1
         end
         duelInvites[playerID] = nil
+        if state.phase == "ready" then cancelPendingReady("Проверка готовности отменена: начинается дуэль.") end
         if (state.phase ~= "idle" and state.phase ~= "finished") or duelState.active or potatoState.active then
             MP.SendChatMessage(playerID, "[Дуэль] Сейчас уже идёт другой заезд.")
             return 1
@@ -3542,14 +3687,23 @@ local function processCommandLine(line)
         local format = line:match("^SET_RACE_FORMAT|([%w_]+)$")
         if format == "sprint" or format == "heat_final" or format == "drag"
             or format == "rally" or format == "derby" or format == "figure8" then
+            if state.phase == "ready" then cancelPendingReady("Проверка готовности отменена: изменён формат заезда.") end
             state.race_format = format
             MP.TriggerClientEvent(-1, "ke_race_format", format)
             writeStateJson()
         end
+    elseif line:match("^SET_READY_CHECK|[01]$") then
+        local enabled = line:match("^SET_READY_CHECK|([01])$") == "1"
+        if state.phase == "ready" then
+            cancelPendingReady("Проверка готовности отменена: настройка изменена.")
+        end
+        state.ready_check_enabled = enabled
+        state.ready_check_override = enabled
+        writeStateJson()
     elseif line == "STOP_RACE" then
         stopRace("Заезд остановлен из дашборда.")
     elseif line:match("^RANDOM_FINISH") then
-        if state.phase == "countdown" or state.phase == "racing" then
+        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
             broadcast("Случайный финиш не выбран: идёт заезд/старт.")
         else
             local m, mn, mx, rad = line:match("^RANDOM_FINISH|([^|]+)|([%d%.]+)|([%d%.]+)|?([%d%.]+)")
@@ -3752,7 +3906,7 @@ local function processCommandLine(line)
         local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
         startRace(allowRep, radNum, useRs)
     elseif line:match("^SET_FINISH") then
-        if state.phase == "countdown" or state.phase == "racing" then
+        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
             broadcast("Точка финиша не изменена: идёт заезд/старт.")
         else
             local x, y, z, r = line:match("^SET_FINISH|([%-%.%d]+)|([%-%.%d]+)|([%-%.%d]+)|([%d%.]+)")
@@ -4015,6 +4169,10 @@ function ke_onTick()
         end
     end
 
+    if state.phase == "ready" then
+        finishReadyTimeout()
+    end
+
     if state.phase == "countdown" then
         if next(state.participants) == nil then
             stopRace("Все участники вышли.")
@@ -4149,6 +4307,7 @@ function ke_onInit()
     MP.RegisterEvent("onPlayerDisconnect", "ke_onPlayerDisconnect")
     MP.RegisterEvent("ke_send_pos", "ke_onSendPos")
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
+    MP.RegisterEvent("ke_ready", "ke_onReady")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     if moduleFlags.powerups then
         MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
