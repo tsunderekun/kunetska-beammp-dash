@@ -65,6 +65,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | баны и whitelist, управляет панель |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | собранный музыкальный клиентский мод, пересобирается из манифеста |
 
 `modules.runtime` — простая проекция `modules.json` для Lua. Если файла нет, сервер считает все модули включёнными. Править его вручную не нужно: toggle в панели перезаписывает файл вместе с манифестом.

@@ -18,6 +18,14 @@ An admin can add panel-only users with roles at System → Access → Users. The
 
 The main page shows whether the process is alive, who is online, the current map and race phase, uptime, and CPU, RAM and disk usage.
 
+### Players and moderation
+
+The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason; `admin` can ban for a number of minutes or permanently, add to the whitelist and unban. The IP is returned only to `admin`.
+
+Bans and whitelist live in `Resources/Server/KunetskaEvents/moderation.json`. The server plugin checks them in `onPlayerAuth`: a ban wins over the whitelist, `admin`/`moderator`/`owner` bypass the whitelist, and a temporary ban carries an `until` timestamp. The file is read on every auth, so a panel change applies without a restart. Every action is written to the dashboard audit log.
+
+Kick is delivered through the existing command file (`ADMIN|KICK|<pid>|<reason>`), so the panel does not need a second bridge. The whitelist is off by default; turning it on without adding the owner first will lock everyone out except BeamMP admins.
+
 Power buttons change state as needed: start, stop and restart `beammp`. Before acting, the dashboard shows a confirmation with the player count.
 
 ## Logs and console

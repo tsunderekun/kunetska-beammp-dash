@@ -43,6 +43,7 @@ P0 is closed. For `drag` the finish is set by hand or by a preset; we do not bui
 - [x] **Crash-loop detection and pre-crash snapshot.** The dashboard sees repeated crashes, writes events and saves the config, mod list and log tail.
 - [x] **Mod integrity check.** Baseline by SHA-256 and size, statuses ok/changed/missing/unknown.
 - [x] **Own mod update/rollback.** Manual snapshot/rollback for `main.lua`, `modules.json`, `settings.txt` and the client zip. No automatic downloads from GitHub: releases have no ready assets.
+- [x] **Player moderation.** Kick with a reason, temporary or permanent ban by BeamMP ID or IP, whitelist, admin-only controls and audit. The server plugin enforces bans and the whitelist in `onPlayerAuth`.
 
 Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for contact. BeamMP does not provide server physics, and client messages are evidence, not proof.
 

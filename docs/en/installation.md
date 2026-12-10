@@ -65,6 +65,7 @@ The installer copies code over the old directory and does not delete accumulated
 | `DASHBOARD_DIR/.dashboard_secret` | session secret |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | module runtime flags, written by the dashboard |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | bans and whitelist, managed by the panel |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | generated music client mod, rebuilt from the audio manifest |
 
 `modules.runtime` is a simple projection of `modules.json` for Lua. If the file is missing, the server treats every module as enabled. You do not need to edit it by hand: a toggle in the dashboard rewrites the file together with the manifest.
