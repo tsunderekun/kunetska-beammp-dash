@@ -26,3 +26,7 @@ jobs:
           node --check dashboard/static/js/i18n.js
           python -c "from pathlib import Path; s=Path('dashboard/templates/index.html').read_text(encoding='utf-8'); Path('/tmp/kunetska-inline.js').write_text(s.split('<script>', 1)[1].split('</script>', 1)[0], encoding='utf-8')"
           node --check /tmp/kunetska-inline.js
+      - name: Validate Docker files
+        run: |
+          sh -n deploy/docker/entrypoint.sh
+          docker compose -f deploy/docker/docker-compose.yml config -q

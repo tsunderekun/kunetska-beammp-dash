@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.8`: notifications survive a dashboard restart, the update check uses the notification proxy, and GitHub Actions verifies the project. What changed and how to update: [docs/en/releases/v1.1.8.md](docs/en/releases/v1.1.8.md).
+The current version is `v1.1.9`: a Docker image with BeamMP and the panel, typed moderation with identity history and ban-evasion hints. What changed and how to update: [docs/en/releases/v1.1.9.md](docs/en/releases/v1.1.9.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -38,6 +38,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | Section | What it covers |
 |---|---|
 | [Installation](docs/en/installation.md) | Requirements, install, PAM, environment variables, update |
+| [Docker](docs/en/docker.md) | BeamMP and the dashboard in one container |
 | [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, radars |
 | [Races, derby and spheres](docs/en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
 | [Client mod and HUD](docs/en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
@@ -45,7 +46,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.8](docs/en/releases/v1.1.8.md) | Notification spool and CI |
+| [Release v1.1.9](docs/en/releases/v1.1.9.md) | Docker and typed moderation |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

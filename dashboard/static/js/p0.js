@@ -287,6 +287,7 @@
     p0RenderBundle();
     p0LiveRender();
     if (state.roleKnown && p0Can('operator') && !live.moderation && p0LiveVisible()) p0LiveModeration();
+    if (state.roleKnown && state.role === 'admin' && $('p0-moderation-details') && $('p0-moderation-details').open && !live.identitiesLoaded) p0IdentitiesLoad();
   }
 
   function p0CheckModUpdates() {
@@ -393,15 +394,23 @@
     $('p0-whitelist-empty-hint').hidden = !emptyWhitelist;
     ['whitelist', 'bans', 'mutes'].forEach(function (kind) {
       var container = $(kind === 'bans' ? 'p0-ban-list' : kind === 'mutes' ? 'p0-mute-list' : 'p0-whitelist-list');
-      var rows = mod && Array.isArray(mod[kind]) ? mod[kind] : [];
+      var allRows = mod && Array.isArray(mod[kind]) ? mod[kind] : [];
+      var query = $('p0-moderation-filter').value.trim().toLowerCase();
+      var rows = allRows.map(function (entry, index) { return { entry: entry, index: index }; }).filter(function (row) {
+        return ['name', 'beammp', 'ip', 'reason'].some(function (key) { return String(row.entry[key] || '').toLowerCase().indexOf(query) >= 0; });
+      });
+      $(kind === 'bans' ? 'p0-ban-count' : kind === 'mutes' ? 'p0-mute-count' : 'p0-whitelist-count').textContent = p0T('{n} из {m}').replace('{n}', rows.length).replace('{m}', allRows.length);
       container.innerHTML = !mod ? p0Esc(p0T('Нет данных')) : !rows.length ? p0Esc(p0T('Список пуст')) : rows.map(function (entry, i) {
+        i = entry.index; entry = entry.entry;
         var expiry = kind === 'bans' ? '<div>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</div>' : '';
         if (kind === 'mutes') expiry = '<div>' + p0Esc(p0T('Причина:')) + ' <span data-i18n-skip>' + p0Esc(entry.reason || '—') + '</span></div><div>' + p0Esc(p0T('Истекает:')) + ' <span data-i18n-skip>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</span></div><div>' + p0Esc(p0T('Автор:')) + ' <span data-i18n-skip>' + p0Esc(entry.by || '—') + '</span></div>';
         var action = kind === 'bans' ? 'unban' : kind === 'mutes' ? 'unmute' : 'remove';
         var label = kind === 'bans' ? 'Разбанить' : kind === 'mutes' ? 'Снять мут' : 'Удалить';
-        return '<div class="p0-user-row"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(entry.name || '—') + '</strong><div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'mutes' || admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="' + (kind === 'mutes' ? 'operator' : 'admin') + '" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') + '</div></div>';
+        var badge = kind === 'whitelist' ? '' : ' <span class="p0-kind" data-kind="' + (entry.kind === 'beammp' ? 'beammp' : 'ip') + '"' + (entry.kind === 'ip' ? ' title="' + p0Esc(p0T('IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.')) + '"' : '') + '>' + p0Esc(p0T(entry.kind === 'beammp' ? 'BeamMP ID' : 'IP (ненадёжно)')) + '</span>';
+        return '<div class="p0-user-row"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(entry.name || '—') + '</strong>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'mutes' || admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="' + (kind === 'mutes' ? 'operator' : 'admin') + '" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') + '</div></div>';
       }).join('');
     });
+    $('p0-identities').hidden = !admin;
   }
 
   function p0LiveCheck(data) {
@@ -430,12 +439,27 @@
       p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error');
     });
   }
+  function p0IdentitiesLoad() {
+    if (!state.roleKnown || state.role !== 'admin' || !$('p0-moderation-details').open) return;
+    var query = $('p0-identities-search').value;
+    return p0Api('/api/moderation/identities?q=' + encodeURIComponent(query)).then(p0LiveCheck).then(function (data) {
+      if (state.role !== 'admin' || query !== $('p0-identities-search').value) return;
+      live.identitiesLoaded = true;
+      $('p0-identities-list').innerHTML = (data.identities || []).map(function (e) {
+        return '<div class="p0-user-row" data-i18n-skip>' + [e.name || '—', e.beammp || '—', e.ip || '—', p0Date(e.last_seen)].map(p0Esc).join(' · ') + '</div>';
+      }).join('') || p0Esc(p0T('Список пуст'));
+      $('p0-identities-shared').innerHTML = (data.shared || []).map(function (group) {
+        return '<div class="p0-note is-warn">' + p0Esc(p0T('Общий IP:')) + ' ' + p0Esc(group.ip) + ' — ' + group.identities.map(function (e) { return p0Esc((e.name || '—') + ' (' + e.beammp + ')'); }).join(', ') + '</div>';
+      }).join('');
+    }).catch(function (err) { p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error'); });
+  }
   function p0LiveMutation(path, payload, button, role) {
     if (!state.roleKnown || !p0Can(role)) return Promise.resolve();
     return p0Busy(button, function () {
-      return p0Api(path, p0JsonBody(payload)).then(p0LiveCheck).then(function () {
+      return p0Api(path, p0JsonBody(payload)).then(p0LiveCheck).then(function (result) {
         $('p0-ban-form').hidden = true; live.target = null;
-        p0SetNote('p0-moderation-note', p0T('Действие выполнено.'), 'ok');
+        var hint = result.evasion ? p0T('Возможные совпадения:') + ' ' + (result.related || []).map(function (e) { return (e.name || '—') + ' (' + (e.beammp || '—') + ')'; }).join(', ') + '. ' + p0T('Проверьте историю идентификаторов.') : p0T('Действие выполнено.');
+        p0SetNote('p0-moderation-note', hint, result.evasion ? 'warn' : 'ok');
         return Promise.all([p0LivePlayers(), p0LiveModeration()]);
       }).catch(function (err) {
         var code = err && err.data && err.data.code;
@@ -453,6 +477,10 @@
   }
   function p0LiveInit() {
     var card = $('p0-live-players');
+    $('p0-moderation-filter').addEventListener('input', p0LiveRender);
+    $('p0-moderation-details').addEventListener('toggle', function () { if (this.open) p0IdentitiesLoad(); });
+    $('p0-identities-search').addEventListener('input', function () { clearTimeout(live.identityTimer); live.identityTimer = setTimeout(p0IdentitiesLoad, 300); });
+    $('p0-ban-form').addEventListener('click', function (event) { var preset = event.target.closest('[data-ban-minutes]'); if (preset) $('p0-ban-minutes').value = preset.dataset.banMinutes; });
     card.addEventListener('click', function (event) {
       var button = event.target.closest('[data-live-action]');
       if (!button || !state.roleKnown) return;

@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.8` — as notificações sobrevivem a um reinício do painel, a verificação de atualizações usa o proxy e o GitHub Actions verifica o projeto. Mudanças e atualização: [docs/en/releases/v1.1.8.md](docs/en/releases/v1.1.8.md).
+Versão atual: `v1.1.9` — uma imagem Docker com BeamMP e o painel, moderação tipada com histórico de identidades e aviso de evasão de banimentos. Mudanças e atualização: [docs/en/releases/v1.1.9.md](docs/en/releases/v1.1.9.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -32,13 +32,14 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | Seção | Conteúdo |
 |---|---|
 | [Instalação](docs/en/installation.md) | Requisitos, instalação, PAM, variáveis de ambiente, atualização |
+| [Docker](docs/en/docker.md) | BeamMP e o painel em um contêiner |
 | [Painel web](docs/en/dashboard.md) | Status, energia, logs, chat, mapas, hora, mods, radares |
 | [Corridas, derby e esferas](docs/en/events.md) | Modos, frota, checkpoints, chegada, reparo, esferas, minijogos |
 | [Mod de cliente e HUD](docs/en/client-mod.md) | Leaderboard, música, boost, votação, LuaJIT |
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.8](docs/en/releases/v1.1.8.md) | Fila de notificações e CI |
+| [Release v1.1.9](docs/en/releases/v1.1.9.md) | Docker e moderação tipada |
 
 ## Importante
 

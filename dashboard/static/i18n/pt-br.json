@@ -828,5 +828,20 @@
   "Бан игрока": "Jogador banido",
   "Мут игрока": "Jogador silenciado",
   "Снятие бана": "Ban removido",
-  "Снятие мута": "Silêncio removido"
+  "Снятие мута": "Silêncio removido",
+  "Срок бана": "Duração do banimento",
+  "1 час": "1 hora",
+  "6 часов": "6 horas",
+  "1 день": "1 dia",
+  "Поиск по спискам": "Buscar nas listas",
+  "История идентификаторов": "Histórico de identidades",
+  "Поиск идентификаторов": "Buscar identidades",
+  "{n} из {m}": "{n} de {m}",
+  "IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.": "Banimentos por IP são frágeis: jogadores podem compartilhar um endereço atrás de NAT.",
+  "BeamMP ID": "ID BeamMP",
+  "IP (ненадёжно)": "IP (frágil)",
+  "Общий IP:": "IP compartilhado:",
+  "Возможные совпадения:": "Possíveis correspondências:",
+  "Проверьте историю идентификаторов.": "Confira o histórico de identidades.",
+  "Прокси сохранён; оставьте пустым, чтобы не менять": "Proxy salvo; deixe vazio para manter o valor atual"
 }

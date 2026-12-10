@@ -827,7 +827,21 @@
   "Формат:": "Format:",
   "Победитель:": "Winner:",
   "Участников:": "Participants:",
-  "Причина:": "Reason:",
   "Новый мод": "New mod",
-  "Обновление": "Update"
+  "Обновление": "Update",
+  "Срок бана": "Ban duration",
+  "1 час": "1 hour",
+  "6 часов": "6 hours",
+  "1 день": "1 day",
+  "Поиск по спискам": "Search lists",
+  "История идентификаторов": "Identity history",
+  "Поиск идентификаторов": "Search identities",
+  "{n} из {m}": "{n} of {m}",
+  "IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.": "IP bans are weak: players behind NAT can share an address.",
+  "BeamMP ID": "BeamMP ID",
+  "IP (ненадёжно)": "IP (weak)",
+  "Общий IP:": "Shared IP:",
+  "Возможные совпадения:": "Possible matches:",
+  "Проверьте историю идентификаторов.": "Check identity history.",
+  "Прокси сохранён; оставьте пустым, чтобы не менять": "Proxy saved; leave it empty to keep the current value"
 }

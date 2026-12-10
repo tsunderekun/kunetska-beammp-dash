@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.8` — les notifications survivent à un redémarrage du tableau de bord, la vérification des mises à jour passe par le proxy et GitHub Actions vérifie le projet. Changements et mise à jour : [docs/en/releases/v1.1.8.md](docs/en/releases/v1.1.8.md).
+Version actuelle : `v1.1.9` — une image Docker avec BeamMP et le tableau de bord, une modération typée avec historique des identités et une alerte de contournement de bannissement. Changements et mise à jour : [docs/en/releases/v1.1.9.md](docs/en/releases/v1.1.9.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -32,13 +32,14 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | Section | Contenu |
 |---|---|
 | [Installation](docs/en/installation.md) | Prérequis, installation, PAM, variables d'environnement, mise à jour |
+| [Docker](docs/en/docker.md) | BeamMP et le tableau de bord dans un conteneur |
 | [Tableau de bord web](docs/en/dashboard.md) | État, alimentation, logs, chat, cartes, heure, mods, radars |
 | [Courses, derby et sphères](docs/en/events.md) | Modes, parc de voitures, checkpoints, arrivée, réparation, sphères, mini-jeux |
 | [Mod client et HUD](docs/en/client-mod.md) | Leaderboard, musique, boost, vote, LuaJIT |
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.8](docs/en/releases/v1.1.8.md) | File de notifications et CI |
+| [Release v1.1.9](docs/en/releases/v1.1.9.md) | Docker et modération typée |
 
 ## Important
 

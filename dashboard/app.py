@@ -387,6 +387,7 @@ def dashboard_error_handler(exc):
 
 BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
 BEAMMP_SERVICE = os.environ.get('BEAMMP_SERVICE', 'beammp')
+BEAMMP_CONTROL = os.environ.get('BEAMMP_CONTROL', 'systemd')
 BEAMMP_SCREEN = os.environ.get('BEAMMP_SCREEN', 'beammp')
 DASHBOARD_HOST = os.environ.get('DASHBOARD_HOST', '0.0.0.0')
 DASHBOARD_PORT = int(os.environ.get('DASHBOARD_PORT', '8080'))
@@ -404,7 +405,10 @@ def invalidate_server_process_cache():
 def run_beammp_service(action, check=False):
     if action not in ('start', 'stop', 'restart'):
         raise ValueError('Invalid service action')
-    cmd = ['systemctl', action, BEAMMP_SERVICE] if hasattr(os, 'geteuid') and os.geteuid() == 0 else ['sudo', '-n', 'systemctl', action, BEAMMP_SERVICE]
+    if BEAMMP_CONTROL == 'supervisor':
+        cmd = ['supervisorctl', '-c', '/etc/supervisor/conf.d/beammp.conf', action, 'beammp']
+    else:
+        cmd = ['systemctl', action, BEAMMP_SERVICE] if hasattr(os, 'geteuid') and os.geteuid() == 0 else ['sudo', '-n', 'systemctl', action, BEAMMP_SERVICE]
     try:
         return subprocess.run(cmd, check=check)
     finally:

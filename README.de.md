@@ -6,7 +6,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.1.8` — Benachrichtigungen überleben einen Dashboard-Neustart, die Update-Prüfung nutzt den Benachrichtigungs-Proxy und GitHub Actions prüft das Projekt. Änderungen und Update: [docs/en/releases/v1.1.8.md](docs/en/releases/v1.1.8.md).
+Aktuelle Version: `v1.1.9` — ein Docker-Image mit BeamMP und Dashboard, typisierte Moderation mit Identitätshistorie und Hinweis auf Ban-Umgehung. Änderungen und Update: [docs/en/releases/v1.1.9.md](docs/en/releases/v1.1.9.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -32,13 +32,14 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | Abschnitt | Inhalt |
 |---|---|
 | [Installation](docs/en/installation.md) | Voraussetzungen, Installation, PAM, Umgebungsvariablen, Update |
+| [Docker](docs/en/docker.md) | BeamMP und Dashboard in einem Container |
 | [Web-Dashboard](docs/en/dashboard.md) | Status, Energie, Logs, Chat, Karten, Zeit, Mods, Radars |
 | [Rennen, Derby und Sphären](docs/en/events.md) | Modi, Fuhrpark, Checkpoints, Ziel, Reparatur, Sphären, Mini-Spiele |
 | [Client-Mod und HUD](docs/en/client-mod.md) | Leaderboard, Musik, Boost, Abstimmung, LuaJIT |
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
-| [Release v1.1.8](docs/en/releases/v1.1.8.md) | Benachrichtigungs-Spool und CI |
+| [Release v1.1.9](docs/en/releases/v1.1.9.md) | Docker und typisierte Moderation |
 
 ## Wichtig
 

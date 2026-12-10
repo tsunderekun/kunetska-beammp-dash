@@ -601,6 +601,9 @@
 .p0-live-players summary { cursor: pointer; }
 .p0-live-players .p0-inline-form { margin-top: 12px; }
 .p0-live-players .p0-inline-form > * { min-width: 0; max-width: 100%; }
+.p0-ban-presets { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 6px; }
+.p0-kind[data-kind="ip"] { border-color: var(--rc-warn-border); color: var(--rc-warn); }
+.p0-live-players .p0-field { margin-top: 10px; }
 #statusLogPreview.terminal.compact { height: 220px; }
 .map-apply { margin-top: 10px; }
 #map-preview-img[hidden] { display: none !important; }

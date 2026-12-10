@@ -80,7 +80,7 @@ class ModerationTests(unittest.TestCase):
         os.makedirs(os.path.dirname(self.path))
         with open(self.path, 'w') as f:
             json.dump({'version': 1, 'whitelist_enabled': False, 'bans': [], 'whitelist': []}, f)
-        self.assertEqual(self.store.read()['version'], 2)
+        self.assertEqual(self.store.read()['version'], 3)
         with open(self.path) as f:
             self.assertEqual(json.load(f)['mutes'], [])
         self.store.add_mute({'beammp': '1', 'ip': 'ip', 'until': 100})
@@ -122,6 +122,58 @@ class ModerationTests(unittest.TestCase):
         self.assertEqual(limited.status_code, 429)
         self.assertGreater(int(limited.headers['Retry-After']), 0)
         self.assertEqual(client.get('/api/moderation').status_code, 200)
+
+    def test_v2_migration(self):
+        os.makedirs(os.path.dirname(self.path))
+        original = {'version': 2, 'whitelist_enabled': True, 'bans': [{'until': 0}], 'mutes': [{'until': 0}], 'whitelist': [{'beammp': '1'}]}
+        with open(self.path, 'w') as f:
+            json.dump(original, f)
+        migrated = self.store.read()
+        self.assertEqual(migrated['version'], 3)
+        self.assertEqual(migrated['identities'], [])
+        for key in ('bans', 'mutes', 'whitelist'):
+            self.assertEqual(migrated[key], original[key])
+        with open(self.path) as f:
+            self.assertEqual(json.load(f)['version'], 3)
+
+    def test_identities_and_evasion(self):
+        app = Flask(__name__)
+        app.secret_key = 'test'
+        players = [{'id': 1, 'name': 'First', 'beammp': 'a', 'ip': 'shared'}]
+        store = register_moderation_routes(app, self.path, lambda: (players, 0, True),
+            lambda: session.get('role', 'viewer'), lambda cmd: True, lambda *args: None, start_sweeper=False)
+        client = app.test_client()
+        with client.session_transaction() as s:
+            s.update(user='admin', role='admin', beammp='a', ip='shared')
+        first = client.post('/api/moderation/ban', json={'pid': 1}).json
+        self.assertEqual(first['entry']['kind'], 'beammp')
+        self.assertFalse(first['evasion'])
+        self.assertEqual(len(store.read()['identities']), 1)
+        players[:] = [{'id': 2, 'name': 'Second', 'beammp': 'b', 'ip': 'shared'}]
+        client.get('/api/players')
+        with patch.object(store, '_write', wraps=store._write) as write:
+            client.get('/api/players')
+            write.assert_not_called()
+        second = client.post('/api/moderation/ban', json={'pid': 2}).json
+        self.assertTrue(second['evasion'])
+        self.assertEqual(second['related'][0]['beammp'], 'a')
+        self.assertEqual(client.post('/api/moderation/ban', json={'ip': 'other'}).json['entry']['kind'], 'ip')
+        data = client.get('/api/moderation/identities?q=second').json
+        self.assertEqual(len(data['identities']), 1)
+        self.assertEqual(len(data['shared']), 1)
+        with client.session_transaction() as s:
+            s['role'] = 'operator'
+        self.assertEqual(client.get('/api/moderation/identities').status_code, 403)
+        mute = client.post('/api/moderation/mute', json={'pid': 2}).json
+        self.assertNotIn('ip', mute['related'][0])
+
+    def test_identity_cap(self):
+        state = self.store.read()
+        players = [{'beammp': str(i), 'ip': 'ip', 'name': 'P'} for i in range(1001)]
+        for i, player in enumerate(players):
+            self.store.record(state, [player], i + 1)
+        self.assertEqual(len(state['identities']), 1000)
+        self.assertNotIn('0', [entry['beammp'] for entry in state['identities']])
 
 
 if __name__ == '__main__':

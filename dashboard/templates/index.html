@@ -2441,6 +2441,14 @@
           <div id="p0-live-list" class="p0-users-list">Нет данных о игроках</div>
           <form id="p0-ban-form" class="p0-inline-form" hidden>
             <strong id="p0-ban-target" data-i18n-skip></strong>
+            <div class="p0-ban-presets" aria-label="Срок бана">
+              <button type="button" class="btn btn-sm" data-ban-minutes="0">Навсегда</button>
+              <button type="button" class="btn btn-sm" data-ban-minutes="60">1 час</button>
+              <button type="button" class="btn btn-sm" data-ban-minutes="360">6 часов</button>
+              <button type="button" class="btn btn-sm" data-ban-minutes="1440">1 день</button>
+              <button type="button" class="btn btn-sm" data-ban-minutes="10080">7 дней</button>
+              <button type="button" class="btn btn-sm" data-ban-minutes="43200">30 дней</button>
+            </div>
             <label class="p0-field"><span>Минуты (0 — навсегда)</span><input id="p0-ban-minutes" class="input-field" type="number" min="0" step="1" value="0"></label>
             <label class="p0-field"><span>Причина</span><input id="p0-ban-reason" class="input-field" type="text"></label>
             <button type="submit" class="btn btn-sm" data-p0-min-role="admin">Подтвердить бан</button>
@@ -2450,9 +2458,15 @@
             <summary>Модерация</summary>
             <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin"></button>
             <div id="p0-whitelist-empty-hint" class="p0-note" hidden>Добавьте хотя бы одного игрока перед включением whitelist.</div>
-            <h3 class="p0-subhead">Whitelist</h3><div id="p0-whitelist-list" class="p0-users-list"></div>
-            <h3 class="p0-subhead">Баны</h3><div id="p0-ban-list" class="p0-users-list"></div>
-            <h3 class="p0-subhead">Муты</h3><div id="p0-mute-list" class="p0-users-list"></div>
+            <label class="p0-field"><span>Поиск по спискам</span><input id="p0-moderation-filter" class="input-field" type="search"></label>
+            <h3 class="p0-subhead">Whitelist <span id="p0-whitelist-count"></span></h3><div id="p0-whitelist-list" class="p0-users-list"></div>
+            <h3 class="p0-subhead">Баны <span id="p0-ban-count"></span></h3><div id="p0-ban-list" class="p0-users-list"></div>
+            <h3 class="p0-subhead">Муты <span id="p0-mute-count"></span></h3><div id="p0-mute-list" class="p0-users-list"></div>
+            <section id="p0-identities" hidden>
+              <h3 class="p0-subhead">История идентификаторов</h3>
+              <label class="p0-field"><span>Поиск идентификаторов</span><input id="p0-identities-search" class="input-field" type="search"></label>
+              <div id="p0-identities-shared"></div><div id="p0-identities-list" class="p0-users-list"></div>
+            </section>
           </details>
           <div class="p0-note" id="p0-moderation-note" role="status" aria-live="polite" hidden></div>
         </div>

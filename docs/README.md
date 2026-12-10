@@ -24,9 +24,10 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Client mod and HUD](en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
 | [In-game commands](en/commands.md) | Chat commands for races, radars and mini-games |
 | [Notifications](en/notifications.md) | Generic webhook, Discord, Telegram, proxy and limits |
+| [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.8](en/releases/v1.1.8.md) | Notification spool and CI |
+| [Release v1.1.9](en/releases/v1.1.9.md) | Docker and typed moderation |
 
 ## Russian
 
@@ -38,9 +39,10 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Клиентский мод и HUD](client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
 | [Команды в игре](commands.md) | Чат-команды заездов, радаров и мини-игр |
 | [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, прокси и лимиты |
+| [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.8](releases/v1.1.8.md) | Очередь уведомлений и CI |
+| [Релиз v1.1.9](releases/v1.1.9.md) | Docker и типизированная модерация |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
@@ -60,6 +62,7 @@ Design notes are Russian only:
 
 ## Earlier releases
 
+- [v1.1.8, English](en/releases/v1.1.8.md) · [v1.1.8, Russian](releases/v1.1.8.md)
 - [v1.1.7, English](en/releases/v1.1.7.md) · [v1.1.7, Russian](releases/v1.1.7.md)
 - [v1.1.6, English](en/releases/v1.1.6.md) · [v1.1.6, Russian](releases/v1.1.6.md)
 - [v1.1.5, English](en/releases/v1.1.5.md) · [v1.1.5, Russian](releases/v1.1.5.md)

@@ -28,6 +28,7 @@ class ModerationStore:
         self.path = os.path.abspath(path)
         self.lock = threading.Lock()
         self.expired = {'bans': [], 'mutes': []}
+        self.last_identity_poll_write = 0
 
     def _write(self, data):
         directory = os.path.dirname(self.path)
@@ -44,20 +45,23 @@ class ModerationStore:
                 os.unlink(temp)
 
     def _read(self, now=None):
-        empty = {'version': 2, 'whitelist_enabled': False, 'bans': [], 'mutes': [], 'whitelist': []}
+        empty = {'version': 3, 'whitelist_enabled': False, 'bans': [], 'mutes': [], 'whitelist': [], 'identities': []}
         try:
             with open(self.path, encoding='utf-8') as f:
                 data = json.load(f)
-            if (not isinstance(data, dict) or data.get('version') not in (1, 2) or
+            if (not isinstance(data, dict) or data.get('version') not in (1, 2, 3) or
                     not isinstance(data.get('whitelist_enabled'), bool) or
                     not all(isinstance(data.get(k), list) and all(isinstance(e, dict) for e in data[k])
                             for k in ('bans', 'whitelist')) or
-                    (data['version'] == 2 and (not isinstance(data.get('mutes'), list) or
-                     not all(isinstance(e, dict) for e in data['mutes'])))):
+                    (data['version'] >= 2 and (not isinstance(data.get('mutes'), list) or
+                     not all(isinstance(e, dict) for e in data['mutes']))) or
+                    (data['version'] == 3 and (not isinstance(data.get('identities'), list) or
+                     not all(isinstance(e, dict) for e in data['identities'])))):
                 return empty
-            changed = data['version'] != 2
-            data['version'] = 2
+            changed = data['version'] != 3
+            data['version'] = 3
             data.setdefault('mutes', [])
+            data.setdefault('identities', [])
             now = time.time() if now is None else now
             for key in ('bans', 'mutes'):
                 kept = []
@@ -85,6 +89,38 @@ class ModerationStore:
             result = fn(data)
             self._write(data)
             return result
+
+    @staticmethod
+    def record(data, players, now, force=False):
+        identities = data['identities']
+        changed = False
+        for player in players:
+            beammp, ip = clean(player.get('beammp'), 64), clean(player.get('ip'), 64)
+            if not (beammp or ip):
+                continue
+            name = clean(player.get('name'), 64)
+            found = next((e for e in identities if e.get('beammp') == beammp and e.get('ip') == ip), None)
+            if found is None:
+                identities.append({'beammp': beammp, 'ip': ip, 'name': name, 'first_seen': now, 'last_seen': now})
+                changed = True
+            elif force or now - (found.get('last_seen') or 0) >= 60:
+                found.update(name=name, last_seen=now)
+                changed = True
+        if len(identities) > 1000:
+            identities.sort(key=lambda e: e.get('last_seen') or 0, reverse=True)
+            del identities[1000:]
+            changed = True
+        return changed
+
+    def record_poll(self, players):
+        with self.lock:
+            now = time.time()
+            if now - self.last_identity_poll_write < 60:
+                return
+            self.last_identity_poll_write = now
+            data = self._read(now)
+            if self.record(data, players, now):
+                self._write(data)
 
     def add_mute(self, entry):
         def add(data):
@@ -161,7 +197,9 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
         return (players if fresh else []), updated, fresh
 
     def public(entry):
-        return {k: v for k, v in entry.items() if k != 'ip' or role_reader() == 'admin'}
+        result = {k: v for k, v in entry.items() if k != 'ip' or role_reader() == 'admin'}
+        result['kind'] = 'beammp' if entry.get('beammp') else 'ip'
+        return result
 
     def resolve(pid, players):
         if isinstance(pid, bool) or not str(pid).isdigit():
@@ -174,6 +212,8 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
     @app.route('/api/players')
     def moderation_players():
         players, updated, fresh = current_players()
+        if fresh:
+            store.record_poll(players)
         result = [public({'id': p['id'], 'name': clean(p.get('name'), 64),
                           'beammp': clean(p.get('beammp'), 64), 'ip': clean(p.get('ip'), 64)})
                   for p in players]
@@ -186,6 +226,22 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
         return jsonify(success=True, whitelist_enabled=data['whitelist_enabled'],
                        bans=[public(e) for e in data['bans']], mutes=[public(e) for e in data['mutes']],
                        whitelist=[public(e) for e in data['whitelist']])
+
+    @app.route('/api/moderation/identities')
+    def moderation_identities():
+        if role_reader() != 'admin':
+            return error('Admin role required', 'admin_required', 403)
+        query = clean(request.args.get('q', ''), 64).casefold()
+        identities = sorted(store.read()['identities'], key=lambda e: e.get('last_seen') or 0, reverse=True)
+        filtered = [e for e in identities if any(query in str(e.get(k, '')).casefold() for k in ('name', 'beammp', 'ip'))]
+        groups = {}
+        for entry in identities:
+            if entry.get('ip') and entry.get('beammp'):
+                groups.setdefault(entry['ip'], []).append(entry)
+        shared = [{'ip': ip, 'identities': entries} for ip, entries in groups.items()
+                  if len({e['beammp'] for e in entries}) > 1 and
+                  any(e in filtered for e in entries)][:50]
+        return jsonify(success=True, identities=filtered[:200], shared=shared)
 
     @app.route('/api/moderation/kick', methods=['POST'])
     def moderation_kick():
@@ -200,6 +256,7 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
         why = reason(data.get('reason', ''))
         if not send_cmd('ADMIN|KICK|%s|%s' % (player['id'], why)):
             return error('Could not queue command', 'queue_failed', 500)
+        store.change(lambda state: store.record(state, [player], time.time(), force=True))
         details = {'pid': player['id'], 'name': clean(player.get('name'), 64),
                    'beammp': clean(player.get('beammp'), 64), 'reason': why,
                    'by': session.get('user') or request.remote_addr}
@@ -220,7 +277,7 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
             return error('JSON object required', 'invalid_request')
         beammp, ip = clean(data.get('beammp', ''), 64), clean(data.get('ip', ''), 64)
         player = None
-        if operation in ('ban', 'mute') and 'pid' in data:
+        if operation in ('ban', 'mute', 'unban', 'unmute') and 'pid' in data:
             player = resolve(data['pid'], current_players()[0])
             if player is None:
                 return error('Player not found', 'player_not_found')
@@ -230,30 +287,44 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
             return error('Invalid action', 'invalid_action')
         if action not in ('enable', 'disable') and not (beammp or ip):
             return error('BeamMP ID or IP required', 'missing_identifier')
-        if operation in ('ban', 'mute'):
+        if operation in ('ban', 'mute', 'unban', 'unmute'):
             if player is None:
                 player = next((p for p in current_players()[0] if matches(
                     {'beammp': clean(p.get('beammp', ''), 64), 'ip': clean(p.get('ip', ''), 64)},
                     beammp, ip)), None)
-            if operation == 'ban' and matches({'beammp': beammp, 'ip': ip}, clean(session.get('beammp', ''), 64), clean(session.get('ip', ''), 64)):
-                return error('Cannot ban yourself', 'self_ban', 403)
+        if operation in ('ban', 'mute'):
             minutes = data.get('minutes', 0)
             if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 0 or minutes > 52560000:
                 return error('Invalid duration', 'invalid_minutes')
         now = int(time.time())
         name = clean(player.get('name') if player else data.get('name', ''), 64)
         actor = session.get('user') or request.remote_addr
-        entry = {'beammp': beammp, 'ip': ip, 'name': name, 'by': clean(actor, 64), 'created_at': now}
+        entry = {'beammp': beammp, 'ip': ip, 'name': name, 'by': clean(actor, 64), 'created_at': now, 'kind': 'beammp' if beammp else 'ip'}
         if operation in ('ban', 'mute'):
             entry.update(reason=clean(data.get('reason', ''), 160), until=now + minutes * 60 if minutes else 0)
         if operation == 'whitelist':
             entry['note'] = clean(data.get('note', ''), 200)
 
+        related = []
         def mutate(state):
             if operation in ('ban', 'mute') or action == 'add':
                 key = {'ban': 'bans', 'mute': 'mutes'}.get(operation, 'whitelist')
                 if len(state[key]) >= 500:
                     raise ValueError('limit_reached')
+                if player and operation in ('ban', 'mute'):
+                    store.record(state, [player], now, force=True)
+                if operation in ('ban', 'mute'):
+                    target_beammp = clean(player.get('beammp'), 64) if player else beammp
+                    target_ip = clean(player.get('ip'), 64) if player else ip
+                    target = (target_beammp, target_ip)
+                    seen = set()
+                    for identity in sorted(state['identities'], key=lambda e: e.get('last_seen') or 0, reverse=True):
+                        pair = (identity.get('beammp', ''), identity.get('ip', ''))
+                        if pair != target and pair not in seen and ((target_beammp and pair[0] == target_beammp) or (target_ip and pair[1] == target_ip)):
+                            related.append(identity)
+                            seen.add(pair)
+                            if len(related) == 10:
+                                break
                 state[key].append(entry)
                 return entry
             if action in ('enable', 'disable'):
@@ -262,6 +333,8 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
                 state['whitelist_enabled'] = action == 'enable'
                 return None
             key = {'unban': 'bans', 'unmute': 'mutes'}.get(operation, 'whitelist')
+            if player and operation in ('unban', 'unmute'):
+                store.record(state, [player], now, force=True)
             old = len(state[key])
             state[key] = [e for e in state[key] if not matches(e, beammp, ip)]
             return old - len(state[key])
@@ -283,8 +356,10 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
         response = {'success': True}
         if operation in ('ban', 'mute'):
             response['entry'] = public(result)
+            response['related'] = [public(e) for e in related]
             if operation == 'ban':
                 response['queued'] = queued
+                response['evasion'] = bool(related)
         elif isinstance(result, int) and not isinstance(result, bool):
             response['removed'] = result
         return jsonify(response)

@@ -104,7 +104,7 @@
 
 ## Текущее состояние
 
-- Релиз `v1.1.8`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.8.md`.
+- Релиз `v1.1.9`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.9.md`.
 - Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды, радары.
 - P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
 - ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
@@ -113,6 +113,9 @@
 - Следующие модули на runtime-гейт: `time`, затем `hud`; `history` уже гейтится, `admin` не гейтится.
 - P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection, integrity модов и ручной bundle snapshot/rollback сделаны.
 - P2 закрыт: Race now, календарь, таймлайн инцидентов, аналитика v1 и EN-навигация панели сделаны. EN — только навигация/заголовок; формы, HUD, чат и docs остаются русскими.
+- Модерация: `moderation.json` схема v3 с историей идентичностей, типами `BeamMP ID`/`IP (weak)`, подсказкой про обход бана, пресетами срока и поиском. Проверка самобана удалена как нерабочая.
+- Docker: `deploy/docker/` — один контейнер с BeamMP, панелью и клиентским модом; Supervisor вместо systemd, screen-сессия `beammp`, тома `beammp-data`/`dashboard-data`, PAM-пользователь `admin`. Проверено в тестовом CT на Ubuntu 24.04.
+- На live уведомления идут через локальный релей `~/beammp-dashboard/data/notify_relay.py` (screen `ke-notify-relay`, автозапуск через `@reboot`): панель умеет одного получателя, релей раздаёт в Discord и Telegram через прокси. Токены только в `dashboard/data/`, не в git.
 
 ## Приоритеты
 
