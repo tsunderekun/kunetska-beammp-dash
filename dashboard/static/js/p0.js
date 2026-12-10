@@ -1840,6 +1840,32 @@
     }).catch(function (err) { state.users = []; p0RenderUsers(); p0SetNote('p0-users-note', p0UsersError(err), 'error'); });
   }
 
+  function p0LoadGameAdmins() {
+    var card = $('p0-game-admins');
+    if (!card) return Promise.resolve();
+    card.hidden = !state.roleKnown || !p0Can('admin');
+    if (card.hidden) return Promise.resolve();
+    return Promise.all([p0Api('/api/p0/game-admins'), p0Api('/api/players')]).then(function (values) {
+      $('p0-game-admins-list').innerHTML = (values[0].admins || []).map(function (admin) {
+        return '<div class="p0-user-row"><div class="p0-user-meta">' + p0Esc(admin.id) + (admin.name ? ' · ' + p0Esc(admin.name) : '') + '</div><button type="button" class="btn" data-game-admin-id="' + p0Esc(admin.id) + '">Удалить</button></div>';
+      }).join('') || '<p>Список пуст</p>';
+      var players = (values[1].players || []).filter(function (player) { return /^[0-9]{5,20}$/.test(String(player.beammp || '')); });
+      $('p0-game-admins-online').innerHTML = '<option value="">' + (players.length ? 'Выберите игрока' : 'Нет игроков с BeamMP ID') + '</option>' + players.map(function (player) {
+        return '<option value="' + p0Esc(player.beammp) + '">' + p0Esc(player.name) + ' · ' + p0Esc(player.beammp) + '</option>';
+      }).join('');
+    }).catch(function (err) { p0SetNote('p0-game-admins-note', p0Error(err), 'error'); });
+  }
+
+  function p0ChangeGameAdmin(id, button, remove) {
+    if (!id || !state.roleKnown || !p0Can('admin')) return;
+    p0SetNote('p0-game-admins-note', '', '');
+    return p0Busy(button, function () {
+      return p0Api('/api/p0/game-admins' + (remove ? '/' + encodeURIComponent(id) : ''), remove ? { method: 'DELETE' } : p0JsonBody({ id: id }))
+        .then(p0LoadGameAdmins)
+        .catch(function (err) { p0SetNote('p0-game-admins-note', p0Error(err), 'error'); });
+    });
+  }
+
   function p0MutateUser(path, options, onSuccess) {
     p0SetNote('p0-users-note', '', '');
     return p0UsersRequest(path, options).then(function () {
@@ -1862,6 +1888,7 @@
         p0ApplyRoleGating();
         p0RenderRbac(p0UserList(data));
         p0LoadUsers();
+        p0LoadGameAdmins();
         if (!state.roleKnown) {
           p0SetNote('p0-rbac-note', 'Роль не определена — интерфейс работает в режиме чтения.', 'warn');
         } else if (!p0Can('admin')) {
@@ -1876,6 +1903,7 @@
         p0ApplyRoleGating();
         state.users = [];
         p0RenderUsers();
+        $('p0-game-admins').hidden = true;
         if (err && err.status === 403) {
           p0SetNote('p0-rbac-note', 'Роли скрыты: GET /api/p0/rbac отвечает только роли admin. Интерфейс в режиме чтения.', 'warn');
         } else {
@@ -2503,6 +2531,20 @@
   /* ---------------------------------------------------------------- events */
 
   function p0BindEvents() {
+    var gameAdminsForm = $('p0-game-admins-form');
+    if (gameAdminsForm) gameAdminsForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      p0ChangeGameAdmin(gameAdminsForm.elements.id.value, gameAdminsForm.querySelector('button'), false);
+    });
+    var gameAdminsList = $('p0-game-admins-list');
+    if (gameAdminsList) gameAdminsList.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-game-admin-id]');
+      if (button && window.confirm('Удалить BeamMP ID из списка?')) p0ChangeGameAdmin(button.dataset.gameAdminId, button, true);
+    });
+    var gameAdminsOnline = $('p0-game-admins-add-online');
+    if (gameAdminsOnline) gameAdminsOnline.addEventListener('click', function () {
+      p0ChangeGameAdmin($('p0-game-admins-online').value, gameAdminsOnline, false);
+    });
     var usersForm = $('p0-users-form');
     if (usersForm) usersForm.addEventListener('submit', function (event) {
       event.preventDefault();

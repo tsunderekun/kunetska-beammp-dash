@@ -82,6 +82,8 @@ History is read from SQLite. Incidents come from the server NDJSON log, so conta
 
 The "System and access" tab is split into three groups: "State", "Releases and files", "Access". The first has failures, backups and restart/backup schedules. The second has bundle versions, snapshot/rollback and a shared table of client mods with integrity. The third has `admin` / `operator` / `viewer` roles and audit.
 
+Under Access → Game permissions, a dashboard admin can enter a BeamMP ID or select an online player. The list is stored in `Resources/Server/KunetskaEvents/admins.txt`, one ID per line; changes apply without restarting the server. An empty list leaves the command cooldown in place instead of denying commands.
+
 Crash-loop events and pre-crash snapshots are shown separately: config, KunetskaEvents settings, mod manifest and log tail. There is a mod integrity baseline: `ok`, `changed`, `missing`, `unknown`.
 
 Bundle versions are managed there too: the current version and hashes of `main.lua`, `modules.json`, `settings.txt` and the client zip. You can take a manual snapshot, roll back to it and delete an old snapshot. There are no automatic update downloads.

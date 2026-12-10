@@ -4924,6 +4924,49 @@ register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
                            lambda: _read_players_file(include_identifiers=True), lambda: user_role(session.get('user')),
                            lambda line: send_events_cmd(line), audit_action, emit=notifier.emit)
 
+try:
+    from . import game_admins
+except ImportError:
+    import game_admins
+
+_game_admins_lock = threading.Lock()
+
+
+@app.route('/api/p0/game-admins', methods=['GET', 'POST'])
+@app.route('/api/p0/game-admins/<admin_id>', methods=['DELETE'])
+def api_game_admins(admin_id=None):
+    if user_role(session.get('user')) != 'admin':
+        return jsonify(success=False, error='Admin role required', code='forbidden'), 403
+    path = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'admins.txt')
+    if request.method != 'GET':
+        try:
+            data = request.get_json(silent=True) if request.method == 'POST' else None
+            admin_id = game_admins.normalize_id(data.get('id') if isinstance(data, dict) else admin_id)
+        except ValueError as exc:
+            return jsonify(success=False, error=str(exc), code='invalid_id'), 400
+        with _game_admins_lock:
+            if not os.path.isdir(os.path.dirname(path)):
+                return jsonify(success=False, error='KunetskaEvents is not installed', code='mod_missing'), 409
+            ids = game_admins.read_ids(path)
+            if request.method == 'POST':
+                if admin_id not in ids:
+                    if len(ids) >= 100:
+                        return jsonify(success=False, error='Maximum 100 IDs', code='limit_reached'), 409
+                    ids.append(admin_id)
+                    game_admins.write_ids(path, ids)
+                audit_action(session.get('user'), 'game_admins.add', {'id': admin_id})
+            else:
+                if admin_id not in ids:
+                    return jsonify(success=False, error='ID not found', code='not_found'), 404
+                ids.remove(admin_id)
+                game_admins.write_ids(path, ids)
+                audit_action(session.get('user'), 'game_admins.remove', {'id': admin_id})
+    else:
+        ids = game_admins.read_ids(path)
+    players, _, fresh = _read_players_file(include_identifiers=True)
+    names = {str(p.get('beammp', '')): p['name'] for p in players} if fresh else {}
+    return jsonify(success=True, admins=[{'id': value, 'name': names.get(value, '')} for value in ids], configured=bool(ids))
+
 
 @app.route('/api/notify/settings', methods=['GET', 'POST'])
 @app.route('/api/notify/status', methods=['GET'])

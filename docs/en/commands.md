@@ -2,7 +2,7 @@
 
 # In-game commands
 
-Commands are typed into the BeamMP chat. Some of them check admin rights if the server can determine the player's rank. When the rank is unavailable, a rate limit works instead: one attempt per 5 seconds per command.
+Commands are typed into the BeamMP chat.
 
 Modules, presets, the event calendar, time of day and the reset limit are configured in the dashboard, not in chat. The dashboard writes commands to `/tmp/kunetska_events_cmd.txt`, and the server reads the file every 500 ms. There are no chat commands for these settings.
 
@@ -22,7 +22,11 @@ Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There i
 | `/stoprace` | Stops the current race or event |
 | `/dnf`, `/surrender`, `/leave` | Gives up in the current race or duel |
 
-`/setfinish` is available to everyone. `/stoprace`, `/randomfinish`, `/rf`, `/auto`, `/derby` and `/addradar` check for admin.
+## Admin commands
+
+The check applies to `/stoprace`, `/randomfinish`, `/rf`, `/auto`, `/derby`, `/addradar*` and `/delradar*`. `/race` and `/setfinish` remain available to everyone.
+
+Manage BeamMP IDs in the dashboard under System → Access → Game permissions. When the list is nonempty, these commands are available to listed IDs and the `ADM`, `ADMIN`, and `OWNER` roles. While it is empty, other players have a 5-second cooldown per command. If the server provides `MP.IsPlayerAdmin`, its answer takes precedence.
 
 ## Leaderboard and statistics
 

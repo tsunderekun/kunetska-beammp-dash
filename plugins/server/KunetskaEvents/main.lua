@@ -3663,22 +3663,42 @@ function ke_onPlayerDisconnect(playerID)
     writePlayersJson()
 end
 
--- Admin-only chat commands. The guard is fail-closed: when BeamMP cannot tell
--- us the player's rank (an old server without MP.IsPlayerAdmin) the command is
--- denied instead of being left open. /setfinish is intentionally not rank
--- gated: it only moves a checkpoint and the server owner must be able to place
--- it even when BeamMP cannot report a rank for them.
+-- With an empty allowlist, unknown ranks retain the legacy cooldown.
+local gameAdmins = {ids = {}}
+
+function gameAdmins.load()
+    local path = PLUGIN_DIR .. "/admins.txt"
+    local attrs = lfsLib and lfsLib.attributes(path)
+    if attrs and attrs.ino and attrs.modification and os.time() > attrs.modification + 1
+        and gameAdmins.mtime == attrs.modification
+        and gameAdmins.ino == attrs.ino and gameAdmins.size == attrs.size then
+        return gameAdmins.ids, gameAdmins.count
+    end
+    local ids, count = {}, 0
+    local file = io.open(path, "r")
+    if file then
+        for line in file:lines() do
+            local id = line:match("^%s*(%d+)%s*$")
+            if id and not ids[id] then
+                ids[id], count = true, count + 1
+                if count >= 100 then break end
+            end
+        end
+        file:close()
+    end
+    gameAdmins.ids, gameAdmins.count = ids, count
+    gameAdmins.mtime = attrs and attrs.modification
+    gameAdmins.ino = attrs and attrs.ino
+    gameAdmins.size = attrs and attrs.size
+    return ids, count
+end
 
 local function playerIsAdmin(pid)
     if type(MP.IsPlayerAdmin) == "function" then
         local ok, res = pcall(MP.IsPlayerAdmin, pid)
-        if ok then return res == true or res == 1 or res == "1" end
-        return nil
+        return ok and (res == true or res == 1)
     end
-    -- BeamMP 3.9 has no MP.IsPlayerAdmin (verified on the live binary), but it
-    -- does expose the backend role. Treat admin-ish roles as admins; anything
-    -- else stays unknown so the legacy cooldown below keeps the owner able to
-    -- run commands.
+    -- Older builds expose the backend role instead of MP.IsPlayerAdmin.
     if type(MP.GetPlayerRole) == "function" then
         local ok, role = pcall(MP.GetPlayerRole, pid)
         if ok and type(role) == "string" then
@@ -3686,6 +3706,13 @@ local function playerIsAdmin(pid)
             if role == "ADM" or role == "ADMIN" or role == "OWNER" then return true end
         end
     end
+    local ids, count = gameAdmins.load()
+    if type(MP.GetPlayerIdentifiers) == "function" then
+        local ok, identifiers = pcall(MP.GetPlayerIdentifiers, pid)
+        if ok and type(identifiers) == "table" and identifiers.beammp
+            and ids[tostring(identifiers.beammp)] then return true end
+    end
+    if count > 0 then return false end
     return nil
 end
 

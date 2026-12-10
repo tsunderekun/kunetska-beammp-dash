@@ -3958,6 +3958,21 @@
           </section>
         </div>
 
+        <div class="card p0-system-roles" id="p0-game-admins" hidden>
+          <div class="card-title"><span>Права в игре</span></div>
+          <p class="p0-hint">Пока список пуст, команды работают с кулдауном. После добавления хотя бы одного ID — только для списка и ролей ADM/ADMIN/OWNER.</p>
+          <div id="p0-game-admins-list" class="p0-users-list"></div>
+          <div class="p0-note" id="p0-game-admins-note" role="status" hidden></div>
+          <form id="p0-game-admins-form" class="p0-inline-form">
+            <label class="p0-field">BeamMP ID<input class="input-field" name="id" inputmode="numeric" pattern="[0-9]{5,20}" required></label>
+            <button class="btn btn-primary" type="submit">Добавить</button>
+          </form>
+          <div class="p0-inline-form">
+            <label class="p0-field">Игроки онлайн<select class="input-field" id="p0-game-admins-online"><option value="">Нет игроков с BeamMP ID</option></select></label>
+            <button class="btn" type="button" id="p0-game-admins-add-online">Добавить выбранного</button>
+          </div>
+        </div>
+
         <div class="card p0-system-audit">
           <div class="card-title">
             <span>Аудит</span>
