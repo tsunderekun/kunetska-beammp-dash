@@ -71,7 +71,11 @@ def render(snapshot):
             [([('version', build.get('version')), ('python', build.get('python'))], 1)])
 
     _metric(lines, 'ke_server_running', 'gauge', 'BeamMP server process is running.', [([], server.get('running'))])
-    _metric(lines, 'ke_server_cpu_percent', 'gauge', 'BeamMP server CPU usage in percent.', [([], server.get('cpu'))])
+    _metric(lines, 'ke_cpu_cores', 'gauge', 'CPU cores visible to the dashboard process.', [([], server.get('cores'))])
+    _metric(lines, 'ke_server_cpu_percent', 'gauge', 'BeamMP server CPU usage in percent of one core.',
+            [([], server.get('cpu'))])
+    _metric(lines, 'ke_server_cpu_normalized_percent', 'gauge', 'BeamMP server CPU usage across all cores, 0-100.',
+            [([], server.get('cpu_normalized'))])
     _metric(lines, 'ke_server_memory_mb', 'gauge', 'BeamMP server resident memory in MiB.', [([], server.get('memory_mb'))])
     _metric(lines, 'ke_server_uptime_seconds', 'gauge', 'BeamMP server process uptime in seconds.',
             [([], server.get('uptime_seconds'))])

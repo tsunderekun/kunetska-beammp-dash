@@ -1429,6 +1429,7 @@ def api_status():
         'online': proc['running'],
         'pid': proc['pid'],
         'cpu': proc['cpu'],
+        'cpu_cores': os.cpu_count() or 1,
         'memory_mb': proc['memory_mb'],
         'uptime': proc['uptime'],
         'time': time_state.get('time', ''),
@@ -1461,12 +1462,14 @@ def api_status():
 def prometheus_metrics():
     """Minimal Prometheus scrape endpoint; no external stack required."""
     proc = get_server_process()
+    cores = os.cpu_count() or 1
     time_state = get_chronos_state()
     config = parse_toml_simple(CONFIG_PATH)
     disk = get_disk_info()
     player_total, _players_source = _player_count()
     race = _status_race_snapshot()
     health = notifier.status()
+    cpu = proc.get('cpu') or 0
     last_success = health.get('last_success')
     last_success_epoch = None
     if isinstance(last_success, str):
@@ -1483,6 +1486,8 @@ def prometheus_metrics():
         'server': {
             'running': proc.get('running', False),
             'cpu': proc.get('cpu'),
+            'cpu_normalized': round(cpu / cores, 1),
+            'cores': cores,
             'memory_mb': proc.get('memory_mb'),
             'uptime_seconds': proc.get('uptime_seconds'),
             'players': player_total,
@@ -4934,6 +4939,7 @@ def api_metrics():
     except ValueError:
         return jsonify(success=False, error='minutes must be an integer from 5 to 1440',
                        code='invalid_minutes', details={}), 400
+    result['cores'] = os.cpu_count() or 1
     return jsonify(success=True, **result)
 
 

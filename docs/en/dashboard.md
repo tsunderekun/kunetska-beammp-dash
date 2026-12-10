@@ -18,7 +18,7 @@ An admin can add panel-only users with roles at System → Access → Users. The
 
 The main page shows whether the process is alive, who is online, the current map and race phase, uptime, and CPU, RAM and disk usage.
 
-A separate “Load” card draws CPU, RAM and player sparklines for the last 30 minutes. The sampler writes one point every 10 seconds to `dashboard/data/metrics.db` and keeps 24 hours; the API is `GET /api/p0/metrics?minutes=30`, available to viewers. There is no external chart library: the lines are inline SVG.
+A separate “Load” card draws CPU, RAM and player sparklines for the last 30 minutes. The sampler writes one point every 10 seconds to `dashboard/data/metrics.db` and keeps 24 hours; the API is `GET /api/p0/metrics?minutes=30`, available to viewers. There is no external chart library: the lines are inline SVG. CPU percentages are per core: 100% is one core, and the card shows the share of all cores next to the number.
 
 ### Metrics
 

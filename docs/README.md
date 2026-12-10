@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.12](en/releases/v1.1.12.md) | Screenshots and module header |
+| [Release v1.1.13](en/releases/v1.1.13.md) | CPU cores and stdout redirect |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.12](releases/v1.1.12.md) | Скриншоты и заголовок модулей |
+| [Релиз v1.1.13](releases/v1.1.13.md) | Ядра CPU и редирект stdout |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
@@ -62,6 +62,7 @@ Design notes are Russian only:
 
 ## Earlier releases
 
+- [v1.1.12, English](en/releases/v1.1.12.md) · [v1.1.12, Russian](releases/v1.1.12.md)
 - [v1.1.11, English](en/releases/v1.1.11.md) · [v1.1.11, Russian](releases/v1.1.11.md)
 - [v1.1.10, English](en/releases/v1.1.10.md) · [v1.1.10, Russian](releases/v1.1.10.md)
 - [v1.1.9, English](en/releases/v1.1.9.md) · [v1.1.9, Russian](releases/v1.1.9.md)

@@ -15,8 +15,8 @@ class RenderTests(unittest.TestCase):
         data = {
             'up': True,
             'build': {'version': '1.1.11', 'python': '3.10.12'},
-            'server': {'running': True, 'cpu': 3.5, 'memory_mb': 210.4,
-                       'uptime_seconds': 3661, 'players': 2, 'max_players': 10},
+            'server': {'running': True, 'cpu': 3.5, 'cpu_normalized': 1.2, 'cores': 3,
+                       'memory_mb': 210.4, 'uptime_seconds': 3661, 'players': 2, 'max_players': 10},
             'time': {'module': True, 'available': True, 'frozen': False, 'day_length_seconds': 1800},
             'race': {'active': False, 'elapsed_seconds': 0},
             'modules': {'time': True, 'hud': False},
@@ -29,7 +29,8 @@ class RenderTests(unittest.TestCase):
 
     def test_metrics_and_types(self):
         text = prometheus.render(self.snapshot())
-        for name in ('ke_up', 'ke_build_info', 'ke_server_running', 'ke_server_cpu_percent',
+        for name in ('ke_up', 'ke_build_info', 'ke_server_running', 'ke_cpu_cores',
+                     'ke_server_cpu_percent', 'ke_server_cpu_normalized_percent',
                      'ke_server_memory_mb', 'ke_server_uptime_seconds', 'ke_players_online',
                      'ke_players_max', 'ke_time_module_enabled', 'ke_time_available',
                      'ke_time_frozen', 'ke_time_day_length_seconds', 'ke_race_active',
@@ -50,6 +51,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn('ke_time_frozen 0', text)
         self.assertIn('ke_time_module_enabled 1', text)
         self.assertIn('ke_server_cpu_percent 3.5', text)
+        self.assertIn('ke_cpu_cores 3', text)
+        self.assertIn('ke_server_cpu_normalized_percent 1.2', text)
         self.assertIn('ke_players_online 2', text)
         self.assertIn('ke_build_info{version="1.1.11",python="3.10.12"} 1', text)
         self.assertIn('ke_module_enabled{module="hud"} 0', text)

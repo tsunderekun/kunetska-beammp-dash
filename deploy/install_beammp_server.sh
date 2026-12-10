@@ -108,11 +108,13 @@ Description=BeamMP Server
 After=network.target
 
 [Service]
-Type=forking
+Type=simple
 User=$USER_NAME
 WorkingDirectory=$BEAMMP_DIR
-ExecStart=/usr/bin/screen -DmS $BEAMMP_SERVICE $BEAMMP_DIR/BeamMP-Server
+ExecStart=/usr/bin/screen -DmS $BEAMMP_SERVICE /bin/sh -c 'exec $BEAMMP_DIR/BeamMP-Server >/dev/null 2>&1'
 ExecStop=/usr/bin/screen -S $BEAMMP_SERVICE -X quit
+TimeoutStartSec=60
+TimeoutStopSec=120
 Restart=always
 RestartSec=5
 

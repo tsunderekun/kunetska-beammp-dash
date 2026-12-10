@@ -42,7 +42,7 @@ If `dashboard/vanilla_transmission.json` was not copied, the installer warns: th
 
 ## Moving old bundled music
 
-Releases before `v1.1.12` shipped the race, night, dynasty and mystery tracks inside `KunetskaEvents.zip`. The current release does not. To keep that music:
+Releases before `v1.1.13` shipped the race, night, dynasty and mystery tracks inside `KunetskaEvents.zip`. The current release does not. To keep that music:
 
 1. Take the old `KunetskaEvents.zip` from a backup or an old tag.
 2. Extract `art/sound/race/*.ogg`, `art/sound/ke_night.ogg`, `art/sound/ke_dynasty.ogg` and `art/sound/ke_mystery.ogg`.
@@ -139,7 +139,7 @@ The from-scratch installer reads a few more variables:
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.1.12
+git checkout v1.1.13
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
@@ -170,9 +170,21 @@ sudo systemctl restart beammp
 
 Restore the backup or the bundle snapshot before rolling back the code: `v1.0.0` no longer has the "System and access" tab. Restore overwrites files from the archive: `ServerConfig.toml`, `settings.txt`, `modules.json`, `modules.runtime`, `time_state.json` and the rest of the mod files. Files that were not in the archive stay on disk.
 
-If you only roll back the mod, a snapshot and a `beammp` restart are enough. Note that `install.sh` from `v1.0.0` copies the old `main.lua` but leaves `modules.json` alone: that tag does not have it, so the file from `v1.1.12` stays. The old server simply does not read it.
+If you only roll back the mod, a snapshot and a `beammp` restart are enough. Note that `install.sh` from `v1.0.0` copies the old `main.lua` but leaves `modules.json` alone: that tag does not have it, so the file from `v1.1.13` stays. The old server simply does not read it.
 
-In `v1.0.0` the dashboard has no `p0_backend.py` and no SQLite yet. After a code rollback the `kunetska.db` database stays on disk and does not bother the old dashboard; it is needed again when you return to `v1.1.12`. If the database does not open in the new version, restore a copy taken before the update.
+In `v1.0.0` the dashboard has no `p0_backend.py` and no SQLite yet. After a code rollback the `kunetska.db` database stays on disk and does not bother the old dashboard; it is needed again when you return to `v1.1.13`. If the database does not open in the new version, restore a copy taken before the update.
+
+## CPU
+
+`ps %cpu` on Linux counts per core: 100% is one full core, and three cores cap at 300%. The panel and `/metrics` show the raw value next to the share of all cores.
+
+BeamMP writes a lot to stdout. Left in the `screen` pty, the wrapper spends a noticeable share of a core relaying it. Our units send the server's stdout and stderr to `/dev/null`; BeamMP writes its own `Server.log`. The unit should look like this:
+
+```ini
+ExecStart=/usr/bin/screen -DmS beammp /bin/sh -c 'exec /path/to/BeamMP-Server >/dev/null 2>&1'
+```
+
+Use your own binary path. Then `sudo systemctl daemon-reload && sudo systemctl restart beammp`. A fresh `install_beammp_server.sh` creates the unit with this redirect.
 
 ## Check
 

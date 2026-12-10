@@ -330,6 +330,9 @@
       var charts = [ ['cpu', 'Процессор', '%', 'cpu'], ['mem_mb', 'ОЗУ сервера', 'MB', 'ram'], ['players', 'Игроки', '', 'players'] ];
       root.innerHTML = '<div class="p0-metrics-grid">' + charts.map(function (chart) {
         var key = chart[0], latest = data.latest || {}, max = data.max || {};
+        var cores = Math.max(1, Number(data.cores) || 1);
+        var coreWord = (function (n) { var m = n % 100, d = n % 10; return (m > 10 && m < 20) ? 'ядер' : d === 1 ? 'ядро' : (d >= 2 && d <= 4) ? 'ядра' : 'ядер'; })(cores);
+        var caption = p0T(chart[1]) + (key === 'cpu' ? ' (' + cores + ' ' + coreWord + ')' : '');
         var values = samples.map(function (sample) { return sample[key] === null || sample[key] === undefined ? NaN : Number(sample[key]); });
         var scale = Math.max(1, Number(max[key]) || 0);
         values.forEach(function (v) { if (isFinite(v)) scale = Math.max(scale, v); });
@@ -342,10 +345,14 @@
           return x.toFixed(2) + ',' + (46 - Math.max(0, v) / scale * 42).toFixed(2);
         }).filter(Boolean);
         if (points.length === 1) points.unshift(points[0]);
-        function value(v) { return v === null || v === undefined || !isFinite(Number(v)) ? '—' : String(v) + (chart[2] ? ' ' + chart[2] : ''); }
-        return '<div class="p0-metric p0-metric--' + chart[3] + '"><div class="p0-metric-caption">' + p0Esc(p0T(chart[1])) + '</div>' +
+        function value(v, raw) {
+          if (v === null || v === undefined || !isFinite(Number(v))) return '—';
+          if (key === 'cpu' && !raw) return Number(v) + ' % · ' + (Number(v) / cores).toFixed(1) + ' из ' + cores + ' ' + (cores === 1 ? 'ядра' : 'ядер');
+          return String(v) + (chart[2] ? ' ' + chart[2] : '');
+        }
+        return '<div class="p0-metric p0-metric--' + chart[3] + '"><div class="p0-metric-caption">' + p0Esc(caption) + '</div>' +
           '<div class="p0-metric-head"><span>' + p0Esc(p0T('Сейчас')) + ': <strong class="p0-metric-value" data-i18n-skip>' + p0Esc(value(latest[key])) + '</strong></span>' +
-          '<span class="p0-metric-max">' + p0Esc(p0T('Максимум')) + ': <span data-i18n-skip>' + p0Esc(value(max[key])) + '</span></span></div>' +
+          '<span class="p0-metric-max">' + p0Esc(p0T('Максимум')) + ': <span data-i18n-skip>' + p0Esc(value(max[key], true)) + '</span></span></div>' +
           '<svg viewBox="0 0 100 48" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + points.join(' ') + '"></polyline></svg>' +
           '<div class="p0-metric-axis"><span>' + p0Esc(p0T('30 минут назад')) + '</span><span>' + p0Esc(p0T('Сейчас (ось времени)')) + '</span></div></div>';
       }).join('') + '</div>';
