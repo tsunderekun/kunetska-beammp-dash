@@ -58,7 +58,7 @@ loadModuleFlags()
 
 local FALLBACK_POOL = {
     { model = "covet",     name = "Ibishu Covet",         configs = {} },
-    { model = "pessima",   name = "Ibishu Pessima (89)",  configs = {} },
+    { model = "pessima",   name = "Ibishu Pessima (1988-1991)", configs = {} },
     { model = "pigeon",    name = "Ibishu Pigeon",        configs = {} },
     { model = "wigeon",    name = "Ibishu Wigeon",        configs = {} },
     { model = "autobello", name = "Autobello Piccolina",  configs = {} },
@@ -66,7 +66,7 @@ local FALLBACK_POOL = {
     { model = "legran",    name = "Bruckell LeGran",      configs = {} },
     { model = "miramar",   name = "Ibishu Miramar",       configs = {} },
     { model = "sunburst2", name = "Hirochi Sunburst",     configs = {} },
-    { model = "vivace",    name = "Cherrier Vivace",      configs = {} },
+    { model = "vivace",    name = "Cherrier FCV",         configs = {} },
 }
 
 local FINISH_TIMEOUT_DEFAULT = 45
