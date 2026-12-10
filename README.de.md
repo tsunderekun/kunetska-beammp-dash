@@ -6,7 +6,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.1.3` — englische Oberfläche mit RU/DE/ES/PT-BR/FR/PL, lokale Dashboard-Benutzer mit Rollen, lokale Musikbibliothek und Korrekturen an der Roulette. Änderungen und Update: [docs/en/releases/v1.1.3.md](docs/en/releases/v1.1.3.md).
+Aktuelle Version: `v1.1.4` — Spielermoderation, Benachrichtigungen für Generic/Discord/Telegram mit SOCKS5-Proxy, CPU/RAM/Spieler-Diagramme für 30 Minuten und Mod-Versionsprüfung. Änderungen und Update: [docs/en/releases/v1.1.4.md](docs/en/releases/v1.1.4.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -38,7 +38,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
-| [Release v1.1.3](docs/en/releases/v1.1.3.md) | Sprachen, Benutzer, lokale Musik |
+| [Release v1.1.4](docs/en/releases/v1.1.4.md) | Moderation, Benachrichtigungen, Metriken, Mod-Versionen |
 
 ## Wichtig
 
