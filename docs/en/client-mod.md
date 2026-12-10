@@ -1,0 +1,108 @@
+**English** | [Русский](../client-mod.md)
+
+# Client mod and HUD
+
+The client `KunetskaEvents` is installed for players in `Resources/Client/KunetskaEvents.zip`. It draws the HUD, plays music, shows spheres and sends events such as race proposals to the server.
+
+## What is in the mod
+
+- `scripts/KunetskaEvents/modScript.lua` — entry point.
+- `lua/ge/extensions/kunetskaEvents.lua` — main logic.
+- `ui/modules/apps/KunetskaLeaderboard/` — HUD app.
+- `art/sound/` — sounds and optional race music.
+- `settings/inputmaps/keyboard_kunetska.diff` — boost binding.
+- `lua/ge/extensions/core/input/actions/kunetska.json` — the `kunetska_boost` action.
+
+## HUD leaderboard
+
+The `KunetskaLeaderboard` app shows place, derby points or distance, time and penalty in a race. It updates once per second; distance is measured along the route, not in a straight line.
+
+The format chip, the ready-check window and the reset counter live in it too. These are separate `Kunetska*` events inside one app; there is no separate app per badge.
+
+The HUD is added through the game HUD app menu in the Gameplay category. At the race start the mod adds it to the player's current layout if the app is not there yet.
+
+## Time
+
+The clock lives on the server: `base_todo`, `base_epoch`, `day_length` and `frozen`. ChronosMP is not needed for this and is not part of the core. The server stores state in `time_state.json` next to `main.lua`, so time survives a restart.
+
+The client accepts `ke_time_sync` and sets the time through `ge_utils.setTimeOfDay` and `core_environment.setTimeOfDay`, passing `play` and `dayLength`. While frozen `play=false`, otherwise `true`. Allowed day lengths: 900, 1800, 7200 and 86400 seconds. If applying fails, the client does not consider the sync successful and repeats the request.
+
+`ke_time_request` goes to the server on extension load, after the mission start, and with retries every 3 seconds. The server answers with the current computed time. It also sends a sync on player join, on `GO`, after a restart and on a dashboard command. After a map change the client requests time again through `onClientStartMission`.
+
+## Race format
+
+The format arrives as the `ke_race_format` event and is shown as a chip in the HUD header. Labels: "СПРИНТ", "ХИТ+ФИНАЛ", "ДРАГ", "РАЛЛИ", "ДЕРБИ", "ВОСЬМЁРКА" (sprint, heat+final, drag, rally, derby, figure eight). An unknown value simply hides the chip.
+
+The dashboard selects `sprint`, `rally`, `drag` and `derby`. The chip knows `heat_final` and `figure8`, but the server does not start them yet: that is P3. For `drag` the chip shows "ДРАГ", and the finish is set by hand or by a preset — there is no automatic short-distance geometry.
+
+## Ready check
+
+Ready-check is a separate phase before `ke_prepare`. It is off by default: old clients do not confirm readiness and would otherwise block the start. It is enabled in the dashboard.
+
+The server sends `ke_ready_check` with the payload `race_id|deadline_epoch|ready_count|total|required`. The HUD shows a timer, a "ready N/M" counter and "Готов" / "Не готов" (ready / not ready) buttons. The vote goes out as the `ke_ready` event (`race_id|1` or `race_id|0`), and it can be changed until the deadline. The server counts the result: everyone ready means an immediate start, on timeout those not ready are dropped, and with fewer than two ready the race is cancelled.
+
+The HUD only mirrors state. If the client did not understand the event or the HUD is not installed, it simply does not vote and drops on timeout. The overlay closes on `ke_stop` and `ke_prepare`.
+
+## Reset limit
+
+The server sends `ke_fairness_reset` with the payload `resets|limit|action`. The HUD shows a "resets N/limit" counter, and on `warn` and `dq` a short notice. With `limit=0` the rule is off, the counter and notice are hidden.
+
+Only server resets during a race count. The start grace, sphere windows and checkpoint repair do not count toward the limit. After exceeding it the server disqualifies the player once and sends `dq`.
+
+## Checkpoint evidence
+
+When checkpoints are enabled, after every actual pass the client sends `ke_cp` with the payload `index|total`. The server stores progress and writes a `cut` incident if the index skipped one. This does not block the finish: evidence only records the gap. Duplicates and old indexes are ignored.
+
+A separate `ke_cut` remains the signal of a finish attempt without checkpoints and is written once per race.
+
+## Music
+
+The current release ships no audio. The race playlist is an optional local set: tracks in `art/sound/race/` from a separate client mod or uploaded through the dashboard (Mods → Race music), which builds `KunetskaMusic.zip`. An empty folder is a normal state: races run without music and the HUD shows that there are no tracks.
+
+With tracks present, music plays from the `GO` signal to the finish. Track order is shuffled by the race seed, so every player hears the same track. Tracks change automatically.
+
+Music goes through HTML5 audio in the HUD app (CEF), so the interior filter does not touch it. Night and "Dynasty" can use optional local `ke_night` and `ke_dynasty` tracks; without them the time-of-day effect still runs, just silently.
+
+Volume is adjusted with the `♪` slider in the leaderboard and saved between sessions. A mute button is next to it. During the night sphere the music is lowered. When the local player finishes, the track does not stop: music plays until the race ends for everyone.
+
+## Boost
+
+A player who falls behind accumulates up to three charges. The "БУСТ" (boost) panel sits at the bottom left: a button, three indicators and a charge bar. The button spends a charge and gives a forward burst; an empty reserve answers "Нет зарядов буста".
+
+By default boost is bound to `T`. It is a separate `keyboard_kunetska.diff` and does not overwrite the user's `keyboard.diff`. The key is changed in the controls settings, the action is called `Kunetska Boost`.
+
+## Race proposal
+
+In the waiting state or after the finish the HUD has a "Propose race" button. It sends `ke_propose_race` to the server, and every player gets a voting window with the author's name, a timer and counters.
+
+The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
+
+## Sounds and notifications
+
+The `ke_*.wav` sounds live in `art/sound/`. If a file is missing, the mod falls back to a built-in sound. On-screen messages and markers are drawn in the HUD.
+
+## Install and update
+
+The installer builds the zip from `scripts`, `lua`, `art`, `ui` and `settings` and puts it in `Resources/Client/KunetskaEvents.zip`. There are no separate archives per module: the client always gets one zip.
+
+After a mod update, restart `beammp` and tell players to reconnect. The server serves the zip on join; until a player reconnects, they keep the old HUD.
+
+If the HUD does not appear, check that the zip is on the server and ask the player to reconnect after the restart.
+
+## LuaJIT limits
+
+Client Lua runs under LuaJIT with hard limits: no more than 200 top-level `local` declarations and no more than 60 upvalues per function. The `kunetskaEvents.lua` file is checked by a script:
+
+```bash
+python scripts/check_lua_limits.py
+```
+
+The script counts top-level `local` declarations, estimates upvalues per function and runs the compile through `lupa.luajit21`. Tests: `python -m unittest scripts.tests.test_check_lua_limits -v`.
+
+Add new state as table fields (`racePath`, `freeRoam`, `raceMusic`, `M`), not new `local` declarations. Otherwise the limit is easy to hit.
+
+## See also
+
+- [Races, derby and spheres](events.md)
+- [In-game commands](commands.md)
+- [Installation](installation.md)

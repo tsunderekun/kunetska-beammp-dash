@@ -45,7 +45,7 @@ secure_filename = safe_clean_filename
 # Mod archives that ship with the server/plugins.  They can be listed and
 # downloaded, but never toggled, deleted, restored or overwritten through the
 # dashboard.
-PROTECTED_MOD_FILES = frozenset({'beammp.zip', 'chronosmp.zip', 'kunetskaevents.zip'})
+PROTECTED_MOD_FILES = frozenset({'beammp.zip', 'chronosmp.zip', 'kunetskaevents.zip', 'kunetskamusic.zip'})
 
 _TRUE_STRINGS = frozenset({'1', 'true', 'on', 'yes'})
 
@@ -286,11 +286,15 @@ def dashboard_guard():
         if origin:
             try:
                 if urlparse(origin).netloc != request.host:
+                    if request.path.startswith('/api/audio/'):
+                        return jsonify({'success': False, 'error': 'Cross-origin request rejected', 'code': 'cross_origin'}), 403
                     if request.path.startswith('/api/p0/'):
                         return jsonify({'success': False, 'error': 'Cross-origin request rejected',
                                         'code': 'cross_origin', 'details': {}}), 403
                     return jsonify({'error': 'Cross-origin request rejected'}), 403
             except Exception:
+                if request.path.startswith('/api/audio/'):
+                    return jsonify({'success': False, 'error': 'Bad Origin', 'code': 'cross_origin'}), 403
                 if request.path.startswith('/api/p0/'):
                     return jsonify({'success': False, 'error': 'Bad Origin',
                                     'code': 'cross_origin', 'details': {}}), 403
@@ -301,17 +305,25 @@ def dashboard_guard():
     if request.path.startswith('/static/'):
         return None
     username = session.get('user')
+    if username and ((session.get('auth_type') == 'local' and not local_user_enabled(username)) or
+                     (session.get('auth_type') != 'local' and local_user_exists(username))):
+        session.clear()
+        username = None
     if username:
         if (request.method in ('POST', 'PUT', 'PATCH', 'DELETE')
                 and request.endpoint != 'logout'
                 and not request.path.startswith('/api/p0/')):
             if user_role(username) not in ('admin', 'operator'):
                 message = 'Operator or admin role required'
+                if request.path.startswith('/api/audio/'):
+                    return jsonify({'success': False, 'error': message, 'code': 'forbidden'}), 403
                 if request.path.startswith('/api/'):
                     return jsonify({'success': False, 'error': message}), 403
                 return message, 403
         return None
     if request.path.startswith('/api/'):
+        if request.path.startswith('/api/audio/'):
+            return jsonify({'success': False, 'error': 'Unauthorized', 'code': 'unauthorized'}), 401
         if request.path.startswith('/api/p0/'):
             return jsonify({'success': False, 'error': 'Unauthorized',
                             'code': 'unauthorized', 'details': {}}), 401
@@ -351,6 +363,8 @@ def dashboard_error_handler(exc):
     if isinstance(exc, HTTPException):
         code = exc.code or 500
         if request.path.startswith('/api/'):
+            if request.path.startswith('/api/audio/'):
+                return jsonify({'success': False, 'error': exc.description or exc.name, 'code': 'http_error'}), code
             if request.path.startswith('/api/p0/'):
                 return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error',
                                 'code': 'http_error', 'details': {}}), code
@@ -360,6 +374,8 @@ def dashboard_error_handler(exc):
         app.logger.exception('Unhandled exception on %s %s', request.method, request.path)
     except Exception:
         pass
+    if request.path.startswith('/api/audio/'):
+        return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error'}), 500
     return jsonify({'error': 'Internal server error'}), 500
 
 BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
@@ -1236,16 +1252,17 @@ def login():
 
         if locked:
             error = f'Слишком много попыток. Повторите через {locked} сек.'
-        elif username not in DASHBOARD_ALLOWED_USERS:
-            _record_login_failure(ip)
-            error = 'Неверный логин или пароль.'
-        elif _pam_authenticate(username, password):
-            session.clear()
-            session['user'] = username
-            session.permanent = True
-            _login_failures.pop(ip, None)
-            return redirect(_safe_next(request.args.get('next') or request.form.get('next')))
         else:
+            local = local_authenticate(username, password)
+            authenticated = local if local is not None else (
+                username in DASHBOARD_ALLOWED_USERS and _pam_authenticate(username, password))
+            if authenticated:
+                session.clear()
+                session['user'] = username
+                session['auth_type'] = 'local' if local is not None else 'pam'
+                session.permanent = True
+                _login_failures.pop(ip, None)
+                return redirect(_safe_next(request.args.get('next') or request.form.get('next')))
             _record_login_failure(ip)
             error = 'Неверный логин или пароль.'
 
@@ -4560,9 +4577,9 @@ def announce_calendar_event(event):
 # P0 storage, RBAC and maintenance APIs. Registration is isolated so existing
 # dashboard routes and response shapes remain unchanged.
 try:
-    from .p0_backend import register_p0_routes, user_role
+    from .p0_backend import register_p0_routes, user_role, local_authenticate, local_user_enabled, local_user_exists
 except ImportError:
-    from p0_backend import register_p0_routes, user_role
+    from p0_backend import register_p0_routes, user_role, local_authenticate, local_user_enabled, local_user_exists
 
 _DASHBOARD_ALLOWED_USERS_ORDERED = [
     item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
@@ -4578,7 +4595,88 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     start_event_action=start_race_event_action,
                     send_events_cmd=send_events_cmd,
                     events_state_path=EVENTS_STATE_PATH,
-                    announce_event=announce_calendar_event)
+                     announce_event=announce_calendar_event)
+
+try:
+    from .audio_store import AudioStore, AudioError
+except ImportError:
+    from audio_store import AudioStore, AudioError
+
+audio_store = AudioStore(os.path.join(_DASHBOARD_DIR, 'data', 'audio'), MODS_DIR)
+
+
+def _audio_error(exc):
+    return jsonify({'success': False, 'error': str(exc), 'code': exc.code}), exc.status
+
+
+def _audio_json():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise AudioError('Expected a JSON object', 'invalid_request')
+    return data
+
+
+def _audio_admin():
+    if user_role(session.get('user')) != 'admin':
+        raise AudioError('Admin role required', 'forbidden', 403)
+
+
+def _audio_restart(value):
+    if _as_bool(value):
+        run_beammp_service('restart')
+
+
+@app.route('/api/audio/tracks', methods=['GET', 'POST'])
+def api_audio_tracks():
+    try:
+        if request.method == 'GET':
+            return jsonify(success=True, **audio_store.list())
+        upload = request.files.get('file')
+        if upload is None or not upload.filename:
+            raise AudioError('File is required', 'missing_file')
+        record, result = audio_store.add(upload.stream, upload.filename, request.form.get('target'),
+                                         request.form.get('title', ''), _as_bool(request.form.get('replace')))
+        _audio_restart(request.form.get('restart'))
+        return jsonify(success=True, track=record, empty=result['empty'], restart_required=result['changed'])
+    except AudioError as exc:
+        return _audio_error(exc)
+
+
+@app.post('/api/audio/tracks/delete')
+def api_audio_delete():
+    try:
+        _audio_admin()
+        data = _audio_json()
+        result = audio_store.delete(data.get('id'))
+        _audio_restart(data.get('restart'))
+        return jsonify(success=True, empty=result['empty'])
+    except AudioError as exc:
+        return _audio_error(exc)
+
+
+@app.post('/api/audio/library/rebuild')
+def api_audio_rebuild():
+    try:
+        data = _audio_json() if request.data else {}
+        result = audio_store.rebuild()
+        _audio_restart(data.get('restart'))
+        return jsonify(success=True, empty=result['empty'], zip=result['zip'], restart_required=result['changed'])
+    except AudioError as exc:
+        return _audio_error(exc)
+
+
+@app.post('/api/audio/library/clear')
+def api_audio_clear():
+    try:
+        _audio_admin()
+        data = _audio_json()
+        if data.get('confirm') != 'clear':
+            raise AudioError('Confirmation must be clear', 'confirmation_required')
+        result = audio_store.clear()
+        _audio_restart(data.get('restart'))
+        return jsonify(success=True, empty=result['empty'])
+    except AudioError as exc:
+        return _audio_error(exc)
 
 
 if __name__ == '__main__':

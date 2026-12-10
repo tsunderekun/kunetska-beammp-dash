@@ -1,3 +1,5 @@
+**Русский** | [English](en/installation.md)
+
 # Установка
 
 Нужен Linux-сервер с BeamMP Server. Установщики рассчитаны на Debian и Ubuntu: они используют `apt-get`, `systemd` и `screen`.
@@ -29,10 +31,10 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 ## Что делает install.sh
 
 1. Ставит пакеты `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
+2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
 4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
-5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`.
+5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`. Аудио туда не входит. Отдельный `KunetskaMusic.zip` собирает панель, когда в неё загружают треки.
 6. Добавляет sudoers-правило на `systemctl start`, `stop` и `restart` для сервиса BeamMP.
 7. Создаёт и запускает `beammp-dashboard.service`.
 
@@ -47,9 +49,11 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, профили, сезоны, пресеты, календарь, роли и аудит |
 | `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server` |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
+| `DASHBOARD_DIR/data/audio/` | загруженные треки и `manifest.json` |
 | `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
+| `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | собранный музыкальный клиентский мод, пересобирается из манифеста |
 
 `modules.runtime` — простая проекция `modules.json` для Lua. Если файла нет, сервер считает все модули включёнными. Править его вручную не нужно: toggle в панели перезаписывает файл вместе с манифестом.
 
@@ -78,6 +82,12 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 ```
 
 Секрет сессии создаётся автоматически в `.dashboard_secret` в папке панели и не попадает в git.
+
+### Локальные пользователи панели
+
+Администратор может создавать учётные записи только для панели: «Система» → «Доступ» → «Пользователи». Это не системные аккаунты Linux: пароль хранится хешем в `kunetska.db`. Роли: `admin`, `operator` и `viewer`. Локальному пользователю не нужен `DASHBOARD_ALLOWED_USERS`, потому что его явно создал администратор. Если локальный пользователь совпадает по имени с PAM-аккаунтом, проверяется локальный пароль, а PAM не используется. Отключённая или удалённая запись теряет сессию на следующем запросе. Последнего включённого администратора нельзя удалить или понизить, и никто не может удалить собственную запись.
+
+Локальные пользователи — вторая дверь, а не замена PAM. Системный аккаунт оставляй для доступа к серверу, локальные заводи для тех, кому нужна только панель.
 
 ## Переменные окружения
 
@@ -114,7 +124,7 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.1.0   # если тега ещё нет — git checkout main
+git checkout v1.1.3
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
@@ -145,9 +155,9 @@ sudo systemctl restart beammp
 
 Восстанови backup или bundle snapshot до отката кода: в `v1.0.0` вкладки «Система и доступ» уже нет. Восстановление перезаписывает файлы из архива: `ServerConfig.toml`, `settings.txt`, `modules.json`, `modules.runtime`, `time_state.json` и остальные файлы мода. Файлы, которых в архиве не было, остаются на диске.
 
-Если откатываешь только мод, хватит snapshot и рестарта `beammp`. Учти, что `install.sh` из `v1.0.0` копирует старый `main.lua`, но `modules.json` не трогает: в том теге его нет, поэтому файл от `v1.1.0` останется. Старый сервер его просто не читает.
+Если откатываешь только мод, хватит snapshot и рестарта `beammp`. Учти, что `install.sh` из `v1.0.0` копирует старый `main.lua`, но `modules.json` не трогает: в том теге его нет, поэтому файл от `v1.1.3` останется. Старый сервер его просто не читает.
 
-В `v1.0.0` панели `p0_backend.py` и SQLite ещё нет. После отката кода база `kunetska.db` остаётся на диске и не мешает старой панели; она снова понадобится при возврате на `v1.1.0`. Если база не открывается в новой версии, верни копию, снятую до обновления.
+В `v1.0.0` панели `p0_backend.py` и SQLite ещё нет. После отката кода база `kunetska.db` остаётся на диске и не мешает старой панели; она снова понадобится при возврате на `v1.1.3`. Если база не открывается в новой версии, верни копию, снятую до обновления.
 
 ## Проверка
 

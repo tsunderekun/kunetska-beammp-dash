@@ -1,0 +1,115 @@
+**English** | [Русский](../dashboard.md)
+
+# Web dashboard
+
+The Flask dashboard controls the BeamMP server: it shows state, switches power, reads logs, sends chat and configures events. It is built for a local network and protected by login.
+
+You do not need to publish port `8080`. If you need outside access, put a TLS proxy in front.
+
+## Login
+
+System Linux accounts are checked through PAM. A session lives 12 hours. There is brute-force protection, an `Origin` check for CSRF and security headers.
+
+Only the `ladmin` user is allowed by default. The list is set with `DASHBOARD_ALLOWED_USERS`. Details and PAM setup are in [installation.md](installation.md).
+
+An admin can add panel-only users with roles at System → Access → Users. The roles are `admin`, `operator` and `viewer`. The password is stored as a hash in `kunetska.db`; these accounts are not Linux users. A local account does not need `DASHBOARD_ALLOWED_USERS`. If a local account has the same name as a PAM account, the local password wins.
+
+## Status
+
+The main page shows whether the process is alive, who is online, the current map and race phase, uptime, and CPU, RAM and disk usage.
+
+Power buttons change state as needed: start, stop and restart `beammp`. Before acting, the dashboard shows a confirmation with the player count.
+
+## Logs and console
+
+The log renders append-only so scrolling is not disturbed. Search runs over the last 150 lines and shows the match count. There is pause, command history and echo. The indicator shows `LIVE`, `ПАУЗА` (paused) or `НЕТ СВЯЗИ` (no connection). You can send commands to the BeamMP console from the dashboard.
+
+## Chat
+
+The chat tab collects `[CHAT]` lines from `Server.log`, splits them into author, time and text, and lets you send messages and announcements as the server. Messages sent from the dashboard are not duplicated.
+
+## Events
+
+The "Events" tab starts races and derbies, selects participants, and configures the car pool, format and rules. Status and start are on top, collapsible rules, presets and the calendar below. Before the start the server checks online players, the pool and the finish. A separate button stops the race.
+
+Presets save the current rule set and let you apply it or start it right away. Presets live in SQLite and go through the same checks as a normal pool save.
+
+The "Race now" button applies the selected preset and immediately queues the race. The calendar stores future events: time, preset, announcement, status `pending` / `started` / `missed` / `error`. The scheduler checks the calendar every 30 seconds and does not start a second race over an active one.
+
+The rules set a reset limit: `0` disables the rule, `1–5` is the allowed count, the default is `2`. After exceeding it the player is disqualified. The rule is described in [contracts/fairness-reset.md](../contracts/fairness-reset.md).
+
+The same place enables a ready-check before the start: 30 seconds to confirm, players who are not ready are dropped. It is off by default so old clients do not block the race. Contract: [contracts/ready-check.md](../contracts/ready-check.md).
+
+The full description of modes, formats, rules and spheres is in [events.md](events.md).
+
+## Modules
+
+The "Modules" tab shows the `KunetskaEvents` registry: dependencies, versions, state and restart policy. Today `powerups` and `history` can actually be turned off. `time`, `hud`, `race` and `admin` are marked "Always on": there is no runtime gate for them, and `admin` is not gated on purpose.
+
+A toggle writes `modules.json` and `modules.runtime`. `powerups` applies after a BeamMP restart, `history` applies immediately without a restart: ingest stops, History endpoints return 409, data and offset are kept. Player reconnects are only needed when the client bundle changes. The flag contract is in [contracts/modules-runtime.md](../contracts/modules-runtime.md).
+
+## History and seasons
+
+The "History and seasons" tab shows recent races: format, winner, participants, time and stop reason. The same tab has the season table, player profiles with best times, and incidents in one card with "Feed" and "Table" modes.
+
+The "Analytics" card computes KPIs for 7/30/90 days: races, average duration, sessions, retention, incidents per race, DNF/DQ, formats and leaders. Retention is computed for 7 and 30 days only. The metrics are live and use existing tables; the API itself reports the limits of each calculation.
+
+History is read from SQLite. Incidents come from the server NDJSON log, so contacts, resets, cuts and DQ survive a dashboard restart. The log grows to 8 MB, then moves to `events.ndjson.1`. Rotation happens only between races so a `race_start` / `race_end` pair stays in one file.
+
+## System and access
+
+The "System and access" tab is split into three groups: "State", "Releases and files", "Access". The first has failures, backups and restart/backup schedules. The second has bundle versions, snapshot/rollback and a shared table of client mods with integrity. The third has `admin` / `operator` / `viewer` roles and audit.
+
+Crash-loop events and pre-crash snapshots are shown separately: config, KunetskaEvents settings, mod manifest and log tail. There is a mod integrity baseline: `ok`, `changed`, `missing`, `unknown`.
+
+Bundle versions are managed there too: the current version and hashes of `main.lua`, `modules.json`, `settings.txt` and the client zip. You can take a manual snapshot, roll back to it and delete an old snapshot. There are no automatic update downloads.
+
+A viewer gets read-only access. Mutations require `operator` or `admin`, and roles, baseline and restore require `admin`.
+
+## Maps and time
+
+The map is picked with a preview. Time of day is set through `KunetskaEvents`: the server sends `ke_time_sync`, clients apply the time, `play` and `dayLength`. ChronosMP is not needed.
+
+Time can be frozen and unfrozen, the day length can be set (900 / 1800 / 7200 / 86400 seconds, default 1800), and clients can be force-synced. Large time jumps require confirmation. The time base and settings survive a server and dashboard restart.
+
+The `time` module is not gated yet: time always works, the dashboard options only change its state. The contract and fields are in [contracts/time-v2.md](../contracts/time-v2.md).
+
+## Mods and plugins
+
+Mods and plugins are enabled and disabled as a list. You can upload a `.zip`, make a backup, sync a folder through a diff, and clear the player cache through a `.bat`.
+
+Map and mod previews come from zip mods, stock maps and cars. If there is no image, an SVG placeholder is shown. The preview cache lives in `dashboard/cache/previews/` and is not committed.
+
+### Local music
+
+The “Race music” card in the mods tab is a local library. It accepts `.ogg` and `.mp3` files, up to 60 MB each and 400 MB total. Tracks are stored in `dashboard/data/audio/` and packed into a separate client mod, `Resources/Client/KunetskaMusic.zip`.
+
+- `Заезды` becomes `art/sound/race/race_NN.<ext>`; the playlist plays in upload order.
+- `Ночь`, `Династия` and `Сфера ???` become `art/sound/ke_night.<ext>`, `ke_dynasty.<ext>` and `ke_mystery.<ext>`; one track per slot, a second upload replaces it.
+- The archive is rebuilt from the manifest and never edited in place. Deleting the last track removes the zip.
+- Upload and rebuild need `operator`; delete and clear need `admin`.
+- Players must reconnect to receive the new zip. The panel does not restart BeamMP unless `restart=true` is sent explicitly.
+
+No audio ships with the repository. The night and dynasty effects work without a track; the race HUD shows `♪ нет треков` instead of a broken player.
+
+## Radars and statistics
+
+The radar tab stores speed cameras and records. A crash kill-feed and statistics are shown separately: mileage, top speed, crash count.
+
+## Mobile version
+
+On a narrow screen the sidebar moves off the edge and a top bar appears. Tables and forms reflow for the phone.
+
+The sidebar has a RU/EN switch. It translates only the navigation and the page title, and the choice is saved in the browser. Forms, tables, HUD and server messages still stay in Russian.
+
+## Styling
+
+The palette, buttons, badges, meters and forms live in `dashboard/static/css/tokens.css`. New elements should use these tokens so the dashboard does not drift in color.
+
+## See also
+
+- [Installation and authorization](installation.md)
+- [Races, derby and spheres](events.md)
+- [UI audit](ui-audit.md)
+- [Release v1.1.0](../releases/v1.1.0.md) (Russian)
+- [Roadmap](roadmap.md)

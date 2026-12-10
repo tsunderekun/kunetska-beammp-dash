@@ -1,0 +1,68 @@
+**English** | [Русский](../commands.md)
+
+# In-game commands
+
+Commands are typed into the BeamMP chat. Some of them check admin rights if the server can determine the player's rank. When the rank is unavailable, a rate limit works instead: one attempt per 5 seconds per command.
+
+Modules, presets, the event calendar, time of day and the reset limit are configured in the dashboard, not in chat. The dashboard writes commands to `/tmp/kunetska_events_cmd.txt`, and the server reads the file every 500 ms. There are no chat commands for these settings.
+
+Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There is no separate chat command for it either.
+
+## Races and derby
+
+| Command | What it does |
+|---|---|
+| `/setfinish` | Sets the finish at the current position. Works while waiting and after the finish |
+| `/randomfinish`, `/rf` | Picks a random finish on the map |
+| `/roll` | Spins the car roulette without starting a race |
+| `/roulette`, `/race` | Starts a race with the roulette car |
+| `/derby` | Starts a derby |
+| `/randomderby` | Picks a random finish and starts a derby |
+| `/auto` | Auto mode: the server picks a race or a derby |
+| `/stoprace` | Stops the current race or event |
+| `/dnf`, `/surrender`, `/leave` | Gives up in the current race or duel |
+
+`/setfinish` is available to everyone. `/stoprace`, `/randomfinish`, `/rf`, `/auto`, `/derby` and `/addradar` check for admin.
+
+## Leaderboard and statistics
+
+| Command | What it does |
+|---|---|
+| `/top`, `/records`, `/lb` | Sends the leaderboard to the sender |
+| `/top all` | Sends the leaderboard to all players |
+| `/stats` | Shows session statistics |
+| `/rhelp` | Shows help for event commands |
+
+## Radars
+
+| Command | What it does |
+|---|---|
+| `/addradar Name` | Places a speed camera at the current position |
+| `/delradar ID` | Deletes a radar by number |
+| `/radars` | Shows the radar list and records |
+
+## Mini-games
+
+| Command | What it does |
+|---|---|
+| `/potato`, `/hunt` | Starts hot potato for 45 seconds |
+| `/stoppotato` | Stops potato |
+| `/duel Nick` | Challenges a player to a 1×1 duel, the invite lives 30 seconds |
+| `/accept` | Accepts a duel |
+| `/decline` | Declines a duel |
+
+## Server console
+
+These commands are sent to the BeamMP console, not to chat:
+
+| Command | What it does |
+|---|---|
+| `ke-roll` | Car roulette |
+| `ke-start` | Starts an event |
+| `ke-stop` | Stops an event |
+
+## See also
+
+- [Races, derby and spheres](events.md)
+- [Web dashboard](dashboard.md)
+- [Client mod and HUD](client-mod.md)

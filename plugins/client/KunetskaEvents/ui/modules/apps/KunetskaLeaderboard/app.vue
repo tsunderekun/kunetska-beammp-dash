@@ -121,6 +121,11 @@
         @click="onMusicHintClick"
       >нажми, чтобы включить музыку</button>
     </div>
+    <div
+      v-else-if="musicNoTracks"
+      class="kl-music kl-music-empty"
+      title="Локальный плейлист не найден: добавь треки в art/sound/race"
+    >♪ нет треков</div>
   </div>
 
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
@@ -435,10 +440,16 @@ function loadMusicState() {
           musicRetryTimer = null
           loadMusicState()
         }, 1000)
+      } else {
+        // The probe budget is spent and the folder is still empty: this is the
+        // settled no-tracks state, not a loading state. A later KunetskaMusic
+        // start or remount re-probes and can turn it back off.
+        musicNoTracks.value = true
       }
       return
     }
     musicRetry = 0
+    musicNoTracks.value = false
     engineLua('ke_uiGetMusicVolume()', (vol) => {
       const volume = Number(vol)
       if (Number.isFinite(volume)) {
@@ -469,6 +480,11 @@ const resultVisible = ref(false)
 const musicVolume = ref(65)
 const musicMuted = ref(false)
 const musicAvailable = ref(false)
+// Settled "empty playlist" state: the probe budget is spent and Lua confirmed
+// there is no local race playlist. The HUD then shows one compact muted line
+// instead of dead controls. It stays false during the probe (extension may
+// still be loading) so the line never flashes on a normal install.
+const musicNoTracks = ref(false)
 // Autoplay policy hint: shown only while the browser refuses to start the
 // soundtrack before the first gesture. It never blocks game input.
 const musicHintVisible = ref(false)
@@ -1249,7 +1265,7 @@ function musicBlobType(path) {
   if (lower.endsWith('.wav')) return 'audio/wav'
   if (lower.endsWith('.flac')) return 'audio/flac'
   if (lower.endsWith('.m4a') || lower.endsWith('.aac')) return 'audio/mp4'
-  // The race soundtrack ships as ogg vorbis.
+  // The optional local race playlist is normally ogg vorbis; mp3 also works.
   return 'audio/ogg'
 }
 
@@ -1514,6 +1530,7 @@ function startRaceMusic(payload) {
 
   readMusicGain(payload)
   if (musicAvailable.value === false) musicAvailable.value = true
+  musicNoTracks.value = false
   syncMusicHud()
   applyMusicGain()
 
@@ -1568,6 +1585,14 @@ function applyMusicEvent(payload) {
     }
     case 'stop':
       stopRaceMusic()
+      break
+    case 'empty':
+      // Lua rescanned and the optional playlist is gone: drop the player and
+      // swap the controls for the compact no-tracks state instead of leaving
+      // a dead slider on screen. A later start brings everything back.
+      stopRaceMusic()
+      musicAvailable.value = false
+      musicNoTracks.value = true
       break
     case 'volume':
       readMusicGain(payload)
@@ -2383,6 +2408,14 @@ onUnmounted(() => {
 .kl-music-hint:hover {
   opacity: 1;
   text-decoration: underline;
+}
+
+/* Settled no-playlist state: one compact line, no controls, no pointer trap. */
+.kl-music-empty {
+  pointer-events: none;
+  font-size: 0.6rem;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.35);
 }
 
 /* ===== Race intro: centred car name + Forza-style class card ===== */

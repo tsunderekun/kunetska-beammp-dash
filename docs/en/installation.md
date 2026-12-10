@@ -1,0 +1,183 @@
+**English** | [Русский](../installation.md)
+
+# Installation
+
+You need a Linux server with BeamMP Server. The installers target Debian and Ubuntu: they use `apt-get`, `systemd` and `screen`.
+
+## If BeamMP Server is already installed
+
+```bash
+git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
+cd beammp-suite
+bash deploy/install.sh ~/beammp ~/beammp-dashboard
+sudo systemctl restart beammp
+```
+
+The first argument is the BeamMP directory, the second is the dashboard directory. If you omit them, the installer uses `~/beammp` and `~/beammp-dashboard`.
+
+## Install from scratch
+
+```bash
+git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
+cd beammp-suite
+BEAMMP_AUTH_KEY="your_key_from_keymaster" WITH_DASHBOARD=1 \
+  bash deploy/install_beammp_server.sh ~/beammp
+```
+
+The script downloads the latest BeamMP Server release, creates `ServerConfig.toml`, a systemd unit, and opens the port in ufw if it is active. With `WITH_DASHBOARD=1` it then calls `deploy/install.sh` and installs the dashboard with mods.
+
+Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboard and mods later with plain `install.sh`.
+
+## What install.sh does
+
+1. Installs the packages `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
+2. Copies the dashboard to `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, templates, static files (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` and previews), `vendor/tomli` for Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` and `scripts/verify_ui.py`.
+3. Creates a virtual environment with `--system-site-packages` so the system `python3-pam` is visible, then installs the dependencies.
+4. Copies the server mod to `Resources/Server/KunetskaEvents/`: `main.lua` and `modules.json`. The installer does not create `modules.runtime`: the dashboard writes it.
+5. Builds the client zip from `scripts`, `lua`, `art`, `ui` and `settings` into `Resources/Client/KunetskaEvents.zip`. No audio is bundled. A separate `KunetskaMusic.zip` is built by the dashboard when tracks are uploaded.
+6. Adds a sudoers rule for `systemctl start`, `stop` and `restart` on the BeamMP service.
+7. Creates and starts `beammp-dashboard.service`.
+
+If `dashboard/vanilla_transmission.json` was not copied, the installer warns: the transmission filter then accepts every config.
+
+## Data and state
+
+The installer copies code over the old directory and does not delete accumulated data. What lives next to it:
+
+| Path | What is there |
+|---|---|
+| `DASHBOARD_DIR/data/kunetska.db` | SQLite: race history, profiles, seasons, presets, calendar, roles and audit |
+| `DASHBOARD_DIR/backups/` | archives of `ServerConfig.toml` and `Resources/Server` |
+| `DASHBOARD_DIR/data/bundle_snapshots/` | manual snapshots of `main.lua`, `modules.json`, `settings.txt` and the client zip |
+| `DASHBOARD_DIR/data/audio/` | uploaded music files and `manifest.json` |
+| `DASHBOARD_DIR/.dashboard_secret` | session secret |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | module runtime flags, written by the dashboard |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |
+| `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | generated music client mod, rebuilt from the audio manifest |
+
+`modules.runtime` is a simple projection of `modules.json` for Lua. If the file is missing, the server treats every module as enabled. You do not need to edit it by hand: a toggle in the dashboard rewrites the file together with the manifest.
+
+`kunetska.db` is created on the first dashboard start. The path can be overridden with `KUNETSKA_DB_PATH`, the backup directory with `KUNETSKA_BACKUPS_DIR`. Both variables go into `beammp-dashboard.service` if you need another path.
+
+## Authorization
+
+The dashboard checks system Linux accounts through PAM. The module comes from the `python3-pam` package:
+
+```bash
+sudo apt install python3-pam
+```
+
+Only `ladmin` is allowed by default. The user list is set in `beammp-dashboard.service`:
+
+```ini
+Environment=DASHBOARD_ALLOWED_USERS=ladmin,otheruser
+```
+
+Additional parameters:
+
+```ini
+Environment=DASHBOARD_PAM_SERVICE=login
+Environment=DASHBOARD_SECRET=<long_random_key>
+Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secret
+```
+
+The session secret is created automatically in `.dashboard_secret` in the dashboard directory and is not committed to git.
+
+### Local panel users
+
+An admin can create panel-only accounts at System → Access → Users. They are not Linux accounts: the password is stored as a hash in `kunetska.db`. Three roles are available: `admin`, `operator` and `viewer`. A local account does not need to be in `DASHBOARD_ALLOWED_USERS`, because an admin created it explicitly. If a local account has the same name as a PAM account, the local password wins and PAM is not tried. Disabling or deleting a local account ends its session on the next request. The last enabled admin cannot be removed or demoted, and nobody can delete their own account.
+
+Panel-only accounts are a second door, not a replacement for PAM. Keep the Linux account for server access and use local accounts for people who only need the dashboard.
+
+## Environment variables
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BEAMMP_DIR` | `~/beammp` | Path to BeamMP Server |
+| `BEAMMP_SERVICE` | `beammp` | systemd service name |
+| `BEAMMP_SCREEN` | `beammp` | screen session name |
+| `DASHBOARD_HOST` | `0.0.0.0` | Flask host |
+| `DASHBOARD_PORT` | `8080` | Dashboard port |
+| `DASHBOARD_ALLOWED_USERS` | `ladmin` | List of PAM users |
+| `DASHBOARD_PAM_SERVICE` | `login` | PAM service |
+| `DASHBOARD_SECRET` | none | Session secret, better kept in a file |
+| `DASHBOARD_SECRET_FILE` | `.dashboard_secret` in the dashboard directory | Path to the secret file |
+| `DASHBOARD_TRUSTED_PROXIES` | empty | Proxies trusted in `X-Forwarded-For` |
+| `KUNETSKA_DB_PATH` | `DASHBOARD_DIR/data/kunetska.db` | SQLite file with history and dashboard settings |
+| `KUNETSKA_BACKUPS_DIR` | `DASHBOARD_DIR/backups` | Server backup directory |
+
+The from-scratch installer reads a few more variables:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BEAMMP_AUTH_KEY` | empty | Key from keymaster.beammp.com |
+| `BEAMMP_NAME` | `BeamMP Server` | Server name |
+| `BEAMMP_PORT` | `30814` | Game port |
+| `BEAMMP_MAX_PLAYERS` | `10` | Maximum players |
+| `BEAMMP_MAP` | `/levels/west_coast_usa/info.json` | Starting map |
+| `BEAMMP_PRIVATE` | `true` | Server privacy in the list |
+| `BEAMMP_SERVICE` | `beammp` | systemd service name |
+| `WITH_DASHBOARD` | `0` | Install the dashboard and mods together with the server |
+
+## Update
+
+```bash
+cd beammp-suite
+git fetch --tags
+git checkout v1.1.3
+bash deploy/install.sh ~/beammp ~/beammp-dashboard
+sudo systemctl restart beammp
+```
+
+Before updating, make a backup and a bundle snapshot on the "System and access" tab. A backup covers `ServerConfig.toml` and `Resources/Server`, and with the full archive checkbox it also covers client zips. The dashboard SQLite database is not included: if history and roles matter, copy `dashboard/data/kunetska.db` separately.
+
+The installer restarts the dashboard itself and leaves `data/`, `backups/` and `.dashboard_secret` alone. `beammp` must be restarted so the server picks up the new mod and the new `modules.runtime`. After a client zip update, players must reconnect or they keep the old HUD.
+
+`install.sh` keeps the module enablement from the previous `modules.json` and rebuilds `modules.runtime`. If there was no manifest yet, it is created with default flags. After an update, check the "Modules" tab: if the set needs to change, flip the flags and restart `beammp`.
+
+## Backup and rollback
+
+Full server backup:
+
+1. Open "System and access".
+2. Make a backup with the full archive if you also need the client zips.
+3. Make a bundle snapshot: it holds `main.lua`, `modules.json`, `settings.txt` and the client zip.
+4. Copy `dashboard/data/kunetska.db` separately if you need history.
+
+Code rollback:
+
+```bash
+cd beammp-suite
+git checkout v1.0.0
+bash deploy/install.sh ~/beammp ~/beammp-dashboard
+sudo systemctl restart beammp
+```
+
+Restore the backup or the bundle snapshot before rolling back the code: `v1.0.0` no longer has the "System and access" tab. Restore overwrites files from the archive: `ServerConfig.toml`, `settings.txt`, `modules.json`, `modules.runtime`, `time_state.json` and the rest of the mod files. Files that were not in the archive stay on disk.
+
+If you only roll back the mod, a snapshot and a `beammp` restart are enough. Note that `install.sh` from `v1.0.0` copies the old `main.lua` but leaves `modules.json` alone: that tag does not have it, so the file from `v1.1.3` stays. The old server simply does not read it.
+
+In `v1.0.0` the dashboard has no `p0_backend.py` and no SQLite yet. After a code rollback the `kunetska.db` database stays on disk and does not bother the old dashboard; it is needed again when you return to `v1.1.3`. If the database does not open in the new version, restore a copy taken before the update.
+
+## Check
+
+```bash
+systemctl status beammp
+systemctl status beammp-dashboard
+journalctl -u beammp-dashboard -n 50 --no-pager
+grep -a KunetskaEvents ~/beammp/Server.log | tail -3
+ls -l ~/beammp/Resources/Server/KunetskaEvents/modules.runtime
+ls -l ~/beammp-dashboard/data/kunetska.db
+```
+
+The server log should contain the line `[KunetskaEvents] Server plugin initialized!`. The dashboard opens at `http://<server-ip>:8080`.
+
+If `modules.runtime` is missing, the server treats every module as enabled, and dashboard health shows a warning. The file appears after the first toggle. If `kunetska.db` is missing, the dashboard creates it on start.
+
+If the dashboard does not start, check `journalctl -u beammp-dashboard`. If the power buttons do not work, check `/etc/sudoers.d/beammp-dashboard`.
+
+## See also
+
+- [Web dashboard](dashboard.md)
+- [Client mod and HUD](client-mod.md)
+- [Races, derby and spheres](events.md)

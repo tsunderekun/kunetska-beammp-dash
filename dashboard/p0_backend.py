@@ -16,6 +16,7 @@ import time
 import zipfile
 
 from flask import jsonify, request, session
+from werkzeug.security import generate_password_hash, check_password_hash
 
 
 ROLES = ('admin', 'operator', 'viewer')
@@ -414,6 +415,12 @@ def _init_db(db_path):
               action TEXT, detail TEXT
             );
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS dashboard_users (
+              username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,
+              role TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+              created_by TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS schedules (
               id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
               action TEXT NOT NULL, interval_seconds INTEGER NOT NULL,
@@ -478,8 +485,39 @@ def _ensure_bootstrap_roles(db_path, allowed_users):
 
 
 def _role(conn, username):
+    local = conn.execute('SELECT role,enabled FROM dashboard_users WHERE username=?', (username,)).fetchone()
+    if local:
+        return local['role'] if local['enabled'] and local['role'] in ROLES else 'viewer'
     value = _setting(conn, 'role:' + username, 'viewer')
     return value if value in ROLES else 'viewer'
+
+
+def local_authenticate(username, password):
+    """Return None for a PAM identity, otherwise the local authentication result."""
+    with _connect(_RBAC_DB_PATH) as conn:
+        row = conn.execute('SELECT password_hash,enabled FROM dashboard_users WHERE username=?', (username,)).fetchone()
+    if row is None:
+        return None
+    return bool(row['enabled'] and check_password_hash(row['password_hash'], password))
+
+
+def local_user_enabled(username):
+    with _connect(_RBAC_DB_PATH) as conn:
+        row = conn.execute('SELECT enabled FROM dashboard_users WHERE username=?', (username,)).fetchone()
+    return bool(row and row['enabled'])
+
+
+def local_user_exists(username):
+    with _connect(_RBAC_DB_PATH) as conn:
+        return conn.execute('SELECT 1 FROM dashboard_users WHERE username=?', (username,)).fetchone() is not None
+
+
+def _enabled_admin_count(conn, allowed_users):
+    names = set(allowed_users)
+    names.update(row['key'][5:] for row in conn.execute("SELECT key FROM settings WHERE key LIKE 'role:%'"))
+    names.update(row['username'] for row in conn.execute('SELECT username FROM dashboard_users'))
+    return sum(1 for name in names if _role(conn, name) == 'admin' and
+               (name in allowed_users or conn.execute('SELECT 1 FROM dashboard_users WHERE username=? AND enabled=1', (name,)).fetchone()))
 
 
 def user_role(username):
@@ -1129,6 +1167,76 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     def audited(action, detail):
         with _DB_LOCK, _connect(db_path) as conn:
             _audit(conn, session.get('user', ''), action, detail)
+
+    def users_error(message, status, code):
+        return jsonify({'success': False, 'error': message, 'code': code}), status
+
+    @app.route('/api/p0/users', methods=['GET', 'POST'])
+    @app.route('/api/p0/users/<username>', methods=['PATCH', 'DELETE'])
+    def p0_users(username=None):
+        actor = session.get('user', '')
+        if user_role(actor) != 'admin':
+            return users_error('Admin role required', 403, 'admin_required')
+        if request.method == 'GET':
+            with _connect(db_path) as conn:
+                users = [dict(row) for row in conn.execute('SELECT username,role,enabled,created_at,updated_at,created_by FROM dashboard_users ORDER BY username')]
+                local_names = {row['username'] for row in users}
+                for row in users:
+                    row['type'] = 'local'
+                    row['enabled'] = bool(row['enabled'])
+                names = set(allowed_users)
+                names.update(row['key'][5:] for row in conn.execute("SELECT key FROM settings WHERE key LIKE 'role:%'"))
+                users.extend({'username': name, 'role': _role(conn, name), 'type': 'pam', 'enabled': name in allowed_users}
+                             for name in sorted(names - local_names))
+            return jsonify({'success': True, 'users': users})
+        data = request.get_json(silent=True) if request.method != 'DELETE' else {}
+        if not isinstance(data, dict):
+            return users_error('JSON body must be an object', 400, 'invalid_request')
+        if request.method == 'POST':
+            username = data.get('username')
+            if not isinstance(username, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', username):
+                return users_error('Invalid username', 400, 'invalid_username')
+        fields = {'username', 'password', 'role'} if request.method == 'POST' else {'password', 'role', 'enabled'}
+        if set(data) - fields or (request.method == 'PATCH' and not data):
+            return users_error('Invalid fields', 400, 'invalid_request')
+        if request.method == 'POST' and ('password' not in data or 'role' not in data):
+            return users_error('Password and role are required', 400, 'invalid_request')
+        if 'role' in data and (not isinstance(data['role'], str) or data['role'] not in ROLES):
+            return users_error('Invalid role', 400, 'invalid_role')
+        if 'enabled' in data and not isinstance(data['enabled'], bool):
+            return users_error('Enabled must be a boolean', 400, 'invalid_enabled')
+        if 'password' in data and (not isinstance(data['password'], str) or len(data['password']) < 8):
+            return users_error('Password must contain at least 8 characters', 400, 'invalid_password')
+        password_hash = generate_password_hash(data['password']) if 'password' in data else None
+        with _DB_LOCK, _connect(db_path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT * FROM dashboard_users WHERE username=?', (username,)).fetchone()
+            if request.method == 'POST' and row:
+                return users_error('User already exists', 409, 'duplicate_user')
+            if request.method != 'POST' and not row:
+                return users_error('User not found', 404, 'not_found')
+            if request.method == 'DELETE' and username == actor:
+                return users_error('Cannot delete yourself', 403, 'self_delete')
+            old_admin = _role(conn, username) == 'admin' and (username in allowed_users or (row and row['enabled']))
+            new_admin = (data.get('role', row['role'] if row else 'viewer') == 'admin' and
+                         data.get('enabled', bool(row['enabled']) if row else True))
+            if request.method == 'DELETE':
+                new_admin = username in allowed_users and _setting(conn, 'role:' + username, 'viewer') == 'admin'
+            if old_admin and not new_admin and _enabled_admin_count(conn, allowed_users) <= 1:
+                return users_error('At least one enabled admin must remain', 409, 'last_admin')
+            now = int(time.time())
+            if request.method == 'POST':
+                conn.execute('INSERT INTO dashboard_users VALUES(?,?,?,?,?,?,?)', (username, password_hash, data['role'], 1, now, now, actor))
+                action = 'user.create'
+            elif request.method == 'PATCH':
+                conn.execute('UPDATE dashboard_users SET role=?,enabled=?,password_hash=?,updated_at=? WHERE username=?',
+                             (data.get('role', row['role']), int(data.get('enabled', bool(row['enabled']))), password_hash or row['password_hash'], now, username))
+                action = 'user.update'
+            else:
+                conn.execute('DELETE FROM dashboard_users WHERE username=?', (username,))
+                action = 'user.delete'
+            _audit(conn, actor, action, {'username': username, 'fields': sorted(k for k in data if k != 'password'), 'password_changed': password_hash is not None})
+        return jsonify({'success': True, 'username': username})
 
     def bundle_audit(action, result, snapshot_id=None, code=None):
         detail = {'result': result}
@@ -2757,11 +2865,14 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             raise ValueError('A valid user and role (admin, operator, viewer) are required')
         username = username.strip()
         with _DB_LOCK, _connect(db_path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute('SELECT 1 FROM dashboard_users WHERE username=?', (username,)).fetchone():
+                return _response_error('Use the local users API for this account', 409)
             owner = _setting(conn, 'rbac_owner', 'ladmin')
             if username == owner and role != 'admin':
                 return _response_error('The bootstrap owner must remain admin', 400)
             if role != 'admin' and _role(conn, username) == 'admin':
-                count = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'role:%' AND value='admin'").fetchone()[0]
+                count = _enabled_admin_count(conn, allowed_users)
                 if count <= 1:
                     return _response_error('At least one admin must remain', 400)
             _set_setting(conn, 'role:' + username, role)

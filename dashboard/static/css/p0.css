@@ -9,6 +9,24 @@
    ========================================================================== */
 
 /* Toolbars and inline forms ------------------------------------------------ */
+.music-library, .music-header, .music-form { min-width: 0; }
+.music-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.music-form .p0-field { flex: 1 1 150px; }
+.music-form .input-field { width: 100%; max-width: 100%; }
+.music-table { max-width: 100%; overflow-x: auto; margin: 12px 0; }
+#pane-mods .music-table table { min-width: 650px; }
+@media (max-width: 600px) {
+  .music-form { flex-direction: column; align-items: stretch; }
+  .music-form .p0-field { flex: auto; }
+}
+.p0-users { margin-top: 24px; min-width: 0; }
+.p0-users-list { display: grid; gap: 8px; margin: 12px 0; }
+.p0-user-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px; border: 1px solid var(--rc-border-subtle); min-width: 0; }
+.p0-user-row strong { overflow-wrap: anywhere; }
+.p0-user-meta { flex: 1 1 250px; min-width: 0; }
+.p0-user-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.p0-users .p0-field { flex: 1 1 140px; }
+.p0-users .input-field { max-width: 100%; min-width: 0; }
 .p0-toolbar {
   display: flex;
   flex-wrap: wrap;

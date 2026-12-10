@@ -1,0 +1,178 @@
+**English** | [Русский](../events.md)
+
+# Races, derby and spheres
+
+`KunetskaEvents` starts races and derbies, hands out cars, builds the route, and counts checkpoints and points. Settings live in the dashboard on the "Events" tab; chat commands are collected in [commands.md](commands.md).
+
+## Start
+
+The list has four modes: a normal race, derby, random race and random derby. A separate "Auto mode" button picks a race or derby itself and sets a random finish.
+
+There is one start button. Before launching, the server checks online players, the car pool and the finish point, so an empty pool or a missing finish gives a clear error instead of a silent start. Stop is a separate button and works only during the countdown or the race.
+
+Optionally you can enable ready-check: after the lineup is chosen and the start is pressed, players confirm readiness in the HUD. After 30 seconds those who are not ready are dropped; if fewer than two are ready, the race is cancelled. It is off by default.
+
+You can select participants with checkboxes in the dashboard. The checked players get a car and count in the standings. The rest stay in free roam, and their spheres do not disappear.
+
+A rule set can be saved as a preset: format, checkpoints, repair, collisions, DNF, balance, spheres, timeout, countdown, finish radius and car filter. A preset is applied or started immediately from the dashboard.
+
+## Race formats
+
+The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.
+
+- `sprint` — a normal race with the current rules.
+- `drag` — a race without checkpoints. A short distance is not set automatically, the finish is chosen as usual.
+- `rally` — a race with checkpoints forced on.
+- `derby` — a normal derby.
+
+`heat_final` and `figure8` are postponed to P3. They cannot be selected in the dashboard; old format values safely fall back to a normal race.
+
+## Car pool
+
+The server picks one random car for everyone and fixes a concrete config. Each player gets a unique body color. So the model and config match, while the paint does not.
+
+The pool consists of mod cars in `Resources/Client/*.zip` and 42 stock vehicles, including trucks and buses. The "stock / beaten only" checkbox removes drag, race and powerful tunes.
+
+Dashboard filters:
+
+- class: passenger cars, pickups and vans, trucks, buses, SUVs, other;
+- power: minimum and maximum from the set 100, 200, 300, 500, 700, 900 hp;
+- transmission: automatic, manual, CVT, DCT, sequential, other.
+
+Data comes from `info_<config>.json`. If a car has no power data, the maximum filter keeps it and the minimum filter excludes it. Configs without transmission data are not filtered.
+
+## The race
+
+### Route and start
+
+The finish is set by hand, picked randomly on a road or in a POI, or comes from a saved point. The finish point survives a server restart.
+
+A random start is placed 1–4 km from the finish. Cars line up in a 2×N grid and face the start → finish route direction so they do not stand backwards. A 3–30 second countdown runs before the start; its length is set in the dashboard.
+
+### Checkpoints
+
+Checkpoints are built along the real route, from 3 to 16 points. They do not let you cut the course.
+
+A point is chosen at the straightest place in the window: at least 30 m from an intersection and without sharp turns for about 220 m ahead. If a turn is close, the point moves past it so you do not hit a 90-degree corner right after the trigger at speed.
+
+If you reach the finish without passing every point, the HUD shows "Финиш закрыт: X/Y" (finish closed).
+
+The client sends `ke_cp` when passing a point, the server checks the order and writes a `cut` incident if the point index jumped. A finish attempt without checkpoints gives a separate `cut`, once per race. The finish does not block a cut yet: the violation is visible in history, and auto-DQ for it is not enabled. Contract: [contracts/checkpoint-evidence.md](../contracts/checkpoint-evidence.md).
+
+### Power class
+
+The class is calculated like in Forza:
+
+| Class | Power |
+|---|---|
+| D | up to 100 hp |
+| C | up to 200 hp |
+| B | up to 300 hp |
+| A | up to 500 hp |
+| S1 | up to 700 hp |
+| S2 | up to 900 hp |
+| X | more than 900 hp |
+
+The class is visible on pool cards in the dashboard. At the race start it appears in the center of the screen together with the car name. For the last three seconds the card is replaced by the countdown `3 → 2 → 1 → GO`.
+
+### Finish and time limit
+
+After the finish the player's car is locked and a full-screen leaderboard appears. It updates while the others finish.
+
+The first finish starts a 30–120 second limit: 30, 45, 60, 90 or 120. Those who do not make it are disqualified, after which the race stops. If everyone finished earlier, the screen clears after a few seconds.
+
+### Repair
+
+The repair button is `R` or `Insert`. The dashboard has five modes:
+
+- allowed without limits;
+- +15 second penalty;
+- 5 second stop;
+- drop back to the last checkpoint;
+- disqualification.
+
+In the "to checkpoint" mode there is no disqualification at the start. Before the first checkpoint the player gets two returns to the starting grid, and only after them a disqualification. The "Field repair" sphere has been removed from the pools.
+
+There is also a reset limit: `0` disables the rule, `1–5` sets the allowed count, the default is `2`. After exceeding it comes a disqualification. Only server resets during a race count, without the start grace and sphere time windows.
+
+### Collisions
+
+The server detects collisions by OBB. Modes: off, +10 second penalty, 2.5 second stop, disqualification. A separate "penalize both" checkbox punishes both the culprit and the victim.
+
+Ghosting, blue flags and auto-DQ for contact are not done. BeamMP does not provide server physics, a client message remains evidence, not proof. This comes back only after a two-client prototype.
+
+### Breakdowns
+
+When the engine, driveshaft or half-shafts break, the player is eliminated automatically. Manual elimination is the `/dnf` command.
+
+## Derby
+
+In derby, points come from ramming and finish time, while repair removes them. The result is damage + time − repair.
+
+Derby automatically enables a separate set of spheres: "ЯРОСТЬ" (ram ×1.5), "Ремонтный щит" (free repair), "Хроно-бонус" (+30 time), "Броня" (12 seconds of protection from sabotage), "Отжать очки" (steal points), "Стопор" (hold), "Поджог" (arson), "Трамплин" (ramp), "Прокол" (puncture) and "Таранный разгон" (ram acceleration).
+
+## Race balance
+
+Balance helps those who fall behind. A player accumulates up to three boost charges, and the bigger the leader's gap, the faster the accumulation: 10, 8 or 6 seconds per charge.
+
+A charge is spent with the "БУСТ" (boost) button in the HUD or the `T` key. The key is rebindable in controls. An empty reserve answers with "Нет зарядов буста" (no boost charges).
+
+The leader periodically gets a shield to hold first place. Balance is turned on and off in the dashboard and no longer requires checkpoints.
+
+## Spheres
+
+### Modes
+
+- Arcade: shield, time bonus, leader stop, penalty removal, refuel.
+- Hardcore: sabotage against a rival. Overheat, fuel leak, misfire, stop, jump, ramp, panel loss, arson, puncture. Plus track traps and distance-based debuffs. Self-debuff spheres are removed.
+- Mixed: each row has a buff and a debuff, so there is a choice.
+- ???: random-color spheres with a "???" label. On pickup a wheel-of-fortune sound plays, a mini-roulette spins in the corner, and only after the sound ends does the effect drop: buff, debuff, joke or sabotage. Effects are drawn from a shuffled bag without repeats.
+- Off: no spheres appear.
+
+### Sabotage target
+
+The dashboard has two options: "Random player" or "1–2 place or the player themselves". The target decides targeted sabotages: overheat, fuel leak, misfire, stop, jump, 25° ramp, panel loss.
+
+### Shield
+
+The shield blocks sabotage and leader stop for 10 seconds. The first ram on a shield gives the attacker no points. In derby "-5 sec" gives +5 time points, with a maximum of 90 points.
+
+### Night and "Dynasty"
+
+The night sphere is a joke. Through the server time sync it turns on night for 20–30 seconds and restores the previous time. `ke_night.ogg` at 100% volume is heard by every player, the server syncs the launch. The sphere does not spawn in races, only in "Jokes" and "???".
+
+The "Dynasty" sphere is also a joke. It turns on evening (18:30) for 22 seconds and plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. It does not spawn in races.
+
+### Jokes in free roam
+
+The "Jokes" tab enables auto-spheres in free roam. You configure the interval, radius, count and respawn, the pool "Jokes / Arcade / Mixed / Hardcore", and quick actions "Confetti for all", "Disco for all" and "Toss everyone".
+
+Spheres are local to each player. They appear within up to 350 m along roads, disappear at the race start and return after the finish. The "Jokes" pool includes "Dynasty" and "Night".
+
+Spheres do not disappear before pickup. The interval only returns already collected spheres and does not erase standing ones. In hardcore there is targeted sabotage against a random player, and the shield blocks it.
+
+## Mini-games
+
+### Hot potato
+
+A round lasts 45 seconds. If a player moves more than 150 m away from the holder, they are returned to the arena: a penalty teleport and a freeze.
+
+### Duels
+
+A 1×1 duel is started with `/duel Nick`, including after a completed race. A race, a duel and potato do not run at the same time. If the client does not answer the finish choice within 8 seconds, the duel is cancelled.
+
+### Race proposal
+
+Any player in the waiting state or after the finish can press "Propose race" in the HUD. Everyone gets a "Yes / No" vote with a timer and counters.
+
+The vote runs 20 seconds. The threshold is a majority of online players, but not fewer than two votes. A vote can be changed. If the threshold is reached, a random race starts immediately. If time runs out and there are more "yes" than "no" votes, the race also starts; otherwise the proposal is cancelled.
+
+No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race, duel or potato the proposal is rejected.
+
+## See also
+
+- [Client mod and HUD](client-mod.md)
+- [In-game commands](commands.md)
+- [Web dashboard](dashboard.md)
+- [Format contracts](../contracts/race-formats.md) (Russian)
+- [Release v1.1.0](../releases/v1.1.0.md) (Russian)

@@ -1,22 +1,26 @@
+**English** | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | [Polski](README.pl.md)
+
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-Панель управления BeamMP-сервером на Flask и моды `KunetskaEvents` для заездов, дерби и сфер. Панель держит статус, питание, логи, чат, карты, время и моды. Мод добавляет трассы, чекпоинты, мини-игры и HUD-лидерборд.
+A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time and mods. The mod adds tracks, checkpoints, mini-games and a HUD leaderboard.
 
-Панель рассчитана на локальную сеть и закрыта авторизацией через Linux PAM. Порт `8080` наружу публиковать не нужно.
+The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-Текущая версия — `v1.1.2`: time sync вместо ChronosMP, модули, правила честности, аналитика, crash-snapshots, переработанный интерфейс панели и фиксы рулетки. Что изменилось и как обновляться — в [docs/releases/v1.1.2.md](docs/releases/v1.1.2.md).
+The current version is `v1.1.3`: English-first UI with RU/DE/ES/PT-BR/FR/PL, local panel users with roles, a local music library and roulette fixes. What changed and how to update: [docs/en/releases/v1.1.3.md](docs/en/releases/v1.1.3.md).
 
-![Статус сервера](docs/screenshots/status.png)
+English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
-## Что внутри
+![Server status](docs/screenshots/status.png)
 
-- Веб-панель: статус сервера, старт и стоп, логи и консоль, чат, карты, время суток, история и сезоны, аналитика, модули, моды, бэкапы, роли, радары и статистика.
-- Серверный мод: заезды и дерби, пул машин, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, свой time sync, мини-игры.
-- Клиентский мод: HUD-лидерборд, гоночная музыка, заряды буста, голосование за заезд, звуки и маркеры.
+## What is inside
 
-## Быстрый старт
+- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, backups, roles, radars and statistics.
+- Server mod: races and derby, car pool, random finish, checkpoints, spheres, repair, collisions, own time sync, mini-games.
+- Client mod: HUD leaderboard, race music, boost charges, race voting, sounds and markers.
 
-Если BeamMP Server уже установлен:
+## Quick start
+
+If BeamMP Server is already installed:
 
 ```bash
 git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
@@ -25,74 +29,80 @@ bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
 
-Установка с нуля, PAM, переменные окружения и обновление описаны в [docs/installation.md](docs/installation.md).
+Installation from scratch, PAM, environment variables and updates are described in [docs/en/installation.md](docs/en/installation.md).
 
-После установки панель открывается на `http://<ip-сервера>:8080`. Логин и пароль — системные, через PAM.
+After installation the dashboard opens at `http://<server-ip>:8080`. System Linux accounts sign in through PAM. An admin can also create panel-only users with roles at System → Access → Users.
 
-## Документация
+## Documentation
 
-| Раздел | О чём |
+| Section | What it covers |
 |---|---|
-| [Установка](docs/installation.md) | Требования, установка, PAM, переменные окружения, обновление |
-| [Веб-панель](docs/dashboard.md) | Статус, питание, логи, чат, карты, время, моды, радары |
-| [Заезды, дерби и сферы](docs/events.md) | Режимы, пул машин, чекпоинты, финиш, ремонт, сферы, мини-игры |
-| [Клиентский мод и HUD](docs/client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
-| [Команды в игре](docs/commands.md) | Чат-команды заездов, радаров и мини-игр |
-| [UI-аудит](docs/ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Архитектура](docs/architecture/modules.md) | Модули, границы и toggle-модель |
-| [Планы](docs/roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
-| [Релиз v1.1.2](docs/releases/v1.1.2.md) | Имена машин, рулетка, обновление и откат |
-| [Анкета настроек](docs/friend-settings.md) | Опросник для игроков: режимы, правила, пул |
+| [Installation](docs/en/installation.md) | Requirements, install, PAM, environment variables, update |
+| [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, radars |
+| [Races, derby and spheres](docs/en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
+| [Client mod and HUD](docs/en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
+| [In-game commands](docs/en/commands.md) | Chat commands for races, radars and mini-games |
+| [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
+| [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
+| [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.1.3](docs/en/releases/v1.1.3.md) | Languages, users, local music |
+| [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
-## Скриншоты
+## Screenshots
 
-| Статус | Кунецка-Заезд |
+| Status | Kunetska race |
 |---|---|
-| ![Статус](docs/screenshots/status.png) | ![События](docs/screenshots/events.png) |
+| ![Status](docs/screenshots/status.png) | ![Events](docs/screenshots/events.png) |
 
-| История и аналитика | Модули |
+| History and analytics | Modules |
 |---|---|
-| ![История](docs/screenshots/history.png) | ![Модули](docs/screenshots/modules.png) |
+| ![History](docs/screenshots/history.png) | ![Modules](docs/screenshots/modules.png) |
 
-| Система и доступ | Время суток |
+| System and access | Time of day |
 |---|---|
-| ![Система](docs/screenshots/system.png) | ![Время](docs/screenshots/time.png) |
+| ![System](docs/screenshots/system.png) | ![Time](docs/screenshots/time.png) |
 
-| Моды | Статус на телефоне |
+| Mods | Status on a phone |
 |---|---|
-| ![Моды](docs/screenshots/mods.png) | ![Мобильный статус](docs/screenshots/status-mobile.png) |
+| ![Mods](docs/screenshots/mods.png) | ![Mobile status](docs/screenshots/status-mobile.png) |
 
-| События на телефоне | История на телефоне |
+| Events on a phone | History on a phone |
 |---|---|
-| ![События на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
+| ![Events on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
 
-## Структура
+## Structure
 
 ```text
 ├── dashboard/
 │   ├── app.py                       # Flask backend
-│   ├── p0_backend.py                # SQLite, история, бэкапы, RBAC
+│   ├── p0_backend.py                # SQLite, history, backups, RBAC
 │   ├── requirements.txt
-│   ├── static/                      # токены, p0.js, плейсхолдеры, превью
-│   └── templates/                   # панель и PAM-логин
-├── deploy/                          # установщики и пример systemd-юнита
-├── docs/                            # документация и скриншоты
+│   ├── static/                      # tokens, p0.js, placeholders, previews
+│   └── templates/                   # dashboard and PAM login
+├── deploy/                          # installers and a systemd unit example
+├── docs/                            # documentation and screenshots
 ├── plugins/
-│   ├── server/KunetskaEvents/       # серверный мод
-│   └── client/KunetskaEvents/       # клиентский мод, HUD, звуки
-├── scripts/                         # UI-аудит, проверка лимитов LuaJIT
-├── AGENTS.md                        # рабочая память для агентов
+│   ├── server/KunetskaEvents/       # server mod
+│   └── client/KunetskaEvents/       # client mod, HUD, sounds
+├── scripts/                         # UI audit, LuaJIT limit check
+├── AGENTS.md                        # working memory for agents
 └── README.md
 ```
 
-## Важное
+## Important
 
-- Не публикуй `8080` в интернет без TLS и прокси.
-- Кнопки питания работают через sudoers, правило создаёт установщик.
-- После обновления клиентского мода перезапусти `beammp` и попроси игроков переподключиться.
-- Клиентский Lua упирается в лимиты LuaJIT: 200 верхнеуровневых `local` и 60 upvalue на функцию. Подробности — в [docs/client-mod.md](docs/client-mod.md).
-- Превью модов и карт кэшируются в `dashboard/cache/previews/` и не коммитятся.
+- Do not publish `8080` to the internet without TLS and a proxy.
+- Power buttons work through sudoers; the installer creates the rule.
+- After a client mod update, restart `beammp` and ask players to reconnect.
+- Client Lua runs into LuaJIT limits: 200 top-level `local` declarations and 60 upvalues per function. Details in [docs/en/client-mod.md](docs/en/client-mod.md).
+- Mod and map previews are cached in `dashboard/cache/previews/` and are not committed.
 
-## Лицензия
+## Documentation languages
 
-MIT. Код можно брать, менять и использовать в своих проектах, если сохраняется копирайт и текст лицензии. Полный текст — в [LICENSE](LICENSE).
+- English: [`docs/en/`](docs/en/installation.md), this README.
+- Russian: [`docs/`](docs/installation.md) and [README.ru.md](README.ru.md).
+- Index: [docs/README.md](docs/README.md).
+
+## License
+
+MIT. You can take the code, change it and use it in your own projects as long as the copyright and the license text are kept. The full text is in [LICENSE](LICENSE).

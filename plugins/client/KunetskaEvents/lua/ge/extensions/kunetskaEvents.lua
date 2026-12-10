@@ -128,6 +128,32 @@ local function findSoundFile(path)
     return nil
 end
 
+-- Dynasty and mystery are optional like the night ambience. The local music
+-- package may ship either format, so both names are accepted in this order.
+M._dynastyTrackFiles = {
+    "art/sound/ke_dynasty.ogg",
+    "art/sound/ke_dynasty.mp3",
+}
+M._mysteryTrackFiles = {
+    "art/sound/ke_mystery.ogg",
+    "art/sound/ke_mystery.mp3",
+}
+
+-- Availability probes for the effect toasts. The time-of-day effect must run
+-- even when the optional track is absent; only the wording changes.
+M._hasNightTrack = function()
+    for _, candidate in ipairs(NIGHT_TRACK_FILES) do
+        if findSoundFile(candidate) then return true end
+    end
+    return false
+end
+M._hasDynastyTrack = function()
+    for _, candidate in ipairs(M._dynastyTrackFiles) do
+        if findSoundFile(candidate) then return true end
+    end
+    return false
+end
+
 local function stopNightTrack()
     nightTrackTimeLeft = 0
     if setRaceMusicDuck then setRaceMusicDuck(false) end
@@ -155,7 +181,13 @@ local function startNightTrack(duration, customFile)
 
     local file = nil
     if customFile then
-        file = findSoundFile(customFile)
+        -- A string is one candidate; a table is an ordered list of names
+        -- (ogg first, then mp3) so either format of the same track works.
+        local candidates = type(customFile) == "table" and customFile or { customFile }
+        for _, candidate in ipairs(candidates) do
+            file = findSoundFile(candidate)
+            if file then break end
+        end
         if not file then return false end
     else
         for _, candidate in ipairs(NIGHT_TRACK_FILES) do
@@ -222,8 +254,10 @@ local function onNightTrack(raw)
 end
 
 -- ================= RACE SOUNDTRACK =================
--- Plays the converted FlatOut playlist from art/sound/race during races.
--- Volume is adjustable from the HUD and persisted per user.
+-- Optional local race playlist shipped separately (for example a mounted
+-- KunetskaMusic client mod) under art/sound/race. Every format in the folder
+-- is merged, so a mixed ogg/mp3 playlist works. Volume is adjustable from the
+-- HUD and persisted per user.
 local raceMusic = {
     dir = "art/sound/race",
     settingsPath = "/settings/kunetskaEvents_music.json",
@@ -231,6 +265,8 @@ local raceMusic = {
     saveTimer = 0,
     files = nil,
     emptyScanAt = nil,
+    emptyLogged = false,
+    lastReported = nil,
     seed = nil,
     order = nil,
     active = false,
@@ -275,7 +311,9 @@ local function saveRaceMusicVolume()
 end
 
 local function getRaceMusicFiles(rescan)
-    if raceMusic.files and #raceMusic.files > 0 then return raceMusic.files end
+    if not rescan and raceMusic.files and #raceMusic.files > 0 then
+        return raceMusic.files
+    end
     -- An empty scan is never cached forever: ke_prepare and the HUD-ready
     -- handshake force a rescan. Other callers are rate-limited so an install
     -- without the playlist does not hit the filesystem every frame.
@@ -284,29 +322,58 @@ local function getRaceMusicFiles(rescan)
         return {}
     end
     local files = {}
+    local seen = {}
     pcall(function()
         local function scan(ext)
-            -- Mod files are mounted as /art/...; try both forms.
+            -- Mod files are mounted as /art/...; try both forms. The same file
+            -- can appear through both, and a playlist may mix ogg and mp3, so
+            -- every hit is merged and de-duplicated by its normalised path.
             for _, dir in ipairs({ raceMusic.dir, "/" .. raceMusic.dir }) do
                 local found = FS:findFiles(dir, ext, -1, false, false) or {}
-                if #found > 0 then
-                    for _, path in ipairs(found) do
-                        files[#files + 1] = path
+                for _, path in ipairs(found) do
+                    local key = tostring(path)
+                    local normalized = key:sub(1, 1) == "/" and key or ("/" .. key)
+                    if not seen[normalized] then
+                        seen[normalized] = true
+                        files[#files + 1] = key
                     end
-                    return true
                 end
             end
-            return false
         end
-        if not scan("*.ogg") then scan("*.mp3") end
+        -- Both formats are scanned unconditionally: stopping after the first
+        -- ogg hit would silently drop every mp3 in a mixed folder.
+        scan("*.ogg")
+        scan("*.mp3")
         table.sort(files)
     end)
     if #files > 0 then
         raceMusic.files = files
         raceMusic.emptyScanAt = nil
-        print("[KunetskaEvents] Race music tracks: " .. tostring(#files))
+        raceMusic.emptyLogged = false
+        -- Only log when the count changes: a forced rescan at every prepare
+        -- must not repeat the same line for an unchanged folder.
+        if raceMusic.lastReported ~= #files then
+            raceMusic.lastReported = #files
+            print("[KunetskaEvents] Race music tracks: " .. tostring(#files))
+        end
     else
+        -- The folder was emptied or the optional mod was unmounted: drop the
+        -- stale list so the HUD hides its controls instead of requesting dead
+        -- paths. A mounted HUD also gets one event and tears its player down.
+        local hadTracks = raceMusic.lastReported ~= nil
+        raceMusic.files = nil
+        raceMusic.lastReported = nil
         raceMusic.emptyScanAt = os.clock()
+        if hadTracks and M._emitRaceMusic then
+            M._emitRaceMusic({ action = "empty" })
+        end
+        -- One line per empty stretch, not one per rate-limited scan: an
+        -- install without the optional playlist is a normal state.
+        if not raceMusic.emptyLogged then
+            raceMusic.emptyLogged = true
+            print("[KunetskaEvents] No race music tracks in " .. raceMusic.dir
+                .. " (optional local playlist, music stays off)")
+        end
     end
     return files
 end
@@ -588,7 +655,7 @@ function M.onDynastyTrack(raw)
         return
     end
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
-    if startNightTrack(duration, "art/sound/ke_dynasty.ogg") then
+    if startNightTrack(duration, M._dynastyTrackFiles) then
         showToast("ДИНАСТИЯ", "Вечер на трассе...", "info", 4)
     end
 end
@@ -904,7 +971,11 @@ M._repairChancesSeed = nil
 M._mysteryBagSeed = nil
 
 M._playMysterySound = function()
-    local file = findSoundFile("art/sound/ke_mystery.ogg")
+    local file = nil
+    for _, candidate in ipairs(M._mysteryTrackFiles) do
+        file = findSoundFile(candidate)
+        if file then break end
+    end
     if not file then return false end
     local ok, id = pcall(function()
         -- AudioMusic is the 2D bus, so the wheel is audible in the cockpit too.
@@ -1510,8 +1581,14 @@ local function applyPowerup(pu)
         playEventSound("penalty")
         if pu.froam then
             -- Free-roam orbs are local bubbles and audio-only: only the local
-            -- track plays, the sky/time of day does not change.
-            showToast("НОЧЬ!", "Локальный трек на 25 сек. Небо не меняется.", "info", 5)
+            -- track plays, the sky/time of day does not change. The orb must
+            -- work without the optional audio, and the toast must not promise
+            -- a track that is not installed.
+            if M._hasNightTrack and M._hasNightTrack() then
+                showToast("НОЧЬ!", "Локальный трек на 25 сек. Небо не меняется.", "info", 5)
+            else
+                showToast("НОЧЬ!", "Трека нет: без музыки. Небо не меняется.", "info", 5)
+            end
             startNightTrack(25)
         else
             showToast("НОЧЬ!", "Сервер переводит трассу на ночное время на 20-30 сек.", "warning", 5)
@@ -1526,13 +1603,22 @@ local function applyPowerup(pu)
         return
     elseif pu.type == "dynasty" then
         playEventSound("penalty")
+        local hasDynastyTrack = M._hasDynastyTrack and M._hasDynastyTrack()
         if pu.froam then
             -- Audio-only in free roam: the server does not move the time of
             -- day for a local bubble, so never promise an evening sky.
-            showToast("ДИНАСТИЯ!", "Локальный трек «ДИНАСТИЯ» на 22 сек. Небо не меняется.", "info", 4)
+            if hasDynastyTrack then
+                showToast("ДИНАСТИЯ!", "Локальный трек «ДИНАСТИЯ» на 22 сек. Небо не меняется.", "info", 4)
+            else
+                showToast("ДИНАСТИЯ!", "Трека нет: без музыки. Небо не меняется.", "info", 4)
+            end
             if M.onDynastyTrack then M.onDynastyTrack("22") end
         else
-            showToast("ДИНАСТИЯ!", "Вечер на трассе и трек «ДИНАСТИЯ».", "success", 4)
+            if hasDynastyTrack then
+                showToast("ДИНАСТИЯ!", "Вечер на трассе и трек «ДИНАСТИЯ».", "success", 4)
+            else
+                showToast("ДИНАСТИЯ!", "Вечер на трассе. Трек не установлен.", "success", 4)
+            end
             if TriggerServerEvent then
                 TriggerServerEvent("ke_powerup", "dynasty")
             elseif M.onDynastyTrack then

@@ -2234,7 +2234,7 @@
     .toast-info { border-left: 4px solid var(--accent); }
   </style>
 </head>
-<body>
+<body data-i18n-title="Панель управления BeamMP">
   <div class="app-layout">
     <!-- LEFT SIDEBAR -->
     <aside class="sidebar" id="mainSidebar">
@@ -2269,13 +2269,11 @@
         </button>
       </div>
 
-      <!-- Language switch: only navigation chrome is translated in part 1. -->
+      <!-- Interface language -->
       <div class="sidebar-lang">
-        <div class="lang-switch" role="group" aria-label="Язык интерфейса" data-i18n-aria="lang.group">
-          <button type="button" class="lang-btn" data-lang="ru" lang="ru" aria-pressed="true" title="Русский" onclick="setDashboardLang('ru')">RU</button>
-          <button type="button" class="lang-btn" data-lang="en" lang="en" aria-pressed="false" title="English" onclick="setDashboardLang('en')">EN</button>
-        </div>
-        <p class="lang-note" id="lang-note" hidden>EN is partial: forms, tables and server content stay in Russian.</p>
+        <select class="lang-switch lang-btn" id="dashboard-language" aria-label="Язык интерфейса">
+          <option value="en">EN</option><option value="ru">RU</option><option value="de">DE</option><option value="es">ES</option><option value="pt-br">PT-BR</option><option value="fr">FR</option><option value="pl">PL</option>
+        </select>
       </div>
 
       <!-- Navigation Links -->
@@ -2376,7 +2374,7 @@
           <div class="vital-bar"><div class="vital-fill" id="sb-disk-bar"></div></div>
         </div>
         <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--card-border); display:flex; align-items:center; justify-content:space-between; gap:8px;">
-          <span style="font-size:11px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ current_user }}</span>
+          <span data-i18n-skip style="font-size:11px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ current_user }}</span>
           <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
             <button type="submit" class="btn btn-sm" style="padding:4px 8px; font-size:11px;">Выйти</button>
           </form>
@@ -2444,7 +2442,7 @@
               <button class="btn btn-sm" onclick="switchNavTab('logs')">Открыть консоль</button>
             </div>
           </div>
-          <div class="terminal compact" id="statusLogPreview" role="log" aria-live="polite">Загрузка логов…</div>
+          <div class="terminal compact" id="statusLogPreview" role="log" aria-live="polite" data-i18n-skip>Загрузка логов…</div>
         </div>
       </section>
 
@@ -2669,6 +2667,26 @@
           <div id="mods-size-warning" class="p0-warn" hidden></div>
           <div id="modUploadProgress" class="p0-note" hidden><span id="modUploadText"></span> <button type="button" class="btn btn-sm" onclick="cancelModUpload()">Отменить загрузку</button></div>
 
+          <details class="sync-tools" id="modsMusicTools">
+            <summary><span>Музыка заездов</span><span class="sync-summary-hint">локальная библиотека и музыкальный архив</span></summary>
+            <div class="sync-body music-library">
+              <div class="music-header">
+                <div><span>Треков:</span> <span id="music-count">—</span> · <span>Размер:</span> <span id="music-size">—</span> · KunetskaMusic.zip: <span id="music-zip">—</span></div>
+                <button type="button" class="btn btn-sm" id="music-rebuild" data-p0-min-role="operator">Пересобрать</button>
+              </div>
+              <form id="music-upload" class="p0-inline-form music-form">
+                <label class="p0-field"><span>Назначение</span><select id="music-target" class="input-field"><option value="race">Заезды</option><option value="night">Ночь</option><option value="dynasty">Династия</option><option value="mystery">Сфера ???</option></select></label>
+                <label class="p0-field"><span>Файл</span><input id="music-file" class="input-field" type="file" accept=".ogg,.mp3,audio/ogg,audio/mpeg" required></label>
+                <label class="p0-field"><span>Название (необязательно)</span><input id="music-title" class="input-field" type="text"></label>
+                <button type="submit" id="music-submit" class="btn btn-primary btn-sm" data-p0-min-role="operator">Загрузить</button>
+              </form>
+              <p class="p0-note">Треки заездов воспроизводятся в порядке загрузки.</p>
+              <div id="music-note" class="p0-note" role="status" aria-live="polite" hidden></div>
+              <div class="table-container music-table"><table><thead><tr><th>Название</th><th>Назначение</th><th>Размер</th><th>Добавлен</th><th>Действия</th></tr></thead><tbody id="music-tracks"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody></table></div>
+              <button type="button" id="music-clear" class="btn btn-sm btn-danger-ghost" data-p0-min-role="admin">Очистить библиотеку</button>
+            </div>
+          </details>
+
           <!-- Folder Sync: collapsed toolbar, all controls preserved -->
           <details class="sync-tools" id="modsSyncTools">
             <summary>
@@ -2716,7 +2734,7 @@
                     <thead>
                       <tr><th>Файл для передачи</th><th style="width: 130px;">Размер</th><th style="width: 140px;">Статус</th></tr>
                     </thead>
-                    <tbody id="syncDiffTableBody"></tbody>
+                    <tbody id="syncDiffTableBody" data-i18n-skip></tbody>
                   </table>
                 </div>
               </div>
@@ -2798,7 +2816,7 @@
                   <th style="width: 312px; text-align: right;">Действия</th>
                 </tr>
               </thead>
-              <tbody id="modsTableBody">
+              <tbody id="modsTableBody" data-i18n-skip>
                 <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка списка модов...</td></tr>
               </tbody>
             </table>
@@ -2832,7 +2850,7 @@
                   <th style="width: 300px; text-align: right;">Управление</th>
                 </tr>
               </thead>
-              <tbody id="serverPluginsTableBody">
+              <tbody id="serverPluginsTableBody" data-i18n-skip>
                 <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка серверных плагинов...</td></tr>
               </tbody>
             </table>
@@ -2871,7 +2889,7 @@
               <button class="btn btn-sm" id="chatRetryBtn" type="button" hidden onclick="fetchChatFeed()">Повторить</button>
             </div>
             <div class="chat-feed-wrap">
-              <div class="terminal chat-feed" id="chatFeed" role="log" aria-live="polite" data-empty="1" data-empty-text="Загрузка сообщений из server.log…"></div>
+              <div class="terminal chat-feed" id="chatFeed" role="log" aria-live="polite" data-empty="1" data-empty-text="Загрузка сообщений из server.log…" data-i18n-skip></div>
               <button class="chat-new-btn" id="chatNewBtn" type="button" hidden onclick="scrollChatToBottom()">Новые сообщения ↓</button>
             </div>
           </div>
@@ -2903,7 +2921,7 @@
             </div>
           </div>
 
-          <div class="terminal fill" id="terminalLog" role="log" aria-live="polite"><div class="log-state" data-kind="loading">Загрузка логов…</div></div>
+          <div class="terminal fill" id="terminalLog" role="log" aria-live="polite" data-i18n-skip><div class="log-state" data-kind="loading">Загрузка логов…</div></div>
 
           <div class="logs-composer">
             <input type="text" id="consoleCmdInput" placeholder="Команда консоли BeamMP (say, kick, status, help…)" aria-label="Команда консоли BeamMP" class="input-field" style="font-family: var(--mono);" onkeydown="onConsoleKeydown(event)">
@@ -2973,7 +2991,7 @@
 
           <div class="ev-filter-block" style="margin-bottom: 14px;">
             <span class="ev-filter-label">Участники заезда</span>
-            <div id="ev-player-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
+            <div id="ev-player-list" data-i18n-skip style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
               <button class="btn" type="button" onclick="selectAllRacePlayers(true)" title="Отметить всех игроков онлайн">Все</button>
               <button class="btn" type="button" onclick="selectAllRacePlayers(false)" title="Снять всех участников. Запуск с пустым списком заблокирован — выбери хотя бы одного игрока.">Снять всех</button>
@@ -3137,7 +3155,7 @@
 
           <div id="ev-participants-box" style="margin-top:12px; display:none;">
             <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Участники и результаты:</div>
-            <div id="ev-participants-list" style="display:flex; flex-direction:column; gap:4px; font-size:13px;"></div>
+            <div id="ev-participants-list" data-i18n-skip style="display:flex; flex-direction:column; gap:4px; font-size:13px;"></div>
           </div>
         </div>
 
@@ -3168,7 +3186,7 @@
               <label class="p0-field p0-field--sm"><span>Анонс, минут</span><input type="number" id="p0-calendar-announce" class="input-field" min="0" max="10080" value="10"></label>
               <button type="submit" class="btn btn-sm" data-p0-min-role="operator">Добавить</button>
             </form>
-            <div class="table-container p0-calendar-table"><table><thead><tr><th>Дата</th><th>Ивент</th><th>Формат</th><th>Пресет</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="p0-calendar-body"><tr class="p0-empty"><td colspan="6">Загрузка…</td></tr></tbody></table></div>
+            <div class="table-container p0-calendar-table"><table><thead><tr><th>Дата</th><th>Ивент</th><th>Формат</th><th>Пресет</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="p0-calendar-body" data-i18n-skip><tr class="p0-empty"><td colspan="6">Загрузка…</td></tr></tbody></table></div>
             <div class="p0-note" id="p0-calendar-note" hidden></div>
           </div>
         </details>
@@ -3286,7 +3304,7 @@
           </div>
           <p id="tel-updated" class="p0-note" role="status">Нет данных</p>
           <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
-          <div id="tel-stats-table" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+          <div id="tel-stats-table" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
         </div>
 
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:16px; align-items:start;">
@@ -3300,14 +3318,14 @@
               <input type="text" id="tel-radar-xyz" aria-label="Координаты радара" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
               <button id="tel-add" type="submit" class="btn btn-primary btn-sm" disabled>+ Добавить</button>
             </form>
-            <div id="tel-radars-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+            <div id="tel-radars-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
           </div>
 
           <div class="card">
             <div class="card-title">
               <span>Килл-фид аварий и пролётов</span>
             </div>
-            <div id="tel-feed-list" style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
+            <div id="tel-feed-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
           </div>
         </div>
       </section>
@@ -3465,14 +3483,14 @@
               <div class="table-container p0-analytics-table">
                 <table>
                   <thead><tr><th>Игрок</th><th>Побед</th><th>Win rate</th><th>Заездов</th></tr></thead>
-                  <tbody id="p0-analytics-leaders"><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
+                  <tbody id="p0-analytics-leaders" data-i18n-skip><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
                 </table>
               </div>
               <h3 class="p0-subhead">Лидеры по подиумам · <span class="p0-analytics-period">30 дней</span></h3>
               <div class="table-container p0-analytics-table">
                 <table>
                   <thead><tr><th>Игрок</th><th>Подиумов</th><th>Заездов</th></tr></thead>
-                  <tbody id="p0-analytics-podiums"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+                  <tbody id="p0-analytics-podiums" data-i18n-skip><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
                 </table>
               </div>
             </section>
@@ -3482,7 +3500,7 @@
               <div class="table-container p0-analytics-table">
                 <table>
                   <thead><tr><th>Игрок</th><th>Записей</th><th>Контекст</th></tr></thead>
-                  <tbody id="p0-analytics-incidents"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+                  <tbody id="p0-analytics-incidents" data-i18n-skip><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
                 </table>
               </div>
             </section>
@@ -3536,7 +3554,7 @@
                   <th style="width: 110px;">Очки</th>
                 </tr>
               </thead>
-              <tbody id="p0-season-body">
+              <tbody id="p0-season-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="3">Загрузка…</td></tr>
               </tbody>
             </table>
@@ -3569,7 +3587,7 @@
                   <th style="width: 120px; text-align: right;">Действия</th>
                 </tr>
               </thead>
-              <tbody id="p0-history-body">
+              <tbody id="p0-history-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="7">Загрузка…</td></tr>
               </tbody>
             </table>
@@ -3597,7 +3615,7 @@
                   <th style="width: 110px; text-align: right;">Профиль</th>
                 </tr>
               </thead>
-              <tbody id="p0-players-body">
+              <tbody id="p0-players-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="6">Загрузка…</td></tr>
               </tbody>
             </table>
@@ -3618,7 +3636,7 @@
             </div>
           </div>
           <div id="p0-incident-feed-view">
-            <div class="p0-timeline" id="p0-timeline-list" aria-live="polite"><div class="p0-empty-cell">Загрузка…</div></div>
+            <div class="p0-timeline" id="p0-timeline-list" aria-live="polite" data-i18n-skip><div class="p0-empty-cell">Загрузка…</div></div>
             <div class="p0-note" id="p0-timeline-note" hidden></div>
           </div>
           <div id="p0-incident-table-view" hidden>
@@ -3645,7 +3663,7 @@
                   <th>Другой игрок</th>
                 </tr>
               </thead>
-              <tbody id="p0-incidents-body">
+              <tbody id="p0-incidents-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="6">Загрузка…</td></tr>
               </tbody>
             </table>
@@ -3682,7 +3700,7 @@
                   <th>Целостность</th>
                 </tr>
               </thead>
-              <tbody id="p0-mods-body">
+              <tbody id="p0-mods-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="6">Загрузка…</td></tr>
               </tbody>
             </table>
@@ -3704,7 +3722,7 @@
           <div class="table-container p0-diagnostics-table">
             <table>
               <thead><tr><th style="width: 150px;">Время</th><th style="width: 110px;">Маркер</th><th>Деталь</th><th style="width: 150px;">Снимок</th></tr></thead>
-              <tbody id="p0-crash-events-body"><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
+              <tbody id="p0-crash-events-body" data-i18n-skip><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
             </table>
           </div>
           <div class="p0-subhead">Снимки</div>
@@ -3825,12 +3843,24 @@
                   <th style="width: 140px; text-align: right;">Действия</th>
                 </tr>
               </thead>
-              <tbody id="p0-rbac-body">
+              <tbody id="p0-rbac-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="3">Загрузка…</td></tr>
               </tbody>
             </table>
           </div>
           <div class="p0-note" id="p0-rbac-note" hidden></div>
+          <section class="p0-users" aria-labelledby="p0-users-title">
+            <h3 id="p0-users-title">Пользователи</h3>
+            <p class="p0-hint">Локальными пользователями управляет панель; учётные записи PAM изменяются вне панели.</p>
+            <div id="p0-users-list" class="p0-users-list"></div>
+            <div class="p0-note" id="p0-users-note" role="status" hidden></div>
+            <form id="p0-users-form" class="p0-inline-form">
+              <label class="p0-field">Имя пользователя<input class="input-field" name="username" required pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="off"></label>
+              <label class="p0-field">Пароль<input class="input-field" name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+              <label class="p0-field">Роль<select class="input-field" name="role"><option value="viewer">viewer</option><option value="operator">operator</option><option value="admin">admin</option></select></label>
+              <button class="btn btn-primary" type="submit">Добавить пользователя</button>
+            </form>
+          </section>
         </div>
 
         <div class="card p0-system-audit">
@@ -3849,7 +3879,7 @@
                   <th>Детали</th>
                 </tr>
               </thead>
-              <tbody id="p0-audit-body">
+              <tbody id="p0-audit-body" data-i18n-skip>
                 <tr class="p0-empty"><td colspan="4">Загрузка…</td></tr>
               </tbody>
             </table>
@@ -3910,7 +3940,7 @@
   </div>
 
   <div id="toast-container"></div>
-  <span id="p0-current-user" hidden>{{ current_user }}</span>
+  <span id="p0-current-user" hidden data-i18n-skip>{{ current_user }}</span>
 
   <script>
     // State
@@ -6642,8 +6672,8 @@
                  onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             <input type="checkbox" class="ev-mod-chk" data-id="${escapeHtml(m.id)}" ${m.enabled ? 'checked' : ''} onchange="updatePoolCounter()" style="margin-top:3px;">
             <div style="min-width:0; flex:1;">
-              <div style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
-              <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.zip)}">${escapeHtml(m.zip)}</div>
+              <div data-i18n-skip style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
+              <div data-i18n-skip style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.zip)}">${escapeHtml(m.zip)}</div>
               <div style="font-size:11px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:2px 8px; margin-top:2px; align-items:center;">
                 <span>${m.config_count} конф.</span>
                 <span>${escapeHtml(m.class_label || 'Прочее')}</span>
@@ -6661,7 +6691,7 @@
           <input type="checkbox" class="ev-van-chk" data-model="${escapeHtml(v.model)}" ${v.enabled ? 'checked' : ''} onchange="updatePoolCounter()">
           <img class="ev-mod-thumb" src="/static/stock-previews/${encodeURIComponent(v.model)}.jpg" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/img/placeholder-mod.svg'">
           <div style="min-width:0; flex:1;">
-            <div style="font-size:13px;">${escapeHtml(v.name)}</div>
+            <div data-i18n-skip style="font-size:13px;">${escapeHtml(v.name)}</div>
             <div style="font-size:11px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:2px 8px; align-items:center;">
               <span>${escapeHtml(v.category)}</span>
               <span>${escapeHtml(v.class_label || 'Прочее')}</span>
@@ -7574,96 +7604,6 @@
     // Dynamic server address
     (function() { const el = document.getElementById('sidebar-server-addr'); if (el && window.location.hostname) el.textContent = window.location.hostname + ':30814'; })();
 
-    // ================= LANGUAGE (RU/EN chrome, part 1) =================
-    // Only the navigation tab labels and the page title are translated here.
-    // Forms, tables, chat, logs and server output stay as written, so the UI
-    // says so when English is on. The switch never reloads the page.
-    const DASHBOARD_LANG_KEY = 'dashboard_lang';
-    const DASHBOARD_I18N = {
-      ru: {
-        'app.title': 'Панель управления BeamMP',
-        'lang.group': 'Язык интерфейса',
-        'nav.label': 'Разделы панели управления',
-        'nav.status': 'Статус сервера',
-        'nav.time': 'Время суток',
-        'nav.maps': 'Выбор карты',
-        'nav.events': 'Кунецка-Заезд',
-        'nav.telemetry': 'Радары и Стата',
-        'nav.fun': 'Приколы',
-        'nav.history': 'История и сезоны',
-        'nav.modules': 'Модули',
-        'nav.mods': 'Клиентские моды',
-        'nav.server-mods': 'Серверные плагины',
-        'nav.chat': 'Игровой чат',
-        'nav.logs': 'Консоль и логи',
-        'nav.config': 'Конфигурация',
-        'nav.system': 'Система и доступ'
-      },
-      en: {
-        'app.title': 'BeamMP Server Control Panel',
-        'lang.group': 'Interface language',
-        'nav.label': 'Dashboard sections',
-        'nav.status': 'Server status',
-        'nav.time': 'Time of day',
-        'nav.maps': 'Map selection',
-        'nav.events': 'Kunetska Race',
-        'nav.telemetry': 'Telemetry & stats',
-        'nav.fun': 'Fun',
-        'nav.history': 'History & seasons',
-        'nav.modules': 'Modules',
-        'nav.mods': 'Client mods',
-        'nav.server-mods': 'Server plugins',
-        'nav.chat': 'Game chat',
-        'nav.logs': 'Console & logs',
-        'nav.config': 'Configuration',
-        'nav.system': 'System & access'
-      }
-    };
-
-    function dashboardLang() {
-      try {
-        return localStorage.getItem(DASHBOARD_LANG_KEY) === 'en' ? 'en' : 'ru';
-      } catch (e) {
-        return 'ru';
-      }
-    }
-
-    function applyDashboardLang(lang) {
-      const code = lang === 'en' ? 'en' : 'ru';
-      const dict = DASHBOARD_I18N[code];
-      const pick = key => Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : null;
-
-      document.documentElement.lang = code;
-      document.title = dict['app.title'];
-
-      document.querySelectorAll('[data-i18n]').forEach(el => {
-        const text = pick(el.getAttribute('data-i18n'));
-        if (text !== null) el.textContent = text;
-      });
-      document.querySelectorAll('[data-i18n-aria]').forEach(el => {
-        const text = pick(el.getAttribute('data-i18n-aria'));
-        if (text !== null) el.setAttribute('aria-label', text);
-      });
-      document.querySelectorAll('.nav-item[data-tab]').forEach(el => {
-        const text = pick('nav.' + el.dataset.tab);
-        if (text !== null) el.title = text;
-      });
-      document.querySelectorAll('.lang-btn').forEach(btn => {
-        btn.setAttribute('aria-pressed', btn.dataset.lang === code ? 'true' : 'false');
-      });
-
-      const note = document.getElementById('lang-note');
-      if (note) note.hidden = code !== 'en';
-    }
-
-    function setDashboardLang(lang) {
-      const code = lang === 'en' ? 'en' : 'ru';
-      try { localStorage.setItem(DASHBOARD_LANG_KEY, code); } catch (e) {}
-      applyDashboardLang(code);
-    }
-
-    applyDashboardLang(dashboardLang());
-
     // Initial load
     setEventsActionsEnabled(false);
     updateEventStartLabel();
@@ -7671,6 +7611,7 @@
     fetchStatusLogs();
     fetchMods();
   </script>
+  <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script src="{{ url_for('static', filename='js/p0.js') }}"></script>
 </body>
 </html>

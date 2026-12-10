@@ -1,0 +1,89 @@
+**English** | [Русский](../roadmap.md)
+
+# Roadmap
+
+Updated: 2026-12-10.
+
+Release `v1.1.3`: P0, P1 and P2 are closed, P3 is not started. What went into the release is in [releases/v1.1.3.md](releases/v1.1.3.md).
+
+The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
+
+## P0 — done
+
+- [x] **Own time sync instead of ChronosMP.** Server clock with `base_todo/base_epoch/day_length/frozen`, freeze/unfreeze, day length 900/1800/7200/86400, sync on join and map change, persistence. The client sets the time, `play` and `dayLength`. ChronosMP is removed from the core.
+- [x] **SQLite + profiles + seasons + history.** Race history, PB, player profiles, season tables and incidents in the dashboard. There is no separate public site yet.
+- [x] **Race formats.** `sprint`, `rally`, `drag`, `derby` work. `heat_final` and `figure8` are postponed to P3.
+- [x] **Incident log.** Contact, reset, DQ and cut are written to NDJSON and SQLite. Cut is based on a client signal on a finish attempt without checkpoints, once per race.
+- [x] **Mod manifest.** SHA-256, size, version, status and total volume. No third-party mod manager.
+- [x] **Backups, restore, cron, RBAC, audit.** Backups are verified, restore copies through a temporary directory, restart/backup schedules, roles `admin`/`operator`/`viewer`.
+- [x] **JSON bridge.** `state.json`, `events.ndjson`, command file. No log parsing and no external HTTP API.
+- [x] **Race director presets.** Save a rule set, apply it, apply and start.
+- [x] **`events.ndjson` rotation.** 8 MB, `.1`, only between races.
+
+## P0 — remaining
+
+P0 is closed. For `drag` the finish is set by hand or by a preset; we do not build automatic short-distance geometry — the server does not store road geometry, and client-side finish selection before the start is unreliable.
+
+## Modules
+
+- [x] `modules.json` registry, dashboard API/UI, dependencies, bulk, presets, audit, `pending_restart`.
+- [x] `powerups` runtime flag: events and tick are disabled, races run with `powerup_mode=off`.
+- [x] `history` runtime flag — dashboard-only, no restart; data, offset, seasons and snapshots are kept.
+- [ ] `time` runtime flag — after night/evening is finished, with a restart.
+- [ ] `hud` runtime flag — only after the HUD is split into core/extras.
+- [x] `admin` is not gated: RBAC/audit are mandatory.
+- [ ] Physical split into separate BeamMP resources — only after contract and live tests.
+
+## P1 — after the core
+
+- [x] **Reset limit.** 0–5, default 2; DQ after exceeding it. Only server resets during a race count, without the start grace and powerup windows.
+- [x] **Ready-check before the start.** 30 seconds, those not ready are dropped, otherwise cancelled. Off by default, enabled in the dashboard.
+- [x] **Extended incident log.** Contact, reset, cut and DQ with a reason; fields for appeals.
+- [x] **Server-side checkpoint evidence.** The client sends `ke_cp`, the server checks the order and writes `cut` on a gap. The finish is not blocked yet, auto-DQ for cutting is the next step.
+- [x] **Crash-loop detection and pre-crash snapshot.** The dashboard sees repeated crashes, writes events and saves the config, mod list and log tail.
+- [x] **Mod integrity check.** Baseline by SHA-256 and size, statuses ok/changed/missing/unknown.
+- [x] **Own mod update/rollback.** Manual snapshot/rollback for `main.lua`, `modules.json`, `settings.txt` and the client zip. No automatic downloads from GitHub: releases have no ready assets.
+
+Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for contact. BeamMP does not provide server physics, and client messages are evidence, not proof.
+
+## P2 — later
+
+- [x] **"Race now".** A "preset + start" button with a phase check.
+- [x] **Event calendar.** SQLite table, scheduler, chat announcement, missed/error events.
+- [x] **Analytics v1.** Sessions, 7/30 retention, incidents per race, win rate, formats, leaders, clean races. Without new tables and instrumentation.
+- [x] **Incident timeline.** Time, `race_id`, player, kind, details. Without video.
+- [x] **EN localization, part 1.** Dashboard navigation RU/EN, the choice is saved. Forms, tables, HUD, server chat and docs stay in Russian.
+
+## Not building
+
+- **AI grid.** The BeamMP server does not simulate physics, AI lives on the client. At most a pace car along a trajectory, and that is a toy.
+- **Video clips.** `.rpl` is a simulation recording, not video; server recording and rendering are unrealistic. We build the incident timeline instead.
+- **Auto `.rpl`.** The `core_replay` API in MP is not verified; postponed.
+- **Gating `admin`.** Turning off RBAC/audit gives lockout and lost traces. Only subfeatures as separate capabilities.
+- **Gating `hud` before capability split.** Right now it is leaderboard + music + result + proposal + boost in one app; turning it off removes everything.
+
+## UI dashboard
+
+- [x] "Events": status → start → rules → presets/calendar.
+- [x] "History": merged incidents, analytics under "Details", empty season.
+- [x] "Modules": bundle version, human-readable statuses, fewer columns, bulk.
+- [x] "System": groups "State / Releases and files / Access", merged mods and integrity.
+- [x] "Status / Time / Maps / Telemetry / Jokes": P0 time, power, error/retry, stale/offline.
+- [x] "Mods / Plugins / Config": select-all, core protection, TOML validation, backup, restart confirmation.
+- [x] "Chat / Logs / Login": message parsing, search and history, PAM/allowlist, mobile sizes.
+
+## P3 — at the very end
+
+- [ ] **`heat_final` and `figure8`.** Full modes: heats + final and a figure-eight loop. Only a fallback for now.
+- [ ] **Telegram/Discord notifications.** Switchable adapters, not a foundation.
+- [ ] **Prometheus/Grafana.** `/metrics`, a ready dashboard, alerts.
+- [ ] **Docker/Pterodactyl package.** Packaging for those who want it. The core works without it.
+
+## What we do not do
+
+- We do not pull BeamJoy, BeamComp, CobaltEssentials, Nickel, ChronosMP, spencerpedia, Pelican into the core.
+- We do not copy third-party GPL code. The project stays MIT.
+- We do not promise anti-cheat. Only rules, event detection and a violation log.
+- We do not build another universal dashboard with a console and files.
+- We do not start with AI and pit stops. Persistence, race director and fairness come first.
+- We do not build Docker/Prometheus/Telegram before the core.

@@ -1,0 +1,63 @@
+[English](../README.md) | [Русский](../README.ru.md) | [Deutsch](../README.de.md) | [Español](../README.es.md) | [Português (BR)](../README.pt-BR.md) | [Français](../README.fr.md) | [Polski](../README.pl.md)
+
+# Documentation
+
+English docs are canonical. Russian files at the current paths are the original source. Architecture and contract notes exist only in Russian. The non-English READMEs are community translations.
+
+## README languages
+
+- [English](../README.md)
+- [Русский](../README.ru.md)
+- [Deutsch](../README.de.md)
+- [Español](../README.es.md)
+- [Português (BR)](../README.pt-BR.md)
+- [Français](../README.fr.md)
+- [Polski](../README.pl.md)
+
+## English
+
+| Document | What it covers |
+|---|---|
+| [Installation](en/installation.md) | Requirements, install, PAM, environment variables, update |
+| [Web dashboard](en/dashboard.md) | Status, power, logs, chat, maps, time, mods, radars |
+| [Races, derby and spheres](en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
+| [Client mod and HUD](en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
+| [In-game commands](en/commands.md) | Chat commands for races, radars and mini-games |
+| [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
+| [Release v1.1.3](en/releases/v1.1.3.md) | Languages, users, local music |
+
+## Russian
+
+| Документ | О чём |
+|---|---|
+| [Установка](installation.md) | Требования, установка, PAM, переменные окружения, обновление |
+| [Веб-панель](dashboard.md) | Статус, питание, логи, чат, карты, время, моды, радары |
+| [Заезды, дерби и сферы](events.md) | Режимы, пул машин, чекпоинты, финиш, ремонт, сферы, мини-игры |
+| [Клиентский мод и HUD](client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
+| [Команды в игре](commands.md) | Чат-команды заездов, радаров и мини-игр |
+| [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
+| [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
+| [Релиз v1.1.3](releases/v1.1.3.md) | Языки, пользователи, локальная музыка |
+| [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
+
+## Architecture and contracts
+
+Design notes are Russian only:
+
+- [Architecture: modules](architecture/modules.md)
+- [Architecture: module manager](architecture/module-manager.md)
+- [Architecture: fairness](architecture/fairness.md)
+- [Contracts: P0](contracts/p0.md)
+- [Contracts: time v2](contracts/time-v2.md)
+- [Contracts: race formats](contracts/race-formats.md)
+- [Contracts: modules runtime](contracts/modules-runtime.md)
+- [Contracts: fairness reset](contracts/fairness-reset.md)
+- [Contracts: ready check](contracts/ready-check.md)
+- [Contracts: checkpoint evidence](contracts/checkpoint-evidence.md)
+
+## Earlier releases
+
+- [v1.1.2, English](en/releases/v1.1.2.md) · [v1.1.2, Russian](releases/v1.1.2.md)
+- [v1.1.1](releases/v1.1.1.md), Russian only
+- [v1.1.0](releases/v1.1.0.md), Russian only

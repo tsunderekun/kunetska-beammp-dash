@@ -32,6 +32,9 @@ echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
 cp "$REPO_DIR/dashboard/p0_backend.py" "$DASHBOARD_DIR/p0_backend.py"
+if [ -f "$REPO_DIR/dashboard/audio_store.py" ]; then
+  cp "$REPO_DIR/dashboard/audio_store.py" "$DASHBOARD_DIR/audio_store.py"
+fi
 TRANSMISSION_DATA_MISSING=0
 if [ -f "$REPO_DIR/dashboard/vanilla_power_ps.json" ]; then
   cp "$REPO_DIR/dashboard/vanilla_power_ps.json" "$DASHBOARD_DIR/vanilla_power_ps.json"

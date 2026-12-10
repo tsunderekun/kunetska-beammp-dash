@@ -101,6 +101,21 @@
       text-transform: uppercase;
       color: var(--text-muted);
     }
+    .lang-select {
+      margin-left: auto;
+      flex-shrink: 0;
+      padding: 5px 6px;
+      background: var(--card-inner);
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .lang-select:hover { border-color: var(--card-border-light); color: var(--text); }
+    .lang-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
     .card-body { padding: 24px 20px 22px; }
 
@@ -265,7 +280,7 @@
     }
   </style>
 </head>
-<body>
+<body data-i18n-title="Вход — Kunetska BeamMP">
   <main class="login-card">
     <header class="brand">
       <div class="brand-icon" aria-hidden="true">
@@ -275,13 +290,22 @@
         <div class="brand-name">Kunetska BeamMP</div>
         <div class="brand-sub">Server Control Panel</div>
       </div>
+      <select id="dashboard-language" class="lang-select" aria-label="Язык">
+        <option value="en">EN</option>
+        <option value="ru">RU</option>
+        <option value="de">DE</option>
+        <option value="es">ES</option>
+        <option value="pt-br">PT-BR</option>
+        <option value="fr">FR</option>
+        <option value="pl">PL</option>
+      </select>
     </header>
 
     <div class="card-body">
       <div class="eyebrow">Авторизация</div>
       <h1>Вход в панель</h1>
-      <p class="sub">Логин и пароль — от системной учётной записи Linux. Проверка идёт через PAM, доступ есть только у пользователей из allowlist панели.</p>
-      <div class="access-hint">Если пароль верный, но входа нет, проверьте, что пользователь добавлен в <code>DASHBOARD_ALLOWED_USERS</code>. По умолчанию разрешён только <code>ladmin</code>.</div>
+      <p class="sub">Войдите с локальной учётной записью панели или с системной учётной записью Linux через PAM.</p>
+      <div class="access-hint">Для входа через PAM пользователь должен быть указан в <code>DASHBOARD_ALLOWED_USERS</code>. По умолчанию разрешён только <code>ladmin</code>.</div>
 
       {% if error %}
       <div class="error" role="alert">{{ error }}</div>
@@ -304,6 +328,7 @@
       </form>
     </div>
   </main>
+  <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script>
     (function () {
       var password = document.getElementById('password');
