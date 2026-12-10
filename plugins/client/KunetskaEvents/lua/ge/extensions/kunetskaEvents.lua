@@ -3547,7 +3547,10 @@ local accDistMeters = 0
 local maxSpeedPeriod = 0
 
 local function onRadarsSync(rawData)
+    -- A new radar set may reuse ids, so stale cooldowns would silence a camera
+    -- the player has never tripped in this list.
     radars = {}
+    radarCooldowns = {}
     if type(rawData) ~= "string" or rawData == "" then return end
     for entry in rawData:gmatch("([^|]+)") do
         local id, name, x, y, z, rad = entry:match("([^;]+);([^;]*);([^;]+);([^;]+);([^;]+);([^;]+)")
@@ -4854,6 +4857,50 @@ function M.onClientStartMission()
         M._timeSyncTick(true)
     end)
     if not ok then logClientError("onClientStartMission", err) end
+end
+
+-- Leaving the level during ke_prepare or the countdown used to keep the start
+-- freeze (reapplied every 0.5 s), race telemetry, radars, markers and music
+-- alive into the next mission. Tear everything down here.
+function M.onClientEndMission()
+    local ok, err = pcall(function()
+        -- clearMarkers drops the race flags, path, teleport, powerups, boost
+        -- state and the mystery wheel, so most of the teardown is already there.
+        clearMarkers()
+        preStartFreeze = false
+        finishFreeze = false
+        M._finishFreezeUntil = nil
+        tempFreezeTimer = 0
+        freezeReapplyTimer = 0
+        setVehicleFreeze(false)
+        localFinished = false
+        hideRaceIntro()
+        pushRaceCountdown(nil, false)
+        pushRaceResult(false)
+        if M._hideReadyCheck then M._hideReadyCheck() end
+        if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
+        if M._emitRaceProposal then M._emitRaceProposal(false) end
+        stopRaceMusic()
+        if M._stopMysterySound then M._stopMysterySound() end
+        radars = {}
+        radarCooldowns = {}
+        -- Potato and free-roam state is client-owned: the server only re-sends
+        -- it on the next join/config, so a stale holder or orb ring would follow
+        -- the player into another session.
+        potatoState = nil
+        pendingPotatoTp = nil
+        potatoOutCooldown = 0
+        potatoTpTimer = 0
+        potatoTagCooldown = 0
+        potatoArenaReqUntil = 0
+        potatoArenaReqTimer = 0
+        freeRoam.enabled = false
+        freeRoam.clear()
+        -- Next mission asks the server for its own time of day.
+        local st = M._timeState
+        if st then st.synced, st.retries, st.retryAt = false, 0, 0 end
+    end)
+    if not ok then logClientError("onClientEndMission", err) end
 end
 
 -- ================= RACE FORMAT HUD =================

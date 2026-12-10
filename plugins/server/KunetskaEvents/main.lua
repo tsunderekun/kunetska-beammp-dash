@@ -72,6 +72,8 @@ local FALLBACK_POOL = {
 local FINISH_TIMEOUT_DEFAULT = 45
 local FINISH_TIMEOUT_MIN = 30
 local FINISH_TIMEOUT_MAX = 120
+-- A finish faster than this is a misplaced finish point, not a race.
+local MIN_FINISH_SECONDS = 5
 
 local function clampFinishTimeout(value)
     return math.max(FINISH_TIMEOUT_MIN, math.min(FINISH_TIMEOUT_MAX, tonumber(value) or FINISH_TIMEOUT_DEFAULT))
@@ -169,6 +171,32 @@ local function jsonEscape(s)
         return string.format('\\u%04x', string.byte(c))
     end)
     return s
+end
+
+-- Numbers reported by clients may be NaN, inf ("1e400") or absurd. They break
+-- JSON files and table.sort comparators, so reject them at the door.
+local function finiteNum(value, minValue, maxValue)
+    local n = tonumber(value)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+    if minValue and n < minValue then return nil end
+    if maxValue and n > maxValue then return nil end
+    return n
+end
+
+-- /tmp is world-writable, so a predictable "<target>.tmp" can be pre-planted
+-- as a symlink. Use a random name, drop any stale file and never write
+-- through a link when lfs is available.
+local okLfs, lfsLib = pcall(require, "lfs")
+if not okLfs or type(lfsLib) ~= "table" then lfsLib = nil end
+
+local function tmpPathFor(target)
+    local path = target .. ".tmp-" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+    os.remove(path)
+    if lfsLib and lfsLib.symlinkattributes then
+        local ok, attrs = pcall(lfsLib.symlinkattributes, path)
+        if ok and type(attrs) == "table" and attrs.mode == "link" then return nil end
+    end
+    return path
 end
 
 local function logEvent(eventType, dataJson)
@@ -397,7 +425,8 @@ end
 local function persistTimeState()
     if not moduleFlags.time then return end
     if timeState.base_todo == nil or not timeState.base_epoch then return end
-    local tmp = TIME_STATE_FILE .. ".tmp"
+    local tmp = tmpPathFor(TIME_STATE_FILE)
+    if not tmp then return end
     local f = io.open(tmp, "w")
     if not f then return end
     f:write(string.format('{"base_todo":%.9f,"base_epoch":%d,"day_length":%d,"frozen":%s}\n',
@@ -462,20 +491,23 @@ end
 local beginPendingTimeEvent
 
 writeStateJson = function()
-    local tmpFile = STATE_FILE .. ".tmp"
+    local tmpFile = tmpPathFor(STATE_FILE)
+    if not tmpFile then return end
     local f = io.open(tmpFile, "w")
     if not f then return end
 
     local finishJson = "null"
     if state.finish then
         finishJson = string.format('{"x":%.2f,"y":%.2f,"z":%.2f,"radius":%.1f,"label":"%s"}',
-            state.finish.x, state.finish.y, state.finish.z, state.finish.radius, jsonEscape(state.finish.label or ""))
+            finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0,
+            finiteNum(state.finish.z) or 0, finiteNum(state.finish.radius) or 0,
+            jsonEscape(state.finish.label or ""))
     end
 
     local partsArr = {}
     for pid, p in pairs(state.participants) do
-        local distVal = p.dist and string.format("%.1f", p.dist) or "null"
-        local ftVal = p.finish_time and string.format("%.2f", p.finish_time) or "null"
+        local distVal = p.dist and string.format("%.1f", finiteNum(p.dist) or 0) or "null"
+        local ftVal = p.finish_time and string.format("%.2f", finiteNum(p.finish_time) or 0) or "null"
         local plVal = p.place and tostring(p.place) or "null"
         partsArr[#partsArr + 1] = string.format(
             '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s,' ..
@@ -489,7 +521,7 @@ writeStateJson = function()
     for _, item in ipairs(state.finish_order) do
         orderArr[#orderArr + 1] = string.format(
             '{"place":%d,"name":"%s","time":%.2f,"resets":%d,"penalty_sec":%d,"score":%d}',
-            item.place, jsonEscape(item.name), item.time or 0, item.resets or 0, item.penalty_sec or 0, item.score or 0
+            item.place, jsonEscape(item.name), finiteNum(item.time) or 0, item.resets or 0, item.penalty_sec or 0, item.score or 0
         )
     end
 
@@ -572,7 +604,8 @@ local function writeFunStateJson()
         state.froam_seed or 0,
         tostring(active), active and state.froam_count or 0, spectators, os.time()
     )
-    local tmp = FUN_STATE_FILE .. ".tmp"
+    local tmp = tmpPathFor(FUN_STATE_FILE)
+    if not tmp then return end
     local f = io.open(tmp, "w")
     if not f then return end
     f:write(payload)
@@ -589,7 +622,8 @@ local function writePlayersJson()
             tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp), jsonEscape(ids.ip))
     end
     table.sort(rows)
-    local tmp = PLAYERS_FILE .. ".tmp"
+    local tmp = tmpPathFor(PLAYERS_FILE)
+    if not tmp then return end
     local f = io.open(tmp, "w")
     if not f then return end
     f:write('{"players":[' .. table.concat(rows, ",") .. '],"updated":' .. os.time() .. '}')
@@ -711,8 +745,8 @@ local function saveFinishPoint()
     if not f then return end
     local label = tostring(state.finish.label or ""):gsub("[|\r\n]", " ")
     f:write(string.format("%.2f|%.2f|%.2f|%.1f|%s\n",
-        state.finish.x, state.finish.y, state.finish.z,
-        state.finish.radius or state.finish_radius or 15,
+        finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
+        finiteNum(state.finish.radius or state.finish_radius) or 0,
         label))
     f:close()
 end
@@ -939,6 +973,24 @@ local nextRadarId = 1
 local sessionStats = {} -- [playerName] = { name=..., dist_m=0, max_speed=0, crashes=0, radar_hits=0 }
 local eventFeed = {}    -- array of { ts=..., type=..., text=... } (max 30)
 
+-- Assigned further down, but the radar event registered here needs it.
+local guardAdminCommand
+
+-- Per-player flood gate for client-triggered broadcast events: one packet per
+-- key per window. Keys are dropped when the player disconnects.
+local throttleAt = {}   -- ["<pid>|<key>"] = os.time() of the last accepted packet
+
+local function allowAt(playerID, key, seconds)
+    local now = os.time()
+    local k = tostring(playerID) .. "|" .. tostring(key)
+    if now - (throttleAt[k] or 0) < (tonumber(seconds) or 1) then return false end
+    throttleAt[k] = now
+    return true
+end
+
+-- Radar stats are rewritten on the tick instead of once per event.
+local radarStatsDirty = false
+
 local function loadRadars()
     radarsList = {}
     local maxId = 0
@@ -975,7 +1027,8 @@ local function saveRadars()
     if not f then return end
     for _, r in ipairs(radarsList) do
         f:write(string.format("%d|%s|%.2f|%.2f|%.2f|%.1f|%.0f|%s\n",
-            r.id, tostring(r.name):gsub("[|\r\n]", " "), r.x, r.y, r.z, r.radius, r.best_speed or 0,
+            r.id, tostring(r.name):gsub("[|\r\n]", " "), finiteNum(r.x) or 0, finiteNum(r.y) or 0,
+            finiteNum(r.z) or 0, finiteNum(r.radius) or 0, finiteNum(r.best_speed) or 0,
             tostring(r.best_player or ""):gsub("[|\r\n]", " ")))
     end
     f:close()
@@ -985,7 +1038,8 @@ local function syncRadarsToClients(targetPid)
     local chunks = {}
     for _, r in ipairs(radarsList) do
         local safeName = tostring(r.name):gsub("[;|\r\n]", " ")
-        chunks[#chunks + 1] = string.format("%d;%s;%.2f;%.2f;%.2f;%.1f", r.id, safeName, r.x, r.y, r.z, r.radius)
+        chunks[#chunks + 1] = string.format("%d;%s;%.2f;%.2f;%.2f;%.1f", r.id, safeName,
+            finiteNum(r.x) or 0, finiteNum(r.y) or 0, finiteNum(r.z) or 0, finiteNum(r.radius) or 0)
     end
     MP.TriggerClientEvent(targetPid or -1, "ke_radars_sync", table.concat(chunks, "|"))
 end
@@ -1007,15 +1061,17 @@ local function ensurePlayerStat(name)
 end
 
 local function writeRadarStatsJson()
-    local tmpFile = RADAR_STATS_FILE .. ".tmp"
-    local f = io.open(tmpFile, "w")
+    local tmp = tmpPathFor(RADAR_STATS_FILE)
+    if not tmp then return end
+    local f = io.open(tmp, "w")
     if not f then return end
 
     local rArr = {}
     for _, r in ipairs(radarsList) do
         rArr[#rArr + 1] = string.format(
             '{"id":%d,"name":"%s","x":%.2f,"y":%.2f,"z":%.2f,"radius":%.1f,"best_speed":%.0f,"best_player":"%s"}',
-            r.id, jsonEscape(r.name), r.x, r.y, r.z, r.radius, r.best_speed or 0, jsonEscape(r.best_player or "")
+            r.id, jsonEscape(r.name), finiteNum(r.x) or 0, finiteNum(r.y) or 0, finiteNum(r.z) or 0,
+            finiteNum(r.radius) or 0, finiteNum(r.best_speed) or 0, jsonEscape(r.best_player or "")
         )
     end
 
@@ -1023,7 +1079,7 @@ local function writeRadarStatsJson()
     for _, s in pairs(sessionStats) do
         sArr[#sArr + 1] = string.format(
             '{"name":"%s","dist_km":%.2f,"max_speed":%.0f,"crashes":%d,"radar_hits":%d}',
-            jsonEscape(s.name), (s.dist_m or 0) / 1000.0, s.max_speed or 0, s.crashes or 0, s.radar_hits or 0
+            jsonEscape(s.name), (finiteNum(s.dist_m) or 0) / 1000.0, finiteNum(s.max_speed) or 0, s.crashes or 0, s.radar_hits or 0
         )
     end
 
@@ -1038,14 +1094,22 @@ local function writeRadarStatsJson()
     f:write(string.format('{"radars":[%s],"stats":[%s],"feed":[%s]}',
         table.concat(rArr, ","), table.concat(sArr, ","), table.concat(fArr, ",")))
     f:close()
-    os.rename(tmpFile, RADAR_STATS_FILE)
+    os.rename(tmp, RADAR_STATS_FILE)
 end
 
 function ke_onAddRadarPos(playerID, data)
+    -- The /addradar chat command is admin-gated; this client event must be too.
+    if not guardAdminCommand(playerID, "addradar") then return end
+    if #radarsList >= 100 then
+        MP.SendChatMessage(playerID, "[Радар] Лимит камер (100) достигнут — удали лишнюю через /delradar.")
+        return
+    end
     local name, x, y, z = tostring(data or ""):match("([^|]*)|([^|]+)|([^|]+)|([^|]+)")
-    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
     if not x or not y or not z then return end
-    local rName = (name and name ~= "") and name or ("Камера #" .. nextRadarId)
+    -- Same field hygiene as saveRadars/syncRadarsToClients, plus a length cap.
+    local rName = moderation.clean(name):sub(1, 40)
+    if rName == "" then rName = "Камера #" .. nextRadarId end
     local r = { id = nextRadarId, name = rName, x = x, y = y, z = z, radius = 18, best_speed = 0, best_player = "" }
     nextRadarId = nextRadarId + 1
     radarsList[#radarsList + 1] = r
@@ -1056,6 +1120,8 @@ function ke_onAddRadarPos(playerID, data)
 end
 
 function ke_onRadarHit(playerID, data)
+    -- One camera announcement per player per second.
+    if not allowAt(playerID, "ke_radar_hit", 1) then return end
     local idStr, spdStr = tostring(data or ""):match("([^|]+)|([^|]+)")
     local id = tonumber(idStr)
     local spd = tonumber(spdStr)
@@ -1081,13 +1147,15 @@ function ke_onRadarHit(playerID, data)
             local msg = string.format("%s пролетел камеру «%s» на %.0f км/ч!%s", pname, r.name, spd, recTag)
             MP.SendChatMessage(-1, "[Камера] " .. msg)
             pushFeed("radar", msg)
-            writeRadarStatsJson()
+            radarStatsDirty = true
             return
         end
     end
 end
 
 function ke_onCrash(playerID, data)
+    -- One crash announcement per player per second.
+    if not allowAt(playerID, "ke_crash", 1) then return end
     local spdStr, otherFlag = tostring(data or ""):match("([^|]*)|([^|]*)")
     local spd = tonumber(spdStr) or 0
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -1104,13 +1172,15 @@ function ke_onCrash(playerID, data)
     MP.TriggerClientEvent(playerID, "ke_sound", "crash")
     MP.SendChatMessage(-1, "[Авария] " .. msg)
     pushFeed("crash", msg)
-    writeRadarStatsJson()
+    radarStatsDirty = true
 end
 
 function ke_onTelemetry(playerID, data)
+    -- Telemetry is a per-frame packet; the session stat only needs 2 s.
+    if not allowAt(playerID, "ke_telemetry", 2) then return end
     local distStr, spdStr = tostring(data or ""):match("([^|]+)|([^|]+)")
-    local d = tonumber(distStr) or 0
-    local spd = tonumber(spdStr) or 0
+    local d = finiteNum(distStr, 0, 1e7) or 0
+    local spd = finiteNum(spdStr) or 0
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     local st = ensurePlayerStat(pname)
     if st then
@@ -1262,7 +1332,8 @@ local function broadcastPotatoSync(announced)
     for pid, _ in pairs(players) do
         local isMe = (pid == potatoState.holder_pid) and "1" or "0"
         MP.TriggerClientEvent(pid, "ke_potato_sync", string.format("%s|%s|%.2f|%.2f|%.2f|%d|%s",
-            isMe, potatoState.holder_name, potatoState.pos.x, potatoState.pos.y, potatoState.pos.z, tLeft, ann))
+            isMe, potatoState.holder_name, finiteNum(potatoState.pos.x) or 0,
+            finiteNum(potatoState.pos.y) or 0, finiteNum(potatoState.pos.z) or 0, tLeft, ann))
     end
 end
 
@@ -1321,7 +1392,7 @@ end
 function ke_onPotatoArena(playerID, data)
     if not potatoState.active or playerID ~= potatoState.holder_pid then return end
     local ax, ay, az = tostring(data or ""):match("([^|]+)|([^|]+)|([^|]+)")
-    ax, ay, az = tonumber(ax), tonumber(ay), tonumber(az)
+    ax, ay, az = finiteNum(ax, -1e6, 1e6), finiteNum(ay, -1e6, 1e6), finiteNum(az, -1e6, 1e6)
     if not ax or not ay or not az then return end
     potatoState.pos = { x = ax, y = ay, z = az }
     local players = MP.GetPlayers() or {}
@@ -1338,7 +1409,7 @@ end
 function ke_onPotatoPos(playerID, data)
     if not potatoState.active or playerID ~= potatoState.holder_pid then return end
     local x, y, z = tostring(data or ""):match("([^|]+)|([^|]+)|([^|]+)")
-    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
     if x and y and z then
         potatoState.pos = { x = x, y = y, z = z }
         broadcastPotatoSync(false)
@@ -1399,7 +1470,7 @@ function ke_onDuelFinish(playerID, data)
         return
     end
     local fx, fy, fz, dist = raw:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)")
-    fx, fy, fz = tonumber(fx), tonumber(fy), tonumber(fz)
+    fx, fy, fz = finiteNum(fx, -1e6, 1e6), finiteNum(fy, -1e6, 1e6), finiteNum(fz, -1e6, 1e6)
     if not fx or not fy or not fz then
         stopDuel("Ошибка координат дуэли.")
         return
@@ -1494,7 +1565,8 @@ local function racePreparePayload(slotIdx, startInfo)
     local cpFlag = state.checkpoints_enabled and "1" or "0"
     return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
         state.car_model, state.car_config, state.car_seed or 0, state.car_name,
-        state.finish.x, state.finish.y, state.finish.z, state.finish.radius, repairFlag,
+        finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
+        finiteNum(state.finish.radius) or 0, repairFlag,
         state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag,
         state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
 end
@@ -2321,6 +2393,14 @@ function ke_onSendPos(playerID, data)
         MP.SendChatMessage(playerID, "[Кунецка] Нельзя менять финиш во время заезда/старта.")
         return
     end
+    -- Only the player the server asked may answer the picker (same rule as
+    -- ke_onSendStart): a stranger's reply must not move the finish or clear
+    -- the pending launch.
+    local asked = state.pending_random_race
+    if asked and asked.asked_pid and playerID ~= asked.asked_pid then
+        MP.SendChatMessage(playerID, "[Кунецка] Финиш сейчас выбирает другой игрок — подожди.")
+        return
+    end
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         local pending = state.pending_random_race
@@ -2337,7 +2417,7 @@ function ke_onSendPos(playerID, data)
     for token in (raw .. "|"):gmatch("([^|]*)|") do
         parts[#parts + 1] = token
     end
-    local x, y, z = tonumber(parts[1]), tonumber(parts[2]), tonumber(parts[3])
+    local x, y, z = finiteNum(parts[1], -1e6, 1e6), finiteNum(parts[2], -1e6, 1e6), finiteNum(parts[3], -1e6, 1e6)
     local label = parts[4] or ""
     if not x or not y or not z then
         MP.SendChatMessage(playerID, "[Кунецка] Не удалось определить координаты (сядь в машину).")
@@ -2348,6 +2428,7 @@ function ke_onSendPos(playerID, data)
     if state.pending_random_race and state.pending_random_race.radius then
         r = state.pending_random_race.radius
     end
+    r = math.max(1, math.min(1000, finiteNum(r) or 15))
     state.finish = { x = x, y = y, z = z, radius = r, label = label }
     state.finish_radius = r
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -2811,7 +2892,7 @@ function ke_onPosUpdate(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
-    local d = tonumber(data)
+    local d = finiteNum(data, 0, 1e7)
     if d then
         p.dist = d
         p.last_pos_at = os.time()
@@ -2855,7 +2936,12 @@ end
 
 function ke_onArrived(playerID, data)
     if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
-        local elapsed = math.max(1, os.time() - duelState.start_time)
+        local elapsed = os.time() - (duelState.start_time or 0)
+        if elapsed < 3 then
+            -- A duel cannot be won in three seconds: the finish point is wrong.
+            MP.SendChatMessage(playerID, "[Дуэль] Слишком быстро — победа не засчитана, проверь точку финиша.")
+            return
+        end
         local winName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
         local loserPid = (playerID == duelState.p1) and duelState.p2 or duelState.p1
         local loseName = MP.GetPlayerName(loserPid) or "Соперник"
@@ -2914,6 +3000,12 @@ function ke_onArrived(playerID, data)
     end
 
     local rawElapsed = os.time() - state.race_start_time
+    if rawElapsed < MIN_FINISH_SECONDS then
+        -- The server clock cannot be forged; a sub-5s finish means the finish
+        -- point is misplaced, so do not record a result.
+        MP.SendChatMessage(playerID, "[Кунецка] Финиш слишком близко к старту — результат не записан.")
+        return
+    end
     local pen = p.penalty_sec or 0
     local totalTime = math.max(1, rawElapsed + pen)
     p.finished = true
@@ -2977,6 +3069,8 @@ end
 
 function ke_onDebuffHit(playerID, data)
     if not moduleFlags.powerups then return end
+    -- One trap announcement per player per second.
+    if not allowAt(playerID, "ke_debuff_hit", 1) then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -3192,6 +3286,8 @@ local FREE_ROAM_TARGETS = {
 }
 
 function ke_onFreeRoamSabotage(playerID, data)
+    -- One free-roam prank per player per 2 s; refusals stay silent.
+    if not allowAt(playerID, "ke_froam_sabotage", 2) then return end
     if not moduleFlags.powerups or not state.froam_enabled or duelState.active or potatoState.active then return end
     local phaseOk = (state.phase == "idle" or state.phase == "finished")
     -- Spectators keep the free-roam layer during a race and may use its
@@ -3488,10 +3584,7 @@ function ke_repair_no_checkpoint(playerID, data)
     checkAllFinished()
 end
 
--- Per-player destructive-command cooldown. Declared before the disconnect
--- handler so a leaving player's keys can be dropped instead of growing the
--- table forever on old servers without MP.IsPlayerAdmin.
-local adminRateLimit = {}
+-- Destructive chat commands are admin-only, see guardAdminCommand below.
 
 function ke_onPlayerDisconnect(playerID)
     moderation.muteNotices[playerID] = nil
@@ -3532,9 +3625,10 @@ function ke_onPlayerDisconnect(playerID)
             if owner == playerID then state.taken_powerups[id] = nil end
         end
     end
-    local pidPrefix = tostring(playerID) .. ":"
-    for key in pairs(adminRateLimit) do
-        if key:sub(1, #pidPrefix) == pidPrefix then adminRateLimit[key] = nil end
+    -- Drop this player's flood-gate keys so the table cannot grow forever.
+    local throttlePrefix = tostring(playerID) .. "|"
+    for key in pairs(throttleAt) do
+        if key:sub(1, #throttlePrefix) == throttlePrefix then throttleAt[key] = nil end
     end
     duelInvites[playerID] = nil
     for pid, inv in pairs(duelInvites) do
@@ -3569,9 +3663,9 @@ function ke_onPlayerDisconnect(playerID)
     writePlayersJson()
 end
 
--- Admin-only chat commands when BeamMP can tell us the player's rank; on older
--- servers without MP.IsPlayerAdmin fall back to a light per-player rate limit
--- so normal admin use keeps working. /setfinish is intentionally not rank
+-- Admin-only chat commands. The guard is fail-closed: when BeamMP cannot tell
+-- us the player's rank (an old server without MP.IsPlayerAdmin) the command is
+-- denied instead of being left open. /setfinish is intentionally not rank
 -- gated: it only moves a checkpoint and the server owner must be able to place
 -- it even when BeamMP cannot report a rank for them.
 
@@ -3582,24 +3676,10 @@ local function playerIsAdmin(pid)
     return res == true or res == 1 or res == "1"
 end
 
-local function guardAdminCommand(pid, command)
-    local admin = playerIsAdmin(pid)
-    if admin == true then return true end
-    if admin == false then
-        MP.SendChatMessage(pid, "[Кунецка] Команда доступна только администраторам.")
-        return false
-    end
-    local now = os.time()
-    local key = tostring(pid) .. ":" .. tostring(command)
-    if now - (adminRateLimit[key] or 0) < 5 then
-        MP.SendChatMessage(pid, "[Кунецка] Не так часто — подожди пару секунд.")
-        return false
-    end
-    adminRateLimit[key] = now
-    local n = 0
-    for _ in pairs(adminRateLimit) do n = n + 1 end
-    if n > 200 then adminRateLimit = {} end
-    return true
+guardAdminCommand = function(pid, command)
+    if playerIsAdmin(pid) == true then return true end
+    MP.SendChatMessage(pid, "[Кунецка] Команда доступна только администраторам.")
+    return false
 end
 
 function ke_onChatMessage(playerID, playerName, message)
@@ -3630,8 +3710,8 @@ function ke_onChatMessage(playerID, playerName, message)
     -- /setfinish is deliberately available to everyone: it only asks the
     -- client for its position and moves a checkpoint, so the owner must not be
     -- hard-blocked when BeamMP reports no rank. Destructive commands above
-    -- keep the admin check and the 5s fallback limit.
-    if adminCommands[low] or low:match("^/addradar") then
+    -- keep the admin check.
+    if adminCommands[low] or low:match("^/addradar") or low:match("^/delradar") then
         local key = low:match("^/[%w]+") or low
         if not guardAdminCommand(playerID, key) then return 1 end
     end
@@ -4181,7 +4261,7 @@ sendStandings = function()
             placeCounter = placeCounter + 1
             place = placeCounter
         end
-        local dist = tonumber(p.dist)
+        local dist = finiteNum(p.dist)
         local distStr = dist and string.format("%.1f", dist) or ""
         local rowScore = derby and standingsScore(p) or (tonumber(p.score) or 0)
         rows[#rows + 1] = string.format("%d;%s;%d;%s;%d;%d;%d;%d;%d;%d;%.1f;%d",
@@ -4210,7 +4290,12 @@ local function sendStandingsClear()
         tostring(state.phase), tostring(state.car_seed or 0)))
 end
 
-function ke_onTick()
+function ke_onTick(playerID)
+    -- Any MP.RegisterEvent event is reachable from clients via
+    -- TriggerServerEvent, so renaming the timer event would not help; ignore
+    -- the call when it arrives with a real player id (the timer passes nil/0).
+    local callerPid = tonumber(playerID)
+    if callerPid and callerPid > 0 then return end
     tickCounter = tickCounter + 1
     if tickCounter % 2 == 0 then
         state.current_time = currentClockTime()
@@ -4223,7 +4308,12 @@ function ke_onTick()
     tickEveningTrackBroadcast()
     if moduleFlags.powerups and tickCounter % 4 == 0 then writeFunStateJson() end
     if tickCounter % 4 == 0 then writePlayersJson() end
-    if tickCounter % 10 == 0 then writeRadarStatsJson() end
+    -- Crash/radar events only mark the stats dirty; the 5 s write also flushes
+    -- the session stats that telemetry updates quietly.
+    if radarStatsDirty or tickCounter % 10 == 0 then
+        radarStatsDirty = false
+        writeRadarStatsJson()
+    end
 
     -- Check dashboard command file every 500ms. Rename first so a command
     -- appended by the dashboard right now is not lost by our truncation.
