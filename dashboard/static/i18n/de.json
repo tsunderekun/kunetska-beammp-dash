@@ -812,5 +812,21 @@
   "Дедупликация крашей (сек)": "Crash-Deduplizierung (Sek.)",
   "0 — сразу, 300 — дайджест 5 минут": "0 — sofort, 300 — 5-Minuten-Digest",
   "подавлять повторные краши": "wiederholte Abstürze unterdrücken",
-  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "Rennfinish sendet eine Nachricht mit den Ergebnissen; Spielerbeitritte und -abgänge nutzen den Digest."
+  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "Rennfinish sendet eine Nachricht mit den Ergebnissen; Spielerbeitritte und -abgänge nutzen den Digest.",
+  "Мут": "Mute",
+  "Муты": "Mutes",
+  "Снять мут": "Unmute",
+  "Снять мут?": "Diesen Spieler unmuten?",
+  "Минуты мута (0 — навсегда):": "Mute-Dauer in Minuten (0 — dauerhaft):",
+  "Причина мута (необязательно):": "Mute-Grund (optional):",
+  "Укажите целое число минут от 0 до 52560000.": "Geben Sie eine ganze Zahl von 0 bis 52560000 Minuten an.",
+  "Истекает:": "Läuft ab:",
+  "Автор:": "Autor:",
+  "Добавьте хотя бы одного игрока перед включением whitelist.": "Fügen Sie mindestens einen Spieler hinzu, bevor Sie die Whitelist aktivieren.",
+  "Слишком много запросов. Попробуйте позже.": "Zu viele Anfragen. Versuchen Sie es später erneut.",
+  "Кик игрока": "Spieler gekickt",
+  "Бан игрока": "Spieler gebannt",
+  "Мут игрока": "Spieler gemutet",
+  "Снятие бана": "Bann aufgehoben",
+  "Снятие мута": "Mute aufgehoben"
 }

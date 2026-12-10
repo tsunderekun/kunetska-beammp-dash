@@ -27,6 +27,7 @@
 .p0-user-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px; border: 1px solid var(--rc-border-subtle); min-width: 0; }
 .p0-user-row strong { overflow-wrap: anywhere; }
 .p0-user-meta { flex: 1 1 250px; min-width: 0; }
+.p0-live-players, .p0-live-players details, .p0-user-meta { overflow-wrap: anywhere; min-width: 0; }
 .p0-user-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .p0-users .p0-field { flex: 1 1 140px; }
 .p0-users .input-field { max-width: 100%; min-width: 0; }

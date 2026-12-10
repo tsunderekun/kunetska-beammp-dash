@@ -22,11 +22,13 @@ A separate “Load” card draws CPU, RAM and player sparklines for the last 30 
 
 ### Players and moderation
 
-The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason; `admin` can ban for a number of minutes or permanently, add to the whitelist and unban. The IP is returned only to `admin`.
+The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason and mute for a number of minutes or permanently; `admin` can ban, add to the whitelist and unban. The IP is returned only to `admin`.
 
-Bans and whitelist live in `Resources/Server/KunetskaEvents/moderation.json`. The server plugin checks them in `onPlayerAuth`: a ban wins over the whitelist, `admin`/`moderator`/`owner` bypass the whitelist, and a temporary ban carries an `until` timestamp. The file is read on every auth, so a panel change applies without a restart. Every action is written to the dashboard audit log.
+Bans, mutes and whitelist live in `Resources/Server/KunetskaEvents/moderation.json` (schema v2). The server plugin checks bans in `onPlayerAuth` and mutes in `onChatMessage`: a muted player cannot send chat or commands and gets a private notice at most once per 10 seconds. A ban wins over the whitelist, `admin`/`moderator`/`owner` bypass the whitelist, and a temporary entry carries an `until` timestamp. The file is read on every check, so a panel change applies without a restart.
 
-Kick is delivered through the existing command file (`ADMIN|KICK|<pid>|<reason>`), so the panel does not need a second bridge. The whitelist is off by default; turning it on without adding the owner first will lock everyone out except BeamMP admins.
+Kick is delivered through the existing command file (`ADMIN|KICK|<pid>|<reason>`), so the panel does not need a second bridge. The whitelist is off by default; an empty whitelist cannot be enabled from the panel. Expired bans and mutes are removed every minute and written to the audit log as `moderation.expire`. Moderation POSTs are limited to 30 per minute per user or IP.
+
+Every moderation action is audited. The notifications card can send `player.kick`, `player.ban`, `player.mute`, `player.unban` and `player.unmute` to Discord, Telegram or a webhook; they are off by default.
 
 Power buttons change state as needed: start, stop and restart `beammp`. Before acting, the dashboard shows a confirmation with the player count.
 

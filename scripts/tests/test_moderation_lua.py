@@ -1,6 +1,5 @@
 import json
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -38,10 +37,17 @@ class ModerationTests(unittest.TestCase):
             Util = {JsonDecode = function(text) return decode_json(text) end}
             players = {[2] = "Player"}
             drops = {}
+            notices = {}
+            client_events = {}
+            identifiers = {beammp="123", ip="192.0.2.1"}
+            now = 1760000000
+            os.time = function() return now end
             MP = {
                 GetPlayers = function() return players end,
-                GetPlayerIdentifiers = function() return {beammp="123", ip="192.0.2.1"} end,
+                GetPlayerIdentifiers = function() return identifiers end,
                 DropPlayer = function(pid, reason) drops[#drops+1] = {pid, reason} end,
+                SendChatMessage = function(pid, text) notices[#notices+1] = {pid, text} end,
+                TriggerClientEvent = function(...) client_events[#client_events+1] = {...} end,
             }
         ''')
         source = SOURCE.read_text(encoding="utf-8")
@@ -67,7 +73,7 @@ class ModerationTests(unittest.TestCase):
         self.assertEqual(self.auth({"ip": "192.0.2.1"}), "Banned: grief")
 
     def test_temporary_and_expired(self):
-        self.save(bans=[{"ip": "192.0.2.1", "reason": "test", "until": int(time.time()) + 600}])
+        self.save(bans=[{"ip": "192.0.2.1", "reason": "test", "until": 1760000600}])
         self.assertRegex(self.auth({"ip": "192.0.2.1"}), r"^Banned: test \(until .* UTC\)$")
         self.save(bans=[{"ip": "192.0.2.1", "until": 1}])
         self.assertEqual(self.auth({"ip": "192.0.2.1"}), 0)
@@ -98,6 +104,53 @@ class ModerationTests(unittest.TestCase):
         drop = self.lua.globals().drops[1]
         self.assertEqual(drop[1], 2)
         self.assertEqual(drop[2], "badreason" + "x" * 111)
+
+    def test_permanent_mute_blocks_text_and_commands_with_rate_limit(self):
+        self.save(version=2, mutes=[{"beammp": "123", "reason": "spam", "until": 0}])
+        g = self.lua.globals()
+        self.assertEqual(g.ke_onChatMessage(2, "Player", "hello"), 1)
+        self.assertEqual(g.ke_onChatMessage(2, "Player", "/setfinish"), 1)
+        self.assertEqual(len(g.client_events), 0)
+        self.assertEqual(len(g.notices), 1)
+        self.assertEqual(g.notices[1][1], 2)
+        self.assertIn("Мут: spam", g.notices[1][2])
+        g.now += 9
+        g.ke_onChatMessage(2, "Player", "hello")
+        self.assertEqual(len(g.notices), 1)
+        g.now += 1
+        g.ke_onChatMessage(2, "Player", "hello")
+        self.assertEqual(len(g.notices), 2)
+        g.test_command("ADMIN|KICK|2|test")
+        self.assertEqual(len(g.drops), 1)
+
+    def test_temp_mute_expires_and_reload(self):
+        self.save(mutes=[{"beammp": "123", "reason": "test", "until": 1760000005}])
+        g = self.lua.globals()
+        self.assertEqual(g.ke_onChatMessage(2, "Player", "hello"), 1)
+        self.assertIn("until 2025-10-09 08:53:25 UTC", g.notices[1][2])
+        g.now += 5
+        self.assertIsNone(g.ke_onChatMessage(2, "Player", "hello"))
+        self.save(mutes=[{"beammp": "123", "until": 0}])
+        self.assertEqual(g.ke_onChatMessage(2, "Player", "hello"), 1)
+
+    def test_mute_identifier_matching(self):
+        g = self.lua.globals()
+        self.save(mutes=[{"beammp": "456", "ip": "192.0.2.1", "name": "Player", "until": 0}])
+        self.assertIsNone(g.ke_onChatMessage(2, "Player", "hello"))
+        g.identifiers = self.lua.table_from({"ip": "192.0.2.1"})
+        self.assertEqual(g.ke_onChatMessage(2, "Player", "hello"), 1)
+        self.save(mutes=[{"name": "Player", "until": 0}])
+        self.assertIsNone(g.ke_onChatMessage(2, "Player", "hello"))
+
+    def test_missing_malformed_and_v1_allow_commands(self):
+        g = self.lua.globals()
+        for content in (None, "{broken", json.dumps({"version": 1, "bans": []}),
+                        json.dumps({"mutes": "invalid"})):
+            if content is not None:
+                self.file.write_text(content, encoding="utf-8")
+            self.assertEqual(g.ke_onChatMessage(2, "Player", "/setfinish"), 1)
+        self.assertEqual(len(g.client_events), 4)
+        self.assertEqual(len(g.notices), 0)
 
 
 if __name__ == "__main__":

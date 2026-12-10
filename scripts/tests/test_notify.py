@@ -23,6 +23,18 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(headers['X-Kunetska-Signature'], 'sha256=' + hmac.new(b'private', body, hashlib.sha256).hexdigest())
         self.assertEqual(json.loads(body)['event'], 'race.start')
 
+    def test_moderation_formatting(self):
+        for event, color in [('kick', 'warning'), ('ban', 'critical'), ('mute', 'warning'),
+                             ('unban', 'success'), ('unmute', 'success')]:
+            key = 'player.' + event
+            self.assertFalse(notify.DEFAULTS['events'][key])
+            for language, labels in [('en', ('Player', 'Reason', 'By')), ('ru', ('Игрок', 'Причина', 'Модератор'))]:
+                rich = notify.format_event(key, {'name': 'P', 'reason': 'spam', 'until': 0, 'by': 'admin'}, language)
+                self.assertEqual(rich['color'], notify.COLORS[color])
+                self.assertTrue(set(labels).issubset({f['name'] for f in rich['fields']}))
+                if event in ('ban', 'mute'):
+                    self.assertIn('Навсегда' if language == 'ru' else 'Permanent', [f['value'] for f in rich['fields']])
+
     def test_discord_and_telegram_payloads(self):
         settings = copy.deepcopy(notify.DEFAULTS)
         settings.update(mode='discord', url='https://example.test/hook')

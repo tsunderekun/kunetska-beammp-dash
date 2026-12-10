@@ -2449,8 +2449,10 @@
           <details id="p0-moderation-details" hidden>
             <summary>Модерация</summary>
             <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin"></button>
+            <div id="p0-whitelist-empty-hint" class="p0-note" hidden>Добавьте хотя бы одного игрока перед включением whitelist.</div>
             <h3 class="p0-subhead">Whitelist</h3><div id="p0-whitelist-list" class="p0-users-list"></div>
             <h3 class="p0-subhead">Баны</h3><div id="p0-ban-list" class="p0-users-list"></div>
+            <h3 class="p0-subhead">Муты</h3><div id="p0-mute-list" class="p0-users-list"></div>
           </details>
           <div class="p0-note" id="p0-moderation-note" role="status" aria-live="polite" hidden></div>
         </div>
@@ -3745,6 +3747,11 @@
             <label class="p0-field"><span>Дайджест игроков (сек)</span><input id="p0-notify-digest" type="number" min="0" max="3600" value="0" class="input-field" aria-describedby="p0-notify-digest-hint" data-p0-min-role="admin" disabled><small id="p0-notify-digest-hint" class="p0-note">0 — сразу, 300 — дайджест 5 минут</small></label>
             <label class="p0-field"><span>Дедупликация крашей (сек)</span><input id="p0-notify-crash-dedup" type="number" min="0" max="86400" value="0" class="input-field" aria-describedby="p0-notify-crash-dedup-hint" data-p0-min-role="admin" disabled><small id="p0-notify-crash-dedup-hint" class="p0-note">подавлять повторные краши</small></label>
             <fieldset class="p0-notify-events"><legend>События</legend>
+              <label><input type="checkbox" data-notify-event="player.kick" data-p0-min-role="admin" disabled> Кик игрока</label>
+              <label><input type="checkbox" data-notify-event="player.ban" data-p0-min-role="admin" disabled> Бан игрока</label>
+              <label><input type="checkbox" data-notify-event="player.mute" data-p0-min-role="admin" disabled> Мут игрока</label>
+              <label><input type="checkbox" data-notify-event="player.unban" data-p0-min-role="admin" disabled> Снятие бана</label>
+              <label><input type="checkbox" data-notify-event="player.unmute" data-p0-min-role="admin" disabled> Снятие мута</label>
               <label><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.start</span></label><label><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.stop</span></label><label><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.restart</span></label><label><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.crash</span></label><label><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.join</span></label><label><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.leave</span></label><label><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.start</span></label><label><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.finish</span></label><label><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> <span data-i18n-skip>backup</span></label><label><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> <span data-i18n-skip>incident</span></label>
             </fieldset>
             <p class="p0-note p0-notify-events-note">Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.</p>

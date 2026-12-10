@@ -812,5 +812,21 @@
   "Дедупликация крашей (сек)": "Duplicados de fallos (s)",
   "0 — сразу, 300 — дайджест 5 минут": "0 — inmediato, 300 — resumen de 5 minutos",
   "подавлять повторные краши": "suprimir fallos repetidos",
-  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "El final de carrera envía un mensaje con los resultados; las entradas y salidas de jugadores usan el resumen."
+  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "El final de carrera envía un mensaje con los resultados; las entradas y salidas de jugadores usan el resumen.",
+  "Мут": "Silenciar",
+  "Муты": "Silenciamientos",
+  "Снять мут": "Quitar silencio",
+  "Снять мут?": "¿Quitar el silencio a este jugador?",
+  "Минуты мута (0 — навсегда):": "Duración del silencio en minutos (0 — permanente):",
+  "Причина мута (необязательно):": "Motivo del silencio (opcional):",
+  "Укажите целое число минут от 0 до 52560000.": "Introduce un número entero de minutos de 0 a 52560000.",
+  "Истекает:": "Caduca:",
+  "Автор:": "Autor:",
+  "Добавьте хотя бы одного игрока перед включением whitelist.": "Añade al menos un jugador antes de activar la whitelist.",
+  "Слишком много запросов. Попробуйте позже.": "Demasiadas solicitudes. Inténtalo más tarde.",
+  "Кик игрока": "Jugador expulsado",
+  "Бан игрока": "Jugador baneado",
+  "Мут игрока": "Jugador silenciado",
+  "Снятие бана": "Ban retirado",
+  "Снятие мута": "Silencio retirado"
 }

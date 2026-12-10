@@ -221,6 +221,26 @@ function moderation.matches(entry, ids)
     return ip ~= "" and currentIp ~= "" and ip == currentIp
 end
 
+moderation.muteNotices = {}
+
+function moderation.hasMute(pid)
+    local f = io.open(PLUGIN_DIR .. "/moderation.json", "r")
+    if not f then return nil end
+    local content = f:read("*a")
+    f:close()
+    local ok, data = pcall(Util.JsonDecode, content)
+    if not ok or type(data) ~= "table" or type(data.mutes) ~= "table" then return nil end
+    local ids = MP.GetPlayerIdentifiers(pid)
+    if type(ids) ~= "table" then return nil end
+    for _, entry in ipairs(data.mutes) do
+        if moderation.matches(entry, ids) then
+            local expires = tonumber(entry["until"]) or 0
+            if expires == 0 or expires > os.time() then return entry end
+        end
+    end
+    return nil
+end
+
 function ke_onPlayerAuth(name, role, isGuest, identifiers)
     local ids = type(identifiers) == "table" and identifiers or {}
     local f = io.open(PLUGIN_DIR .. "/moderation.json", "r")
@@ -3453,6 +3473,7 @@ end
 local adminRateLimit = {}
 
 function ke_onPlayerDisconnect(playerID)
+    moderation.muteNotices[playerID] = nil
     local leaveName = MP.GetPlayerName(playerID) or (state.participants[playerID] and state.participants[playerID].name) or ("ID " .. tostring(playerID))
     logEvent("player_leave", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(leaveName)))
     if state.pending_start_race and state.pending_start_race.asked_pid == playerID then
@@ -3561,6 +3582,23 @@ local function guardAdminCommand(pid, command)
 end
 
 function ke_onChatMessage(playerID, playerName, message)
+    local mute = moderation.hasMute(playerID)
+    if mute then
+        local now = os.time()
+        local last = moderation.muteNotices[playerID]
+        if not last or now - last >= 10 or now < last then
+            moderation.muteNotices[playerID] = now
+            local reason = moderation.clean(mute.reason)
+            local notice = "[Кунецка] Мут: " .. reason
+            local expires = tonumber(mute["until"]) or 0
+            if expires > 0 then
+                local ok, date = pcall(os.date, "!%Y-%m-%d %H:%M:%S UTC", expires)
+                if ok and date then notice = notice .. " (until " .. date .. ")" end
+            end
+            MP.SendChatMessage(playerID, notice)
+        end
+        return 1
+    end
     local msg = tostring(message or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local low = msg:lower()
 

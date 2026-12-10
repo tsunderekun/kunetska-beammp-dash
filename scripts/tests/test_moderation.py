@@ -48,7 +48,7 @@ class ModerationTests(unittest.TestCase):
         register_moderation_routes(app, self.path, lambda: (players, time.time(), True),
                                    lambda: session.get('role', 'viewer'),
                                    lambda cmd: commands.append(cmd) or True,
-                                   lambda *args: audit.append(args))
+                                   lambda *args: audit.append(args), start_sweeper=False)
         client = app.test_client()
         def role(value):
             with client.session_transaction() as s:
@@ -75,6 +75,53 @@ class ModerationTests(unittest.TestCase):
         self.assertIn('moderation.ban', [a[1] for a in audit])
         self.assertIn('moderation.unban', [a[1] for a in audit])
         self.assertIn('moderation.whitelist', [a[1] for a in audit])
+
+    def test_migration_mutes_and_sweep(self):
+        os.makedirs(os.path.dirname(self.path))
+        with open(self.path, 'w') as f:
+            json.dump({'version': 1, 'whitelist_enabled': False, 'bans': [], 'whitelist': []}, f)
+        self.assertEqual(self.store.read()['version'], 2)
+        with open(self.path) as f:
+            self.assertEqual(json.load(f)['mutes'], [])
+        self.store.add_mute({'beammp': '1', 'ip': 'ip', 'until': 100})
+        self.assertFalse(matches({'beammp': '1', 'ip': 'ip'}, '2', 'ip'))
+        self.assertTrue(matches({'beammp': '1', 'ip': 'ip'}, '', 'ip'))
+        self.assertEqual(self.store.sweep_expired(now=101)['mutes'][0]['beammp'], '1')
+        self.store.add_mute({'beammp': '2', 'ip': 'ip', 'until': 0})
+        self.assertEqual(self.store.remove_mute('1', 'ip'), 0)
+        self.assertEqual(self.store.remove_mute('', 'ip'), 1)
+
+    def test_mute_notifications_audit_and_rate_limit(self):
+        app = Flask(__name__)
+        app.secret_key = 'test'
+        audit, events = [], []
+        register_moderation_routes(app, self.path,
+            lambda: ([{'id': 1, 'name': 'P', 'beammp': '42', 'ip': 'ip'}], 0, True),
+            lambda: session.get('role', 'viewer'), lambda cmd: True,
+            lambda *args: audit.append(args), emit=lambda *args: events.append(args), start_sweeper=False)
+        client = app.test_client()
+        with client.session_transaction() as s:
+            s.update(user='operator', role='viewer')
+        self.assertEqual(client.post('/api/moderation/mute', json={'pid': 1}).status_code, 403)
+        with client.session_transaction() as s:
+            s['role'] = 'operator'
+        response = client.post('/api/moderation/mute', json={'pid': 1, 'minutes': 2, 'reason': 'spam'})
+        self.assertEqual(response.json['entry']['beammp'], '42')
+        self.assertNotIn('ip', response.json['entry'])
+        self.assertEqual(client.get('/api/moderation').json['mutes'][0]['name'], 'P')
+        self.assertEqual(client.post('/api/moderation/unmute', json={'beammp': '42'}).json['removed'], 1)
+        self.assertEqual([e[0] for e in events], ['player.mute', 'player.unmute'])
+        self.assertEqual(audit[0][2]['minutes'], 2)
+        self.assertEqual(audit[0][0], 'operator')
+        with client.session_transaction() as s:
+            s.update(user='admin', role='admin')
+        self.assertEqual(client.post('/api/moderation/whitelist', json={'action': 'enable'}).json['code'], 'whitelist_empty')
+        for _ in range(29):
+            self.assertEqual(client.post('/api/moderation/whitelist', json={'action': 'disable'}).status_code, 200)
+        limited = client.post('/api/moderation/whitelist', json={'action': 'disable'})
+        self.assertEqual(limited.status_code, 429)
+        self.assertGreater(int(limited.headers['Retry-After']), 0)
+        self.assertEqual(client.get('/api/moderation').status_code, 200)
 
 
 if __name__ == '__main__':

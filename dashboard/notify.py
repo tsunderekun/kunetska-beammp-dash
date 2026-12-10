@@ -28,7 +28,8 @@ DEFAULTS = {'enabled': False, 'mode': 'generic', 'url': '', 'secret': '', 'proxy
                          'disable_notification': False, 'disable_web_page_preview': True},
             'events': {'server.start': True, 'server.stop': True, 'server.restart': True,
                        'server.crash': True, 'player.join': False, 'player.leave': False,
-                       'player.digest': True,
+                       'player.digest': True, 'player.kick': False, 'player.ban': False,
+                       'player.mute': False, 'player.unban': False, 'player.unmute': False,
                        'race.start': True, 'race.finish': True, 'backup': False, 'incident': False}}
 
 
@@ -83,6 +84,11 @@ TITLES = {
     'server.crash': ('Server crash', 'Сбой сервера', 'critical'),
     'player.join': ('Player joined', 'Игрок подключился', 'info'),
     'player.leave': ('Player left', 'Игрок вышел', 'muted'),
+    'player.kick': ('Player kicked', 'Игрок исключён', 'warning'),
+    'player.ban': ('Player banned', 'Игрок заблокирован', 'critical'),
+    'player.mute': ('Player muted', 'Игроку запрещён чат', 'warning'),
+    'player.unban': ('Player unbanned', 'Игрок разблокирован', 'success'),
+    'player.unmute': ('Player unmuted', 'Игроку разрешён чат', 'success'),
     'player.digest': ('Player activity', 'Активность игроков', 'info'),
     'race.start': ('Race started', 'Заезд начался', 'info'),
     'race.finish': ('Race finished', 'Заезд завершён', 'gold'),
@@ -92,7 +98,8 @@ TITLES = {
 LABELS = {'Version': 'Версия', 'Players': 'Игроки', 'Format': 'Формат', 'Track': 'Трасса',
           'Winner': 'Победитель', 'Participants': 'Участники', 'Reason': 'Причина',
           'Size': 'Размер', 'Player': 'Игрок', 'Kind': 'Тип', 'Action': 'Действие',
-          'Recent count': 'Недавние сбои', 'Name': 'Имя', 'Error': 'Ошибка', 'Race': 'Заезд'}
+          'Recent count': 'Недавние сбои', 'Name': 'Имя', 'Error': 'Ошибка', 'Race': 'Заезд',
+          'Until': 'До', 'Duration': 'Длительность', 'By': 'Модератор'}
 FORMAT_LABELS = {
     'sprint': ('Sprint', 'Спринт'), 'rally': ('Rally', 'Ралли'), 'drag': ('Drag', 'Драг'),
     'derby': ('Derby', 'Дерби'), 'heat_final': ('Heat final', 'Хит+финал'),
@@ -147,6 +154,14 @@ def format_event(event, data, language='en', server=None, text=None):
     elif event in ('player.join', 'player.leave'):
         add('Player', data.get('name'))
         add('Players', '%s/%s' % (data['online'], data['max']) if data.get('max') is not None and data.get('online') is not None else data.get('online'))
+    elif event in ('player.kick', 'player.ban', 'player.mute', 'player.unban', 'player.unmute'):
+        add('Player', data.get('name') or data.get('beammp') or data.get('player'))
+        add('Reason', data.get('reason'))
+        if data.get('until'):
+            add('Until', datetime.fromtimestamp(data['until'], timezone.utc).isoformat())
+        elif event in ('player.ban', 'player.mute') and data.get('until') == 0:
+            add('Duration', 'Навсегда' if language == 'ru' else 'Permanent')
+        add('By', data.get('by'))
     elif event == 'player.digest':
         lines = []
         for key, sign in (('joins', '+'), ('leaves', '-')):

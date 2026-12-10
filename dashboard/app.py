@@ -4727,7 +4727,7 @@ except ImportError:
 
 register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
                            lambda: _read_players_file(include_identifiers=True), lambda: user_role(session.get('user')),
-                           lambda line: send_events_cmd(line), audit_action)
+                           lambda line: send_events_cmd(line), audit_action, emit=notifier.emit)
 
 
 @app.route('/api/notify/settings', methods=['GET', 'POST'])

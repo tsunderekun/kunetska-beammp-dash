@@ -812,5 +812,21 @@
   "Дедупликация крашей (сек)": "Deduplikacja awarii (s)",
   "0 — сразу, 300 — дайджест 5 минут": "0 — od razu, 300 — podsumowanie 5 minut",
   "подавлять повторные краши": "tłumić powtarzające się awarie",
-  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "Koniec wyścigu wysyła jedną wiadomość z wynikami; wejścia i wyjścia graczy korzystają z podsumowania."
+  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "Koniec wyścigu wysyła jedną wiadomość z wynikami; wejścia i wyjścia graczy korzystają z podsumowania.",
+  "Мут": "Wycisz",
+  "Муты": "Wyciszenia",
+  "Снять мут": "Cofnij wyciszenie",
+  "Снять мут?": "Cofnąć wyciszenie tego gracza?",
+  "Минуты мута (0 — навсегда):": "Czas wyciszenia w minutach (0 — na stałe):",
+  "Причина мута (необязательно):": "Powód wyciszenia (opcjonalnie):",
+  "Укажите целое число минут от 0 до 52560000.": "Podaj liczbę całkowitą minut od 0 do 52560000.",
+  "Истекает:": "Wygasa:",
+  "Автор:": "Autor:",
+  "Добавьте хотя бы одного игрока перед включением whitelist.": "Dodaj co najmniej jednego gracza przed włączeniem whitelisty.",
+  "Слишком много запросов. Попробуйте позже.": "Zbyt wiele żądań. Spróbuj ponownie później.",
+  "Кик игрока": "Gracz wyrzucony",
+  "Бан игрока": "Gracz zbanowany",
+  "Мут игрока": "Gracz wyciszony",
+  "Снятие бана": "Ban zdjęty",
+  "Снятие мута": "Wyciszenie cofnięte"
 }
