@@ -40,6 +40,18 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 
 If `dashboard/vanilla_transmission.json` was not copied, the installer warns: the transmission filter then accepts every config.
 
+## Moving old bundled music
+
+Releases before `v1.1.3` shipped the race, night, dynasty and mystery tracks inside `KunetskaEvents.zip`. The current release does not. To keep that music:
+
+1. Take the old `KunetskaEvents.zip` from a backup or an old tag.
+2. Extract `art/sound/race/*.ogg`, `art/sound/ke_night.ogg`, `art/sound/ke_dynasty.ogg` and `art/sound/ke_mystery.ogg`.
+3. Open Mods → Race music in the dashboard. Upload the race tracks in order, then one track for night, dynasty and the `???` sphere.
+4. The panel builds `Resources/Client/KunetskaMusic.zip`. Restart `beammp` and ask players to reconnect.
+5. Do not commit the audio to git. Keep it in `dashboard/data/audio/` or a local backup.
+
+The same card accepts new tracks at any time. A second upload to the night, dynasty or `???` slot replaces the previous track; race tracks are appended to the playlist.
+
 ## Data and state
 
 The installer copies code over the old directory and does not delete accumulated data. What lives next to it:
