@@ -1,5 +1,7 @@
 -- KunetskaEvents Client Extension
 local M = {}
+M.modulesHud = true
+M.modulesTime = true
 
 -- Accumulated catch-up boost. Charges build up while the player is chasing
 -- and are spent manually, so no checkpoint/orb placement is involved.
@@ -3024,6 +3026,7 @@ local hudAuto = {
 }
 
 local function ensureLeaderboardHud()
+    if not M.modulesHud then return false end
     if hudAuto.done then return true end
     local api = extensions and extensions.ui_appLayouts
     if not (api and api.getAvailableLayouts and api.addApp) then return false end
@@ -3067,6 +3070,7 @@ end
 -- a safety net for late joiners, so it must NOT reset the try counter or the
 -- auto-add would scan layouts forever instead of giving up.
 local function queueLeaderboardHud(isNewRace)
+    if not M.modulesHud then return end
     if isNewRace then
         hudAuto.failed = false
         hudAuto.tries = 0
@@ -3618,7 +3622,7 @@ local function onStandings(rawData)
     end
 
     pcall(function()
-        if guihooks and guihooks.trigger then
+        if M.modulesHud and guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaLeaderboard", data)
         end
     end)
@@ -4832,6 +4836,7 @@ M._requestTimeSync = function()
 end
 
 M._timeSyncTick = function(force)
+    if not M.modulesTime then return end
     local st = M._timeState
     if st.synced and not force then return end
     local now = os.clock()
@@ -5008,6 +5013,18 @@ function ke_readyCheckHudReady()
 end
 M.ke_readyCheckHudReady = ke_readyCheckHudReady
 
+function M.ke_modules(raw)
+    if type(raw) ~= "string" then return end
+    for key, value in raw:gmatch("([%w_]+)=([^;]*)") do
+        if key == "hud" then
+            M.modulesHud = value ~= "0"
+            if not M.modulesHud then hudAuto.pending = false end
+        elseif key == "time" then
+            M.modulesTime = value ~= "0"
+        end
+    end
+end
+
 function M.onExtensionLoaded()
     -- Idempotent: a second load must not register every handler twice.
     if M._loaded then return end
@@ -5016,6 +5033,7 @@ function M.onExtensionLoaded()
     loadRaceMusicVolume()
     getRaceMusicFiles(true)
     if AddEventHandler then
+        addSafeHandler("ke_modules", M.ke_modules)
         addSafeHandler("ke_prepare", onPrepare)
         addSafeHandler("ke_countdown", onCountdown)
         addSafeHandler("ke_stop", onStop)

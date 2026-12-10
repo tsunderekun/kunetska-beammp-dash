@@ -547,6 +547,7 @@ def get_chronos_state():
         'time_day_length': day_length,
         'players': 0,
         'available': available,
+        'module_enabled': _as_bool(state.get('time_module'), True),
         'stale': stale,
         'source': 'kunetska',
     }
@@ -1576,6 +1577,8 @@ def api_maps_set():
 
 @app.route('/api/time', methods=['POST'])
 def api_time():
+    if not get_chronos_state()['module_enabled']:
+        return jsonify({'success': False, 'error': 'Time module is disabled', 'code': 'module_disabled'}), 409
     data, error = _request_json_dict()
     if error:
         return error
@@ -1619,6 +1622,10 @@ def api_time():
 
 @app.route('/api/time/config', methods=['GET', 'POST'])
 def api_time_config():
+    if request.method == 'GET':
+        return jsonify({'day_length_options': TIME_DAY_LENGTH_OPTIONS, 'state': get_chronos_state()})
+    if request.method == 'POST' and not get_chronos_state()['module_enabled']:
+        return jsonify({'success': False, 'error': 'Time module is disabled', 'code': 'module_disabled'}), 409
     return jsonify({'error': 'ChronosMP config is no longer used'}), 410
 
 CHAT_MAX_LENGTH = 500

@@ -395,6 +395,7 @@ currentClockTime = function()
 end
 
 local function persistTimeState()
+    if not moduleFlags.time then return end
     if timeState.base_todo == nil or not timeState.base_epoch then return end
     local tmp = TIME_STATE_FILE .. ".tmp"
     local f = io.open(tmp, "w")
@@ -406,6 +407,7 @@ local function persistTimeState()
 end
 
 local function loadTimeState()
+    if not moduleFlags.time then return end
     local f = io.open(TIME_STATE_FILE, "r")
     if f then
         local raw = f:read("*all") or ""
@@ -437,6 +439,7 @@ local function loadTimeState()
 end
 
 local function broadcastTime(playerID)
+    if not moduleFlags.time then return end
     local current = currentClockTime()
     if not current then return end
     state.current_time = current
@@ -445,6 +448,7 @@ local function broadcastTime(playerID)
 end
 
 local function setClockTime(value)
+    if not moduleFlags.time then return false end
     local todo = timeToTodo(value)
     if not todo then return false end
     timeState.base_todo, timeState.base_epoch, timeState.override = todo, os.time(), nil
@@ -506,7 +510,7 @@ writeStateJson = function()
     local currentTime = currentClockTime()
     state.current_time = currentTime
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
             '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d}',
         jsonEscape(state.phase),
@@ -514,7 +518,8 @@ writeStateJson = function()
         jsonEscape(state.race_id or ""),
         jsonEscape(state.race_format or "sprint"),
         jsonEscape(currentTime or ""),
-        tostring(currentTime ~= nil),
+        tostring(moduleFlags.time and currentTime ~= nil),
+        tostring(moduleFlags.time),
         tostring(timeState.frozen == true),
         timeState.day_length or 1800,
         jsonEscape(state.car_model),
@@ -1132,9 +1137,15 @@ local clearReadyCheck
 local cancelPendingReady
 local startPendingReadyRace
 
+local function sendModuleFlags(playerID)
+    MP.TriggerClientEvent(playerID, "ke_modules", string.format("hud=%d;time=%d",
+        moduleFlags.hud and 1 or 0, moduleFlags.time and 1 or 0))
+end
+
 function ke_onPlayerJoin(playerID)
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     logEvent("player_join", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(joinName)))
+    sendModuleFlags(playerID)
     broadcastTime(playerID)
     if state.race_format then MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format) end
     syncRadarsToClients(playerID)
@@ -1182,10 +1193,19 @@ function ke_onPlayerJoin(playerID)
 end
 
 function ke_onTimeReport(playerID, data)
+    if not moduleFlags.time then
+        MP.SendChatMessage(playerID, "[time] Модуль времени выключен")
+        return
+    end
     -- Legacy client reports are diagnostic-only; they never set the clock.
 end
 
 function ke_onTimeRequest(playerID, data)
+    sendModuleFlags(playerID)
+    if not moduleFlags.time then
+        MP.SendChatMessage(playerID, "[time] Модуль времени выключен")
+        return
+    end
     broadcastTime(playerID)
 end
 
@@ -1492,6 +1512,7 @@ addCountdownParticipant = function(playerID)
     local cdLeft = math.max(1, math.ceil((state.countdown_left or 2) / 2))
     MP.TriggerClientEvent(playerID, "ke_roulette",
         roulettePayload(state.car_model, state.car_config, math.min(4, cdLeft)))
+    sendModuleFlags(playerID)
     MP.TriggerClientEvent(playerID, "ke_prepare", payload)
     state.prepare_payloads[playerID] = payload
     writeStateJson()
@@ -3782,6 +3803,12 @@ local function processCommandLine(line)
     line = tostring(line or ""):gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if line == "" then return end
 
+    if not moduleFlags.time and (line:match("^TIME_FREEZE|")
+        or line:match("^SET_DAY_LENGTH|") or line == "TIME_SYNC" or line:match("^SET_TIME|")) then
+        print("[time] Модуль времени выключен")
+        return
+    end
+
     if line:match("^ADMIN|KICK|") then
         local rawPid, reason = line:match("^ADMIN|KICK|(%d+)|(.*)$")
         local pid = tonumber(rawPid)
@@ -4398,6 +4425,7 @@ function ke_onTick()
                         p.prepare_resends = 1
                         p.recovery_go_at = now + 2
                         -- Empty roulette data forces an immediate car spawn.
+                        sendModuleFlags(pid)
                         MP.TriggerClientEvent(pid, "ke_roulette", "||0")
                         MP.TriggerClientEvent(pid, "ke_prepare", payload)
                         MP.SendChatMessage(pid, "[Кунецка] Поздний старт: машина выдана, поехали через 2 сек!")

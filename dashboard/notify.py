@@ -71,45 +71,74 @@ def _validate(settings):
             schemes = ('http', 'https', 'socks5', 'socks5h') if key == 'proxy' else ('http', 'https')
             if parsed.scheme not in schemes or not parsed.hostname:
                 raise ValueError('Invalid URL')
-    if settings['language'] not in ('en', 'ru'):
+    if settings['language'] not in LANGUAGES:
         raise ValueError('Invalid language')
     if settings['telegram']['parse_mode'] not in ('HTML', 'MarkdownV2', ''):
         raise ValueError('Invalid Telegram parse mode')
 
 
+LANGUAGES = ('en', 'ru', 'de', 'es', 'pt-br', 'fr', 'pl')
 COLORS = {'critical': 0xE5484D, 'warning': 0xF5A524, 'success': 0x30A46C,
           'info': 0x3E63DD, 'muted': 0x6B7280, 'gold': 0xF2B632}
+def _translations(*values):
+    return dict(zip(LANGUAGES, values))
+
+
 TITLES = {
-    'server.start': ('Server started', 'Сервер запущен', 'success'),
-    'server.stop': ('Server stopped', 'Сервер остановлен', 'muted'),
-    'server.restart': ('Server restarted', 'Сервер перезапущен', 'info'),
-    'server.crash': ('Server crash', 'Сбой сервера', 'critical'),
-    'player.join': ('Player joined', 'Игрок подключился', 'info'),
-    'player.leave': ('Player left', 'Игрок вышел', 'muted'),
-    'player.kick': ('Player kicked', 'Игрок исключён', 'warning'),
-    'player.ban': ('Player banned', 'Игрок заблокирован', 'critical'),
-    'player.mute': ('Player muted', 'Игроку запрещён чат', 'warning'),
-    'player.unban': ('Player unbanned', 'Игрок разблокирован', 'success'),
-    'player.unmute': ('Player unmuted', 'Игроку разрешён чат', 'success'),
-    'player.digest': ('Player activity', 'Активность игроков', 'info'),
-    'race.start': ('Race started', 'Заезд начался', 'info'),
-    'race.finish': ('Race finished', 'Заезд завершён', 'gold'),
-    'backup': ('Backup', 'Резервная копия', 'success'),
-    'incident': ('Incident', 'Инцидент', 'warning'),
-    'test': ('Notification test', 'Проверка уведомлений', 'info')}
-LABELS = {'Version': 'Версия', 'Players': 'Игроки', 'Format': 'Формат', 'Track': 'Трасса',
-          'Winner': 'Победитель', 'Participants': 'Участники', 'Reason': 'Причина',
-          'Size': 'Размер', 'Player': 'Игрок', 'Kind': 'Тип', 'Action': 'Действие',
-          'Recent count': 'Недавние сбои', 'Name': 'Имя', 'Error': 'Ошибка', 'Race': 'Заезд',
-          'Until': 'До', 'Duration': 'Длительность', 'By': 'Модератор'}
+    'server.start': _translations('Server started', 'Сервер запущен', 'Server gestartet', 'Servidor iniciado', 'Servidor iniciado', 'Serveur démarré', 'Serwer uruchomiony'),
+    'server.stop': _translations('Server stopped', 'Сервер остановлен', 'Server gestoppt', 'Servidor detenido', 'Servidor parado', 'Serveur arrêté', 'Serwer zatrzymany'),
+    'server.restart': _translations('Server restarted', 'Сервер перезапущен', 'Server neugestartet', 'Servidor reiniciado', 'Servidor reiniciado', 'Serveur redémarré', 'Serwer uruchomiony ponownie'),
+    'server.crash': _translations('Server crash', 'Сбой сервера', 'Serverabsturz', 'Fallo del servidor', 'Falha do servidor', 'Panne du serveur', 'Awaria serwera'),
+    'player.join': _translations('Player joined', 'Игрок подключился', 'Spieler beigetreten', 'Jugador conectado', 'Jogador entrou', 'Joueur connecté', 'Gracz dołączył'),
+    'player.leave': _translations('Player left', 'Игрок вышел', 'Spieler gegangen', 'Jugador desconectado', 'Jogador saiu', 'Joueur déconnecté', 'Gracz wyszedł'),
+    'player.kick': _translations('Player kicked', 'Игрок исключён', 'Spieler entfernt', 'Jugador expulsado', 'Jogador expulso', 'Joueur expulsé', 'Gracz wyrzucony'),
+    'player.ban': _translations('Player banned', 'Игрок заблокирован', 'Spieler gesperrt', 'Jugador bloqueado', 'Jogador banido', 'Joueur banni', 'Gracz zbanowany'),
+    'player.mute': _translations('Player muted', 'Игроку запрещён чат', 'Spieler stummgeschaltet', 'Jugador silenciado', 'Jogador silenciado', 'Joueur réduit au silence', 'Gracz wyciszony'),
+    'player.unban': _translations('Player unbanned', 'Игрок разблокирован', 'Spieler entsperrt', 'Jugador desbloqueado', 'Jogador desbanido', 'Joueur débanni', 'Gracz odbanowany'),
+    'player.unmute': _translations('Player unmuted', 'Игроку разрешён чат', 'Spieler freigeschaltet', 'Jugador reactivado', 'Jogador reativado', 'Joueur rétabli', 'Gracz odciszony'),
+    'player.digest': _translations('Player activity', 'Активность игроков', 'Spieleraktivität', 'Actividad de jugadores', 'Atividade de jogadores', 'Activité des joueurs', 'Aktywność graczy'),
+    'race.start': _translations('Race started', 'Заезд начался', 'Rennen gestartet', 'Carrera iniciada', 'Corrida iniciada', 'Course commencée', 'Wyścig rozpoczęty'),
+    'race.finish': _translations('Race finished', 'Заезд завершён', 'Rennen beendet', 'Carrera terminada', 'Corrida concluída', 'Course terminée', 'Wyścig zakończony'),
+    'backup': _translations('Backup', 'Резервная копия', 'Sicherung', 'Copia de seguridad', 'Cópia de segurança', 'Sauvegarde', 'Kopia zapasowa'),
+    'incident': _translations('Incident', 'Инцидент', 'Vorfall', 'Incidente', 'Incidente', 'Incident', 'Incydent'),
+    'test': _translations('Notification test', 'Проверка уведомлений', 'Benachrichtigungstest', 'Prueba de notificación', 'Teste de notificação', 'Test de notification', 'Test powiadomień')}
+SEVERITIES = dict(zip(TITLES, ('success', 'muted', 'info', 'critical', 'info', 'muted', 'warning',
+                               'critical', 'warning', 'success', 'success', 'info', 'info', 'gold',
+                               'success', 'warning', 'info')))
+LABELS = {
+    'Version': _translations('Version', 'Версия', 'Version', 'Versión', 'Versão', 'Version', 'Wersja'),
+    'Players': _translations('Players', 'Игроки', 'Spieler', 'Jugadores', 'Jogadores', 'Joueurs', 'Gracze'),
+    'Format': _translations('Format', 'Формат', 'Format', 'Formato', 'Formato', 'Format', 'Format'),
+    'Track': _translations('Track', 'Трасса', 'Strecke', 'Pista', 'Pista', 'Circuit', 'Trasa'),
+    'Winner': _translations('Winner', 'Победитель', 'Sieger', 'Ganador', 'Vencedor', 'Gagnant', 'Zwycięzca'),
+    'Participants': _translations('Participants', 'Участники', 'Teilnehmer', 'Participantes', 'Participantes', 'Participants', 'Uczestnicy'),
+    'Reason': _translations('Reason', 'Причина', 'Grund', 'Motivo', 'Motivo', 'Raison', 'Powód'),
+    'Size': _translations('Size', 'Размер', 'Größe', 'Tamaño', 'Tamanho', 'Taille', 'Rozmiar'),
+    'Player': _translations('Player', 'Игрок', 'Spieler', 'Jugador', 'Jogador', 'Joueur', 'Gracz'),
+    'Kind': _translations('Kind', 'Тип', 'Art', 'Tipo', 'Tipo', 'Type', 'Rodzaj'),
+    'Action': _translations('Action', 'Действие', 'Aktion', 'Acción', 'Ação', 'Action', 'Działanie'),
+    'Recent count': _translations('Recent count', 'Недавние сбои', 'Abstürze', 'Fallos', 'Falhas', 'Pannes', 'Awarie'),
+    'Name': _translations('Name', 'Имя', 'Name', 'Nombre', 'Nome', 'Nom', 'Nazwa'),
+    'Error': _translations('Error', 'Ошибка', 'Fehler', 'Error', 'Erro', 'Erreur', 'Błąd'),
+    'Race': _translations('Race', 'Заезд', 'Rennen', 'Carrera', 'Corrida', 'Course', 'Wyścig'),
+    'Until': _translations('Until', 'До', 'Bis', 'Hasta', 'Até', 'Jusqu’à', 'Do'),
+    'Duration': _translations('Duration', 'Длительность', 'Dauer', 'Duración', 'Duração', 'Durée', 'Czas'),
+    'By': _translations('By', 'Модератор', 'Moderator', 'Moderador', 'Moderador', 'Modérateur', 'Moderator')}
 FORMAT_LABELS = {
-    'sprint': ('Sprint', 'Спринт'), 'rally': ('Rally', 'Ралли'), 'drag': ('Drag', 'Драг'),
-    'derby': ('Derby', 'Дерби'), 'heat_final': ('Heat final', 'Хит+финал'),
-    'figure8': ('Figure 8', 'Восьмёрка')}
+    'sprint': _translations('Sprint', 'Спринт', 'Sprint', 'Esprint', 'Corrida curta', 'Sprint', 'Sprint'),
+    'rally': _translations('Rally', 'Ралли', 'Rallye', 'Rali', 'Rali', 'Rallye', 'Rajd'),
+    'drag': _translations('Drag', 'Драг', 'Beschleunigungsrennen', 'Carrera de aceleración', 'Corrida de arrancada', 'Course d’accélération', 'Wyścig równoległy'),
+    'derby': _translations('Derby', 'Дерби', 'Crashrennen', 'Derbi de demolición', 'Derby de demolição', 'Derby de démolition', 'Derby zniszczenia'),
+    'heat_final': _translations('Heat final', 'Хит+финал', 'Vorlauf und Finale', 'Serie y final', 'Bateria e final', 'Manche et finale', 'Bieg i finał'),
+    'figure8': _translations('Figure 8', 'Восьмёрка', 'Achterstrecke', 'Circuito en ocho', 'Circuito em oito', 'Circuit en huit', 'Tor ósemkowy')}
 REASON_LABELS = {
-    'all finished': ('All finished', 'Все финишировали'),
-    'finished': ('Finished', 'Финиш'), 'timeout': ('Timeout', 'Таймаут'),
-    'stopped': ('Stopped', 'Остановлен')}
+    'all finished': _translations('All finished', 'Все финишировали', 'Alle im Ziel', 'Todos terminaron', 'Todos concluíram', 'Tous ont terminé', 'Wszyscy ukończyli'),
+    'finished': _translations('Finished', 'Финиш', 'Beendet', 'Terminado', 'Concluído', 'Terminé', 'Ukończono'),
+    'timeout': _translations('Timeout', 'Таймаут', 'Zeitüberschreitung', 'Tiempo agotado', 'Tempo esgotado', 'Temps écoulé', 'Czas minął'),
+    'stopped': _translations('Stopped', 'Остановлен', 'Gestoppt', 'Detenido', 'Interrompido', 'Arrêté', 'Zatrzymano')}
+PERMANENT = _translations('Permanent', 'Навсегда', 'Dauerhaft', 'Permanente', 'Permanente', 'Permanent', 'Na stałe')
+PENALTY = _translations('+%s s', '+%s с', '+%s s', '+%s s', '+%s s', '+%s s', '+%s s')
+SCORE = _translations('%s pts', '%s очк.', '%s pts', '%s pts', '%s pts', '%s pts', '%s pts')
 
 
 def _format_seconds(value):
@@ -124,19 +153,22 @@ def _format_seconds(value):
     return ('%d:%04.1f' % (minutes, seconds)) if minutes else ('%.1f' % seconds)
 
 
+def _pick(table, language):
+    return table.get(language) or table['en']
+
+
 def _label(mapping, raw, language):
     key = str(raw or '').lower()
-    pair = mapping.get(key)
-    if pair:
-        return pair[1 if language == 'ru' else 0]
+    translations = mapping.get(key)
+    if translations:
+        return _pick(translations, language)
     return str(raw or '')
 
 
 def format_event(event, data, language='en', server=None, text=None):
     data = data if isinstance(data, dict) else {}
-    entry = TITLES.get(event, (event, event, 'info'))
-    title = entry[1 if language == 'ru' else 0]
-    color = COLORS['critical' if event == 'backup' and data.get('ok') is False else entry[2]]
+    title = _pick(TITLES[event], language) if event in TITLES else event
+    color = COLORS['critical' if event == 'backup' and data.get('ok') is False else SEVERITIES.get(event, 'info')]
     fields = []
     def add(label, value):
         if value is None or value == '':
@@ -144,7 +176,7 @@ def format_event(event, data, language='en', server=None, text=None):
         if isinstance(value, list):
             value = ', '.join(str(v.get('name', '')) if isinstance(v, dict) else str(v) for v in value)
         if value != '':
-            fields.append({'name': LABELS.get(label, label) if language == 'ru' else label,
+            fields.append({'name': _pick(LABELS[label], language) if label in LABELS else label,
                            'value': str(value), 'inline': True})
     body = '' if text is None else str(text)
     if event == 'server.start':
@@ -162,7 +194,7 @@ def format_event(event, data, language='en', server=None, text=None):
         if data.get('until'):
             add('Until', datetime.fromtimestamp(data['until'], timezone.utc).isoformat())
         elif event in ('player.ban', 'player.mute') and data.get('until') == 0:
-            add('Duration', 'Навсегда' if language == 'ru' else 'Permanent')
+            add('Duration', _pick(PERMANENT, language))
         add('By', data.get('by'))
     elif event == 'player.digest':
         lines = []
@@ -197,10 +229,10 @@ def format_event(event, data, language='en', server=None, text=None):
                         details.append(time_text)
                     penalty = r.get('penalty_sec') or 0
                     if penalty:
-                        details.append(('+%ss' if language == 'en' else '+%sс') % penalty)
+                        details.append(_pick(PENALTY, language) % penalty)
                     score = r.get('score') or 0
                     if score:
-                        details.append(('%s pts' if language == 'en' else '%s очк.') % score)
+                        details.append(_pick(SCORE, language) % score)
                 lines.append(marker + ' ' + ' · '.join(x for x in details if x))
             body = '\n'.join(lines)
             winner = next((r for r in results if r.get('place') == 1 and not r.get('disq') and not r.get('dsq')), None)

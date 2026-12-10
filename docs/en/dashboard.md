@@ -60,9 +60,11 @@ The full description of modes, formats, rules and spheres is in [events.md](even
 
 ## Modules
 
-The "Modules" tab shows the `KunetskaEvents` registry: dependencies, versions, state and restart policy. Today `powerups` and `history` can actually be turned off. `time`, `hud`, `race` and `admin` are marked "Always on": there is no runtime gate for them, and `admin` is not gated on purpose.
+The "Modules" tab shows the `KunetskaEvents` registry: dependencies, versions, state and restart policy. `powerups`, `history`, `time` and `hud` can be disabled; `race` and `admin` remain on.
 
-A toggle writes `modules.json` and `modules.runtime`. `powerups` applies after a BeamMP restart, `history` applies immediately without a restart: ingest stops, History endpoints return 409, data and offset are kept. Player reconnects are only needed when the client bundle changes. The flag contract is in [contracts/modules-runtime.md](../contracts/modules-runtime.md).
+A toggle writes `modules.json` and `modules.runtime`. `powerups`, `time` and `hud` apply after a BeamMP restart and client reconnect; `history` applies immediately: ingest stops, History endpoints return 409, data and offset are kept. The flag contract is in [contracts/modules-runtime.md](../contracts/modules-runtime.md).
+
+When `time` is off, the time card is unavailable and POST `/api/time` returns 409 `module_disabled`. With `hud` off, the leaderboard is not added automatically; an existing app is not removed.
 
 ## History and seasons
 
@@ -92,7 +94,7 @@ The map is picked with a preview. Time of day is set through `KunetskaEvents`: t
 
 Time can be frozen and unfrozen, the day length can be set (900 / 1800 / 7200 / 86400 seconds, default 1800), and clients can be force-synced. Large time jumps require confirmation. The time base and settings survive a server and dashboard restart.
 
-The `time` module is not gated yet: time always works, the dashboard options only change its state. The contract and fields are in [contracts/time-v2.md](../contracts/time-v2.md).
+The time contract and fields are in [contracts/time-v2.md](../contracts/time-v2.md).
 
 ## Mods and plugins
 

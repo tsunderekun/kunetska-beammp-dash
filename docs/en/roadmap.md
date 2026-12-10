@@ -4,7 +4,7 @@
 
 Updated: 2026-12-10.
 
-Release `v1.1.9`: P0, P1 and P2 are closed. P3 is partly done: notifications and Docker are in; Prometheus is still open. What went into the release is in [releases/v1.1.9.md](releases/v1.1.9.md).
+Release `v1.1.10`: P0, P1 and P2 are closed. P3 is partly done: notifications and Docker are in; Prometheus is still open. What went into the release is in [releases/v1.1.9.md](releases/v1.1.9.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 

@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from dashboard import notify
 
+LANGUAGES = {'en', 'ru', 'de', 'es', 'pt-br', 'fr', 'pl'}
+
 
 class NotifyTests(unittest.TestCase):
     def setUp(self):
@@ -93,12 +95,61 @@ class NotifyTests(unittest.TestCase):
         rich = notify.format_event('race.finish', data, 'ru')
         self.assertEqual(rich['title'], 'Спринт · West')
         self.assertEqual(rich['color'], 0xF2B632)
-        self.assertIn('🥇 Ann · 12.0 · +2с · 5 очк.', rich['text'])
+        self.assertIn('🥇 Ann · 12.0 · +2 с · 5 очк.', rich['text'])
         self.assertIn('• Bob · DSQ', rich['text'])
         self.assertIn('Победитель', [f['name'] for f in rich['fields']])
         self.assertIn('Финиш', [f['value'] for f in rich['fields'] if f['name'] == 'Причина'])
         self.assertEqual(notify.format_event('server.start', {}, 'en')['title'], 'Server started')
         self.assertEqual(notify.format_event('backup', {'ok': False})['color'], 0xE5484D)
+
+    def test_translation_tables_complete(self):
+        for table in (notify.TITLES, notify.LABELS, notify.FORMAT_LABELS, notify.REASON_LABELS,
+                      {'permanent': notify.PERMANENT, 'penalty': notify.PENALTY, 'score': notify.SCORE}):
+            for key, translations in table.items():
+                with self.subTest(key=key):
+                    self.assertEqual(set(translations), LANGUAGES)
+                    self.assertTrue(all(isinstance(v, str) and v.strip() for v in translations.values()))
+
+    def test_all_languages_and_validation(self):
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                settings = copy.deepcopy(notify.DEFAULTS)
+                settings['language'] = language
+                notify._validate(settings)
+                self.assertEqual(self.notifier.save({'language': language})['language'], language)
+                for event in notify.TITLES:
+                    rich = notify.format_event(event, {}, language)
+                    _, _, body = notify.build_request(settings, event, {})
+                    for title in (rich['title'], json.loads(body)['title']):
+                        self.assertTrue(title)
+                        self.assertNotIn('{', title)
+                        self.assertNotIn('}', title)
+                rich = notify.format_event('race.finish', {'format': 'drag', 'reason': 'timeout',
+                    'results': [{'name': 'A', 'place': 1, 'penalty_sec': 2, 'score': 5}]}, language)
+                self.assertIn('+2 с' if language == 'ru' else '+2 s', rich['text'])
+                self.assertIn('5 очк.' if language == 'ru' else '5 pts', rich['text'])
+        settings['language'] = 'pt'
+        with self.assertRaisesRegex(ValueError, 'Invalid language'):
+            notify._validate(settings)
+        with self.assertRaisesRegex(ValueError, 'Invalid language'):
+            self.notifier.save({'language': 'pt'})
+        self.assertEqual(self.notifier.save({'language': 'pt-br'})['language'], 'pt-br')
+
+    def test_missing_translation_falls_back_to_english(self):
+        for table, key in ((notify.TITLES, 'server.start'), (notify.LABELS, 'Version'),
+                           (notify.FORMAT_LABELS, 'sprint'), (notify.REASON_LABELS, 'finished')):
+            with self.subTest(key=key), patch.dict(table[key]):
+                del table[key]['de']
+                rich = notify.format_event('server.start', {'version': '1'}, 'de')
+                race = notify.format_event('race.finish', {'format': 'sprint', 'reason': 'finished'}, 'de')
+                if table is notify.TITLES:
+                    self.assertEqual(rich['title'], 'Server started')
+                elif table is notify.LABELS:
+                    self.assertEqual(rich['fields'][0]['name'], 'Version')
+                elif table is notify.FORMAT_LABELS:
+                    self.assertEqual(race['title'], 'Sprint')
+                else:
+                    self.assertIn('Finished', [field['value'] for field in race['fields']])
 
     def test_rich_payloads_and_limits(self):
         settings = copy.deepcopy(notify.DEFAULTS)

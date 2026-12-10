@@ -6,7 +6,7 @@ The dashboard can POST server events to an external endpoint. There are three mo
 
 The settings file is `dashboard/data/notify.json`. It sits in the gitignored `data/` directory and is never committed. Webhook URLs, bot tokens, HMAC secrets and proxy passwords are masked in the API and the UI and are not written to logs.
 
-Notifications are sent in English by default. Set the language to Russian in the same card; event titles and field labels follow it, while player, mod and map names stay as data.
+Notifications are sent in English by default. The card offers English, Russian, German, Spanish, Brazilian Portuguese, French and Polish; event titles and field labels follow the selected language, while player, mod and map names stay as data.
 
 ## Events
 
