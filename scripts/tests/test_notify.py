@@ -129,9 +129,23 @@ class NotifyTests(unittest.TestCase):
         self.assertIn('Участники', names)
         self.assertIn('Aria', [field['value'] for field in rich['fields'] if field['name'] == 'Машина'])
 
+    def test_manual_finish_and_finish_reason_are_readable(self):
+        data = {'format': 'sprint', 'track': 'вручную', 'reason': 'all_finished',
+                'participants': [{'name': 'Ann'}],
+                'results': [{'name': 'Ann', 'place': 1, 'time': 12}]}
+        rich = notify.format_event('race.finish', data, 'ru')
+        self.assertEqual(rich['title'], 'Спринт · финиш задан вручную')
+        fields = {field['name']: field['value'] for field in rich['fields']}
+        self.assertEqual(fields['Трасса'], 'финиш задан вручную')
+        self.assertEqual(fields['Причина'], 'Все финишировали')
+        english = notify.format_event('race.finish', data, 'en')
+        self.assertEqual(english['title'], 'Sprint · finish set manually')
+        self.assertIn('All finished', [field['value'] for field in english['fields']])
+
     def test_translation_tables_complete(self):
         for table in (notify.TITLES, notify.LABELS, notify.FORMAT_LABELS, notify.REASON_LABELS,
-                      {'permanent': notify.PERMANENT, 'penalty': notify.PENALTY, 'score': notify.SCORE}):
+                      {'permanent': notify.PERMANENT, 'penalty': notify.PENALTY, 'score': notify.SCORE,
+                       'manual': notify.MANUAL_FINISH}):
             for key, translations in table.items():
                 with self.subTest(key=key):
                     self.assertEqual(set(translations), LANGUAGES)

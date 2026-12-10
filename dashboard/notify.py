@@ -149,6 +149,7 @@ REASON_LABELS = {
     'finished': _translations('Finished', 'Финиш', 'Beendet', 'Terminado', 'Concluído', 'Terminé', 'Ukończono'),
     'timeout': _translations('Timeout', 'Таймаут', 'Zeitüberschreitung', 'Tiempo agotado', 'Tempo esgotado', 'Temps écoulé', 'Czas minął'),
     'stopped': _translations('Stopped', 'Остановлен', 'Gestoppt', 'Detenido', 'Interrompido', 'Arrêté', 'Zatrzymano')}
+MANUAL_FINISH = _translations('finish set manually', 'финиш задан вручную', 'Ziel manuell gesetzt', 'meta fijada manualmente', 'meta definida manualmente', 'arrivée définie manuellement', 'meta ustawiona ręcznie')
 PERMANENT = _translations('Permanent', 'Навсегда', 'Dauerhaft', 'Permanente', 'Permanente', 'Permanent', 'Na stałe')
 PENALTY = _translations('+%s s', '+%s с', '+%s s', '+%s s', '+%s s', '+%s s', '+%s s')
 SCORE = _translations('%s pts', '%s очк.', '%s pts', '%s pts', '%s pts', '%s pts', '%s pts')
@@ -184,6 +185,14 @@ def _label(mapping, raw, language):
     if translations:
         return _pick(translations, language)
     return str(raw or '')
+
+
+def _track_text(raw, language):
+    """Turn the internal manual-finish marker into readable text."""
+    value = str(raw or '').strip()
+    if value.lower() in ('вручную', 'manual', 'manual finish'):
+        return _pick(MANUAL_FINISH, language)
+    return value
 
 
 def format_event(event, data, language='en', server=None, text=None):
@@ -228,7 +237,7 @@ def format_event(event, data, language='en', server=None, text=None):
         body = '\n'.join(lines)
     elif event in ('race.start', 'race.finish'):
         fmt = _label(FORMAT_LABELS, data.get('format'), language)
-        track = str(data.get('track') or '')
+        track = _track_text(data.get('track'), language)
         if event == 'race.finish' and (fmt or track):
             title = ' · '.join(x for x in (fmt, track) if x)
         add('Format', fmt)
@@ -261,7 +270,7 @@ def format_event(event, data, language='en', server=None, text=None):
             add('Winner', winner.get('name') if winner else None)
         add('Participants', data.get('participants'))
         if event == 'race.finish':
-            add('Reason', _label(REASON_LABELS, data.get('reason'), language))
+            add('Reason', _label(REASON_LABELS, str(data.get('reason') or '').replace('_', ' '), language))
     elif event == 'backup':
         add('Name', data.get('name'))
         add('Size', data.get('size'))
