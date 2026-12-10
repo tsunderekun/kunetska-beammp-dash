@@ -12,3 +12,7 @@ dashboard/backups/
 *.sqlite3
 plugins/server/KunetskaEvents/modules.runtime
 plugins/server/KunetskaEvents/time_state.json
+plugins/client/KunetskaEvents/art/sound/race/
+plugins/client/KunetskaEvents/art/sound/ke_night.*
+plugins/client/KunetskaEvents/art/sound/ke_dynasty.*
+plugins/client/KunetskaEvents/art/sound/ke_mystery.ogg
