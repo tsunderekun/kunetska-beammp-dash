@@ -5485,7 +5485,7 @@
       tbody.innerHTML = serverPlugins.map(p => {
         const isAct = p.enabled === true;
         const protectedPlugin = p.name.toLowerCase() === 'kunetskaevents';
-        const purposes = {kunetskaevents: 'Заезды, игровые события и синхронизация времени. Основной плагин; отключение нарушит работу панели и событий.', chronosmp: 'Сторонняя синхронизация времени; не входит в ядро. Возможен конфликт с KunetskaEvents.', bap: 'Серверное администрирование; отключение уберёт его команды и функции.', graphiteaudioplayer_server: 'Воспроизведение аудио на сервере.'};
+        const purposes = {kunetskaevents: 'Заезды, игровые события и синхронизация времени. Основной плагин; отключение нарушит работу панели и событий.', bap: 'Серверное администрирование; отключение уберёт его команды и функции.', graphiteaudioplayer_server: 'Воспроизведение аудио на сервере.'};
         const statusCell = `<span class="mod-state" title="${isAct ? 'Включён' : 'Отключён'}" aria-label="${isAct ? 'Включён' : 'Отключён'}"><span class="mod-state-dot ${isAct ? 'is-on' : 'is-off'}"></span><span>${isAct ? 'включён' : 'отключён'}</span></span>`;
 
         return `

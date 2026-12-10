@@ -56,7 +56,7 @@ secure_filename = safe_clean_filename
 # Mod archives that ship with the server/plugins.  They can be listed and
 # downloaded, but never toggled, deleted, restored or overwritten through the
 # dashboard.
-PROTECTED_MOD_FILES = frozenset({'beammp.zip', 'chronosmp.zip', 'kunetskaevents.zip', 'kunetskamusic.zip'})
+PROTECTED_MOD_FILES = frozenset({'beammp.zip', 'kunetskaevents.zip', 'kunetskamusic.zip'})
 
 _TRUE_STRINGS = frozenset({'1', 'true', 'on', 'yes'})
 
@@ -526,7 +526,7 @@ TIME_DAY_LENGTH_DEFAULT = 1800
 TIME_DAY_LENGTH_OPTIONS = (900, 1800, 7200, 86400)
 
 
-def get_chronos_state():
+def get_time_state():
     """Read time state published by KunetskaEvents, with freshness metadata."""
     state = {}
     stale = True
@@ -945,7 +945,7 @@ def _build_mod_preview_index():
         for name in names:
             if not name.lower().endswith('.zip'):
                 continue
-            if name in ('BeamMP.zip', 'ChronosMP.zip'):
+            if name == 'BeamMP.zip':
                 continue
             zip_path = os.path.join(directory, name)
             try:
@@ -1394,7 +1394,7 @@ def _status_fun_snapshot(online=False):
 
 
 def _feature_availability():
-    """Which event features are available; retain the legacy chronos key."""
+    """Which event features are available."""
     events_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua'))
     events_client = os.path.isfile(os.path.join(MODS_DIR, 'KunetskaEvents.zip'))
     events_state = bool(_read_events_state())
@@ -1402,7 +1402,6 @@ def _feature_availability():
     return {
         'events': bool(events_server and events_client),
         'time': events_available,
-        'chronos': events_available,
     }
 
 
@@ -1417,13 +1416,13 @@ def _status_metrics():
 @app.route('/api/status')
 def api_status():
     proc = get_server_process()
-    time_state = get_chronos_state()
+    time_state = get_time_state()
     config = parse_toml_simple(CONFIG_PATH)
     disk = get_disk_info()
     player_total, players_source = _player_count()
     
-    active_mods_count = len([f for f in os.listdir(MODS_DIR) if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']]) if os.path.exists(MODS_DIR) else 0
-    disabled_mods_count = len([f for f in os.listdir(DISABLED_MODS_DIR) if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']]) if os.path.exists(DISABLED_MODS_DIR) else 0
+    active_mods_count = len([f for f in os.listdir(MODS_DIR) if f.endswith('.zip') and f != 'BeamMP.zip']) if os.path.exists(MODS_DIR) else 0
+    disabled_mods_count = len([f for f in os.listdir(DISABLED_MODS_DIR) if f.endswith('.zip') and f != 'BeamMP.zip']) if os.path.exists(DISABLED_MODS_DIR) else 0
     
     active_server_mods = len([f for f in os.listdir(SERVER_MODS_DIR) if os.path.isdir(os.path.join(SERVER_MODS_DIR, f)) and not f.startswith('.')]) if os.path.exists(SERVER_MODS_DIR) else 0
     disabled_server_mods = len([f for f in os.listdir(DISABLED_SERVER_MODS_DIR) if os.path.isdir(os.path.join(DISABLED_SERVER_MODS_DIR, f)) and not f.startswith('.')]) if os.path.exists(DISABLED_SERVER_MODS_DIR) else 0
@@ -1466,7 +1465,7 @@ def prometheus_metrics():
     """Minimal Prometheus scrape endpoint; no external stack required."""
     proc = get_server_process()
     cores = os.cpu_count() or 1
-    time_state = get_chronos_state()
+    time_state = get_time_state()
     config = parse_toml_simple(CONFIG_PATH)
     disk = get_disk_info()
     player_total, _players_source = _player_count()
@@ -1655,7 +1654,7 @@ def api_maps_set():
 
 @app.route('/api/time', methods=['POST'])
 def api_time():
-    if not get_chronos_state()['module_enabled']:
+    if not get_time_state()['module_enabled']:
         return jsonify({'success': False, 'error': 'Time module is disabled', 'code': 'module_disabled'}), 409
     data, error = _request_json_dict()
     if error:
@@ -1696,15 +1695,15 @@ def api_time():
         return jsonify({'error': 'Unknown action'}), 400
     if not send_events_cmd(cmd):
         return jsonify({'error': 'Не удалось отправить команду времени'}), 500
-    return jsonify({'success': True, 'action': action, 'state': get_chronos_state()})
+    return jsonify({'success': True, 'action': action, 'state': get_time_state()})
 
 @app.route('/api/time/config', methods=['GET', 'POST'])
 def api_time_config():
     if request.method == 'GET':
-        return jsonify({'day_length_options': TIME_DAY_LENGTH_OPTIONS, 'state': get_chronos_state()})
-    if request.method == 'POST' and not get_chronos_state()['module_enabled']:
+        return jsonify({'day_length_options': TIME_DAY_LENGTH_OPTIONS, 'state': get_time_state()})
+    if request.method == 'POST' and not get_time_state()['module_enabled']:
         return jsonify({'success': False, 'error': 'Time module is disabled', 'code': 'module_disabled'}), 409
-    return jsonify({'error': 'ChronosMP config is no longer used'}), 410
+    return jsonify({'error': 'Time is configured in KunetskaEvents'}), 410
 
 CHAT_MAX_LENGTH = 500
 
@@ -1751,7 +1750,7 @@ def list_mods_in_dir(directory, is_enabled=True, preview_index=None):
     items = []
     if os.path.exists(directory):
         for f in sorted(os.listdir(directory)):
-            if f.endswith('.zip') and f not in ['BeamMP.zip', 'ChronosMP.zip']:
+            if f.endswith('.zip') and f != 'BeamMP.zip':
                 p = os.path.join(directory, f)
                 st = os.stat(p)
                 record = (preview_index or {}).get((directory, f)) or {}
@@ -1984,7 +1983,7 @@ def api_mods_sync_diff():
         if not isinstance(cf, dict):
             continue
         name = os.path.basename(str(cf.get('name', '')))
-        if not name.endswith('.zip') or name in ['BeamMP.zip', 'ChronosMP.zip']:
+        if not name.endswith('.zip') or name == 'BeamMP.zip':
             continue
         c_size = _safe_int(cf.get('size'), 0, 0)
         try:

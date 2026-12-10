@@ -97,6 +97,7 @@
 ## Проверки перед коммитом
 
 - Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
+- Серверные гейты без игры: `python -m unittest scripts.tests.test_server_guard_lua -v` — allowlist, роли, троттлинг, ранний финиш. Нужен `lupa` с Lua 5.3/5.4, иначе тест скипается.
 - Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py`.
 - JS из `index.html` и `app.vue`: извлечь скрипт и прогнать `node --check`.
 - JSON: `app.json`, `kunetska.json`, `keyboard_kunetska.diff`.
@@ -105,7 +106,7 @@
 
 ## Текущее состояние
 
-- Релиз `v1.1.15`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.15.md`.
+- Релиз `v1.1.16`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.16.md`.
 - Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды, радары.
 - P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
 - ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
@@ -117,6 +118,7 @@
 - Игровые админы: `Resources/Server/KunetskaEvents/admins.txt` по BeamMP ID, карточка «Права в игре», роли `ADM/ADMIN/OWNER`; пустой список оставляет кулдаун 5 секунд.
 - Модерация: `moderation.json` схема v3 с историей идентичностей, типами `BeamMP ID`/`IP (weak)`, подсказкой про обход бана, пресетами срока и поиском. Проверка самобана удалена как нерабочая.
 - Docker: `deploy/docker/` — один контейнер с BeamMP, панелью и клиентским модом; Supervisor вместо systemd, screen-сессия `beammp`, тома `beammp-data`/`dashboard-data`, PAM-пользователь `admin`. Проверено в тестовом CT на Ubuntu 24.04.
+- ChronosMP удалён с live: `ChronosMP.zip`, `Server_Disabled/ChronosMP` и запись в `mods.json` убраны, сервер грузит 9 модов. В панели `chronosmp.zip` больше не protected, фильтры и legacy-ключ `chronos` убраны.
 - На live уведомления идут напрямую из панели в Discord и Telegram одновременно (схема `targets`); локальный релей удалён. Токены только в `dashboard/data/`, не в git.
 
 ## Приоритеты

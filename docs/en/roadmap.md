@@ -4,7 +4,7 @@
 
 Updated: 2026-12-10.
 
-Release `v1.1.15`: P0, P1 and P2 are closed. P3 is closed except `heat_final`/`figure8`. What went into the release is in [releases/v1.1.10.md](releases/v1.1.10.md).
+Release `v1.1.16`: P0, P1 and P2 are closed. P3 is closed except `heat_final`/`figure8`. What went into the release is in [releases/v1.1.10.md](releases/v1.1.10.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -29,8 +29,8 @@ P0 is closed. For `drag` the finish is set by hand or by a preset; we do not bui
 - [x] `modules.json` registry, dashboard API/UI, dependencies, bulk, presets, audit, `pending_restart`.
 - [x] `powerups` runtime flag: events and tick are disabled, races run with `powerup_mode=off`.
 - [x] `history` runtime flag — dashboard-only, no restart; data, offset, seasons and snapshots are kept.
-- [ ] `time` runtime flag — after night/evening is finished, with a restart.
-- [ ] `hud` runtime flag — only after the HUD is split into core/extras.
+- [x] `time` runtime flag: sync, persistence and time commands are disabled; the natural game clock stays.
+- [x] `hud` runtime flag: leaderboard auto-add and standings delivery are disabled; an already mounted app is not removed.
 - [x] `admin` is not gated: RBAC/audit are mandatory.
 - [ ] Physical split into separate BeamMP resources — only after contract and live tests.
 
