@@ -46,27 +46,25 @@ sudo systemctl restart beammp
 
 ## Скриншоты
 
-| Вход | Статус |
+| Статус | Кунецка-Заезд |
 |---|---|
-| ![Вход](docs/screenshots/login.png) | ![Статус](docs/screenshots/status.png) |
+| ![Статус](docs/screenshots/status.png) | ![События](docs/screenshots/events.png) |
 
-| Кунецка-Заезд | История и аналитика |
+| История и аналитика | Модули |
 |---|---|
-| ![События](docs/screenshots/events.png) | ![История](docs/screenshots/history.png) |
+| ![История](docs/screenshots/history.png) | ![Модули](docs/screenshots/modules.png) |
 
-| Модули | Система и доступ |
+| Система и доступ | Время суток |
 |---|---|
-| ![Модули](docs/screenshots/modules.png) | ![Система](docs/screenshots/system.png) |
+| ![Система](docs/screenshots/system.png) | ![Время](docs/screenshots/time.png) |
 
-| Моды | Время суток |
+| Моды | Статус на телефоне |
 |---|---|
-| ![Моды](docs/screenshots/mods.png) | ![Время](docs/screenshots/time.png) |
+| ![Моды](docs/screenshots/mods.png) | ![Мобильный статус](docs/screenshots/status-mobile.png) |
 
-| Статус на телефоне | События на телефоне |
+| События на телефоне | История на телефоне |
 |---|---|
-| ![Мобильный статус](docs/screenshots/status-mobile.png) | ![События на телефоне](docs/screenshots/events-mobile.png) |
-
-![История на телефоне](docs/screenshots/history-mobile.png)
+| ![События на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
 
 ## Структура
 
