@@ -7,6 +7,7 @@ import json
 import math
 import os
 import queue
+import re
 import tempfile
 import threading
 import time
@@ -20,12 +21,14 @@ except ImportError:
 
 
 DEFAULTS = {'enabled': False, 'mode': 'generic', 'url': '', 'secret': '', 'proxy': '',
-            'timeout': 10, 'min_interval': 2.0,
+            'timeout': 10, 'min_interval': 2.0, 'language': 'en',
+            'player_digest_seconds': 300, 'crash_dedup_seconds': 600,
             'discord': {'username': 'Kunetska', 'avatar_url': '', 'thread_id': ''},
             'telegram': {'bot_token': '', 'chat_id': '', 'parse_mode': 'HTML',
                          'disable_notification': False, 'disable_web_page_preview': True},
             'events': {'server.start': True, 'server.stop': True, 'server.restart': True,
                        'server.crash': True, 'player.join': False, 'player.leave': False,
+                       'player.digest': True,
                        'race.start': True, 'race.finish': True, 'backup': False, 'incident': False}}
 
 
@@ -43,7 +46,9 @@ def _merge(target, changes, path=''):
         elif isinstance(old, (int, float)):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError('Invalid numeric setting')
-            if not (0 <= value <= 3600) or (key == 'timeout' and value < 1):
+            if key in ('player_digest_seconds', 'crash_dedup_seconds') and not isinstance(value, int):
+                raise ValueError('Expected integer setting')
+            if not (0 <= value <= (86400 if key == 'crash_dedup_seconds' else 3600)) or (key == 'timeout' and value < 1):
                 raise ValueError('Numeric setting out of range')
             target[key] = value
         else:
@@ -63,19 +68,143 @@ def _validate(settings):
             schemes = ('http', 'https', 'socks5', 'socks5h') if key == 'proxy' else ('http', 'https')
             if parsed.scheme not in schemes or not parsed.hostname:
                 raise ValueError('Invalid URL')
-    if settings['telegram']['parse_mode'] not in ('HTML', ''):
+    if settings['language'] not in ('en', 'ru'):
+        raise ValueError('Invalid language')
+    if settings['telegram']['parse_mode'] not in ('HTML', 'MarkdownV2', ''):
         raise ValueError('Invalid Telegram parse mode')
+
+
+COLORS = {'critical': 0xE5484D, 'warning': 0xF5A524, 'success': 0x30A46C,
+          'info': 0x3E63DD, 'muted': 0x6B7280, 'gold': 0xF2B632}
+TITLES = {
+    'server.start': ('Server started', 'Сервер запущен', 'success'),
+    'server.stop': ('Server stopped', 'Сервер остановлен', 'muted'),
+    'server.restart': ('Server restarted', 'Сервер перезапущен', 'info'),
+    'server.crash': ('Server crash', 'Сбой сервера', 'critical'),
+    'player.join': ('Player joined', 'Игрок подключился', 'info'),
+    'player.leave': ('Player left', 'Игрок вышел', 'muted'),
+    'player.digest': ('Player activity', 'Активность игроков', 'info'),
+    'race.start': ('Race started', 'Заезд начался', 'info'),
+    'race.finish': ('Race finished', 'Заезд завершён', 'gold'),
+    'backup': ('Backup', 'Резервная копия', 'success'),
+    'incident': ('Incident', 'Инцидент', 'warning'),
+    'test': ('Notification test', 'Проверка уведомлений', 'info')}
+LABELS = {'Version': 'Версия', 'Players': 'Игроки', 'Format': 'Формат', 'Track': 'Трасса',
+          'Winner': 'Победитель', 'Participants': 'Участники', 'Reason': 'Причина',
+          'Size': 'Размер', 'Player': 'Игрок', 'Kind': 'Тип', 'Action': 'Действие',
+          'Recent count': 'Недавние сбои', 'Name': 'Имя', 'Error': 'Ошибка', 'Race': 'Заезд'}
+
+
+def format_event(event, data, language='en', server=None, text=None):
+    data = data if isinstance(data, dict) else {}
+    entry = TITLES.get(event, (event, event, 'info'))
+    title = entry[1 if language == 'ru' else 0]
+    color = COLORS['critical' if event == 'backup' and data.get('ok') is False else entry[2]]
+    fields = []
+    def add(label, value):
+        if value is None or value == '':
+            return
+        if isinstance(value, list):
+            value = ', '.join(str(v.get('name', '')) if isinstance(v, dict) else str(v) for v in value)
+        if value != '':
+            fields.append({'name': LABELS.get(label, label) if language == 'ru' else label,
+                           'value': str(value), 'inline': True})
+    body = '' if text is None else str(text)
+    if event == 'server.start':
+        add('Version', data.get('version') or (server or {}).get('version'))
+        add('Players', data.get('players', data.get('online')))
+    elif event == 'server.crash':
+        add('Recent count', data.get('recent_count', data.get('count')))
+        add('Action', data.get('action'))
+    elif event in ('player.join', 'player.leave'):
+        add('Player', data.get('name'))
+        add('Players', '%s/%s' % (data['online'], data['max']) if data.get('max') is not None and data.get('online') is not None else data.get('online'))
+    elif event == 'player.digest':
+        lines = []
+        for key, sign in (('joins', '+'), ('leaves', '-')):
+            for player in data.get(key, []):
+                player = player if isinstance(player, dict) else {'name': player}
+                online = player.get('online', data.get('online', '?'))
+                maximum = player.get('max', data.get('max', '?'))
+                lines.append('%s %s (%s/%s)' % (sign, player.get('name', ''), online, maximum))
+        body = '\n'.join(lines)
+    elif event in ('race.start', 'race.finish'):
+        add('Format', data.get('format'))
+        add('Track', data.get('track'))
+        if event == 'race.finish':
+            results = [r for r in data.get('results', []) if isinstance(r, dict)]
+            results.sort(key=lambda r: (not isinstance(r.get('place'), (int, float)), r.get('place') or 999999))
+            lines = []
+            for r in results:
+                place = r.get('place')
+                marker = {1: '🥇', 2: '🥈', 3: '🥉'}.get(place, str(place) + '.' if place else '•')
+                status = 'DSQ' if r.get('disq') or r.get('dsq') else ('DNF' if not place or r.get('dnf') else '')
+                details = [str(r.get('name', '')), status]
+                for key, prefix in (('time', ''), ('penalty_sec', 'penalty '), ('score', 'score ')):
+                    if r.get(key) is not None:
+                        details.append(prefix + str(r[key]))
+                lines.append(marker + ' ' + ' · '.join(x for x in details if x))
+            body = '\n'.join(lines)
+            winner = next((r for r in results if r.get('place') == 1 and not r.get('disq') and not r.get('dsq')), None)
+            add('Winner', winner.get('name') if winner else None)
+        add('Participants', data.get('participants'))
+        if event == 'race.finish':
+            add('Reason', data.get('reason'))
+    elif event == 'backup':
+        add('Name', data.get('name'))
+        add('Size', data.get('size'))
+        add('Error', data.get('error'))
+    elif event == 'incident':
+        add('Kind', data.get('kind'))
+        add('Player', data.get('name') or data.get('player'))
+        add('Race', data.get('race_id'))
+    return {'title': str(title), 'text': body, 'fields': fields, 'color': color}
+
+
+def _telegram_text(rich, mode):
+    def escape(value, code=False):
+        value = str(value)
+        if mode == 'HTML':
+            return html.escape(value, quote=False)
+        if mode == 'MarkdownV2':
+            return re.sub(r'([`\\])' if code else r'([_\*\[\]()~`>#+\-=|{}.!\\])', r'\\\1', value)
+        return value
+    def render(limit):
+        remaining = limit
+        def part(value, code=False):
+            nonlocal remaining
+            value = str(value)[:remaining]
+            remaining -= len(value)
+            return escape(value, code)
+        title = part(rich['title'])
+        result = ('<b>' + title + '</b>' if mode == 'HTML' else '*' + title + '*' if mode == 'MarkdownV2' else title)
+        if rich['text'] and remaining:
+            result += '\n' + part(rich['text'])
+        for field in rich['fields']:
+            if not remaining:
+                break
+            name, value = part(field['name']), part(field['value'], True)
+            result += '\n' + name + ': ' + ('<code>' + value + '</code>' if mode == 'HTML' else '`' + value + '`' if mode == 'MarkdownV2' else value)
+        return result
+    lo, hi = 0, 4096
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(render(mid)) <= 4096:
+            lo = mid
+        else:
+            hi = mid - 1
+    return render(lo)
 
 
 def build_request(settings, event, data, text=None, test=False, server=None):
     timestamp = datetime.now(timezone.utc).isoformat()
-    text = str(text if text is not None else event)
+    rich = format_event(event, data, settings.get('language', 'en'), server, text)
     headers = {'Content-Type': 'application/json'}
     mode = settings['mode']
     if mode == 'generic':
         url = settings['url']
         payload = {'event': event, 'timestamp': timestamp, 'server': server or {'name': 'Kunetska', 'version': ''},
-                   'data': data, 'text': text}
+                   'data': data, **rich}
     elif mode == 'discord':
         options = settings['discord']
         url = settings['url']
@@ -83,27 +212,25 @@ def build_request(settings, event, data, text=None, test=False, server=None):
         if options['thread_id']:
             query['thread_id'] = options['thread_id']
         url += ('&' if '?' in url else '?') + urlencode(query)
-        payload = {'username': options['username'][:80], 'embeds': [{'title': event[:256],
-                   'description': text[:4096]}], 'allowed_mentions': {'parse': []}}
+        embed = {'title': rich['title'][:256], 'description': rich['text'][:4096],
+                 'color': rich['color'], 'fields': [], 'footer': {'text': str((server or {}).get('name', 'Kunetska'))[:2048]},
+                 'timestamp': timestamp}
+        embed['footer']['text'] = embed['footer']['text'][:max(0, 6000 - len(embed['title']) - len(embed['description']))]
+        remaining = max(0, 6000 - len(embed['title']) - len(embed['description']) - len(embed['footer']['text']))
+        for field in rich['fields'][:25]:
+            name = field['name'][:min(256, remaining)]
+            remaining -= len(name)
+            value = field['value'][:min(1024, remaining)]
+            remaining -= len(value)
+            if name and value:
+                embed['fields'].append({'name': name, 'value': value, 'inline': field['inline']})
+        payload = {'username': options['username'][:80], 'embeds': [embed], 'allowed_mentions': {'parse': []}}
         if options['avatar_url']:
             payload['avatar_url'] = options['avatar_url']
     else:
         options = settings['telegram']
         url = 'https://api.telegram.org/bot%s/sendMessage' % options['bot_token']
-        # Escape before truncation, without leaving a partial entity.
-        raw = text[:4096]
-        escaped = html.escape(raw, quote=False) if options['parse_mode'] == 'HTML' else raw
-        if len(escaped) > 4096:
-            lo, hi = 0, len(raw)
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                candidate = html.escape(raw[:mid], quote=False) if options['parse_mode'] == 'HTML' else raw[:mid]
-                if len(candidate) <= 4096:
-                    lo = mid
-                else:
-                    hi = mid - 1
-            escaped = html.escape(raw[:lo], quote=False) if options['parse_mode'] == 'HTML' else raw[:lo]
-        payload = {'chat_id': options['chat_id'], 'text': escaped, 'parse_mode': options['parse_mode'],
+        payload = {'chat_id': options['chat_id'], 'text': _telegram_text(rich, options['parse_mode']), 'parse_mode': options['parse_mode'],
                    'disable_notification': options['disable_notification'],
                    'link_preview_options': {'is_disabled': options['disable_web_page_preview']}}
     body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
@@ -122,6 +249,8 @@ class Notifier:
         self.queue = queue.Queue(maxsize=500)
         self.health = {'sent': 0, 'failed': 0, 'last_success': None, 'last_error': None}
         self.last_send = 0
+        self.last_crash = None
+        self.crash_count = 0
         if start:
             threading.Thread(target=self._worker, daemon=True, name='notify-worker').start()
 
@@ -185,9 +314,22 @@ class Notifier:
         try:
             with self.lock:
                 settings = self._load()
-            if not settings['enabled'] or not settings['events'].get(event, False):
-                return False
-            self.queue.put_nowait((event, copy.deepcopy(data), text))
+                allowed = settings['events'].get(event, False)
+                if event == 'player.digest':
+                    allowed = settings['events'].get('player.join') or settings['events'].get('player.leave')
+                if not settings['enabled'] or not allowed:
+                    return False
+                data = copy.deepcopy(data)
+                if event == 'server.crash':
+                    now = time.monotonic()
+                    if self.last_crash is not None and now - self.last_crash < settings['crash_dedup_seconds']:
+                        self.crash_count += 1
+                        return False
+                    data.setdefault('recent_count', self.crash_count + 1)
+                    self.queue.put_nowait((event, data, text))
+                    self.last_crash, self.crash_count = now, 0
+                else:
+                    self.queue.put_nowait((event, data, text))
             return True
         except (queue.Full, OSError, ValueError, TypeError):
             return False

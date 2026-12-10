@@ -2959,6 +2959,9 @@
     var s = data.settings, d = s.discord || {}, t = s.telegram || {};
     $('p0-notify-enabled').checked = !!s.enabled;
     $('p0-notify-mode').value = s.mode;
+    if (s.language != null) $('p0-notify-language').value = s.language;
+    if (s.player_digest_seconds != null) $('p0-notify-digest').value = s.player_digest_seconds;
+    if (s.crash_dedup_seconds != null) $('p0-notify-crash-dedup').value = s.crash_dedup_seconds;
     $('p0-notify-proxy').value = s.proxy || '';
     $('p0-notify-proxy').placeholder = s.proxy_set ? p0T('Прокси сохранён; оставьте пустым, чтобы не менять') : 'http://, https://, socks5://, socks5h://';
     ['url', 'secret', 'token'].forEach(function (key) { $('p0-notify-' + key).value = ''; });
@@ -2970,7 +2973,7 @@
     $('p0-notify-avatar').value = d.avatar_url || '';
     $('p0-notify-thread').value = d.thread_id || '';
     $('p0-notify-chat').value = t.chat_id || '';
-    $('p0-notify-parse').value = t.parse_mode || '';
+    if (t.parse_mode != null) $('p0-notify-parse').value = t.parse_mode;
     $('p0-notify-silent').checked = !!t.disable_notification;
     $('p0-notify-preview').checked = !!t.disable_web_page_preview;
     $('p0-notify-timeout').value = s.timeout == null ? '' : s.timeout;
@@ -2989,7 +2992,7 @@
   function p0NotifyBody() {
     var events = {};
     document.querySelectorAll('[data-notify-event]').forEach(function (el) { events[el.dataset.notifyEvent] = el.checked; });
-    return { enabled: $('p0-notify-enabled').checked, mode: $('p0-notify-mode').value, url: $('p0-notify-url').value, secret: $('p0-notify-secret').value, proxy: $('p0-notify-proxy').value, timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), discord: { username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { token: $('p0-notify-token').value, chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked }, events: events };
+    return { enabled: $('p0-notify-enabled').checked, mode: $('p0-notify-mode').value, language: $('p0-notify-language').value, player_digest_seconds: Number($('p0-notify-digest').value), crash_dedup_seconds: Number($('p0-notify-crash-dedup').value), url: $('p0-notify-url').value, secret: $('p0-notify-secret').value, proxy: $('p0-notify-proxy').value, timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), discord: { username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { token: $('p0-notify-token').value, chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked }, events: events };
   }
   function p0NotifyAction(path, body, button) {
     if (!state.roleKnown || state.role !== 'admin' || !notifyLoaded) return;

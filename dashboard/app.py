@@ -1453,7 +1453,8 @@ def api_server_action():
     try:
         run_beammp_service(action, check=True)
         try:
-            notifier.emit('server.' + action, {'action': action})
+            players, _, fresh = _read_players_file()
+            notifier.emit('server.' + action, {'action': action, 'players': len(players) if fresh else None})
         except Exception:
             pass
         if action == 'restart':
@@ -4636,17 +4637,40 @@ def _notify_watch():
     previous = None
     identity = None
     offset = None
+    races = {}
+    joins, leaves = [], []
+    digest_since = None
+    online, maximum = 0, '?'
     while True:
         try:
+            settings = notifier._load()
             players, _, fresh = _read_players_file()
             if fresh:
                 current = {p['id']: p for p in players}
+                online = len(current)
+                maximum = parse_toml_simple(CONFIG_PATH).get('MaxPlayers', '?')
                 if previous is not None:
-                    for pid in current.keys() - previous.keys():
-                        notifier.emit('player.join', current[pid])
-                    for pid in previous.keys() - current.keys():
-                        notifier.emit('player.leave', previous[pid])
+                    for event, ids, source, buffer in (
+                            ('player.join', current.keys() - previous.keys(), current, joins),
+                            ('player.leave', previous.keys() - current.keys(), previous, leaves)):
+                        if not settings['enabled'] or not settings['events'].get(event):
+                            continue
+                        for pid in ids:
+                            player = dict(source[pid], online=online, max=maximum)
+                            if settings['player_digest_seconds'] == 0:
+                                notifier.emit(event, player)
+                            else:
+                                buffer.append(player)
+                                if digest_since is None:
+                                    digest_since = time.monotonic()
                 previous = current
+            if digest_since is not None and time.monotonic() - digest_since >= settings['player_digest_seconds']:
+                selected_joins = joins if settings['events'].get('player.join') else []
+                selected_leaves = leaves if settings['events'].get('player.leave') else []
+                if selected_joins or selected_leaves:
+                    notifier.emit('player.digest', {'joins': selected_joins, 'leaves': selected_leaves,
+                                                    'online': online, 'max': maximum})
+                joins, leaves, digest_since = [], [], None
             stat = os.stat(events_path)
             current_identity = (stat.st_dev, stat.st_ino)
             if identity is None:
@@ -4664,11 +4688,15 @@ def _notify_watch():
                         try:
                             item = json.loads(line)
                             kind = item.get('type') or item.get('event')
-                            event = {'race_start': 'race.start', 'race_finish': 'race.finish',
-                                     'contact': 'incident', 'reset': 'incident', 'dq': 'incident',
-                                     'cut': 'incident', 'incident': 'incident'}.get(kind)
-                            if event:
-                                notifier.emit(event, item)
+                            if kind == 'race_start':
+                                races[item.get('race_id')] = {key: item.get(key) for key in ('track', 'format', 'participants')}
+                                notifier.emit('race.start', item)
+                            elif kind == 'race_end':
+                                info = races.pop(item.get('race_id'), {})
+                                notifier.emit('race.finish', dict(info, race_id=item.get('race_id'),
+                                                                  reason=item.get('reason'), results=item.get('results', [])))
+                            elif kind in ('contact', 'reset', 'dq', 'cut', 'incident'):
+                                notifier.emit('incident', item)
                         except (ValueError, AttributeError):
                             continue
         except (OSError, ValueError):

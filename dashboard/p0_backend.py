@@ -2797,8 +2797,12 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     @p0_endpoint(mutate=True)
     def p0_backup_run():
         data = _json_body()
-        result = _backup_create(beammp_dir, backups_dir, full=data.get('full') is True)
-        notify('backup', result)
+        try:
+            result = _backup_create(beammp_dir, backups_dir, full=data.get('full') is True)
+        except Exception as exc:
+            notify('backup', {'ok': False, 'error': str(exc)[:300]})
+            raise
+        notify('backup', dict(result, ok=True))
         audited('backup.create', result)
         return jsonify({'success': True, 'backup': result}), 201
 

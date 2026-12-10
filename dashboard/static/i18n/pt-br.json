@@ -806,5 +806,11 @@
   "Участников:": "Participantes:",
   "Причина:": "Motivo:",
   "Новый мод": "Novo mod",
-  "Обновление": "Atualização"
+  "Обновление": "Atualização",
+  "Язык уведомлений": "Idioma das notificações",
+  "Дайджест игроков (сек)": "Resumo de jogadores (s)",
+  "Дедупликация крашей (сек)": "Deduplicação de falhas (s)",
+  "0 — сразу, 300 — дайджест 5 минут": "0 — imediato, 300 — resumo de 5 minutos",
+  "подавлять повторные краши": "suprimir falhas repetidas",
+  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "O fim da corrida envia uma mensagem com os resultados; entradas e saídas de jogadores usam o resumo."
 }

@@ -806,5 +806,11 @@
   "Участников:": "Teilnehmer:",
   "Причина:": "Grund:",
   "Новый мод": "Neuer Mod",
-  "Обновление": "Update"
+  "Обновление": "Update",
+  "Язык уведомлений": "Benachrichtigungssprache",
+  "Дайджест игроков (сек)": "Spieler-Digest (Sek.)",
+  "Дедупликация крашей (сек)": "Crash-Deduplizierung (Sek.)",
+  "0 — сразу, 300 — дайджест 5 минут": "0 — sofort, 300 — 5-Minuten-Digest",
+  "подавлять повторные краши": "wiederholte Abstürze unterdrücken",
+  "Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.": "Rennfinish sendet eine Nachricht mit den Ergebnissen; Spielerbeitritte und -abgänge nutzen den Digest."
 }

@@ -38,7 +38,7 @@ class NotifyTests(unittest.TestCase):
         payload = json.loads(body)
         self.assertTrue(url.endswith('/sendMessage'))
         self.assertLessEqual(len(payload['text']), 4096)
-        self.assertTrue(payload['text'].startswith('&lt;&amp;&gt;'))
+        self.assertIn('&lt;&amp;&gt;', payload['text'])
         self.assertEqual(payload['link_preview_options'], {'is_disabled': True})
 
     def test_mask_filter_and_round_trip(self):
@@ -74,6 +74,66 @@ class NotifyTests(unittest.TestCase):
             self.assertTrue(self.notifier.test()['success'])
             self.assertIn('wait=true', request.call_args.args[0])
 
+    def test_rich_localization_and_standings(self):
+        data = {'format': 'sprint', 'track': 'West', 'participants': [{'name': 'Ann'}, {'name': 'Bob'}],
+                'reason': 'finished', 'results': [{'name': 'Bob', 'place': None, 'disq': True},
+                {'name': 'Ann', 'place': 1, 'time': 12, 'penalty_sec': 2, 'score': 5}]}
+        rich = notify.format_event('race.finish', data, 'ru')
+        self.assertEqual(rich['title'], 'Заезд завершён')
+        self.assertEqual(rich['color'], 0xF2B632)
+        self.assertIn('🥇 Ann', rich['text'])
+        self.assertIn('penalty 2', rich['text'])
+        self.assertIn('DSQ', rich['text'])
+        self.assertIn('Победитель', [f['name'] for f in rich['fields']])
+        self.assertEqual(notify.format_event('server.start', {}, 'en')['title'], 'Server started')
+        self.assertEqual(notify.format_event('backup', {'ok': False})['color'], 0xE5484D)
+
+    def test_rich_payloads_and_limits(self):
+        settings = copy.deepcopy(notify.DEFAULTS)
+        settings.update(mode='discord', url='https://example.test/hook')
+        _, _, body = notify.build_request(settings, 'race.start', {'track': 'x' * 9000, 'format': 'f'})
+        embed = json.loads(body)['embeds'][0]
+        self.assertEqual(embed['color'], 0x3E63DD)
+        self.assertLessEqual(sum(len(f['name']) + len(f['value']) for f in embed['fields']) + len(embed['title']) + len(embed['description']) + len(embed['footer']['text']), 6000)
+        self.assertTrue(all(len(f['value']) <= 1024 for f in embed['fields']))
+        settings['mode'] = 'telegram'
+        for mode, expected in [('HTML', '&lt;&amp;&gt;'), ('MarkdownV2', r'\_\*\[')]:
+            settings['telegram']['parse_mode'] = mode
+            _, _, body = notify.build_request(settings, 'player.join', {'name': '<&>_*[' * 2000}, text='<&>_*[')
+            message = json.loads(body)['text']
+            self.assertLessEqual(len(message), 4096)
+            self.assertIn(expected, message)
+        settings['mode'] = 'generic'
+        _, _, body = notify.build_request(settings, 'player.join', {'name': 'Ann'})
+        self.assertEqual(json.loads(body)['fields'][0]['value'], 'Ann')
+        self.assertIn('title', json.loads(body))
+
+    def test_digest_and_dedup(self):
+        rich = notify.format_event('player.digest', {'joins': [{'name': 'Ann', 'online': 3, 'max': 16}],
+                                  'leaves': [{'name': 'Bob', 'online': 2, 'max': 16}]})
+        self.assertEqual(rich['text'], '+ Ann (3/16)\n- Bob (2/16)')
+        self.notifier.save({'enabled': True, 'crash_dedup_seconds': 600})
+        with patch.object(notify.time, 'monotonic', side_effect=[100, 101, 701]):
+            self.assertTrue(self.notifier.emit('server.crash', {}))
+            self.assertFalse(self.notifier.emit('server.crash', {}))
+            self.assertTrue(self.notifier.emit('race.start', {}))
+            self.assertTrue(self.notifier.emit('server.crash', {}))
+        self.assertEqual(self.notifier.queue.get()[1]['recent_count'], 1)
+        self.notifier.queue.get()
+        self.assertEqual(self.notifier.queue.get()[1]['recent_count'], 2)
+
+    def test_old_settings_and_validation(self):
+        with open(self.notifier.path, 'w', encoding='utf-8') as output:
+            json.dump({'enabled': True, 'telegram': {'chat_id': '1'}}, output)
+        settings = self.notifier.settings()
+        self.assertEqual(settings['language'], 'en')
+        self.assertEqual(settings['player_digest_seconds'], 300)
+        self.assertEqual(settings['crash_dedup_seconds'], 600)
+        with self.assertRaises(ValueError):
+            self.notifier.save({'player_digest_seconds': 1.5})
+        with self.assertRaises(ValueError):
+            self.notifier.save({'crash_dedup_seconds': 86401})
+
 
 class NotifyApiTests(unittest.TestCase):
     def test_admin_and_audit(self):
@@ -87,9 +147,11 @@ class NotifyApiTests(unittest.TestCase):
                 with client.session_transaction() as session:
                     session['user'] = 'tester'
                 with patch.object(module, 'local_user_exists', return_value=False), patch.object(module, 'user_role', return_value='admin'):
-                    response = client.post('/api/notify/settings', json={'url': 'https://example.test/hook', 'telegram': {'token': 'test-token'}})
+                    response = client.post('/api/notify/settings', json={'url': 'https://example.test/hook', 'language': 'ru', 'player_digest_seconds': 5, 'crash_dedup_seconds': 42, 'telegram': {'token': 'test-token', 'parse_mode': 'MarkdownV2'}})
                     self.assertEqual(response.status_code, 200)
                     self.assertTrue(response.json['settings']['telegram']['token_set'])
+                    self.assertEqual(response.json['settings']['language'], 'ru')
+                    self.assertEqual(response.json['settings']['telegram']['parse_mode'], 'MarkdownV2')
                     self.assertIn('queue_size', response.json['status'])
                     with patch.object(notify.proxy, 'request', return_value=(200, {}, b'{}')):
                         response = client.post('/api/notify/test')

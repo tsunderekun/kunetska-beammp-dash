@@ -6,17 +6,19 @@ The dashboard can POST server events to an external endpoint. There are three mo
 
 The settings file is `dashboard/data/notify.json`. It sits in the gitignored `data/` directory and is never committed. Webhook URLs, bot tokens, HMAC secrets and proxy passwords are masked in the API and the UI and are not written to logs.
 
+Notifications are sent in English by default. Set the language to Russian in the same card; event titles and field labels follow it, while player, mod and map names stay as data.
+
 ## Events
 
 Each event can be enabled separately:
 
-- `server.start`, `server.stop`, `server.restart`, `server.crash`
-- `player.join`, `player.leave`
-- `race.start`, `race.finish`
-- `backup`
-- `incident` (contact, reset, DQ, cut)
+- `server.start`, `server.stop`, `server.restart`, `server.crash` — on by default; a crash is deduplicated for 10 minutes, and the next message carries the count of suppressed crashes;
+- `player.join`, `player.leave` — off by default; when enabled, a 5-minute digest is used unless you set the digest to `0` for immediate messages;
+- `race.start`, `race.finish` — on by default; `race.finish` is sent once from `race_end` with the final standings, not once per finisher;
+- `backup` — off by default; a failed backup is critical, a successful one is a normal message;
+- `incident` — off by default; contact, reset, DQ and cut from the incident journal.
 
-Player events are off by default, because they are noisy. The watcher diffs `/tmp/kunetska_players.json` every 5 seconds. Race and incident events are tailed from `events.ndjson`; the existing file is skipped on startup.
+The watcher diffs `/tmp/kunetska_players.json` every 5 seconds. Race and incident events are tailed from `events.ndjson`; the existing file is skipped on startup.
 
 ## Generic JSON
 
@@ -26,9 +28,12 @@ The panel sends:
 {
   "event": "race.finish",
   "timestamp": "2026-12-10T01:45:04+00:00",
-  "server": {"name": "Kunetska", "version": "1.1.4"},
-  "data": {},
-  "text": "human-readable summary"
+  "server": {"name": "Kunetska", "version": "1.1.5"},
+  "title": "Race finished",
+  "text": "🥇 Alice · 102.3\n🥈 Bob · 104.8",
+  "fields": [{"name": "Track", "value": "West Coast", "inline": true}],
+  "color": 15906354,
+  "data": {}
 }
 ```
 
@@ -38,6 +43,17 @@ If an HMAC secret is set, the request also carries `X-Kunetska-Signature: sha256
 
 Create an incoming webhook in Channel Settings → Integrations → Webhooks and paste the URL. The panel sends `username`, one embed, and `allowed_mentions: {"parse": []}` so player names and ban reasons cannot ping `@everyone`. Optional fields: avatar URL and thread ID.
 
+The embed has a localized `title`, a short `description`, `color`, up to 25 `fields`, a `footer` with the server name and an ISO `timestamp`. Colors follow severity:
+
+| Severity | Hex |
+|---|---|
+| critical | `#E5484D` |
+| warning | `#F5A524` |
+| success | `#30A46C` |
+| info | `#3E63DD` |
+| muted | `#6B7280` |
+| race finish | `#F2B632` |
+
 Discord limits: `content` 2000 characters, embed `title` 256, `description` 4096, up to 25 fields, field name 256, field value 1024, footer 2048, and 6000 characters across all embeds of one message. The panel truncates the fields it controls.
 
 The test button uses `?wait=true` to get the created message and the real error. Normal events use `wait=false`. A 401/403/404 stops delivery and surfaces the error; a 429 waits for `retry_after`. Discord is blocked in some countries, so use the proxy setting.
@@ -46,19 +62,21 @@ The test button uses `?wait=true` to get the created message and the real error.
 
 Create a bot with [@BotFather](https://t.me/BotFather), copy the token, add the bot to the chat and send it a message. Read `chat_id` from `getUpdates`: a private chat has a positive id, a group a negative one.
 
-The panel calls `sendMessage`:
+The panel calls `sendMessage` with a bold title and short `key value` lines:
 
 ```json
 {
   "chat_id": "-1001234567890",
-  "text": "<b>Race finished</b>",
+  "text": "<b>Race finished</b>\n🥇 Alice · 102.3\n🥈 Bob · 104.8\nTrack: <code>West Coast</code>",
   "parse_mode": "HTML",
   "disable_notification": false,
   "link_preview_options": {"is_disabled": true}
 }
 ```
 
-HTML mode escapes `<`, `>`, `&` before sending, so player names and reasons cannot break the markup. Text is capped at 4096 characters. A 401/403/404 (bad token or chat) stops delivery; a 429 waits for `retry_after`. Incoming commands are not supported: `setWebhook` needs a public HTTPS endpoint and long polling is a separate task.
+`HTML` is the default and the safest choice: only `<`, `>`, `&` need escaping. `MarkdownV2` is available for underline, spoiler and blockquotes; it escapes `_ * [ ] ( ) ~ ` > # + - = | { } . !` and `\` in every dynamic value, so a stray dot or dash cannot break the message. Plain text is the third option.
+
+Text is capped at 4096 characters after formatting. A 401/403/404 (bad token or chat) stops delivery; a 400 from broken markup is terminal and shown in the card; a 429 waits for `retry_after`. Incoming commands are not supported: `setWebhook` needs a public HTTPS endpoint and long polling is a separate task.
 
 ## Proxy
 
@@ -73,6 +91,8 @@ Credentials go in the URL: `socks5h://user:pass@host:port`. The panel does not u
 ## Delivery
 
 The queue is bounded to 500 events. One worker sends at a time, with `min_interval` between requests. Temporary failures (429, 5xx, timeouts) are retried with backoff; 401/403/404 are terminal. The card shows queue size, sent, failed, last success and last error.
+
+Player join/leave events are buffered for 5 minutes by default and sent as one digest; set the digest to `0` to send each event immediately. Crashes are deduplicated for 10 minutes, and the next message includes the number of suppressed crashes. Race finishes are sent once from `race_end` with the final standings.
 
 The test button sends `Kunetska notification test` through the selected mode. It uses the same proxy and payload builder as normal events.
 
