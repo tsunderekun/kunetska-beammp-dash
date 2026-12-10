@@ -46,6 +46,9 @@ else
 fi
 cp -r "$REPO_DIR/dashboard/templates/." "$DASHBOARD_DIR/templates/"
 cp -r "$REPO_DIR/dashboard/static/." "$DASHBOARD_DIR/static/"
+if [ -d "$REPO_DIR/dashboard/vendor" ]; then
+  cp -r "$REPO_DIR/dashboard/vendor" "$DASHBOARD_DIR/"
+fi
 cp "$REPO_DIR/dashboard/requirements.txt" "$DASHBOARD_DIR/requirements.txt"
 if [ -f "$REPO_DIR/scripts/verify_ui.py" ]; then
   cp "$REPO_DIR/scripts/verify_ui.py" "$DASHBOARD_DIR/scripts/verify_ui.py"

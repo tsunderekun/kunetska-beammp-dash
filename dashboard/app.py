@@ -10,7 +10,12 @@ import threading
 import subprocess
 import shutil
 import zipfile
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    # Python 3.10 has no tomllib; use the vendored tomli package.
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vendor'))
+    import tomli as tomllib
 from datetime import datetime, timedelta
 from email.utils import formatdate
 from urllib.parse import urlparse, urlencode

@@ -29,7 +29,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 ## Что делает install.sh
 
 1. Ставит пакеты `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js` и превью), `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
+2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
 4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
 5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`.
