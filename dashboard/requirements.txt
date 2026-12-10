@@ -1,2 +1,2 @@
-flask>=2.3.0
+flask>=2.3,<4
 tomli; python_version < "3.11"

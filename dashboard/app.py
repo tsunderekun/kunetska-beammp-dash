@@ -10,6 +10,7 @@ import threading
 import subprocess
 import shutil
 import zipfile
+import tempfile
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -208,6 +209,8 @@ app.config.update(
     SESSION_COOKIE_NAME='beammp_dashboard_session',
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
+    # TLS is terminated by an external proxy; the panel runs plain HTTP on a LAN by default.
+    SESSION_COOKIE_SECURE=os.environ.get('DASHBOARD_TLS') == '1',
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
 )
 
@@ -1918,6 +1921,12 @@ def api_mods_batch_action():
     if restart and processed > 0:
         run_beammp_service('restart')
 
+    try:
+        audit_action(session.get('user'), 'mods.batch', {
+            'action': action, 'files': targets, 'processed': processed, 'restart': restart})
+    except Exception:
+        app.logger.exception('mods batch audit failed')
+
     return jsonify({'success': True, 'processed': processed, 'action': action})
 
 @app.route('/api/mods/toggle', methods=['POST'])
@@ -1972,11 +1981,18 @@ def api_mods_sync_diff():
     already_synced = []
     
     for cf in client_files:
-        name = os.path.basename(cf.get('name', ''))
+        if not isinstance(cf, dict):
+            continue
+        name = os.path.basename(str(cf.get('name', '')))
         if not name.endswith('.zip') or name in ['BeamMP.zip', 'ChronosMP.zip']:
             continue
-        c_size = int(cf.get('size', 0))
-        c_mtime = float(cf.get('mtime', 0))
+        c_size = _safe_int(cf.get('size'), 0, 0)
+        try:
+            c_mtime = float(cf.get('mtime', 0))
+        except (TypeError, ValueError, OverflowError):
+            c_mtime = 0.0
+        if not math.isfinite(c_mtime):
+            c_mtime = 0.0
         
         if name not in server_mods:
             to_upload.append({
@@ -2024,11 +2040,24 @@ def api_mods_upload():
     if not fname:
         return jsonify({'error': 'Only .zip mod files allowed (server archives are protected)'}), 400
     dest_path = os.path.join(MODS_DIR, fname)
+    content_length = request.content_length
+    if content_length is not None:
+        try:
+            free_space = shutil.disk_usage(MODS_DIR).free
+        except OSError:
+            free_space = None
+        if free_space is not None and free_space < content_length + 64 * 1024 * 1024:
+            return jsonify({'error': 'Недостаточно места на диске для загрузки мода'}), 507
     if os.path.exists(dest_path):
         shutil.copy2(dest_path, os.path.join(BACKUP_DIR, fname))
     file.save(dest_path)
     if _as_bool(request.form.get('restart'), False):
         run_beammp_service('restart')
+    try:
+        audit_action(session.get('user'), 'mods.upload', {
+            'filename': fname, 'size': os.path.getsize(dest_path)})
+    except Exception:
+        app.logger.exception('mods upload audit failed')
     return jsonify({'success': True, 'filename': fname})
 
 @app.route('/api/mods/delete', methods=['POST'])
@@ -2044,6 +2073,10 @@ def api_mods_delete():
         shutil.move(src, os.path.join(BACKUP_DIR, fname))
         if _as_bool(data.get('restart'), False):
             run_beammp_service('restart')
+        try:
+            audit_action(session.get('user'), 'mods.delete', {'filename': fname})
+        except Exception:
+            app.logger.exception('mods delete audit failed')
         return jsonify({'success': True})
     return jsonify({'error': 'File not found'}), 404
 
@@ -2078,6 +2111,11 @@ def api_mods_delete_permanent():
     if deleted:
         if _as_bool(data.get('restart'), False) and location != 'backup':
             run_beammp_service('restart')
+        try:
+            audit_action(session.get('user'), 'mods.delete_permanent', {
+                'filename': fname, 'location': location or 'client'})
+        except Exception:
+            app.logger.exception('mods delete permanent audit failed')
         return jsonify({'success': True, 'deleted_from': location or 'client'})
     return jsonify({'error': 'File not found'}), 404
 
@@ -2097,16 +2135,30 @@ def api_mods_backup_delete():
 
 @app.route('/api/mods/backup/purge', methods=['POST'])
 def api_mods_backup_purge():
+    data, error = _request_json_dict()
+    if error:
+        return error
+    if data.get('confirm') != 'purge':
+        return jsonify({'error': 'Confirmation required: send {"confirm": "purge"}'}), 400
     count = 0
+    skipped_protected = 0
     if os.path.exists(BACKUP_DIR):
         for f in os.listdir(BACKUP_DIR):
-            if f.endswith('.zip'):
-                try:
-                    os.remove(os.path.join(BACKUP_DIR, f))
-                    count += 1
-                except Exception:
-                    pass
-    return jsonify({'success': True, 'deleted_count': count})
+            if not f.endswith('.zip'):
+                continue
+            if f.lower() in PROTECTED_MOD_FILES:
+                skipped_protected += 1
+                continue
+            try:
+                os.remove(os.path.join(BACKUP_DIR, f))
+                count += 1
+            except Exception:
+                pass
+    try:
+        audit_action(session.get('user'), 'mods.purge', {'deleted_count': count})
+    except Exception:
+        app.logger.exception('mods purge audit failed')
+    return jsonify({'success': True, 'deleted_count': count, 'skipped_protected': skipped_protected})
 
 @app.route('/api/mods/restore', methods=['POST'])
 def api_mods_restore():
@@ -2473,7 +2525,23 @@ def extract_server_plugin_zip(zip_path, default_name):
                     plugin_name = parts[-2]
 
         plugin_name = safe_clean_filename(plugin_name) or safe_clean_filename(default_name)
+        if plugin_name.lower() == 'kunetskaevents':
+            raise ValueError('KunetskaEvents is protected')
         dest_dir = os.path.join(SERVER_MODS_DIR, plugin_name)
+
+        members = [m for m in zf.infolist() if not m.is_dir() and not m.filename.startswith('__MACOSX')]
+        if len(members) > 2000:
+            raise ValueError('Archive contains too many files')
+        total_size = sum(m.file_size for m in members)
+        if total_size > 200 * 1024 * 1024:
+            raise ValueError('Archive expands beyond the 200 MiB safety limit')
+        try:
+            free_bytes = shutil.disk_usage(SERVER_MODS_DIR).free
+        except OSError:
+            free_bytes = shutil.disk_usage(os.path.dirname(SERVER_MODS_DIR)).free
+        if free_bytes < total_size * 2:
+            raise ValueError('Not enough disk space to extract the archive')
+
         os.makedirs(dest_dir, exist_ok=True)
 
         for member in zf.infolist():
@@ -2617,6 +2685,8 @@ def api_server_plugins_file():
         plugin = data.get('plugin', '')
         filename = data.get('file', 'config.lua')
         content = data.get('content', '')
+        if safe_clean_filename(plugin).lower() == 'kunetskaevents' and user_role(session.get('user')) != 'admin':
+            return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
         if not isinstance(content, str):
             return jsonify({'error': 'content должен быть строкой'}), 400
         if len(content) > 512 * 1024:
@@ -2644,17 +2714,26 @@ def api_server_plugins_upload():
     if not fname:
         return jsonify({'error': 'Invalid file'}), 400
 
+    role = user_role(session.get('user'))
     if fname.endswith('.zip'):
         p_name = os.path.splitext(fname)[0]
-        tmp_zip = os.path.join('/tmp', fname)
-        file.save(tmp_zip)
+        if p_name.lower() == 'kunetskaevents' and role != 'admin':
+            return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
+        # mkstemp keeps the archive path unpredictable; the file is removed in finally.
+        tmp_fd, tmp_zip = tempfile.mkstemp(suffix='.zip')
+        os.close(tmp_fd)
         try:
+            file.save(tmp_zip)
             p_name = extract_server_plugin_zip(tmp_zip, p_name)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
         finally:
             if os.path.exists(tmp_zip):
                 os.remove(tmp_zip)
     elif fname.endswith('.lua'):
         p_name = os.path.splitext(fname)[0]
+        if p_name.lower() == 'kunetskaevents' and role != 'admin':
+            return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
         dest_dir = os.path.join(SERVER_MODS_DIR, p_name)
         os.makedirs(dest_dir, exist_ok=True)
         file.save(os.path.join(dest_dir, 'main.lua'))
@@ -2669,6 +2748,8 @@ def api_server_plugins_upload():
 
 @app.route('/api/logs')
 def api_logs():
+    if user_role(session.get('user')) not in ('admin', 'operator'):
+        return jsonify({'error': 'Operator or admin role required'}), 403
     lines_req = request.args.get('lines', 150, type=int)
     if lines_req is None:
         lines_req = 150
@@ -2697,13 +2778,26 @@ def api_console():
         return jsonify({'error': 'Failed to send command'}), 500
     return jsonify({'success': True})
 
+_CONFIG_AUTHKEY_RE = re.compile(r'(?im)^(\s*AuthKey\s*=\s*).*$')
+
+
+def _redact_config_secrets(text):
+    """Hide the BeamMP AuthKey from non-admin config viewers."""
+    return _CONFIG_AUTHKEY_RE.sub(lambda m: m.group(1) + '"***"', text)
+
+
 @app.route('/api/config', methods=['GET', 'POST'])
 def api_config():
     if request.method == 'GET':
+        role = user_role(session.get('user'))
+        if role not in ('admin', 'operator'):
+            return jsonify({'error': 'Operator or admin role required'}), 403
         content = ""
         if os.path.exists(CONFIG_PATH):
             with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
                 content = f.read()
+        if role != 'admin':
+            content = _redact_config_secrets(content)
         return jsonify({'content': content})
     else:
         data, error = _request_json_dict()
@@ -4376,6 +4470,13 @@ def _choice_action_param(data, key, default, allowed):
 
 def _queue_events_command(cmd, **extra):
     """Append a command for the plugin to pick up; never claim execution."""
+    plugin_main = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua')
+    if not os.path.isfile(plugin_main):
+        return jsonify({
+            'success': False,
+            'error': 'Серверный мод KunetskaEvents не установлен — команда не будет выполнена',
+            'code': 'mod_missing'
+        }), 409
     try:
         send_events_cmd(cmd)
     except Exception:
@@ -4556,12 +4657,20 @@ def api_telemetry_action():
             y = float(data.get('y', 0))
             z = float(data.get('z', 0))
             rad = float(data.get('radius', 18))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'Invalid coordinates or radius'}), 400
+        if not all(math.isfinite(v) for v in (x, y, z, rad)) or rad < 1 or rad > 1000:
+            return jsonify({'error': 'Invalid coordinates or radius'}), 400
+        try:
             send_events_cmd(f"ADD_RADAR|{name}|{x}|{y}|{z}|{rad}")
-            return jsonify({'success': True})
-        except Exception as e:
-            return jsonify({'error': str(e)}), 400
+        except Exception:
+            app.logger.exception('Failed to queue radar command')
+            return jsonify({'error': 'Failed to queue command'}), 500
+        return jsonify({'success': True})
     elif action == 'del_radar':
-        rid = int(data.get('id', 0))
+        rid = _safe_int(data.get('id'), None)
+        if rid is None or rid < 0 or rid > 2147483647:
+            return jsonify({'error': 'Invalid radar id'}), 400
         send_events_cmd(f"DEL_RADAR|{rid}")
         return jsonify({'success': True})
     elif action == 'reset_stats':

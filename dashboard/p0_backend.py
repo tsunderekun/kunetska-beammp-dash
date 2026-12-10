@@ -2904,6 +2904,11 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     @app.get('/api/p0/audit')
     @p0_endpoint
     def p0_audit():
+        # The audit trail carries moderator names and addresses, so it is not
+        # exposed to the read-only viewer role.
+        denied = guard(mutate=True)
+        if denied:
+            return denied
         limit = _int_arg('limit', 100, 1, 500)
         with _connect(db_path) as conn:
             entries = [dict(row) for row in conn.execute('SELECT * FROM audit ORDER BY id DESC LIMIT ?', (limit,))]
