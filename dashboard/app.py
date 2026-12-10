@@ -570,7 +570,7 @@ PLAYERS_STALE_SECONDS = 15
 
 
 def _read_players_file(include_identifiers=False):
-    """Return ``(players, updated, fresh)`` from /tmp/kunetska_players.json."""
+    """Return ``(players, updated, fresh)`` from the runtime snapshot."""
     players = []
     updated = None
     fresh = False
@@ -2828,14 +2828,31 @@ def api_config():
 
 # ================= KUNETSKA EVENTS (KUNETSKA RACE / ROULETTE) =================
 EVENTS_DIR = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents')
+def _events_runtime_dir():
+    path = os.path.join(EVENTS_DIR, 'runtime')
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        os.chmod(path, 0o700)
+        return path
+    except OSError as exc:
+        app.logger.warning('Private KunetskaEvents runtime unavailable; using /tmp: %s', exc)
+        return None
+
+
+EVENTS_RUNTIME_DIR = _events_runtime_dir()
+def _events_runtime_path(name, legacy):
+    return os.path.join(EVENTS_RUNTIME_DIR, name) if EVENTS_RUNTIME_DIR else '/tmp/kunetska_' + legacy
+
+
 EVENTS_POOL_CFG_PATH = os.path.join(EVENTS_DIR, 'pool_config.json')
 EVENTS_ACTIVE_POOL_PATH = os.path.join(EVENTS_DIR, 'active_pool.txt')
-EVENTS_STATE_PATH = '/tmp/kunetska_events_state.json'
-EVENTS_CMD_PATH = '/tmp/kunetska_events_cmd.txt'
-EVENTS_PLAYERS_PATH = '/tmp/kunetska_players.json'
+EVENTS_STATE_PATH = _events_runtime_path('state.json', 'events_state.json')
+EVENTS_CMD_PATH = _events_runtime_path('cmd.txt', 'events_cmd.txt')
+EVENTS_PLAYERS_PATH = _events_runtime_path('players.json', 'players.json')
+EVENTS_NDJSON = os.environ.get('KUNETSKA_EVENTS_NDJSON', _events_runtime_path('events.ndjson', 'events.ndjson'))
 FUN_CONFIG_PATH = os.path.join(EVENTS_DIR, 'fun_config.json')
 FUN_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'fun_settings.txt')
-FUN_STATE_PATH = '/tmp/kunetska_fun_state.json'
+FUN_STATE_PATH = _events_runtime_path('fun_state.json', 'fun_state.json')
 FUN_DEFAULTS = {'enabled': False, 'count': 12, 'radius': 1000, 'respawn': 25, 'interval': 30, 'pool': 'fun'}
 os.makedirs(EVENTS_DIR, exist_ok=True)
 
@@ -3977,12 +3994,8 @@ def _events_cmd_line(line):
 def send_events_cmd(line):
     """Append a command for KunetskaEvents and force it to disk.
 
-    The plugin still reads and truncates ``/tmp/kunetska_events_cmd.txt`` on
-    its own schedule, so a command queued exactly while it is truncating can
-    still be lost.  The lock serialises dashboard writers and flush+fsync
-    makes each append durable before the HTTP request returns; with the
-    protocol unchanged a cross-process lock is not possible (the server is a
-    separate Lua process).
+    The lock serialises dashboard writers; flush and fsync make each append
+    durable before the HTTP request returns.
     """
     text = _events_cmd_line(line)
     if text is None:
@@ -4630,7 +4643,7 @@ def api_events_action():
 
 
 
-RADAR_STATS_PATH = '/tmp/kunetska_radar_stats.json'
+RADAR_STATS_PATH = _events_runtime_path('radar_stats.json', 'radar_stats.json')
 
 @app.route('/api/telemetry/stats')
 def api_telemetry_stats():
@@ -4827,7 +4840,7 @@ notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DASHBOA
 
 
 def _notify_watch():
-    events_path = os.environ.get('KUNETSKA_EVENTS_NDJSON', '/tmp/kunetska_events.ndjson')
+    events_path = EVENTS_NDJSON
     previous = None
     identity = None
     offset = None
@@ -4910,6 +4923,7 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     start_event_action=start_race_event_action,
                     send_events_cmd=send_events_cmd,
                     events_state_path=EVENTS_STATE_PATH,
+                    events_path=EVENTS_NDJSON,
                      announce_event=announce_calendar_event, notify_emit=notifier.emit)
 
 try:

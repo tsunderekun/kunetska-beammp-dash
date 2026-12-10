@@ -106,7 +106,7 @@
 
 ## Текущее состояние
 
-- Релиз `v1.1.16`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.16.md`.
+- Релиз `v1.1.17`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.17.md`.
 - Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды, радары.
 - P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
 - ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
@@ -118,6 +118,7 @@
 - Игровые админы: `Resources/Server/KunetskaEvents/admins.txt` по BeamMP ID, карточка «Права в игре», роли `ADM/ADMIN/OWNER`; пустой список оставляет кулдаун 5 секунд.
 - Модерация: `moderation.json` схема v3 с историей идентичностей, типами `BeamMP ID`/`IP (weak)`, подсказкой про обход бана, пресетами срока и поиском. Проверка самобана удалена как нерабочая.
 - Docker: `deploy/docker/` — один контейнер с BeamMP, панелью и клиентским модом; Supervisor вместо systemd, screen-сессия `beammp`, тома `beammp-data`/`dashboard-data`, PAM-пользователь `admin`. Проверено в тестовом CT на Ubuntu 24.04.
+- Runtime-файлы KunetskaEvents лежат в `Resources/Server/KunetskaEvents/runtime` (0700), не в `/tmp`; старые файлы мигрируют при старте.
 - ChronosMP удалён с live: `ChronosMP.zip`, `Server_Disabled/ChronosMP` и запись в `mods.json` убраны, сервер грузит 9 модов. В панели `chronosmp.zip` больше не protected, фильтры и legacy-ключ `chronos` убраны.
 - На live уведомления идут напрямую из панели в Discord и Telegram одновременно (схема `targets`); локальный релей удалён. Токены только в `dashboard/data/`, не в git.
 

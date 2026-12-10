@@ -1,22 +1,76 @@
 -- KunetskaEvents Server Plugin: Kunetska Race / Vehicle Roulette
 -- Communicates with beammp-dashboard via:
 --   Resources/Server/KunetskaEvents/active_pool.txt
---   /tmp/kunetska_events_cmd.txt
---   /tmp/kunetska_events_state.json
+--   Resources/Server/KunetskaEvents/runtime/{cmd.txt,state.json}
 
 local PLUGIN_DIR = "Resources/Server/KunetskaEvents"
+local RUNTIME_DIR = PLUGIN_DIR .. "/runtime"
+local okLfs, lfsLib = pcall(require, "lfs")
+if not okLfs or type(lfsLib) ~= "table" then lfsLib = nil end
+local quotedRuntime = "'" .. RUNTIME_DIR:gsub("'", "'\\''") .. "'"
+if lfsLib then pcall(lfsLib.mkdir, RUNTIME_DIR) end
+local result = os.execute((lfsLib and "chmod 700 " or "mkdir -p " .. quotedRuntime .. " && chmod 700 ") .. quotedRuntime)
+local runtimeReady = result == true or result == 0
+if lfsLib and lfsLib.attributes then
+    local attrs = lfsLib.attributes(RUNTIME_DIR)
+    runtimeReady = runtimeReady and attrs and attrs.mode == "directory"
+end
+if not runtimeReady then
+    print("[KunetskaEvents] WARNING: private runtime unavailable; using /tmp")
+end
+local function runtimePath(name, old)
+    return runtimeReady and (RUNTIME_DIR .. "/" .. name) or ("/tmp/kunetska_" .. old)
+end
+local function migrateRuntime(name, old)
+    if not runtimeReady then return end
+    local target, source = RUNTIME_DIR .. "/" .. name, "/tmp/kunetska_" .. old
+    local existing = io.open(target, "rb")
+    if existing then existing:close(); return end
+    if os.rename(source, target) then return end
+    local input = io.open(source, "rb")
+    if not input then return end
+    local temporary = target .. ".migrating"
+    local output = io.open(temporary, "wb")
+    if not output then input:close(); return end
+    local ok = true
+    while true do
+        local chunk = input:read(65536)
+        if not chunk then break end
+        if not output:write(chunk) then ok = false; break end
+    end
+    input:close()
+    if not output:close() then ok = false end
+    if ok and name == "events.ndjson" then
+        local marker = io.open(target .. ".migrated", "w")
+        if marker then marker:close() else ok = false end
+    end
+    if ok and os.rename(temporary, target) then
+        os.remove(source)
+    else
+        os.remove(temporary)
+        if name == "events.ndjson" then os.remove(target .. ".migrated") end
+        print("[KunetskaEvents] WARNING: could not migrate " .. source)
+    end
+end
+for _, pair in ipairs({
+    {"state.json", "events_state.json"}, {"players.json", "players.json"},
+    {"radar_stats.json", "radar_stats.json"}, {"fun_state.json", "fun_state.json"},
+    {"night.txt", "night.txt"}, {"evening.txt", "evening.txt"},
+    {"events.ndjson", "events.ndjson"}, {"events.ndjson.1", "events.ndjson.1"},
+}) do migrateRuntime(pair[1], pair[2]) end
 local MODULE_FLAGS_FILE = PLUGIN_DIR .. "/modules.runtime"
 local POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
 local SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
 local LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
 local RADARS_FILE = PLUGIN_DIR .. "/radars.txt"
-local RADAR_STATS_FILE = "/tmp/kunetska_radar_stats.json"
-local CMD_FILE   = "/tmp/kunetska_events_cmd.txt"
-local STATE_FILE = "/tmp/kunetska_events_state.json"
+local RADAR_STATS_FILE = runtimePath("radar_stats.json", "radar_stats.json")
+local CMD_FILE   = runtimePath("cmd.txt", "events_cmd.txt")
+local STATE_FILE = runtimePath("state.json", "events_state.json")
+local EVENTS_LOG_FILE = runtimePath("events.ndjson", "events.ndjson")
 local TIME_STATE_FILE = PLUGIN_DIR .. "/time_state.json"
 local FUN_SETTINGS_FILE = PLUGIN_DIR .. "/fun_settings.txt"
-local FUN_STATE_FILE = "/tmp/kunetska_fun_state.json"
-local PLAYERS_FILE = "/tmp/kunetska_players.json"
+local FUN_STATE_FILE = runtimePath("fun_state.json", "fun_state.json")
+local PLAYERS_FILE = runtimePath("players.json", "players.json")
 local FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 local NIGHT_TIME = "00:00"
 local EVENING_TIME = "18:30"
@@ -186,9 +240,6 @@ end
 -- /tmp is world-writable, so a predictable "<target>.tmp" can be pre-planted
 -- as a symlink. Use a random name, drop any stale file and never write
 -- through a link when lfs is available.
-local okLfs, lfsLib = pcall(require, "lfs")
-if not okLfs or type(lfsLib) ~= "table" then lfsLib = nil end
-
 local function tmpPathFor(target)
     local path = target .. ".tmp-" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
     os.remove(path)
@@ -206,17 +257,17 @@ local function logEvent(eventType, dataJson)
         -- Keep a complete race_start/race_end pair in one file. A race is
         -- considered active from race_start until logRaceEnd closes it.
         if not state.race_logged_active then
-            local current = io.open("/tmp/kunetska_events.ndjson", "r")
+            local current = io.open(EVENTS_LOG_FILE, "r")
             if current then
                 local size = current:seek("end") or 0
                 current:close()
                 if size > 8 * 1024 * 1024 then
-                    os.remove("/tmp/kunetska_events.ndjson.1")
-                    os.rename("/tmp/kunetska_events.ndjson", "/tmp/kunetska_events.ndjson.1")
+                    os.remove(EVENTS_LOG_FILE .. ".1")
+                    os.rename(EVENTS_LOG_FILE, EVENTS_LOG_FILE .. ".1")
                 end
             end
         end
-        local f = io.open("/tmp/kunetska_events.ndjson", "a")
+        local f = io.open(EVENTS_LOG_FILE, "a")
         if not f then return end
         f:write(payload)
         f:close()
@@ -340,7 +391,7 @@ local function logRaceEnd(reason)
     -- The end record has now landed beside its start. Rotation is safe after
     -- the pair is closed, even if the race state is still being finalized.
     pcall(function()
-        local path = "/tmp/kunetska_events.ndjson"
+        local path = EVENTS_LOG_FILE
         local f = io.open(path, "r")
         if not f then return end
         local size = f:seek("end") or 0
@@ -2636,8 +2687,8 @@ local function sendBalanceUpdates()
     end
 end
 
-local NIGHT_STATE_FILE = "/tmp/kunetska_night.txt"
-local EVENING_STATE_FILE = "/tmp/kunetska_evening.txt"
+local NIGHT_STATE_FILE = runtimePath("night.txt", "night.txt")
+local EVENING_STATE_FILE = runtimePath("evening.txt", "evening.txt")
 
 local function restoreBaseTime()
     timeState.override = nil

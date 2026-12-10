@@ -28,7 +28,23 @@ MP = {
 Util = { JsonDecode = function() return false, "no json" end }
 print = function() end
 
+-- Never read, move or delete a real server's legacy files during this test.
+local real_open, real_rename = io.open, os.rename
+local legacy_writes = 0
+io.open = function(path, ...)
+  if path:match("^/tmp/kunetska_") then
+    local mode = ...
+    if mode and mode:match("[wa+]") then legacy_writes = legacy_writes + 1 end
+    return nil
+  end
+  return real_open(path, ...)
+end
+os.rename = function(source, target)
+  if source:match("^/tmp/kunetska_") then return nil end
+  return real_rename(source, target)
+end
 dofile("Resources/Server/KunetskaEvents/main.lua")
+local runtime = "Resources/Server/KunetskaEvents/runtime/"
 
 local lines = {}
 local failures = 0
@@ -107,32 +123,33 @@ ke_onRadarHit(0, "1|152")
 report("radar_after_second_allowed", count_contains("[Камера]") == 2)
 
 -- 3. The client radar-placement event is admin gated.
-os.remove("/tmp/kunetska_radar_stats.json")
+os.remove(runtime .. "radar_stats.json")
 ke_onAddRadarPos(99, "intruder|10|10|10")
 ke_onAddRadarPos(0, "allowed|20|20|20")
-local stats = io.open("/tmp/kunetska_radar_stats.json", "r")
+local stats = io.open(runtime .. "radar_stats.json", "r")
 if stats then
   local content = stats:read("*all")
   stats:close()
   report("radar_client_event_denied", not content:find("intruder", 1, true))
   report("radar_client_event_allowed", content:find("allowed", 1, true) ~= nil)
 else
-  report("radar_stats_written", false, "missing /tmp/kunetska_radar_stats.json")
+  report("radar_stats_written", false, "missing runtime/radar_stats.json")
 end
 
 -- 4. A client cannot drive the timer; the nil/0 call can.
-os.remove("/tmp/kunetska_events_state.json")
+os.remove(runtime .. "state.json")
 ke_onTick(1)
-report("tick_client_call_ignored", io.open("/tmp/kunetska_events_state.json") == nil)
+report("tick_client_call_ignored", io.open(runtime .. "state.json") == nil)
 ke_onTick(0)
 ke_onTick()
-local state = io.open("/tmp/kunetska_events_state.json", "r")
+local state = io.open(runtime .. "state.json", "r")
 report("tick_timer_call_runs", state ~= nil)
+report("tick_runtime_state_written", state ~= nil and legacy_writes == 0)
 if state then state:close() end
 
 -- 5. A finish in the first five seconds is rejected; the same finish after
 -- six seconds is recorded. This uses the real /race and tick path.
-os.remove("/tmp/kunetska_events_state.json")
+os.remove(runtime .. "state.json")
 ke_onChatMessage(0, "Player0", "/race")
 local early = nil
 for _ = 1, 200 do

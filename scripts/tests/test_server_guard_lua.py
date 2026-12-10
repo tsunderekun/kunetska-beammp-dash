@@ -27,26 +27,17 @@ class ServerGuardLuaTests(unittest.TestCase):
 
         temp = tempfile.mkdtemp(prefix='ke-guard-')
         plugin = Path(temp) / 'Resources' / 'Server' / 'KunetskaEvents'
-        plugin.mkdir(parents=True)
+        (plugin / 'runtime').mkdir(parents=True)
         shutil.copy(ROOT / 'plugins' / 'server' / 'KunetskaEvents' / 'main.lua', plugin / 'main.lua')
         (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
         (plugin / 'radars.txt').write_text('1|Test camera|0|0|0|15|0|\n', encoding='utf-8')
         (plugin / 'finish_point.txt').write_text('0.00|0.00|0.00|15.0|test\n', encoding='utf-8')
 
-        try:
-            os.makedirs('/tmp', exist_ok=True)
-        except OSError:
-            pass
-        for name in ('kunetska_events_state.json', 'kunetska_radar_stats.json',
-                     'kunetska_events_cmd.txt', 'kunetska_events.ndjson'):
-            try:
-                os.remove(os.path.join('/tmp', name))
-            except OSError:
-                pass
-
         previous = os.getcwd()
         try:
             os.chdir(temp)
+            if os.name == 'nt':
+                runtime.execute('os.execute = function() return true end')
             runtime.execute(HARNESS.read_text(encoding='utf-8'))
             text = str(runtime.globals().results_text)
             failures = int(runtime.globals().results_fail)
@@ -54,6 +45,7 @@ class ServerGuardLuaTests(unittest.TestCase):
             self.assertIn('PASS radar_first_allowed', text)
             self.assertIn('PASS early_finish_rejected', text)
             self.assertIn('PASS normal_finish_recorded', text)
+            self.assertIn('PASS tick_runtime_state_written', text)
             self.assertGreaterEqual(text.count('PASS '), 18, text)
             self.assertEqual(0, failures, text)
             self.assertNotIn('FAIL', text)

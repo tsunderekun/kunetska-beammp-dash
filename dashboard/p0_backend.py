@@ -747,6 +747,13 @@ def _ingest(db_path, events_path):
             stat = os.stat(events_path)
             identity = '%s:%s' % (stat.st_dev, stat.st_ino)
             old_identity = _setting(conn, 'events_file_identity')
+            marker = events_path + '.migrated'
+            if os.path.isfile(marker):
+                # A cross-filesystem copy changes inode; retain the last committed offset.
+                old_identity = identity
+                _set_setting(conn, 'events_file_identity', identity)
+                conn.commit()
+                os.remove(marker)
             if size < offset or (old_identity and old_identity != identity):
                 offset = 0
         except OSError:
@@ -1133,7 +1140,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                        apply_race_preset_config=None, crash_log_path=None,
                        process_state=None, snapshots_dir=None, start_background=True,
                        start_event_action=None, send_events_cmd=None, events_state_path=None,
-                       announce_event=None, notify_emit=None):
+                       announce_event=None, notify_emit=None, events_path=None):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
@@ -1141,9 +1148,10 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     module_manifest_path = os.environ.get(
         'KUNETSKA_MODULES_MANIFEST',
         os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'modules.json'))
-    events_path = os.environ.get('KUNETSKA_EVENTS_NDJSON', '/tmp/kunetska_events.ndjson')
+    events_path = events_path or os.environ.get('KUNETSKA_EVENTS_NDJSON', os.path.join(
+        beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'runtime', 'events.ndjson'))
     events_state_path = events_state_path or os.environ.get(
-        'KUNETSKA_EVENTS_STATE', '/tmp/kunetska_events_state.json')
+        'KUNETSKA_EVENTS_STATE', os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'runtime', 'state.json'))
     backups_dir = os.environ.get('KUNETSKA_BACKUPS_DIR', os.path.join(dashboard_dir, 'backups'))
     crash_log_path = crash_log_path or os.path.join(beammp_dir, 'Server.log')
     snapshots_dir = snapshots_dir or os.environ.get(

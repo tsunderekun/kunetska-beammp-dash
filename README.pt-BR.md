@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.16` — o ChronosMP foi removido do servidor e do painel após o time sync próprio. Mudanças e atualização: [docs/en/releases/v1.1.16.md](docs/en/releases/v1.1.16.md).
+Versão atual: `v1.1.17` — os arquivos runtime do KunetskaEvents saíram de `/tmp` para um diretório privado `0700`. Mudanças e atualização: [docs/en/releases/v1.1.17.md](docs/en/releases/v1.1.17.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +39,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.16](docs/en/releases/v1.1.16.md) | ChronosMP removido |
+| [Release v1.1.17](docs/en/releases/v1.1.17.md) | Estado runtime movido |
 
 ## Importante
 

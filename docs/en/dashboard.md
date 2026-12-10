@@ -6,6 +6,8 @@ The Flask dashboard controls the BeamMP server: it shows state, switches power, 
 
 You do not need to publish port `8080`. If you need outside access, put a TLS proxy in front.
 
+The dashboard and plugin share temporary state, commands and the event log in `Resources/Server/KunetskaEvents/runtime` (mode `0700`). Both processes must run as the same user; if the directory cannot be created, they fall back to `/tmp`.
+
 ## Login
 
 System Linux accounts are checked through PAM. A session lives 12 hours. There is brute-force protection, an `Origin` check for CSRF and security headers.
