@@ -9,6 +9,9 @@
    ========================================================================== */
 
 /* Toolbars and inline forms ------------------------------------------------ */
+.mods-updates { align-items: center; gap: 8px 14px; font-size: var(--rc-fs-12); min-width: 0; }
+.mods-updates > * { min-width: 0; overflow-wrap: anywhere; }
+.mods-updates .p0-note { flex-basis: 100%; margin: 0; }
 .music-library, .music-header, .music-form { min-width: 0; }
 .music-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 .music-form .p0-field { flex: 1 1 150px; }
@@ -547,13 +550,20 @@
 }
 @media (max-width: 900px) {
   #p0-history-body, #p0-history-body tr, #p0-history-body td { display: block; }
+  #p0-history-body {
+    --p0-h-date: 'Дата:';
+    --p0-h-format: 'Формат:';
+    --p0-h-winner: 'Победитель:';
+    --p0-h-players: 'Участников:';
+    --p0-h-reason: 'Причина:';
+  }
   #p0-history-body tr { padding: 10px 0; border-bottom: 1px solid var(--rc-border-subtle); }
   #p0-history-body td { padding: 3px 8px; text-align: left; }
-  #p0-history-body td:nth-child(1)::before { content: 'Дата: '; }
-  #p0-history-body td:nth-child(2)::before { content: 'Формат: '; }
-  #p0-history-body td:nth-child(3)::before { content: 'Победитель: '; }
-  #p0-history-body td:nth-child(4)::before { content: 'Участников: '; }
-  #p0-history-body td:nth-child(5)::before { content: 'Причина: '; }
+  #p0-history-body td:nth-child(1)::before { content: var(--p0-h-date) ' '; }
+  #p0-history-body td:nth-child(2)::before { content: var(--p0-h-format) ' '; }
+  #p0-history-body td:nth-child(3)::before { content: var(--p0-h-winner) ' '; }
+  #p0-history-body td:nth-child(4)::before { content: var(--p0-h-players) ' '; }
+  #p0-history-body td:nth-child(5)::before { content: var(--p0-h-reason) ' '; }
   #p0-history-body .p0-empty td::before { content: none; }
   #pane-history .table-container:has(#p0-history-body) table { min-width: 0; width: 100%; }
 #pane-history .table-container:has(#p0-history-body) thead { display: none; }
@@ -568,6 +578,19 @@
   #pane-config .config-actions .btn { width: 100%; }
 }
 .status-power-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.p0-metrics { min-width: 0; margin: 16px 0; }
+.p0-metrics-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.p0-metric { min-width: 0; }
+.p0-metric-head, .p0-metric-axis { display: flex; justify-content: space-between; gap: 8px; }
+.p0-metric-head { align-items: baseline; flex-wrap: wrap; }
+.p0-metric-caption, .p0-metric-axis, .p0-metric-max { color: var(--rc-text-muted); font-size: var(--rc-fs-12); }
+.p0-metric-value { font-family: var(--rc-font-mono); font-variant-numeric: tabular-nums; }
+.p0-metric svg { display: block; width: 100%; height: 48px; margin: 6px 0 2px; color: var(--rc-accent); }
+.p0-metric--ram svg { color: var(--rc-ok); }
+.p0-metric--players svg { color: var(--rc-text-muted); }
+.p0-metric polyline { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.p0-metrics:focus-visible { outline: 2px solid var(--rc-accent); outline-offset: 2px; }
+@media (max-width: 640px) { .p0-metrics-grid { grid-template-columns: minmax(0, 1fr); } }
 .p0-live-players { min-width: 0; margin: 16px 0; }
 .p0-live-players .p0-user-meta { overflow-wrap: anywhere; }
 .p0-live-players .p0-user-actions { margin-left: auto; }

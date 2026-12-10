@@ -58,6 +58,8 @@
   var confirmResolver = null;
   var modalReturnFocus = null;
   var live = { players: null, moderation: null, timer: null, pending: null, target: null };
+  var metrics = { timer: null, pending: null, data: null, error: false };
+  var modsUpdateError = false;
 
   /* ------------------------------------------------------------------ util */
 
@@ -272,6 +274,8 @@
         el.dataset.p0Locked = '1';
       }
     }
+    var updateCheck = $('mods-update-check');
+    if (updateCheck) updateCheck.hidden = !state.roleKnown || !p0Can('operator');
     p0SyncSeasonActivate();
     p0RenderRoleBadge();
     p0RenderBackups(state.backups);
@@ -285,9 +289,80 @@
     if (state.roleKnown && state.role === 'admin' && !live.moderation && p0LiveVisible()) p0LiveModeration();
   }
 
+  function p0CheckModUpdates() {
+    if (!state.roleKnown || !p0Can('operator')) return Promise.resolve();
+    return p0Busy($('mods-update-check'), function () {
+      modsUpdateError = false;
+      p0SetNote('mods-update-note', '', '');
+      return p0Api('/api/mods/updates?refresh=1').then(function (data) {
+        if (!data || data.success !== true) throw new Error('unavailable');
+        $('mods-update-local').textContent = data.local || '—';
+        $('mods-update-latest').textContent = data.latest || '—';
+        $('mods-update-checked').textContent = p0Date(data.checked_at);
+        $('mods-update-badge').hidden = !data.update_available;
+        var link = $('mods-update-releases');
+        var source = typeof data.source === 'string' ? data.source : '';
+        var validSource = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source);
+        link.hidden = !validSource;
+        if (validSource) link.href = 'https://github.com/' + source + '/releases';
+        else link.removeAttribute('href');
+      }).catch(function () {
+        modsUpdateError = true;
+        p0SetNote('mods-update-note', p0T('Не удалось проверить обновления. Попробуйте ещё раз.'), 'error');
+      });
+    });
+  }
+
   function p0LiveVisible() {
     var pane = $('pane-status');
     return !!pane && pane.classList.contains('active') && !document.hidden;
+  }
+
+  function p0MetricsRender() {
+    var root = $('p0-metrics-content');
+    if (!root) return;
+    var data = metrics.data, samples = data && Array.isArray(data.samples) ? data.samples : [];
+    if (!data) root.innerHTML = metrics.error ? '' : '<div class="p0-note">' + p0Esc(p0T('Загрузка…')) + '</div>';
+    else if (!samples.length) root.innerHTML = '<div class="p0-note">' + p0Esc(p0T('Нет данных за последние 30 минут.')) + '</div>';
+    else {
+      var charts = [ ['cpu', 'Процессор', '%', 'cpu'], ['mem_mb', 'ОЗУ сервера', 'MB', 'ram'], ['players', 'Игроки', '', 'players'] ];
+      root.innerHTML = '<div class="p0-metrics-grid">' + charts.map(function (chart) {
+        var key = chart[0], latest = data.latest || {}, max = data.max || {};
+        var values = samples.map(function (sample) { return sample[key] === null || sample[key] === undefined ? NaN : Number(sample[key]); });
+        var scale = Math.max(1, Number(max[key]) || 0);
+        values.forEach(function (v) { if (isFinite(v)) scale = Math.max(scale, v); });
+        var end = Number((data.latest || {}).ts) || Number(samples[samples.length - 1].ts);
+        var duration = end > 1e12 ? 1800000 : 1800;
+        var points = values.map(function (v, i) {
+          if (!isFinite(v)) return '';
+          var ts = Number(samples[i].ts);
+          var x = isFinite(ts) && isFinite(end) ? Math.max(0, Math.min(100, 100 - (end - ts) / duration * 100)) : (samples.length === 1 ? 100 : i * 100 / (samples.length - 1));
+          return x.toFixed(2) + ',' + (46 - Math.max(0, v) / scale * 42).toFixed(2);
+        }).filter(Boolean);
+        if (points.length === 1) points.unshift(points[0]);
+        function value(v) { return v === null || v === undefined || !isFinite(Number(v)) ? '—' : String(v) + (chart[2] ? ' ' + chart[2] : ''); }
+        return '<div class="p0-metric p0-metric--' + chart[3] + '"><div class="p0-metric-caption">' + p0Esc(p0T(chart[1])) + '</div>' +
+          '<div class="p0-metric-head"><span>' + p0Esc(p0T('Сейчас')) + ': <strong class="p0-metric-value" data-i18n-skip>' + p0Esc(value(latest[key])) + '</strong></span>' +
+          '<span class="p0-metric-max">' + p0Esc(p0T('Максимум')) + ': <span data-i18n-skip>' + p0Esc(value(max[key])) + '</span></span></div>' +
+          '<svg viewBox="0 0 100 48" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + points.join(' ') + '"></polyline></svg>' +
+          '<div class="p0-metric-axis"><span>' + p0Esc(p0T('30 минут назад')) + '</span><span>' + p0Esc(p0T('Сейчас (ось времени)')) + '</span></div></div>';
+      }).join('') + '</div>';
+    }
+    p0SetNote('p0-metrics-note', metrics.error ? p0T('Ошибка загрузки метрик') : '', 'error');
+  }
+
+  function p0MetricsLoad() {
+    if (!p0LiveVisible() || metrics.pending) return;
+    metrics.pending = p0Api('/api/p0/metrics?minutes=30').then(function (data) {
+      if (!data || data.success !== true) throw new Error('metrics unavailable');
+      metrics.data = data; metrics.error = false; p0MetricsRender();
+    }).catch(function () { metrics.error = true; p0MetricsRender(); }).then(function () { metrics.pending = null; });
+  }
+  function p0MetricsSync() {
+    if (!p0LiveVisible()) { clearInterval(metrics.timer); metrics.timer = null; return; }
+    if (metrics.timer) return;
+    p0MetricsLoad();
+    metrics.timer = setInterval(p0MetricsLoad, 30000);
   }
 
   function p0LiveMask(ip) {
@@ -405,6 +480,9 @@
     });
     new MutationObserver(p0LiveSync).observe($('pane-status'), { attributes: true, attributeFilter: ['class'] });
     document.addEventListener('visibilitychange', p0LiveSync);
+    new MutationObserver(p0MetricsSync).observe($('pane-status'), { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('visibilitychange', p0MetricsSync);
+    p0MetricsSync();
     p0LiveSync();
   }
 
@@ -691,28 +769,32 @@
   }
 
   function p0ModeLabel(mode) {
-    return ({ race: 'Заезд', derby: 'Дерби' })[mode] || mode || '—';
+    var label = ({ race: 'Заезд', derby: 'Дерби' })[mode];
+    return label ? p0T(label) : (mode || '—');
   }
 
   function p0FormatLabel(format) {
-    return ({
+    var label = ({
       sprint: 'Спринт',
       drag: 'Драг',
       rally: 'Ралли',
       derby: 'Дерби'
-    })[format] || format || '—';
+    })[format];
+    return label ? p0T(label) : (format || '—');
   }
 
   function p0ReasonLabel(reason) {
-    return ({
+    var label = ({
       all_finished: 'Все финишировали',
       timeout: 'Таймаут',
       stopped: 'Остановлен'
-    })[reason] || reason || '—';
+    })[reason];
+    return label ? p0T(label) : (reason || '—');
   }
 
   function p0KindLabel(kind) {
-    return ({ contact: 'Контакт', cut: 'Срезка', reset: 'Ресет', dq: 'DQ' })[kind] || kind || '—';
+    var label = ({ contact: 'Контакт', cut: 'Срезка', reset: 'Ресет', dq: 'DQ' })[kind];
+    return label ? p0T(label) : (kind || '—');
   }
 
   function p0NormIncident(raw) {
@@ -820,7 +902,7 @@
       if (season.active) label += ' · активный';
       return '<option value="' + p0Esc(season.id) + '">' + p0Esc(label) + '</option>';
     }).join('');
-    if (!html) html = '<option value="">Сезонов нет</option>';
+    if (!html) html = '<option value="">' + p0Esc(p0T('Сезонов нет')) + '</option>';
     select.innerHTML = html;
     if (state.seasonId) select.value = state.seasonId;
     var table = $('p0-season-table');
@@ -829,11 +911,12 @@
   }
 
   function p0RenderLeaderboard(data) {
+    state.leaderboard = data;
     var body = $('p0-season-body');
     if (!body) return;
     var rows = p0Array(data, ['leaderboard', 'standings', 'points', 'season_points', 'rows']);
     if (!rows.length) {
-      body.innerHTML = p0EmptyRow(3, 'В этом сезоне очков пока нет.');
+      body.innerHTML = p0EmptyRow(3, p0T('В этом сезоне очков пока нет.'));
       return;
     }
     body.innerHTML = rows.map(function (row, index) {
@@ -848,11 +931,22 @@
     }).join('');
   }
 
+  function p0HistoryMobileLabels() {
+    var body = $('p0-history-body');
+    if (!body) return;
+    body.style.setProperty('--p0-h-date', JSON.stringify(p0T('Дата:')));
+    body.style.setProperty('--p0-h-format', JSON.stringify(p0T('Формат:')));
+    body.style.setProperty('--p0-h-winner', JSON.stringify(p0T('Победитель:')));
+    body.style.setProperty('--p0-h-players', JSON.stringify(p0T('Участников:')));
+    body.style.setProperty('--p0-h-reason', JSON.stringify(p0T('Причина:')));
+  }
+
   function p0RenderHistory() {
     var body = $('p0-history-body');
     if (!body) return;
+    p0HistoryMobileLabels();
     if (!state.history.length) {
-      body.innerHTML = p0EmptyRow(6, 'Заездов пока нет — история появится после первого заезда.');
+      body.innerHTML = p0EmptyRow(6, p0T('Заездов пока нет — история появится после первого заезда.'));
       return;
     }
     body.innerHTML = state.history.map(function (race) {
@@ -865,7 +959,7 @@
         '<td class="p0-mono">' + p0Esc(race.participants) + '</td>' +
         '<td>' + p0Esc(p0ReasonLabel(race.reason)) + '</td>' +
         '<td class="p0-actions">' +
-          '<button type="button" class="btn btn-sm" data-p0-action="race-incidents" data-race="' + id + '">Инциденты</button>' +
+          '<button type="button" class="btn btn-sm" data-p0-action="race-incidents" data-race="' + id + '">' + p0Esc(p0T('Инциденты')) + '</button>' +
         '</td>' +
         '</tr>';
     }).join('');
@@ -875,7 +969,7 @@
     var body = $('p0-players-body');
     if (!body) return;
     if (!state.players.length) {
-      body.innerHTML = p0EmptyRow(6, 'Игроков пока нет.');
+      body.innerHTML = p0EmptyRow(6, p0T('Игроков пока нет.'));
       return;
     }
     body.innerHTML = state.players.map(function (player) {
@@ -887,7 +981,7 @@
         '<td class="p0-mono">' + p0Esc(player.podiums) + '</td>' +
         '<td class="p0-mono">' + p0Esc(p0Time(player.bestTime)) + '</td>' +
         '<td class="p0-actions">' +
-          '<button type="button" class="btn btn-sm" data-p0-action="open-profile" data-pid="' + pid + '">Профиль</button>' +
+          '<button type="button" class="btn btn-sm" data-p0-action="open-profile" data-pid="' + pid + '">' + p0Esc(p0T('Профиль')) + '</button>' +
         '</td>' +
         '</tr>';
     }).join('');
@@ -926,10 +1020,11 @@
   }
 
   function p0RenderAudit(entries) {
+    state.audit = entries;
     var body = $('p0-audit-body');
     if (!body) return;
     if (!entries.length) {
-      body.innerHTML = p0EmptyRow(4, 'Записей аудита пока нет.');
+      body.innerHTML = p0EmptyRow(4, p0T('Записей аудита пока нет.'));
       return;
     }
     body.innerHTML = entries.map(function (entry) {
@@ -970,7 +1065,7 @@
       var over = p0Bool(p0Pick(data, ['over_limit', 'limit_exceeded'], false)) || (limit > 0 && total > limit);
       warning.hidden = !over;
       warning.textContent = over
-        ? 'Модпак больше ' + p0Size(limit) + ': ' + p0Size(total) + '. Клиенты будут дольше входить, стоит почистить старые архивы.'
+        ? p0T('Модпак больше {limit}: {total}. Клиенты будут дольше входить, стоит почистить старые архивы.').replace('{limit}', p0Size(limit)).replace('{total}', p0Size(total))
         : '';
     }
 
@@ -997,7 +1092,7 @@
         '<td class="p0-mono">' + p0Esc(mod.size === null ? '—' : p0Size(mod.size)) + '</td>' +
         '<td><span class="p0-sha" title="' + p0Esc(mod.sha) + '">' + p0Esc(sha) + '</span></td>' +
         '<td class="p0-mono">' + p0Esc(p0Date(mod.mtime)) + '</td>' +
-        '<td><span class="p0-diag-status" data-status="' + p0Esc(status) + '" title="' + p0Esc(integrity && integrity.expected_sha256 ? 'Ожидалось: ' + integrity.expected_sha256 : '') + '">' + p0Esc(labels[status] || status) + '</span></td>' +
+        '<td><span class="p0-diag-status" data-status="' + p0Esc(status) + '" title="' + p0Esc(integrity && integrity.expected_sha256 ? p0T('Ожидалось:') + ' ' + integrity.expected_sha256 : '') + '">' + p0Esc(labels[status] ? p0T(labels[status]) : status) + '</span></td>' +
         '</tr>';
     }).join('');
   }
@@ -1067,9 +1162,9 @@
 
   function p0ModuleSide(module) {
     var sides = [];
-    if (module.server) sides.push('сервер');
-    if (module.client) sides.push('клиент');
-    return sides.length ? sides.join(' + ') : 'панель';
+    if (module.server) sides.push(p0T('сервер'));
+    if (module.client) sides.push(p0T('клиент'));
+    return sides.length ? sides.join(' + ') : p0T('панель');
   }
 
   function p0RenderModules(modules) {
@@ -1101,7 +1196,7 @@
       var canToggle = module.optional === true;
       return '<tr>' +
         '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="Выбрать ' + p0Esc(module.name || module.id) + '">' : '') + '</td>' +
-        '<td><strong data-i18n-skip>' + p0Esc(module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
+        '<td><strong>' + p0Esc(({core: p0T('Ядро'), race: p0T('Заезды'), time: p0T('Время суток'), powerups: p0T('Бонусы и свободная езда'), hud: p0T('HUD и интерфейс клиента'), history: p0T('История и статистика'), admin: p0T('Управление и доступ')})[module.id] || module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
         '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
         '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? 'в составе 1.1.0' : (module.version || '—')) + '</td>' +
         '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + stateLabel + '</span></td>' +
@@ -1220,7 +1315,7 @@
     if (!body) return;
     events = Array.isArray(events) ? events : [];
     if (!events.length) {
-      body.innerHTML = p0EmptyRow(6, 'Запланированных и прошлых ивентов пока нет.');
+      body.innerHTML = p0EmptyRow(6, p0T('Запланированных и прошлых ивентов пока нет.'));
       return;
     }
     body.innerHTML = events.map(function (item) {
@@ -1229,17 +1324,17 @@
       var actions = '';
       if (status === 'pending') {
         actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-run" data-id="' + p0Esc(item.id) + '"' +
-          (p0Can('operator') ? '' : ' disabled title="Нужна роль operator"') + '>Запустить</button>';
+          (p0Can('operator') ? '' : ' disabled title="' + p0Esc(p0T('Нужна роль operator')) + '"') + '>' + p0Esc(p0T('Запустить')) + '</button>';
         actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-cancel" data-id="' + p0Esc(item.id) + '"' +
-          (p0Can('operator') ? '' : ' disabled title="Нужна роль operator"') + '>Отменить</button>';
+          (p0Can('operator') ? '' : ' disabled title="' + p0Esc(p0T('Нужна роль operator')) + '"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
       }
       if (state.roleKnown && state.role === 'admin') {
-        actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="calendar-delete" data-id="' + p0Esc(item.id) + '">Удалить</button>';
+        actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="calendar-delete" data-id="' + p0Esc(item.id) + '">' + p0Esc(p0T('Удалить')) + '</button>';
       }
       return '<tr><td class="p0-mono">' + p0Esc(p0Date(item.starts_at)) + '</td>' +
         '<td>' + p0Esc(item.title || '—') + (item.error ? '<div class="p0-dim">' + p0Esc(item.error) + '</div>' : '') + '</td>' +
         '<td>' + p0Esc(p0FormatLabel(item.format)) + '</td>' +
-        '<td>' + p0Esc(preset ? preset.name : (item.preset_id ? 'Пресет удалён' : '—')) + '</td>' +
+        '<td>' + p0Esc(preset ? preset.name : (item.preset_id ? p0T('Пресет удалён') : '—')) + '</td>' +
         '<td><span class="p0-calendar-status" data-status="' + p0Esc(status) + '">' + p0Esc(status) + '</span></td>' +
         '<td class="p0-actions">' + (actions || '<span class="p0-dim">—</span>') + '</td></tr>';
     }).join('');
@@ -1327,12 +1422,12 @@
     var list = $('p0-timeline-list');
     if (!list) return;
     if (!state.timeline.length) {
-      list.innerHTML = '<div class="p0-empty-cell">Инцидентов нет.</div>';
+      list.innerHTML = '<div class="p0-empty-cell">' + p0Esc(p0T('Инцидентов нет.')) + '</div>';
       return;
     }
     list.innerHTML = state.timeline.map(function (row) {
       var other = row.other_player || (row.other_pid ? 'PID ' + row.other_pid : '—');
-      var metadata = [row.race_id ? 'Заезд ' + row.race_id : '', row.mode ? p0ModeLabel(row.mode) : '', row.format ? p0FormatLabel(row.format) : '']
+      var metadata = [row.race_id ? p0T('Заезд') + ' ' + row.race_id : '', row.mode ? p0ModeLabel(row.mode) : '', row.format ? p0FormatLabel(row.format) : '']
         .filter(Boolean).join(' · ');
       return '<article class="p0-timeline-item">' +
         '<time class="p0-mono p0-timeline-time">' + p0Esc(p0Date(row.ts)) + '</time>' +
@@ -1397,7 +1492,7 @@
       var top = (leaders.wins || []).slice(0, 10);
       leaderBody.innerHTML = top.length ? top.map(function (player) {
         return '<tr><td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td><td class="p0-mono">' + p0Esc(player.wins) + '</td><td class="p0-mono">' + p0Esc(p0AnalyticsPercent(player.win_rate)) + '</td><td class="p0-mono">' + p0Esc(player.races) + '</td></tr>';
-      }).join('') : p0EmptyRow(4, 'Результатов за период нет.');
+      }).join('') : p0EmptyRow(4, p0T('Результатов за период нет.'));
     }
 
     var podiumBody = $('p0-analytics-podiums');
@@ -1405,7 +1500,7 @@
       var podiumTop = (leaders.podiums || []).slice(0, 10);
       podiumBody.innerHTML = podiumTop.length ? podiumTop.map(function (player) {
         return '<tr><td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td><td class="p0-mono">' + p0Esc(player.podiums) + '</td><td class="p0-mono">' + p0Esc(player.races) + '</td></tr>';
-      }).join('') : p0EmptyRow(3, 'Результатов за период нет.');
+      }).join('') : p0EmptyRow(3, p0T('Результатов за период нет.'));
     }
 
     var incidentBody = $('p0-analytics-incidents');
@@ -1413,7 +1508,7 @@
       var incidentPlayers = (leaders.incidents || []).slice(0, 10);
       incidentBody.innerHTML = incidentPlayers.length ? incidentPlayers.map(function (player) {
         return '<tr><td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td><td class="p0-mono">' + p0Esc(player.incidents) + '</td><td>' + p0Esc(player.incident_context || '—') + '</td></tr>';
-      }).join('') : p0EmptyRow(3, 'Записей инцидентов нет.');
+      }).join('') : p0EmptyRow(3, p0T('Записей инцидентов нет.'));
     }
 
     var kindBody = $('p0-analytics-kinds');
@@ -1863,7 +1958,7 @@
         String(row.otherName).toLowerCase().indexOf(player) >= 0;
     });
     if (!rows.length) {
-      body.innerHTML = p0EmptyRow(6, state.incidents.length ? 'Под фильтр ничего не подходит.' : 'Инцидентов нет.');
+      body.innerHTML = p0EmptyRow(6, p0T(state.incidents.length ? 'Под фильтр ничего не подходит.' : 'Инцидентов нет.'));
       return;
     }
     body.innerHTML = rows.map(function (row) {
@@ -1886,7 +1981,7 @@
         p0SetNote('p0-mods-note', '', '');
       }).catch(function (err) {
         var body = $('p0-mods-body');
-        if (body) body.innerHTML = p0EmptyRow(6, 'Манифест недоступен.');
+        if (body) body.innerHTML = p0EmptyRow(6, p0T('Манифест недоступен.'));
         p0Fail('p0-mods-note', err, 'Манифест модов');
       });
     });
@@ -1909,7 +2004,7 @@
         '<td><span class="p0-diag-status" data-status="' + p0Esc(row.level) + '">' + p0Esc(row.level) + '</span></td>' +
         '<td><span class="p0-truncate" title="' + p0Esc(row.detail) + '">' + p0Esc(row.detail || '—') + '</span></td>' +
         '<td class="p0-mono">' + p0Esc(row.snapshot_dir || '—') + '</td></tr>';
-    }).join('') : p0EmptyRow(4, 'Событий зафиксировано не было.');
+    }).join('') : p0EmptyRow(4, p0T('Событий зафиксировано не было.'));
     var snapshotsBody = $('p0-crash-snapshots-body');
     p0SystemEmpty(snapshotsBody, !snapshots.length, 'Снимков сбоев нет.', 'p0-crash-scan', 'Сканировать');
     if (snapshotsBody) snapshotsBody.innerHTML = snapshots.length ? snapshots.map(function (row) {
@@ -1956,7 +2051,7 @@
     var labels = { ok: 'OK', changed: 'Изменён', missing: 'Отсутствует', unknown: 'Без baseline' };
     body.innerHTML = mods.map(function (mod) {
       return '<tr><td><span class="p0-truncate" title="' + p0Esc(mod.name) + '">' + p0Esc(mod.name) + '</span></td>' +
-        '<td><span class="p0-diag-status" data-status="' + p0Esc(mod.status) + '">' + p0Esc(labels[mod.status] || mod.status) + '</span></td>' +
+        '<td><span class="p0-diag-status" data-status="' + p0Esc(mod.status) + '">' + p0Esc(labels[mod.status] ? p0T(labels[mod.status]) : mod.status) + '</span></td>' +
         '<td class="p0-mono"><span title="' + p0Esc(mod.sha256 || '') + '">' + p0Esc(mod.sha256 ? mod.sha256.slice(0, 12) : '—') + '</span></td>' +
         '<td class="p0-mono"><span title="' + p0Esc(mod.expected_sha256 || '') + '">' + p0Esc(mod.expected_sha256 ? mod.expected_sha256.slice(0, 12) : '—') + '</span></td>' +
         '<td class="p0-mono">' + p0Esc(mod.size === null ? '—' : p0Size(mod.size)) + '</td></tr>';
@@ -2930,6 +3025,7 @@
     var userEl = $('p0-current-user');
     state.user = userEl ? (userEl.textContent || '').trim() : '';
     p0BindEvents();
+    $('mods-update-check').addEventListener('click', p0CheckModUpdates);
     p0NotifyInit();
     musicInit();
     p0LiveInit();
@@ -2945,10 +3041,22 @@
     onShowEvents: p0OnShowEvents,
     openProfile: p0OpenProfile,
     refreshRole: p0LoadRbac,
+    checkModUpdates: p0CheckModUpdates,
     _state: state
   };
 
   document.addEventListener('ki18n:change', function () {
+    p0RenderSeasonSelect();
+    p0RenderHistory();
+    p0RenderPlayers();
+    p0RenderIncidents();
+    p0RenderTimeline();
+    p0RenderCalendar(state.calendar);
+    if (state.leaderboard) p0RenderLeaderboard(state.leaderboard);
+    if (state.audit) p0RenderAudit(state.audit);
+    p0RenderModules(state.modules);
+    if (modsUpdateError) p0SetNote('mods-update-note', p0T('Не удалось проверить обновления. Попробуйте ещё раз.'), 'error');
+    p0MetricsRender();
     if (notifyStatus) p0NotifyStatus(notifyStatus);
     p0LiveRender();
     p0RenderUsers();

@@ -2431,6 +2431,11 @@
           </div>
         </div>
 
+        <section class="card p0-metrics" id="p0-metrics" tabindex="0" aria-labelledby="p0-metrics-title">
+          <div class="card-title"><span id="p0-metrics-title">Нагрузка</span></div>
+          <div id="p0-metrics-content"><div class="p0-note">Загрузка…</div></div>
+          <div class="p0-note is-error" id="p0-metrics-note" role="status" hidden></div>
+        </section>
         <div class="card p0-live-players" id="p0-live-players">
           <div class="card-title"><span>Игроки</span></div>
           <div id="p0-live-list" class="p0-users-list">Нет данных о игроках</div>
@@ -2683,6 +2688,16 @@
             </div>
           </div>
           <div id="mods-size-warning" class="p0-warn" hidden></div>
+          <div class="p0-inline-form mods-updates">
+            <strong>Обновления</strong>
+            <span>Локальная версия: <span id="mods-update-local" data-i18n-skip>—</span></span>
+            <span>Последняя версия: <span id="mods-update-latest" data-i18n-skip>—</span></span>
+            <span id="mods-update-badge" class="p0-kind" hidden>Доступно обновление</span>
+            <span>Проверено: <span id="mods-update-checked" data-i18n-skip>—</span></span>
+            <a id="mods-update-releases" target="_blank" rel="noopener noreferrer" hidden>Релизы</a>
+            <button type="button" id="mods-update-check" class="btn btn-sm" data-p0-min-role="operator" hidden>Проверить обновления</button>
+            <div id="mods-update-note" class="p0-note" role="status" aria-live="polite" hidden></div>
+          </div>
           <div id="modUploadProgress" class="p0-note" hidden><span id="modUploadText"></span> <button type="button" class="btn btn-sm" onclick="cancelModUpload()">Отменить загрузку</button></div>
 
           <details class="sync-tools" id="modsMusicTools">
@@ -2820,6 +2835,7 @@
                       <span class="th-content"><span>Имя файла</span><span id="sort-ind-name" aria-hidden="true">↕</span></span>
                     </button>
                   </th>
+                  <th style="width: 100px;">Версия</th>
                   <th class="sortable" id="th-mod-size" aria-sort="none" style="width: 110px;">
                     <button type="button" class="th-sort-btn" onclick="setSortCol('size')" aria-label="Сортировать по размеру">
                       <span class="th-content"><span>Размер</span><span id="sort-ind-size" aria-hidden="true">↕</span></span>
@@ -2834,8 +2850,8 @@
                   <th style="width: 312px; text-align: right;">Действия</th>
                 </tr>
               </thead>
-              <tbody id="modsTableBody" data-i18n-skip>
-                <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка списка модов...</td></tr>
+              <tbody id="modsTableBody">
+                <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка списка модов...</td></tr>
               </tbody>
             </table>
           </div>
@@ -2868,7 +2884,7 @@
                   <th style="width: 300px; text-align: right;">Управление</th>
                 </tr>
               </thead>
-              <tbody id="serverPluginsTableBody" data-i18n-skip>
+              <tbody id="serverPluginsTableBody">
                 <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка серверных плагинов...</td></tr>
               </tbody>
             </table>
@@ -3009,7 +3025,7 @@
 
           <div class="ev-filter-block" style="margin-bottom: 14px;">
             <span class="ev-filter-label">Участники заезда</span>
-            <div id="ev-player-list" data-i18n-skip style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
+            <div id="ev-player-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
               <button class="btn" type="button" onclick="selectAllRacePlayers(true)" title="Отметить всех игроков онлайн">Все</button>
               <button class="btn" type="button" onclick="selectAllRacePlayers(false)" title="Снять всех участников. Запуск с пустым списком заблокирован — выбери хотя бы одного игрока.">Снять всех</button>
@@ -4358,7 +4374,7 @@
         const upEl = document.getElementById('status-hero-uptime');
         if (upEl) {
           const up = String(d.uptime || '0m').replace('h', ' ч').replace('m', ' мин');
-          upEl.innerText = d.online ? `работает ${up}` : 'сервер не запущен';
+          upEl.innerText = d.online ? (window.ki18n ? window.ki18n.t('работает {value}') : 'работает {value}').replace('{value}', window.ki18n && document.documentElement.lang !== 'ru' ? String(d.uptime || '0m').replace('h', ' h ').replace('m', ' min') : up) : 'сервер не запущен';
         }
 
         // Map
@@ -4820,7 +4836,7 @@
             availableModMaps.forEach(m => {
               const opt = document.createElement('option');
               opt.value = m.path;
-              opt.innerText = `${String(m.name).replace(/\.zip$/i, '')} · мод`;
+              opt.innerText = `${String(m.name).replace(/\.zip$/i, '')} · ${window.ki18n ? window.ki18n.t('мод') : 'мод'}`;
               if (m.path === d.current_map) opt.selected = true;
               modGroup.appendChild(opt);
             });
@@ -4921,7 +4937,7 @@
         document.getElementById('fc-disabled').innerText = rawDisabledMods.length;
         document.getElementById('fc-backup').innerText = rawBackupMods.length;
         const totalBytes = [...rawActiveMods, ...rawDisabledMods].reduce ( (sum, m) => sum + (Number(m.size) || 0), 0);
-        document.getElementById('mods-count-total-header').innerText = `${rawActiveMods.length + rawDisabledMods.length} модов · ${totalBytes >= 1024 ** 3 ? (totalBytes / 1024 ** 3).toFixed(2) + ' ГБ' : (totalBytes / 1024 ** 2).toFixed(1) + ' МБ'}`;
+        document.getElementById('mods-count-total-header').innerText = (window.ki18n ? window.ki18n.t('{count} модов · {size}') : '{count} модов · {size}').replace('{count}', rawActiveMods.length + rawDisabledMods.length).replace('{size}', totalBytes >= 1024 ** 3 ? (totalBytes / 1024 ** 3).toFixed(2) + ' GB' : (totalBytes / 1024 ** 2).toFixed(1) + ' MB');
         const warning = document.getElementById('mods-size-warning');
         warning.hidden = totalBytes <= 500 * 1024 ** 2;
         warning.textContent = 'Модпак больше 500 МБ: подключение игроков может занять больше времени.';
@@ -5027,7 +5043,7 @@
       const tbody = document.getElementById('modsTableBody');
 
       if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 18px;">Моды не найдены</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">Моды не найдены</td></tr>';
         updateSelectionUI();
         return;
       }
@@ -5057,7 +5073,7 @@
           : '';
 
         return `
-          <tr>
+          <tr title="${escapeHtml([m.title, m.author].filter(Boolean).join(' · '))}">
             <td style="text-align: center;">
               <input type="checkbox" class="custom-check row-mod-check" data-name="${escapeHtml(m.name)}" ${isChecked ? 'checked' : ''} ${isProtected ? 'disabled' : ''} aria-label="Выбрать ${escapeHtml(m.name)}" onchange="onRowCheckChange('${escapeJs(m.name)}', this.checked)">
             </td>
@@ -5066,7 +5082,8 @@
                    style="width: 48px; height: 48px; object-fit: cover; display: block; border-radius: 4px; background: #16181d; border: 1px solid var(--card-border);"
                    onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             </td>
-            <td class="mod-name-cell"><strong style="color: #ffffff;">${escapeHtml(m.name)}</strong>${nameBadge}</td>
+            <td class="mod-name-cell"><strong data-i18n-skip style="color: #ffffff;">${escapeHtml(m.name)}</strong>${nameBadge}</td>
+            <td>${escapeHtml(m.version || '—')}</td>
             <td style="color: #a1a1aa;">${escapeHtml(m.size_str)} ${m.size >= 200 * 1024 ** 2 ? '<span class="p0-kind">крупный</span>' : ''}</td>
             <td style="color: var(--text-dim);">${m.mtime}</td>
             <td class="mods-status-cell">${statusCell}</td>
@@ -5306,7 +5323,9 @@
       }
     }
 
+    let lastSyncDiff = null;
     function renderSyncDiff(diff) {
+      lastSyncDiff = diff;
       const panel = document.getElementById('syncDiffPanel');
       panel.style.display = 'block';
       const syncTools = document.getElementById('modsSyncTools');
@@ -5315,30 +5334,35 @@
 
       const summary = document.getElementById('syncDiffSummary');
       summary.innerHTML = diff.to_upload.length > 0
-        ? `К передаче: <span style="color: #60a5fa;">${diff.to_upload.length} модов</span> (${diff.to_upload_size_str}) · Актуально: ${diff.already_synced.length}`
-        : `Все ${diff.already_synced.length} модов уже синхронизированы.`;
+        ? `${escapeHtml(window.ki18n.t('К передаче:'))} <span style="color: #60a5fa;">${diff.to_upload.length} ${escapeHtml(window.ki18n.t('модов'))}</span> (${escapeHtml(diff.to_upload_size_str)}) · ${escapeHtml(window.ki18n.t('Актуально:'))} ${diff.already_synced.length}`
+        : escapeHtml(window.ki18n.t('Все {count} модов уже синхронизированы.').replace('{count}', diff.already_synced.length));
 
-      document.getElementById('syncDiskInfo').innerHTML = `Свободно на сервере: <strong>${diff.disk_free_str}</strong>`;
+      document.getElementById('syncDiskInfo').innerHTML = `${escapeHtml(window.ki18n.t('Свободно на сервере:'))} <strong>${escapeHtml(diff.disk_free_str)}</strong>`;
       document.getElementById('btnStartSync').style.display = diff.to_upload.length > 0 ? 'inline-flex' : 'none';
 
       const tbody = document.getElementById('syncDiffTableBody');
       if (diff.to_upload.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--text-muted); padding: 12px;">Все файлы актуальны</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--text-muted); padding: 12px;">' + escapeHtml(window.ki18n ? window.ki18n.t('Все файлы актуальны') : 'Все файлы актуальны') + '</td></tr>';
         return;
       }
-      tbody.innerHTML = diff.to_upload.map(item => `
+      tbody.innerHTML = diff.to_upload.map(item => {
+        const statusLabel = item.status === 'new' ? 'Новый мод' : (item.status === 'update' ? 'Обновление' : item.status_label);
+        const shownStatus = window.ki18n ? window.ki18n.t(statusLabel) : statusLabel;
+        return `
         <tr>
           <td><strong style="color: #ffffff;">${escapeHtml(item.name)}</strong></td>
           <td style="color: #a1a1aa;">${item.size_str}</td>
-          <td><span class="badge-mod-act">${item.status_label}</span></td>
+          <td><span class="badge-mod-act">${escapeHtml(shownStatus)}</span></td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
 
     let syncRunning = false;
     function cancelSyncDiff() {
       if (syncRunning) return;
       document.getElementById('syncDiffPanel').style.display = 'none';
+      lastSyncDiff = null;
       document.getElementById('folderSyncInput').value = '';
       syncFilesToUpload = [];
       syncSelectedFiles = [];
@@ -5420,13 +5444,13 @@
       tbody.innerHTML = serverPlugins.map(p => {
         const isAct = p.enabled === true;
         const protectedPlugin = p.name.toLowerCase() === 'kunetskaevents';
-        const purposes = {kunetskaevents: 'Заезды, игровые события и синхронизация времени. Основной плагин; отключение нарушит работу панели и событий.', chronosmp: 'Сторонняя синхронизация времени; не входит в ядро. Возможен конфликт с KunetskaEvents.', bap: 'Серверное администрирование; отключение уберёт его команды и функции.'};
+        const purposes = {kunetskaevents: 'Заезды, игровые события и синхронизация времени. Основной плагин; отключение нарушит работу панели и событий.', chronosmp: 'Сторонняя синхронизация времени; не входит в ядро. Возможен конфликт с KunetskaEvents.', bap: 'Серверное администрирование; отключение уберёт его команды и функции.', graphiteaudioplayer_server: 'Воспроизведение аудио на сервере.'};
         const statusCell = `<span class="mod-state" title="${isAct ? 'Включён' : 'Отключён'}" aria-label="${isAct ? 'Включён' : 'Отключён'}"><span class="mod-state-dot ${isAct ? 'is-on' : 'is-off'}"></span><span>${isAct ? 'включён' : 'отключён'}</span></span>`;
 
         return `
           <tr>
-            <td><strong style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
-            <td style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(purposes[p.name.toLowerCase()] || p.desc || 'Описание отсутствует')}</td>
+            <td><strong data-i18n-skip style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
+            <td ${purposes[p.name.toLowerCase()] ? '' : 'data-i18n-skip'} style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(purposes[p.name.toLowerCase()] || p.desc || 'Описание отсутствует')}</td>
             <td style="color: #a1a1aa;">${p.size_str}</td>
             <td>${statusCell}</td>
             <td class="plugin-actions-cell">
@@ -5944,9 +5968,10 @@
         feed.dataset.empty = '0';
       } else {
         feed.dataset.empty = '1';
-        feed.dataset.emptyText = chatFeedError
+        feed.dataset.emptyText = window.ki18n ? window.ki18n.t(chatFeedError
           ? 'Нет связи с server.log. Панель повторит попытку автоматически.'
-          : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.';
+          : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.')
+          : (chatFeedError ? 'Нет связи с server.log. Панель повторит попытку автоматически.' : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.');
       }
 
       if (isFirst || chatForceScroll || nearBottom) {
@@ -6610,18 +6635,19 @@
         el.textContent = 'Фильтр по коробке передач выключен. Моды без данных о коробке передач не фильтруются.';
         return;
       }
-      const labels = options.filter(t => selected.has(t.id)).map(t => t.label);
+      const tr = text => window.ki18n ? window.ki18n.t(text) : text;
+      const labels = options.filter(t => selected.has(t.id)).map(t => tr(t.label));
       const s = stats || evPoolData.pool_stats || {};
       const parts = [
-        `Коробка передач: ${labels.length ? labels.join(', ') : 'ничего не выбрано'}.`
+        tr('Коробка передач: {value}.').replace('{value}', labels.length ? labels.join(', ') : tr('ничего не выбрано'))
       ];
       if (s.skipped_transmission_configs !== undefined) {
-        parts.push(`Отфильтровано конфигов: ${Number(s.skipped_transmission_configs) || 0}.`);
+        parts.push(tr('Отфильтровано конфигов: {value}.').replace('{value}', Number(s.skipped_transmission_configs) || 0));
       }
       if (s.unknown_transmission_configs !== undefined) {
-        parts.push(`Без данных о коробке передач сохранено: ${Number(s.unknown_transmission_configs) || 0}.`);
+        parts.push(tr('Без данных о коробке передач сохранено: {value}.').replace('{value}', Number(s.unknown_transmission_configs) || 0));
       }
-      parts.push('Моды без данных о коробке передач не фильтруются.');
+      parts.push(tr('Моды без данных о коробке передач не фильтруются.'));
       el.textContent = parts.join(' ');
     }
 
@@ -6677,9 +6703,9 @@
       if (!Number.isFinite(max) || max <= 0) return '';
       const min = Number(minHp);
       if (Number.isFinite(min) && min > 0 && Math.round(min) !== Math.round(max)) {
-        return `${Math.round(min)}–${Math.round(max)} л.с.`;
+        return (window.ki18n ? window.ki18n.t('{value} л.с.') : '{value} л.с.').replace('{value}', `${Math.round(min)}–${Math.round(max)}`);
       }
-      return `до ${Math.round(max)} л.с.`;
+      return (window.ki18n ? window.ki18n.t('до {value} л.с.') : 'до {value} л.с.').replace('{value}', Math.round(max));
     }
 
     function powerBadgeHtml(obj) {
@@ -6729,7 +6755,7 @@
               <div data-i18n-skip style="font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
               <div data-i18n-skip style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(m.zip)}">${escapeHtml(m.zip)}</div>
               <div style="font-size:11px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:2px 8px; margin-top:2px; align-items:center;">
-                <span>${m.config_count} конф.</span>
+                <span>${escapeHtml((window.ki18n ? window.ki18n.t('{value} конф.') : '{value} конф.').replace('{value}', m.config_count))}</span>
                 <span>${escapeHtml(m.class_label || 'Прочее')}</span>
                 ${powerBadgeHtml(m)}
                 ${powerTextHtml(m)}
@@ -6777,7 +6803,7 @@
       if (noteEl) {
         const hidden = allChecked.length - selectedCount;
         if (hidden > 0) {
-          noteEl.textContent = `Класс-фильтр скрывает ${hidden} отмеченных машин — они не попадут в пул, пока класс выключен.`;
+          noteEl.textContent = (window.ki18n ? window.ki18n.t('Класс-фильтр скрывает {value} отмеченных машин — они не попадут в пул, пока класс выключен.') : 'Класс-фильтр скрывает {value} отмеченных машин — они не попадут в пул, пока класс выключен.').replace('{value}', hidden);
         } else if (evPoolData.pool_stale) {
           noteEl.textContent = 'Файл пула на диске устарел или отсутствует — сохраните пул, чтобы применить настройки.';
         } else {
@@ -7146,7 +7172,7 @@
         const checked = evUnselectedIds.has(id) ? '' : ' checked';
         return '<label class="ev-check" style="display:inline-flex;align-items:center;gap:6px;margin:0;">'
           + `<input type="checkbox" class="custom-check ev-player-check" value="${id}"${checked} onchange="syncRacePlayerSelection()">`
-          + `<span>${escapeHtml(p.name)}</span></label>`;
+          + `<span data-i18n-skip>${escapeHtml(p.name)}</span></label>`;
       }).join('');
     }
 
@@ -7241,15 +7267,16 @@
           box.style.display = 'block';
           parts.sort((a, b) => (a.place || 999) - (b.place || 999) || (a.dist ?? 99999) - (b.dist ?? 99999));
           listEl.innerHTML = parts.map(p => {
-            const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}с штраф)` : ((p.penalty_sec && p.penalty_sec < 0) ? ` (${p.penalty_sec}с бонус)` : '');
-            let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} м до финиша` : 'в пути') + penStr;
+            const tr = text => escapeHtml(window.ki18n.t(text));
+            const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}${tr('с штраф')})` : ((p.penalty_sec && p.penalty_sec < 0) ? ` (${p.penalty_sec}${tr('с бонус')})` : '');
+            let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} ${tr('м до финиша')}` : tr('в пути')) + penStr;
             if (st.mode === 'derby') {
-              statusStr = `${p.score || 0} очк. (урон ${p.damage_points || 0} + время ${p.time_points || 0} − ремонт ${p.repair_points || 0})`;
+              statusStr = `${p.score || 0} ${tr('очк.')} (${tr('урон')} ${p.damage_points || 0} + ${tr('время')} ${p.time_points || 0} − ${tr('ремонт')} ${p.repair_points || 0})`;
               if (p.finished) statusStr = `#${p.place} · ${statusStr}`;
               else if (p.disq) statusStr = `DQ · ${statusStr}`;
-            } else if (p.finished) statusStr = `#${p.place} (${p.finish_time} с)${penStr}`;
-            else if (p.disq) statusStr = 'Дисквалифицирован (ремонт)';
-            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="Снять с заезда" aria-label="Снять ${escapeHtml(p.name)} с заезда" onclick="dnfParticipant(${p.pid}, this)">Снять</button>` : '';
+            } else if (p.finished) statusStr = `#${p.place} (${p.finish_time} ${tr('с')})${penStr}`;
+            else if (p.disq) statusStr = tr('Дисквалифицирован (ремонт)');
+            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="${tr('Снять с заезда')}" aria-label="${tr('Снять с заезда')}: ${escapeHtml(p.name)}" onclick="dnfParticipant(${p.pid}, this)">${tr('Снять')}</button>` : '';
             return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
               <span>${escapeHtml(p.name)}</span>
               <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? '#4ade80' : (p.disq ? '#f87171' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
@@ -7509,7 +7536,7 @@
     function renderTelemetryAvailability() {
       const available = !currentServerStale && currentServerOnline && !telemetryStale;
       const note = document.getElementById('tel-updated');
-      if (note) note.textContent = (currentServerStale ? 'Нет связи · данные устарели' : !currentServerOnline ? 'Сервер не в сети' : telemetryStale ? 'Данные устарели' : 'Данные актуальны') + (telemetryUpdated ? ` · обновлено в ${telemetryUpdated}` : '');
+      if (note) note.textContent = (window.ki18n ? window.ki18n.t(currentServerStale ? 'Нет связи · данные устарели' : !currentServerOnline ? 'Сервер не в сети' : telemetryStale ? 'Данные устарели' : 'Данные актуальны') : 'Данные актуальны') + (telemetryUpdated ? ' · ' + (window.ki18n ? window.ki18n.t('обновлено в {value}') : 'обновлено в {value}').replace('{value}', telemetryUpdated) : '');
       ['tel-reset', 'tel-add'].forEach(id => {
         const el = document.getElementById(id);
         if (el && el.dataset.busy !== '1') el.disabled = !available;
@@ -7534,53 +7561,53 @@
         const tblEl = document.getElementById('tel-stats-table');
         if (stats.length === 0) {
           nomEl.innerHTML = '';
-          tblEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Пока нет данных за сессию — покатайтесь по карте!</div>';
+          tblEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">' + escapeHtml(window.ki18n.t('Пока нет данных за сессию — покатайтесь по карте!')) + '</div>';
         } else {
           const topSpd = [...stats].sort((a,b) => b.max_speed - a.max_speed)[0];
           const topCrash = [...stats].sort((a,b) => b.crashes - a.crashes)[0];
           const topDist = [...stats].sort((a,b) => b.dist_km - a.dist_km)[0];
           nomEl.innerHTML = `
             <div style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.3); padding:10px; border-radius:6px;">
-              <div style="font-size:11px; color:var(--text-muted);">⚡ Самый быстрый</div>
-              <div style="font-size:14px; font-weight:700;">${escapeHtml(topSpd.name)} — ${topSpd.max_speed} км/ч</div>
+              <div style="font-size:11px; color:var(--text-muted);">⚡ ${escapeHtml(window.ki18n.t('Самый быстрый'))}</div>
+              <div style="font-size:14px; font-weight:700;">${escapeHtml(topSpd.name)} — ${topSpd.max_speed} ${escapeHtml(window.ki18n.t('км/ч'))}</div>
             </div>
             <div style="background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); padding:10px; border-radius:6px;">
-              <div style="font-size:11px; color:var(--text-muted);">💥 Главный крашер</div>
-              <div style="font-size:14px; font-weight:700;">${escapeHtml(topCrash.name)} — ${topCrash.crashes} аварий</div>
+              <div style="font-size:11px; color:var(--text-muted);">💥 ${escapeHtml(window.ki18n.t('Главный крашер'))}</div>
+              <div style="font-size:14px; font-weight:700;">${escapeHtml(topCrash.name)} — ${topCrash.crashes} ${escapeHtml(window.ki18n.t('аварий'))}</div>
             </div>
             <div style="background:rgba(34,197,94,0.1); border:1px solid rgba(34,197,94,0.3); padding:10px; border-radius:6px;">
-              <div style="font-size:11px; color:var(--text-muted);">🛣 Дальнобойщик</div>
-              <div style="font-size:14px; font-weight:700;">${escapeHtml(topDist.name)} — ${topDist.dist_km.toFixed(2)} км</div>
+              <div style="font-size:11px; color:var(--text-muted);">🛣 ${escapeHtml(window.ki18n.t('Дальнобойщик'))}</div>
+              <div style="font-size:14px; font-weight:700;">${escapeHtml(topDist.name)} — ${topDist.dist_km.toFixed(2)} ${escapeHtml(window.ki18n.t('км'))}</div>
             </div>
           `;
           tblEl.innerHTML = [...stats].sort((a,b) => b.dist_km - a.dist_km).map(s => `
             <div class="telemetry-stat-row">
               <strong>${escapeHtml(s.name)}</strong>
-              <span>Дистанция: ${s.dist_km.toFixed(2)} км</span><span>Макс. скорость: ${s.max_speed} км/ч</span><span>Аварии: ${s.crashes}</span>
+              <span>${escapeHtml(window.ki18n.t('Дистанция:'))} ${s.dist_km.toFixed(2)} ${escapeHtml(window.ki18n.t('км'))}</span><span>${escapeHtml(window.ki18n.t('Макс. скорость:'))} ${s.max_speed} ${escapeHtml(window.ki18n.t('км/ч'))}</span><span>${escapeHtml(window.ki18n.t('Аварии:'))} ${s.crashes}</span>
             </div>
           `).join('');
         }
 
         const rEl = document.getElementById('tel-radars-list');
         if (radars.length === 0) {
-          rEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Камер пока нет. В игре напиши: <code>/addradar Название</code></div>';
+          rEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">' + escapeHtml(window.ki18n.t('Камер пока нет. В игре напиши:')) + ' <code>' + escapeHtml(window.ki18n.t('/addradar Название')) + '</code></div>';
         } else {
           rEl.innerHTML = radars.map(r => `
             <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
               <div>
                 <div style="font-weight:600;">#${r.id} ${escapeHtml(r.name)}</div>
                 <div style="font-size:11px; color:var(--text-muted); font-family:var(--mono);">
-                  ${r.best_speed > 0 ? `Рекорд: ${escapeHtml(r.best_player)} (${r.best_speed} км/ч)` : 'Рекордов пока нет'}
+                  ${r.best_speed > 0 ? `${escapeHtml(window.ki18n.t('Рекорд:'))} ${escapeHtml(r.best_player)} (${r.best_speed} ${escapeHtml(window.ki18n.t('км/ч'))})` : escapeHtml(window.ki18n.t('Рекордов пока нет'))}
                 </div>
               </div>
-              <button class="btn btn-sm btn-danger" aria-label="Удалить радар ${escapeHtml(r.name)}" onclick="deleteRadar(${r.id}, this)" ${available ? '' : 'disabled'}>✕</button>
+              <button class="btn btn-sm btn-danger" aria-label="${escapeHtml(window.ki18n.t('Удалить радар'))} ${escapeHtml(r.name)}" onclick="deleteRadar(${r.id}, this)" ${available ? '' : 'disabled'}>✕</button>
             </div>
           `).join('');
         }
 
         const fEl = document.getElementById('tel-feed-list');
         if (feed.length === 0) {
-          fEl.innerHTML = '<div style="color:var(--text-muted);">Событий пока нет</div>';
+          fEl.innerHTML = '<div style="color:var(--text-muted);">' + escapeHtml(window.ki18n.t('Событий пока нет')) + '</div>';
         } else {
           fEl.innerHTML = feed.map(ev => `
             <div style="padding:6px 8px; border-radius:6px; background:rgba(255,255,255,0.03); border-left:3px solid ${ev.type === 'crash' ? '#ef4444' : '#f59e0b'};">
@@ -7657,6 +7684,25 @@
 
     // Dynamic server address
     (function() { const el = document.getElementById('sidebar-server-addr'); if (el && window.location.hostname) el.textContent = window.location.hostname + ':30814'; })();
+
+    document.addEventListener('ki18n:change', () => {
+      const feed = document.getElementById('chatFeed');
+      if (feed) delete feed.dataset.renderSig;
+      renderChatFeed();
+      renderCurrentModsView();
+      renderServerPluginsTable();
+      renderPoolClassChips();
+      renderPoolTransmissionChips();
+      renderEventsPool();
+      renderPoolTransmissionNote();
+      renderFunControls();
+      updateStatus();
+      if (activeTab === 'maps') fetchMaps();
+      fetchTelemetryStats();
+      fetchEventsStatus();
+      if (lastSyncDiff) renderSyncDiff(lastSyncDiff);
+      if (window.applyTranslations) window.applyTranslations(document.body);
+    });
 
     // Initial load
     setEventsActionsEnabled(false);
