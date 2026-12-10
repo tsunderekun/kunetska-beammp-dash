@@ -230,6 +230,7 @@
           var msg = (data && (data.error || data.message)) || ('HTTP ' + res.status);
           var err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
           err.status = res.status;
+          err.data = data;
           throw err;
         }
         return data;
@@ -2833,8 +2834,87 @@
     p0LoadIntegrity();
     p0LoadBackups();
     p0LoadSchedules();
-    p0LoadRbac();
+    p0LoadRbac().then(p0NotifyLoad);
     p0LoadAudit();
+  }
+
+  var notifyStatus = null;
+  var notifyLoaded = false;
+  function p0NotifyMode() {
+    var mode = $('p0-notify-mode').value;
+    $('p0-notify-webhook').hidden = mode === 'telegram';
+    $('p0-notify-generic').hidden = mode !== 'generic';
+    $('p0-notify-discord').hidden = mode !== 'discord';
+    $('p0-notify-telegram').hidden = mode !== 'telegram';
+  }
+  function p0NotifyCheck(data) {
+    if (!data || data.success !== true) {
+      var err = new Error(data && data.error || p0T('Нет данных'));
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+  function p0NotifyStatus(status) {
+    notifyStatus = status || {};
+    $('p0-notify-status').textContent = p0T('Очередь') + ': ' + (notifyStatus.queue_size || 0) + ' · ' + p0T('Отправлено') + ': ' + (notifyStatus.sent || 0) + ' · ' + p0T('Ошибок') + ': ' + (notifyStatus.failed || 0) + ' · ' + p0T('Последняя отправка') + ': ' + p0Date(notifyStatus.last_success);
+    $('p0-notify-error').textContent = p0T('Последняя ошибка') + ': ' + (notifyStatus.last_error || '—');
+  }
+  function p0NotifyRender(data) {
+    var s = data.settings, d = s.discord || {}, t = s.telegram || {};
+    $('p0-notify-enabled').checked = !!s.enabled;
+    $('p0-notify-mode').value = s.mode;
+    $('p0-notify-proxy').value = s.proxy || '';
+    $('p0-notify-proxy').placeholder = s.proxy_set ? p0T('Прокси сохранён; оставьте пустым, чтобы не менять') : 'http://, https://, socks5://, socks5h://';
+    ['url', 'secret', 'token'].forEach(function (key) { $('p0-notify-' + key).value = ''; });
+    // Do not trust the server hint to be masked: never render a stored URL.
+    $('p0-notify-url-hint').textContent = s.url_set ? '••••••••' : '';
+    $('p0-notify-secret-hint').textContent = s.secret_set ? '••••••••' : '';
+    $('p0-notify-token-hint').textContent = t.token_set ? '••••••••' : '';
+    $('p0-notify-username').value = d.username || '';
+    $('p0-notify-avatar').value = d.avatar_url || '';
+    $('p0-notify-thread').value = d.thread_id || '';
+    $('p0-notify-chat').value = t.chat_id || '';
+    $('p0-notify-parse').value = t.parse_mode || '';
+    $('p0-notify-silent').checked = !!t.disable_notification;
+    $('p0-notify-preview').checked = !!t.disable_web_page_preview;
+    $('p0-notify-timeout').value = s.timeout == null ? '' : s.timeout;
+    $('p0-notify-interval').value = s.min_interval == null ? '' : s.min_interval;
+    document.querySelectorAll('[data-notify-event]').forEach(function (el) { el.checked = !!(s.events || {})[el.dataset.notifyEvent]; });
+    p0NotifyMode(); p0NotifyStatus(data.status);
+  }
+  function p0NotifyLoad() {
+    if (!state.roleKnown || state.role !== 'admin') return;
+    return p0Api('/api/notify/settings').then(p0NotifyCheck).then(function (data) {
+      if (!data.settings) throw new Error(p0T('Нет данных'));
+      if (!state.roleKnown || state.role !== 'admin') return;
+      notifyLoaded = true; p0NotifyRender(data); p0SetNote('p0-notify-note', '', '');
+    }).catch(function (err) { notifyLoaded = false; p0SetNote('p0-notify-note', p0T('Ошибка уведомлений') + ': ' + p0Error(err), 'error'); });
+  }
+  function p0NotifyBody() {
+    var events = {};
+    document.querySelectorAll('[data-notify-event]').forEach(function (el) { events[el.dataset.notifyEvent] = el.checked; });
+    return { enabled: $('p0-notify-enabled').checked, mode: $('p0-notify-mode').value, url: $('p0-notify-url').value, secret: $('p0-notify-secret').value, proxy: $('p0-notify-proxy').value, timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), discord: { username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { token: $('p0-notify-token').value, chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked }, events: events };
+  }
+  function p0NotifyAction(path, body, button) {
+    if (!state.roleKnown || state.role !== 'admin' || !notifyLoaded) return;
+    return p0Busy(button, function () {
+      return p0Api(path, p0JsonBody(body)).then(p0NotifyCheck).then(function (data) {
+        if (path.indexOf('/settings') >= 0) {
+          if (!data.settings) throw new Error(p0T('Нет данных'));
+          p0NotifyRender(data);
+        } else p0NotifyStatus(data.status);
+        p0SetNote('p0-notify-note', p0T(path.indexOf('/settings') >= 0 ? 'Настройки сохранены.' : 'Тестовое уведомление отправлено.'), 'ok');
+      }).catch(function (err) {
+        if (err && err.data && err.data.status) p0NotifyStatus(err.data.status);
+        p0SetNote('p0-notify-note', p0T('Ошибка уведомлений') + ': ' + p0Error(err), 'error');
+      });
+    });
+  }
+  function p0NotifyInit() {
+    $('p0-notify-mode').addEventListener('change', p0NotifyMode);
+    $('p0-notify-form').addEventListener('submit', function (event) { event.preventDefault(); if (this.reportValidity()) p0NotifyAction('/api/notify/settings', p0NotifyBody(), $('p0-notify-save')); });
+    $('p0-notify-test').addEventListener('click', function () { p0NotifyAction('/api/notify/test', {}, this); });
   }
 
   function p0OnShowModules() {
@@ -2850,6 +2930,7 @@
     var userEl = $('p0-current-user');
     state.user = userEl ? (userEl.textContent || '').trim() : '';
     p0BindEvents();
+    p0NotifyInit();
     musicInit();
     p0LiveInit();
     p0ApplyRoleGating();
@@ -2868,6 +2949,7 @@
   };
 
   document.addEventListener('ki18n:change', function () {
+    if (notifyStatus) p0NotifyStatus(notifyStatus);
     p0LiveRender();
     p0RenderUsers();
     p0RenderRoleBadge();

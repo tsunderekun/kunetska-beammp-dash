@@ -62,6 +62,7 @@ The installer copies code over the old directory and does not delete accumulated
 | `DASHBOARD_DIR/backups/` | archives of `ServerConfig.toml` and `Resources/Server` |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | manual snapshots of `main.lua`, `modules.json`, `settings.txt` and the client zip |
 | `DASHBOARD_DIR/data/audio/` | uploaded music files and `manifest.json` |
+| `DASHBOARD_DIR/data/notify.json` | notification URL, token, proxy and event switches |
 | `DASHBOARD_DIR/.dashboard_secret` | session secret |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | module runtime flags, written by the dashboard |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |

@@ -1130,7 +1130,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                        apply_race_preset_config=None, crash_log_path=None,
                        process_state=None, snapshots_dir=None, start_background=True,
                        start_event_action=None, send_events_cmd=None, events_state_path=None,
-                       announce_event=None):
+                       announce_event=None, notify_emit=None):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
@@ -1149,6 +1149,13 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         'KUNETSKA_BUNDLE_SNAPSHOTS_DIR', os.path.join(dashboard_dir, 'data', 'bundle_snapshots'))
     _init_db(db_path)
     _ensure_bootstrap_roles(db_path, list(allowed_users))
+
+    def notify(event, data):
+        try:
+            if notify_emit:
+                notify_emit(event, data)
+        except Exception:
+            pass
 
     def ingest():
         return _ingest(db_path, events_path)
@@ -1557,6 +1564,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                                      (rel_target, newest['id']))
                         snapshot = rel_target
                 conn.execute('DELETE FROM crash_events WHERE ts<?', (now - 30 * 86400,))
+            if loop and added:
+                notify('server.crash', {'recent_count': len(recent)})
             return {'success': True, 'busy': False, 'events_added': added,
                     'health': 'crash_loop' if len(recent) >= 3 else 'ok',
                     'recent_count': len(recent), 'snapshot': snapshot}
@@ -2786,6 +2795,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     def p0_backup_run():
         data = _json_body()
         result = _backup_create(beammp_dir, backups_dir, full=data.get('full') is True)
+        notify('backup', result)
         audited('backup.create', result)
         return jsonify({'success': True, 'backup': result}), 201
 
@@ -2906,6 +2916,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                     try:
                         if job['action'] == 'backup':
                             result = _backup_create(beammp_dir, backups_dir, False)
+                            notify('backup', result)
                         elif job['action'] == 'restart':
                             run_service('restart', check=True)
                             result = {'action': 'restart'}

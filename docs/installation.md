@@ -62,6 +62,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server` |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
 | `DASHBOARD_DIR/data/audio/` | загруженные треки и `manifest.json` |
+| `DASHBOARD_DIR/data/notify.json` | URL уведомлений, токен, прокси и переключатели событий |
 | `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |

@@ -520,6 +520,14 @@
 .p0-group-access { order: 8; }
 .p0-system-roles { order: 9; }
 .p0-system-audit { order: 10; }
+.p0-system-notify { order: 4; min-width: 0; }
+.p0-notify-form, .p0-notify-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; min-width: 0; }
+.p0-notify-fields, .p0-notify-events, .p0-notify-form > .p0-toolbar { grid-column: 1 / -1; }
+.p0-notify-fields[hidden] { display: none; }
+.p0-notify-form .input-field { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.p0-notify-events { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; border: 1px solid var(--rc-border-subtle); }
+.p0-notify-events label { overflow-wrap: anywhere; }
+#p0-notify-status, #p0-notify-error, #p0-notify-note { overflow-wrap: anywhere; }
 .p0-empty-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; background: var(--rc-surface-inset); color: var(--rc-text-muted); font-size: var(--rc-fs-12); }
 .p0-empty-banner[hidden], #pane-system .table-container[hidden] { display: none; }
 .p0-system-roles .table-container { max-width: 620px; }

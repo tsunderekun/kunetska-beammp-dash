@@ -74,6 +74,10 @@ Toggle пишет `modules.json` и `modules.runtime`. `powerups` применя
 
 Viewer получает только чтение. Мутации требуют `operator` или `admin`, а роли, baseline и restore — только `admin`.
 
+### Уведомления
+
+«Система» → «Уведомления» отправляет события сервера в Generic JSON, Discord или Telegram. Карточка хранит настройки вебхука или бота, переключатели событий, опциональный прокси (`http`, `https`, `socks5`, `socks5h`), кнопку проверки и статус доставки. URL, токены и пароли прокси маскируются. Настройка, payload и лимиты — в [notifications.md](notifications.md).
+
 ## Карты и время
 
 Карта выбирается с превью. Время суток ставится через `KunetskaEvents`: сервер отправляет `ke_time_sync`, клиенты применяют время, `play` и `dayLength`. ChronosMP не нужен.

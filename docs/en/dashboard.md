@@ -74,6 +74,10 @@ Bundle versions are managed there too: the current version and hashes of `main.l
 
 A viewer gets read-only access. Mutations require `operator` or `admin`, and roles, baseline and restore require `admin`.
 
+### Notifications
+
+System → Notifications sends server events to Generic JSON, Discord or Telegram. The card stores the webhook or bot settings, per-event switches, an optional proxy (`http`, `https`, `socks5`, `socks5h`), a test button and the delivery status. URLs, tokens and proxy passwords are masked. Setup details, payloads and limits: [notifications.md](notifications.md).
+
 ## Maps and time
 
 The map is picked with a preview. Time of day is set through `KunetskaEvents`: the server sends `ke_time_sync`, clients apply the time, `play` and `dayLength`. ChronosMP is not needed.

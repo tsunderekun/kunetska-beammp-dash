@@ -1,0 +1,84 @@
+**English** | [Русский](../notifications.md)
+
+# Notifications
+
+The dashboard can POST server events to an external endpoint. There are three modes: Generic JSON, Discord and Telegram. Settings live at System → Notifications and are available to `admin` only.
+
+The settings file is `dashboard/data/notify.json`. It sits in the gitignored `data/` directory and is never committed. Webhook URLs, bot tokens, HMAC secrets and proxy passwords are masked in the API and the UI and are not written to logs.
+
+## Events
+
+Each event can be enabled separately:
+
+- `server.start`, `server.stop`, `server.restart`, `server.crash`
+- `player.join`, `player.leave`
+- `race.start`, `race.finish`
+- `backup`
+- `incident` (contact, reset, DQ, cut)
+
+Player events are off by default, because they are noisy. The watcher diffs `/tmp/kunetska_players.json` every 5 seconds. Race and incident events are tailed from `events.ndjson`; the existing file is skipped on startup.
+
+## Generic JSON
+
+The panel sends:
+
+```json
+{
+  "event": "race.finish",
+  "timestamp": "2026-12-10T01:45:04+00:00",
+  "server": {"name": "Kunetska", "version": "1.1.4"},
+  "data": {},
+  "text": "human-readable summary"
+}
+```
+
+If an HMAC secret is set, the request also carries `X-Kunetska-Signature: sha256=<hex>` and `X-Kunetska-Event`. This is the mode for your own relay: the relay can forward to another service, format a Telegram message or store the event.
+
+## Discord
+
+Create an incoming webhook in Channel Settings → Integrations → Webhooks and paste the URL. The panel sends `username`, one embed, and `allowed_mentions: {"parse": []}` so player names and ban reasons cannot ping `@everyone`. Optional fields: avatar URL and thread ID.
+
+Discord limits: `content` 2000 characters, embed `title` 256, `description` 4096, up to 25 fields, field name 256, field value 1024, footer 2048, and 6000 characters across all embeds of one message. The panel truncates the fields it controls.
+
+The test button uses `?wait=true` to get the created message and the real error. Normal events use `wait=false`. A 401/403/404 stops delivery and surfaces the error; a 429 waits for `retry_after`. Discord is blocked in some countries, so use the proxy setting.
+
+## Telegram
+
+Create a bot with [@BotFather](https://t.me/BotFather), copy the token, add the bot to the chat and send it a message. Read `chat_id` from `getUpdates`: a private chat has a positive id, a group a negative one.
+
+The panel calls `sendMessage`:
+
+```json
+{
+  "chat_id": "-1001234567890",
+  "text": "<b>Race finished</b>",
+  "parse_mode": "HTML",
+  "disable_notification": false,
+  "link_preview_options": {"is_disabled": true}
+}
+```
+
+HTML mode escapes `<`, `>`, `&` before sending, so player names and reasons cannot break the markup. Text is capped at 4096 characters. A 401/403/404 (bad token or chat) stops delivery; a 429 waits for `retry_after`. Incoming commands are not supported: `setWebhook` needs a public HTTPS endpoint and long polling is a separate task.
+
+## Proxy
+
+The proxy field accepts:
+
+- `http://host:port` and `https://host:port` — through `urllib`;
+- `socks5://host:port` — DNS resolved locally;
+- `socks5h://host:port` — DNS sent to the proxy, which is what you want when `api.telegram.org` or `discord.com` is blocked locally.
+
+Credentials go in the URL: `socks5h://user:pass@host:port`. The panel does not use an external SDK; SOCKS5, RFC 1929 auth and TLS with SNI are implemented with the Python standard library. The proxy URL is masked after saving; leave the field blank to keep the current value.
+
+## Delivery
+
+The queue is bounded to 500 events. One worker sends at a time, with `min_interval` between requests. Temporary failures (429, 5xx, timeouts) are retried with backoff; 401/403/404 are terminal. The card shows queue size, sent, failed, last success and last error.
+
+The test button sends `Kunetska notification test` through the selected mode. It uses the same proxy and payload builder as normal events.
+
+## Security
+
+- The settings file is not committed and is owned by the dashboard user.
+- URLs, tokens and proxy passwords are masked in the API and the UI; they are never logged.
+- A Discord webhook URL and a Telegram bot token are bearer secrets: anyone with them can post to the channel or the bot. Rotate them if they leaked.
+- The bot token from a chat or a screenshot should be revoked in @BotFather and replaced.

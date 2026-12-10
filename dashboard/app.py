@@ -286,14 +286,14 @@ def dashboard_guard():
         if origin:
             try:
                 if urlparse(origin).netloc != request.host:
-                    if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
+                    if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
                         return jsonify({'success': False, 'error': 'Cross-origin request rejected', 'code': 'cross_origin'}), 403
                     if request.path.startswith('/api/p0/'):
                         return jsonify({'success': False, 'error': 'Cross-origin request rejected',
                                         'code': 'cross_origin', 'details': {}}), 403
                     return jsonify({'error': 'Cross-origin request rejected'}), 403
             except Exception:
-                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
+                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
                     return jsonify({'success': False, 'error': 'Bad Origin', 'code': 'cross_origin'}), 403
                 if request.path.startswith('/api/p0/'):
                     return jsonify({'success': False, 'error': 'Bad Origin',
@@ -315,14 +315,14 @@ def dashboard_guard():
                 and not request.path.startswith('/api/p0/')):
             if user_role(username) not in ('admin', 'operator'):
                 message = 'Operator or admin role required'
-                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
+                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
                     return jsonify({'success': False, 'error': message, 'code': 'forbidden'}), 403
                 if request.path.startswith('/api/'):
                     return jsonify({'success': False, 'error': message}), 403
                 return message, 403
         return None
     if request.path.startswith('/api/'):
-        if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
+        if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
             return jsonify({'success': False, 'error': 'Unauthorized', 'code': 'unauthorized'}), 401
         if request.path.startswith('/api/p0/'):
             return jsonify({'success': False, 'error': 'Unauthorized',
@@ -363,7 +363,7 @@ def dashboard_error_handler(exc):
     if isinstance(exc, HTTPException):
         code = exc.code or 500
         if request.path.startswith('/api/'):
-            if request.path.startswith('/api/audio/'):
+            if request.path.startswith(('/api/audio/', '/api/notify/')):
                 return jsonify({'success': False, 'error': exc.description or exc.name, 'code': 'http_error'}), code
             if request.path.startswith('/api/p0/'):
                 return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error',
@@ -374,7 +374,7 @@ def dashboard_error_handler(exc):
         app.logger.exception('Unhandled exception on %s %s', request.method, request.path)
     except Exception:
         pass
-    if request.path.startswith('/api/audio/'):
+    if request.path.startswith(('/api/audio/', '/api/notify/')):
         return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error'}), 500
     return jsonify({'error': 'Internal server error'}), 500
 
@@ -1435,6 +1435,10 @@ def api_server_action():
         return jsonify({'error': 'Invalid action'}), 400
     try:
         run_beammp_service(action, check=True)
+        try:
+            notifier.emit('server.' + action, {'action': action})
+        except Exception:
+            pass
         if action == 'restart':
             try:
                 from .p0_backend import clear_modules_pending_restart
@@ -4587,6 +4591,60 @@ except ImportError:
 _DASHBOARD_ALLOWED_USERS_ORDERED = [
     item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
 ]
+try:
+    from .notify import Notifier
+except ImportError:
+    from notify import Notifier
+
+notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DASHBOARD_DIR, 'data', 'notify.json')))
+
+
+def _notify_watch():
+    events_path = os.environ.get('KUNETSKA_EVENTS_NDJSON', '/tmp/kunetska_events.ndjson')
+    previous = None
+    identity = None
+    offset = None
+    while True:
+        try:
+            players, _, fresh = _read_players_file()
+            if fresh:
+                current = {p['id']: p for p in players}
+                if previous is not None:
+                    for pid in current.keys() - previous.keys():
+                        notifier.emit('player.join', current[pid])
+                    for pid in previous.keys() - current.keys():
+                        notifier.emit('player.leave', previous[pid])
+                previous = current
+            stat = os.stat(events_path)
+            current_identity = (stat.st_dev, stat.st_ino)
+            if identity is None:
+                identity, offset = current_identity, stat.st_size
+            else:
+                if identity != current_identity or stat.st_size < offset:
+                    identity, offset = current_identity, 0
+                with open(events_path, 'rb') as source:
+                    source.seek(offset)
+                    while True:
+                        line = source.readline(1024 * 1024)
+                        if not line or not line.endswith(b'\n'):
+                            break
+                        offset = source.tell()
+                        try:
+                            item = json.loads(line)
+                            kind = item.get('type') or item.get('event')
+                            event = {'race_start': 'race.start', 'race_finish': 'race.finish',
+                                     'contact': 'incident', 'reset': 'incident', 'dq': 'incident',
+                                     'cut': 'incident', 'incident': 'incident'}.get(kind)
+                            if event:
+                                notifier.emit(event, item)
+                        except (ValueError, AttributeError):
+                            continue
+        except (OSError, ValueError):
+            pass
+        time.sleep(5)
+
+
+threading.Thread(target=_notify_watch, daemon=True, name='notify-watcher').start()
 register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     _DASHBOARD_ALLOWED_USERS_ORDERED,
                     apply_race_preset_config=apply_race_preset_config,
@@ -4598,7 +4656,7 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     start_event_action=start_race_event_action,
                     send_events_cmd=send_events_cmd,
                     events_state_path=EVENTS_STATE_PATH,
-                     announce_event=announce_calendar_event)
+                     announce_event=announce_calendar_event, notify_emit=notifier.emit)
 
 try:
     from .moderation import register_moderation_routes
@@ -4610,6 +4668,30 @@ except ImportError:
 register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
                            lambda: _read_players_file(include_identifiers=True), lambda: user_role(session.get('user')),
                            lambda line: send_events_cmd(line), audit_action)
+
+
+@app.route('/api/notify/settings', methods=['GET', 'POST'])
+@app.route('/api/notify/status', methods=['GET'])
+@app.route('/api/notify/test', methods=['POST'])
+def api_notify():
+    if user_role(session.get('user')) != 'admin':
+        return jsonify(success=False, error='Admin role required', code='forbidden'), 403
+    if request.path.endswith('/status'):
+        return jsonify(success=True, **notifier.status())
+    if request.path.endswith('/test'):
+        result = notifier.test()
+        audit_action(session.get('user'), 'notify.test', {'success': result['success'], 'status': result['status']})
+        result['status'] = notifier.status()
+        return jsonify(result)
+    if request.method == 'GET':
+        return jsonify(success=True, settings=notifier.settings(), status=notifier.status())
+    data = request.get_json(silent=True)
+    try:
+        settings = notifier.save(data)
+    except (ValueError, TypeError):
+        return jsonify(success=False, error='Invalid notification settings', code='invalid_settings'), 400
+    audit_action(session.get('user'), 'notify.settings', {'updated': True})
+    return jsonify(success=True, settings=settings, status=notifier.status())
 
 try:
     from .audio_store import AudioStore, AudioError

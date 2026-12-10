@@ -4,7 +4,7 @@
 
 Обновлено: 2026-12-10.
 
-Релиз `v1.1.3`: P0, P1 и P2 закрыты, P3 не начат. Что вошло в релиз - в [releases/v1.1.3.md](releases/v1.1.3.md).
+Релиз `v1.1.3`: P0, P1 и P2 закрыты. P3 частично: уведомления сделаны, Prometheus и Docker ещё открыты. Что вошло в релиз — в [releases/v1.1.3.md](releases/v1.1.3.md).
 
 Принцип: только свой стек. BeamMP Server + наш Lua + Flask + Python stdlib. Чужие BeamMP-моды не являются фундаментом. Всё внешнее — опционально и в самом конце.
 
@@ -77,7 +77,7 @@ P0 закрыт. Для `drag` финиш ставится вручную или
 ## P3 — в самом конце
 
 - [ ] **`heat_final` и `figure8`.** Полные режимы: отбор + финал и круговая восьмёрка. Сейчас только fallback.
-- [ ] **Telegram/Discord-уведомления.** Отключаемые адаптеры, не фундамент.
+- [x] **Telegram/Discord-уведомления.** Generic JSON webhook с HMAC, Discord incoming webhook, Telegram `sendMessage`, переключатели событий, ретраи и прокси HTTP/HTTPS/SOCKS5. Без прямого SDK.
 - [ ] **Prometheus/Grafana.** `/metrics`, готовый дашборд, алерты.
 - [ ] **Docker/Pterodactyl-пакет.** Только упаковка для желающих. Ядро работает без неё.
 
