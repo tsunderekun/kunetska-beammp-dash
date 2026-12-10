@@ -4,7 +4,7 @@
 
 Панель рассчитана на локальную сеть и закрыта авторизацией через Linux PAM. Порт `8080` наружу публиковать не нужно.
 
-Текущая версия — `v1.1.0`: свой time sync вместо ChronosMP, модульный реестр с переключателями, правила честности, аналитика и crash-snapshots. Что изменилось и как обновляться — в [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).
+Текущая версия — `v1.1.1`: time sync вместо ChronosMP, модули, правила честности, аналитика, crash-snapshots и переработанный интерфейс панели. Что изменилось и как обновляться — в [docs/releases/v1.1.1.md](docs/releases/v1.1.1.md).
 
 ![Статус сервера](docs/screenshots/status.png)
 
@@ -41,7 +41,7 @@ sudo systemctl restart beammp
 | [UI-аудит](docs/ui-audit.md) | Playwright-проверка вёрстки и доступности |
 | [Архитектура](docs/architecture/modules.md) | Модули, границы и toggle-модель |
 | [Планы](docs/roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
-| [Релиз v1.1.0](docs/releases/v1.1.0.md) | Что изменилось, обновление и откат |
+| [Релиз v1.1.1](docs/releases/v1.1.1.md) | UI-панель, телеметрия, обновление и откат |
 | [Анкета настроек](docs/friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Скриншоты
@@ -50,15 +50,23 @@ sudo systemctl restart beammp
 |---|---|
 | ![Вход](docs/screenshots/login.png) | ![Статус](docs/screenshots/status.png) |
 
-| Кунецка-Заезд / дерби | Моды |
+| Кунецка-Заезд | История и аналитика |
 |---|---|
-| ![События](docs/screenshots/events.png) | ![Моды](docs/screenshots/mods.png) |
+| ![События](docs/screenshots/events.png) | ![История](docs/screenshots/history.png) |
 
-| Время суток | Мобильная версия |
+| Модули | Система и доступ |
 |---|---|
-| ![Время](docs/screenshots/time.png) | ![Мобильный статус](docs/screenshots/status-mobile.png) |
+| ![Модули](docs/screenshots/modules.png) | ![Система](docs/screenshots/system.png) |
 
-![События на телефоне](docs/screenshots/events-mobile.png)
+| Моды | Время суток |
+|---|---|
+| ![Моды](docs/screenshots/mods.png) | ![Время](docs/screenshots/time.png) |
+
+| Статус на телефоне | События на телефоне |
+|---|---|
+| ![Мобильный статус](docs/screenshots/status-mobile.png) | ![События на телефоне](docs/screenshots/events-mobile.png) |
+
+![История на телефоне](docs/screenshots/history-mobile.png)
 
 ## Структура
 
