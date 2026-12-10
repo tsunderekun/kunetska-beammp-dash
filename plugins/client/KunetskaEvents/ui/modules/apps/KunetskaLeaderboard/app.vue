@@ -1043,7 +1043,9 @@ function applyRoulette(payload) {
 /* ===== Mystery ("???") sphere: corner reel only ===== */
 // The reel shows generic labels; the actual effect is revealed afterwards by
 // the existing toast, so nothing here may leak the real outcome.
-const MYSTERY_LABELS = ['???', 'БАФФ', 'ДЕБАФФ', 'ПРИКОЛ']
+// The reel must never announce the outcome: the actual effect is applied and
+// toasted by Lua after the sound finishes.
+const MYSTERY_LABELS = ['???']
 const MYSTERY_DEFAULT_MS = 5000
 
 function clearMysteryTimers() {

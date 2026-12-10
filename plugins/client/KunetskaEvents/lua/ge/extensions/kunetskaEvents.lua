@@ -2420,6 +2420,22 @@ clearMarkers = function()
     end)
 end
 
+M._configDisplayName = function(model, cfgKey)
+    local key = tostring(cfgKey or "")
+    if key == "" then return "" end
+    if key == "__random__" then return "случайный" end
+    local ok, modelData = pcall(function()
+        return core_vehicles and core_vehicles.getModel and core_vehicles.getModel(model)
+    end)
+    if ok and modelData and modelData.configs then
+        local cfgData = modelData.configs[key]
+        if type(cfgData) == "table" and type(cfgData.Name) == "string" and cfgData.Name ~= "" then
+            return cfgData.Name
+        end
+    end
+    return key
+end
+
 local function isBadConfigName(name)
     local low = tostring(name or ""):lower()
     for _, kw in ipairs(BAD_CFG_KEYWORDS) do
@@ -3131,6 +3147,10 @@ local function onPrepare(rawData)
     local dy = tonumber(parts[16]) or 1
     local slot = tonumber(parts[17]) or 0
     local bomzhFilter = (parts[18] ~= "0")
+    -- A recovery ke_prepare can arrive after the roulette already picked the
+    -- paint. Keep that paint for the same race instead of rolling a new colour.
+    local samePreparedRace = (M._prepareSeed == seed and M._carPaint ~= nil)
+    M._prepareSeed = seed
     collisionMode = (parts[19] ~= nil and parts[19] ~= "") and parts[19] or "off"
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
@@ -3205,10 +3225,15 @@ local function onPrepare(rawData)
     if (mode == "race" or mode == "derby") and M._roulette and #(M._roulette.models or {}) > 0 then
         -- Roulette race: repaint the car to the colour this player landed on
         -- and hand the full spin list to the HUD so it can animate it.
-        local pr = math.random(5, 95) / 100
-        local pg = math.random(5, 95) / 100
-        local pb = math.random(5, 95) / 100
-        M._carPaint = { x = pr, y = pg, z = pb }
+        local pr, pg, pb
+        if samePreparedRace then
+            pr, pg, pb = M._carPaint.x, M._carPaint.y, M._carPaint.z
+        else
+            pr = math.random(5, 95) / 100
+            pg = math.random(5, 95) / 100
+            pb = math.random(5, 95) / 100
+            M._carPaint = { x = pr, y = pg, z = pb }
+        end
         -- Spawn only after the HUD roulette finishes (or after the timeout
         -- below if the HUD app is missing).
         M._pendingSpawn = { model = model, cfg = chosenCfg, paint = M._carPaint }
@@ -3216,14 +3241,14 @@ local function onPrepare(rawData)
         local cd = tonumber(M._roulette.cd) or 10
         local anim = math.max(1.0, math.min(4.8, cd - 4))
         M._rouletteSpawnDeadline = os.clock() + anim + 1.2
-        local displayCfg = (cfg ~= "__random__" and cfg or "случайный")
-        if cfg == "__random__" and type(chosenCfg) == "string" and chosenCfg ~= "" and chosenCfg ~= "__random__" then
-            -- Show the config that actually dropped instead of the placeholder.
-            displayCfg = chosenCfg
+        local displayCfg = M._configDisplayName(model, chosenCfg)
+        local hudConfigs = {}
+        for i, cfgKey in ipairs(M._roulette.configs or {}) do
+            hudConfigs[i] = M._configDisplayName(model, cfgKey)
         end
         M._rouletteHud = {
             models = M._roulette.models,
-            configs = M._roulette.configs,
+            configs = hudConfigs,
             model = tostring(carName or model),
             config = displayCfg,
             color = string.format("#%02X%02X%02X", math.floor(pr * 255), math.floor(pg * 255), math.floor(pb * 255)),
@@ -3239,7 +3264,9 @@ local function onPrepare(rawData)
     else
         -- Roll mode or no roulette data: never let stale spin data leak on.
         M._roulette = nil
-        spawnOrReplaceCar(model, chosenCfg)
+        -- Keep the roulette colour on a duplicate/recovery prepare for the
+        -- same race; a genuinely new race falls back to a fresh random paint.
+        spawnOrReplaceCar(model, chosenCfg, samePreparedRace and M._carPaint or nil)
     end
 
     if mode == "race" or mode == "derby" then
