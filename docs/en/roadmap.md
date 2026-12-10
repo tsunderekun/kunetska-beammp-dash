@@ -53,7 +53,7 @@ Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for cont
 - [x] **Event calendar.** SQLite table, scheduler, chat announcement, missed/error events.
 - [x] **Analytics v1.** Sessions, 7/30 retention, incidents per race, win rate, formats, leaders, clean races. Without new tables and instrumentation.
 - [x] **Incident timeline.** Time, `race_id`, player, kind, details. Without video.
-- [x] **EN localization, part 1.** Dashboard navigation RU/EN, the choice is saved. Forms, tables, HUD, server chat and docs stay in Russian.
+- [x] **Interface languages.** English is the default; RU, DE, ES, PT-BR, FR and PL are selectable on the login page and in the panel. The choice is saved. User data, chat, logs and server text are not translated.
 - [x] **Resource history.** CPU, RAM and player samples every 10 s for 24 h; 30-minute sparklines in Status. No external chart library.
 - [x] **Mod versions and update check.** Version from `info.json` with a `bundle_version` fallback; a manual GitHub Releases check with a 6-hour cache. No auto-download.
 
