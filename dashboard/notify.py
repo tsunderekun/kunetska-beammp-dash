@@ -122,6 +122,7 @@ LABELS = {
     'Players': _translations('Players', 'Игроки', 'Spieler', 'Jugadores', 'Jogadores', 'Joueurs', 'Gracze'),
     'Format': _translations('Format', 'Формат', 'Format', 'Formato', 'Formato', 'Format', 'Format'),
     'Track': _translations('Track', 'Трасса', 'Strecke', 'Pista', 'Pista', 'Circuit', 'Trasa'),
+    'Car': _translations('Car', 'Машина', 'Auto', 'Coche', 'Carro', 'Voiture', 'Samochód'),
     'Winner': _translations('Winner', 'Победитель', 'Sieger', 'Ganador', 'Vencedor', 'Gagnant', 'Zwycięzca'),
     'Participants': _translations('Participants', 'Участники', 'Teilnehmer', 'Participantes', 'Participantes', 'Participants', 'Uczestnicy'),
     'Reason': _translations('Reason', 'Причина', 'Grund', 'Motivo', 'Motivo', 'Raison', 'Powód'),
@@ -167,6 +168,14 @@ def _format_seconds(value):
 
 def _pick(table, language):
     return table.get(language) or table['en']
+
+
+def event_payload(item):
+    """Unwrap the NDJSON envelope ``{type, data}`` used by the server log."""
+    if not isinstance(item, dict):
+        return {}
+    data = item.get('data')
+    return data if isinstance(data, dict) else item
 
 
 def _label(mapping, raw, language):
@@ -224,6 +233,7 @@ def format_event(event, data, language='en', server=None, text=None):
             title = ' · '.join(x for x in (fmt, track) if x)
         add('Format', fmt)
         add('Track', track)
+        add('Car', data.get('car'))
         if event == 'race.finish':
             results = [r for r in data.get('results', []) if isinstance(r, dict)]
             results.sort(key=lambda r: (not isinstance(r.get('place'), (int, float)), r.get('place') or 999999))

@@ -4831,9 +4831,9 @@ _DASHBOARD_ALLOWED_USERS_ORDERED = [
     item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
 ]
 try:
-    from .notify import Notifier
+    from .notify import Notifier, event_payload
 except ImportError:
-    from notify import Notifier
+    from notify import Notifier, event_payload
 
 notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DASHBOARD_DIR, 'data', 'notify.json')),
                     server={'name': 'Kunetska', 'version': mod_versions.bundle_version(SERVER_MODS_DIR) or 'dev'})
@@ -4895,15 +4895,18 @@ def _notify_watch():
                         try:
                             item = json.loads(line)
                             kind = item.get('type') or item.get('event')
+                            payload = event_payload(item)
                             if kind == 'race_start':
-                                races[item.get('race_id')] = {key: item.get(key) for key in ('track', 'format', 'participants')}
-                                notifier.emit('race.start', item)
+                                race_id = payload.get('race_id')
+                                races[race_id] = {key: payload.get(key) for key in ('track', 'format', 'participants', 'car')}
+                                notifier.emit('race.start', dict(payload, race_id=race_id))
                             elif kind == 'race_end':
-                                info = races.pop(item.get('race_id'), {})
-                                notifier.emit('race.finish', dict(info, race_id=item.get('race_id'),
-                                                                  reason=item.get('reason'), results=item.get('results', [])))
+                                race_id = payload.get('race_id')
+                                info = races.pop(race_id, {})
+                                notifier.emit('race.finish', dict(info, race_id=race_id,
+                                                                  reason=payload.get('reason'), results=payload.get('results', [])))
                             elif kind in ('contact', 'reset', 'dq', 'cut', 'incident'):
-                                notifier.emit('incident', item)
+                                notifier.emit('incident', payload)
                         except (ValueError, AttributeError):
                             continue
         except (OSError, ValueError):

@@ -6,7 +6,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.1.19` — serwer weryfikuje podnoszenie sfer i trafienia w derby, a panel oznacza podejrzane finishe. Zmiany i aktualizacja: [docs/en/releases/v1.1.19.md](docs/en/releases/v1.1.19.md).
+Bieżąca wersja: `v1.1.20` — powiadomienia o wyścigach zawierają format, trasę, samochód, uczestników i końcową klasyfikację. Zmiany i aktualizacja: [docs/en/releases/v1.1.20.md](docs/en/releases/v1.1.20.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -39,7 +39,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów, radarów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.1.19](docs/en/releases/v1.1.19.md) | Integralność i podejrzane finishe |
+| [Release v1.1.20](docs/en/releases/v1.1.20.md) | Szczegółowe powiadomienia o wyścigach |
 
 ## Ważne
 

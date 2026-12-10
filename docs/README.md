@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.19](en/releases/v1.1.19.md) | Integrity and suspicious finishes |
+| [Release v1.1.20](en/releases/v1.1.20.md) | Informative race notifications |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.19](releases/v1.1.19.md) | Integrity и подозрительные финиши |
+| [Релиз v1.1.20](releases/v1.1.20.md) | Информативные уведомления |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
@@ -62,6 +62,7 @@ Design notes are Russian only:
 
 ## Earlier releases
 
+- [v1.1.19, English](en/releases/v1.1.19.md) · [v1.1.19, Russian](releases/v1.1.19.md)
 - [v1.1.18, English](en/releases/v1.1.18.md) · [v1.1.18, Russian](releases/v1.1.18.md)
 - [v1.1.17, English](en/releases/v1.1.17.md) · [v1.1.17, Russian](releases/v1.1.17.md)
 - [v1.1.16, English](en/releases/v1.1.16.md) · [v1.1.16, Russian](releases/v1.1.16.md)

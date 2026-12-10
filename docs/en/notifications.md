@@ -16,7 +16,7 @@ Each event can be enabled separately:
 
 - `server.start`, `server.stop`, `server.restart`, `server.crash` — on by default; a crash is deduplicated for 10 minutes, and the next message carries the count of suppressed crashes;
 - `player.join`, `player.leave` — off by default; when enabled, a 5-minute digest is used unless you set the digest to `0` for immediate messages;
-- `race.start`, `race.finish` — on by default; `race.finish` is sent once from `race_end` with the final standings, not once per finisher;
+- `race.start`, `race.finish` — on by default; `race.finish` is sent once from `race_end` with the final standings, not once per finisher. A start includes the format, track, car and participants; the finish adds the standings;
 - `backup` — off by default; a failed backup is critical, a successful one is a normal message;
 - `incident` — off by default; contact, reset, DQ and cut from the incident journal.
 

@@ -108,6 +108,27 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(notify.format_event('server.start', {}, 'en')['title'], 'Server started')
         self.assertEqual(notify.format_event('backup', {'ok': False})['color'], 0xE5484D)
 
+    def test_event_payload_unwraps_ndjson_envelope(self):
+        item = {'ts': 1, 'type': 'race_start', 'data': {'race_id': 'r1', 'track': 'West',
+                'format': 'sprint', 'car': 'Aria', 'participants': [{'name': 'Ann'}]}}
+        payload = notify.event_payload(item)
+        self.assertEqual(payload['race_id'], 'r1')
+        self.assertEqual(payload['car'], 'Aria')
+        flat = {'race_id': 'r2', 'track': 'East'}
+        self.assertIs(notify.event_payload(flat), flat)
+        self.assertEqual(notify.event_payload(None), {})
+
+    def test_race_start_includes_car_and_participants(self):
+        data = {'race_id': 'r1', 'format': 'sprint', 'track': 'West', 'car': 'Aria',
+                'participants': [{'name': 'Ann'}, {'name': 'Bob'}]}
+        rich = notify.format_event('race.start', data, 'ru')
+        names = [field['name'] for field in rich['fields']]
+        self.assertIn('Формат', names)
+        self.assertIn('Трасса', names)
+        self.assertIn('Машина', names)
+        self.assertIn('Участники', names)
+        self.assertIn('Aria', [field['value'] for field in rich['fields'] if field['name'] == 'Машина'])
+
     def test_translation_tables_complete(self):
         for table in (notify.TITLES, notify.LABELS, notify.FORMAT_LABELS, notify.REASON_LABELS,
                       {'permanent': notify.PERMANENT, 'penalty': notify.PENALTY, 'score': notify.SCORE}):
