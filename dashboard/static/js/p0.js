@@ -57,6 +57,7 @@
 
   var confirmResolver = null;
   var modalReturnFocus = null;
+  var live = { players: null, moderation: null, timer: null, pending: null, target: null };
 
   /* ------------------------------------------------------------------ util */
 
@@ -279,6 +280,131 @@
     p0RenderCalendar(state.calendar);
     p0RenderDiagnosticsControls();
     p0RenderBundle();
+    p0LiveRender();
+    if (state.roleKnown && state.role === 'admin' && !live.moderation && p0LiveVisible()) p0LiveModeration();
+  }
+
+  function p0LiveVisible() {
+    var pane = $('pane-status');
+    return !!pane && pane.classList.contains('active') && !document.hidden;
+  }
+
+  function p0LiveMask(ip) {
+    if (!ip) return '—';
+    var value = String(ip);
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(value) ? value.replace(/\.[^.]+$/, '.x') : '—';
+  }
+
+  function p0LiveRender() {
+    var list = $('p0-live-list');
+    if (!list) return;
+    var admin = state.roleKnown && state.role === 'admin';
+    var operator = state.roleKnown && p0Can('operator');
+    list.innerHTML = live.players === null ? p0Esc(p0T('Нет данных о игроках')) : !live.players.length ? p0Esc(p0T('Игроков нет')) : live.players.map(function (player, i) {
+      return '<div class="p0-user-row"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(player.name || '—') + '</strong>' +
+        '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(player.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(p0LiveMask(player.ip)) + '</span></div></div>' +
+        '<div class="p0-user-actions">' + (operator ? '<button type="button" class="btn btn-sm" data-live-action="kick" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Кик')) + '</button>' : '') +
+        (admin ? '<button type="button" class="btn btn-sm" data-live-action="ban" data-index="' + i + '" data-p0-min-role="admin">' + p0Esc(p0T('Бан')) + '</button> <button type="button" class="btn btn-sm" data-live-action="add" data-index="' + i + '" data-p0-min-role="admin">Whitelist</button>' : '') + '</div></div>';
+    }).join('');
+    var details = $('p0-moderation-details');
+    details.hidden = !admin;
+    if (!admin) { $('p0-ban-form').hidden = true; live.target = null; return; }
+    var mod = live.moderation;
+    $('p0-whitelist-toggle').textContent = p0T(mod && mod.whitelist_enabled ? 'Выключить whitelist' : 'Включить whitelist');
+    $('p0-whitelist-toggle').disabled = !mod;
+    ['whitelist', 'bans'].forEach(function (kind) {
+      var container = $(kind === 'bans' ? 'p0-ban-list' : 'p0-whitelist-list');
+      var rows = mod && Array.isArray(mod[kind]) ? mod[kind] : [];
+      container.innerHTML = !mod ? p0Esc(p0T('Нет данных')) : !rows.length ? p0Esc(p0T('Список пуст')) : rows.map(function (entry, i) {
+        var expiry = kind === 'bans' ? '<div>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</div>' : '';
+        return '<div class="p0-user-row"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(entry.name || '—') + '</strong><div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions"><button type="button" class="btn btn-sm" data-p0-min-role="admin" data-live-action="' + (kind === 'bans' ? 'unban' : 'remove') + '" data-index="' + i + '">' + p0Esc(p0T(kind === 'bans' ? 'Разбанить' : 'Удалить')) + '</button></div></div>';
+      }).join('');
+    });
+  }
+
+  function p0LiveCheck(data) {
+    if (!data || data.success !== true) throw new Error(data && data.error || p0T('Нет данных'));
+    return data;
+  }
+  function p0LivePlayers() {
+    if (live.pending) return live.pending;
+    live.pending = p0Api('/api/players').then(p0LiveCheck).then(function (data) {
+      live.players = Array.isArray(data.players) ? data.players : [];
+      p0LiveRender();
+      if (data.fresh === false) p0SetNote('p0-moderation-note', p0T('Данные игроков устарели'), 'warn');
+    }).catch(function (err) {
+      live.players = null; p0LiveRender();
+      p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error');
+    }).then(function () { live.pending = null; });
+    return live.pending;
+  }
+  function p0LiveModeration() {
+    if (!state.roleKnown || state.role !== 'admin') return Promise.resolve();
+    return p0Api('/api/moderation').then(p0LiveCheck).then(function (data) {
+      if (state.role !== 'admin' || !state.roleKnown) return;
+      live.moderation = data; p0LiveRender();
+    }).catch(function (err) {
+      live.moderation = null; p0LiveRender();
+      p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error');
+    });
+  }
+  function p0LiveMutation(path, payload, button, role) {
+    if (!state.roleKnown || !p0Can(role)) return Promise.resolve();
+    return p0Busy(button, function () {
+      return p0Api(path, p0JsonBody(payload)).then(p0LiveCheck).then(function () {
+        $('p0-ban-form').hidden = true; live.target = null;
+        p0SetNote('p0-moderation-note', p0T('Действие выполнено.'), 'ok');
+        return Promise.all([p0LivePlayers(), p0LiveModeration()]);
+      }).catch(function (err) { p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error'); });
+    });
+  }
+  function p0LiveSync() {
+    if (!p0LiveVisible()) { clearInterval(live.timer); live.timer = null; return; }
+    if (live.timer) return;
+    p0LivePlayers();
+    if (state.roleKnown && state.role === 'admin') p0LiveModeration();
+    live.timer = setInterval(p0LivePlayers, 5000);
+  }
+  function p0LiveInit() {
+    var card = $('p0-live-players');
+    card.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-live-action]');
+      if (!button || !state.roleKnown) return;
+      var action = button.dataset.liveAction, index = Number(button.dataset.index), player;
+      if (action === 'kick' || action === 'ban' || action === 'add') {
+        if (!p0Can(action === 'kick' ? 'operator' : 'admin')) return;
+        player = live.players && live.players[index]; if (!player) return;
+        if (action === 'kick') {
+          var reason = window.prompt(p0T('Причина кика (необязательно):'), '');
+          if (reason !== null) p0LiveMutation('/api/moderation/kick', { pid: player.id, reason: reason }, button, 'operator');
+        } else if (action === 'ban') {
+          live.target = Object.assign({}, player); $('p0-ban-target').textContent = player.name || String(player.id);
+          $('p0-ban-form').hidden = false; $('p0-ban-minutes').focus();
+        } else if (window.confirm(p0T('Добавить в whitelist?'))) {
+          p0LiveMutation('/api/moderation/whitelist', { action: 'add', beammp: player.beammp, ip: player.ip, name: player.name }, button, 'admin');
+        }
+      } else if (state.role === 'admin' && live.moderation) {
+        var entries = action === 'unban' ? live.moderation.bans : live.moderation.whitelist;
+        var entry = entries && entries[index]; if (!entry) return;
+        if (!window.confirm(p0T(action === 'unban' ? 'Снять бан?' : 'Удалить из whitelist?'))) return;
+        var payload = { beammp: entry.beammp, ip: entry.ip };
+        if (action === 'remove') payload.action = 'remove';
+        p0LiveMutation('/api/moderation/' + (action === 'unban' ? 'unban' : 'whitelist'), payload, button, 'admin');
+      }
+    });
+    $('p0-whitelist-toggle').addEventListener('click', function () {
+      if (!state.roleKnown || state.role !== 'admin' || !live.moderation || !window.confirm(p0T('Изменить режим whitelist?'))) return;
+      p0LiveMutation('/api/moderation/whitelist', { action: live.moderation.whitelist_enabled ? 'disable' : 'enable' }, this, 'admin');
+    });
+    $('p0-ban-cancel').addEventListener('click', function () { $('p0-ban-form').hidden = true; live.target = null; });
+    $('p0-ban-form').addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (!state.roleKnown || state.role !== 'admin' || !live.target || !this.reportValidity()) return;
+      p0LiveMutation('/api/moderation/ban', { pid: live.target.id, minutes: Number($('p0-ban-minutes').value), reason: $('p0-ban-reason').value }, this.querySelector('[type=submit]'), 'admin');
+    });
+    new MutationObserver(p0LiveSync).observe($('pane-status'), { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('visibilitychange', p0LiveSync);
+    p0LiveSync();
   }
 
   function p0HistoryEnabledFrom(data) {
@@ -2725,6 +2851,7 @@
     state.user = userEl ? (userEl.textContent || '').trim() : '';
     p0BindEvents();
     musicInit();
+    p0LiveInit();
     p0ApplyRoleGating();
     p0LoadRbac();
     p0LoadModuleFlags();
@@ -2741,6 +2868,7 @@
   };
 
   document.addEventListener('ki18n:change', function () {
+    p0LiveRender();
     p0RenderUsers();
     p0RenderRoleBadge();
     p0RenderBundle();

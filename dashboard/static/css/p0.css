@@ -560,6 +560,13 @@
   #pane-config .config-actions .btn { width: 100%; }
 }
 .status-power-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.p0-live-players { min-width: 0; margin: 16px 0; }
+.p0-live-players .p0-user-meta { overflow-wrap: anywhere; }
+.p0-live-players .p0-user-actions { margin-left: auto; }
+.p0-live-players details { margin-top: 12px; }
+.p0-live-players summary { cursor: pointer; }
+.p0-live-players .p0-inline-form { margin-top: 12px; }
+.p0-live-players .p0-inline-form > * { min-width: 0; max-width: 100%; }
 #statusLogPreview.terminal.compact { height: 220px; }
 .map-apply { margin-top: 10px; }
 #map-preview-img[hidden] { display: none !important; }

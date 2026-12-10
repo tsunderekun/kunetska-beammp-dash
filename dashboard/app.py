@@ -286,14 +286,14 @@ def dashboard_guard():
         if origin:
             try:
                 if urlparse(origin).netloc != request.host:
-                    if request.path.startswith('/api/audio/'):
+                    if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
                         return jsonify({'success': False, 'error': 'Cross-origin request rejected', 'code': 'cross_origin'}), 403
                     if request.path.startswith('/api/p0/'):
                         return jsonify({'success': False, 'error': 'Cross-origin request rejected',
                                         'code': 'cross_origin', 'details': {}}), 403
                     return jsonify({'error': 'Cross-origin request rejected'}), 403
             except Exception:
-                if request.path.startswith('/api/audio/'):
+                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
                     return jsonify({'success': False, 'error': 'Bad Origin', 'code': 'cross_origin'}), 403
                 if request.path.startswith('/api/p0/'):
                     return jsonify({'success': False, 'error': 'Bad Origin',
@@ -315,14 +315,14 @@ def dashboard_guard():
                 and not request.path.startswith('/api/p0/')):
             if user_role(username) not in ('admin', 'operator'):
                 message = 'Operator or admin role required'
-                if request.path.startswith('/api/audio/'):
+                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
                     return jsonify({'success': False, 'error': message, 'code': 'forbidden'}), 403
                 if request.path.startswith('/api/'):
                     return jsonify({'success': False, 'error': message}), 403
                 return message, 403
         return None
     if request.path.startswith('/api/'):
-        if request.path.startswith('/api/audio/'):
+        if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players')):
             return jsonify({'success': False, 'error': 'Unauthorized', 'code': 'unauthorized'}), 401
         if request.path.startswith('/api/p0/'):
             return jsonify({'success': False, 'error': 'Unauthorized',
@@ -544,7 +544,7 @@ def get_chronos_state():
 PLAYERS_STALE_SECONDS = 15
 
 
-def _read_players_file():
+def _read_players_file(include_identifiers=False):
     """Return ``(players, updated, fresh)`` from /tmp/kunetska_players.json."""
     players = []
     updated = None
@@ -563,7 +563,10 @@ def _read_players_file():
                         pid = int(item.get('id'))
                     except (TypeError, ValueError, OverflowError):
                         continue
-                    players.append({'id': pid, 'name': str(item.get('name') or pid)})
+                    player = {'id': pid, 'name': str(item.get('name') or pid)}
+                    if include_identifiers:
+                        player.update(beammp=item.get('beammp', ''), ip=item.get('ip', ''))
+                    players.append(player)
             updated = data.get('updated')
             try:
                 updated_num = float(updated)
@@ -4596,6 +4599,17 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     send_events_cmd=send_events_cmd,
                     events_state_path=EVENTS_STATE_PATH,
                      announce_event=announce_calendar_event)
+
+try:
+    from .moderation import register_moderation_routes
+    from .p0_backend import audit_action
+except ImportError:
+    from moderation import register_moderation_routes
+    from p0_backend import audit_action
+
+register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
+                           lambda: _read_players_file(include_identifiers=True), lambda: user_role(session.get('user')),
+                           lambda line: send_events_cmd(line), audit_action)
 
 try:
     from .audio_store import AudioStore, AudioError

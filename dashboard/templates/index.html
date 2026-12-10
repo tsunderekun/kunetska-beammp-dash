@@ -2431,6 +2431,24 @@
           </div>
         </div>
 
+        <div class="card p0-live-players" id="p0-live-players">
+          <div class="card-title"><span>Игроки</span></div>
+          <div id="p0-live-list" class="p0-users-list">Нет данных о игроках</div>
+          <form id="p0-ban-form" class="p0-inline-form" hidden>
+            <strong id="p0-ban-target" data-i18n-skip></strong>
+            <label class="p0-field"><span>Минуты (0 — навсегда)</span><input id="p0-ban-minutes" class="input-field" type="number" min="0" step="1" value="0"></label>
+            <label class="p0-field"><span>Причина</span><input id="p0-ban-reason" class="input-field" type="text"></label>
+            <button type="submit" class="btn btn-sm" data-p0-min-role="admin">Подтвердить бан</button>
+            <button type="button" class="btn btn-sm" id="p0-ban-cancel">Отмена</button>
+          </form>
+          <details id="p0-moderation-details" hidden>
+            <summary>Модерация</summary>
+            <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin"></button>
+            <h3 class="p0-subhead">Whitelist</h3><div id="p0-whitelist-list" class="p0-users-list"></div>
+            <h3 class="p0-subhead">Баны</h3><div id="p0-ban-list" class="p0-users-list"></div>
+          </details>
+          <div class="p0-note" id="p0-moderation-note" role="status" aria-live="polite" hidden></div>
+        </div>
         <div class="status-log-panel">
           <div class="panel-head">
             <div>

@@ -165,7 +165,7 @@ local function jsonEscape(s)
     s = tostring(s or "")
     s = s:gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r'):gsub('\t', '\\t')
     -- Remaining C0 control chars and DEL are invalid raw JSON.
-    s = s:gsub('[\0-\8\11\12\14-\31\127]', function(c)
+    s = s:gsub('[%z\1-\8\11\12\14-\31\127]', function(c)
         return string.format('\\u%04x', string.byte(c))
     end)
     return s
@@ -193,6 +193,70 @@ local function logEvent(eventType, dataJson)
         f:write(payload)
         f:close()
     end)
+end
+
+local moderation = {}
+
+function moderation.clean(value)
+    return tostring(value or ""):gsub("[|%c<>]", ""):sub(1, 120)
+end
+
+function moderation.log(action, pid, name, beammp, reason)
+    -- Text fields are untrusted: do not put IP addresses in the event stream.
+    local function public(value)
+        return moderation.clean(value):gsub("[%x:%.]*[%.:][%x:%.]+", "[redacted]")
+    end
+    logEvent("moderation", string.format('{"action":"%s","pid":%s,"name":"%s","beammp":"%s","reason":"%s"}',
+        jsonEscape(action), pid and tostring(pid) or "null", jsonEscape(public(name)),
+        jsonEscape(tostring(beammp or ""):match("^%d+$") or ""), jsonEscape(public(reason))))
+end
+
+function moderation.matches(entry, ids)
+    if type(entry) ~= "table" then return false end
+    local beammp = type(entry.beammp) == "string" and entry.beammp or ""
+    local current = type(ids.beammp) == "string" and ids.beammp or ""
+    if beammp ~= "" and current ~= "" then return beammp == current end
+    local ip = type(entry.ip) == "string" and entry.ip or ""
+    local currentIp = type(ids.ip) == "string" and ids.ip or ""
+    return ip ~= "" and currentIp ~= "" and ip == currentIp
+end
+
+function ke_onPlayerAuth(name, role, isGuest, identifiers)
+    local ids = type(identifiers) == "table" and identifiers or {}
+    local f = io.open(PLUGIN_DIR .. "/moderation.json", "r")
+    if not f then return 0 end
+    local content = f:read("*a")
+    f:close()
+    local ok, data = pcall(Util.JsonDecode, content)
+    if not ok or type(data) ~= "table" then return 0 end
+    if type(data.bans) == "table" then
+        for _, entry in ipairs(data.bans) do
+            if type(entry) == "table" and moderation.matches(entry, ids) then
+                local expires = tonumber(entry["until"]) or 0
+                if expires == 0 or expires > os.time() then
+                    local reason = moderation.clean(entry.reason)
+                    local message = "Banned: " .. reason
+                    if expires > 0 then
+                        local dateOk, date = pcall(os.date, "!%Y-%m-%d %H:%M:%S UTC", expires)
+                        if dateOk and date then message = message .. " (until " .. date .. ")" end
+                    end
+                    moderation.log("ban_denied", nil, name, ids.beammp, reason)
+                    return message
+                end
+            end
+        end
+    end
+    local rank = type(role) == "string" and role:lower() or ""
+    if data.whitelist_enabled == true and rank ~= "admin" and rank ~= "moderator" and rank ~= "owner" then
+        if type(data.whitelist) == "table" then
+            for _, entry in ipairs(data.whitelist) do
+                if moderation.matches(entry, ids) then return 0 end
+            end
+        end
+        moderation.log("whitelist_denied", nil, name, ids.beammp, "Whitelist only")
+        return "Whitelist only"
+    end
+    return 0
 end
 
 local function logIncident(pid, kind, detail, otherPid)
@@ -495,8 +559,9 @@ local function writePlayersJson()
     local players = MP.GetPlayers() or {}
     local rows = {}
     for pid, name in pairs(players) do
-        rows[#rows + 1] = string.format('{"id":%d,"name":"%s"}',
-            tonumber(pid) or 0, jsonEscape(name))
+        local ids = MP.GetPlayerIdentifiers(tonumber(pid)) or {}
+        rows[#rows + 1] = string.format('{"id":%d,"name":"%s","beammp":"%s","ip":"%s"}',
+            tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp), jsonEscape(ids.ip))
     end
     table.sort(rows)
     local tmp = PLAYERS_FILE .. ".tmp"
@@ -3679,7 +3744,18 @@ local function processCommandLine(line)
     line = tostring(line or ""):gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if line == "" then return end
 
-    if line == "ROLL_CAR" then
+    if line:match("^ADMIN|KICK|") then
+        local rawPid, reason = line:match("^ADMIN|KICK|(%d+)|(.*)$")
+        local pid = tonumber(rawPid)
+        local players = MP.GetPlayers() or {}
+        if pid and pid >= 0 and pid < 2147483648 and (players[pid] or players[tostring(pid)]) then
+            local name = players[pid] or players[tostring(pid)]
+            local ids = MP.GetPlayerIdentifiers(pid) or {}
+            reason = moderation.clean(reason)
+            MP.DropPlayer(pid, reason)
+            moderation.log("kick", pid, name, ids.beammp, reason)
+        end
+    elseif line == "ROLL_CAR" then
         startRollOnly()
     elseif line:match("^SET_TIME|") then
         local requested = validTime(line:match("^SET_TIME|(.+)$"))
@@ -4330,6 +4406,7 @@ function ke_onInit()
     -- A command file left over from the previous process must not replay.
     os.remove(CMD_FILE)
     os.remove(CMD_FILE .. ".processing")
+    MP.RegisterEvent("onPlayerAuth", "ke_onPlayerAuth")
     MP.RegisterEvent("onChatMessage", "ke_onChatMessage")
     MP.RegisterEvent("onConsoleInput", "ke_onConsoleInput")
     MP.RegisterEvent("onVehicleReset", "ke_onVehicleReset")

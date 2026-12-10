@@ -538,6 +538,11 @@ def _audit(conn, username, action, detail):
                   if not isinstance(detail, str) else detail))
 
 
+def audit_action(username, action, detail):
+    with _DB_LOCK, _connect(_RBAC_DB_PATH) as conn:
+        _audit(conn, username, action, detail)
+
+
 def _response_error(message, status=400):
     return jsonify({'success': False, 'error': str(message)}), status
 
