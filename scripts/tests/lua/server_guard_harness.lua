@@ -14,8 +14,8 @@ local identities = {
 MP = {
   RegisterEvent = function() end,
   CreateEventTimer = function() end,
-  GetPlayers = function() return {} end,
-  GetPlayerCount = function() return 0 end,
+  GetPlayers = function() return { [0] = "Player0" } end,
+  GetPlayerCount = function() return 1 end,
   GetPlayerName = function(pid) return "Player" .. tostring(pid) end,
   SendChatMessage = function(pid, msg) sent[#sent + 1] = tostring(msg) end,
   TriggerClientEvent = function() end,
@@ -129,6 +129,35 @@ ke_onTick()
 local state = io.open("/tmp/kunetska_events_state.json", "r")
 report("tick_timer_call_runs", state ~= nil)
 if state then state:close() end
+
+-- 5. A finish in the first five seconds is rejected; the same finish after
+-- six seconds is recorded. This uses the real /race and tick path.
+os.remove("/tmp/kunetska_events_state.json")
+ke_onChatMessage(0, "Player0", "/race")
+local early = nil
+for _ = 1, 200 do
+  advance(1)
+  local ok = pcall(ke_onTick)
+  if not ok then break end
+  sent = {}
+  pcall(ke_onArrived, 0, "")
+  for _, msg in ipairs(sent) do
+    if msg:find("слишком близко", 1, true) then early = msg break end
+  end
+  if early then break end
+end
+report("early_finish_rejected", early ~= nil, early or "no message")
+
+if early then
+  advance(6)
+  sent = {}
+  pcall(ke_onArrived, 0, "")
+  local finished = false
+  for _, msg in ipairs(sent) do
+    if msg:find("1 МЕСТО", 1, true) then finished = true end
+  end
+  report("normal_finish_recorded", finished)
+end
 
 results_text = table.concat(lines, "\n")
 results_fail = failures
