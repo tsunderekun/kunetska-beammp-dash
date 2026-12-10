@@ -26,7 +26,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Notifications](en/notifications.md) | Generic webhook, Discord, Telegram, proxy and limits |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.7](en/releases/v1.1.7.md) | Moderation mutes and limits |
+| [Release v1.1.8](en/releases/v1.1.8.md) | Notification spool and CI |
 
 ## Russian
 
@@ -40,7 +40,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, прокси и лимиты |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.7](releases/v1.1.7.md) | Муты и лимиты модерации |
+| [Релиз v1.1.8](releases/v1.1.8.md) | Очередь уведомлений и CI |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
@@ -60,6 +60,7 @@ Design notes are Russian only:
 
 ## Earlier releases
 
+- [v1.1.7, English](en/releases/v1.1.7.md) · [v1.1.7, Russian](releases/v1.1.7.md)
 - [v1.1.6, English](en/releases/v1.1.6.md) · [v1.1.6, Russian](releases/v1.1.6.md)
 - [v1.1.5, English](en/releases/v1.1.5.md) · [v1.1.5, Russian](releases/v1.1.5.md)
 - [v1.1.4, English](en/releases/v1.1.4.md) · [v1.1.4, Russian](releases/v1.1.4.md)

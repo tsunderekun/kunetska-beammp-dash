@@ -3916,7 +3916,7 @@ def api_mods_updates():
     return jsonify(mod_versions.check_updates(
         mod_versions.bundle_version(SERVER_MODS_DIR),
         os.path.join(_DASHBOARD_DIR, 'data', 'mod_updates.json'),
-        refresh=request.args.get('refresh') == '1'))
+        refresh=request.args.get('refresh') == '1', proxy=notifier.proxy()))
 
 @app.route('/api/events/players')
 def api_events_players():

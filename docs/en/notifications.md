@@ -92,6 +92,8 @@ Credentials go in the URL: `socks5h://user:pass@host:port`. The panel does not u
 
 The queue is bounded to 500 events. One worker sends at a time, with `min_interval` between requests. Temporary failures (429, 5xx, timeouts) are retried with backoff; 401/403/404 are terminal. The card shows queue size, sent, failed, last success and last error.
 
+Queued events are also written to `dashboard/data/notify_spool.ndjson`. After a dashboard restart, unsent events are re-queued; successful and terminal entries are removed, transient failures stay for the next attempt. Delivery is at-least-once: a crash between send and removal can duplicate a message.
+
 Player join/leave events are buffered for 5 minutes by default and sent as one digest; set the digest to `0` to send each event immediately. Crashes are deduplicated for 10 minutes, and the next message includes the number of suppressed crashes. Race finishes are sent once from `race_end` with the final standings.
 
 The test button sends `Kunetska notification test` through the selected mode. It uses the same proxy and payload builder as normal events.

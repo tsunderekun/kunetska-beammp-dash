@@ -96,7 +96,7 @@ Mods and plugins are enabled and disabled as a list. You can upload a `.zip`, ma
 
 Map and mod previews come from zip mods, stock maps and cars. If there is no image, an SVG placeholder is shown. The preview cache lives in `dashboard/cache/previews/` and is not committed.
 
-The mod list also shows `version`, `author` and `title` from `info.json` when the zip provides them; `KunetskaEvents` falls back to `bundle_version`. The “Check updates” button asks GitHub Releases for `tsunderekun/kunetska-beammp-dash` (6-hour cache) and compares the tag with the local bundle. It never downloads or installs anything.
+The mod list also shows `version`, `author` and `title` from `info.json` when the zip provides them; `KunetskaEvents` falls back to `bundle_version`. The “Check updates” button asks GitHub Releases for `tsunderekun/kunetska-beammp-dash` (6-hour cache) and compares the tag with the local bundle. The request uses the notification proxy when one is configured. It never downloads or installs anything.
 
 ### Local music
 

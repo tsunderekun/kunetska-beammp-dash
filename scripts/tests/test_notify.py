@@ -146,6 +146,68 @@ class NotifyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.notifier.save({'crash_dedup_seconds': 86401})
 
+    def test_spool_delivery_and_retry(self):
+        self.notifier.save({'enabled': True, 'url': 'https://example.test/secret', 'secret': 'private'})
+        self.assertFalse(self.notifier.emit('player.join', {}))
+        self.assertEqual(self.notifier.status()['spooled'], 0)
+        for response, remaining in [((True, 200, None, None), 0),
+                                    ((False, 401, 'HTTP 401', None), 0),
+                                    ((False, 500, 'HTTP 500', None), 1)]:
+            self.assertTrue(self.notifier.emit('race.start', {'track': 'West'}))
+            item = self.notifier.queue.get_nowait()
+            with open(self.notifier.spool_path, encoding='utf-8') as source:
+                lines = source.read()
+            self.assertNotIn('private', lines)
+            self.assertNotIn('example.test', lines)
+            entry = json.loads(lines.splitlines()[-1])
+            self.assertRegex(entry['id'], r'^[0-9a-f]{16}$')
+            with patch.object(self.notifier, '_send', return_value=response), patch.object(notify.time, 'sleep'):
+                self.notifier._deliver(*item)
+            self.assertEqual(self.notifier.status()['spooled'], remaining)
+
+    def test_spool_restart_filter_and_corruption(self):
+        self.notifier.save({'enabled': True, 'url': 'https://example.test/hook'})
+        self.notifier.emit('race.start', {'track': 'A'})
+        self.notifier.emit('race.finish', {'track': 'B'})
+        with open(self.notifier.spool_path, encoding='utf-8') as source:
+            first = source.readline()
+        with open(self.notifier.spool_path, 'a', encoding='utf-8') as output:
+            output.write(first + 'not json\n')
+        self.notifier.save({'events': {'race.finish': False}})
+        with patch.object(notify.threading.Thread, 'start'):
+            restored = notify.Notifier(self.notifier.path)
+        self.assertEqual(restored.status()['spooled'], 1)
+        self.assertEqual(restored.queue.get_nowait()[:2], ('race.start', {'track': 'A'}))
+        with open(restored.spool_path, encoding='utf-8') as source:
+            self.assertEqual(len(source.readlines()), 1)
+
+    def test_spool_cap_and_full_queue(self):
+        self.notifier.save({'enabled': True, 'url': 'https://example.test/hook'})
+        for index in range(501):
+            self.assertEqual(self.notifier.emit('race.start', {'index': index}), index < 500)
+        with open(self.notifier.spool_path, encoding='utf-8') as source:
+            entries = [json.loads(line) for line in source]
+        self.assertEqual(len(entries), 500)
+        self.assertEqual(entries[0]['data']['index'], 1)
+        self.assertEqual(entries[-1]['data']['index'], 500)
+        self.assertEqual(len({item['id'] for item in entries}), 500)
+        with patch.object(notify.threading.Thread, 'start'):
+            restored = notify.Notifier(self.notifier.path)
+        self.assertEqual(restored.queue.qsize(), 500)
+        self.assertEqual(restored.queue.get_nowait()[1]['index'], 1)
+
+    def test_spool_path_override_and_missing_destination(self):
+        custom = os.path.join(self.temp.name, 'custom.ndjson')
+        with patch.dict(os.environ, {'KUNETSKA_NOTIFY_SPOOL': custom}):
+            notifier = notify.Notifier(self.notifier.path, start=False)
+            self.assertEqual(notifier.spool_path, custom)
+            self.assertEqual(notify.Notifier(self.notifier.path, start=False, spool_path='explicit').spool_path, 'explicit')
+            notifier.save({'enabled': True})
+            notifier.emit('race.start', {})
+            with patch.object(notify.threading.Thread, 'start'):
+                restored = notify.Notifier(notifier.path)
+            self.assertEqual(restored.status()['spooled'], 0)
+
 
 class NotifyApiTests(unittest.TestCase):
     def test_admin_and_audit(self):

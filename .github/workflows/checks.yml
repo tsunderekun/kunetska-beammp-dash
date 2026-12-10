@@ -1,0 +1,28 @@
+name: Checks
+
+on: [push, pull_request]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: pip install -r dashboard/requirements.txt lupa luaparser
+      - run: python scripts/check_lua_limits.py
+      - run: python -m unittest discover -s scripts/tests -v
+      - run: python -m py_compile dashboard/*.py
+      - name: Validate JSON
+        run: |
+          python -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in glob.glob('dashboard/static/i18n/*.json') + ['plugins/server/KunetskaEvents/modules.json']]"
+      - name: Check JavaScript
+        run: |
+          node --check dashboard/static/js/p0.js
+          node --check dashboard/static/js/i18n.js
+          python -c "from pathlib import Path; s=Path('dashboard/templates/index.html').read_text(encoding='utf-8'); Path('/tmp/kunetska-inline.js').write_text(s.split('<script>', 1)[1].split('</script>', 1)[0], encoding='utf-8')"
+          node --check /tmp/kunetska-inline.js

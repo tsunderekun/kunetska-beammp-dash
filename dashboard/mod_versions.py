@@ -3,9 +3,15 @@ import json
 import os
 import re
 import time
-import urllib.request
 import zipfile
 from datetime import datetime, timezone
+
+try:
+    from . import proxy
+except ImportError:
+    import proxy
+
+_proxy = proxy
 
 MAX_INFO_BYTES = 256 * 1024
 CACHE_SECONDS = 6 * 60 * 60
@@ -74,7 +80,7 @@ def parse_version(value):
     return tuple(map(int, match.groups())) if match else None
 
 
-def check_updates(local, cache_path, refresh=False):
+def check_updates(local, cache_path, refresh=False, proxy=''):
     now = time.time()
     result = None
     if not refresh:
@@ -92,11 +98,13 @@ def check_updates(local, cache_path, refresh=False):
     if result is None:
         checked_at = datetime.fromtimestamp(now, timezone.utc).isoformat()
         try:
-            req = urllib.request.Request(
+            status, _, body = _proxy.request(
                 'https://api.github.com/repos/' + DEFAULT_REPO + '/releases/latest',
-                headers={'User-Agent': 'KunetskaBeamMPDashboard', 'Accept': 'application/vnd.github+json'})
-            with urllib.request.urlopen(req, timeout=5) as response:
-                payload = json.loads(response.read(MAX_INFO_BYTES + 1).decode('utf-8'))
+                headers={'User-Agent': 'KunetskaBeamMPDashboard', 'Accept': 'application/vnd.github+json'},
+                timeout=5, proxy=proxy)
+            if status != 200 or len(body) > MAX_INFO_BYTES:
+                raise ValueError('unavailable release')
+            payload = json.loads(body.decode('utf-8'))
             latest = payload.get('tag_name')
             if not isinstance(latest, str) or not latest or len(latest) > 80:
                 raise ValueError('invalid release tag')

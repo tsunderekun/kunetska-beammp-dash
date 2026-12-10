@@ -4,10 +4,12 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import math
 import os
 import queue
 import re
+import secrets
 import tempfile
 import threading
 import time
@@ -297,8 +299,9 @@ def build_request(settings, event, data, text=None, test=False, server=None):
 
 
 class Notifier:
-    def __init__(self, path, server=None, start=True):
+    def __init__(self, path, server=None, start=True, spool_path=None):
         self.path = path
+        self.spool_path = spool_path or os.environ.get('KUNETSKA_NOTIFY_SPOOL') or os.path.join(os.path.dirname(path), 'notify_spool.ndjson')
         self.server = server or {'name': 'Kunetska', 'version': ''}
         self.lock = threading.RLock()
         self.send_lock = threading.Lock()
@@ -307,8 +310,86 @@ class Notifier:
         self.last_send = 0
         self.last_crash = None
         self.crash_count = 0
+        self.spool = self._read_spool()
         if start:
+            with self.lock:
+                try:
+                    settings = self._load()
+                    destination = (bool(settings['telegram']['bot_token'] and settings['telegram']['chat_id'])
+                                   if settings['mode'] == 'telegram' else bool(settings['url']))
+                    pending = [item for item in self.spool if destination and settings['enabled']
+                               and self._allowed(settings, item['event'])]
+                    if pending != self.spool:
+                        self._write_spool(pending)
+                    for item in pending:
+                        self.queue.put_nowait((item['event'], item['data'], item['text'], item['id']))
+                except (OSError, ValueError, TypeError):
+                    logging.getLogger(__name__).warning('Could not restore notification spool')
             threading.Thread(target=self._worker, daemon=True, name='notify-worker').start()
+
+    @staticmethod
+    def _allowed(settings, event):
+        if event == 'player.digest':
+            return settings['events'].get('player.join') or settings['events'].get('player.leave')
+        return settings['events'].get(event, False)
+
+    def _read_spool(self):
+        items, ids = [], set()
+        corrupt = False
+        try:
+            with open(self.spool_path, encoding='utf-8') as source:
+                for line in source:
+                    try:
+                        item = json.loads(line)
+                        if (not isinstance(item, dict) or set(item) != {'id', 'event', 'data', 'text'}
+                                or not isinstance(item['id'], str) or not re.fullmatch(r'[0-9a-f]{16}', item['id'])
+                                or not isinstance(item['event'], str) or not isinstance(item['data'], dict)
+                                or not (item['text'] is None or isinstance(item['text'], str))
+                                or item['id'] in ids):
+                            raise ValueError('Invalid spool entry')
+                        ids.add(item['id'])
+                        items.append(item)
+                        if len(items) > 500:
+                            ids.remove(items.pop(0)['id'])
+                            corrupt = True
+                    except (ValueError, TypeError):
+                        corrupt = True
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeError):
+            corrupt = True
+        if corrupt:
+            logging.getLogger(__name__).warning('Invalid or oversized notification spool; entries skipped')
+            try:
+                self._write_spool(items)
+            except OSError:
+                pass
+        return items
+
+    def _write_spool(self, items):
+        directory = os.path.dirname(os.path.abspath(self.spool_path))
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix='.notify-spool-')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as output:
+                for item in items:
+                    output.write(json.dumps(item, ensure_ascii=False, separators=(',', ':')) + '\n')
+            os.replace(tmp, self.spool_path)
+            self.spool = items
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def _append_spool(self, item):
+        line = json.dumps(item, ensure_ascii=False, separators=(',', ':')) + '\n'
+        if len(self.spool) >= 500:
+            logging.getLogger(__name__).warning('Notification spool full; dropping oldest entry')
+            self._write_spool(self.spool[-499:] + [item])
+        else:
+            os.makedirs(os.path.dirname(os.path.abspath(self.spool_path)), exist_ok=True)
+            with open(self.spool_path, 'a', encoding='utf-8') as output:
+                output.write(line)
+            self.spool.append(item)
 
     def _load(self):
         settings = copy.deepcopy(DEFAULTS)
@@ -364,15 +445,17 @@ class Notifier:
 
     def status(self):
         with self.lock:
-            return dict(self.health, queue_size=self.queue.qsize())
+            return dict(self.health, queue_size=self.queue.qsize(), spooled=len(self.spool))
+
+    def proxy(self):
+        with self.lock:
+            return self._load().get('proxy', '')
 
     def emit(self, event, data, text=None):
         try:
             with self.lock:
                 settings = self._load()
-                allowed = settings['events'].get(event, False)
-                if event == 'player.digest':
-                    allowed = settings['events'].get('player.join') or settings['events'].get('player.leave')
+                allowed = self._allowed(settings, event)
                 if not settings['enabled'] or not allowed:
                     return False
                 data = copy.deepcopy(data)
@@ -382,10 +465,11 @@ class Notifier:
                         self.crash_count += 1
                         return False
                     data.setdefault('recent_count', self.crash_count + 1)
-                    self.queue.put_nowait((event, data, text))
+                item = {'id': secrets.token_hex(8), 'event': event, 'data': data, 'text': text}
+                self._append_spool(item)
+                if event == 'server.crash':
                     self.last_crash, self.crash_count = now, 0
-                else:
-                    self.queue.put_nowait((event, data, text))
+                self.queue.put_nowait((event, data, text, item['id']))
             return True
         except (queue.Full, OSError, ValueError, TypeError):
             return False
@@ -441,7 +525,7 @@ class Notifier:
             result['error'] = error
         return result
 
-    def _deliver(self, event, data, text):
+    def _deliver(self, event, data, text, item_id=None):
         for attempt in range(4):
             success, status, error, retry = self._send(event, data, text)
             if success or status not in (0, 429) and status < 500 or attempt == 3:
@@ -452,6 +536,8 @@ class Notifier:
                 delay = (2, 10, 30)[attempt]
             time.sleep(delay)
         with self.lock:
+            if item_id and (success or status not in (0, 429) and status < 500):
+                self._write_spool([item for item in self.spool if item['id'] != item_id])
             self.health['sent' if success else 'failed'] += 1
             if success:
                 self.health['last_success'] = datetime.now(timezone.utc).isoformat()
