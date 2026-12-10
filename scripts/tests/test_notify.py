@@ -79,12 +79,12 @@ class NotifyTests(unittest.TestCase):
                 'reason': 'finished', 'results': [{'name': 'Bob', 'place': None, 'disq': True},
                 {'name': 'Ann', 'place': 1, 'time': 12, 'penalty_sec': 2, 'score': 5}]}
         rich = notify.format_event('race.finish', data, 'ru')
-        self.assertEqual(rich['title'], 'Заезд завершён')
+        self.assertEqual(rich['title'], 'Спринт · West')
         self.assertEqual(rich['color'], 0xF2B632)
-        self.assertIn('🥇 Ann', rich['text'])
-        self.assertIn('penalty 2', rich['text'])
-        self.assertIn('DSQ', rich['text'])
+        self.assertIn('🥇 Ann · 12.0 · +2с · 5 очк.', rich['text'])
+        self.assertIn('• Bob · DSQ', rich['text'])
         self.assertIn('Победитель', [f['name'] for f in rich['fields']])
+        self.assertIn('Финиш', [f['value'] for f in rich['fields'] if f['name'] == 'Причина'])
         self.assertEqual(notify.format_event('server.start', {}, 'en')['title'], 'Server started')
         self.assertEqual(notify.format_event('backup', {'ok': False})['color'], 0xE5484D)
 

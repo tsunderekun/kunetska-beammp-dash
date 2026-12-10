@@ -93,6 +93,34 @@ LABELS = {'Version': 'Версия', 'Players': 'Игроки', 'Format': 'Фо�
           'Winner': 'Победитель', 'Participants': 'Участники', 'Reason': 'Причина',
           'Size': 'Размер', 'Player': 'Игрок', 'Kind': 'Тип', 'Action': 'Действие',
           'Recent count': 'Недавние сбои', 'Name': 'Имя', 'Error': 'Ошибка', 'Race': 'Заезд'}
+FORMAT_LABELS = {
+    'sprint': ('Sprint', 'Спринт'), 'rally': ('Rally', 'Ралли'), 'drag': ('Drag', 'Драг'),
+    'derby': ('Derby', 'Дерби'), 'heat_final': ('Heat final', 'Хит+финал'),
+    'figure8': ('Figure 8', 'Восьмёрка')}
+REASON_LABELS = {
+    'all finished': ('All finished', 'Все финишировали'),
+    'finished': ('Finished', 'Финиш'), 'timeout': ('Timeout', 'Таймаут'),
+    'stopped': ('Stopped', 'Остановлен')}
+
+
+def _format_seconds(value):
+    try:
+        total = float(value)
+    except (TypeError, ValueError):
+        return ''
+    if total <= 0:
+        return ''
+    minutes = int(total // 60)
+    seconds = total - minutes * 60
+    return ('%d:%04.1f' % (minutes, seconds)) if minutes else ('%.1f' % seconds)
+
+
+def _label(mapping, raw, language):
+    key = str(raw or '').lower()
+    pair = mapping.get(key)
+    if pair:
+        return pair[1 if language == 'ru' else 0]
+    return str(raw or '')
 
 
 def format_event(event, data, language='en', server=None, text=None):
@@ -129,8 +157,12 @@ def format_event(event, data, language='en', server=None, text=None):
                 lines.append('%s %s (%s/%s)' % (sign, player.get('name', ''), online, maximum))
         body = '\n'.join(lines)
     elif event in ('race.start', 'race.finish'):
-        add('Format', data.get('format'))
-        add('Track', data.get('track'))
+        fmt = _label(FORMAT_LABELS, data.get('format'), language)
+        track = str(data.get('track') or '')
+        if event == 'race.finish' and (fmt or track):
+            title = ' · '.join(x for x in (fmt, track) if x)
+        add('Format', fmt)
+        add('Track', track)
         if event == 'race.finish':
             results = [r for r in data.get('results', []) if isinstance(r, dict)]
             results.sort(key=lambda r: (not isinstance(r.get('place'), (int, float)), r.get('place') or 999999))
@@ -139,17 +171,26 @@ def format_event(event, data, language='en', server=None, text=None):
                 place = r.get('place')
                 marker = {1: '🥇', 2: '🥈', 3: '🥉'}.get(place, str(place) + '.' if place else '•')
                 status = 'DSQ' if r.get('disq') or r.get('dsq') else ('DNF' if not place or r.get('dnf') else '')
-                details = [str(r.get('name', '')), status]
-                for key, prefix in (('time', ''), ('penalty_sec', 'penalty '), ('score', 'score ')):
-                    if r.get(key) is not None:
-                        details.append(prefix + str(r[key]))
+                if status:
+                    details = [str(r.get('name', '')), status]
+                else:
+                    details = [str(r.get('name', ''))]
+                    time_text = _format_seconds(r.get('time'))
+                    if time_text:
+                        details.append(time_text)
+                    penalty = r.get('penalty_sec') or 0
+                    if penalty:
+                        details.append(('+%ss' if language == 'en' else '+%sс') % penalty)
+                    score = r.get('score') or 0
+                    if score:
+                        details.append(('%s pts' if language == 'en' else '%s очк.') % score)
                 lines.append(marker + ' ' + ' · '.join(x for x in details if x))
             body = '\n'.join(lines)
             winner = next((r for r in results if r.get('place') == 1 and not r.get('disq') and not r.get('dsq')), None)
             add('Winner', winner.get('name') if winner else None)
         add('Participants', data.get('participants'))
         if event == 'race.finish':
-            add('Reason', data.get('reason'))
+            add('Reason', _label(REASON_LABELS, data.get('reason'), language))
     elif event == 'backup':
         add('Name', data.get('name'))
         add('Size', data.get('size'))
