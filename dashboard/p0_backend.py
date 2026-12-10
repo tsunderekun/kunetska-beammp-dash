@@ -540,6 +540,9 @@ def _audit(conn, username, action, detail):
 
 def audit_action(username, action, detail):
     with _DB_LOCK, _connect(_RBAC_DB_PATH) as conn:
+        conn.execute('CREATE TABLE IF NOT EXISTS audit ('
+                     'id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, user TEXT, '
+                     'action TEXT, detail TEXT)')
         _audit(conn, username, action, detail)
 
 

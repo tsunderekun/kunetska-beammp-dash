@@ -18,6 +18,8 @@ An admin can add panel-only users with roles at System → Access → Users. The
 
 The main page shows whether the process is alive, who is online, the current map and race phase, uptime, and CPU, RAM and disk usage.
 
+A separate “Load” card draws CPU, RAM and player sparklines for the last 30 minutes. The sampler writes one point every 10 seconds to `dashboard/data/metrics.db` and keeps 24 hours; the API is `GET /api/p0/metrics?minutes=30`, available to viewers. There is no external chart library: the lines are inline SVG.
+
 ### Players and moderation
 
 The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason; `admin` can ban for a number of minutes or permanently, add to the whitelist and unban. The IP is returned only to `admin`.

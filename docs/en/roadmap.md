@@ -54,6 +54,7 @@ Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for cont
 - [x] **Analytics v1.** Sessions, 7/30 retention, incidents per race, win rate, formats, leaders, clean races. Without new tables and instrumentation.
 - [x] **Incident timeline.** Time, `race_id`, player, kind, details. Without video.
 - [x] **EN localization, part 1.** Dashboard navigation RU/EN, the choice is saved. Forms, tables, HUD, server chat and docs stay in Russian.
+- [x] **Resource history.** CPU, RAM and player samples every 10 s for 24 h; 30-minute sparklines in Status. No external chart library.
 
 ## Not building
 

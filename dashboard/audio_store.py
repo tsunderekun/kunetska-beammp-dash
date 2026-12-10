@@ -106,7 +106,7 @@ class AudioStore:
 
     def rebuild(self):
         with _LOCK:
-            tracks = sorted(self._load(), key=lambda t: (t['added_at'], t['id']))
+            tracks = sorted(self._load(), key=lambda t: (t.get('order', 0), t['added_at'], t['id']))
             if not tracks:
                 changed = os.path.exists(self.zip_path)
                 if changed:
@@ -180,7 +180,8 @@ class AudioStore:
                         dest.write(chunk)
                 record = {'id': ident, 'title': (str(title or '').strip() or os.path.splitext(original)[0])[:120],
                           'target': target, 'stored_name': ident + '.' + ext, 'original_name': original,
-                          'ext': ext, 'size': size, 'added_at': datetime.now(timezone.utc).isoformat()}
+                          'ext': ext, 'size': size, 'added_at': datetime.now(timezone.utc).isoformat(),
+                          'order': max((t.get('order', 0) for t in tracks), default=0) + 1}
                 self._save(retained + [record])
             except Exception:
                 if os.path.exists(path):

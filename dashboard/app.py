@@ -23,6 +23,11 @@ from flask import Flask, render_template, request, jsonify, send_from_directory,
 from werkzeug.exceptions import HTTPException
 
 try:
+    from . import mod_versions
+except ImportError:
+    import mod_versions
+
+try:
     import PAM  # Debian/Ubuntu python3-pam (PyPAM)
 except Exception:
     PAM = None
@@ -376,6 +381,8 @@ def dashboard_error_handler(exc):
         pass
     if request.path.startswith(('/api/audio/', '/api/notify/')):
         return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error'}), 500
+    if request.path.startswith('/api/p0/'):
+        return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error', 'details': {}}), 500
     return jsonify({'error': 'Internal server error'}), 500
 
 BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
@@ -906,7 +913,8 @@ def _build_mod_preview_record(zip_path, zip_stem):
         if icons:
             icon = _pick_valid_member(
                 zf, infos_by_lower, icons + thumbs + vehicles, MOD_PREVIEW_MAX_BYTES)
-        return {'auto': auto, 'thumb': auto, 'icon': icon or auto}
+        return {'auto': auto, 'thumb': auto, 'icon': icon or auto,
+                'mod_info': mod_versions.extract_info(zf)}
 
 
 def _build_mod_preview_index():
@@ -932,7 +940,8 @@ def _build_mod_preview_index():
                 record = _build_mod_preview_record(
                     zip_path, os.path.splitext(name)[0])
             except Exception:
-                record = {'auto': None, 'thumb': None, 'icon': None}
+                record = {'auto': None, 'thumb': None, 'icon': None,
+                          'mod_info': {'version': '', 'author': '', 'title': ''}}
             record['mtime_ns'] = st.st_mtime_ns
             record['size'] = st.st_size
             record['mtime'] = st.st_mtime
@@ -1379,6 +1388,14 @@ def _feature_availability():
     }
 
 
+def _status_metrics():
+    proc = get_server_process()
+    if not proc['running']:
+        return {'cpu': 0, 'mem_mb': 0, 'players': 0}
+    players, _ = _player_count()
+    return {'cpu': proc['cpu'], 'mem_mb': proc['memory_mb'], 'players': players}
+
+
 @app.route('/api/status')
 def api_status():
     proc = get_server_process()
@@ -1648,9 +1665,13 @@ def list_mods_in_dir(directory, is_enabled=True, preview_index=None):
                 p = os.path.join(directory, f)
                 st = os.stat(p)
                 record = (preview_index or {}).get((directory, f)) or {}
+                info = dict(record.get('mod_info') or mod_versions.read_zip_info(p))
+                if f.lower() == 'kunetskaevents.zip' and not info['version']:
+                    info['version'] = mod_versions.bundle_version(SERVER_MODS_DIR)
                 has_preview = bool(record.get('auto'))
                 items.append({
                     'name': f,
+                    **info,
                     'size': st.st_size,
                     'size_str': format_size(st.st_size),
                     'mtime': datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M'),
@@ -3886,6 +3907,16 @@ def api_events_status():
         'pool_count': pool_count,
     })
 
+
+@app.route('/api/mods/updates')
+def api_mods_updates():
+    if user_role(session.get('user')) not in ('admin', 'operator'):
+        return jsonify({'success': False, 'error': 'Operator or admin role required'}), 403
+    return jsonify(mod_versions.check_updates(
+        mod_versions.bundle_version(SERVER_MODS_DIR),
+        os.path.join(_DASHBOARD_DIR, 'data', 'mod_updates.json'),
+        refresh=request.args.get('refresh') == '1'))
+
 @app.route('/api/events/players')
 def api_events_players():
     players, updated, fresh = _read_players_file()
@@ -4596,7 +4627,8 @@ try:
 except ImportError:
     from notify import Notifier
 
-notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DASHBOARD_DIR, 'data', 'notify.json')))
+notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DASHBOARD_DIR, 'data', 'notify.json')),
+                    server={'name': 'Kunetska', 'version': mod_versions.bundle_version(SERVER_MODS_DIR) or 'dev'})
 
 
 def _notify_watch():
@@ -4773,6 +4805,54 @@ def api_audio_clear():
         return jsonify(success=True, empty=result['empty'])
     except AudioError as exc:
         return _audio_error(exc)
+
+
+try:
+    from .metrics import MetricsStore
+except ImportError:
+    from metrics import MetricsStore
+
+metrics_store = MetricsStore(os.path.join(_DASHBOARD_DIR, 'data', 'metrics.db'))
+
+
+@app.get('/api/p0/metrics')
+def api_metrics():
+    raw = request.args.get('minutes', '30')
+    try:
+        if not re.fullmatch(r'[0-9]+', raw):
+            raise ValueError('Invalid minutes')
+        result = metrics_store.read(int(raw))
+    except ValueError:
+        return jsonify(success=False, error='minutes must be an integer from 5 to 1440',
+                       code='invalid_minutes', details={}), 400
+    return jsonify(success=True, **result)
+
+
+def _metrics_sampler():
+    while True:
+        try:
+            metrics_store.add(**_status_metrics())
+        except Exception:
+            try:
+                app.logger.exception('Metrics sample failed')
+            except Exception:
+                pass
+        time.sleep(10)
+
+
+_metrics_thread_lock = threading.Lock()
+_metrics_thread = None
+
+
+def _start_metrics_sampler():
+    global _metrics_thread
+    with _metrics_thread_lock:
+        if _metrics_thread is None or not _metrics_thread.is_alive():
+            _metrics_thread = threading.Thread(target=_metrics_sampler, daemon=True, name='metrics-sampler')
+            _metrics_thread.start()
+
+
+_start_metrics_sampler()
 
 
 if __name__ == '__main__':

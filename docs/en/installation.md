@@ -31,7 +31,7 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 ## What install.sh does
 
 1. Installs the packages `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Copies the dashboard to `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, templates, static files (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` and previews), `vendor/tomli` for Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` and `scripts/verify_ui.py`.
+2. Copies the dashboard to `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, templates, static files (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` and previews), `vendor/tomli` for Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` and `scripts/verify_ui.py`.
 3. Creates a virtual environment with `--system-site-packages` so the system `python3-pam` is visible, then installs the dependencies.
 4. Copies the server mod to `Resources/Server/KunetskaEvents/`: `main.lua` and `modules.json`. The installer does not create `modules.runtime`: the dashboard writes it.
 5. Builds the client zip from `scripts`, `lua`, `art`, `ui` and `settings` into `Resources/Client/KunetskaEvents.zip`. No audio is bundled. A separate `KunetskaMusic.zip` is built by the dashboard when tracks are uploaded.
@@ -63,6 +63,7 @@ The installer copies code over the old directory and does not delete accumulated
 | `DASHBOARD_DIR/data/bundle_snapshots/` | manual snapshots of `main.lua`, `modules.json`, `settings.txt` and the client zip |
 | `DASHBOARD_DIR/data/audio/` | uploaded music files and `manifest.json` |
 | `DASHBOARD_DIR/data/notify.json` | notification URL, token, proxy and event switches |
+| `DASHBOARD_DIR/data/metrics.db` | CPU, RAM and player samples for the last 24 hours |
 | `DASHBOARD_DIR/.dashboard_secret` | session secret |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | module runtime flags, written by the dashboard |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |

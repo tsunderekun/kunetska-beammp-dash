@@ -99,7 +99,8 @@ class NotifyApiTests(unittest.TestCase):
                 with patch.object(module, 'local_user_exists', return_value=False), patch.object(module, 'user_role', return_value='viewer'):
                     self.assertEqual(client.get('/api/notify/status').status_code, 403)
                 import sqlite3
-                db = sqlite3.connect(env['KUNETSKA_DB_PATH'])
+                from dashboard import p0_backend
+                db = sqlite3.connect(p0_backend._RBAC_DB_PATH)
                 try:
                     actions = [row[0] for row in db.execute('SELECT action FROM audit')]
                 finally:

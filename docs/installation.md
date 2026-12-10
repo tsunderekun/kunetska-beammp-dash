@@ -31,7 +31,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 ## Что делает install.sh
 
 1. Ставит пакеты `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
+2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
 4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
 5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`. Аудио туда не входит. Отдельный `KunetskaMusic.zip` собирает панель, когда в неё загружают треки.
@@ -63,6 +63,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
 | `DASHBOARD_DIR/data/audio/` | загруженные треки и `manifest.json` |
 | `DASHBOARD_DIR/data/notify.json` | URL уведомлений, токен, прокси и переключатели событий |
+| `DASHBOARD_DIR/data/metrics.db` | сэмплы CPU, RAM и игроков за последние 24 часа |
 | `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
