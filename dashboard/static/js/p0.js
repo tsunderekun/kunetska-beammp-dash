@@ -49,6 +49,7 @@
     bundleSnapshots: [],
     modules: [],
     moduleRevision: '',
+    bundleVersion: '',
     historyModuleEnabled: true,
     modulePresets: [],
     racePresets: [],
@@ -1242,13 +1243,13 @@
         '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="Выбрать ' + p0Esc(module.name || module.id) + '">' : '') + '</td>' +
         '<td><strong>' + p0Esc(({core: p0T('Ядро'), race: p0T('Заезды'), time: p0T('Время суток'), powerups: p0T('Бонусы и свободная езда'), hud: p0T('HUD и интерфейс клиента'), history: p0T('История и статистика'), admin: p0T('Управление и доступ')})[module.id] || module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
         '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
-        '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? 'в составе 1.1.0' : (module.version || '—')) + '</td>' +
+        '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? 'в составе ' + (state.bundleVersion || module.version) : (module.version || '—')) + '</td>' +
         '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + stateLabel + '</span></td>' +
         '<td><span class="p0-module-health" data-health="' + p0Esc(healthState) + '">' + p0Esc(health) + '</span></td>' +
         '<td class="p0-module-deps" title="' + p0Esc('Зависимости: ' + requires) + '">' + p0Esc(({dashboard_reload: 'Сразу в панели', server_restart: 'Перезапуск сервера', server_restart_and_client_reconnect: 'Перезапуск сервера и переподключение клиентов'})[module.restart_policy] || module.restart_policy || '—') + '</td>' +
         '<td class="p0-actions">' + (canToggle ?
           (admin ? '<button type="button" class="btn btn-sm" data-p0-action="module-toggle" data-id="' + p0Esc(module.id) + '" data-action="' + action + '">' + (module.enabled ? 'Выключить' : 'Включить') + '</button>' : '<span class="p0-dim">Только чтение</span>') :
-          '<span class="p0-dim"' + (module.id === 'core' ? '' : ' title="runtime gating not implemented yet"') + '>' + (module.optional === false ? 'Всегда включён' : 'Нет переключателя') + '</span>') +
+          '<span class="p0-dim">' + (module.optional === false ? 'Всегда включён' : 'Нет переключателя') + '</span>') +
         '</td>' +
         '</tr>';
     }).join('');
@@ -1694,8 +1695,9 @@
         var health = values[1];
         p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
         state.moduleRevision = data.revision || '';
+        state.bundleVersion = (data.registry && data.registry.bundle_version) || '';
         var revision = $('p0-modules-revision');
-        if (revision) { revision.textContent = 'Bundle 1.1.0'; revision.title = data.revision || 'Revision недоступна'; }
+        if (revision) { var bundleVersion = data.registry && data.registry.bundle_version; revision.textContent = bundleVersion ? 'Bundle ' + bundleVersion : 'Bundle неизвестен'; revision.title = data.revision || 'Revision недоступна'; }
         var pending = $('p0-modules-pending');
         if (pending) pending.hidden = !data.pending_restart;
         var healthNote = $('p0-modules-health');

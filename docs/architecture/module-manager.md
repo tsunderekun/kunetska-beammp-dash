@@ -8,7 +8,8 @@
 
 - `powerups` переключается и применяется после рестарта BeamMP.
 - `history` гейтится сразу, без рестарта: ingest останавливается, History-эндпоинты дают 409.
-- `time`, `hud`, `race` и `admin` помечены «Всегда включён»: `disable` возвращает 400 `module_not_optional`.
+- `time` и `hud` переключаются и применяются после рестарта BeamMP и переподключения клиентов: `time=0` выключает синхронизацию и команды времени, `hud=0` убирает авто-добавление лидерборда. Подробности — в [contracts/modules-runtime.md](../contracts/modules-runtime.md).
+- `race` и `admin` помечены «Всегда включён»: `disable` возвращает 400 `module_not_optional`.
 - `client_bundle_changed` и `reconnect_required` всегда `false`: toggle не пересобирает клиентский zip.
 - Отдельного `/preview` и одноразового `confirm_token` нет. UI показывает диалог подтверждения, backend заново читает манифест и проверяет зависимости и optional в момент записи.
 - Журнал транзакции хранится в SQLite (`modules_recovery_status`, `modules_recovery_journal`), отдельного `module-toggle.json` нет.
