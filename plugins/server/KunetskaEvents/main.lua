@@ -2527,7 +2527,7 @@ function ke_onSendPos(playerID, data)
     if raw == "NONE" or raw == "" then
         local pending = state.pending_random_race
         state.pending_random_race = nil
-        if pending and pending.proposal and state.finish then
+        if pending and state.finish then
             broadcast("Случайный финиш не выбран — стартуем с текущей точкой.")
             startRace(pending.allow_repair, pending.radius, pending.random_start, pending.derby)
         else
@@ -4601,7 +4601,7 @@ function ke_onTick(playerID)
         and os.time() > state.pending_random_race.deadline then
         local pr = state.pending_random_race
         state.pending_random_race = nil
-        if pr.proposal and state.finish then
+        if state.finish then
             broadcast("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.")
             startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby)
         else
