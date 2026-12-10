@@ -123,10 +123,25 @@
     }
 
     .sub {
-      margin: 0 0 20px;
+      margin: 0 0 14px;
       font-size: 12.5px;
       line-height: 1.5;
       color: var(--text-muted);
+    }
+
+    .access-hint {
+      margin: 0 0 18px;
+      padding: 10px 12px;
+      background: rgba(59, 130, 246, 0.08);
+      border-left: 3px solid var(--accent);
+      color: #b6c2d9;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .access-hint code {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #dbeafe;
     }
 
     .error {
@@ -171,9 +186,49 @@
     }
     input::placeholder { color: var(--text-dim); }
 
+    .pw-wrap { position: relative; }
+    .pw-wrap input { padding-right: 78px; }
+    .pw-toggle {
+      position: absolute;
+      top: 50%;
+      right: 4px;
+      transform: translateY(-50%);
+      width: auto;
+      min-height: 34px;
+      margin: 0;
+      padding: 6px 9px;
+      background: transparent;
+      border: 0;
+      color: var(--text-muted);
+      font-family: var(--font);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0;
+      text-transform: none;
+      cursor: pointer;
+    }
+    .pw-toggle:hover {
+      background: transparent;
+      border: 0;
+      color: var(--text);
+    }
+    .pw-toggle:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .caps-hint {
+      margin-top: -4px;
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: #fbbf24;
+    }
+    .caps-hint[hidden] { display: none; }
+
     button {
       margin-top: 4px;
       width: 100%;
+      min-height: 44px;
       padding: 11px 14px;
       background: var(--accent-hover);
       border: 1px solid var(--accent);
@@ -194,6 +249,12 @@
     button:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
+    }
+
+    @media (max-width: 640px) {
+      input { font-size: 16px; }
+      button[type="submit"] { min-height: 44px; }
+      .pw-toggle { min-height: 40px; font-size: 12px; }
     }
 
     @media (max-width: 420px) {
@@ -219,7 +280,8 @@
     <div class="card-body">
       <div class="eyebrow">Авторизация</div>
       <h1>Вход в панель</h1>
-      <p class="sub">Доступ для администраторов сервера.</p>
+      <p class="sub">Логин и пароль — от системной учётной записи Linux. Проверка идёт через PAM, доступ есть только у пользователей из allowlist панели.</p>
+      <div class="access-hint">Если пароль верный, но входа нет, проверьте, что пользователь добавлен в <code>DASHBOARD_ALLOWED_USERS</code>. По умолчанию разрешён только <code>ladmin</code>.</div>
 
       {% if error %}
       <div class="error" role="alert">{{ error }}</div>
@@ -232,11 +294,45 @@
         </div>
         <div class="field">
           <label for="password">Пароль</label>
-          <input id="password" type="password" name="password" autocomplete="current-password" required>
+          <div class="pw-wrap">
+            <input id="password" type="password" name="password" autocomplete="current-password" required>
+            <button class="pw-toggle" id="togglePassword" type="button" aria-controls="password" aria-pressed="false" aria-label="Показать пароль">Показать</button>
+          </div>
+          <div class="caps-hint" id="capsHint" role="status" hidden>Включён Caps Lock — проверьте регистр пароля.</div>
         </div>
         <button type="submit">Войти</button>
       </form>
     </div>
   </main>
+  <script>
+    (function () {
+      var password = document.getElementById('password');
+      var toggle = document.getElementById('togglePassword');
+      var caps = document.getElementById('capsHint');
+      if (!password) return;
+
+      function updateCaps(event) {
+        if (!caps || !event || typeof event.getModifierState !== 'function') return;
+        caps.hidden = !event.getModifierState('CapsLock');
+      }
+
+      password.addEventListener('keydown', updateCaps);
+      password.addEventListener('keyup', updateCaps);
+      password.addEventListener('blur', function () {
+        if (caps) caps.hidden = true;
+      });
+
+      if (toggle) {
+        toggle.addEventListener('click', function () {
+          var show = password.type === 'password';
+          password.type = show ? 'text' : 'password';
+          toggle.textContent = show ? 'Скрыть' : 'Показать';
+          toggle.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+          toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+          password.focus();
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

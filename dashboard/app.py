@@ -1230,7 +1230,7 @@ def login():
         locked = _login_lock_remaining(ip)
 
         if locked:
-            error = f'Слишком много попыток. Попробуй через {locked} сек.'
+            error = f'Слишком много попыток. Повторите через {locked} сек.'
         elif username not in DASHBOARD_ALLOWED_USERS:
             _record_login_failure(ip)
             error = 'Неверный логин или пароль.'
