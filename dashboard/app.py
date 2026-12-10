@@ -4826,7 +4826,7 @@ def api_notify():
         return jsonify(success=True, **notifier.status())
     if request.path.endswith('/test'):
         result = notifier.test()
-        audit_action(session.get('user'), 'notify.test', {'success': result['success'], 'status': result['status']})
+        audit_action(session.get('user'), 'notify.test', {'success': result['success'], 'results': result['results']})
         result['status'] = notifier.status()
         return jsonify(result)
     if request.method == 'GET':
@@ -4834,8 +4834,8 @@ def api_notify():
     data = request.get_json(silent=True)
     try:
         settings = notifier.save(data)
-    except (ValueError, TypeError):
-        return jsonify(success=False, error='Invalid notification settings', code='invalid_settings'), 400
+    except (ValueError, TypeError) as exc:
+        return jsonify(success=False, error=str(exc), code='invalid_settings'), 400
     audit_action(session.get('user'), 'notify.settings', {'updated': True})
     return jsonify(success=True, settings=settings, status=notifier.status())
 

@@ -3734,29 +3734,30 @@
           <p class="p0-note">Пустые поля URL, секрета и токена сохраняют прежние значения.</p>
           <form id="p0-notify-form" class="p0-notify-form">
             <label><input id="p0-notify-enabled" type="checkbox" data-p0-min-role="admin" disabled> Включить уведомления</label>
-            <label class="p0-field"><span>Режим</span><select id="p0-notify-mode" class="input-field" data-p0-min-role="admin" disabled><option value="generic">Generic JSON</option><option value="discord">Discord</option><option value="telegram">Telegram</option></select></label>
             <label class="p0-field"><span>Язык уведомлений</span><select id="p0-notify-language" class="input-field" data-p0-min-role="admin" disabled><option value="en" data-i18n-skip>English</option><option value="ru" data-i18n-skip>Русский</option><option value="de" data-i18n-skip>Deutsch</option><option value="es" data-i18n-skip>Español</option><option value="pt-br" data-i18n-skip>Português (BR)</option><option value="fr" data-i18n-skip>Français</option><option value="pl" data-i18n-skip>Polski</option></select></label>
             <label class="p0-field"><span>Прокси</span><input id="p0-notify-proxy" class="input-field" placeholder="http://, https://, socks5://, socks5h://" data-i18n-skip data-p0-min-role="admin" disabled></label>
-            <div id="p0-notify-webhook" class="p0-notify-fields">
+            <div id="p0-notify-generic" class="p0-notify-fields">
+              <label><input id="p0-notify-generic-enabled" type="checkbox" data-p0-min-role="admin" disabled> Generic webhook</label>
               <label class="p0-field"><span>URL вебхука</span><input id="p0-notify-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label>
               <span id="p0-notify-url-hint" class="p0-note" data-i18n-skip></span>
-            </div>
-            <div id="p0-notify-generic" class="p0-notify-fields">
               <label class="p0-field"><span>Секрет HMAC</span><input id="p0-notify-secret" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label><span id="p0-notify-secret-hint" class="p0-note"></span>
             </div>
-            <div id="p0-notify-discord" class="p0-notify-fields" hidden>
+            <div id="p0-notify-discord" class="p0-notify-fields">
+              <label><input id="p0-notify-discord-enabled" type="checkbox" data-p0-min-role="admin" disabled> Discord</label>
+              <label class="p0-field"><span>URL вебхука Discord</span><input id="p0-notify-discord-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label><span id="p0-notify-discord-url-hint" class="p0-note" data-i18n-skip></span>
               <label class="p0-field"><span>Имя Discord</span><input id="p0-notify-username" class="input-field" data-p0-min-role="admin" disabled></label>
               <label class="p0-field"><span>URL аватара</span><input id="p0-notify-avatar" class="input-field" data-p0-min-role="admin" disabled></label>
               <label class="p0-field"><span>ID темы</span><input id="p0-notify-thread" class="input-field" data-p0-min-role="admin" disabled></label>
             </div>
-            <div id="p0-notify-telegram" class="p0-notify-fields" hidden>
+            <div id="p0-notify-telegram" class="p0-notify-fields">
+              <label><input id="p0-notify-telegram-enabled" type="checkbox" data-p0-min-role="admin" disabled> Telegram</label>
               <label class="p0-field"><span>Токен бота</span><input id="p0-notify-token" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label><span id="p0-notify-token-hint" class="p0-note"></span>
               <label class="p0-field"><span>ID чата</span><input id="p0-notify-chat" class="input-field" data-p0-min-role="admin" disabled></label>
               <label class="p0-field"><span>Формат сообщения</span><select id="p0-notify-parse" class="input-field" data-p0-min-role="admin" disabled><option value="HTML" data-i18n-skip>HTML</option><option value="MarkdownV2" data-i18n-skip>MarkdownV2</option><option value="">Обычный текст</option></select></label>
               <label><input id="p0-notify-silent" type="checkbox" data-p0-min-role="admin" disabled> Без звука</label>
               <label><input id="p0-notify-preview" type="checkbox" data-p0-min-role="admin" disabled> Отключить предпросмотр ссылок</label>
             </div>
-            <label class="p0-field"><span>Таймаут (сек)</span><input id="p0-notify-timeout" type="number" min="0" step="any" class="input-field" data-p0-min-role="admin" disabled></label>
+            <label class="p0-field"><span>Таймаут (сек)</span><input id="p0-notify-timeout" type="number" min="1" step="1" class="input-field" data-p0-min-role="admin" disabled></label>
             <label class="p0-field"><span>Минимальный интервал (сек)</span><input id="p0-notify-interval" type="number" min="0" step="any" class="input-field" data-p0-min-role="admin" disabled></label>
             <label class="p0-field"><span>Дайджест игроков (сек)</span><input id="p0-notify-digest" type="number" min="0" max="3600" value="0" class="input-field" aria-describedby="p0-notify-digest-hint" data-p0-min-role="admin" disabled><small id="p0-notify-digest-hint" class="p0-note">0 — сразу, 300 — дайджест 5 минут</small></label>
             <label class="p0-field"><span>Дедупликация крашей (сек)</span><input id="p0-notify-crash-dedup" type="number" min="0" max="86400" value="0" class="input-field" aria-describedby="p0-notify-crash-dedup-hint" data-p0-min-role="admin" disabled><small id="p0-notify-crash-dedup-hint" class="p0-note">подавлять повторные краши</small></label>

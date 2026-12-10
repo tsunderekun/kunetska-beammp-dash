@@ -20,7 +20,7 @@ class NotifyTests(unittest.TestCase):
 
     def test_generic_signature(self):
         settings = copy.deepcopy(notify.DEFAULTS)
-        settings.update(url='https://example.test/hook', secret='private')
+        settings['targets']['generic'].update(enabled=True, url='https://example.test/hook', secret='private')
         _, headers, body = notify.build_request(settings, 'race.start', {'a': 1})
         self.assertEqual(headers['X-Kunetska-Signature'], 'sha256=' + hmac.new(b'private', body, hashlib.sha256).hexdigest())
         self.assertEqual(json.loads(body)['event'], 'race.start')
@@ -39,15 +39,17 @@ class NotifyTests(unittest.TestCase):
 
     def test_discord_and_telegram_payloads(self):
         settings = copy.deepcopy(notify.DEFAULTS)
-        settings.update(mode='discord', url='https://example.test/hook')
+        settings['targets']['discord'].update(enabled=True, url='https://example.test/hook')
         url, _, body = notify.build_request(settings, 'x' * 500, {}, 'z' * 8000, True)
         payload = json.loads(body)
         self.assertIn('wait=true', url)
         self.assertEqual(payload['allowed_mentions'], {'parse': []})
         self.assertEqual(len(payload['embeds'][0]['title']), 256)
         self.assertEqual(len(payload['embeds'][0]['description']), 4096)
-        settings['mode'] = 'telegram'
-        settings['telegram'].update(bot_token='secret', chat_id='42')
+        settings['targets']['telegram'].update(enabled=True, bot_token='secret', chat_id='42')
+        requests = notify.build_requests(settings, 'test', {})
+        self.assertEqual([r['target'] for r in requests], ['discord', 'telegram'])
+        settings['targets']['discord']['enabled'] = False
         url, _, body = notify.build_request(settings, 'x', {}, '<&>' * 2000)
         payload = json.loads(body)
         self.assertTrue(url.endswith('/sendMessage'))
@@ -56,22 +58,26 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(payload['link_preview_options'], {'is_disabled': True})
 
     def test_mask_filter_and_round_trip(self):
-        masked = self.notifier.save({'enabled': True, 'url': 'https://example.test/secret', 'secret': 'abc',
+        masked = self.notifier.save({'enabled': True, 'targets': {'generic': {'enabled': True, 'url': 'https://example.test/secret', 'secret': 'abc'},
+                                     'discord': {'url': 'https://example.test/discord'},
+                                     'telegram': {'bot_token': 'token123', 'chat_id': '123'}},
                                      'proxy': 'socks5h://user:pass@example.test:1080',
-                                     'telegram': {'token': 'token123', 'chat_id': '123'}})
-        self.assertNotIn('secret', masked)
-        self.assertNotIn('secret', json.dumps(masked['telegram']))
-        self.assertTrue(masked['telegram']['token_set'])
+                                     })
+        self.assertNotIn('token123', json.dumps(masked))
+        self.assertEqual(masked['targets']['telegram']['bot_token'], '••••••••')
         self.assertTrue(masked['proxy_set'])
         self.assertEqual(masked['proxy'], '')
-        self.notifier.save(dict(masked, url='', secret='', proxy='', telegram=dict(masked['telegram'], token='')))
-        self.assertEqual(self.notifier._load()['telegram']['bot_token'], 'token123')
+        self.notifier.save(masked)
+        self.notifier.save({'targets': {'generic': {'url': ''}}})
+        self.assertEqual(self.notifier._load()['targets']['telegram']['bot_token'], 'token123')
+        self.assertEqual(self.notifier._load()['targets']['discord']['url'], 'https://example.test/discord')
+        self.assertEqual(self.notifier._load()['targets']['generic']['secret'], 'abc')
         self.assertEqual(self.notifier._load()['proxy'], 'socks5h://user:pass@example.test:1080')
         self.assertTrue(self.notifier.emit('race.start', {}))
         self.assertFalse(self.notifier.emit('player.join', {}))
 
     def test_retry_and_terminal(self):
-        self.notifier.save({'url': 'https://example.test/hook', 'min_interval': 0})
+        self.notifier.save({'targets': {'generic': {'enabled': True, 'url': 'https://example.test/hook'}}, 'min_interval': 0})
         with patch.object(notify.proxy, 'request', side_effect=[(429, {'Retry-After': '7'}, b''), (500, {}, b''), (200, {}, b'')]) as request, patch.object(notify.time, 'sleep') as sleep:
             self.notifier._deliver('race.start', {}, None)
             self.assertEqual(request.call_count, 3)
@@ -83,7 +89,7 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(self.notifier.status()['failed'], 1)
 
     def test_synchronous_test(self):
-        self.notifier.save({'url': 'https://example.test/hook', 'mode': 'discord', 'min_interval': 0})
+        self.notifier.save({'targets': {'discord': {'enabled': True, 'url': 'https://example.test/hook'}}, 'min_interval': 0})
         with patch.object(notify.proxy, 'request', return_value=(200, {}, b'{}')) as request:
             self.assertTrue(self.notifier.test()['success'])
             self.assertIn('wait=true', request.call_args.args[0])
@@ -114,6 +120,7 @@ class NotifyTests(unittest.TestCase):
         for language in LANGUAGES:
             with self.subTest(language=language):
                 settings = copy.deepcopy(notify.DEFAULTS)
+                settings['targets']['generic'].update(enabled=True, url='https://example.test/hook')
                 settings['language'] = language
                 notify._validate(settings)
                 self.assertEqual(self.notifier.save({'language': language})['language'], language)
@@ -153,20 +160,22 @@ class NotifyTests(unittest.TestCase):
 
     def test_rich_payloads_and_limits(self):
         settings = copy.deepcopy(notify.DEFAULTS)
-        settings.update(mode='discord', url='https://example.test/hook')
+        settings['targets']['discord'].update(enabled=True, url='https://example.test/hook')
         _, _, body = notify.build_request(settings, 'race.start', {'track': 'x' * 9000, 'format': 'f'})
         embed = json.loads(body)['embeds'][0]
         self.assertEqual(embed['color'], 0x3E63DD)
         self.assertLessEqual(sum(len(f['name']) + len(f['value']) for f in embed['fields']) + len(embed['title']) + len(embed['description']) + len(embed['footer']['text']), 6000)
         self.assertTrue(all(len(f['value']) <= 1024 for f in embed['fields']))
-        settings['mode'] = 'telegram'
+        settings['targets']['discord']['enabled'] = False
+        settings['targets']['telegram']['enabled'] = True
         for mode, expected in [('HTML', '&lt;&amp;&gt;'), ('MarkdownV2', r'\_\*\[')]:
-            settings['telegram']['parse_mode'] = mode
+            settings['targets']['telegram']['parse_mode'] = mode
             _, _, body = notify.build_request(settings, 'player.join', {'name': '<&>_*[' * 2000}, text='<&>_*[')
             message = json.loads(body)['text']
             self.assertLessEqual(len(message), 4096)
             self.assertIn(expected, message)
-        settings['mode'] = 'generic'
+        settings['targets']['telegram']['enabled'] = False
+        settings['targets']['generic']['enabled'] = True
         _, _, body = notify.build_request(settings, 'player.join', {'name': 'Ann'})
         self.assertEqual(json.loads(body)['fields'][0]['value'], 'Ann')
         self.assertIn('title', json.loads(body))
@@ -175,7 +184,7 @@ class NotifyTests(unittest.TestCase):
         rich = notify.format_event('player.digest', {'joins': [{'name': 'Ann', 'online': 3, 'max': 16}],
                                   'leaves': [{'name': 'Bob', 'online': 2, 'max': 16}]})
         self.assertEqual(rich['text'], '+ Ann (3/16)\n- Bob (2/16)')
-        self.notifier.save({'enabled': True, 'crash_dedup_seconds': 600})
+        self.notifier.save({'enabled': True, 'targets': {'generic': {'enabled': True, 'url': 'https://example.test/hook'}}, 'crash_dedup_seconds': 600})
         with patch.object(notify.time, 'monotonic', side_effect=[100, 101, 701]):
             self.assertTrue(self.notifier.emit('server.crash', {}))
             self.assertFalse(self.notifier.emit('server.crash', {}))
@@ -187,7 +196,7 @@ class NotifyTests(unittest.TestCase):
 
     def test_old_settings_and_validation(self):
         with open(self.notifier.path, 'w', encoding='utf-8') as output:
-            json.dump({'enabled': True, 'telegram': {'chat_id': '1'}}, output)
+            json.dump({'enabled': False, 'telegram': {'chat_id': '1', 'bot_token': 'token'}, 'mode': 'telegram'}, output)
         settings = self.notifier.settings()
         self.assertEqual(settings['language'], 'en')
         self.assertEqual(settings['player_digest_seconds'], 300)
@@ -197,8 +206,49 @@ class NotifyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.notifier.save({'crash_dedup_seconds': 86401})
 
+    def test_migration_all_modes(self):
+        for mode in ('generic', 'discord', 'telegram'):
+            with self.subTest(mode=mode):
+                old = {'enabled': True, 'mode': mode, 'url': 'https://example.test/hook', 'secret': 'secret',
+                       'discord': {'username': 'Bot'}, 'telegram': {'bot_token': 'token', 'chat_id': '123'}, 'unknown': 1}
+                with open(self.notifier.path, 'w', encoding='utf-8') as output:
+                    json.dump(old, output)
+                settings = self.notifier._load()
+                self.assertEqual([n for n, t in settings['targets'].items() if t['enabled']], [mode])
+                self.assertEqual(settings['targets']['telegram']['bot_token'], 'token')
+                self.notifier.save({})
+                with open(self.notifier.path, encoding='utf-8') as source:
+                    self.assertNotIn('unknown', json.load(source))
+
+    def test_partial_delivery_and_restore(self):
+        self.notifier.save({'enabled': True, 'min_interval': 0, 'targets': {
+            'discord': {'enabled': True, 'url': 'https://example.test/hook'},
+            'telegram': {'enabled': True, 'bot_token': 'token', 'chat_id': '123'}}})
+        self.notifier.emit('race.start', {})
+        item = self.notifier.queue.get_nowait()
+        responses = [(False, 401, 'HTTP 401', None)] + [(False, 500, 'HTTP 500', None)] * 4
+        with patch.object(self.notifier, '_send', side_effect=responses), patch.object(notify.time, 'sleep'):
+            self.notifier._deliver(*item)
+        self.assertEqual(self.notifier.spool[0]['done'], ['discord'])
+        with patch.object(notify.threading.Thread, 'start'):
+            restored = notify.Notifier(self.notifier.path)
+        with patch.object(restored, '_send', return_value=(True, 200, None, None)) as send:
+            restored._deliver(*restored.queue.get_nowait())
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args.args[0]['target'], 'telegram')
+        self.assertEqual(restored.status()['spooled'], 0)
+
+    def test_multi_target_test_results(self):
+        self.notifier.save({'targets': {'discord': {'enabled': True, 'url': 'https://example.test/hook'},
+                                      'telegram': {'enabled': True, 'bot_token': 'token', 'chat_id': '123'}}})
+        with patch.object(self.notifier, '_send', side_effect=[(True, 200, None, None), (False, 401, 'HTTP 401', None)]):
+            result = self.notifier.test()
+        self.assertFalse(result['success'])
+        self.assertTrue(result['results']['discord']['success'])
+        self.assertEqual(result['results']['telegram']['status'], 401)
+
     def test_spool_delivery_and_retry(self):
-        self.notifier.save({'enabled': True, 'url': 'https://example.test/secret', 'secret': 'private'})
+        self.notifier.save({'enabled': True, 'targets': {'generic': {'enabled': True, 'url': 'https://example.test/secret', 'secret': 'private'}}})
         self.assertFalse(self.notifier.emit('player.join', {}))
         self.assertEqual(self.notifier.status()['spooled'], 0)
         for response, remaining in [((True, 200, None, None), 0),
@@ -217,7 +267,7 @@ class NotifyTests(unittest.TestCase):
             self.assertEqual(self.notifier.status()['spooled'], remaining)
 
     def test_spool_restart_filter_and_corruption(self):
-        self.notifier.save({'enabled': True, 'url': 'https://example.test/hook'})
+        self.notifier.save({'enabled': True, 'targets': {'generic': {'enabled': True, 'url': 'https://example.test/hook'}}})
         self.notifier.emit('race.start', {'track': 'A'})
         self.notifier.emit('race.finish', {'track': 'B'})
         with open(self.notifier.spool_path, encoding='utf-8') as source:
@@ -233,7 +283,7 @@ class NotifyTests(unittest.TestCase):
             self.assertEqual(len(source.readlines()), 1)
 
     def test_spool_cap_and_full_queue(self):
-        self.notifier.save({'enabled': True, 'url': 'https://example.test/hook'})
+        self.notifier.save({'enabled': True, 'targets': {'generic': {'enabled': True, 'url': 'https://example.test/hook'}}})
         for index in range(501):
             self.assertEqual(self.notifier.emit('race.start', {'index': index}), index < 500)
         with open(self.notifier.spool_path, encoding='utf-8') as source:
@@ -253,8 +303,8 @@ class NotifyTests(unittest.TestCase):
             notifier = notify.Notifier(self.notifier.path, start=False)
             self.assertEqual(notifier.spool_path, custom)
             self.assertEqual(notify.Notifier(self.notifier.path, start=False, spool_path='explicit').spool_path, 'explicit')
-            notifier.save({'enabled': True})
-            notifier.emit('race.start', {})
+            with self.assertRaisesRegex(ValueError, 'at least one'):
+                notifier.save({'enabled': True})
             with patch.object(notify.threading.Thread, 'start'):
                 restored = notify.Notifier(notifier.path)
             self.assertEqual(restored.status()['spooled'], 0)
@@ -272,11 +322,11 @@ class NotifyApiTests(unittest.TestCase):
                 with client.session_transaction() as session:
                     session['user'] = 'tester'
                 with patch.object(module, 'local_user_exists', return_value=False), patch.object(module, 'user_role', return_value='admin'):
-                    response = client.post('/api/notify/settings', json={'url': 'https://example.test/hook', 'language': 'ru', 'player_digest_seconds': 5, 'crash_dedup_seconds': 42, 'telegram': {'token': 'test-token', 'parse_mode': 'MarkdownV2'}})
+                    response = client.post('/api/notify/settings', json={'targets': {'discord': {'enabled': True, 'url': 'https://example.test/hook'}, 'telegram': {'bot_token': 'test-token', 'parse_mode': 'MarkdownV2'}}, 'language': 'ru', 'player_digest_seconds': 5, 'crash_dedup_seconds': 42})
                     self.assertEqual(response.status_code, 200)
-                    self.assertTrue(response.json['settings']['telegram']['token_set'])
+                    self.assertEqual(response.json['settings']['targets']['telegram']['bot_token'], '••••••••')
                     self.assertEqual(response.json['settings']['language'], 'ru')
-                    self.assertEqual(response.json['settings']['telegram']['parse_mode'], 'MarkdownV2')
+                    self.assertEqual(response.json['settings']['targets']['telegram']['parse_mode'], 'MarkdownV2')
                     self.assertIn('queue_size', response.json['status'])
                     with patch.object(notify.proxy, 'request', return_value=(200, {}, b'{}')):
                         response = client.post('/api/notify/test')

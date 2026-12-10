@@ -22,12 +22,13 @@ except ImportError:
     import proxy
 
 
-DEFAULTS = {'enabled': False, 'mode': 'generic', 'url': '', 'secret': '', 'proxy': '',
+DEFAULTS = {'enabled': False, 'proxy': '',
             'timeout': 10, 'min_interval': 2.0, 'language': 'en',
             'player_digest_seconds': 300, 'crash_dedup_seconds': 600,
-            'discord': {'username': 'Kunetska', 'avatar_url': '', 'thread_id': ''},
-            'telegram': {'bot_token': '', 'chat_id': '', 'parse_mode': 'HTML',
-                         'disable_notification': False, 'disable_web_page_preview': True},
+            'targets': {'generic': {'enabled': False, 'url': '', 'secret': ''},
+                        'discord': {'enabled': False, 'url': '', 'username': 'Kunetska', 'avatar_url': '', 'thread_id': ''},
+                        'telegram': {'enabled': False, 'bot_token': '', 'chat_id': '', 'parse_mode': 'HTML',
+                                     'disable_notification': False, 'disable_web_page_preview': True}},
             'events': {'server.start': True, 'server.stop': True, 'server.restart': True,
                        'server.crash': True, 'player.join': False, 'player.leave': False,
                        'player.digest': True, 'player.kick': False, 'player.ban': False,
@@ -57,15 +58,26 @@ def _merge(target, changes, path=''):
         else:
             if not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 for c in value):
                 raise ValueError('Invalid string setting')
-            if value or path + key not in ('url', 'secret', 'proxy', 'telegram.bot_token'):
-                target[key] = value
+            if path + key in ('proxy', 'targets.generic.url', 'targets.generic.secret', 'targets.discord.url', 'targets.telegram.bot_token') and value in ('', '••••••••'):
+                continue
+            target[key] = value
+
+
+def _known_fields(template, values):
+    if not isinstance(values, dict):
+        return values
+    return {key: _known_fields(template[key], value) if isinstance(template[key], dict) else value
+            for key, value in values.items() if key in template}
 
 
 def _validate(settings):
-    if settings['mode'] not in ('generic', 'discord', 'telegram'):
-        raise ValueError('Invalid mode')
-    for key in ('url', 'proxy'):
-        value = settings[key]
+    targets = settings['targets']
+    if settings['enabled'] and not any(t['enabled'] for t in targets.values()):
+        raise ValueError('Enable at least one notification target')
+    for name, fields in (('generic', ('url',)), ('discord', ('url',)), ('telegram', ('bot_token', 'chat_id'))):
+        if targets[name]['enabled'] and any(not targets[name][field] for field in fields):
+            raise ValueError('Missing required fields for ' + name)
+    for key, value in (('url', targets['generic']['url']), ('url', targets['discord']['url']), ('proxy', settings['proxy'])):
         if value:
             parsed = urlsplit(value)
             schemes = ('http', 'https', 'socks5', 'socks5h') if key == 'proxy' else ('http', 'https')
@@ -73,7 +85,7 @@ def _validate(settings):
                 raise ValueError('Invalid URL')
     if settings['language'] not in LANGUAGES:
         raise ValueError('Invalid language')
-    if settings['telegram']['parse_mode'] not in ('HTML', 'MarkdownV2', ''):
+    if targets['telegram']['parse_mode'] not in ('HTML', 'MarkdownV2', ''):
         raise ValueError('Invalid Telegram parse mode')
 
 
@@ -286,18 +298,17 @@ def _telegram_text(rich, mode):
     return render(lo)
 
 
-def build_request(settings, event, data, text=None, test=False, server=None):
+def _build_target(settings, mode, event, data, text=None, test=False, server=None):
     timestamp = datetime.now(timezone.utc).isoformat()
     rich = format_event(event, data, settings.get('language', 'en'), server, text)
     headers = {'Content-Type': 'application/json'}
-    mode = settings['mode']
+    options = settings['targets'][mode]
     if mode == 'generic':
-        url = settings['url']
+        url = options['url']
         payload = {'event': event, 'timestamp': timestamp, 'server': server or {'name': 'Kunetska', 'version': ''},
                    'data': data, **rich}
     elif mode == 'discord':
-        options = settings['discord']
-        url = settings['url']
+        url = options['url']
         query = {'wait': 'true' if test else 'false'}
         if options['thread_id']:
             query['thread_id'] = options['thread_id']
@@ -318,16 +329,32 @@ def build_request(settings, event, data, text=None, test=False, server=None):
         if options['avatar_url']:
             payload['avatar_url'] = options['avatar_url']
     else:
-        options = settings['telegram']
         url = 'https://api.telegram.org/bot%s/sendMessage' % options['bot_token']
         payload = {'chat_id': options['chat_id'], 'text': _telegram_text(rich, options['parse_mode']), 'parse_mode': options['parse_mode'],
                    'disable_notification': options['disable_notification'],
                    'link_preview_options': {'is_disabled': options['disable_web_page_preview']}}
     body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    if mode == 'generic' and settings['secret']:
-        headers['X-Kunetska-Signature'] = 'sha256=' + hmac.new(settings['secret'].encode(), body, hashlib.sha256).hexdigest()
+    if mode == 'generic' and options['secret']:
+        headers['X-Kunetska-Signature'] = 'sha256=' + hmac.new(options['secret'].encode(), body, hashlib.sha256).hexdigest()
         headers['X-Kunetska-Event'] = event
     return url, headers, body
+
+
+def build_requests(settings, event, data, text=None, test=False, server=None):
+    requests = []
+    for name in ('generic', 'discord', 'telegram'):
+        if settings['targets'][name]['enabled']:
+            url, headers, body = _build_target(settings, name, event, data, text, test, server)
+            requests.append({'target': name, 'url': url, 'body': body, 'headers': headers})
+    return requests
+
+
+def build_request(settings, event, data, text=None, test=False, server=None):
+    requests = build_requests(settings, event, data, text, test, server)
+    if not requests:
+        return None
+    request = requests[0]
+    return request['url'], request['headers'], request['body']
 
 
 class Notifier:
@@ -339,6 +366,8 @@ class Notifier:
         self.send_lock = threading.Lock()
         self.queue = queue.Queue(maxsize=500)
         self.health = {'sent': 0, 'failed': 0, 'last_success': None, 'last_error': None}
+        self.target_health = {name: {'sent': 0, 'failed': 0, 'last_success': None, 'last_error': None}
+                              for name in DEFAULTS['targets']}
         self.last_send = 0
         self.last_crash = None
         self.crash_count = 0
@@ -347,14 +376,13 @@ class Notifier:
             with self.lock:
                 try:
                     settings = self._load()
-                    destination = (bool(settings['telegram']['bot_token'] and settings['telegram']['chat_id'])
-                                   if settings['mode'] == 'telegram' else bool(settings['url']))
-                    pending = [item for item in self.spool if destination and settings['enabled']
+                    enabled = {name for name, target in settings['targets'].items() if target['enabled']}
+                    pending = [item for item in self.spool if enabled - set(item['done']) and settings['enabled']
                                and self._allowed(settings, item['event'])]
                     if pending != self.spool:
                         self._write_spool(pending)
                     for item in pending:
-                        self.queue.put_nowait((item['event'], item['data'], item['text'], item['id']))
+                        self.queue.put_nowait((item['event'], item['data'], item['text'], item['id'], item['done']))
                 except (OSError, ValueError, TypeError):
                     logging.getLogger(__name__).warning('Could not restore notification spool')
             threading.Thread(target=self._worker, daemon=True, name='notify-worker').start()
@@ -373,12 +401,15 @@ class Notifier:
                 for line in source:
                     try:
                         item = json.loads(line)
-                        if (not isinstance(item, dict) or set(item) != {'id', 'event', 'data', 'text'}
+                        if (not isinstance(item, dict) or not {'id', 'event', 'data', 'text'} <= set(item) or set(item) - {'id', 'event', 'data', 'text', 'done'}
                                 or not isinstance(item['id'], str) or not re.fullmatch(r'[0-9a-f]{16}', item['id'])
                                 or not isinstance(item['event'], str) or not isinstance(item['data'], dict)
                                 or not (item['text'] is None or isinstance(item['text'], str))
+                                or not isinstance(item.get('done', []), list)
+                                or any(name not in DEFAULTS['targets'] for name in item.get('done', []))
                                 or item['id'] in ids):
                             raise ValueError('Invalid spool entry')
+                        item.setdefault('done', [])
                         ids.add(item['id'])
                         items.append(item)
                         if len(items) > 500:
@@ -427,7 +458,28 @@ class Notifier:
         settings = copy.deepcopy(DEFAULTS)
         try:
             with open(self.path, encoding='utf-8') as source:
-                _merge(settings, json.load(source))
+                raw = json.load(source)
+                if not isinstance(raw, dict):
+                    raise ValueError('Invalid settings')
+                if 'targets' not in raw and any(k in raw for k in ('mode', 'url', 'secret', 'discord', 'telegram')):
+                    mode = raw.get('mode', 'generic')
+                    if mode not in DEFAULTS['targets']:
+                        raise ValueError('Invalid mode')
+                    targets = copy.deepcopy(DEFAULTS['targets'])
+                    targets[mode]['enabled'] = True
+                    for name in ('discord', 'telegram'):
+                        if isinstance(raw.get(name), dict):
+                            targets[name].update({k: v for k, v in raw[name].items() if k in targets[name]})
+                    targets['generic']['secret'] = raw.get('secret', '')
+                    if mode in ('generic', 'discord'):
+                        targets[mode]['url'] = raw.get('url', '')
+                    else:
+                        targets['generic']['url'] = raw.get('url', '')
+                    raw = {k: v for k, v in raw.items() if k in DEFAULTS and k != 'targets'}
+                    raw['targets'] = targets
+                else:
+                    raw = _known_fields(DEFAULTS, raw)
+                _merge(settings, raw)
             _validate(settings)
         except FileNotFoundError:
             pass
@@ -436,12 +488,9 @@ class Notifier:
     def settings(self):
         with self.lock:
             result = self._load()
-        url = result.pop('url')
-        result['url_set'] = bool(url)
-        # Host only; webhook paths, query strings and credentials are secrets.
-        result['url_hint'] = (urlsplit(url).hostname or '') if url else ''
-        result['secret_set'] = bool(result.pop('secret'))
-        result['telegram']['token_set'] = bool(result['telegram'].pop('bot_token'))
+        for name, fields in (('generic', ('url', 'secret')), ('discord', ('url',)), ('telegram', ('bot_token',))):
+            for field in fields:
+                result['targets'][name][field] = '••••••••' if result['targets'][name][field] else ''
         # Proxy URLs can contain passwords too.
         result['proxy_set'] = bool(result['proxy'])
         result['proxy'] = '' if '@' in result['proxy'] else result['proxy']
@@ -452,14 +501,7 @@ class Notifier:
             if not isinstance(changes, dict):
                 raise ValueError('Invalid settings')
             changes = copy.deepcopy(changes)
-            for key in ('url_set', 'url_hint', 'secret_set', 'proxy_set'):
-                changes.pop(key, None)
-            if isinstance(changes.get('telegram'), dict):
-                changes['telegram'].pop('token_set', None)
-                if 'token' in changes['telegram']:
-                    if 'bot_token' in changes['telegram']:
-                        raise ValueError('Duplicate Telegram token')
-                    changes['telegram']['bot_token'] = changes['telegram'].pop('token')
+            changes.pop('proxy_set', None)
             settings = self._load()
             _merge(settings, changes)
             _validate(settings)
@@ -477,7 +519,9 @@ class Notifier:
 
     def status(self):
         with self.lock:
-            return dict(self.health, queue_size=self.queue.qsize(), spooled=len(self.spool))
+            settings = self._load()
+            targets = {name: copy.deepcopy(self.target_health[name]) for name, target in settings['targets'].items() if target['enabled']}
+            return dict(self.health, queue_size=self.queue.qsize(), spooled=len(self.spool), targets=targets)
 
     def proxy(self):
         with self.lock:
@@ -497,21 +541,17 @@ class Notifier:
                         self.crash_count += 1
                         return False
                     data.setdefault('recent_count', self.crash_count + 1)
-                item = {'id': secrets.token_hex(8), 'event': event, 'data': data, 'text': text}
+                item = {'id': secrets.token_hex(8), 'event': event, 'data': data, 'text': text, 'done': []}
                 self._append_spool(item)
                 if event == 'server.crash':
                     self.last_crash, self.crash_count = now, 0
-                self.queue.put_nowait((event, data, text, item['id']))
+                self.queue.put_nowait((event, data, text, item['id'], []))
             return True
         except (queue.Full, OSError, ValueError, TypeError):
             return False
 
-    def _send(self, event, data, text=None, test=False):
-        with self.lock:
-            settings = self._load()
-        url, headers, body = build_request(settings, event, data, text, test, self.server)
-        if (settings['mode'] != 'telegram' and not settings['url']) or (settings['mode'] == 'telegram' and not settings['telegram']['bot_token']):
-            return False, 0, 'Destination not configured', None
+    def _send(self, request, settings):
+        url, headers, body = request['url'], request['headers'], request['body']
         try:
             with self.send_lock:
                 delay = settings['min_interval'] - (time.monotonic() - self.last_send)
@@ -525,7 +565,7 @@ class Notifier:
         except Exception:
             return False, 0, 'Request failed', None
         retry = None
-        if settings['mode'] == 'telegram':
+        if request['target'] == 'telegram':
             try:
                 result = json.loads(response)
                 if not result.get('ok'):
@@ -544,37 +584,64 @@ class Notifier:
                 retry = 2
         return False, status, 'HTTP %s' % status, retry
 
-    def test(self):
-        success, status, error, _ = self._send('test', {}, 'Kunetska notification test', True)
-        with self.lock:
-            self.health['sent' if success else 'failed'] += 1
-            if success:
-                self.health['last_success'] = datetime.now(timezone.utc).isoformat()
-            else:
-                self.health['last_error'] = error
-        result = {'success': success, 'status': status}
-        if error:
-            result['error'] = error
-        return result
+    def _record(self, health, success, error):
+        health['sent' if success else 'failed'] += 1
+        if success:
+            health['last_success'] = datetime.now(timezone.utc).isoformat()
+        else:
+            health['last_error'] = error
 
-    def _deliver(self, event, data, text, item_id=None):
-        for attempt in range(4):
-            success, status, error, retry = self._send(event, data, text)
-            if success or status not in (0, 429) and status < 500 or attempt == 3:
-                break
-            try:
-                delay = max(0, min(3600, float(retry))) if status == 429 and retry is not None else (2, 10, 30)[attempt]
-            except (ValueError, TypeError):
-                delay = (2, 10, 30)[attempt]
-            time.sleep(delay)
+    def test(self):
         with self.lock:
-            if item_id and (success or status not in (0, 429) and status < 500):
+            settings = self._load()
+        requests = build_requests(settings, 'test', {}, 'Kunetska notification test', True, self.server)
+        results = {}
+        for request in requests:
+            success, status, error, _ = self._send(request, settings)
+            results[request['target']] = {'success': success, 'status': status, 'error': error}
+            with self.lock:
+                self._record(self.target_health[request['target']], success, error)
+        success = bool(results) and all(result['success'] for result in results.values())
+        with self.lock:
+            self._record(self.health, success, next((r['error'] for r in results.values() if r['error']), 'No enabled targets'))
+        return {'success': success, 'results': results}
+
+    def _deliver(self, event, data, text, item_id=None, done=None):
+        with self.lock:
+            settings = self._load()
+        done = set(done or [])
+        requests = build_requests(settings, event, data, text, server=self.server)
+        errors = []
+        for request in requests:
+            name = request['target']
+            if name in done:
+                continue
+            for attempt in range(4):
+                success, status, error, retry = self._send(request, settings)
+                if success or status in (400, 401, 403, 404) or attempt == 3:
+                    break
+                try:
+                    delay = max(0, min(3600, float(retry))) if status == 429 and retry is not None else (2, 10, 30)[attempt]
+                except (ValueError, TypeError):
+                    delay = (2, 10, 30)[attempt]
+                time.sleep(delay)
+            with self.lock:
+                self._record(self.target_health[name], success, error)
+                if success or status in (400, 401, 403, 404):
+                    done.add(name)
+                    if item_id:
+                        items = copy.deepcopy(self.spool)
+                        for item in items:
+                            if item['id'] == item_id:
+                                item['done'] = [n for n in DEFAULTS['targets'] if n in done]
+                        self._write_spool(items)
+            if not success:
+                errors.append(error)
+        complete = all(request['target'] in done for request in requests)
+        with self.lock:
+            if item_id and complete:
                 self._write_spool([item for item in self.spool if item['id'] != item_id])
-            self.health['sent' if success else 'failed'] += 1
-            if success:
-                self.health['last_success'] = datetime.now(timezone.utc).isoformat()
-            else:
-                self.health['last_error'] = error
+            self._record(self.health, complete and not errors, next(iter(errors), None))
 
     def _worker(self):
         while True:

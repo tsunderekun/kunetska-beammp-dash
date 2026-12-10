@@ -42,7 +42,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 
 ## Перенос старой музыки
 
-До `v1.1.13` треки заездов, ночи, «Династии» и сферы «???» лежали внутри `KunetskaEvents.zip`. В текущем релизе их там нет. Чтобы сохранить музыку:
+До `v1.1.14` треки заездов, ночи, «Династии» и сферы «???» лежали внутри `KunetskaEvents.zip`. В текущем релизе их там нет. Чтобы сохранить музыку:
 
 1. Возьми старый `KunetskaEvents.zip` из бэкапа или старого тега.
 2. Достань `art/sound/race/*.ogg`, `art/sound/ke_night.ogg`, `art/sound/ke_dynasty.ogg` и `art/sound/ke_mystery.ogg`.
@@ -139,7 +139,7 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.1.13
+git checkout v1.1.14
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
@@ -170,9 +170,9 @@ sudo systemctl restart beammp
 
 Восстанови backup или bundle snapshot до отката кода: в `v1.0.0` вкладки «Система и доступ» уже нет. Восстановление перезаписывает файлы из архива: `ServerConfig.toml`, `settings.txt`, `modules.json`, `modules.runtime`, `time_state.json` и остальные файлы мода. Файлы, которых в архиве не было, остаются на диске.
 
-Если откатываешь только мод, хватит snapshot и рестарта `beammp`. Учти, что `install.sh` из `v1.0.0` копирует старый `main.lua`, но `modules.json` не трогает: в том теге его нет, поэтому файл от `v1.1.13` останется. Старый сервер его просто не читает.
+Если откатываешь только мод, хватит snapshot и рестарта `beammp`. Учти, что `install.sh` из `v1.0.0` копирует старый `main.lua`, но `modules.json` не трогает: в том теге его нет, поэтому файл от `v1.1.14` останется. Старый сервер его просто не читает.
 
-В `v1.0.0` панели `p0_backend.py` и SQLite ещё нет. После отката кода база `kunetska.db` остаётся на диске и не мешает старой панели; она снова понадобится при возврате на `v1.1.13`. Если база не открывается в новой версии, верни копию, снятую до обновления.
+В `v1.0.0` панели `p0_backend.py` и SQLite ещё нет. После отката кода база `kunetska.db` остаётся на диске и не мешает старой панели; она снова понадобится при возврате на `v1.1.14`. Если база не открывается в новой версии, верни копию, снятую до обновления.
 
 ## Процессор
 

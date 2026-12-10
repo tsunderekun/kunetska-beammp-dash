@@ -2,7 +2,9 @@
 
 # Notifications
 
-The dashboard can POST server events to an external endpoint. There are three modes: Generic JSON, Discord and Telegram. Settings live at System → Notifications and are available to `admin` only.
+The dashboard can send events to Generic JSON, Discord and Telegram at the same time. Targets are enabled independently and share one language and proxy. Settings live at System → Notifications and are available to `admin` only. A local relay is no longer needed for Discord and Telegram.
+
+Old single-mode settings are read as the `targets` schema, with only the previous target enabled and the other fields retained. The next save writes the new format. New installations have all targets disabled.
 
 The settings file is `dashboard/data/notify.json`. It sits in the gitignored `data/` directory and is never committed. Webhook URLs, bot tokens, HMAC secrets and proxy passwords are masked in the API and the UI and are not written to logs.
 
@@ -90,13 +92,13 @@ Credentials go in the URL: `socks5h://user:pass@host:port`. The panel does not u
 
 ## Delivery
 
-The queue is bounded to 500 events. One worker sends at a time, with `min_interval` between requests. Temporary failures (429, 5xx, timeouts) are retried with backoff; 401/403/404 are terminal. The card shows queue size, sent, failed, last success and last error.
+The queue is bounded to 500 events. One worker sends at a time, with `min_interval` between requests. Temporary failures (429, 5xx, timeouts) are retried with backoff; 400/401/403/404 are terminal for that target. The card shows event-level status and health for each enabled target.
 
-Queued events are also written to `dashboard/data/notify_spool.ndjson`. After a dashboard restart, unsent events are re-queued; successful and terminal entries are removed, transient failures stay for the next attempt. Delivery is at-least-once: a crash between send and removal can duplicate a message.
+Queued events are also written to `dashboard/data/notify_spool.ndjson`. Successful and terminal targets are recorded separately; after restart only the remaining targets are retried if the event is still enabled. After four failed attempts an event remains in the spool until restart. Delivery is at-least-once: a crash between a send and recording it can duplicate a message.
 
 Player join/leave events are buffered for 5 minutes by default and sent as one digest; set the digest to `0` to send each event immediately. Crashes are deduplicated for 10 minutes, and the next message includes the number of suppressed crashes. Race finishes are sent once from `race_end` with the final standings.
 
-The test button sends `Kunetska notification test` through the selected mode. It uses the same proxy and payload builder as normal events.
+The test button sends `Kunetska notification test` to each enabled target and shows separate results. It uses the same proxy and payload builder as normal events.
 
 ## Security
 

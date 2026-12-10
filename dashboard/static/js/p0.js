@@ -2988,13 +2988,6 @@
 
   var notifyStatus = null;
   var notifyLoaded = false;
-  function p0NotifyMode() {
-    var mode = $('p0-notify-mode').value;
-    $('p0-notify-webhook').hidden = mode === 'telegram';
-    $('p0-notify-generic').hidden = mode !== 'generic';
-    $('p0-notify-discord').hidden = mode !== 'discord';
-    $('p0-notify-telegram').hidden = mode !== 'telegram';
-  }
   function p0NotifyCheck(data) {
     if (!data || data.success !== true) {
       var err = new Error(data && data.error || p0T('Нет данных'));
@@ -3006,22 +2999,24 @@
   function p0NotifyStatus(status) {
     notifyStatus = status || {};
     $('p0-notify-status').textContent = p0T('Очередь') + ': ' + (notifyStatus.queue_size || 0) + ' · ' + p0T('Отправлено') + ': ' + (notifyStatus.sent || 0) + ' · ' + p0T('Ошибок') + ': ' + (notifyStatus.failed || 0) + ' · ' + p0T('Последняя отправка') + ': ' + p0Date(notifyStatus.last_success);
+    Object.keys(notifyStatus.targets || {}).forEach(function (name) { var t = notifyStatus.targets[name]; $('p0-notify-status').textContent += ' · ' + name + ': ' + p0Date(t.last_success) + (t.last_error ? ' / ' + t.last_error : ''); });
     $('p0-notify-error').textContent = p0T('Последняя ошибка') + ': ' + (notifyStatus.last_error || '—');
   }
   function p0NotifyRender(data) {
-    var s = data.settings, d = s.discord || {}, t = s.telegram || {};
+    var s = data.settings, g = s.targets.generic, d = s.targets.discord, t = s.targets.telegram;
     $('p0-notify-enabled').checked = !!s.enabled;
-    $('p0-notify-mode').value = s.mode;
+    ['generic', 'discord', 'telegram'].forEach(function (name) { $('p0-notify-' + name + '-enabled').checked = !!s.targets[name].enabled; });
     if (s.language != null) $('p0-notify-language').value = s.language;
     if (s.player_digest_seconds != null) $('p0-notify-digest').value = s.player_digest_seconds;
     if (s.crash_dedup_seconds != null) $('p0-notify-crash-dedup').value = s.crash_dedup_seconds;
     $('p0-notify-proxy').value = s.proxy || '';
     $('p0-notify-proxy').placeholder = s.proxy_set ? p0T('Прокси сохранён; оставьте пустым, чтобы не менять') : 'http://, https://, socks5://, socks5h://';
-    ['url', 'secret', 'token'].forEach(function (key) { $('p0-notify-' + key).value = ''; });
+    ['url', 'discord-url', 'secret', 'token'].forEach(function (key) { $('p0-notify-' + key).value = ''; });
     // Do not trust the server hint to be masked: never render a stored URL.
-    $('p0-notify-url-hint').textContent = s.url_set ? '••••••••' : '';
-    $('p0-notify-secret-hint').textContent = s.secret_set ? '••••••••' : '';
-    $('p0-notify-token-hint').textContent = t.token_set ? '••••••••' : '';
+    $('p0-notify-url-hint').textContent = g.url ? '••••••••' : '';
+    $('p0-notify-discord-url-hint').textContent = d.url ? '••••••••' : '';
+    $('p0-notify-secret-hint').textContent = g.secret ? '••••••••' : '';
+    $('p0-notify-token-hint').textContent = t.bot_token ? '••••••••' : '';
     $('p0-notify-username').value = d.username || '';
     $('p0-notify-avatar').value = d.avatar_url || '';
     $('p0-notify-thread').value = d.thread_id || '';
@@ -3032,7 +3027,7 @@
     $('p0-notify-timeout').value = s.timeout == null ? '' : s.timeout;
     $('p0-notify-interval').value = s.min_interval == null ? '' : s.min_interval;
     document.querySelectorAll('[data-notify-event]').forEach(function (el) { el.checked = !!(s.events || {})[el.dataset.notifyEvent]; });
-    p0NotifyMode(); p0NotifyStatus(data.status);
+    p0NotifyStatus(data.status);
   }
   function p0NotifyLoad() {
     if (!state.roleKnown || state.role !== 'admin') return;
@@ -3045,12 +3040,19 @@
   function p0NotifyBody() {
     var events = {};
     document.querySelectorAll('[data-notify-event]').forEach(function (el) { events[el.dataset.notifyEvent] = el.checked; });
-    return { enabled: $('p0-notify-enabled').checked, mode: $('p0-notify-mode').value, language: $('p0-notify-language').value, player_digest_seconds: Number($('p0-notify-digest').value), crash_dedup_seconds: Number($('p0-notify-crash-dedup').value), url: $('p0-notify-url').value, secret: $('p0-notify-secret').value, proxy: $('p0-notify-proxy').value, timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), discord: { username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { token: $('p0-notify-token').value, chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked }, events: events };
+    return { enabled: $('p0-notify-enabled').checked, language: $('p0-notify-language').value, player_digest_seconds: Number($('p0-notify-digest').value), crash_dedup_seconds: Number($('p0-notify-crash-dedup').value), proxy: $('p0-notify-proxy').value, timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), targets: { generic: { enabled: $('p0-notify-generic-enabled').checked, url: $('p0-notify-url').value, secret: $('p0-notify-secret').value }, discord: { enabled: $('p0-notify-discord-enabled').checked, url: $('p0-notify-discord-url').value, username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { enabled: $('p0-notify-telegram-enabled').checked, bot_token: $('p0-notify-token').value, chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked } }, events: events };
   }
   function p0NotifyAction(path, body, button) {
     if (!state.roleKnown || state.role !== 'admin' || !notifyLoaded) return;
     return p0Busy(button, function () {
-      return p0Api(path, p0JsonBody(body)).then(p0NotifyCheck).then(function (data) {
+      return p0Api(path, p0JsonBody(body)).then(function (data) {
+        if (data && data.results) {
+          p0NotifyStatus(data.status);
+          var result = Object.keys(data.results).map(function (name) { var r = data.results[name]; return name + ': ' + (r.success ? 'ok' : (r.status || 'ошибка') + ' ' + (r.error || '')); }).join(' · ') || 'Нет включённых получателей';
+          p0SetNote('p0-notify-note', result, data.success ? 'ok' : 'error');
+          return;
+        }
+        p0NotifyCheck(data);
         if (path.indexOf('/settings') >= 0) {
           if (!data.settings) throw new Error(p0T('Нет данных'));
           p0NotifyRender(data);
@@ -3063,7 +3065,6 @@
     });
   }
   function p0NotifyInit() {
-    $('p0-notify-mode').addEventListener('change', p0NotifyMode);
     $('p0-notify-form').addEventListener('submit', function (event) { event.preventDefault(); if (this.reportValidity()) p0NotifyAction('/api/notify/settings', p0NotifyBody(), $('p0-notify-save')); });
     $('p0-notify-test').addEventListener('click', function () { p0NotifyAction('/api/notify/test', {}, this); });
   }
