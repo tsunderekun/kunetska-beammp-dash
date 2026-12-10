@@ -47,6 +47,8 @@ class ServerGuardLuaTests(unittest.TestCase):
             self.assertIn('PASS normal_finish_recorded', text)
             self.assertIn('PASS tick_runtime_state_written', text)
             self.assertIn('PASS claim_near_granted', text)
+            self.assertIn('PASS claim_far_denied', text)
+            self.assertIn('PASS claim_fast_lag_granted', text)
             self.assertIn('PASS derby_server_speed', text)
             self.assertIn('PASS derby_far_no_score', text)
             self.assertGreaterEqual(text.count('PASS '), 29, text)

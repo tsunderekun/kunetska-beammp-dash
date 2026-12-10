@@ -251,17 +251,8 @@ for kind in ("derby_rage derby_repair derby_time derby_armor derby_steal"):gmatc
     integrity.effects[kind] = "derby"
 end
 
-function integrity.vehicle(pid)
-    if type(MP.GetPlayerVehicles) ~= "function" or type(MP.GetPositionRaw) ~= "function" then return end
-    local ok, vehicles = pcall(MP.GetPlayerVehicles, pid)
-    if not ok or type(vehicles) ~= "table" then return end
-    -- BeamMP does not identify the active vehicle here; use the lowest ID.
-    local vid
-    for id in pairs(vehicles) do
-        id = tonumber(id)
-        if id and (not vid or id < vid) then vid = id end
-    end
-    if not vid then return end
+function integrity.read(pid, vid)
+    if type(MP.GetPositionRaw) ~= "function" then return end
     local success, raw, extra = pcall(MP.GetPositionRaw, pid, vid)
     if not success then return end
     if type(raw) ~= "table" and type(extra) == "table" then raw = extra end
@@ -278,6 +269,39 @@ function integrity.vehicle(pid)
         if x and y and z then return { x = x, y = y, z = z } end
     end
     return vector(raw.pos, 1e6), vector(raw.vel, 1e6)
+end
+
+function integrity.vehicle(pid)
+    if type(MP.GetPlayerVehicles) ~= "function" then return end
+    local ok, vehicles = pcall(MP.GetPlayerVehicles, pid)
+    if not ok or type(vehicles) ~= "table" then return end
+    -- BeamMP does not identify the active vehicle here; use the lowest ID.
+    local vid
+    for id in pairs(vehicles) do
+        id = tonumber(id)
+        if id and (not vid or id < vid) then vid = id end
+    end
+    if not vid then return end
+    return integrity.read(pid, vid)
+end
+
+function integrity.nearest(pid, point)
+    if type(MP.GetPlayerVehicles) ~= "function" or type(MP.GetPositionRaw) ~= "function" then return end
+    local ok, vehicles = pcall(MP.GetPlayerVehicles, pid)
+    if not ok or type(vehicles) ~= "table" then return end
+    -- A player can keep a stale car after roulette/swap; the active one is the
+    -- nearest to the claimed orb, not necessarily the lowest vehicle ID.
+    local bestDist, bestVel
+    for id in pairs(vehicles) do
+        local pos, vel = integrity.read(pid, tonumber(id) or id)
+        if pos then
+            local distance = integrity.distanceSquared(pos, point)
+            if not bestDist or distance < bestDist then
+                bestDist, bestVel = distance, vel
+            end
+        end
+    end
+    if bestDist then return math.sqrt(bestDist), bestVel end
 end
 
 function integrity.distanceSquared(a, b)
@@ -3448,10 +3472,20 @@ function ke_onPowerupClaim(playerID, data)
             MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
             return
         end
-        local pos = integrity.vehicle(playerID)
-        if pos and integrity.distanceSquared(pos, { x = x, y = y, z = z }) > 64 then
-            MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
-            return
+        local distance, velocity = integrity.nearest(playerID, { x = x, y = y, z = z })
+        if distance then
+            local speedKmh = 0
+            if velocity then
+                speedKmh = math.sqrt(velocity.x^2 + velocity.y^2 + velocity.z^2) * 3.6
+            end
+            -- The server position lags the client by up to a second. Allow the
+            -- distance covered in that window, but cap it so a remote claim
+            -- still fails.
+            local limit = math.min(60, 8 + math.max(0, speedKmh) * 1.2)
+            if distance > limit then
+                MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
+                return
+            end
         end
     end
     -- Legacy claims and unavailable position data cannot be verified.

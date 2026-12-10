@@ -211,9 +211,13 @@ advance(2)
 ke_onPowerupClaim(0, "bad|shield|nan|0|0")
 report("claim_malformed_denied", event_count("ke_powerup_denied") == 3)
 advance(2)
+vehicles[0] = { pos = { 24, 0, 0 }, vel = { 27.78, 0, 0 } }
+ke_onPowerupClaim(0, "lagged|shield|0|0|0")
+report("claim_fast_lag_granted", event_count("ke_powerup_granted") == 4)
+advance(2)
 vehicles[0] = nil
 ke_onPowerupClaim(0, "offline|shield|100|0|0")
-report("claim_unavailable_granted", event_count("ke_powerup_granted") == 4)
+report("claim_unavailable_granted", event_count("ke_powerup_granted") == 5)
 vehicles[0] = { pos = { 0, 0, 0 }, vel = { 10, 0, 0 } }
 ke_onPowerup(0, "unknown_effect")
 ke_onPowerup(0, "derby_time")
