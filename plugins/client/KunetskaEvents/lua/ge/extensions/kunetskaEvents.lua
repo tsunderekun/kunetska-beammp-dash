@@ -3560,6 +3560,7 @@ local function onRadarsSync(rawData)
                 id = id,
                 name = (name ~= "" and name or ("Камера #" .. id)),
                 pos = vec3(x, y, z),
+                top = vec3(x, y, z + 8),
                 radius = rad or 18
             }
         end
@@ -4033,44 +4034,55 @@ end
 function M.onPreRender(dt)
     if not debugDrawer then return end
     pcall(function()
+        M._drawColors = M._drawColors or {
+            radarDistance = 700,
+            radar = ColorF(0.96, 0.62, 0.04, 0.35),
+            potatoGround = ColorF(0.95, 0.15, 0.1, 0.18),
+            potatoColumn = ColorF(0.95, 0.15, 0.1, 0.35),
+            potatoText = ColorF(1, 0.3, 0.3, 1),
+            textBackground = ColorI(0, 0, 0, 190),
+            powerupText = ColorF(1, 1, 1, 1),
+            powerupBackground = ColorI(0, 0, 0, 180),
+        }
+        local colors = M._drawColors
+        local veh = be and be:getPlayerVehicle(0)
+        local vp = veh and veh:getPosition()
         for _, r in ipairs(radars) do
-            debugDrawer:drawCylinder(r.pos, vec3(r.pos.x, r.pos.y, r.pos.z + 8), 0.35, ColorF(0.96, 0.62, 0.04, 0.35))
+            if not vp or vp:distance(r.pos) <= colors.radarDistance then
+                debugDrawer:drawCylinder(r.pos, r.top, 0.35, colors.radar)
+            end
         end
 
         if potatoState and potatoState.pos then
             local pp = potatoState.pos
             -- Small ground marker instead of a giant column that blocks the view.
-            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 0.4), 6.0, ColorF(0.95, 0.15, 0.1, 0.18))
-            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 9.0), 0.35, ColorF(0.95, 0.15, 0.1, 0.35))
-            debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", ColorF(1,0.3,0.3,1), true, false, ColorI(0,0,0,190))
+            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 0.4), 6.0, colors.potatoGround)
+            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 9.0), 0.35, colors.potatoColumn)
+            debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", colors.potatoText, true, false, colors.textBackground)
         end
 
         if raceActive then
-            local pveh = be and be:getPlayerVehicle(0)
-            local pvp = pveh and pveh:getPosition()
             for _, pu in ipairs(powerups) do
                 if pu.active then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
                     debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
                     -- Show the name only when the driver is approaching it;
                     -- otherwise labels are readable across the whole map.
-                    if not pvp or pvp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
-                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, ColorF(1,1,1,1), true, false, ColorI(0,0,0,180))
+                    if not vp or vp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
+                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, colors.powerupText, true, false, colors.powerupBackground)
                     end
                 end
             end
         end
 
         if freeRoam.enabled and not raceActive then
-            local fveh = be and be:getPlayerVehicle(0)
-            local fvp = fveh and fveh:getPosition()
             for _, pu in ipairs(freeRoam.spheres) do
                 if pu.active then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
                     debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
-                    if not fvp or fvp:distance(pu.pos) <= 90 then
+                    if not vp or vp:distance(pu.pos) <= 90 then
                         debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0),
-                            meta.label, ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 180))
+                            meta.label, colors.powerupText, true, false, colors.powerupBackground)
                     end
                 end
             end
@@ -4090,8 +4102,6 @@ function M.onPreRender(dt)
         end
 
         if raceActive or freeRoam.enabled then
-            local veh = be and be:getPlayerVehicle(0)
-            local vp = veh and veh:getPosition()
             if vp then
                 if shieldTimer > 0 then
                     -- Ground ring instead of a sphere: a 2.4 m translucent bubble
