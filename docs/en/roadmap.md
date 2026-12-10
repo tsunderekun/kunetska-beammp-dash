@@ -4,7 +4,7 @@
 
 Updated: 2026-12-10.
 
-Release `v1.1.10`: P0, P1 and P2 are closed. P3 is partly done: notifications and Docker are in; Prometheus is still open. What went into the release is in [releases/v1.1.9.md](releases/v1.1.9.md).
+Release `v1.1.11`: P0, P1 and P2 are closed. P3 is closed except `heat_final`/`figure8`. What went into the release is in [releases/v1.1.10.md](releases/v1.1.10.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -79,7 +79,7 @@ Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for cont
 
 - [ ] **`heat_final` and `figure8`.** Full modes: heats + final and a figure-eight loop. Only a fallback for now.
 - [x] **Telegram/Discord notifications.** Generic JSON webhook with HMAC, Discord incoming webhook, Telegram `sendMessage`, per-event switches, retries, and an HTTP/HTTPS/SOCKS5 proxy. No direct SDK.
-- [ ] **Prometheus/Grafana.** `/metrics`, a ready dashboard, alerts.
+- [x] **Prometheus/Grafana.** `GET /metrics` in Prometheus text format. No bundled stack or alerts: point an external Prometheus at it if needed.
 - [x] **Docker.** One container: BeamMP, the panel and the client mod, Supervisor instead of systemd, two data volumes. Build and PAM login are verified on Ubuntu 24.04. A Pterodactyl template is out of scope: it wraps someone else's hosting API.
 
 ## What we do not do

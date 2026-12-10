@@ -28,6 +28,11 @@ except ImportError:
     import mod_versions
 
 try:
+    from . import prometheus
+except ImportError:
+    import prometheus
+
+try:
     import PAM  # Debian/Ubuntu python3-pam (PyPAM)
 except Exception:
     PAM = None
@@ -309,6 +314,10 @@ def dashboard_guard():
         return None
     if request.path.startswith('/static/'):
         return None
+    # Prometheus scrapes without a session. The payload is aggregates only:
+    # no player names, IPs, chat, race ids or webhook URLs.
+    if request.path == '/metrics':
+        return None
     username = session.get('user')
     if username and ((session.get('auth_type') == 'local' and not local_user_enabled(username)) or
                      (session.get('auth_type') != 'local' and local_user_exists(username))):
@@ -483,11 +492,12 @@ def _query_server_process():
                         'pid': pid,
                         'cpu': cpu,
                         'memory_mb': round(rss_kb / 1024, 1),
-                        'uptime': uptime_str
+                        'uptime': uptime_str,
+                        'uptime_seconds': etime_sec
                     }
     except Exception:
         pass
-    return {'running': False, 'pid': None, 'cpu': 0, 'memory_mb': 0, 'uptime': '0m'}
+    return {'running': False, 'pid': None, 'cpu': 0, 'memory_mb': 0, 'uptime': '0m', 'uptime_seconds': 0}
 
 
 def get_server_process(force=False):
@@ -1446,6 +1456,66 @@ def api_status():
         'updated_at_ts': int(time.time()),
         'status_source': 'dashboard'
     })
+
+@app.route('/metrics')
+def prometheus_metrics():
+    """Minimal Prometheus scrape endpoint; no external stack required."""
+    proc = get_server_process()
+    time_state = get_chronos_state()
+    config = parse_toml_simple(CONFIG_PATH)
+    disk = get_disk_info()
+    player_total, _players_source = _player_count()
+    race = _status_race_snapshot()
+    health = notifier.status()
+    last_success = health.get('last_success')
+    last_success_epoch = None
+    if isinstance(last_success, str):
+        try:
+            last_success_epoch = datetime.fromisoformat(last_success.replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            last_success_epoch = None
+    snapshot = {
+        'up': True,
+        'build': {
+            'version': mod_versions.bundle_version(SERVER_MODS_DIR) or 'dev',
+            'python': '%d.%d.%d' % sys.version_info[:3],
+        },
+        'server': {
+            'running': proc.get('running', False),
+            'cpu': proc.get('cpu'),
+            'memory_mb': proc.get('memory_mb'),
+            'uptime_seconds': proc.get('uptime_seconds'),
+            'players': player_total,
+            'max_players': config.get('MaxPlayers', 10),
+        },
+        'time': {
+            'module': time_state.get('module_enabled', True),
+            'available': time_state.get('available', False),
+            'frozen': time_state.get('time_frozen', False),
+            'day_length_seconds': time_state.get('time_day_length'),
+        },
+        'race': {
+            'active': race.get('phase') not in (None, '', 'idle'),
+            'elapsed_seconds': race.get('elapsed', 0),
+        },
+        'modules': prometheus.module_flags(
+            os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'modules.runtime'),
+            os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'modules.json')),
+        'notifications': {
+            'enabled': bool(notifier.settings().get('enabled')),
+            'queue': health.get('queue_size', 0),
+            'spooled': health.get('spooled', 0),
+            'sent': health.get('sent', 0),
+            'failed': health.get('failed', 0),
+            'last_success_epoch': last_success_epoch,
+        },
+        'disk': {
+            'used_percent': disk.get('percent'),
+            'free_bytes': disk.get('free'),
+            'total_bytes': disk.get('total'),
+        },
+    }
+    return Response(prometheus.render(snapshot), content_type=prometheus.CONTENT_TYPE)
 
 @app.route('/api/server/action', methods=['POST'])
 def api_server_action():

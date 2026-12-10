@@ -32,7 +32,7 @@ echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
 cp "$REPO_DIR/dashboard/p0_backend.py" "$DASHBOARD_DIR/p0_backend.py"
-for module in audio_store.py moderation.py notify.py proxy.py metrics.py mod_versions.py; do
+for module in audio_store.py moderation.py notify.py proxy.py metrics.py mod_versions.py prometheus.py; do
   if [ -f "$REPO_DIR/dashboard/$module" ]; then
     cp "$REPO_DIR/dashboard/$module" "$DASHBOARD_DIR/$module"
   fi

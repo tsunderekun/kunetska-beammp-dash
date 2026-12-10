@@ -75,6 +75,7 @@
 
 - `dashboard/app.py` — Flask backend, API, PAM, файловый мост.
 - `dashboard/p0_backend.py` — SQLite, история/профили/сезоны, манифест модов, модули, бэкапы, расписания, RBAC, аудит.
+- `dashboard/prometheus.py` — `GET /metrics` в текстовом формате Prometheus, только агрегаты.
 - `dashboard/templates/index.html` — панель.
 - `dashboard/templates/login.html` — вход.
 - `dashboard/static/css/tokens.css` — палитра и компоненты.
@@ -104,7 +105,7 @@
 
 ## Текущее состояние
 
-- Релиз `v1.1.10`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.10.md`.
+- Релиз `v1.1.11`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.1.11.md`.
 - Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды, радары.
 - P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`drag`/`derby`.
 - ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
@@ -124,7 +125,7 @@
 - P0 закрыт. `drag` — ручной/пресетный финиш; `heat_final`/`figure8` — P3.
 - P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection, integrity модов и ручной bundle snapshot/rollback сделаны. Ghosting/синие флаги/contact auto-DQ — только после двухклиентского прототипа.
 - P2 закрыт: Race now, календарь, таймлайн инцидентов, аналитика v1 и EN-навигация панели. AI-грид и видео-клипы не строим: сервер BeamMP не симулирует физику, `.rpl` не видео.
-- P3, в самом конце: `heat_final`/`figure8`, Prometheus/Grafana. Docker и уведомления (Telegram/Discord) сделаны.
+- P3: остались `heat_final`/`figure8`. Docker, уведомления и `/metrics` для Prometheus сделаны; готовый Grafana-стек не входит.
 - Гейтинг модулей: `powerups`, `time`, `hud` и `history` сделаны; `race` и `admin` не гейтятся.
 
 ## Как работать с пользователем

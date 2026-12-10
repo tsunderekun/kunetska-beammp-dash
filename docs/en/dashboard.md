@@ -20,6 +20,10 @@ The main page shows whether the process is alive, who is online, the current map
 
 A separate “Load” card draws CPU, RAM and player sparklines for the last 30 minutes. The sampler writes one point every 10 seconds to `dashboard/data/metrics.db` and keeps 24 hours; the API is `GET /api/p0/metrics?minutes=30`, available to viewers. There is no external chart library: the lines are inline SVG.
 
+### Metrics
+
+`GET /metrics` returns Prometheus text: server state, CPU, RAM, uptime, players, module flags, time, race phase, the notification queue and disk. The endpoint is public, without a session, and carries aggregates only: no names, IPs, chat, race ids or webhook URLs. Prometheus and Grafana are not bundled; if you want long-term graphs, point your own instance at this endpoint. Short history stays in `metrics.db`.
+
 ### Players and moderation
 
 The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason and mute for a number of minutes or permanently; `admin` can ban, add to the whitelist and unban. The IP is returned only to `admin`.
