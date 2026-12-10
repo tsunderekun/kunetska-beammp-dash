@@ -6,6 +6,8 @@ os.time = function() return fake_now end
 local function advance(seconds) fake_now = fake_now + seconds end
 
 local sent = {}
+local events = {}
+local vehicles = {}
 local identities = {
   [0] = { beammp = "111111" },
   [99] = { beammp = "222222" },
@@ -18,10 +20,10 @@ MP = {
   GetPlayerCount = function() return 1 end,
   GetPlayerName = function(pid) return "Player" .. tostring(pid) end,
   SendChatMessage = function(pid, msg) sent[#sent + 1] = tostring(msg) end,
-  TriggerClientEvent = function() end,
+  TriggerClientEvent = function(pid, event, data) events[#events + 1] = { pid = pid, event = event, data = data } end,
   GetPlayerIdentifiers = function(pid) return identities[pid] end,
-  GetPlayerVehicles = function() return {} end,
-  GetPositionRaw = function() return nil end,
+  GetPlayerVehicles = function(pid) return vehicles[pid] and { [0] = "vehicle" } or {} end,
+  GetPositionRaw = function(pid) return vehicles[pid] end,
   IsPlayerGuest = function() return false end,
   IsPlayerConnected = function() return true end,
 }
@@ -175,6 +177,58 @@ if early then
   end
   report("normal_finish_recorded", finished)
 end
+
+-- Exercise real derby startup and its two participants.
+ke_onChatMessage(0, "Player0", "/stoprace")
+MP.GetPlayers = function() return { [0] = "Player0", [99] = "Player99" } end
+MP.GetPlayerCount = function() return 2 end
+ke_onChatMessage(0, "Player0", "/derby")
+for _ = 1, 40 do advance(1); ke_onTick() end
+advance(6)
+vehicles[0] = { pos = { 0, 0, 0 }, vel = { 10, 0, 0 } }
+vehicles[99] = { pos = { 5, 0, 0 }, vel = { 0, 0, 0 } }
+local function event_count(name)
+  local n = 0
+  for _, e in ipairs(events) do if e.event == name then n = n + 1 end end
+  return n
+end
+events = {}
+ke_onPowerupClaim(0, "near|shield|1|0|0")
+report("claim_near_granted", event_count("ke_powerup_granted") == 1)
+advance(2)
+ke_onPowerupClaim(0, "far|shield|100|0|0")
+report("claim_far_denied", event_count("ke_powerup_denied") == 1 and event_count("ke_powerup_granted") == 1)
+advance(2)
+ke_onPowerupClaim(0, "unknown|bogus|0|0|0")
+report("claim_unknown_denied", event_count("ke_powerup_denied") == 2)
+advance(2)
+ke_onPowerupClaim(0, "old|shield")
+report("claim_legacy_granted", event_count("ke_powerup_granted") == 2)
+advance(2)
+ke_onPowerupClaim(0, "far|shield|0|0|0")
+report("claim_far_not_taken", event_count("ke_powerup_granted") == 3)
+advance(2)
+ke_onPowerupClaim(0, "bad|shield|nan|0|0")
+report("claim_malformed_denied", event_count("ke_powerup_denied") == 3)
+advance(2)
+vehicles[0] = nil
+ke_onPowerupClaim(0, "offline|shield|100|0|0")
+report("claim_unavailable_granted", event_count("ke_powerup_granted") == 4)
+vehicles[0] = { pos = { 0, 0, 0 }, vel = { 10, 0, 0 } }
+ke_onPowerup(0, "unknown_effect")
+ke_onPowerup(0, "derby_time")
+report("unknown_effect_no_cooldown", count_contains("ХРОНО-БОНУС") > 0)
+sent = {}
+ke_onPlayerHit(0, "300|99")
+report("derby_server_speed", count_contains("+14 очков") == 1)
+advance(2)
+vehicles[99].pos = { 100, 0, 0 }
+sent = {}
+ke_onPlayerHit(0, "300|99")
+report("derby_far_no_score", count_contains("очков") == 0)
+vehicles[99] = nil
+ke_onPlayerHit(0, "300|99")
+report("derby_fallback_clamped", count_contains("+72 очков") == 1)
 
 results_text = table.concat(lines, "\n")
 results_fail = failures

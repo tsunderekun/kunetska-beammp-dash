@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import sqlite3
+import statistics
 import tarfile
 import tempfile
 import threading
@@ -20,6 +21,13 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 
 ROLES = ('admin', 'operator', 'viewer')
+SUSPICION_SHORT_FINISH_SECONDS = 5
+SUSPICION_HISTORY_LIMIT = 20
+SUSPICION_MIN_SAMPLES = 5
+SUSPICION_MEDIAN_RATIO = 0.5
+SUSPICION_MIN_PARTICIPANTS = 2
+SUSPICION_CUTS = 2
+SUSPICION_RESETS = 10
 _DB_LOCK = threading.RLock()
 _MANIFEST_LOCK = threading.Lock()
 _MANIFEST_CACHE = {'built_at': None, 'items': [], 'total_bytes': 0}
@@ -374,7 +382,8 @@ def _init_db(db_path):
         conn.executescript('''
             CREATE TABLE IF NOT EXISTS races (
               id TEXT PRIMARY KEY, mode TEXT, format TEXT, car TEXT, track TEXT,
-              started_at INTEGER, ended_at INTEGER, reason TEXT, season_id INTEGER
+              started_at INTEGER, ended_at INTEGER, reason TEXT, season_id INTEGER,
+              suspicious INTEGER DEFAULT 0, suspicion TEXT DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS race_results (
               id INTEGER PRIMARY KEY AUTOINCREMENT, race_id TEXT NOT NULL,
@@ -460,6 +469,10 @@ def _init_db(db_path):
         cols = {row['name'] for row in conn.execute('PRAGMA table_info(races)')}
         if 'season_id' not in cols:
             conn.execute('ALTER TABLE races ADD COLUMN season_id INTEGER')
+        if 'suspicious' not in cols:
+            conn.execute('ALTER TABLE races ADD COLUMN suspicious INTEGER DEFAULT 0')
+        if 'suspicion' not in cols:
+            conn.execute("ALTER TABLE races ADD COLUMN suspicion TEXT DEFAULT ''")
 
 
 def _setting(conn, key, default=None):
@@ -640,6 +653,44 @@ def _upsert_result(conn, race_id, item):
     return pid
 
 
+def _update_suspicion(conn, race_id):
+    race = conn.execute('SELECT rowid, * FROM races WHERE id=?', (race_id,)).fetchone()
+    winner = conn.execute('''SELECT finish_time FROM race_results
+        WHERE race_id=? AND place=1 AND COALESCE(disq,0)=0 AND COALESCE(dnf,0)=0
+        ORDER BY id LIMIT 1''', (race_id,)).fetchone()
+    reasons = []
+    if winner:
+        finish = winner['finish_time'] or 0
+        if 0 < finish < SUSPICION_SHORT_FINISH_SECONDS:
+            reasons.append('short_finish')
+        participants = conn.execute('''SELECT COUNT(*) FROM (
+            SELECT pid FROM race_participants WHERE race_id=?
+            UNION SELECT pid FROM race_results WHERE race_id=? AND pid IS NOT NULL
+        )''', (race_id, race_id)).fetchone()[0]
+        if finish > 0 and participants >= SUSPICION_MIN_PARTICIPANTS and race['track'] and race['format']:
+            samples = conn.execute('''SELECT rr.finish_time FROM races r
+                JOIN race_results rr ON rr.race_id=r.id
+                WHERE r.id<>? AND r.track=? AND r.format=? AND r.ended_at IS NOT NULL
+                  AND (r.ended_at<? OR (r.ended_at=? AND r.rowid<?))
+                  AND rr.place=1 AND COALESCE(rr.disq,0)=0 AND COALESCE(rr.dnf,0)=0
+                  AND rr.finish_time>0
+                ORDER BY r.ended_at DESC, r.rowid DESC LIMIT ?''',
+                (race_id, race['track'], race['format'], race['ended_at'], race['ended_at'],
+                 race['rowid'], SUSPICION_HISTORY_LIMIT)).fetchall()
+            # statistics.median averages the two middle values for even samples.
+            if len(samples) >= SUSPICION_MIN_SAMPLES and finish < SUSPICION_MEDIAN_RATIO * statistics.median(row[0] for row in samples):
+                reasons.append('fast_vs_median')
+        counts = {row['kind']: row['count'] for row in conn.execute('''
+            SELECT kind,COUNT(*) AS count FROM incidents WHERE race_id=?
+            AND kind IN ('cut','reset') GROUP BY kind''', (race_id,))}
+        if counts.get('cut', 0) >= SUSPICION_CUTS:
+            reasons.append('many_cuts')
+        if counts.get('reset', 0) >= SUSPICION_RESETS:
+            reasons.append('many_resets')
+    conn.execute('UPDATE races SET suspicious=?,suspicion=? WHERE id=?',
+                 (int(bool(reasons)), ','.join(reasons), race_id))
+
+
 def _rebuild_season_points(conn, season_id):
     conn.execute('DELETE FROM season_points WHERE season_id=?', (season_id,))
     conn.execute('''INSERT INTO season_points(season_id,pid,points)
@@ -701,6 +752,7 @@ def _process_event(conn, event):
                 if pid is not None:
                     touched.add(pid)
                     _touch_player(conn, pid, item.get('name'), ts)
+        _update_suspicion(conn, race_id)
         for row in conn.execute('SELECT pid FROM race_results WHERE race_id=?', (race_id,)):
             if row['pid'] is not None:
                 touched.add(row['pid'])

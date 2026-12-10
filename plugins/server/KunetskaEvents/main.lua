@@ -237,6 +237,53 @@ local function finiteNum(value, minValue, maxValue)
     return n
 end
 
+local integrity = {
+    powerups = {},
+    effects = {},
+}
+for kind in ("boost shield time_bonus freeze_leader field_repair swap_car clear_penalties cigarette disco confetti honk target_overheat target_fuel_leak target_misfire target_freeze target_jump target_trampoline target_break_panels target_fire target_flat_tire derby_rage derby_repair derby_steal derby_time derby_armor troll_boost night jump trampoline break_panels refuel fuel_leak oil_burn overheat high_fuel misfire flat_tire fire dynasty mystery"):gmatch("%S+") do
+    integrity.powerups[kind] = true
+end
+for kind in ("shield time_bonus field_repair clear_penalties swap_car freeze_leader night dynasty target_overheat target_fuel_leak target_misfire target_freeze target_jump target_trampoline target_break_panels target_fire target_flat_tire troll_boost"):gmatch("%S+") do
+    integrity.effects[kind] = true
+end
+for kind in ("derby_rage derby_repair derby_time derby_armor derby_steal"):gmatch("%S+") do
+    integrity.effects[kind] = "derby"
+end
+
+function integrity.vehicle(pid)
+    if type(MP.GetPlayerVehicles) ~= "function" or type(MP.GetPositionRaw) ~= "function" then return end
+    local ok, vehicles = pcall(MP.GetPlayerVehicles, pid)
+    if not ok or type(vehicles) ~= "table" then return end
+    -- BeamMP does not identify the active vehicle here; use the lowest ID.
+    local vid
+    for id in pairs(vehicles) do
+        id = tonumber(id)
+        if id and (not vid or id < vid) then vid = id end
+    end
+    if not vid then return end
+    local success, raw, extra = pcall(MP.GetPositionRaw, pid, vid)
+    if not success then return end
+    if type(raw) ~= "table" and type(extra) == "table" then raw = extra end
+    if type(raw) == "string" and Util and type(Util.JsonDecode) == "function" then
+        local decoded, value = pcall(Util.JsonDecode, raw)
+        raw = decoded and value or nil
+    end
+    if type(raw) ~= "table" then return end
+    local function vector(v, bound)
+        if type(v) ~= "table" then return end
+        local x = finiteNum(v.x or v[1], -bound, bound)
+        local y = finiteNum(v.y or v[2], -bound, bound)
+        local z = finiteNum(v.z or v[3], -bound, bound)
+        if x and y and z then return { x = x, y = y, z = z } end
+    end
+    return vector(raw.pos, 1e6), vector(raw.vel, 1e6)
+end
+
+function integrity.distanceSquared(a, b)
+    return (a.x - b.x)^2 + (a.y - b.y)^2 + (a.z - b.z)^2
+end
+
 -- /tmp is world-writable, so a predictable "<target>.tmp" can be pre-planted
 -- as a symlink. Use a random name, drop any stale file and never write
 -- through a link when lfs is available.
@@ -3134,11 +3181,12 @@ function ke_onPowerup(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    local kind = tostring(data or "")
+    if not integrity.effects[kind] or (integrity.effects[kind] == "derby" and state.mode ~= "derby") then return end
     local now = os.time()
     -- Cheap anti-spam: one effect request per player per second.
     if now - (p.last_powerup_at or 0) < 1 then return end
     p.last_powerup_at = now
-    local kind = tostring(data or "")
     if kind == "shield" then
         -- Refresh, never shorten an already active shield.
         p.shield_until = math.max(p.shield_until or 0, os.time() + 10)
@@ -3384,10 +3432,29 @@ function ke_onPowerupClaim(playerID, data)
     local now = os.time()
     -- One claim per 1.5 s per player stops packet-spam farming.
     if now - (p.last_claim_at or 0) < 1.5 then return end
-    local id, kind = tostring(data or ""):match("([^|]+)|?([^|]*)")
+    local payload = tostring(data or "")
+    local id, kind = payload:match("^([^|]+)|([^|]+)")
     id = tostring(id or "")
     if id == "" or #id > 64 then return end
     p.last_claim_at = now
+    if not integrity.powerups[kind] then
+        MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
+        return
+    end
+    if payload ~= id .. "|" .. kind then
+        local x, y, z = payload:match("^[^|]+|[^|]+|([^|]+)|([^|]+)|([^|]+)$")
+        x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
+        if not x or not y or not z then
+            MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
+            return
+        end
+        local pos = integrity.vehicle(playerID)
+        if pos and integrity.distanceSquared(pos, { x = x, y = y, z = z }) > 64 then
+            MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
+            return
+        end
+    end
+    -- Legacy claims and unavailable position data cannot be verified.
     state.taken_powerups = state.taken_powerups or {}
     local claimCount = 0
     for _ in pairs(state.taken_powerups) do claimCount = claimCount + 1 end
@@ -3409,7 +3476,7 @@ function ke_onPlayerHit(playerID, data)
     -- Derby: collisions are the score source, not penalties.
     if state.mode == "derby" then
         local speedStr, targetStr = tostring(data or ""):match("([^|]*)|?([^|]*)")
-        local speed = tonumber(speedStr) or 0
+        local speed = math.max(0, math.min(180, finiteNum(speedStr) or 0))
         -- 5 sec "collision timer" after GO + 2 sec per-player cooldown.
         if os.time() - (state.race_start_time or os.time()) < 5 then return end
         if os.time() - (p.last_derby_hit_at or 0) < 2 then return end
@@ -3420,6 +3487,14 @@ function ke_onPlayerHit(playerID, data)
         local tp = targetPid and state.participants[targetPid] or nil
         -- Only a real, still-active, non-self participant is a valid target.
         if not tp or targetPid == playerID or tp.finished or tp.disq then return end
+        local attackerPos, attackerVel = integrity.vehicle(playerID)
+        local targetPos = integrity.vehicle(targetPid)
+        if attackerPos and targetPos then
+            if integrity.distanceSquared(attackerPos, targetPos) > 144 then return end
+        end
+        if attackerPos and attackerVel and targetPos then
+            speed = math.min(300, math.sqrt(attackerVel.x^2 + attackerVel.y^2 + attackerVel.z^2) * 3.6)
+        end
         logIncident(playerID, "contact", string.format("derby contact at %.0f km/h", speed), targetPid)
         p.last_derby_hit_at = os.time()
         if os.time() < (tp.shield_until or 0) then

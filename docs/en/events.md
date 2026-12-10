@@ -121,6 +121,8 @@ The leader periodically gets a shield to hold first place. Balance is turned on 
 
 ## Spheres
 
+When BeamMP reports a vehicle position, the server checks the claimed sphere is nearby; derby hits use available vehicle positions and speed. Fallback checks apply when data is unavailable. This is a plausibility check, not anti-cheat: movement data still comes from clients.
+
 ### Modes
 
 - Arcade: shield, time bonus, leader stop, penalty removal, refuel.

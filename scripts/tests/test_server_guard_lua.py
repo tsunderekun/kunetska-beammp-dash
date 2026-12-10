@@ -46,7 +46,10 @@ class ServerGuardLuaTests(unittest.TestCase):
             self.assertIn('PASS early_finish_rejected', text)
             self.assertIn('PASS normal_finish_recorded', text)
             self.assertIn('PASS tick_runtime_state_written', text)
-            self.assertGreaterEqual(text.count('PASS '), 18, text)
+            self.assertIn('PASS claim_near_granted', text)
+            self.assertIn('PASS derby_server_speed', text)
+            self.assertIn('PASS derby_far_no_score', text)
+            self.assertGreaterEqual(text.count('PASS '), 29, text)
             self.assertEqual(0, failures, text)
             self.assertNotIn('FAIL', text)
         finally:

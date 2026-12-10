@@ -815,6 +815,8 @@
       endedAt: p0Pick(raw, ['ended_at', 'end_ts', 'ended'], null),
       reason: String(p0Pick(raw, ['reason', 'end_reason'], '')),
       winner: String(winner || ''),
+      suspicious: p0Bool(raw.suspicious),
+      suspicion: String(raw.suspicion || ''),
       participants: participantCount,
       results: results
     };
@@ -997,17 +999,21 @@
     var body = $('p0-history-body');
     if (!body) return;
     p0HistoryMobileLabels();
-    if (!state.history.length) {
-      body.innerHTML = p0EmptyRow(6, p0T('Заездов пока нет — история появится после первого заезда.'));
+    var filter = $('p0-history-suspicious');
+    var races = filter && filter.checked ? state.history.filter(function (race) { return race.suspicious; }) : state.history;
+    if (!races.length) {
+      body.innerHTML = p0EmptyRow(6, state.history.length ? 'Подозрительных заездов среди загруженных нет.' : p0T('Заездов пока нет — история появится после первого заезда.'));
       return;
     }
-    body.innerHTML = state.history.map(function (race) {
+    body.innerHTML = races.map(function (race) {
       var date = p0Date(race.startedAt || race.endedAt);
       var id = p0Esc(race.id);
+      var labels = { fast_vs_median: 'быстрее медианы', short_finish: 'слишком короткий финиш', many_cuts: 'много срезов', many_resets: 'много ресетов' };
+      var hint = race.suspicion.split(',').map(function (reason) { return labels[reason] || reason; }).join(', ');
       return '<tr>' +
         '<td class="p0-mono">' + p0Esc(date) + '</td>' +
         '<td>' + p0Esc(race.format ? p0FormatLabel(race.format) : p0ModeLabel(race.mode)) + '</td>' +
-        '<td>' + p0Esc(race.winner || '—') + '</td>' +
+        '<td>' + p0Esc(race.winner || '—') + (race.suspicious ? ' <span class="badge-mod-act" tabindex="0" title="' + p0Esc(hint) + '">Проверить</span>' : '') + '</td>' +
         '<td class="p0-mono">' + p0Esc(race.participants) + '</td>' +
         '<td>' + p0Esc(p0ReasonLabel(race.reason)) + '</td>' +
         '<td class="p0-actions">' +
@@ -2623,6 +2629,8 @@
       seasonActivate.addEventListener('click', function () { p0ActivateSeason(seasonActivate); });
     }
 
+    var historySuspicious = $('p0-history-suspicious');
+    if (historySuspicious) historySuspicious.addEventListener('change', p0RenderHistory);
     var historyLimit = $('p0-history-limit');
     if (historyLimit) {
       historyLimit.addEventListener('change', function () {

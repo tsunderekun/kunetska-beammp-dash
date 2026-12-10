@@ -2102,7 +2102,8 @@ local function updatePowerups(dt)
     if TriggerServerEvent then
         best.claiming = true
         best.claimAt = os.time()
-        TriggerServerEvent("ke_powerup_claim", tostring(best.id) .. "|" .. tostring(best.type))
+        TriggerServerEvent("ke_powerup_claim", string.format("%s|%s|%.6f|%.6f|%.6f",
+            tostring(best.id), tostring(best.type), best.pos.x, best.pos.y, best.pos.z))
     else
         best.active = false
         applyPowerup(best)
