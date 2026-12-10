@@ -3670,16 +3670,39 @@ end
 -- it even when BeamMP cannot report a rank for them.
 
 local function playerIsAdmin(pid)
-    if type(MP.IsPlayerAdmin) ~= "function" then return nil end
-    local ok, res = pcall(MP.IsPlayerAdmin, pid)
-    if not ok then return nil end
-    return res == true or res == 1 or res == "1"
+    if type(MP.IsPlayerAdmin) == "function" then
+        local ok, res = pcall(MP.IsPlayerAdmin, pid)
+        if ok then return res == true or res == 1 or res == "1" end
+        return nil
+    end
+    -- BeamMP 3.9 has no MP.IsPlayerAdmin (verified on the live binary), but it
+    -- does expose the backend role. Treat admin-ish roles as admins; anything
+    -- else stays unknown so the legacy cooldown below keeps the owner able to
+    -- run commands.
+    if type(MP.GetPlayerRole) == "function" then
+        local ok, role = pcall(MP.GetPlayerRole, pid)
+        if ok and type(role) == "string" then
+            role = role:upper()
+            if role == "ADM" or role == "ADMIN" or role == "OWNER" then return true end
+        end
+    end
+    return nil
 end
 
 guardAdminCommand = function(pid, command)
-    if playerIsAdmin(pid) == true then return true end
-    MP.SendChatMessage(pid, "[Кунецка] Команда доступна только администраторам.")
-    return false
+    local admin = playerIsAdmin(pid)
+    if admin == true then return true end
+    if admin == false then
+        MP.SendChatMessage(pid, "[Кунецка] Команда доступна только администраторам.")
+        return false
+    end
+    -- No rank source on this build: same 5 s per-command cooldown as before the
+    -- hardening, instead of denying /stoprace, /addradar and friends outright.
+    if not allowAt(pid, "admin:" .. tostring(command), 5) then
+        MP.SendChatMessage(pid, "[Кунецка] Не так часто — подожди пару секунд.")
+        return false
+    end
+    return true
 end
 
 function ke_onChatMessage(playerID, playerName, message)
