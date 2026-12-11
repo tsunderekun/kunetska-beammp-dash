@@ -33,7 +33,7 @@ The client accepts `ke_time_sync` and sets the time through `ge_utils.setTimeOfD
 
 The format arrives as the `ke_race_format` event and is shown as a chip in the HUD header. Labels: "СПРИНТ", "ХИТ+ФИНАЛ", "ДРАГ", "РАЛЛИ", "ДЕРБИ", "ВОСЬМЁРКА" (sprint, heat+final, drag, rally, derby, figure eight). An unknown value simply hides the chip.
 
-The dashboard selects `sprint`, `rally`, `drag` and `derby`. The chip knows `heat_final` and `figure8`, but the server does not start them yet: that is P3. For `drag` the chip shows "ДРАГ", and the finish is set by hand or by a preset — there is no automatic short-distance geometry.
+The dashboard selects `sprint`, `rally`, `drag`, `derby` and `heat_final`. The chip knows `figure8`, but the server does not start it yet: that is the remaining P3 item. For `drag` the chip shows "ДРАГ", and the finish is set by hand or by a preset — there is no automatic short-distance geometry.
 
 ## Ready check
 

@@ -6,7 +6,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.1.23` — powiadomienia pokazują „meta ustawiona ręcznie” zamiast `вручную` i tłumaczą powód zakończenia. Zmiany i aktualizacja: [docs/en/releases/v1.1.23.md](docs/en/releases/v1.1.23.md).
+Bieżąca wersja: `v1.1.24` — format `heat_final` działa, a losowy wybór mety w kliencie zawsze odpowiada. Zmiany i aktualizacja: [docs/en/releases/v1.1.24.md](docs/en/releases/v1.1.24.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -39,7 +39,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów, radarów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.1.23](docs/en/releases/v1.1.23.md) | Czytelne powiadomienie o mecie |
+| [Release v1.1.24](docs/en/releases/v1.1.24.md) | Bieg+inał i niezawodna losowa meta |
 
 ## Ważne
 

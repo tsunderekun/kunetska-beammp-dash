@@ -23,11 +23,11 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Races, derby and spheres](en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
 | [Client mod and HUD](en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
 | [In-game commands](en/commands.md) | Chat commands for races, radars and mini-games |
-| [Notifications](en/notifications.md) | Generic webhook, Discord, Telegram, proxy and limits |
+| [Notifications](en/notifications.md) | Generic webhook, Discord, Telegram, race fields, proxy and limits |
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.23](en/releases/v1.1.23.md) | Readable finish notification |
+| [Release v1.1.24](en/releases/v1.1.24.md) | Heat+final and reliable random finish |
 
 ## Russian
 
@@ -38,11 +38,11 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Заезды, дерби и сферы](events.md) | Режимы, пул машин, чекпоинты, финиш, ремонт, сферы, мини-игры |
 | [Клиентский мод и HUD](client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
 | [Команды в игре](commands.md) | Чат-команды заездов, радаров и мини-игр |
-| [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, прокси и лимиты |
+| [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, поля заезда, прокси и лимиты |
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.23](releases/v1.1.23.md) | Понятное уведомление о финише |
+| [Релиз v1.1.24](releases/v1.1.24.md) | Хит+финал и надёжный рандом-финиш |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts

@@ -42,6 +42,7 @@ _BUNDLE_LOCK = threading.RLock()
 _BUNDLE_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[a-f0-9]{8}$')
 _CALENDAR_RUN_LOCK = threading.Lock()
 _CALENDAR_START_PENDING_UNTIL = 0
+_CALENDAR_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
 _BUNDLE_FILES = {
     'server_main': 'Resources/Server/KunetskaEvents/main.lua',
     'server_modules': 'Resources/Server/KunetskaEvents/modules.json',
@@ -2448,8 +2449,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             if not isinstance(reset_limit, int) or reset_limit not in (0, 1, 2, 3, 5):
                 reset_limit = 2
             config['reset_limit'] = reset_limit
-        if 'race_format' in config and config['race_format'] not in ('sprint', 'drag', 'rally', 'derby'):
-            raise ValueError('race_format must be sprint, drag, rally or derby')
+        if 'race_format' in config and config['race_format'] not in _CALENDAR_FORMATS:
+            raise ValueError('race_format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
         for key in ('enabled_mods', 'enabled_vanilla', 'vehicle_classes', 'transmissions'):
             if key in config and (not isinstance(config[key], list)
                                   or any(not isinstance(item, str) for item in config[key])):
@@ -2541,8 +2542,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         if not isinstance(config, dict) or set(config) - race_preset_fields:
             return _response_error('A valid preset_id or config object is required', 400)
         race_format = config.get('race_format', 'sprint')
-        if race_format not in ('sprint', 'drag', 'rally', 'derby'):
-            return _response_error('race_format must be sprint, drag, rally or derby', 400)
+        if race_format not in _CALENDAR_FORMATS:
+            return _response_error('race_format must be one of: ' + ', '.join(_CALENDAR_FORMATS), 400)
         if not _CALENDAR_RUN_LOCK.acquire(blocking=False):
             result = {'success': False, 'error': 'Another event is being started'}
             with _DB_LOCK, _connect(db_path) as conn:
@@ -2622,8 +2623,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             raise ValueError('format is required when no preset is selected')
         if event_format is None:
             event_format = 'sprint'
-        if event_format not in ('sprint', 'drag', 'rally', 'derby'):
-            raise ValueError('format must be sprint, drag, rally or derby')
+        if event_format not in _CALENDAR_FORMATS:
+            raise ValueError('format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
+
         now = int(time.time())
         with _DB_LOCK, _connect(db_path) as conn:
             cursor = conn.execute('''INSERT INTO race_events

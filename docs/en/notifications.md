@@ -8,19 +8,53 @@ Old single-mode settings are read as the `targets` schema, with only the previou
 
 The settings file is `dashboard/data/notify.json`. It sits in the gitignored `data/` directory and is never committed. Webhook URLs, bot tokens, HMAC secrets and proxy passwords are masked in the API and the UI and are not written to logs.
 
-Notifications are sent in English by default. The card offers English, Russian, German, Spanish, Brazilian Portuguese, French and Polish; event titles and field labels follow the selected language, while player, mod and map names stay as data.
+Notifications are sent in English by default. The card offers English, Russian, German, Spanish, Brazilian Portuguese, French and Polish; event titles and field labels follow the selected language, while player, mod and finish-marker text stays as data.
 
 ## Events
 
 Each event can be enabled separately:
 
 - `server.start`, `server.stop`, `server.restart`, `server.crash` — on by default; a crash is deduplicated for 10 minutes, and the next message carries the count of suppressed crashes;
-- `player.join`, `player.leave` — off by default; when enabled, a 5-minute digest is used unless you set the digest to `0` for immediate messages;
-- `race.start`, `race.finish` — on by default; `race.finish` is sent once from `race_end` with the final standings, not once per finisher. A start includes the format, track, car and participants; the finish adds the standings;
+- `player.join`, `player.leave` — off by default; when enabled, a 5-minute digest is used unless you set the digest to `0` for immediate messages. The buffered batch is sent as `player.digest`;
+- `race.start`, `race.finish` — on by default; `race.finish` is sent once from `race_end` with the final standings, not once per finisher. The fields are described below;
+- `player.kick`, `player.ban`, `player.mute`, `player.unban`, `player.unmute` — off by default; moderation actions from the dashboard with the name, reason, duration and moderator;
 - `backup` — off by default; a failed backup is critical, a successful one is a normal message;
 - `incident` — off by default; contact, reset, DQ and cut from the incident journal.
 
-The watcher diffs `/tmp/kunetska_players.json` every 5 seconds. Race and incident events are tailed from `events.ndjson`; the existing file is skipped on startup.
+The watcher diffs `players.json` in the runtime directory (`Resources/Server/KunetskaEvents/runtime`, falling back to `/tmp/kunetska_players.json`) every 5 seconds. Race and incident events are tailed from `events.ndjson` there; the existing file is skipped on startup.
+
+### Race fields
+
+`race.start` is built from `race_start`, `race.finish` from `race_end`. The panel remembers `track`, `format`, `car`, `stage` and `participants` from the start and adds them to the finish. If the panel restarts between the events, the pair does not form: the finish arrives without the start fields, with only the standings and the reason.
+
+For `heat_final` the qualifying heat (`stage: "heat"`) sends no notifications: Discord and Telegram receive only the final. The final track label keeps the "· финал" suffix.
+
+| Field | Start | Finish | Contents |
+|---|---|---|---|
+| Format | yes | yes | `format`: `sprint` → “Sprint”, `rally` → “Rally”, `drag` → “Drag”, `derby` → “Derby”; an unknown code stays as is |
+| Track | yes | yes | `track` — the finish marker sent by the client, see “Track and finish” |
+| Car | yes | yes | `car` — `car_name` or `car_model`; an empty value is omitted |
+| Participants | yes | yes | `participants` — an array of `{pid, name}`; the message joins the names with commas |
+| Standings | no | yes | `results` from `race_end`: place, name, time, penalty and score |
+| Winner | no | yes | the name of the player in place 1 unless they are disqualified |
+| Reason | no | yes | `all_finished`, `timeout` and `stopped` are translated |
+
+Standings follow the place: `🥇`, `🥈`, `🥉`, then `4.`, `5.`. A disqualified player shows `DSQ` instead of a time, a player who did not finish and has no place shows `DNF`. Time is formatted as `m:ss.s` or `s.s`, a penalty as `+N s`, derby score as `N pts`.
+
+The winner is the name of the player with `place: 1` who is not `disq`. The reason is translated: `all_finished` → “All finished”, `timeout` → “Timeout”, `stopped` → “Stopped”, `finished` → “Finished”. Underscores become spaces and an unknown code stays as is.
+
+### Track and finish
+
+The real map name is unknown to the server: BeamMP does not pass the client map to the server. The track field carries the marker the client sent with the finish point:
+
+- a manual point (`/setfinish`) — `вручную`; the panel renders “finish set manually”;
+- a random point on a road — `случайная дорога (~Nм)` (random road);
+- a POI — `место: <name> (~Nм)` (place);
+- a saved point — its own marker; if there is none, the field is empty.
+
+The marker is Russian text and stays as data: only the `вручную` marker (and its `manual` / `manual finish` variants) is translated. An English notification may therefore contain the Russian “случайная дорога (~1200м)”; that is not a localization bug.
+
+The finish title joins the format and the track with `·`: “Sprint · finish set manually”. If both are empty, the title stays “Race finished”. Race history keeps the original `вручную` marker; the translation affects notifications only.
 
 ## Generic JSON
 
@@ -29,11 +63,18 @@ The panel sends:
 ```json
 {
   "event": "race.finish",
-  "timestamp": "2026-12-10T01:45:04+00:00",
-  "server": {"name": "Kunetska", "version": "1.1.5"},
-  "title": "Race finished",
-  "text": "🥇 Alice · 102.3\n🥈 Bob · 104.8",
-  "fields": [{"name": "Track", "value": "West Coast", "inline": true}],
+  "timestamp": "2026-12-11T01:45:04+00:00",
+  "server": {"name": "Kunetska", "version": "1.1.23"},
+  "title": "Sprint · finish set manually",
+  "text": "🥇 Alice · 1:42.3\n🥈 Bob · 1:44.8\n3. Carol · DNF",
+  "fields": [
+    {"name": "Format", "value": "Sprint", "inline": true},
+    {"name": "Track", "value": "finish set manually", "inline": true},
+    {"name": "Car", "value": "Gavril D-Series", "inline": true},
+    {"name": "Winner", "value": "Alice", "inline": true},
+    {"name": "Participants", "value": "Alice, Bob, Carol", "inline": true},
+    {"name": "Reason", "value": "All finished", "inline": true}
+  ],
   "color": 15906354,
   "data": {}
 }
@@ -69,7 +110,7 @@ The panel calls `sendMessage` with a bold title and short `key value` lines:
 ```json
 {
   "chat_id": "-1001234567890",
-  "text": "<b>Race finished</b>\n🥇 Alice · 102.3\n🥈 Bob · 104.8\nTrack: <code>West Coast</code>",
+  "text": "<b>Sprint · finish set manually</b>\n🥇 Alice · 1:42.3\n🥈 Bob · 1:44.8\n3. Carol · DNF\nFormat: <code>Sprint</code>\nTrack: <code>finish set manually</code>\nReason: <code>All finished</code>",
   "parse_mode": "HTML",
   "disable_notification": false,
   "link_preview_options": {"is_disabled": true}

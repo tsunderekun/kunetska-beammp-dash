@@ -142,6 +142,15 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(english['title'], 'Sprint · finish set manually')
         self.assertIn('All finished', [field['value'] for field in english['fields']])
 
+    def test_heat_final_stage_keeps_manual_finish_readable(self):
+        data = {'format': 'heat_final', 'track': 'вручную · финал', 'reason': 'all_finished',
+                'participants': [{'name': 'Ann'}],
+                'results': [{'name': 'Ann', 'place': 1, 'time': 12}]}
+        rich = notify.format_event('race.finish', data, 'ru')
+        self.assertEqual(rich['title'], 'Хит+финал · финиш задан вручную · финал')
+        fields = {field['name']: field['value'] for field in rich['fields']}
+        self.assertEqual(fields['Трасса'], 'финиш задан вручную · финал')
+
     def test_translation_tables_complete(self):
         for table in (notify.TITLES, notify.LABELS, notify.FORMAT_LABELS, notify.REASON_LABELS,
                       {'permanent': notify.PERMANENT, 'penalty': notify.PENALTY, 'score': notify.SCORE,

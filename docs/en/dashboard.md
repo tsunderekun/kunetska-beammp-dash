@@ -78,6 +78,8 @@ The "History and seasons" tab shows recent races: format, winner, participants, 
 
 The panel flags implausible results: a short finish, a time far below the track and format median, or many cuts or resets. The badge is a hint, not proof, and does not disqualify anyone. Thresholds are constants in `dashboard/p0_backend.py`; for an even sample, the median is the average of the two middle values.
 
+History keeps the original `вручную` marker for a manual finish; the “finish set manually” translation affects notifications only.
+
 The "Analytics" card computes KPIs for 7/30/90 days: races, average duration, sessions, retention, incidents per race, DNF/DQ, formats and leaders. Retention is computed for 7 and 30 days only. The metrics are live and use existing tables; the API itself reports the limits of each calculation.
 
 History is read from SQLite. Incidents come from the server NDJSON log, so contacts, resets, cuts and DQ survive a dashboard restart. The log grows to 8 MB, then moves to `events.ndjson.1`. Rotation happens only between races so a `race_start` / `race_end` pair stays in one file.
@@ -96,7 +98,7 @@ A viewer gets read-only access. Mutations require `operator` or `admin`, and rol
 
 ### Notifications
 
-System → Notifications sends server events to Generic JSON, Discord or Telegram. The card stores the webhook or bot settings, per-event switches, an optional proxy (`http`, `https`, `socks5`, `socks5h`), a test button and the delivery status. URLs, tokens and proxy passwords are masked. Setup details, payloads and limits: [notifications.md](notifications.md).
+System → Notifications sends server events to Generic JSON, Discord and Telegram at the same time; targets are enabled independently. The card stores the webhook or bot settings, per-event switches, an optional proxy (`http`, `https`, `socks5`, `socks5h`), a test button and the delivery status. URLs, tokens and proxy passwords are masked. A race finish arrives once with the final standings, and a manual finish is shown as “finish set manually”. Setup details, payloads, race fields and limits: [notifications.md](notifications.md).
 
 ## Maps and time
 

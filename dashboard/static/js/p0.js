@@ -832,7 +832,8 @@
       sprint: 'Спринт',
       drag: 'Драг',
       rally: 'Ралли',
-      derby: 'Дерби'
+      derby: 'Дерби',
+      heat_final: 'Хит+финал'
     })[format];
     return label ? p0T(label) : (format || '—');
   }

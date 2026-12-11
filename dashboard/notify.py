@@ -190,8 +190,12 @@ def _label(mapping, raw, language):
 def _track_text(raw, language):
     """Turn the internal manual-finish marker into readable text."""
     value = str(raw or '').strip()
-    if value.lower() in ('вручную', 'manual', 'manual finish'):
-        return _pick(MANUAL_FINISH, language)
+    if not value:
+        return value
+    # heat_final appends a stage (" · отбор" / " · финал") to the finish label.
+    base, sep, rest = value.partition(' · ')
+    if base.lower() in ('вручную', 'manual', 'manual finish'):
+        return _pick(MANUAL_FINISH, language) + (sep + rest if sep else '')
     return value
 
 

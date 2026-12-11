@@ -703,6 +703,7 @@
     }
     .tower-row--race[data-phase="countdown"] .tower-val { color: #fbbf24; }
     .tower-row--race[data-phase="racing"] .tower-val { color: #4ade80; }
+    .tower-row--race[data-phase="intermission"] .tower-val { color: #fbbf24; }
     .tower-row--race[data-phase="finished"] .tower-val { color: #93c5fd; }
     .tower-row--race[data-phase="idle"] .tower-note { color: var(--text-dim); }
 
@@ -1512,6 +1513,7 @@
     }
     .ev-phase[data-phase="countdown"] { border-left-color: var(--warning); }
     .ev-phase[data-phase="racing"] { border-left-color: var(--success); }
+    .ev-phase[data-phase="intermission"] { border-left-color: var(--warning); }
     .ev-phase[data-phase="finished"] { border-left-color: var(--accent); }
 
     .ev-phase-main { min-width: 0; flex: 1 1 220px; }
@@ -1531,6 +1533,7 @@
     }
     .ev-phase[data-phase="countdown"] .ev-phase-value { color: #fbbf24; }
     .ev-phase[data-phase="racing"] .ev-phase-value { color: #4ade80; }
+    .ev-phase[data-phase="intermission"] .ev-phase-value { color: #fbbf24; }
     .ev-phase[data-phase="finished"] .ev-phase-value { color: #93c5fd; }
     .ev-phase-sub {
       font-size: 11px;
@@ -3084,11 +3087,11 @@
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Формат заезда</span>
-                <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
-                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="derby">Дерби</option>
+                <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRaceFormatChange(this)">
+                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="derby">Дерби</option><option value="heat_final">Хит + финал</option>
                 </select>
               </label>
-              <div class="ev-mini-note">Драг не сокращает дистанцию автоматически.</div>
+              <div id="ev-race-format-note" class="ev-mini-note">Обычный заезд по текущим правилам.</div>
               <label class="ev-check">
                 <input type="checkbox" id="ev-random-start" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Общий рандом-старт (1–4 км от финиша)</span>
@@ -4077,18 +4080,21 @@
       idle: 'Ожидание',
       countdown: 'Отсчёт перед стартом',
       racing: 'Идёт заезд',
+      intermission: 'Пауза перед финалом',
       finished: 'Финиш'
     };
     const EVENT_PHASE_BADGES = {
       idle: 'Ожидание',
       countdown: 'Отсчёт',
       racing: 'Заезд',
+      intermission: 'Пауза',
       finished: 'Финиш'
     };
     const EVENT_PHASE_HINTS = {
       idle: 'Заезд не запущен',
       countdown: 'Приготовьтесь — старт скоро',
       racing: 'Гонка идёт',
+      intermission: 'Отбор завершён, финал начнётся через несколько секунд',
       finished: 'Заезд завершён'
     };
 
@@ -6367,7 +6373,7 @@
       const poolCount = Number(evControlState.poolCount) || 0;
       const phase = evControlState.phase || 'idle';
       const mode = evControlState.mode || 'race';
-      const phaseBusy = phase === 'countdown' || phase === 'racing';
+      const phaseBusy = phase === 'countdown' || phase === 'racing' || phase === 'intermission';
       const selectedMode = (document.getElementById('ev-start-mode') || {}).value || 'start_race';
       const needsFinish = selectedMode === 'start_race' || selectedMode === 'start_derby';
       const finishReady = !needsFinish || !!evControlState.finish;
@@ -6376,7 +6382,8 @@
       const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady && !saving;
       const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
       const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
-      const stopReady = online && (phase === 'countdown' || phase === 'racing') && (mode === 'race' || mode === 'derby');
+      const stopReady = online && (phase === 'countdown' || phase === 'racing' || phase === 'intermission')
+        && (mode === 'race' || mode === 'derby');
 
       document.querySelectorAll('[data-ev-action]').forEach(btn => { btn.disabled = true; });
 
@@ -6454,6 +6461,40 @@
       }
     }
 
+    function raceFormatNoteText(format) {
+      switch (format) {
+        case 'drag': return 'Драг не сокращает дистанцию автоматически.';
+        case 'rally': return 'Чекпоинты включаются принудительно для всех участников.';
+        case 'derby': return 'Дерби: очки за урон и время, ремонт их снимает. Дерби-сферы включаются автоматически.';
+        case 'heat_final': return 'Два этапа: отбор, пауза 10 сек, затем финал для лучших N (не больше 8). Меньше трёх участников — один заезд без финала.';
+        default: return 'Обычный заезд по текущим правилам.';
+      }
+    }
+
+    function updateRaceFormatNote() {
+      const select = document.getElementById('ev-race-format');
+      const note = document.getElementById('ev-race-format-note');
+      const format = select ? select.value : 'sprint';
+      if (note) note.textContent = raceFormatNoteText(format);
+      // heat_final is a race format; a derby launch would silently override it.
+      const mode = document.getElementById('ev-start-mode');
+      if (mode) {
+        ['start_derby', 'start_random_derby'].forEach(value => {
+          const option = mode.querySelector(`option[value="${value}"]`);
+          if (option) option.disabled = format === 'heat_final';
+        });
+        if (format === 'heat_final' && (mode.value === 'start_derby' || mode.value === 'start_random_derby')) {
+          mode.value = 'start_race';
+          updateEventStartLabel();
+        }
+      }
+    }
+
+    function onRaceFormatChange() {
+      updateRaceFormatNote();
+      saveEventsPool(true);
+    }
+
     function onRepairModeChange() {
       applyRepairModeDependentControls();
       saveEventsPool(true);
@@ -6474,13 +6515,11 @@
         if (el) el.checked = !!value;
       };
       const repairMode = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
-      const raceFormats = ['sprint', 'drag', 'rally', 'derby'];
-      if (d.race_format && !raceFormats.includes(d.race_format)) {
-        // Retired formats are not exposed as choices.
-        // Normalize old persisted values to the safe default in the form.
-        setValue('ev-race-format', 'sprint');
-      }
+      const raceFormats = ['sprint', 'drag', 'rally', 'derby', 'heat_final'];
+      // Older persisted values (for example figure8) are not exposed as
+      // choices and fall back to the safe default in the form.
       setValue('ev-race-format', raceFormats.includes(d.race_format) ? d.race_format : 'sprint');
+      updateRaceFormatNote();
       const resetLimit = [0, 1, 2, 3, 5].includes(Number(d.reset_limit)) ? Number(d.reset_limit) : 2;
       setValue('ev-reset-limit', resetLimit);
       setValue('ev-repair-mode', repairMode);
@@ -7024,7 +7063,7 @@
 
     async function triggerEventAction(action, btn) {
       const phase = evControlState.phase || 'idle';
-      const phaseBusy = phase === 'countdown' || phase === 'racing';
+      const phaseBusy = phase === 'countdown' || phase === 'racing' || phase === 'intermission';
       const poolActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto', 'roll_car'];
       const startActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto'];
       const finishActions = ['set_finish', 'random_finish'];
@@ -7055,7 +7094,7 @@
         }
       }
       if (action === 'stop_race') {
-        const stopReady = (phase === 'countdown' || phase === 'racing')
+        const stopReady = (phase === 'countdown' || phase === 'racing' || phase === 'intermission')
           && (evControlState.mode === 'race' || evControlState.mode === 'derby');
         if (!stopReady) {
           toast('Нет активного заезда или дерби', 'info');

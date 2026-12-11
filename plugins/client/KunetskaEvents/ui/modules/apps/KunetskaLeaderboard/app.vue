@@ -615,6 +615,7 @@ const phaseLabel = computed(() => {
   switch (phase.value) {
     case 'countdown': return 'СТАРТ'
     case 'racing': return 'В ГОНКЕ'
+    case 'intermission': return 'ПАУЗА'
     case 'finished': return 'ФИНИШ'
     case 'idle': return 'ОЖИДАНИЕ'
     default: return String(phase.value || '').toUpperCase()
@@ -623,6 +624,7 @@ const phaseLabel = computed(() => {
 const emptyLabel = computed(() => {
   if (phase.value === 'countdown') return 'Старт...'
   if (phase.value === 'racing') return 'Нет данных о пилотах'
+  if (phase.value === 'intermission') return 'Пауза перед финалом'
   if (phase.value === 'finished') return 'Заезд завершён'
   return 'Ожидание заезда'
 })

@@ -129,6 +129,12 @@ local FINISH_TIMEOUT_MAX = 120
 -- A finish faster than this is a misplaced finish point, not a race.
 local MIN_FINISH_SECONDS = 5
 
+-- heat_final: a qualifying heat followed by a final for the fastest half.
+-- The final field is capped so the break does not turn into a second full race.
+local HEAT_FINAL_MIN_PARTICIPANTS = 3
+local HEAT_FINAL_MAX_FIELD = 8
+local HEAT_FINAL_INTERMISSION_SEC = 10
+
 local function clampFinishTimeout(value)
     return math.max(FINISH_TIMEOUT_MIN, math.min(FINISH_TIMEOUT_MAX, tonumber(value) or FINISH_TIMEOUT_DEFAULT))
 end
@@ -167,6 +173,7 @@ local state = {
     evening_track_broadcast = nil,
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     race_format = "sprint",
+    heat_final = nil,       -- { stage="heat|final|single", final_size, qualifiers, ... }
     race_id = nil,
     race_id_counter = 0,
     race_logged_active = false,
@@ -480,6 +487,23 @@ local function newRaceId()
     return state.race_id
 end
 
+-- The heat and the final are separate race records. The track label carries
+-- the stage so the history table and notifications can tell them apart
+-- without a schema change; the optional stage field keeps the raw event
+-- self-describing for future ingest work.
+local function raceTrackLabel()
+    local label = state.finish and state.finish.label or ""
+    local stage = state.heat_final and state.heat_final.stage
+    if stage == "heat" then
+        return label ~= "" and (label .. " · отбор") or "Отбор"
+    elseif stage == "final" then
+        return label ~= "" and (label .. " · финал") or "Финал"
+    elseif stage == "single" then
+        return label ~= "" and (label .. " · заезд") or "Заезд"
+    end
+    return label
+end
+
 local function logRaceStart()
     pcall(function()
         local participants = {}
@@ -487,10 +511,15 @@ local function logRaceStart()
             participants[#participants + 1] = string.format('{"pid":%d,"name":"%s"}',
                 tonumber(pid) or 0, jsonEscape(p.name or ""))
         end
+        local stage = state.heat_final and state.heat_final.stage
+        local stageField = ""
+        if stage == "heat" or stage == "final" or stage == "single" then
+            stageField = ',"stage":"' .. jsonEscape(stage) .. '"'
+        end
         logEvent("race_start", string.format(
-            '{"race_id":"%s","mode":"%s","format":"%s","car":"%s","track":"%s","participants":[%s]}',
+            '{"race_id":"%s","mode":"%s","format":"%s"%s,"car":"%s","track":"%s","participants":[%s]}',
             jsonEscape(state.race_id or ""), jsonEscape(state.mode or "race"), jsonEscape(state.race_format or "sprint"),
-            jsonEscape(state.car_name or state.car_model or ""), jsonEscape(state.finish and state.finish.label or ""),
+            stageField, jsonEscape(state.car_name or state.car_model or ""), jsonEscape(raceTrackLabel()),
             table.concat(participants, ",")))
     end)
     state.race_logged_active = true
@@ -1633,6 +1662,7 @@ end
 -- launches from stale dashboard/chat requests.
 local function raceEventBusy()
     return state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
+        or state.phase == "intermission"
         or duelState.active or potatoState.active
 end
 
@@ -1697,6 +1727,12 @@ end
 -- free slot. Uses the stored grid point so the client can teleport normally.
 addCountdownParticipant = function(playerID)
     if state.phase ~= "countdown" or state.participants[playerID] then return false end
+    -- The final grid is fixed when the heat ends. Late joins during the final
+    -- countdown would start from the finish area and could displace a finalist.
+    if state.heat_final and state.heat_final.stage == "final" then
+        MP.SendChatMessage(playerID, "[Кунецка] Финал уже формируется — присоединиться нельзя, ты в свободном руме.")
+        return false
+    end
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     local slot = tonumber(state.race_next_slot) or 0
     state.race_next_slot = slot + 1
@@ -1727,7 +1763,8 @@ end
 
 local function startRollOnly()
     loadSettings()
-    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" or duelState.active or potatoState.active then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
+        or state.phase == "intermission" or duelState.active or potatoState.active then
         broadcast("Сейчас идёт заезд/дуэль/картошка — дождитесь окончания.")
         return false
     end
@@ -1794,6 +1831,7 @@ cancelPendingReady = function(reason)
     end
     clearReadyCheck(true, true)
     state.phase = "idle"
+    state.heat_final = nil
     state.participants = {}
     state.prepare_payloads = {}
     state.race_next_slot = 0
@@ -1821,6 +1859,62 @@ local function broadcastReadyCheck()
     end
 end
 
+local function heatFinalParticipantCount()
+    local count = 0
+    for _ in pairs(state.participants) do count = count + 1 end
+    return count
+end
+
+local function heatFinalPlannedSize(count)
+    return math.min(HEAT_FINAL_MAX_FIELD, math.max(2, math.ceil(count / 2)))
+end
+
+-- Freeze every starter's pre-grid position. It is only a fallback: when the
+-- heat used a shared random start the final reuses it. Without this, a final
+-- started after the heat would begin at the finish line when random starts
+-- are off.
+local function captureHeatFinalStarts()
+    if not state.heat_final then return end
+    local starts = {}
+    for pid in pairs(state.participants) do
+        local ok, pos, vel = pcall(integrity.vehicle, pid)
+        if ok and pos then
+            local dx, dy = 0, 1
+            local vx = vel and vel.x
+            local vy = vel and vel.y
+            if vx and vy and (vx * vx + vy * vy) > 1 then
+                local length = math.sqrt(vx * vx + vy * vy)
+                dx, dy = vx / length, vy / length
+            end
+            starts[pid] = { x = pos.x, y = pos.y, z = pos.z, dx = dx, dy = dy }
+        end
+    end
+    state.heat_final.starts = starts
+end
+
+-- Called once the grid is final (after an optional ready-check). Two players
+-- are a single race, not a heat plus a final with one starter.
+local function prepareHeatFinalStage()
+    local hf = state.heat_final
+    if not hf or hf.stage == "final" then return end
+    local count = heatFinalParticipantCount()
+    if count < HEAT_FINAL_MIN_PARTICIPANTS then
+        hf.stage = "single"
+        hf.final_size = nil
+        hf.qualifiers = nil
+        hf.qualifier_set = nil
+        broadcast("ХИТ+ФИНАЛ: участников меньше трёх — едем один заезд без финала.")
+        return
+    end
+    hf.stage = "heat"
+    hf.final_size = heatFinalPlannedSize(count)
+    hf.qualifiers = nil
+    hf.qualifier_set = nil
+    broadcast(string.format(
+        "ХИТ+ФИНАЛ: отборочный заезд, затем финал для лучших %d из %d. Выбывшие остаются в свободном руме.",
+        hf.final_size, count))
+end
+
 startPendingReadyRace = function()
     local pending = state.pending_ready_start
     if not pending or state.phase ~= "ready" then return false end
@@ -1831,13 +1925,15 @@ startPendingReadyRace = function()
     local slotIdx = 0
     local players = MP.GetPlayers() or {}
     for pid in pairs(state.participants) do
-        local payload = racePreparePayload(slotIdx, pending.startInfo)
+        local startForPid = pending.startByPid and pending.startByPid[pid] or pending.startInfo
+        local payload = racePreparePayload(slotIdx, startForPid)
         MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(state.car_model, state.car_config, pending.cdSec))
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         state.prepare_payloads[pid] = payload
         slotIdx = slotIdx + 1
     end
     state.race_next_slot = slotIdx
+    prepareHeatFinalStage()
     logRaceStart()
     broadcastFreeRoam(-1)
     for pid in pairs(players) do
@@ -1863,18 +1959,19 @@ startPendingReadyRace = function()
     return true
 end
 
-local function beginReadyCheck(startInfo, cdSec)
+local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid)
     local count, total = recountReady()
     if total == 0 then
         state.phase = "idle"
+        state.heat_final = nil
         clearReadyCheck(false)
         broadcast("Заезд отменён: нет участников.")
         writeStateJson()
         return false
     end
-    state.pending_ready_start = { startInfo = startInfo, cdSec = cdSec }
+    state.pending_ready_start = { startInfo = startInfo, cdSec = cdSec, startByPid = startByPid }
     state.phase = "ready"
-    if not state.ready_check_enabled then return startPendingReadyRace() end
+    if skipReady or not state.ready_check_enabled then return startPendingReadyRace() end
     state.ready_deadline = os.time() + 30
     state.ready_required = total
     broadcastReadyCheck()
@@ -1915,6 +2012,7 @@ local function finishReadyTimeout()
     else
         clearReadyCheck(true, true)
         state.phase = "idle"
+        state.heat_final = nil
         state.participants = {}
         state.prepare_payloads = {}
         state.race_next_slot = 0
@@ -1923,14 +2021,17 @@ local function finishReadyTimeout()
     end
 end
 
-local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby)
+local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby, opts)
+    opts = opts or {}
     loadSettings()
+    if opts.raceFormat then state.race_format = opts.raceFormat end
     -- A start request left pending by a client/dashboard can arrive after a
     -- different event already took over. Never let it start a second race.
     state.pending_start_race = nil
     state.pending_random_race = nil
     if closeProposal then closeProposal(nil, true) end
-    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
+        or (state.phase == "intermission" and opts.stage ~= "final") then
         broadcast("Заезд уже идёт — новый старт отменён.")
         return false
     end
@@ -1982,7 +2083,12 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         state.finish_radius = radiusOverride
     end
 
-    local model, name, cfg, seed = pickRandomCar()
+    local model, name, cfg, seed
+    if opts.keepCar and state.car_model and state.car_model ~= "" then
+        model, name, cfg, seed = state.car_model, state.car_name, state.car_config, state.car_seed
+    else
+        model, name, cfg, seed = pickRandomCar()
+    end
     if not model then
         broadcast("Пул пуст: все машины отсеяны фильтром классов/мощности. Ослабьте фильтры в дашборде.")
         return false
@@ -2019,7 +2125,19 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
             state.participants[pid] = newRaceParticipant(pname)
         end
     end
-    return beginReadyCheck(startInfo, cdSec)
+    -- heat_final bookkeeping is per event: a normal race must not inherit a
+    -- stale stage, and the final must keep the heat's qualifier list.
+    if opts.stage == "final" then
+        state.heat_final = state.heat_final or { format = "heat_final" }
+        state.heat_final.stage = "final"
+        state.heat_final.format = "heat_final"
+    elseif state.race_format == "heat_final" then
+        state.heat_final = { stage = "heat", format = "heat_final" }
+        captureHeatFinalStarts()
+    else
+        state.heat_final = nil
+    end
+    return beginReadyCheck(startInfo, cdSec, opts.skipReady, opts.startByPid)
 end
 
 local function startRace(allowRepair, radiusOverride, useRandomStart, derby)
@@ -2027,7 +2145,8 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby)
         broadcast("Сейчас идёт дуэль 1x1 — дождитесь её окончания.")
         return false
     end
-    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
+    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
+        or state.phase == "intermission" then
         broadcast("Заезд уже идёт — дождитесь финиша.")
         return false
     end
@@ -2078,7 +2197,7 @@ function ke_onSendStart(playerID, data)
     if not pr then return end
     if pr.asked_pid and playerID ~= pr.asked_pid then return end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
-        or duelState.active or potatoState.active then
+        or state.phase == "intermission" or duelState.active or potatoState.active then
         state.pending_start_race = nil
         MP.SendChatMessage(playerID, "[Кунецка] Старт отменён: уже идёт другой ивент.")
         return
@@ -2099,6 +2218,181 @@ function ke_onSendStart(playerID, data)
     else
         launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
     end
+end
+
+local function heatFinalBalanceOff()
+    if not moduleFlags.powerups then return end
+    for pid in pairs(state.participants) do
+        MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+    end
+end
+
+local function announceHeatFinalWinner()
+    local winner = state.finish_order and state.finish_order[1]
+    if not winner or not winner.name then return end
+    local timeText = winner.time and (" (" .. formatTime(winner.time) .. ")") or ""
+    broadcast(string.format("[ХИТ+ФИНАЛ] Победитель: %s%s.", winner.name, timeText))
+end
+
+-- End the event after a logged final race (all finished or finish timeout).
+local function finishHeatFinalEvent(reason, message)
+    logRaceEnd(reason or "all_finished")
+    state.phase = "finished"
+    clearFinishDeadline()
+    heatFinalBalanceOff()
+    MP.TriggerClientEvent(-1, "ke_stop", message or "Гонка завершена!")
+    broadcast(message or "Гонка завершена!")
+    announceHeatFinalWinner()
+    state.heat_final = nil
+    broadcastFreeRoam(-1)
+    writeStateJson()
+end
+
+-- End the event without a final. The heat race_end has already been logged
+-- when this is called from finishHeatStage; the final-start guards call it
+-- before any new race exists.
+local function abortHeatFinal(reason)
+    state.phase = "finished"
+    clearFinishDeadline()
+    heatFinalBalanceOff()
+    announceHeatFinalWinner()
+    state.heat_final = nil
+    MP.TriggerClientEvent(-1, "ke_stop", reason or "Финал отменён.")
+    if type(reason) == "string" and reason ~= "" then broadcast(reason) end
+    broadcastFreeRoam(-1)
+    writeStateJson()
+end
+
+-- Called when the qualifying heat is over. Writes the heat result, picks the
+-- finalists, and parks the event in a short intermission. The final itself is
+-- launched from tickHeatFinalIntermission.
+local function finishHeatStage(reason)
+    local hf = state.heat_final
+    if not hf or hf.stage ~= "heat" then return false end
+    logRaceEnd(reason or "all_finished")
+    local rows = {}
+    for pid, p in pairs(state.participants) do
+        rows[#rows + 1] = { pid = pid, p = p }
+    end
+    table.sort(rows, function(a, b)
+        local fa = a.p.finished and not a.p.disq
+        local fb = b.p.finished and not b.p.disq
+        if fa and fb then
+            local ta = tonumber(a.p.finish_time) or 1e9
+            local tb = tonumber(b.p.finish_time) or 1e9
+            if ta ~= tb then return ta < tb end
+        elseif fa ~= fb then
+            return fa
+        end
+        return tostring(a.pid) < tostring(b.pid)
+    end)
+    local planned = heatFinalPlannedSize(#rows)
+    local qualifiers, qualifierSet, outNames = {}, {}, {}
+    for _, item in ipairs(rows) do
+        local p = item.p
+        if p.finished and not p.disq and #qualifiers < planned then
+            qualifiers[#qualifiers + 1] = item.pid
+            qualifierSet[item.pid] = true
+        else
+            outNames[#outNames + 1] = p.name or ("ID " .. tostring(item.pid))
+        end
+    end
+    hf.qualifiers = qualifiers
+    hf.qualifier_set = qualifierSet
+    hf.final_size = #qualifiers
+    state.phase = "intermission"
+    clearFinishDeadline()
+    heatFinalBalanceOff()
+    MP.TriggerClientEvent(-1, "ke_stop", "Отборочный заезд завершён.")
+    if #qualifiers < 2 then
+        broadcast("Финал отменён: меньше двух финишировавших. Итог по отборочному заезду.")
+        announceHeatFinalWinner()
+        state.heat_final = nil
+        state.phase = "finished"
+        broadcastFreeRoam(-1)
+        writeStateJson()
+        return false
+    end
+    local qualifierNames = {}
+    for _, pid in ipairs(qualifiers) do
+        local p = state.participants[pid]
+        qualifierNames[#qualifierNames + 1] = p and p.name or ("ID " .. tostring(pid))
+    end
+    broadcast(string.format("Отбор завершён. В финал прошли (%d): %s.",
+        #qualifiers, table.concat(qualifierNames, ", ")))
+    if #outNames > 0 then
+        broadcast("Вне финала: " .. table.concat(outNames, ", ") .. ". Остаются в свободном руме.")
+    end
+    hf.intermission_until = os.time() + HEAT_FINAL_INTERMISSION_SEC
+    hf.intermission_announced = {}
+    broadcast(string.format("Финал стартует через %d сек.", HEAT_FINAL_INTERMISSION_SEC))
+    writeStateJson()
+    return true
+end
+
+local function startHeatFinalFinal()
+    local hf = state.heat_final
+    if not hf or hf.stage ~= "heat" then return false end
+    local players = MP.GetPlayers() or {}
+    local online = {}
+    for _, pid in ipairs(hf.qualifiers or {}) do
+        if players[pid] then online[#online + 1] = pid end
+    end
+    if #online < 2 then
+        abortHeatFinal("Финал отменён: в игре меньше двух финалистов. Итог по отборочному заезду.")
+        return false
+    end
+    local selection, starts, startByPid = {}, hf.starts or {}, nil
+    local fallback
+    for _, pid in ipairs(online) do
+        selection[pid] = true
+        if not fallback and starts[pid] then fallback = starts[pid] end
+    end
+    if not state.start_info then
+        if not fallback then
+            abortHeatFinal("Финал не запущен: нет стартовой точки. Включи общий рандом-старт.")
+            return false
+        end
+        -- No shared grid: put each finalist back on their own heat-start spot.
+        startByPid = {}
+        for _, pid in ipairs(online) do
+            startByPid[pid] = starts[pid] or fallback
+        end
+    end
+    state.race_selection = selection
+    local started = launchRaceWithStart(nil, nil, state.start_info, false, {
+        stage = "final",
+        keepCar = true,
+        skipReady = true,
+        startByPid = startByPid,
+        raceFormat = hf.format or "heat_final",
+    })
+    if not started then
+        abortHeatFinal("Финал не запущен: старт отменён.")
+    end
+    return started
+end
+
+local function tickHeatFinalIntermission()
+    if state.phase ~= "intermission" then return end
+    local hf = state.heat_final
+    if not hf then
+        state.phase = "idle"
+        return
+    end
+    local now = os.time()
+    local left = (hf.intermission_until or now) - now
+    if left > 0 then
+        hf.intermission_announced = hf.intermission_announced or {}
+        for _, sec in ipairs({ 5, 3, 1 }) do
+            if left <= sec and not hf.intermission_announced[sec] then
+                hf.intermission_announced[sec] = true
+                broadcast(string.format("Финал через %d сек.", sec))
+            end
+        end
+        return
+    end
+    startHeatFinalFinal()
 end
 
 local function stopRace(reason)
@@ -2124,6 +2418,7 @@ local function stopRace(reason)
     state.pending_start_race = nil
     state.pending_random_race = nil
     if closeProposal then closeProposal(nil, true) end
+    state.heat_final = nil
     state.participants = {}
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.prepare_payloads = {}
@@ -2160,6 +2455,15 @@ local function checkAllFinished()
         return
     end
     if doneCount >= activeCount then
+        if state.heat_final then
+            if state.heat_final.stage == "heat" then
+                finishHeatStage("all_finished")
+            else
+                finishHeatFinalEvent("all_finished",
+                    state.heat_final.stage == "final" and "Финал завершён!" or "Заезд завершён!")
+            end
+            return
+        end
         logRaceEnd("all_finished")
         state.phase = "finished"
         clearFinishDeadline()
@@ -2235,6 +2539,15 @@ local function tickFinishDeadline()
         end
     end
     broadcast("Время после первого финиша истекло — оставшиеся сняты с дистанции.")
+    if state.heat_final then
+        if state.heat_final.stage == "heat" then
+            finishHeatStage("timeout")
+        else
+            finishHeatFinalEvent("timeout",
+                state.heat_final.stage == "final" and "Время финала истекло." or "Время заезда истекло.")
+        end
+        return
+    end
     stopRace("Время после первого финиша истекло.")
 end
 
@@ -3163,7 +3476,12 @@ function ke_onArrived(playerID, data)
 
     p.place = myPlace
     logRaceFinish(playerID, p)
-    recordFinishInLeaderboard(p.name, myPlace, totalTime)
+    -- A heat is a qualifier, not an event win. Only the final/single race
+    -- updates the chat leaderboard, so one heat+final does not count as two
+    -- wins in /top.
+    if not (state.heat_final and state.heat_final.stage == "heat") then
+        recordFinishInLeaderboard(p.name, myPlace, totalTime)
+    end
     local medal = (myPlace == 1 and "1 МЕСТО") or (myPlace == 2 and "2 место") or (myPlace == 3 and "3 место") or (myPlace .. " место")
     local penTxt = pen > 0 and string.format(" (вкл. +%dс штраф)", pen) or (pen < 0 and string.format(" (бонус %dс)", pen) or "")
     broadcast(string.format("%s: %s! Итог: %s%s", medal, p.name, formatTime(totalTime), penTxt))
@@ -4165,7 +4483,8 @@ local function processCommandLine(line)
     elseif line == "STOP_RACE" then
         stopRace("Заезд остановлен из дашборда.")
     elseif line:match("^RANDOM_FINISH") then
-        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
+        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
+            or state.phase == "intermission" then
             broadcast("Случайный финиш не выбран: идёт заезд/старт.")
         else
             local m, mn, mx, rad = line:match("^RANDOM_FINISH|([^|]+)|([%d%.]+)|([%d%.]+)|?([%d%.]+)")
@@ -4368,7 +4687,8 @@ local function processCommandLine(line)
         local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
         startRace(allowRep, radNum, useRs)
     elseif line:match("^SET_FINISH") then
-        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
+        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
+            or state.phase == "intermission" then
             broadcast("Точка финиша не изменена: идёт заезд/старт.")
         else
             local x, y, z, r = line:match("^SET_FINISH|([%-%.%d]+)|([%-%.%d]+)|([%-%.%d]+)|([%d%.]+)")
@@ -4643,6 +4963,10 @@ function ke_onTick(playerID)
 
     if state.phase == "ready" then
         finishReadyTimeout()
+    end
+
+    if state.phase == "intermission" then
+        tickHeatFinalIntermission()
     end
 
     if state.phase == "countdown" then

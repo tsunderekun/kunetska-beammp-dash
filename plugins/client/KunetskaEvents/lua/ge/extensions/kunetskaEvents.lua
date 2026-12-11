@@ -2619,7 +2619,10 @@ local function getOriginPos()
     local veh = be and be:getPlayerVehicle(0)
     if veh then
         local p = veh:getPosition()
-        if p then return p end
+        if p then
+            M._originSource = "vehicle"
+            return p
+        end
     end
     -- On foot / free camera there is no player vehicle; use the camera so a
     -- random finish/start can still be picked around the player's view.
@@ -2628,12 +2631,16 @@ local function getOriginPos()
     end)
     if ok and tr then
         local p = tr.pos or tr.position
-        if p and p.x then return vec3(p.x, p.y, p.z) end
+        if p and p.x then
+            M._originSource = "camera"
+            return vec3(p.x, p.y, p.z)
+        end
     end
+    M._originSource = "none"
     return vec3(0, 0, 0)
 end
 
-local function collectPoiCandidates(origin, minDist, maxDist)
+local function collectPoiCandidates(origin, minDist, maxDist, strictOnly)
     local candidates = {}
     local fallback = {}
     pcall(function()
@@ -2660,6 +2667,7 @@ local function collectPoiCandidates(origin, minDist, maxDist)
         end
     end)
     if #candidates > 0 then return candidates end
+    if strictOnly then return {} end
     local farFallback = {}
     for _, item in ipairs(fallback) do
         if item.dist >= 250 then farFallback[#farFallback + 1] = item end
@@ -2668,7 +2676,7 @@ local function collectPoiCandidates(origin, minDist, maxDist)
     return fallback
 end
 
-local function collectRoadCandidates(origin, minDist, maxDist)
+local function collectRoadCandidates(origin, minDist, maxDist, strictOnly)
     local candidates = {}
     local relaxed = {}
     local anyRoad = {}
@@ -2704,8 +2712,107 @@ local function collectRoadCandidates(origin, minDist, maxDist)
         end
     end)
     if #candidates > 0 then return candidates end
+    if strictOnly then return {} end
     if #relaxed > 0 then return relaxed end
     return anyRoad
+end
+
+-- Shared random-finish/start picker helpers. They live on M so the client file
+-- does not spend top-level locals (LuaJIT limit is 200).
+M._pickState = { seq = 0, diagAt = 0, diagKey = "" }
+
+-- One short line per pick (a pick happens on request, not every tick). Identical
+-- reasons within 3 seconds are collapsed so a retry cannot spam the log.
+function M._pickDiag(kind, reason, count, detail)
+    local st = M._pickState
+    local now = os.clock()
+    local key = tostring(kind) .. "|" .. tostring(reason)
+    if st.diagKey == key and now - (st.diagAt or 0) < 3 then return end
+    st.diagKey, st.diagAt = key, now
+    local msg = string.format("[KunetskaEvents] pick %s: %s (candidates=%d%s)",
+        tostring(kind), tostring(reason), tonumber(count) or 0,
+        detail and ("; " .. tostring(detail)) or "")
+    print(msg)
+    if log then pcall(log, "I", msg) end
+end
+
+-- Drop points that sit right next to the player when a farther alternative
+-- exists, then prefer points in front of the car instead of behind it. Both
+-- filters degrade gracefully: if nothing survives, the wider list is kept.
+function M._pickRefine(items, origin, minAccept, skipHeading)
+    local usable = {}
+    for _, item in ipairs(items or {}) do
+        if item and item.pos then usable[#usable + 1] = item end
+    end
+    if #usable == 0 then return usable end
+    local floorDist = minAccept or 150
+    local far = {}
+    for _, item in ipairs(usable) do
+        local d = item.dist or item.pos:distance(origin)
+        if d >= floorDist then far[#far + 1] = item end
+    end
+    if #far > 0 then usable = far end
+    local veh = be and be:getPlayerVehicle(0)
+    local fwd = nil
+    if veh and not skipHeading then
+        local ok, dir = pcall(function() return veh:getDirectionVector() end)
+        if ok and dir and dir.x then
+            fwd = vec3(dir.x, dir.y, 0)
+            if fwd:length() < 0.01 then fwd = nil else fwd:normalize() end
+        end
+    end
+    if fwd then
+        local ahead = {}
+        for _, item in ipairs(usable) do
+            local d = item.pos - origin
+            d.z = 0
+            local keep = false
+            if d:length() < 0.1 then
+                keep = true
+            else
+                d:normalize()
+                keep = d:dot(fwd) > -0.2
+            end
+            if keep then ahead[#ahead + 1] = item end
+        end
+        if #ahead > 0 then usable = ahead end
+    end
+    return usable
+end
+
+-- Last-resort road search: nearest map nodes, ignoring the distance window and
+-- drivability. Maps with sparse or broken road metadata still get an answer.
+-- Nodes with links win; if none have links, any node is used.
+function M._pickNearestRoad(origin, limit)
+    local keep = limit or 16
+    local linked, anyNode = {}, {}
+    local function remember(list, item)
+        if #list < keep then
+            list[#list + 1] = item
+            return
+        end
+        local worst, wi = -1, 0
+        for i = 1, #list do
+            if list[i].dist > worst then worst, wi = list[i].dist, i end
+        end
+        if item.dist < worst then list[wi] = item end
+    end
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        for _, node in pairs(mapData.nodes) do
+            if node.pos then
+                local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
+                local item = { pos = pos, dist = pos:distance(origin), fallback = true }
+                remember(anyNode, item)
+                if node.links and next(node.links) then remember(linked, item) end
+            end
+        end
+    end)
+    local pool = anyNode
+    if #linked > 0 then pool = linked end
+    table.sort(pool, function(a, b) return a.dist < b.dist end)
+    return pool
 end
 
 function freeRoam.build(origin)
@@ -2773,104 +2880,221 @@ function freeRoam.build(origin)
 end
 
 local function onPickRandomFinish(rawData)
-    -- On foot we can still use the camera as the origin; only report NONE if
-    -- there is no usable position at all.
-    local origin = getOriginPos()
-    if not origin or origin:length() < 1 then
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_send_pos", "NONE")
-        end
-        showMsg("Не удалось определить позицию для случайного финиша.", 4)
-        return
-    end
-    local mode, minDist, maxDist = "auto", 700, 3200
-    if type(rawData) == "string" and rawData ~= "" then
-        local m, mn, mx = rawData:match("([^|]+)|([^|]+)|([^|]+)")
-        if m then mode = m end
-        if tonumber(mn) then minDist = tonumber(mn) end
-        if tonumber(mx) then maxDist = tonumber(mx) end
-    end
-
-    local origin = getOriginPos()
-    math.randomseed(os.time() + math.floor((origin.x or 0) * 13))
-
-    local chosen = nil
-    local chosenLabel = ""
-
-    if mode == "poi" then
-        local pois = collectPoiCandidates(origin, minDist, maxDist)
-        if #pois > 0 then
-            local pick = pois[math.random(1, #pois)]
-            chosen = pick.pos
-            chosenLabel = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist) .. "м)"
-        end
-    elseif mode == "road" then
-        local roads = collectRoadCandidates(origin, minDist, maxDist)
-        if #roads > 0 then
-            local pick = roads[math.random(1, #roads)]
-            chosen = pick.pos
-            chosenLabel = "случайная дорога (~" .. math.floor(pick.dist) .. "м)"
-        end
-    else
-        local pois = collectPoiCandidates(origin, minDist, maxDist)
-        local roads = collectRoadCandidates(origin, minDist, maxDist)
-        if #pois >= 2 and (#roads == 0 or math.random(1, 2) == 1) then
-            local pick = pois[math.random(1, #pois)]
-            chosen = pick.pos
-            chosenLabel = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist) .. "м)"
-        elseif #roads > 0 then
-            local pick = roads[math.random(1, #roads)]
-            chosen = pick.pos
-            chosenLabel = "случайная дорога (~" .. math.floor(pick.dist) .. "м)"
-        elseif #pois > 0 then
-            local pick = pois[math.random(1, #pois)]
-            chosen = pick.pos
-            chosenLabel = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist) .. "м)"
-        end
+    -- Every picker request must produce exactly one reply. The server waits 10
+    -- seconds and then falls back to the current finish, so silence makes the
+    -- whole lobby sit still. One invocation == one answer.
+    M._pickState.seq = (M._pickState.seq or 0) + 1
+    local answered = false
+    local function reply(payload, why, count, detail)
+        if answered then return end
+        answered = true
+        local sent = pcall(function()
+            if TriggerServerEvent then TriggerServerEvent("ke_send_pos", payload) end
+        end)
+        M._pickDiag("finish", why, count or 0,
+            (detail and (detail .. "; ") or "")
+            .. "seq=" .. tostring(M._pickState.seq)
+            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (sent and "" or " send-error"))
     end
 
-    if chosen and TriggerServerEvent then
-        TriggerServerEvent("ke_send_pos", string.format("%.2f|%.2f|%.2f|%s", chosen.x, chosen.y, chosen.z, chosenLabel))
-    else
-        showMsg("Не удалось найти точку финиша на этой карте!", 4)
+    local ok, err = pcall(function()
+        -- On foot we can still use the camera as the origin; only report NONE if
+        -- there is no usable position at all.
+        local origin = getOriginPos()
+        local src = M._originSource or "unknown"
+        if not origin or src == "none" then
+            reply("NONE", "no origin", 0, "origin=" .. src)
+            showMsg("Не удалось определить позицию для случайного финиша.", 4)
+            return
+        end
+        local mode, minDist, maxDist = "auto", 700, 3200
+        if type(rawData) == "string" and rawData ~= "" then
+            local m, mn, mx = rawData:match("([^|]+)|([^|]+)|([^|]+)")
+            if m then mode = m end
+            if tonumber(mn) then minDist = tonumber(mn) end
+            if tonumber(mx) then maxDist = tonumber(mx) end
+        end
+
+        math.randomseed(os.time() + math.floor((origin.x or 0) * 13))
+
+        -- Ask for the strict distance window first, then relax. The relaxed
+        -- collectors keep their old behaviour (>=250 m ring, then anything).
+        local poiNote, roadNote = "window", "window"
+        local pois = collectPoiCandidates(origin, minDist, maxDist, true)
+        if #pois == 0 then
+            pois = collectPoiCandidates(origin, minDist, maxDist)
+            poiNote = "relaxed"
+        end
+        if #pois == 0 then poiNote = "none" end
+        local roads = collectRoadCandidates(origin, minDist, maxDist, true)
+        if #roads == 0 then
+            roads = collectRoadCandidates(origin, minDist, maxDist)
+            roadNote = "relaxed"
+        end
+        if #roads == 0 then
+            roads = M._pickNearestRoad(origin, 24)
+            roadNote = "nearest"
+        end
+        if #roads == 0 then roadNote = "none" end
+
+        local function takeFrom(list)
+            local pool = M._pickRefine(list, origin, 150)
+            if #pool == 0 then return nil end
+            return pool[math.random(1, #pool)]
+        end
+
+        local pick, kind = nil, nil
+        if mode == "poi" then
+            pick = takeFrom(pois); kind = "poi"
+            if not pick then pick = takeFrom(roads); kind = "road" end
+        elseif mode == "road" then
+            pick = takeFrom(roads); kind = "road"
+            if not pick then pick = takeFrom(pois); kind = "poi" end
+        else
+            local poolPoi = M._pickRefine(pois, origin, 150)
+            local poolRoad = M._pickRefine(roads, origin, 150)
+            if #poolPoi >= 2 and (#poolRoad == 0 or math.random(1, 2) == 1) then
+                pick, kind = poolPoi[math.random(1, #poolPoi)], "poi"
+            elseif #poolRoad > 0 then
+                pick, kind = poolRoad[math.random(1, #poolRoad)], "road"
+            elseif #poolPoi > 0 then
+                pick, kind = poolPoi[math.random(1, #poolPoi)], "poi"
+            end
+        end
+
+        local detail = string.format("mode=%s, origin=%s, pois=%d (%s), roads=%d (%s)",
+            tostring(mode), src, #pois, poiNote, #roads, roadNote)
+
+        if pick then
+            local label
+            if kind == "poi" then
+                label = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist or 0) .. "м)"
+            elseif pick.fallback then
+                label = "ближайший узел (~" .. math.floor(pick.dist or 0) .. "м)"
+            else
+                label = "случайная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
+            end
+            reply(string.format("%.2f|%.2f|%.2f|%s",
+                pick.pos.x, pick.pos.y, pick.pos.z, label),
+                "picked " .. tostring(kind), #pois + #roads, detail)
+            return
+        end
+
+        -- Nothing at all: the current position/camera is still a usable point,
+        -- and it matches what the server would fall back to anyway.
+        reply(string.format("%.2f|%.2f|%.2f|%s",
+            origin.x, origin.y, origin.z, "текущая позиция (нет дорог)"),
+            "origin fallback", 0, detail)
+        showMsg("Рядом нет дорог — финиш поставлен на текущую позицию.", 4)
+    end)
+
+    if not ok then
+        reply("NONE", "error", 0, tostring(err))
+        showMsg("Ошибка выбора финиша — сервер стартует с текущей точкой.", 4)
+    elseif not answered then
+        reply("NONE", "no decision", 0, "picker ended without a point")
     end
 end
 
 local function onPickRandomStart(rawData)
-    local fx, fy, fz, mn, mx = 0, 0, 0, 1000, 4000
-    if type(rawData) == "string" and rawData ~= "" then
-        local a, b, c, d, e = rawData:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
-        fx, fy, fz = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
-        mn, mx = tonumber(d) or 1000, tonumber(e) or 4000
+    -- Same contract as the finish picker: always answer, once.
+    M._pickState.seq = (M._pickState.seq or 0) + 1
+    local answered = false
+    local function reply(payload, why, count, detail)
+        if answered then return end
+        answered = true
+        local sent = pcall(function()
+            if TriggerServerEvent then TriggerServerEvent("ke_send_start", payload) end
+        end)
+        M._pickDiag("start", why, count or 0,
+            (detail and (detail .. "; ") or "")
+            .. "seq=" .. tostring(M._pickState.seq)
+            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (sent and "" or " send-error"))
     end
 
-    local fPos = vec3(fx, fy, fz)
-    math.randomseed(os.time() + math.floor((fx or 0) * 17))
-    local roads = collectRoadCandidates(fPos, mn, mx)
-    if #roads == 0 then
-        roads = collectPoiCandidates(fPos, mn, mx)
-    end
+    local ok, err = pcall(function()
+        local fx, fy, fz, mn, mx = 0, 0, 0, 1000, 4000
+        if type(rawData) == "string" and rawData ~= "" then
+            local a, b, c, d, e = rawData:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
+            fx, fy, fz = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
+            mn, mx = tonumber(d) or 1000, tonumber(e) or 4000
+        end
 
-    if #roads > 0 then
-        local pick = roads[math.random(1, #roads)]
-        local dir = fPos - pick.pos
-        if pick.neighbor then
-            local nDir = pick.neighbor - pick.pos
-            if nDir:length() > 0.1 then
-                if nDir:dot(dir) < 0 then nDir = -nDir end
-                dir = nDir
+        local origin = getOriginPos()
+        local src = M._originSource or "unknown"
+        local hasOrigin = origin ~= nil and src ~= "none"
+        local fPos = vec3(fx, fy, fz)
+        local hasFinish = fPos:length() >= 1
+        local anchor = "finish"
+        if not hasFinish then
+            -- No usable finish coordinates: anchor around the player instead.
+            fPos = origin
+            hasFinish = hasOrigin
+            anchor = "actor"
+        end
+        if not hasFinish and not hasOrigin then
+            reply("NONE", "no origin or finish", 0, "origin=" .. src)
+            return
+        end
+
+        math.randomseed(os.time() + math.floor((fPos.x or 0) * 17))
+        local note = "window"
+        local roads = collectRoadCandidates(fPos, mn, mx, true)
+        if #roads == 0 then
+            roads = collectRoadCandidates(fPos, mn, mx)
+            note = "relaxed"
+        end
+        if #roads == 0 then
+            roads = M._pickNearestRoad(fPos, 24)
+            note = "nearest"
+        end
+        if #roads == 0 then note = "none" end
+
+        local pick, kind = nil, nil
+        local roadPool = M._pickRefine(roads, fPos, 150, true)
+        if #roadPool > 0 then
+            pick, kind = roadPool[math.random(1, #roadPool)], "road"
+        else
+            local pois = collectPoiCandidates(fPos, 0, 1e9)
+            local poiPool = M._pickRefine(pois, fPos, 150, true)
+            if #poiPool > 0 then
+                pick, kind = poiPool[math.random(1, #poiPool)], "poi"
             end
         end
-        dir.z = 0
-        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_send_start", string.format("%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%.0f",
-                pick.pos.x, pick.pos.y, pick.pos.z, dir.x, dir.y, dir.z, pick.dist))
+        if not pick and origin and hasOrigin then
+            -- Last resort: start where the player/camera is. Better than an
+            -- empty reply; the server would only use its default start anyway.
+            pick, kind = { pos = origin, dist = fPos:distance(origin) }, "current"
         end
-    else
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_send_start", "NONE")
+
+        local detail = string.format("origin=%s, anchor=%s, roads=%d (%s)",
+            src, anchor, #roads, note)
+
+        if pick then
+            local dir = fPos - pick.pos
+            if pick.neighbor then
+                local nDir = pick.neighbor - pick.pos
+                if nDir:length() > 0.1 then
+                    if nDir:dot(dir) < 0 then nDir = -nDir end
+                    dir = nDir
+                end
+            end
+            dir.z = 0
+            if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+            reply(string.format("%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%.0f",
+                pick.pos.x, pick.pos.y, pick.pos.z, dir.x, dir.y, dir.z,
+                pick.dist or 0), "picked " .. tostring(kind), #roads, detail)
+        else
+            reply("NONE", "no start point", 0, detail)
         end
+    end)
+
+    if not ok then
+        reply("NONE", "error", 0, tostring(err))
+    elseif not answered then
+        reply("NONE", "no decision", 0, "picker ended without a point")
     end
 end
 

@@ -24,8 +24,21 @@ The format is chosen in the dashboard rules and arrives in the HUD as a separate
 - `drag` — a race without checkpoints. A short distance is not set automatically, the finish is chosen as usual.
 - `rally` — a race with checkpoints forced on.
 - `derby` — a normal derby.
+- `heat_final` — a qualifying heat followed by a final for the fastest. Details below.
 
-`heat_final` and `figure8` are postponed to P3. They cannot be selected in the dashboard; old format values safely fall back to a normal race.
+`figure8` is still postponed to P3. It cannot be selected in the dashboard; old values safely fall back to a normal race.
+
+### Heat + final
+
+The mode is for lobbies that are too large for one interesting race. First everyone runs a heat under the current sprint rules. The server then takes the best: `N = max(2, ceil(participants / 2))`, capped at eight. The winner and the result are decided by the final.
+
+With fewer than three starters there is no heat: it is a single race without a final. If fewer than two players finish, or fewer than two finalists remain online at the final start, the final is cancelled and the heat result stands.
+
+There is a 10-second break between stages with a countdown. Chat shows who advanced, who is out, the final start time and warnings at 5, 3 and 1 seconds. Eliminated players stay in free roam: the server does not teleport them or touch their car. Joining the final from the finish area is not allowed.
+
+The heat and the final (when it happens) are stored as two separate `heat_final` records. The stage is visible in the track label: "… · отбор" (heat) and "… · финал" (final), because the server labels are Russian. So the history table and notifications do not confuse the qualifier with the result. A player profile counts both stages as races; the event winner is the winner of the final record.
+
+The final reuses the heat car. With a shared random start, finalists start from the same point. Without it, the server remembers the participants' pre-heat positions and puts the finalists back there. If the server cannot provide positions and there is no shared start, the final is cancelled with a message and the heat result stands. Changing the format in the dashboard mid-event does not affect the running heat+final.
 
 ## Car pool
 

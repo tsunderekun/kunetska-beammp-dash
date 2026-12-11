@@ -2889,7 +2889,7 @@ EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
 EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
 EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery')
-EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'derby')
+EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -4898,13 +4898,17 @@ def _notify_watch():
                             payload = event_payload(item)
                             if kind == 'race_start':
                                 race_id = payload.get('race_id')
-                                races[race_id] = {key: payload.get(key) for key in ('track', 'format', 'participants', 'car')}
-                                notifier.emit('race.start', dict(payload, race_id=race_id))
+                                races[race_id] = {key: payload.get(key) for key in ('track', 'format', 'participants', 'car', 'stage')}
+                                # A heat_final heat is a qualifier, not an event
+                                # result; only the final is worth a notification.
+                                if payload.get('stage') != 'heat':
+                                    notifier.emit('race.start', dict(payload, race_id=race_id))
                             elif kind == 'race_end':
                                 race_id = payload.get('race_id')
                                 info = races.pop(race_id, {})
-                                notifier.emit('race.finish', dict(info, race_id=race_id,
-                                                                  reason=payload.get('reason'), results=payload.get('results', [])))
+                                if info.get('stage') != 'heat':
+                                    notifier.emit('race.finish', dict(info, race_id=race_id,
+                                                                      reason=payload.get('reason'), results=payload.get('results', [])))
                             elif kind in ('contact', 'reset', 'dq', 'cut', 'incident'):
                                 notifier.emit('incident', payload)
                         except (ValueError, AttributeError):

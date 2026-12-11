@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.23` — as notificações mostram «meta definida manualmente» em vez de `вручную` e traduzem o motivo do final. Mudanças e atualização: [docs/en/releases/v1.1.23.md](docs/en/releases/v1.1.23.md).
+Versão atual: `v1.1.24` — o formato `heat_final` funciona e o seletor aleatório do cliente sempre responde. Mudanças e atualização: [docs/en/releases/v1.1.24.md](docs/en/releases/v1.1.24.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +39,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.23](docs/en/releases/v1.1.23.md) | Notificação de meta legível |
+| [Release v1.1.24](docs/en/releases/v1.1.24.md) | Bateria+final e meta aleatória confiável |
 
 ## Importante
 

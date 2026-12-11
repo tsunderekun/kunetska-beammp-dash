@@ -1,0 +1,334 @@
+-- Loads the real server plugin with a mock BeamMP API and exercises heat_final.
+-- Run from a temporary directory that contains
+-- Resources/Server/KunetskaEvents/{main.lua,settings.txt,finish_point.txt,admins.txt}
+-- and a writable runtime/ directory. No game client is involved.
+local fake_now = 1000000
+os.time = function() return fake_now end
+local function advance(seconds) fake_now = fake_now + seconds end
+
+local sent = {}
+local events = {}
+local players = {}
+local vehicles = {}
+
+MP = {
+  RegisterEvent = function() end,
+  CreateEventTimer = function() end,
+  GetPlayers = function() return players end,
+  GetPlayerCount = function()
+    local n = 0
+    for _ in pairs(players) do n = n + 1 end
+    return n
+  end,
+  GetPlayerName = function(pid) return players[pid] or ("Player" .. tostring(pid)) end,
+  SendChatMessage = function(pid, msg) sent[#sent + 1] = tostring(msg) end,
+  TriggerClientEvent = function(pid, event, data) events[#events + 1] = { pid = pid, event = event, data = data } end,
+  GetPlayerIdentifiers = function(pid)
+    if pid == 0 then return { beammp = "111111", ip = "10.0.0.1" } end
+    return { beammp = tostring(pid), ip = "10.0.0." .. tostring(pid) }
+  end,
+  GetPlayerVehicles = function(pid)
+    if vehicles[pid] then return { [1] = "vehicle" } end
+    return {}
+  end,
+  GetPositionRaw = function(pid) return vehicles[pid] end,
+  IsPlayerGuest = function() return false end,
+  IsPlayerConnected = function() return true end,
+  DropPlayer = function() end,
+}
+Util = { JsonDecode = function() return false, "no json" end }
+local printed = {}
+print = function(msg) printed[#printed + 1] = tostring(msg) end
+-- The plugin writes state atomically through os.rename(tmp, target). On
+-- Windows the C runtime refuses to rename over an existing file, which would
+-- leave the test reading the first snapshot forever. Removing the target first
+-- is safe here because the file is fully written and closed before the rename.
+local real_rename = os.rename
+os.rename = function(source, target)
+  if source:match("%.tmp%-%d+%-%d+$") then os.remove(target) end
+  return real_rename(source, target)
+end
+-- The plugin tries to create/chmod runtime through the shell; the test already
+-- created it, and running a real mkdir/chmod in a temp dir is unnecessary.
+os.execute = function() return true end
+
+dofile("Resources/Server/KunetskaEvents/main.lua")
+local runtime = "Resources/Server/KunetskaEvents/runtime/"
+
+local lines = {}
+local failures = 0
+local function report(name, ok, detail)
+  if ok then
+    lines[#lines + 1] = "PASS " .. name
+  else
+    failures = failures + 1
+    lines[#lines + 1] = "FAIL " .. name .. " " .. tostring(detail or "")
+  end
+end
+
+local function read_file(path)
+  local f = io.open(path, "r")
+  if not f then return "" end
+  local content = f:read("*all") or ""
+  f:close()
+  return content
+end
+
+local function state_text() return read_file(runtime .. "state.json") end
+
+local function state_phase()
+  return state_text():match('"phase":"([^"]+)"') or ""
+end
+
+local function participant_blob()
+  return state_text():match('"participants":%[(.-)%],"finish_order"') or ""
+end
+
+local function participant_count()
+  local n = 0
+  for _ in participant_blob():gmatch('"pid"%s*:') do n = n + 1 end
+  return n
+end
+
+local function events_text() return read_file(runtime .. "events.ndjson") end
+
+local function last_event(kind)
+  local found
+  for line in events_text():gmatch("[^\n]+") do
+    if line:find('"type":"' .. kind .. '"', 1, true) then found = line end
+  end
+  return found
+end
+
+local function count_sub(text, needle)
+  local count = 0
+  local start = 1
+  while true do
+    local at = text:find(needle, start, true)
+    if not at then return count end
+    count = count + 1
+    start = at + #needle
+  end
+end
+
+local function chat_has(needle, from)
+  for i = (from or 0) + 1, #sent do
+    if sent[i]:find(needle, 1, true) then return true end
+  end
+  return false
+end
+
+local function set_world(ids)
+  players = {}
+  vehicles = {}
+  for index, pid in ipairs(ids) do
+    players[pid] = "Player" .. tostring(pid)
+    vehicles[pid] = {
+      pos = { x = index * 20, y = 0, z = 0 },
+      vel = { x = 0, y = 1, z = 0 },
+    }
+  end
+end
+
+local function start_race()
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
+end
+
+local function run_ticks(count)
+  for _ = 1, count do
+    advance(1)
+    ke_onTick()
+  end
+end
+
+local function arrive(pid, seconds)
+  advance(seconds or 1)
+  ke_onArrived(pid, "")
+end
+
+local function write_settings(format)
+  local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+  f:write(
+    "allow_repair=0\n"
+    .. "repair_mode=disq\n"
+    .. "race_format=" .. format .. "\n"
+    .. "random_start=0\n"
+    .. "ready_check_enabled=0\n"
+    .. "countdown_sec=3\n"
+    .. "finish_timeout=30\n"
+    .. "checkpoints_enabled=0\n"
+    .. "dnf_broken=0\n"
+    .. "powerup_mode=off\n"
+    .. "balance_enabled=0\n"
+    .. "finish_radius=15\n"
+  )
+  f:close()
+end
+
+local function set_format(format)
+  write_settings(format)
+  local f = io.open(runtime .. "cmd.txt", "w")
+  assert(f, "cannot write cmd.txt")
+  f:write("SET_RACE_FORMAT|" .. format .. "\n")
+  f:close()
+  advance(1)
+  ke_onTick()
+end
+
+-- ---------------------------------------------------------------------------
+-- 1. Four-player heat -> final.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1, 2, 3 })
+sent = {}
+events = {}
+start_race()
+run_ticks(8)
+report("heat_started_four", state_phase() == "racing" and participant_count() == 4,
+  state_phase() .. " participants=" .. tostring(participant_count()))
+
+arrive(0, 6)
+arrive(1, 1)
+arrive(2, 1)
+local finish_mark = #sent
+arrive(3, 1)
+
+report("heat_intermission", state_phase() == "intermission", state_phase())
+report("heat_qualifiers_named",
+  chat_has("Отбор завершён", finish_mark) and chat_has("Player0", finish_mark)
+  and chat_has("Player1", finish_mark),
+  table.concat(sent, " | "))
+report("heat_eliminated_named",
+  chat_has("Вне финала", finish_mark) and chat_has("Player2", finish_mark)
+  and chat_has("Player3", finish_mark),
+  table.concat(sent, " | "))
+
+-- A second start must not take over during the break.
+local busy_mark = #sent
+start_race()
+report("heat_blocks_second_start", chat_has("Заезд уже идёт", busy_mark), table.concat(sent, " | "))
+
+advance(10)
+events = {}
+ke_onTick()
+report("final_started_two",
+  state_phase() == "countdown" and participant_count() == 2,
+  state_phase() .. " participants=" .. tostring(participant_count()))
+local final_blob = participant_blob()
+report("final_only_qualifiers",
+  final_blob:find('"name":"Player0"', 1, true) ~= nil
+  and final_blob:find('"name":"Player1"', 1, true) ~= nil
+  and final_blob:find('"name":"Player2"', 1, true) == nil
+  and final_blob:find('"name":"Player3"', 1, true) == nil,
+  final_blob)
+
+run_ticks(8)
+local prepared = {}
+for _, ev in ipairs(events) do
+  if ev.event == "ke_prepare" then prepared[ev.pid] = true end
+end
+report("final_only_qualifiers_prepared",
+  prepared[0] == true and prepared[1] == true and prepared[2] == nil and prepared[3] == nil,
+  "prepared 0=" .. tostring(prepared[0]) .. " 1=" .. tostring(prepared[1])
+  .. " 2=" .. tostring(prepared[2]) .. " 3=" .. tostring(prepared[3]))
+
+local winner_mark = #sent
+arrive(1, 10)
+arrive(0, 2)
+report("final_winner_by_final",
+  state_phase() == "finished" and chat_has("Победитель: Player1", winner_mark),
+  state_phase() .. " | " .. table.concat(sent, " | "))
+
+local log = events_text()
+local heat_starts, final_starts, race_ends = 0, 0, 0
+for line in log:gmatch("[^\n]+") do
+  if line:find('"type":"race_start"', 1, true) then
+    if line:find('"format":"heat_final"', 1, true) then
+      if line:find('"stage":"heat"', 1, true) then heat_starts = heat_starts + 1 end
+      if line:find('"stage":"final"', 1, true) then final_starts = final_starts + 1 end
+    end
+  elseif line:find('"type":"race_end"', 1, true) then
+    race_ends = race_ends + 1
+  end
+end
+report("history_two_stages",
+  heat_starts == 1 and final_starts == 1 and race_ends >= 2,
+  string.format("heat=%d final=%d ends=%d", heat_starts, final_starts, race_ends))
+
+-- ---------------------------------------------------------------------------
+-- 2. Two players: one race, no final.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1 })
+sent = {}
+local small_mark = #sent
+start_race()
+run_ticks(8)
+local small_started = state_phase() == "racing" and chat_has("без финала", small_mark)
+arrive(0, 6)
+arrive(1, 2)
+report("small_field_no_final",
+  small_started and state_phase() == "finished"
+  and not chat_has("Отбор завершён", small_mark)
+  and not state_text():find('"phase":"intermission"', 1, true),
+  state_phase() .. " | " .. table.concat(sent, " | "))
+
+-- ---------------------------------------------------------------------------
+-- 3. Finalists disappear during the break: final is cancelled, heat stands.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1, 2, 3 })
+sent = {}
+start_race()
+run_ticks(8)
+arrive(0, 6)
+arrive(1, 1)
+arrive(2, 1)
+arrive(3, 1)
+players[1] = nil
+players[2] = nil
+players[3] = nil
+local cancel_mark = #sent
+advance(10)
+ke_onTick()
+report("final_cancelled_without_two",
+  state_phase() == "finished" and chat_has("Финал отменён", cancel_mark),
+  state_phase() .. " | " .. table.concat(sent, " | "))
+
+-- ---------------------------------------------------------------------------
+-- 4. Existing formats keep their behaviour.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1, 2, 3 })
+set_format("sprint")
+sent = {}
+local sprint_mark = #sent
+start_race()
+run_ticks(8)
+arrive(0, 6)
+arrive(1, 1)
+arrive(2, 1)
+arrive(3, 1)
+local sprint_log = last_event("race_start") or ""
+report("sprint_unchanged",
+  state_phase() == "finished"
+  and sprint_log:find('"format":"sprint"', 1, true) ~= nil
+  and sprint_log:find('"stage"', 1, true) == nil
+  and not chat_has("Отбор завершён", sprint_mark),
+  state_phase() .. " | " .. sprint_log)
+
+set_format("rally")
+start_race()
+run_ticks(8)
+report("rally_checkpoints",
+  state_phase() == "racing" and state_text():find('"checkpoints_enabled":true', 1, true) ~= nil,
+  state_text())
+ke_onChatMessage(0, "Player0", "/stoprace")
+
+set_format("drag")
+start_race()
+run_ticks(8)
+report("drag_no_checkpoints",
+  state_phase() == "racing" and state_text():find('"checkpoints_enabled":false', 1, true) ~= nil,
+  state_text())
+ke_onChatMessage(0, "Player0", "/stoprace")
+
+results_text = table.concat(lines, "\n")
+results_fail = failures
+prints_text = table.concat(printed, "\n")
