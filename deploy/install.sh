@@ -91,7 +91,9 @@ fi
 
 (
   cd "$REPO_DIR/plugins/client/KunetskaEvents"
-  rm -f "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip"
+  CLIENT_ZIP="$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip"
+  CLIENT_ZIP_TMP="$CLIENT_ZIP.tmp"
+  rm -f "$CLIENT_ZIP_TMP"
   zip_targets=(scripts lua art)
   # UI apps and input-map defaults live in optional folders; older mod layouts
   # may not have them.
@@ -100,7 +102,32 @@ fi
       zip_targets+=("$extra")
     fi
   done
-  zip -rq "$BEAMMP_DIR/Resources/Client/KunetskaEvents.zip" "${zip_targets[@]}"
+  # Build beside the target and replace it only on success: a missing `zip`
+  # must not leave the server without a client mod.
+  if command -v zip >/dev/null 2>&1; then
+    zip -rq "$CLIENT_ZIP_TMP" "${zip_targets[@]}"
+  else
+    python3 - "$CLIENT_ZIP_TMP" "${zip_targets[@]}" <<'PY'
+import os
+import sys
+import zipfile
+
+out = sys.argv[1]
+root = os.getcwd()
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+    for name in sys.argv[2:]:
+        base = os.path.join(root, name)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames.sort()
+            filenames.sort()
+            for filename in filenames:
+                path = os.path.join(dirpath, filename)
+                archive.write(path, os.path.relpath(path, root))
+PY
+  fi
+  mv "$CLIENT_ZIP_TMP" "$CLIENT_ZIP"
 )
 
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."
