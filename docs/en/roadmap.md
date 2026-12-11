@@ -4,7 +4,7 @@
 
 Updated: 2026-12-11.
 
-Release `v1.1.24`: P0, P1 and P2 are closed. P3 is closed except `figure8`. What went into the release is in [releases/v1.1.24.md](releases/v1.1.24.md).
+Release `v1.1.24`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.1.24.md](releases/v1.1.24.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -12,7 +12,7 @@ The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. 
 
 - [x] **Own time sync instead of ChronosMP.** Server clock with `base_todo/base_epoch/day_length/frozen`, freeze/unfreeze, day length 900/1800/7200/86400, sync on join and map change, persistence. The client sets the time, `play` and `dayLength`. ChronosMP is removed from the core.
 - [x] **SQLite + profiles + seasons + history.** Race history, PB, player profiles, season tables and incidents in the dashboard. There is no separate public site yet.
-- [x] **Race formats.** `sprint`, `rally`, `drag`, `derby` and `heat_final` (heat + final) work. `figure8` remains P3.
+- [x] **Race formats.** `sprint`, `rally`, `drag`, `derby` and `heat_final` (heat + final) work. `figure8` is excluded from the backlog.
 - [x] **Incident log.** Contact, reset, DQ and cut are written to NDJSON and SQLite. Cut is based on a client signal on a finish attempt without checkpoints, once per race.
 - [x] **Mod manifest.** SHA-256, size, version, status and total volume. No third-party mod manager.
 - [x] **Backups, restore, cron, RBAC, audit.** Backups are verified, restore copies through a temporary directory, restart/backup schedules, roles `admin`/`operator`/`viewer`.
@@ -64,6 +64,7 @@ Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for cont
 - **Auto `.rpl`.** The `core_replay` API in MP is not verified; postponed.
 - **Gating `admin`.** Turning off RBAC/audit gives lockout and lost traces. Only subfeatures as separate capabilities.
 - **Gating `hud` before capability split.** Right now it is leaderboard + music + result + proposal + boost in one app; turning it off removes everything.
+- **Figure 8.** Removed from the backlog: the server does not know the map geometry, and manual checkpoints for a single format are not worth it. Old `figure8` values safely fall back to a normal race.
 
 ## UI dashboard
 
@@ -78,7 +79,6 @@ Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for cont
 ## P3 — at the very end
 
 - [x] **`heat_final`.** Heat, 10-second break, final for the best `min(8, max(2, ceil(participants / 2)))`. Two history records, eliminated players stay in free roam, the final reuses the car and the start point. Fewer than three starters means a single race.
-- [ ] **`figure8`.** A figure-eight loop. Falls back to a normal race for now.
 - [x] **Telegram/Discord notifications.** Generic JSON webhook with HMAC, Discord incoming webhook, Telegram `sendMessage`, per-event switches, retries, and an HTTP/HTTPS/SOCKS5 proxy. No direct SDK.
 - [x] **Prometheus/Grafana.** `GET /metrics` in Prometheus text format. No bundled stack or alerts: point an external Prometheus at it if needed.
 - [x] **Docker.** One container: BeamMP, the panel and the client mod, Supervisor instead of systemd, two data volumes. Build and PAM login are verified on Ubuntu 24.04. A Pterodactyl template is out of scope: it wraps someone else's hosting API.

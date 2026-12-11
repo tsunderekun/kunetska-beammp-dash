@@ -26,7 +26,7 @@ The format is chosen in the dashboard rules and arrives in the HUD as a separate
 - `derby` — a normal derby.
 - `heat_final` — a qualifying heat followed by a final for the fastest. Details below.
 
-`figure8` is still postponed to P3. It cannot be selected in the dashboard; old values safely fall back to a normal race.
+`figure8` is excluded from the backlog: the server does not know the map geometry, and manual checkpoints for a single format are not worth it. It cannot be selected in the dashboard; old values safely fall back to a normal race.
 
 ### Heat + final
 
