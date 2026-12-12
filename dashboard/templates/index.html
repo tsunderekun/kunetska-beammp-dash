@@ -4668,7 +4668,7 @@
             timeSlider.value = String(mins);
             timeSlider.setAttribute('aria-valuetext', d.time);
             const preview = document.getElementById('slider-preview-time');
-            if (preview) preview.innerText = `Выбрано: ${d.time}`;
+            if (preview) preview.innerText = `${panelT('Выбрано:')} ${d.time}`;
           }
         }
 
@@ -4750,6 +4750,15 @@
       const m = parseInt(parts[1], 10);
       if (Number.isNaN(h) || Number.isNaN(m)) return -1;
       return ((h * 60 + m) % 1440 + 1440) % 1440;
+    }
+
+    // Dynamic time labels need the active language at the moment they render.
+    function panelT(text) {
+      return window.ki18n ? window.ki18n.t(text) : text;
+    }
+
+    function timeUnit(ru, other) {
+      return document.documentElement.lang && document.documentElement.lang !== 'ru' ? other : ru;
     }
 
     function timeGapMinutes(fromStr, toStr) {
@@ -4872,7 +4881,7 @@
       const m = (mins % 60).toString().padStart(2, '0');
       const slider = document.getElementById('timeSlider');
       if (slider) slider.setAttribute('aria-valuetext', `${h}:${m}`);
-      document.getElementById('slider-preview-time').innerText = `Выбрано: ${h}:${m}`;
+      document.getElementById('slider-preview-time').innerText = `${panelT('Выбрано:')} ${h}:${m}`;
     }
 
     async function applySliderTime() {
@@ -4885,7 +4894,7 @@
 
     function timeDayLengthLabel(seconds) {
       const labels = {900: 'быстро', 1800: 'обычно', 7200: 'медленно', 86400: 'реальное время'};
-      return labels[seconds] || `${seconds} с`;
+      return labels[seconds] ? panelT(labels[seconds]) : `${seconds} ${timeUnit('с', 's')}`;
     }
 
     function renderTimeControls() {
@@ -4909,14 +4918,14 @@
         if (!Array.from(select.options).some(o => o.value === value)) {
           const opt = document.createElement('option');
           opt.value = value;
-          opt.textContent = `${currentTimeDayLength} с`;
+          opt.textContent = `${currentTimeDayLength} ${timeUnit('с', 's')}`;
           select.appendChild(opt);
         }
         select.value = value;
       }
       const dayLengthState = document.getElementById('time-day-length-state');
       if (dayLengthState) {
-        dayLengthState.innerText = `Сейчас: ${timeDayLengthLabel(currentTimeDayLength)} (${currentTimeDayLength} с)`;
+        dayLengthState.innerText = `${panelT('Сейчас:')} ${timeDayLengthLabel(currentTimeDayLength)} (${currentTimeDayLength} ${timeUnit('с', 's')})`;
       }
     }
 

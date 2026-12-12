@@ -75,6 +75,11 @@
     return window.ki18n ? window.ki18n.t(text) : text;
   }
 
+  // Units and plural forms follow the active dashboard language.
+  function p0Ru() {
+    return (document.documentElement.lang || 'ru') === 'ru';
+  }
+
   function p0Esc(value) {
     return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -163,9 +168,10 @@
     var hours = Math.floor(total / 3600);
     var mins = Math.floor((total % 3600) / 60);
     var secs = total % 60;
-    if (hours > 0) return hours + ' ч ' + mins + ' мин ' + secs + ' с';
-    if (mins > 0) return mins + ' мин ' + secs + ' с';
-    return secs + ' с';
+    var ru = p0Ru();
+    if (hours > 0) return ru ? hours + ' ч ' + mins + ' мин ' + secs + ' с' : hours + ' h ' + mins + ' min ' + secs + ' s';
+    if (mins > 0) return ru ? mins + ' мин ' + secs + ' с' : mins + ' min ' + secs + ' s';
+    return ru ? secs + ' с' : secs + ' s';
   }
 
   function p0Size(bytes) {
@@ -380,8 +386,12 @@
       root.innerHTML = '<div class="p0-metrics-grid">' + charts.map(function (chart) {
         var key = chart[0], latest = data.latest || {}, max = data.max || {};
         var cores = Math.max(1, Number(data.cores) || 1);
-        var coreWord = (function (n) { var m = n % 100, d = n % 10; return (m > 10 && m < 20) ? 'ядер' : d === 1 ? 'ядро' : (d >= 2 && d <= 4) ? 'ядра' : 'ядер'; })(cores);
+        var ru = p0Ru();
+        var coreWord = ru
+          ? (function (n) { var m = n % 100, d = n % 10; return (m > 10 && m < 20) ? 'ядер' : d === 1 ? 'ядро' : (d >= 2 && d <= 4) ? 'ядра' : 'ядер'; })(cores)
+          : (cores === 1 ? 'core' : 'cores');
         var caption = p0T(chart[1]) + (key === 'cpu' ? ' (' + cores + ' ' + coreWord + ')' : '');
+        var unit = chart[2] === 'МБ' ? p0T('МБ') : chart[2];
         var values = samples.map(function (sample) { return sample[key] === null || sample[key] === undefined ? NaN : Number(sample[key]); });
         var scale = Math.max(1, Number(max[key]) || 0);
         values.forEach(function (v) { if (isFinite(v)) scale = Math.max(scale, v); });
@@ -396,8 +406,8 @@
         if (points.length === 1) points.unshift(points[0]);
         function value(v, raw) {
           if (v === null || v === undefined || !isFinite(Number(v))) return '—';
-          if (key === 'cpu' && !raw) return Number(v) + ' % · ' + (Number(v) / cores).toFixed(1) + ' из ' + cores + ' ' + (cores === 1 ? 'ядра' : 'ядер');
-          return String(v) + (chart[2] ? ' ' + chart[2] : '');
+          if (key === 'cpu' && !raw) return Number(v) + ' % · ' + (Number(v) / cores).toFixed(1) + (ru ? ' из ' + cores + ' ' + (cores === 1 ? 'ядра' : 'ядер') : ' of ' + cores + ' ' + coreWord);
+          return String(v) + (unit ? ' ' + unit : '');
         }
         return '<div class="p0-metric p0-metric--' + chart[3] + '"><div class="p0-metric-caption">' + p0Esc(caption) + '</div>' +
           '<div class="p0-metric-head"><span>' + p0Esc(p0T('Сейчас')) + ': <strong class="p0-metric-value" data-i18n-skip>' + p0Esc(value(latest[key])) + '</strong></span>' +
@@ -1186,13 +1196,13 @@
     var filter = $('p0-history-suspicious');
     var races = filter && filter.checked ? state.history.filter(function (race) { return race.suspicious; }) : state.history;
     if (!races.length) {
-      body.innerHTML = p0EmptyRow(6, state.history.length ? 'Подозрительных заездов среди загруженных нет.' : p0T('Заездов пока нет — история появится после первого заезда.'));
+      body.innerHTML = p0EmptyRow(6, state.history.length ? p0T('Подозрительных заездов среди загруженных нет.') : p0T('Заездов пока нет — история появится после первого заезда.'));
       return;
     }
     body.innerHTML = races.map(function (race) {
       var date = p0Date(race.startedAt || race.endedAt);
       var id = p0Esc(race.id);
-      var labels = { fast_vs_median: 'быстрее медианы', short_finish: 'слишком короткий финиш', many_cuts: 'много срезов', many_resets: 'много ресетов' };
+      var labels = { fast_vs_median: p0T('быстрее медианы'), short_finish: p0T('слишком короткий финиш'), many_cuts: p0T('много срезов'), many_resets: p0T('много ресетов') };
       var hint = race.suspicion.split(',').map(function (reason) { return labels[reason] || reason; }).join(', ');
       // A suspicious race is a state, not a call to action: no tab stop, amber.
       var flag = race.suspicious
@@ -1461,7 +1471,7 @@
   function p0UpdateModuleSelection() {
     var selected = document.querySelectorAll('[data-module-select]:checked');
     var label = $('p0-modules-selected');
-    if (label) label.textContent = 'Выбрано: ' + selected.length;
+    if (label) label.textContent = p0T('Выбрано:') + ' ' + selected.length;
     ['p0-modules-enable-selected', 'p0-modules-disable-selected'].forEach(function (id) {
       var button = $(id);
       if (button && button.dataset.busy !== '1') button.disabled = !selected.length || !state.roleKnown || state.role !== 'admin';
@@ -1904,7 +1914,7 @@
         if (pending) pending.hidden = !data.pending_restart;
         var healthNote = $('p0-modules-health');
         if (healthNote) {
-          healthNote.textContent = health.status === 'ok' ? 'Реестр и зависимости в порядке.' :
+          healthNote.textContent = health.status === 'ok' ? p0T('Реестр и зависимости в порядке.') :
             (health.errors && health.errors.length ? health.errors.map(function (item) { return item.error; }).join('; ') : 'Состояние: ' + health.status);
           healthNote.className = 'p0-note' + (health.status === 'ok' ? ' is-ok' : ' is-warn');
         }

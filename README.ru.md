@@ -53,7 +53,7 @@ sudo systemctl restart beammp
 
 | Статус | Заезды |
 |---|---|
-| ![Статус](docs/screenshots/status.png) | ![События](docs/screenshots/events.png) |
+| ![Статус](docs/screenshots/status.png) | ![Заезды](docs/screenshots/events.png) |
 
 | История и аналитика | Модули |
 |---|---|
@@ -67,9 +67,9 @@ sudo systemctl restart beammp
 |---|---|
 | ![Моды](docs/screenshots/mods.png) | ![Мобильный статус](docs/screenshots/status-mobile.png) |
 
-| События на телефоне | История на телефоне |
+| Заезды на телефоне | История на телефоне |
 |---|---|
-| ![События на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
+| ![Заезды на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
 
 ## Структура
 

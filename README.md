@@ -51,9 +51,9 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 
 ## Screenshots
 
-| Status | Kunetska race |
+| Status | Races |
 |---|---|
-| ![Status](docs/screenshots/status.png) | ![Events](docs/screenshots/events.png) |
+| ![Status](docs/screenshots/status.png) | ![Races](docs/screenshots/events.png) |
 
 | History and analytics | Modules |
 |---|---|
@@ -67,9 +67,9 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 |---|---|
 | ![Mods](docs/screenshots/mods.png) | ![Mobile status](docs/screenshots/status-mobile.png) |
 
-| Events on a phone | History on a phone |
+| Races on a phone | History on a phone |
 |---|---|
-| ![Events on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
+| ![Races on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
 
 ## Structure
 
