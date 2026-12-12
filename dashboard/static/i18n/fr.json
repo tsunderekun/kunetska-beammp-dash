@@ -843,5 +843,7 @@
   "Возможные совпадения:": "Correspondances possibles :",
   "Проверьте историю идентификаторов.": "Consultez l’historique des identités.",
   "Прокси сохранён; оставьте пустым, чтобы не менять": "Proxy enregistré ; laissez vide pour conserver la valeur actuelle",
-  "Технические детали": "Détails techniques"
+  "Технические детали": "Détails techniques",
+  "вручную": "manuel",
+  "Нет игроков онлайн — список появится, когда кто-то подключится.": "Aucun joueur en ligne — la liste apparaît dès que quelqu’un rejoint."
 }

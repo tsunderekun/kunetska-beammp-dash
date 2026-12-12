@@ -7712,7 +7712,7 @@
       if (!hint) return;
       const total = evPlayers.length;
       if (!total) {
-        hint.textContent = 'Нет игроков онлайн — список появится, когда кто-то подключится.';
+        hint.textContent = window.ki18n ? window.ki18n.t('Нет игроков онлайн — список появится, когда кто-то подключится.') : 'Нет игроков онлайн — список появится, когда кто-то подключится.';
         return;
       }
       if (!evSelectionInitialized) {
@@ -7837,10 +7837,12 @@
         document.getElementById('ev-car-text').textContent = st.car_name ? `${st.car_name}${st.car_config && st.car_config !== '__random__' ? ' (' + st.car_config + ')' : ''}` : '—';
 
         if (st.finish) {
-          const lbl = st.finish.label ? ` · ${st.finish.label}` : '';
-          document.getElementById('ev-finish-text').textContent = `${st.finish.x}, ${st.finish.y}, ${st.finish.z} (r=${st.finish.radius}м)${lbl}`;
+          const labelText = st.finish.label ? (window.ki18n ? window.ki18n.t(st.finish.label) : st.finish.label) : '';
+          const lbl = labelText ? ` · ${labelText}` : '';
+          const unit = document.documentElement.lang === 'ru' ? 'м' : ' m';
+          document.getElementById('ev-finish-text').textContent = `${st.finish.x}, ${st.finish.y}, ${st.finish.z} (r=${st.finish.radius}${unit})${lbl}`;
         } else {
-          document.getElementById('ev-finish-text').textContent = 'Не задана (в игре: /setfinish)';
+          document.getElementById('ev-finish-text').textContent = window.ki18n ? window.ki18n.t('Не задана (в игре: /setfinish)') : 'Не задана (в игре: /setfinish)';
         }
 
         const box = document.getElementById('ev-participants-box');
