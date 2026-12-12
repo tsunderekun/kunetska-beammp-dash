@@ -2943,6 +2943,7 @@ ROULETTE_VANILLA_CARS = [
 ]
 
 ROULETTE_VANILLA_MODELS = {c["model"] for c in ROULETTE_VANILLA_CARS}
+ROULETTE_VANILLA_MODELS_LOWER = {model.lower() for model in ROULETTE_VANILLA_MODELS}
 
 HEAVY_KEYWORDS = ('truck', 'semi', 'bus', 'trailer', 'prop', 'heavy', 'utility', 'tractor', 'tanker', 'loader', 'roller', 'container')
 
@@ -3185,7 +3186,7 @@ def _json_loads_tolerant(raw):
     except Exception:
         return None
 
-_MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
+_MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None, 'vanilla_configs': {}}
 _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
 _MOD_CACHE_LOCK = threading.RLock()
 _EVENTS_POOL_LOCK = threading.RLock()
@@ -3195,7 +3196,7 @@ MOD_SCAN_CACHE_TTL = 10.0
 
 def invalidate_events_pool_cache():
     global _MOD_VEHICLES_CACHE, _EVENTS_CONFIG_CACHE
-    _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None}
+    _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None, 'vanilla_configs': {}}
     _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
 
 
@@ -3253,17 +3254,83 @@ def scan_modded_vehicles():
         cached = _MOD_VEHICLES_CACHE
         if cached['data'] is not None and cached['signature'] == signature and (now - cached['ts']) < MOD_SCAN_CACHE_TTL:
             return cached['data']
-        data = _scan_modded_vehicles_uncached()
+        data, vanilla_configs = _scan_modded_vehicles_uncached()
         # Keep the signature sampled before the scan.  If a mod changed while
         # we were reading zips, the next call sees a mismatch and rescans.
-        _MOD_VEHICLES_CACHE = {'signature': signature, 'ts': now, 'data': data}
+        _MOD_VEHICLES_CACHE = {
+            'signature': signature,
+            'ts': now,
+            'data': data,
+            'vanilla_configs': vanilla_configs,
+        }
         return data
 
 
+def _vanilla_config_overlay():
+    """model_lower -> merged config pack data from stock-named mod folders.
+
+    Lives in the same cache as the vehicle scan, so adding/removing a zip
+    invalidates it together with the mod list.
+    """
+    try:
+        scan_modded_vehicles()
+    except Exception:
+        return {}
+    overlay = _MOD_VEHICLES_CACHE.get('vanilla_configs')
+    return overlay if isinstance(overlay, dict) else {}
+
+
+def _merge_vanilla_config_overlay(overlay, model, v_data, zip_name):
+    """Accumulate vehicles/<stock_model>/ into the per-model config overlay.
+
+    Stock vehicles live in the game install, not on the BeamMP server.  A pack
+    that only ships vehicles/<stock_model>/*.pc therefore extends the stock car
+    instead of becoming a separate mod.  Several zips can contribute to one
+    model; a per-config value from info_<config>.json wins over a figure parsed
+    from the config name, and duplicates keep the strongest source.
+    """
+    entry = overlay.get(model.lower())
+    if entry is None:
+        entry = {'model': model, 'configs': {}, 'zips': []}
+        overlay[model.lower()] = entry
+    if zip_name not in entry['zips']:
+        entry['zips'].append(zip_name)
+    configs = entry['configs']
+    info_power = v_data.get('config_power_info') or {}
+    info_transmission = v_data.get('config_transmission') or {}
+    power_rank = {'info_config': 2, 'config_name': 1}
+    for cfg_name in sorted(v_data.get('pcs') or ()):
+        if not cfg_name:
+            continue
+        hp = info_power.get(cfg_name)
+        source = 'info_config' if hp else None
+        if hp is None:
+            hp = _config_power_hp(cfg_name)
+            source = 'config_name' if hp else None
+        current = configs.get(cfg_name)
+        if current is None:
+            current = {'power_hp': None, 'power_source': None, 'transmission': None}
+            configs[cfg_name] = current
+        new_rank = power_rank.get(source, 0)
+        old_rank = power_rank.get(current.get('power_source'), 0)
+        if hp and new_rank > old_rank:
+            current['power_hp'] = hp
+            current['power_source'] = source
+        transmission = info_transmission.get(cfg_name)
+        if transmission and not current.get('transmission'):
+            current['transmission'] = transmission
+
+
 def _scan_modded_vehicles_uncached():
+    """Return (mod_vehicles, vanilla_config_overlay) from the active zips.
+
+    Folders named after a curated stock model never become a mod entry: their
+    configs land in the overlay so the stock car can offer them.
+    """
     results = []
+    overlay = {}
     if not os.path.exists(MODS_DIR):
-        return results
+        return results, overlay
     for fname in sorted(os.listdir(MODS_DIR)):
         if not fname.endswith('.zip') or fname == 'KunetskaEvents.zip':
             continue
@@ -3281,7 +3348,7 @@ def _scan_modded_vehicles_uncached():
                             vehicles[v] = {'pcs': [], 'info': None, 'brand': '', 'type': '',
                                            'has_info': False, 'has_root_jbeam': False,
                                            'power_hp': None, 'power_source': None,
-                                           'config_power_info': {}}
+                                           'config_power_info': {}, 'config_transmission': {}}
                         if n.lower().endswith('.pc') and len(parts) == 3 and not parts[2].startswith('.'):
                             vehicles[v]['pcs'].append(parts[2][:-3])
                         elif n.lower().endswith('.jbeam') and len(parts) == 3:
@@ -3313,10 +3380,19 @@ def _scan_modded_vehicles_uncached():
                                     hp = _ps_to_hp(info.get('Power'))
                                     if hp:
                                         vehicles[v]['config_power_info'][cfg_key] = hp
+                                    transmission = _normalize_transmission(
+                                        info.get('Transmission'))
+                                    if transmission:
+                                        vehicles[v]['config_transmission'][cfg_key] = transmission
                             except Exception:
                                 pass
                 vanilla_keys = {m.lower() for m in ROULETTE_VANILLA_MODELS} | {'shipping_container'}
                 for v_model, v_data in vehicles.items():
+                    if v_model.lower() in ROULETTE_VANILLA_MODELS_LOWER:
+                        # Stock-named folder: extend the stock car instead of
+                        # creating a zip::model duplicate.
+                        _merge_vanilla_config_overlay(overlay, v_model, v_data, fname)
+                        continue
                     if not v_data['has_info'] and not (v_data['has_root_jbeam'] and len(v_data['pcs']) > 0 and v_model.lower() not in vanilla_keys):
                         continue
                     v_type = (v_data['type'] or '').lower()
@@ -3366,7 +3442,7 @@ def _scan_modded_vehicles_uncached():
                     })
         except Exception:
             continue
-    return results
+    return results, overlay
 
 def _sanitize_vehicle_classes(value):
     """Return the persisted class mask, falling back to 'all' when absent."""
@@ -3851,6 +3927,7 @@ def build_active_pool_entries(cfg, mod_vehicles):
     }
     vanilla_power = _load_vanilla_power_ps()
     vanilla_transmission = _load_vanilla_transmission()
+    overlay = _vanilla_config_overlay()
     for vc in ROULETTE_VANILLA_CARS:
         model = _pool_model(vc.get('model'))
         if not model:
@@ -3868,15 +3945,28 @@ def build_active_pool_entries(cfg, mod_vehicles):
             hp = _ps_to_hp(ps)
             if hp:
                 hp_map[cfg_name] = hp
-        if not hp_map and min_power_limit > 0:
+        overlay_cfgs = (overlay.get(model.lower()) or {}).get('configs') or {}
+        config_names = set(hp_map)
+        power_map = dict(hp_map)
+        for cfg_name, cfg_data in overlay_cfgs.items():
+            if not cfg_name:
+                continue
+            config_names.add(cfg_name)
+            hp = cfg_data.get('power_hp') if isinstance(cfg_data, dict) else None
+            if hp:
+                # A mod config overrides the stock .pc of the same name.
+                power_map[cfg_name] = hp
+            elif cfg_name not in power_map:
+                power_map[cfg_name] = None
+        if not any(power_map.values()) and min_power_limit > 0:
             # No power data: a minimum cannot be verified, so exclude it.
             stats['skipped_vehicles_power'] += 1
             stats['unknown_power_skipped'] += 1
             continue
-        if hp_map:
+        if config_names:
             if power_limit > 0 or min_power_limit > 0:
                 kept, skipped, unknown, unknown_skipped = _filter_configs_by_power(
-                    sorted(hp_map.keys()), hp_map, min_power_limit, power_limit)
+                    sorted(config_names), power_map, min_power_limit, power_limit)
                 stats['filtered_configs'] += skipped
                 stats['unknown_power_configs'] += unknown
                 stats['unknown_power_skipped'] += unknown_skipped
@@ -3887,9 +3977,13 @@ def build_active_pool_entries(cfg, mod_vehicles):
             else:
                 # Pin the exact configs server-side so every client spawns the
                 # same variant instead of each rolling its own __random__.
-                configs = sorted(hp_map.keys())
+                configs = sorted(config_names)
         if transmission_filter_active and configs:
-            trans_map = vanilla_transmission.get(model) or {}
+            trans_map = dict(vanilla_transmission.get(model) or {})
+            for cfg_name, cfg_data in overlay_cfgs.items():
+                transmission = cfg_data.get('transmission') if isinstance(cfg_data, dict) else None
+                if transmission:
+                    trans_map[cfg_name] = transmission
             kept, skipped, unknown = _filter_configs_by_transmission(
                 configs, trans_map, allowed_transmissions)
             stats['skipped_transmission_configs'] += skipped
@@ -4116,6 +4210,52 @@ def api_events_players():
     players.sort(key=lambda p: p['name'].lower())
     return jsonify({'players': players, 'updated': updated, 'fresh': fresh})
 
+def _vanilla_pool_item(car, vanilla_power, vanilla_transmission, overlay, enabled):
+    """One stock-vehicle row for GET /api/events/pool, with overlay configs merged.
+
+    Config pack data must be visible here too: otherwise the panel shows the
+    stock config count and power range while active_pool.txt already contains
+    the mod configs.  The merge mirrors build_active_pool_entries: overlay
+    configs extend the stock list, and mod power/transmission replace the
+    stock value for the same config name.
+    """
+    model = car['model']
+    ps_map = vanilla_power.get(model) or {}
+    trans_map = vanilla_transmission.get(model) or {}
+    overlay_cfgs = ((overlay or {}).get(model.lower()) or {}).get('configs') or {}
+    hp_map = {}
+    for cfg_name, ps in ps_map.items():
+        hp = _ps_to_hp(ps)
+        if hp:
+            hp_map[cfg_name] = hp
+    config_names = set(ps_map)
+    transmissions = dict(trans_map)
+    for cfg_name, cfg_data in overlay_cfgs.items():
+        if not cfg_name:
+            continue
+        config_names.add(cfg_name)
+        if not isinstance(cfg_data, dict):
+            continue
+        hp = cfg_data.get('power_hp')
+        if hp:
+            hp_map[cfg_name] = hp
+        transmission = cfg_data.get('transmission')
+        if transmission:
+            transmissions[cfg_name] = transmission
+    hp_values = list(hp_map.values())
+    return {
+        **car,
+        'class_label': _vehicle_class_label(car.get('vehicle_class', 'other')),
+        'power_hp': round(max(hp_values)) if hp_values else None,
+        'power_min_hp': round(min(hp_values)) if hp_values else None,
+        'config_count': len(config_names),
+        'power_source': 'info_config' if hp_values else None,
+        'has_power_data': bool(hp_values),
+        'has_transmission_data': bool(transmissions),
+        'enabled': enabled,
+    }
+
+
 @app.route('/api/events/pool', methods=['GET', 'POST'])
 def api_events_pool():
     if request.method == 'GET':
@@ -4152,29 +4292,19 @@ def api_events_pool():
         enabled_m = set(cfg.get('enabled_mods') or [])
         vanilla_power = _load_vanilla_power_ps()
         vanilla_transmission = _load_vanilla_transmission()
+        overlay = _vanilla_config_overlay()
         vanilla_list = []
         missing_power = []
         missing_transmission = []
         for c in ROULETTE_VANILLA_CARS:
-            ps_map = vanilla_power.get(c['model']) or {}
-            hp_values = [hp for hp in (_ps_to_hp(ps) for ps in ps_map.values()) if hp]
-            trans_map = vanilla_transmission.get(c['model']) or {}
-            has_transmission = bool(trans_map)
-            if not hp_values:
+            item = _vanilla_pool_item(
+                c, vanilla_power, vanilla_transmission, overlay,
+                c['model'] in enabled_v)
+            if not item['has_power_data']:
                 missing_power.append(c['model'])
-            if not has_transmission:
+            if not item['has_transmission_data']:
                 missing_transmission.append(c['model'])
-            vanilla_list.append({
-                **c,
-                'class_label': _vehicle_class_label(c.get('vehicle_class', 'other')),
-                'power_hp': round(max(hp_values)) if hp_values else None,
-                'power_min_hp': round(min(hp_values)) if hp_values else None,
-                'config_count': len(ps_map),
-                'power_source': 'info_config' if hp_values else None,
-                'has_power_data': bool(hp_values),
-                'has_transmission_data': has_transmission,
-                'enabled': c['model'] in enabled_v,
-            })
+            vanilla_list.append(item)
         mod_list = [
             {**{k: v for k, v in m.items() if k != 'config_power'},
              'enabled': m['id'] in enabled_m}

@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.24](en/releases/v1.1.24.md) | Heat+final and reliable random finish |
+| [Release v1.1.25](en/releases/v1.1.25.md) | UI audit and stock-car configs in the pool |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.24](releases/v1.1.24.md) | Хит+финал и надёжный рандом-финиш |
+| [Релиз v1.1.25](releases/v1.1.25.md) | UI-аудит и конфиги стоковых машин в пуле |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts

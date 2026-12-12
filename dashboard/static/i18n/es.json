@@ -843,5 +843,6 @@
   "Общий IP:": "IP compartida:",
   "Возможные совпадения:": "Posibles coincidencias:",
   "Проверьте историю идентификаторов.": "Consulta el historial de identidades.",
-  "Прокси сохранён; оставьте пустым, чтобы не менять": "Proxy guardado; déjalo vacío para mantener el valor actual"
+  "Прокси сохранён; оставьте пустым, чтобы не менять": "Proxy guardado; déjalo vacío para mantener el valor actual",
+  "Технические детали": "Detalles técnicos"
 }

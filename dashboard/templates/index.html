@@ -961,7 +961,7 @@
 
     .input-field {
       background: var(--card-inner);
-      border: 1px solid var(--card-border);
+      border: 1px solid var(--border-field, #3a3f4b);
       padding: 8px 12px;
       color: var(--text);
       font-family: var(--font);
@@ -970,7 +970,32 @@
       width: 100%;
     }
     .input-field:focus { border-color: var(--accent); }
+    .input-field:focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: 1px;
+    }
     select.input-field { cursor: pointer; }
+
+    #configLoadError {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #configLoadError[hidden] { display: none; }
+    #configLoadError .btn { margin-left: auto; }
+
+    /* Shared inline state line for list screens (mods, plugins). */
+    .load-note {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .load-note[hidden] { display: none; }
+    .load-note .btn { margin-left: auto; }
+    .load-note.is-error { color: #fca5a5; }
+    .load-note.is-stale { color: #fbbf24; }
 
     /* Tables */
     .table-container {
@@ -1393,12 +1418,24 @@
 
     .time-slider {
       -webkit-appearance: none;
+      appearance: none;
       width: 100%;
       height: 8px;
-      background: linear-gradient(90deg, #1e1b4b 0%, #d97706 25%, #38bdf8 50%, #ea580c 75%, #1e1b4b 100%);
+      /* The track stays 8px tall, but the control itself is 32px tall so it is
+         easy to grab with a finger. */
+      padding: 12px 0;
+      box-sizing: content-box;
+      border: 0;
+      background:
+        linear-gradient(#3a3d4a, #3a3d4a) center / 100% 8px no-repeat,
+        linear-gradient(90deg, #1e1b4b 0%, #d97706 25%, #38bdf8 50%, #ea580c 75%, #1e1b4b 100%) center / calc(100% - 2px) 6px no-repeat;
+      background-clip: content-box, content-box;
       outline: none;
       cursor: pointer;
-      border: 1px solid #3a3d4a;
+    }
+    .time-slider:focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: 2px;
     }
     .time-slider::-webkit-slider-thumb {
       -webkit-appearance: none;
@@ -1789,24 +1826,24 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 22px;
-      height: 18px;
+      min-width: 24px;
+      height: 20px;
       padding: 0 5px;
       border-radius: 4px;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 800;
       letter-spacing: 0.02em;
       color: #fff;
       background: #7a8797;
       flex: 0 0 auto;
     }
-    .ev-power-class[data-class="d"] { background: #4aa3df; }
-    .ev-power-class[data-class="c"] { background: #d9a916; color: #1a1608; }
-    .ev-power-class[data-class="b"] { background: #f2994a; }
-    .ev-power-class[data-class="a"] { background: #eb5757; }
-    .ev-power-class[data-class="s1"] { background: #bb6bd9; }
-    .ev-power-class[data-class="s2"] { background: #2d9cdb; }
-    .ev-power-class[data-class="x"] { background: #6fcf97; color: #0f2417; }
+    .ev-power-class[data-class="d"] { background: #4aa3df; color: #0a0b0d; }
+    .ev-power-class[data-class="c"] { background: #d9a916; color: #0a0b0d; }
+    .ev-power-class[data-class="b"] { background: #f2994a; color: #0a0b0d; }
+    .ev-power-class[data-class="a"] { background: #eb5757; color: #0a0b0d; }
+    .ev-power-class[data-class="s1"] { background: #bb6bd9; color: #0a0b0d; }
+    .ev-power-class[data-class="s2"] { background: #2d9cdb; color: #0a0b0d; }
+    .ev-power-class[data-class="x"] { background: #6fcf97; color: #0a0b0d; }
     .ev-power-class[data-class="unknown"] { background: #4b5563; }
     .ev-power-class-sep { color: var(--text-dim); font-size: 10px; line-height: 1; }
     .ev-power-legend {
@@ -2147,6 +2184,15 @@
       .filter-btn { min-height: 40px; }
       .input-field { min-height: 40px; }
       .custom-check { width: 18px; height: 18px; }
+      .sidebar-toggle-btn,
+      .sidebar.collapsed .sidebar-toggle-btn {
+        width: 44px;
+        height: 44px;
+      }
+      .sidebar-actions .btn,
+      .sidebar-actions .power-btn {
+        min-height: 44px;
+      }
     }
 
     @media (max-width: 640px) {
@@ -2164,6 +2210,46 @@
       .time-step-btn-group { flex-wrap: wrap; justify-content: flex-end; }
       .card-title > div { width: 100%; }
       .log-tools { width: 100%; justify-content: flex-start; }
+
+      /* Events: one primary action column, secondary buttons side by side. */
+      .ev-action-bar > .ev-action-group {
+        width: 100%;
+      }
+      .ev-start-controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        width: 100%;
+      }
+      .ev-start-controls .ev-mode-select,
+      .ev-start-controls #ev-start-btn {
+        grid-column: 1 / -1;
+        width: 100%;
+      }
+      .ev-start-controls #ev-auto-btn,
+      .ev-start-controls #ev-roll-car-btn {
+        width: 100%;
+      }
+      .ev-action-group--stop {
+        margin-left: 0;
+        padding-left: 0;
+        border-left: 0;
+        width: 100%;
+      }
+      .ev-action-group--stop .ev-action-buttons,
+      .ev-action-group--stop .ev-stop-btn {
+        width: 100%;
+      }
+    }
+
+    @media (max-width: 600px) {
+      /* iOS zooms the page when a focused control is below 16px. */
+      .input-field,
+      select,
+      textarea,
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+        font-size: 16px !important;
+      }
     }
 
     /* Modal / Popup */
@@ -2229,12 +2315,44 @@
       border: 1px solid var(--card-border);
       box-shadow: 0 6px 20px rgba(0,0,0,0.6);
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 8px;
+      max-width: min(92vw, 460px);
+      line-height: 1.35;
     }
+    .toast-text { min-width: 0; overflow-wrap: anywhere; }
+    .toast-close {
+      flex: 0 0 auto;
+      margin: -2px -6px -2px auto;
+      padding: 4px 6px;
+      background: transparent;
+      border: 0;
+      color: inherit;
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+      opacity: 0.75;
+    }
+    .toast-close:hover,
+    .toast-close:focus-visible { opacity: 1; }
     .toast-success { border-left: 4px solid var(--success); }
     .toast-error { border-left: 4px solid var(--danger); }
     .toast-info { border-left: 4px solid var(--accent); }
+    .toast-warning { border-left: 4px solid #fbbf24; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sidebar,
+      .sidebar.collapsed,
+      .sidebar-scrim,
+      .tab-pane,
+      .toast,
+      .btn,
+      .nav-item,
+      .sidebar-toggle-btn {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
   </style>
 </head>
 <body data-i18n-title="Панель управления BeamMP">
@@ -2393,7 +2511,7 @@
         <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Открыть меню" aria-controls="mainSidebar" aria-expanded="false" onclick="toggleMobileSidebar()">
           <svg class="icon icon-lg" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
         </button>
-        <div class="mobile-topbar-title" id="mobile-topbar-name">BeamMP Control</div>
+        <div class="mobile-topbar-title" id="mobile-topbar-name">Статус сервера</div>
         <span class="badge-status badge-offline mobile-topbar-status" id="mobile-status-badge">
           <span class="status-led"></span> <span id="mobile-status-text">Не в сети</span>
         </span>
@@ -2594,6 +2712,7 @@
               <span class="preset-time">21:00</span>
             </button>
           </div>
+          <p class="ev-mini-note" style="margin: -6px 0 14px;">Пресеты и кнопки «Сдвиг» применяются сразу, без отдельного подтверждения.</p>
 
           <!-- Slider -->
           <div class="time-slider-wrap">
@@ -2604,7 +2723,7 @@
               <span>18:30 · закат</span>
               <span>23:59</span>
             </div>
-            <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" aria-label="Время суток" oninput="onSliderChange(this.value)">
+            <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" aria-label="Время суток" aria-valuetext="12:00" oninput="onSliderChange(this.value)">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
               <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Выбрано: 12:00</span>
               <button class="btn btn-primary" onclick="applySliderTime()">Применить время</button>
@@ -2676,21 +2795,21 @@
               <p id="map-disabled-note" class="ev-mini-note" style="display:none; margin:6px 0 0; color:#f59e0b;"></p>
               <p id="map-load-note" class="p0-note" role="status"></p>
               <button type="button" class="btn btn-sm" id="map-retry" onclick="fetchMaps()" hidden>Повторить</button>
-              <button class="btn btn-primary map-apply" onclick="applySelectedMap()">Применить карту</button>
-            </div>
 
-            <details id="custom-map-details">
-              <summary>Другая карта по пути</summary>
-              <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
-                Или укажите произвольный путь к info.json:
-              </label>
-              <input type="text" id="customMapInput" aria-label="Путь к карте" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
-            </details>
+              <details id="custom-map-details">
+                <summary>Другая карта по пути</summary>
+                <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
+                  Или укажите произвольный путь к info.json:
+                </label>
+                <input type="text" id="customMapInput" aria-label="Путь к карте" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
+              </details>
+            </div>
 
             <div style="display: flex; align-items: center; gap: 8px;">
-              <input type="checkbox" id="restartAfterMapChange" class="custom-check" checked>
-              <label for="restartAfterMapChange" style="font-size: 13px; cursor: pointer;">Автоматически перезагрузить сервер после смены карты</label>
+              <input type="checkbox" id="restartAfterMapChange" class="custom-check" checked onchange="updateMapApplyLabel()">
+              <label for="restartAfterMapChange" style="font-size: 13px; cursor: pointer;">Перезапустить сервер после смены карты</label>
             </div>
+            <button class="btn btn-primary map-apply" id="map-apply-btn" onclick="applySelectedMap()">Сменить карту и перезапустить</button>
 
           </div>
         </div>
@@ -2700,13 +2819,17 @@
       <section id="pane-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-mods" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span></span>
+            <span>Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
               <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">Загрузить .zip</button>
             </div>
           </div>
           <div id="mods-size-warning" class="p0-warn" hidden></div>
+          <p id="mods-load-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
+            <span id="mods-load-note-text"></span>
+            <button type="button" class="btn btn-sm" id="mods-retry" onclick="fetchMods()">Повторить</button>
+          </p>
           <div class="p0-inline-form mods-updates">
             <strong>Обновления</strong>
             <span>Локальная версия: <span id="mods-update-local" data-i18n-skip>—</span></span>
@@ -2881,7 +3004,7 @@
       <section id="pane-server-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-server-mods" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Серверные плагины (Resources/Server)</span>
+            <span>Серверные плагины (Resources/Server)<span id="server-plugins-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
             <div style="display: flex; gap: 8px;">
               <input type="file" id="serverPluginFileInput" accept=".zip,.lua" style="display: none;" onchange="uploadServerPlugin(this.files[0])">
               <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">Загрузить плагин (.zip / .lua)</button>
@@ -2891,6 +3014,11 @@
           <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">
             Серверные моды выполняются на стороне сервера BeamMP (Lua 5.3) и управляют синхронизацией времени, музыкой, командами и игровым процессом.
           </div>
+
+          <p id="server-plugins-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
+            <span id="server-plugins-note-text"></span>
+            <button type="button" class="btn btn-sm" id="server-plugins-retry" onclick="fetchServerPlugins()">Повторить</button>
+          </p>
 
           <div class="table-container">
             <table>
@@ -3048,7 +3176,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
               <button class="btn" type="button" onclick="selectAllRacePlayers(true)" title="Отметить всех игроков онлайн">Все</button>
               <button class="btn" type="button" onclick="selectAllRacePlayers(false)" title="Снять всех участников. Запуск с пустым списком заблокирован — выбери хотя бы одного игрока.">Снять всех</button>
-              <span class="ev-subtle" id="ev-player-hint">Отмеченные игроки получат машину и попадут в зачёт. Без выбранных игроков старт заблокирован.</span>
+              <span class="ev-subtle" id="ev-player-hint">Список игроков загружается — старт применится ко всем игрокам.</span>
             </div>
           </div>
 
@@ -3493,10 +3621,14 @@
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
-            <div class="config-actions"><button type="button" class="btn" onclick="toggleConfigSecret()" id="configSecretToggle">Показать AuthKey</button><button type="button" class="btn" onclick="cancelConfigEdits()">Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)">Сохранить и перезагрузить</button></div>
+            <div class="config-actions"><button type="button" class="btn" onclick="toggleConfigSecret()" id="configSecretToggle" disabled>Показать AuthKey</button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезагрузить сервер</button></div>
           </div>
-          <div id="configDirty" class="p0-note" aria-live="polite">Нет изменений</div>
-          <textarea id="configTextarea" aria-label="ServerConfig.toml" class="input-field" oninput="updateConfigDirty()" style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
+          <div id="configDirty" class="p0-note" aria-live="polite">Загрузка конфигурации…</div>
+          <div id="configLoadError" class="p0-note" role="alert" hidden>
+            <span id="configLoadErrorText">Не удалось загрузить конфигурацию.</span>
+            <button type="button" class="btn btn-sm" id="configRetryBtn" onclick="fetchConfig(true)">Повторить</button>
+          </div>
+          <textarea id="configTextarea" aria-label="ServerConfig.toml" class="input-field" oninput="updateConfigDirty()" placeholder="Загрузка конфигурации…" disabled style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
         </div>
       </section>
 
@@ -4054,6 +4186,22 @@
   </div>
 
   <div id="toast-container"></div>
+
+  <!-- Destructive confirmation: Cancel gets focus, the delete button must be chosen deliberately. -->
+  <div class="modal-overlay" id="destructiveConfirmModal" role="alertdialog" aria-modal="true" aria-labelledby="destructive-confirm-title" aria-describedby="destructive-confirm-text">
+    <div class="modal-card" style="max-width: 460px;">
+      <div class="modal-header">
+        <span id="destructive-confirm-title">Подтверждение</span>
+      </div>
+      <div class="modal-body">
+        <p id="destructive-confirm-text" style="margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-line;"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="destructive-confirm-cancel" onclick="closeDestructiveConfirm(false)">Отмена</button>
+        <button type="button" class="btn btn-danger" id="destructive-confirm-ok" onclick="closeDestructiveConfirm(true)">Удалить</button>
+      </div>
+    </div>
+  </div>
   <span id="p0-current-user" hidden data-i18n-skip>{{ current_user }}</span>
 
   <script>
@@ -4115,9 +4263,17 @@
     let selectedMods = new Set();
     let sortCol = 'name';
     let sortDir = 'asc';
+    let modsLoaded = false;
+    let modsLoadError = '';
+    let modsStale = false;
+    let modsUpdatedAt = '';
 
     // Server Plugins State
     let serverPlugins = [];
+    let serverPluginsLoaded = false;
+    let serverPluginsLoadError = '';
+    let serverPluginsStale = false;
+    let serverPluginsUpdatedAt = '';
     let currentEditingPlugin = null;
     let pluginModalReturnFocus = null;
 
@@ -4154,11 +4310,33 @@
 
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
+      if (!container) return;
+      const isError = type === 'error';
       const t = document.createElement('div');
       t.className = `toast toast-${type}`;
-      t.innerText = msg;
+      t.setAttribute('role', isError ? 'alert' : 'status');
+      const text = document.createElement('span');
+      text.className = 'toast-text';
+      text.innerText = msg;
+      t.appendChild(text);
+
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'toast-close';
+      close.setAttribute('aria-label', 'Закрыть уведомление');
+      close.textContent = '×';
+      let timer = null;
+      const dismiss = () => {
+        if (timer !== null) clearTimeout(timer);
+        t.remove();
+      };
+      close.addEventListener('click', dismiss);
+      t.appendChild(close);
+
       container.appendChild(t);
-      setTimeout(() => { t.remove(); }, 3500);
+      // Errors must stay readable: 8 s plus a manual close button.
+      const ttl = isError ? 8000 : type === 'warning' ? 5000 : 3500;
+      timer = setTimeout(dismiss, ttl);
     }
 
     // Shared API helper: checks res.ok, parses JSON safely, throws on {error}.
@@ -4264,11 +4442,25 @@
        if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
        if (tabId === 'modules' && window.P0) { window.P0.onShowModules(); }
 
+      updateMobileTopbarTitle(tabId);
+
       // On a phone the drawer should get out of the way after choosing a tab.
       closeMobileSidebar();
     }
 
+    // The phone top bar shows the current section; the server name lives in
+    // the drawer brand instead.
+    function updateMobileTopbarTitle(tabId) {
+      const el = document.getElementById('mobile-topbar-name');
+      if (!el) return;
+      const nav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
+      const label = nav ? nav.querySelector('span[data-i18n]') : null;
+      el.textContent = label ? label.textContent.trim() : 'BeamMP Control';
+    }
+
     // Roving tabindex + arrow-key navigation for the sidebar tablist.
+    // Arrows only move focus; Enter/Space activates through the button's
+    // native click, so keyboard navigation does not close the drawer.
     function initNavTabKeyboard() {
       const tablist = document.querySelector('.sidebar-nav[role="tablist"]');
       if (!tablist) return;
@@ -4291,8 +4483,9 @@
         }
         const target = tabs[next];
         if (!target) return;
+        tabs.forEach(tab => { tab.tabIndex = -1; });
+        target.tabIndex = 0;
         target.focus();
-        switchNavTab(target.dataset.tab);
       });
     }
 
@@ -4413,8 +4606,6 @@
 
         // Server name & players
         document.getElementById('header-server-name').innerText = d.server_name;
-        const mobName = document.getElementById('mobile-topbar-name');
-        if (mobName) mobName.innerText = d.server_name;
         document.getElementById('overview-players').innerText = `${d.players} / ${d.max_players}`;
 
         const addrEl = document.getElementById('status-hero-addr');
@@ -4475,6 +4666,7 @@
           const mins = timeToMinutes(timeAvailable ? d.time : '');
           if (mins >= 0) {
             timeSlider.value = String(mins);
+            timeSlider.setAttribute('aria-valuetext', d.time);
             const preview = document.getElementById('slider-preview-time');
             if (preview) preview.innerText = `Выбрано: ${d.time}`;
           }
@@ -4678,6 +4870,8 @@
       timeSliderDirty = true;
       const h = Math.floor(mins / 60).toString().padStart(2, '0');
       const m = (mins % 60).toString().padStart(2, '0');
+      const slider = document.getElementById('timeSlider');
+      if (slider) slider.setAttribute('aria-valuetext', `${h}:${m}`);
       document.getElementById('slider-preview-time').innerText = `Выбрано: ${h}:${m}`;
     }
 
@@ -4939,6 +5133,16 @@
       updateMapPreview(val);
     }
 
+    function updateMapApplyLabel() {
+      const box = document.getElementById('restartAfterMapChange');
+      const btn = document.getElementById('map-apply-btn');
+      if (!box || !btn) return;
+      btn.textContent = box.checked ? 'Сменить карту и перезапустить' : 'Сохранить карту без перезапуска';
+      btn.title = box.checked
+        ? 'Записать карту и перезапустить сервер — игроки отключатся'
+        : 'Записать карту; она применится при следующем запуске сервера';
+    }
+
     async function applySelectedMap() {
       const mapPath = document.getElementById('custom-map-details').open ? document.getElementById('customMapInput').value.trim() : document.getElementById('mapSelect').value;
       if (!mapPath) return toast('Укажите путь к карте', 'error');
@@ -4973,12 +5177,38 @@
     const MOD_PREVIEW_PLACEHOLDER = '/static/img/placeholder-mod.svg';
 
     async function fetchMods() {
+      const note = document.getElementById('mods-load-note');
+      const noteText = document.getElementById('mods-load-note-text');
+      const retry = document.getElementById('mods-retry');
+      const badge = document.getElementById('mods-stale-badge');
+      if (retry) retry.disabled = true;
+      if (note) note.hidden = true;
+      modsLoadError = '';
+      if (!modsLoaded) renderCurrentModsView();
       try {
         const res = await fetch('/api/mods');
-        const d = await res.json();
-        rawActiveMods = d.active_mods || [];
-        rawDisabledMods = d.disabled_mods || [];
-        rawBackupMods = d.backups || [];
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body && body.error) detail = body.error;
+          } catch (_) {}
+          throw new Error(detail);
+        }
+        let d;
+        try {
+          d = await res.json();
+        } catch (_) {
+          throw new Error('сервер вернул не JSON');
+        }
+        rawActiveMods = Array.isArray(d.active_mods) ? d.active_mods : [];
+        rawDisabledMods = Array.isArray(d.disabled_mods) ? d.disabled_mods : [];
+        rawBackupMods = Array.isArray(d.backups) ? d.backups : [];
+        modsLoaded = true;
+        modsStale = false;
+        modsLoadError = '';
+        modsUpdatedAt = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        if (badge) badge.hidden = true;
 
         document.getElementById('fc-all').innerText = rawActiveMods.length + rawDisabledMods.length;
         document.getElementById('fc-active').innerText = rawActiveMods.length;
@@ -4992,7 +5222,20 @@
 
         renderCurrentModsView();
       } catch (e) {
-        console.error(e);
+        modsLoadError = e.message || 'неизвестная ошибка';
+        modsStale = modsLoaded;
+        if (badge) badge.hidden = !modsStale;
+        if (note && noteText) {
+          note.hidden = false;
+          note.classList.toggle('is-error', !modsStale);
+          note.classList.toggle('is-stale', modsStale);
+          noteText.textContent = modsStale
+            ? `Не удалось обновить список модов (${modsLoadError}). Показаны данные, загруженные в ${modsUpdatedAt}.`
+            : `Не удалось загрузить список модов: ${modsLoadError}`;
+        }
+        renderCurrentModsView();
+      } finally {
+        if (retry) retry.disabled = false;
       }
     }
 
@@ -5091,7 +5334,13 @@
       const tbody = document.getElementById('modsTableBody');
 
       if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">Моды не найдены</td></tr>';
+        let emptyText = 'Моды не найдены';
+        if (!modsLoaded) {
+          emptyText = modsLoadError
+            ? 'Не удалось загрузить моды. Нажмите «Повторить».'
+            : 'Загрузка списка модов…';
+        }
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">${emptyText}</td></tr>`;
         updateSelectionUI();
         return;
       }
@@ -5230,8 +5479,28 @@
         'delete': isBackup ? 'удалить из бэкапов (активные моды затронуты не будут)' : 'безвозвратно удалить',
         'backup': 'переместить в бэкап'
       };
-
-      if (isBackup ? !confirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`) : !await confirmRestart(`${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`)) return;
+      const nameList = names.slice(0, 8).map(n => `«${n}»`).join(', ')
+        + (names.length > 8 ? ` и ещё ${names.length - 8}` : '');
+      let ok;
+      if (action === 'delete') {
+        ok = isBackup
+          ? await confirmDestructive(
+            'Удалить бэкапы?',
+            `Будут удалены безвозвратно ${names.length} бэкап(ов): ${nameList}.\nАктивные моды на сервере не изменятся.`,
+            'Удалить бэкапы'
+          )
+          : await confirmDeletion({
+            title: 'Удалить моды?',
+            text: `Будут удалены безвозвратно ${names.length} мод(ов): ${nameList}.\nВосстановить их можно только повторной загрузкой файлов.`,
+            okLabel: 'Удалить моды',
+            restart: true
+          });
+      } else {
+        ok = isBackup
+          ? confirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`)
+          : await confirmRestart(`${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`);
+      }
+      if (!ok) return;
 
       toast(`Обработка ${names.length} модов...`, 'info');
       try {
@@ -5258,11 +5527,24 @@
 
     async function deleteSingleMod(filename, btn) {
       const isBackup = currentFilter === 'backup';
-      const promptText = isBackup
-        ? `Удалить бэкап "${filename}"? (активный мод на сервере затронут НЕ будет)`
-        : `Удалить мод "${filename}" с сервера?`;
-
-      if (isBackup ? !confirm(promptText) : !await confirmRestart(promptText)) return;
+      const target = [...rawActiveMods, ...rawDisabledMods, ...rawBackupMods].find(m => m.name === filename);
+      if (target && target.protected) {
+        toast('Системный архив удалить нельзя', 'warning');
+        return;
+      }
+      const ok = isBackup
+        ? await confirmDestructive(
+          'Удалить бэкап?',
+          `Бэкап «${filename}» будет удалён безвозвратно.\nАктивный мод на сервере не изменится, но восстановить этот бэкап больше не получится.`,
+          'Удалить бэкап'
+        )
+        : await confirmDeletion({
+          title: 'Удалить мод?',
+          text: `Архив «${filename}» будет удалён с сервера безвозвратно.\nИгрокам он перестанет выдаваться; восстановить можно только повторной загрузкой файла.`,
+          okLabel: 'Удалить мод',
+          restart: true
+        });
+      if (!ok) return;
       return withBusy(btn, async () => {
         try {
           await api('/api/mods/delete-permanent', {
@@ -5472,18 +5754,64 @@
 
     // ================= SERVER PLUGINS =================
     async function fetchServerPlugins() {
+      const note = document.getElementById('server-plugins-note');
+      const noteText = document.getElementById('server-plugins-note-text');
+      const retry = document.getElementById('server-plugins-retry');
+      const badge = document.getElementById('server-plugins-stale-badge');
+      if (retry) retry.disabled = true;
+      if (note) note.hidden = true;
+      serverPluginsLoadError = '';
+      if (!serverPluginsLoaded) renderServerPluginsTable();
       try {
         const res = await fetch('/api/server-plugins');
-        const d = await res.json();
-        serverPlugins = d.plugins || [];
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body && body.error) detail = body.error;
+          } catch (_) {}
+          throw new Error(detail);
+        }
+        let d;
+        try {
+          d = await res.json();
+        } catch (_) {
+          throw new Error('сервер вернул не JSON');
+        }
+        serverPlugins = Array.isArray(d.plugins) ? d.plugins : [];
+        serverPluginsLoaded = true;
+        serverPluginsStale = false;
+        serverPluginsLoadError = '';
+        serverPluginsUpdatedAt = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        if (badge) badge.hidden = true;
         renderServerPluginsTable();
       } catch (e) {
-        console.error(e);
+        serverPluginsLoadError = e.message || 'неизвестная ошибка';
+        serverPluginsStale = serverPluginsLoaded;
+        if (badge) badge.hidden = !serverPluginsStale;
+        if (note && noteText) {
+          note.hidden = false;
+          note.classList.toggle('is-error', !serverPluginsStale);
+          note.classList.toggle('is-stale', serverPluginsStale);
+          noteText.textContent = serverPluginsStale
+            ? `Не удалось обновить список плагинов (${serverPluginsLoadError}). Показаны данные, загруженные в ${serverPluginsUpdatedAt}.`
+            : `Не удалось загрузить серверные плагины: ${serverPluginsLoadError}`;
+        }
+        renderServerPluginsTable();
+      } finally {
+        if (retry) retry.disabled = false;
       }
     }
 
     function renderServerPluginsTable() {
       const tbody = document.getElementById('serverPluginsTableBody');
+      if (!serverPluginsLoaded) {
+        const message = serverPluginsLoadError
+          ? 'Не удалось загрузить серверные плагины. Нажмите «Повторить».'
+          : 'Загрузка серверных плагинов...';
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">${message}</td></tr>`;
+        return;
+      }
       if (serverPlugins.length === 0) {
         tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Серверные плагины не найдены</td></tr>';
         return;
@@ -5535,7 +5863,18 @@
     }
 
     async function deleteServerPlugin(name) {
-      if (!await confirmRestart(`Безвозвратно удалить плагин "${name}" с сервера?`)) return;
+      const target = serverPlugins.find(p => p.name === name);
+      if (target && target.name.toLowerCase() === 'kunetskaevents') {
+        toast('Системный плагин KunetskaEvents удалить нельзя', 'warning');
+        return;
+      }
+      const ok = await confirmDeletion({
+        title: 'Удалить серверный плагин?',
+        text: `Папка плагина «${name}» и все его файлы будут удалены с сервера безвозвратно.\nЕсли плагин включён, после перезапуска он перестанет работать.`,
+        okLabel: 'Удалить плагин',
+        restart: true
+      });
+      if (!ok) return;
       try {
         await api('/api/server-plugins/batch', {
           method: 'POST',
@@ -6241,8 +6580,80 @@
       return confirm(`${message}\n\nСервер будет перезапущен, игроки отключатся. Сейчас игроков: ${count}.`);
     }
 
+    // Destructive confirmations use a real dialog so Cancel can hold focus.
+    let destructiveConfirmResolve = null;
+    let destructiveConfirmReturnFocus = null;
+
+    function confirmDestructive(title, text, okLabel) {
+      const modal = document.getElementById('destructiveConfirmModal');
+      if (!modal) return Promise.resolve(false);
+      if (destructiveConfirmResolve) {
+        const previous = destructiveConfirmResolve;
+        destructiveConfirmResolve = null;
+        previous(false);
+      }
+      const titleEl = document.getElementById('destructive-confirm-title');
+      const textEl = document.getElementById('destructive-confirm-text');
+      const ok = document.getElementById('destructive-confirm-ok');
+      const cancel = document.getElementById('destructive-confirm-cancel');
+      if (titleEl) titleEl.textContent = title || 'Подтверждение';
+      if (textEl) textEl.textContent = text || '';
+      if (ok) ok.textContent = okLabel || 'Удалить';
+      destructiveConfirmReturnFocus = document.activeElement;
+      modal.style.display = 'flex';
+      // Safe default: Cancel keeps focus; delete needs a deliberate move.
+      if (cancel) cancel.focus();
+      else if (ok) ok.focus();
+      return new Promise(resolve => { destructiveConfirmResolve = resolve; });
+    }
+
+    function closeDestructiveConfirm(result) {
+      const modal = document.getElementById('destructiveConfirmModal');
+      if (modal) modal.style.display = 'none';
+      const returnTo = destructiveConfirmReturnFocus;
+      destructiveConfirmReturnFocus = null;
+      if (returnTo && document.contains(returnTo) && typeof returnTo.focus === 'function') {
+        returnTo.focus();
+      }
+      const resolve = destructiveConfirmResolve;
+      destructiveConfirmResolve = null;
+      if (resolve) resolve(!!result);
+    }
+
+    async function confirmDeletion(options) {
+      let text = options.text || '';
+      if (options.restart) {
+        let count = 'неизвестно';
+        try {
+          const status = await api('/api/status');
+          if (Number.isFinite(Number(status.players))) count = String(status.players);
+        } catch (_) {}
+        text += `\n\nСервер будет перезапущен, игроки отключатся. Сейчас игроков: ${count}.`;
+      }
+      return confirmDestructive(options.title, text, options.okLabel);
+    }
+
+    function trapDestructiveConfirmFocus(event) {
+      const modal = document.getElementById('destructiveConfirmModal');
+      if (!modal) return;
+      const focusable = Array.from(modal.querySelectorAll(
+        'button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+      )).filter(el => el.getClientRects().length > 0);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
     // Config
     let configLoaded = null;
+    let configLoadError = '';
     let configSecretShown = false;
     let configSecretSource = '';
     const configMask = '********';
@@ -6257,7 +6668,23 @@
       return value.replace(/^(\s*AuthKey\s*=\s*)(["'])\*{8}\2/gm, match => original[i++] || match);
     }
     function updateConfigDirty() {
-      document.getElementById('configDirty').textContent = configActual() === configLoaded ? 'Нет изменений' : 'Есть несохранённые изменения';
+      const dirtyEl = document.getElementById('configDirty');
+      const saveBtn = document.getElementById('configSaveBtn');
+      const cancelBtn = document.getElementById('configCancelBtn');
+      const loaded = configLoaded !== null;
+      const dirty = loaded && configActual() !== configLoaded;
+      if (dirtyEl) {
+        dirtyEl.textContent = !loaded
+          ? (configLoadError ? 'Конфигурация не загружена. Нажмите «Повторить».' : 'Загрузка конфигурации…')
+          : (dirty ? 'Есть несохранённые изменения' : 'Нет изменений');
+      }
+      if (saveBtn) {
+        saveBtn.disabled = !loaded || !dirty;
+        saveBtn.title = !loaded
+          ? 'Конфигурация ещё не загружена'
+          : (dirty ? 'Сохранить файл и перезагрузить сервер' : 'Нет изменений для сохранения');
+      }
+      if (cancelBtn) cancelBtn.disabled = !loaded || !dirty;
     }
     function cancelConfigEdits() {
       if (configLoaded === null) return;
@@ -6266,6 +6693,7 @@
       updateConfigDirty();
     }
     function toggleConfigSecret() {
+      if (configLoaded === null) return;
       const value = configActual();
       configSecretSource = value;
       configSecretShown = !configSecretShown;
@@ -6273,21 +6701,56 @@
       document.getElementById('configSecretToggle').textContent = configSecretShown ? 'Скрыть AuthKey' : 'Показать AuthKey';
       updateConfigDirty();
     }
-    async function fetchConfig() {
-      if (configLoaded !== null) return;
+    async function fetchConfig(force) {
+      if (!force && configLoaded !== null) return;
+      const area = document.getElementById('configTextarea');
+      if (!area) return;
+      const errBox = document.getElementById('configLoadError');
+      const errText = document.getElementById('configLoadErrorText');
+      const retryBtn = document.getElementById('configRetryBtn');
+      const secretBtn = document.getElementById('configSecretToggle');
+      const cancelBtn = document.getElementById('configCancelBtn');
+      const saveBtn = document.getElementById('configSaveBtn');
+      const dirtyEl = document.getElementById('configDirty');
+      configLoadError = '';
+      if (errBox) errBox.hidden = true;
+      area.disabled = true;
+      area.setAttribute('aria-busy', 'true');
+      if (secretBtn) secretBtn.disabled = true;
+      if (cancelBtn) cancelBtn.disabled = true;
+      if (saveBtn) saveBtn.disabled = true;
+      if (retryBtn) retryBtn.disabled = true;
+      if (dirtyEl) dirtyEl.textContent = 'Загрузка конфигурации…';
       try {
         const d = await api('/api/config');
         configLoaded = d.content;
+        area.disabled = false;
+        area.removeAttribute('aria-busy');
+        if (secretBtn) secretBtn.disabled = false;
         cancelConfigEdits();
       } catch (e) {
-        console.error(e);
+        configLoadError = e.message || 'неизвестная ошибка';
+        area.removeAttribute('aria-busy');
+        if (errBox) errBox.hidden = false;
+        if (errText) errText.textContent = `Не удалось загрузить конфигурацию: ${configLoadError}`;
+        updateConfigDirty();
+      } finally {
+        if (retryBtn) retryBtn.disabled = false;
       }
     }
 
     async function saveConfig(btn) {
+      if (configLoaded === null) {
+        toast('Конфигурация ещё не загружена — сохранение недоступно', 'error');
+        return;
+      }
       const content = configActual();
-      if (!await confirmRestart('Сохранить конфигурацию?')) return;
-      return withBusy(btn, async () => {
+      if (content === configLoaded) {
+        toast('Нет изменений для сохранения', 'info');
+        return;
+      }
+      if (!await confirmRestart('Сохранить конфигурацию и перезагрузить сервер?')) return;
+      await withBusy(btn, async () => {
         toast('Сохранение конфигурации...', 'info');
         try {
           await api('/api/config', {
@@ -6298,12 +6761,13 @@
           });
           configLoaded = content;
           configSecretSource = content;
-          updateConfigDirty();
           toast('Конфигурация сохранена! Сервер перезагружается.', 'success');
         } catch (e) {
           toast(`Ошибка сохранения: ${e.message}`, 'error');
         }
       });
+      // withBusy restores the pre-save disabled state; re-apply the real one.
+      updateConfigDirty();
     }
 
     function escapeHtml(text) {
@@ -6378,9 +6842,15 @@
       const needsFinish = selectedMode === 'start_race' || selectedMode === 'start_derby';
       const finishReady = !needsFinish || !!evControlState.finish;
       const saving = evSaveInFlight > 0 || evFilterSaveTimer !== null;
+      // `null` selection (roster not loaded yet) means "all players" for the
+      // plugin, so it must not block the start. An explicit empty selection is
+      // different: the server would reject it, so the button is disabled.
+      const participantsKnown = evSelectionInitialized;
+      const noParticipants = participantsKnown && evPlayers.length > 0
+        && evPlayers.every(p => evUnselectedIds.has(String(p.id)));
 
-      const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady && !saving;
-      const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
+      const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady && !saving && !noParticipants;
+      const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
       const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
       const stopReady = online && (phase === 'countdown' || phase === 'racing' || phase === 'intermission')
         && (mode === 'race' || mode === 'derby');
@@ -6436,6 +6906,8 @@
         else if (poolCount <= 0) hint = allowEmptyPool()
           ? 'Пул пуст — старт без машин потребует подтверждения.'
           : 'В пуле нет машин — отметьте и сохраните хотя бы одну.';
+        else if (noParticipants) hint = 'Никто из игроков не выбран — отметьте хотя бы одного или нажмите «Все».';
+        else if (participantsKnown && !evPlayersFresh) hint = 'Список игроков устарел — он обновится автоматически перед стартом.';
         else if (!finishReady) hint = 'Точка финиша не задана — выберите рандом-финиш или задайте финиш.';
         else if (phaseBusy) hint = phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
         hintEl.textContent = hint;
@@ -7220,6 +7692,8 @@
       document.querySelectorAll('.ev-player-check').forEach(el => {
         if (!el.checked) evUnselectedIds.add(String(el.value));
       });
+      updateRacePlayerSummary();
+      applyEventsControlState();
     }
 
     function selectAllRacePlayers(on) {
@@ -7228,6 +7702,30 @@
         evUnselectedIds = new Set();
       } else {
         evUnselectedIds = new Set(evPlayers.map(p => String(p.id)));
+      }
+      updateRacePlayerSummary();
+      applyEventsControlState();
+    }
+
+    function updateRacePlayerSummary() {
+      const hint = document.getElementById('ev-player-hint');
+      if (!hint) return;
+      const total = evPlayers.length;
+      if (!total) {
+        hint.textContent = 'Нет игроков онлайн — список появится, когда кто-то подключится.';
+        return;
+      }
+      if (!evSelectionInitialized) {
+        hint.textContent = `Список игроков загружается — старт применится ко всем игрокам (${total}).`;
+        return;
+      }
+      const selected = evPlayers.filter(p => !evUnselectedIds.has(String(p.id))).length;
+      if (selected === 0) {
+        hint.textContent = 'Никто не выбран — старт заблокирован. Отметьте игроков или нажмите «Все».';
+      } else if (selected === total) {
+        hint.textContent = `Выбраны все игроки (${total}).`;
+      } else {
+        hint.textContent = `Выбрано ${selected} из ${total}.`;
       }
     }
 
@@ -7238,6 +7736,8 @@
         box.innerHTML = '<span class="ev-subtle">Нет игроков онлайн</span>';
         evSelectionInitialized = false;
         evUnselectedIds = new Set();
+        updateRacePlayerSummary();
+        applyEventsControlState();
         return;
       }
       if (!evSelectionInitialized) {
@@ -7255,6 +7755,8 @@
           + `<input type="checkbox" class="custom-check ev-player-check" value="${id}"${checked} onchange="syncRacePlayerSelection()">`
           + `<span data-i18n-skip>${escapeHtml(p.name)}</span></label>`;
       }).join('');
+      updateRacePlayerSummary();
+      applyEventsControlState();
     }
 
     async function fetchEventsPlayers(force) {
@@ -7531,16 +8033,44 @@
       return window.matchMedia('(max-width: 900px)').matches;
     }
 
+    let drawerLastFocus = null;
+
     function setMobileSidebar(open) {
       const sb = document.getElementById('mainSidebar');
       const scrim = document.getElementById('sidebarScrim');
       const btn = document.getElementById('mobileMenuBtn');
+      const content = document.querySelector('.content-area');
       if (!sb) return;
       const shouldOpen = !!open && isMobileViewport();
+      const wasOpen = sb.classList.contains('mobile-open');
+      if (shouldOpen && !wasOpen) drawerLastFocus = document.activeElement;
       sb.classList.toggle('mobile-open', shouldOpen);
       if (scrim) scrim.classList.toggle('visible', shouldOpen);
       document.body.classList.toggle('drawer-open', shouldOpen);
-      if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+      if (btn) {
+        btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+        btn.setAttribute('aria-label', shouldOpen ? 'Закрыть меню' : 'Открыть меню');
+      }
+      if (isMobileViewport()) {
+        // A closed drawer must leave the tab order; an open one owns focus.
+        if (shouldOpen) sb.removeAttribute('inert');
+        else sb.setAttribute('inert', '');
+        if (content) {
+          if (shouldOpen) content.setAttribute('inert', '');
+          else content.removeAttribute('inert');
+        }
+      } else {
+        sb.removeAttribute('inert');
+        if (content) content.removeAttribute('inert');
+      }
+      if (shouldOpen && !wasOpen) {
+        const active = sb.querySelector('.nav-item.active') || sb.querySelector('.nav-item');
+        if (active) active.focus({ preventScroll: true });
+      } else if (!shouldOpen && wasOpen) {
+        const target = drawerLastFocus && document.contains(drawerLastFocus) ? drawerLastFocus : btn;
+        if (target) target.focus({ preventScroll: true });
+        drawerLastFocus = null;
+      }
     }
 
     function toggleMobileSidebar() {
@@ -7576,6 +8106,8 @@
       if (sb && !isMobileViewport() && localStorage.getItem('sidebar_collapsed') === '1') {
         sb.classList.add('collapsed');
       }
+      // Apply the closed-drawer inert state before the first Tab press.
+      setMobileSidebar(false);
     })();
 
     let mobileLayoutActive = isMobileViewport();
@@ -7596,6 +8128,19 @@
     });
 
     document.addEventListener('keydown', (event) => {
+      const destructive = document.getElementById('destructiveConfirmModal');
+      const destructiveOpen = !!(destructive && getComputedStyle(destructive).display !== 'none');
+      if (destructiveOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeDestructiveConfirm(false);
+          return;
+        }
+        if (event.key === 'Tab') {
+          trapDestructiveConfirmFocus(event);
+          return;
+        }
+      }
       const modal = document.getElementById('pluginEditorModal');
       const modalOpen = !!(modal && getComputedStyle(modal).display !== 'none');
       if (modalOpen) {
@@ -7783,11 +8328,14 @@
       fetchEventsStatus();
       if (lastSyncDiff) renderSyncDiff(lastSyncDiff);
       if (window.applyTranslations) window.applyTranslations(document.body);
+      updateMobileTopbarTitle(activeTab);
     });
 
     // Initial load
     setEventsActionsEnabled(false);
     updateEventStartLabel();
+    updateMobileTopbarTitle(activeTab);
+    updateMapApplyLabel();
     setPowerControlsState(false);
     fetchStatusLogs();
     fetchMods();

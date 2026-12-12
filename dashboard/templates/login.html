@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Вход — Kunetska BeamMP</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <style>
     :root {
       /* Shared with index.html */
@@ -14,8 +15,14 @@
       --card-inner: #101116;
       --card-border: #242731;
       --card-border-light: #2f3340;
-      --accent: #3b82f6;
-      --accent-hover: #2563eb;
+      /* Field borders and focus ring come from tokens.css. Local fallbacks
+         keep the page readable if that stylesheet fails to load. Decorative
+         --card-border stays a hairline. */
+      --border-field: var(--rc-border-field, #666b7c);
+      --border-field-hover: var(--rc-border-field-hover, #7d8394);
+      --focus-ring: var(--rc-focus-ring, 2px);
+      --accent: var(--rc-accent-action, #3b82f6);
+      --accent-hover: var(--rc-accent-action-hover, #2563eb);
       --text: #f4f4f6;
       --text-muted: #8b8f9e;
       --text-dim: #5c6070;
@@ -29,10 +36,11 @@
       border-radius: 0;
     }
 
-    html, body { height: 100%; }
+    html { height: 100%; }
 
     body {
       margin: 0;
+      min-height: 100%;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -106,7 +114,7 @@
       flex-shrink: 0;
       padding: 5px 6px;
       background: var(--card-inner);
-      border: 1px solid var(--card-border);
+      border: 1px solid var(--border-field, #666b7c);
       color: var(--text-muted);
       font-family: var(--mono);
       font-size: 10px;
@@ -114,20 +122,13 @@
       text-transform: uppercase;
       cursor: pointer;
     }
-    .lang-select:hover { border-color: var(--card-border-light); color: var(--text); }
-    .lang-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .lang-select:hover { border-color: var(--border-field-hover, #7d8394); color: var(--text); }
+    .lang-select:focus-visible {
+      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline-offset: 1px;
+    }
 
     .card-body { padding: 24px 20px 22px; }
-
-    .eyebrow {
-      font-family: var(--mono);
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.7px;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: 8px;
-    }
 
     h1 {
       margin: 0 0 6px;
@@ -159,6 +160,26 @@
       color: #dbeafe;
     }
 
+    /* PAM note lives behind a disclosure so the first screen stays short */
+    .tech-details { margin: 0 0 18px; }
+    .tech-details > summary {
+      padding: 2px 0;
+      color: var(--text-muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .tech-details > summary::marker { color: var(--text-dim); }
+    .tech-details > summary:hover { color: var(--text); }
+    .tech-details > summary:focus-visible {
+      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline-offset: 3px;
+    }
+    .tech-details[open] > summary { margin-bottom: 8px; color: var(--text); }
+    .tech-details .access-hint { margin-bottom: 0; }
+
     .error {
       margin: 0 0 16px;
       padding: 10px 12px;
@@ -188,16 +209,16 @@
       width: 100%;
       padding: 10px 12px;
       background: var(--card-inner);
-      border: 1px solid var(--card-border);
+      border: 1px solid var(--border-field, #666b7c);
       color: var(--text);
       font-family: var(--font);
       font-size: 13px;
-      outline: none;
     }
-    input:hover { border-color: var(--card-border-light); }
+    input:hover { border-color: var(--border-field-hover, #7d8394); }
     input:focus {
       border-color: var(--accent);
-      box-shadow: 0 0 0 1px var(--accent);
+      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline-offset: 1px;
     }
     input::placeholder { color: var(--text-dim); }
 
@@ -228,7 +249,7 @@
       color: var(--text);
     }
     .pw-toggle:focus-visible {
-      outline: 2px solid var(--accent);
+      outline: var(--focus-ring, 2px) solid var(--accent);
       outline-offset: 1px;
     }
 
@@ -262,8 +283,12 @@
     }
     button:active { background: #1e40af; }
     button:focus-visible {
-      outline: 2px solid var(--accent);
+      outline: var(--focus-ring, 2px) solid var(--accent);
       outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
     }
 
     @media (max-width: 640px) {
@@ -288,7 +313,7 @@
       </div>
       <div class="brand-text">
         <div class="brand-name">Kunetska BeamMP</div>
-        <div class="brand-sub">Server Control Panel</div>
+        <div class="brand-sub">Панель управления BeamMP</div>
       </div>
       <select id="dashboard-language" class="lang-select" aria-label="Язык">
         <option value="en">EN</option>
@@ -302,10 +327,13 @@
     </header>
 
     <div class="card-body">
-      <div class="eyebrow">Авторизация</div>
-      <h1>Вход в панель</h1>
-      <p class="sub">Войдите с локальной учётной записью панели или с системной учётной записью Linux через PAM.</p>
-      <div class="access-hint">Для входа через PAM пользователь должен быть указан в <code>DASHBOARD_ALLOWED_USERS</code>. По умолчанию разрешён только <code>ladmin</code>.</div>
+      <h1 data-i18n="Вход в панель">Вход в панель</h1>
+      <p class="sub" data-i18n="Войдите с локальной учётной записью панели или с системной учётной записью Linux через PAM.">Войдите с локальной учётной записью панели или с системной учётной записью Linux через PAM.</p>
+
+      <details class="tech-details">
+        <summary data-i18n="Технические детали">Технические детали</summary>
+        <div class="access-hint">Для входа через PAM пользователь должен быть указан в <code>DASHBOARD_ALLOWED_USERS</code>. По умолчанию разрешён только <code>ladmin</code>.</div>
+      </details>
 
       {% if error %}
       <div class="error" role="alert">{{ error }}</div>
@@ -314,7 +342,7 @@
       <form method="post" action="{{ url_for('login', next=request.args.get('next', '')) }}">
         <div class="field">
           <label for="username">Логин</label>
-          <input id="username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
+          <input id="username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required value="{{ (request.form.get('username') or '')|trim }}">
         </div>
         <div class="field">
           <label for="password">Пароль</label>

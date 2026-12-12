@@ -46,6 +46,8 @@ The server picks one random car for everyone and fixes a concrete config. Each p
 
 The pool consists of mod cars in `Resources/Client/*.zip` and 42 stock vehicles, including trucks and buses. The "stock / beaten only" checkbox removes drag, race and powerful tunes.
 
+If an active zip mod adds configs to a stock model (`vehicles/<model>/*.pc`), they join that car's pool entry instead of becoming a duplicate mod. Power and transmission come from the mod's `info_<config>.json`; without data the usual filter rules apply.
+
 Dashboard filters:
 
 - class: passenger cars, pickups and vans, trucks, buses, SUVs, other;
