@@ -4342,7 +4342,7 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low:match("^/duel%s+(.+)$") then
         if state.phase ~= "idle" and state.phase ~= "finished" then
-            MP.SendChatMessage(playerID, "[Дуэль] Сейчас идёт общий Кунецка-Заезд!")
+            MP.SendChatMessage(playerID, "[Дуэль] Сейчас идёт общий заезд!")
             return 1
         end
         if duelState.active then

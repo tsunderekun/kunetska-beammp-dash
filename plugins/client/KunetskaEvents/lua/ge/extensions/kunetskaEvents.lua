@@ -595,7 +595,7 @@ local function showScreenMessage(txt, ttl, icon)
 end
 
 local function showToast(title, msg, toastType, ttl)
-    local titleStr = tostring(title or "Кунецка-Заезд")
+    local titleStr = tostring(title or "Заезд")
     local msgStr = tostring(msg or "")
     local t = ttl or 4
     pcall(function()
@@ -3653,7 +3653,7 @@ local function onPrepare(rawData)
         end
         playEventSound("prepare")
         local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
-        showMsg("Кунецка-Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
+        showMsg("Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
         queueLeaderboardHud(true)
     else
         clearMarkers()
