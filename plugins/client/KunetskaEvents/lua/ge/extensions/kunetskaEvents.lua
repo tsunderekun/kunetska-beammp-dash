@@ -2941,9 +2941,50 @@ function M.ke_bots(raw)
     if not veh then return end
     if kind == "owner" then
         M._bots.mine[id] = veh
-        M._botDrive(veh)
+        -- Hold the bot for the race start: a bot added in the lobby must not
+        -- drive off during the countdown.
+        if raceActive then M._botDrive(veh) end
     else
         M._bots.proxies[id] = { veh = veh, target = nil }
+    end
+end
+
+-- Race GO: only now may the bots drive. `script` teleports them onto the route
+-- start, so this also covers a bot spawned in the lobby.
+M._botGo = function()
+    for _, bot in pairs(M._bots.mine) do
+        pcall(M._botDrive, bot)
+    end
+end
+
+-- Race over: keep the cars visible but stop them where they are.
+M._botHalt = function()
+    for _, bot in pairs(M._bots.mine) do
+        pcall(function()
+            bot:queueLuaCommand('ai.setMode("stop")')
+            bot:queueLuaCommand("controller.setFreeze(1)")
+        end)
+    end
+end
+
+-- Put the owner's bots on the start line so they are visible during the
+-- countdown instead of standing wherever they were added.
+M._botToGrid = function()
+    local start = racePath and racePath.startPos
+    if not start then return end
+    local veh = be and be:getPlayerVehicle(0)
+    local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
+    local flat = vec3(dir.x, dir.y, 0)
+    if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
+    flat = flat:normalized()
+    local side = vec3(-flat.y, flat.x, 0)
+    local rot = quatFromDir(flat)
+    for _, bot in pairs(M._bots.mine) do
+        pcall(function()
+            bot:setPositionRotation(start.x + side.x * 5, start.y + side.y * 5, start.z + 0.8,
+                rot.x, rot.y, rot.z, rot.w)
+            bot:queueLuaCommand("controller.setFreeze(1)")
+        end)
     end
 end
 
@@ -3018,6 +3059,7 @@ M.ke_uiSetMarkers = ke_uiSetMarkers
 
 
 clearMarkers = function()
+    if M._botHalt then M._botHalt() end
     if M._markerClear then M._markerClear() end
     preStartFreeze = false
     finishFreeze = false
@@ -4408,6 +4450,7 @@ local function onPrepare(rawData)
             clearCheckpoints()
         end
         updateActiveGpsTarget()
+        if M._botToGrid then M._botToGrid() end
         preStartFreeze = true
         setVehicleFreeze(true)
         -- Drop leftover free-roam state (fire, jokes, shield, night track).
@@ -4455,6 +4498,7 @@ local function onCountdown(val)
         lastDistancePos = nil
         nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
+        if M._botGo then M._botGo() end
         showMsg(checkpointsEnabled
             and L("ПОГНАЛИ! Следующий чекпоинт на синем луче!", "GO! The next checkpoint is on the blue beam!")
             or L("ПОГНАЛИ! Едем к зелёному лучу!", "GO! Head for the green beam!"), 4)

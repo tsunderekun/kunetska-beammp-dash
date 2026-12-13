@@ -535,6 +535,11 @@ M._botTick(0.1)
 report("bots_control_packets_safe",
   next(M._bots.mine) == nil and next(M._bots.proxies) == nil,
   countLogs("bot: no spawn position"))
+-- The race lifecycle hooks must be no-ops without bots.
+M._botToGrid()
+M._botGo()
+M._botHalt()
+report("bots_lifecycle_without_bots", next(M._bots.mine) == nil, "mine not empty")
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

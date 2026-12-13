@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.35` — le rival bot suit maintenant vraiment le tracé et le panel indique quel bot est actif (expérience). Changements et mise à jour : [docs/en/releases/v1.1.35.md](docs/en/releases/v1.1.35.md).
+Version actuelle : `v1.1.36` — le rival bot attend le départ, prend sa place sur la grille et ne part qu’ensuite (expérience). Changements et mise à jour : [docs/en/releases/v1.1.36.md](docs/en/releases/v1.1.36.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.35](docs/en/releases/v1.1.35.md) | Le rival bot suit le tracé (expérience) |
+| [Release v1.1.36](docs/en/releases/v1.1.36.md) | Le rival bot attend le départ (expérience) |
 
 ## Important
 
