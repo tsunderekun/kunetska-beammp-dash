@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.29` — la meta aleatoria ya no se elige desde puntos de aparición en el aire. Cambios y actualización: [docs/en/releases/v1.1.29.md](docs/en/releases/v1.1.29.md).
+Versión actual: `v1.1.30` — una meta que queda en el aire (por ejemplo, de otro mapa) se coloca en la carretera más cercana al empezar la carrera. Cambios y actualización: [docs/en/releases/v1.1.30.md](docs/en/releases/v1.1.30.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.29](docs/en/releases/v1.1.29.md) | Sin metas aleatorias en el aire |
+| [Release v1.1.30](docs/en/releases/v1.1.30.md) | Las metas viejas vuelven a la carretera |
 
 ## Importante
 

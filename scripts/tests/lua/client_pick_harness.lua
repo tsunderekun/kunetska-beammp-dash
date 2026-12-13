@@ -317,6 +317,23 @@ parts = split(pos and pos.data)
 report("finish_sky_poi_rejected", ok and pos.data ~= "NONE"
   and tostring(parts[4]):find("случайная дорога", 1, true) ~= nil, pos and pos.data)
 
+-- 8c. A finish left over from another map hovers far above the road; the race
+-- point is moved onto the nearest drivable node, not left in the air.
+reset()
+vehicle = makeVehicle(0, 0, 0, 0, 1)
+addNode(1, 0, 0, 40)
+link(1, 2)
+local roadGrid, roadCell = M._buildRoadGrid(64)
+local snapped, moved = M._snapToRoad(roadGrid, roadCell, vec3(0, 0, 163.2), 100, 15)
+report("snap_sky_finish_to_road", moved == true and snapped and snapped.z == 40,
+  tostring(moved) .. " z=" .. tostring(snapped and snapped.z))
+local kept, movedGround = M._snapToRoad(roadGrid, roadCell, vec3(0, 0, 41), 100, 15)
+report("snap_grounded_finish_kept", movedGround == false and kept and math.abs(kept.z - 41) < 0.01,
+  tostring(movedGround))
+local untouched, movedEmpty = M._snapToRoad({}, 64, vec3(0, 0, 163.2), 100, 15)
+report("snap_without_roads_keeps_point",
+  movedEmpty == false and untouched and math.abs(untouched.z - 163.2) < 0.01, tostring(movedEmpty))
+
 -- 9. One request == one reply, even when called repeatedly.
 reset()
 vehicle = makeVehicle(10, 10, 10, 0, 1)

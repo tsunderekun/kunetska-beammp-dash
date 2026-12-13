@@ -3028,6 +3028,63 @@ function M._nearRoad(grid, cs, pos, maxDist, maxDz)
     return false
 end
 
+-- Closest drivable road node to `pos`, or nil when the map exposes no roads.
+function M._nearestRoad(grid, cs, pos, maxDist)
+    if not grid or not next(grid) or not pos then return nil end
+    local radius = maxDist or 100
+    local cx, cy = math.floor(pos.x / cs), math.floor(pos.y / cs)
+    local cellR = math.ceil(radius / cs)
+    local best, bestD = nil, math.huge
+    for gx = cx - cellR, cx + cellR do
+        for gy = cy - cellR, cy + cellR do
+            local list = grid[string.format("%d|%d", gx, gy)]
+            if list then
+                for _, np in ipairs(list) do
+                    local dx, dy, dz = np.x - pos.x, np.y - pos.y, np.z - pos.z
+                    local d2 = dx * dx + dy * dy + dz * dz
+                    if d2 < bestD then best, bestD = np, d2 end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- Race points must be drivable. The finish/checkpoint trigger is a plain 3D
+-- distance check, so a point 100 m in the air can never be reached: that is
+-- what a finish saved on another map (or a SpawnSphere floating above the
+-- terrain) turns into after a map change. Such a point is moved onto the
+-- nearest road node instead of leaving the race unfinishable.
+function M._snapToRoad(grid, cs, pos, maxDist, maxDz)
+    if not pos then return pos, false end
+    local node = M._nearestRoad(grid, cs, pos, maxDist)
+    if not node then return pos, false end
+    local dx, dy = node.x - pos.x, node.y - pos.y
+    local dist = maxDist or 100
+    if dx * dx + dy * dy <= dist * dist and math.abs(node.z - pos.z) <= (maxDz or 15) then
+        return pos, false
+    end
+    return vec3(node.x, node.y, node.z), true
+end
+
+-- Same repair for the checkpoint list: a checkpoint is kept unless it hovers
+-- away from every road.
+function M._snapCheckpoints(grid, cs, maxDist, maxDz)
+    local moved = 0
+    for i = 1, #checkpoints do
+        local p, changed = M._snapToRoad(grid, cs, checkpoints[i], maxDist, maxDz)
+        if changed then
+            checkpoints[i] = p
+            moved = moved + 1
+        end
+    end
+    if moved > 0 then
+        M._pickDiag("checkpoints", "snapped to road", moved,
+            "maxDist=" .. tostring(maxDist or 60))
+    end
+    return moved
+end
+
 function freeRoam.build(origin)
     freeRoam.spheres = {}
     freeRoam.anchors = {}
@@ -3902,6 +3959,20 @@ local function onPrepare(rawData)
     if mode == "race" or mode == "derby" then
         finishPos = vec3(fx, fy, fz)
         finishRadius = radius
+        -- Repair a finish left over from another map (or a floating spawn POI)
+        -- before the route and the checkpoints are derived from it.
+        local roadGrid, roadCell = M._buildRoadGrid(64)
+        local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, finishPos, 100, 15)
+        if finishMoved then
+            finishPos = snappedFinish
+            M._pickDiag("finish", "snapped to road", 0, string.format(
+                "old=%.1f,%.1f,%.1f new=%.1f,%.1f,%.1f",
+                fx, fy, fz, finishPos.x, finishPos.y, finishPos.z))
+            showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
+                "The finish was airborne — moved it to the nearest road."),
+                L("Похоже, точка осталась от другой карты.", "The point was probably left over from another map."),
+                "warning", 6)
+        end
         raceActive = false
         raceGoTime = 0
         local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
@@ -3933,6 +4004,7 @@ local function onPrepare(rawData)
         end
         if checkpointsEnabled then
             generateCheckpoints(sp, finishPos, seed, route, routeLen)
+            M._snapCheckpoints(roadGrid, roadCell, 60, 15)
         else
             clearCheckpoints()
         end
