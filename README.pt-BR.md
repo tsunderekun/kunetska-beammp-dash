@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.38` — o rival bot usa o carro da corrida mesmo quando é adicionado antes do sorteio (experimento). Mudanças e atualização: [docs/en/releases/v1.1.38.md](docs/en/releases/v1.1.38.md).
+Versão atual: `v1.1.39` — a recuperação do bot não aplica mais penalidade de reset ou reparo ao jogador (experimento). Mudanças e atualização: [docs/en/releases/v1.1.39.md](docs/en/releases/v1.1.39.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +39,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.38](docs/en/releases/v1.1.38.md) | O bot usa o carro da corrida (experimento) |
+| [Release v1.1.39](docs/en/releases/v1.1.39.md) | Recuperação do bot sem penalidade (experimento) |
 
 ## Importante
 

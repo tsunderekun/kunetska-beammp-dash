@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.38`: the bot drives the race car itself, even when it was added before the roll (experiment). What changed and how to update: [docs/en/releases/v1.1.38.md](docs/en/releases/v1.1.38.md).
+The current version is `v1.1.39`: the bot no longer triggers the player's reset/repair penalties (experiment). What changed and how to update: [docs/en/releases/v1.1.39.md](docs/en/releases/v1.1.39.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -46,7 +46,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.38](docs/en/releases/v1.1.38.md) | Bot races the race car (experiment) |
+| [Release v1.1.39](docs/en/releases/v1.1.39.md) | Bot recovery is penalty-free (experiment) |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

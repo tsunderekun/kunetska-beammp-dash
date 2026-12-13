@@ -3976,7 +3976,19 @@ function ke_onPlayerHit(playerID, data)
     end
 end
 
+-- BeamMP attributes every local vehicle to its owner: a bot teleport (or an
+-- extra car) arrives as the player's own reset/edit and used to send them back
+-- to the last checkpoint. Only the race car, "<pid>-0", counts.
+local function isRaceCarEvent(playerID, vehID)
+    local id = tostring(vehID or "")
+    if id:match("^%d+%-%d+$") then
+        return id == (tostring(playerID) .. "-0")
+    end
+    return true
+end
+
 function ke_onVehicleEdited(playerID, vehID, data)
+    if not isRaceCarEvent(playerID, vehID) then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -4029,6 +4041,7 @@ function ke_onVehicleEdited(playerID, vehID, data)
 end
 
 function ke_onVehicleReset(playerID, vehID, data)
+    if not isRaceCarEvent(playerID, vehID) then return end
     if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
         MP.SendChatMessage(playerID, T("[Дуэль] Ремонт/ресет — стопор на 5 секунд.", "[Duel] Repair/reset — frozen for 5 seconds."))

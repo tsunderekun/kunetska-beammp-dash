@@ -6,7 +6,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.1.38` — bot-rywal jedzie samochodem z wyścigu, nawet jeśli dodano go przed losowaniem (eksperyment). Zmiany i aktualizacja: [docs/en/releases/v1.1.38.md](docs/en/releases/v1.1.38.md).
+Bieżąca wersja: `v1.1.39` — podnoszenie bota nie nalicza już graczowi kary za reset ani naprawę (eksperyment). Zmiany i aktualizacja: [docs/en/releases/v1.1.39.md](docs/en/releases/v1.1.39.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -39,7 +39,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów, radarów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.1.38](docs/en/releases/v1.1.38.md) | Bot jedzie samochodem z wyścigu (eksperyment) |
+| [Release v1.1.39](docs/en/releases/v1.1.39.md) | Podnoszenie bota bez kary (eksperyment) |
 
 ## Ważne
 
