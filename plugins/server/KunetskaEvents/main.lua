@@ -2159,6 +2159,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     clearFinishDeadline()
     state.participants = {}
     state.prepare_payloads = {}
+    if seedRaceBots then seedRaceBots() end
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.finish_order = {}
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
@@ -3497,6 +3498,13 @@ function ke_onArrived(playerID, data)
             finishedList[#finishedList + 1] = { pid = pid, part = part }
         end
     end
+    -- A bot that finished takes its place in the same order, so the final
+    -- announcement and the live table agree.
+    for id, bot in pairs(state.bots or {}) do
+        if bot.finished then
+            finishedList[#finishedList + 1] = { pid = -id, part = bot }
+        end
+    end
     table.sort(finishedList, function(a, b)
         return (a.part.finish_time or 999999) < (b.part.finish_time or 999999)
     end)
@@ -4300,6 +4308,59 @@ guardAdminCommand = function(pid, command)
     return true
 end
 
+-- Bots are not players, so they live in their own table and are merged into
+-- the standings and the final order. Seeded at race start from the bot list.
+seedRaceBots = function()
+    state.bots = {}
+    if not botRacer.owner or (botRacer.count or 0) <= 0 then return end
+    for i = 1, botRacer.count do
+        local id = (botRacer.nextId or 0) - (botRacer.count - i)
+        if id > 0 then
+            state.bots[id] = {
+                name = T("БОТ ", "BOT ") .. tostring(i),
+                dist = 1e9,
+                finished = false,
+                finish_time = nil,
+                disq = false,
+                score = 0,
+                damage_points = 0,
+                time_points = 0,
+                repair_points = 0,
+                penalty_sec = 0,
+                resets = 0,
+            }
+        end
+    end
+end
+
+-- The owner reports how far each bot still has to go, and when it crosses the
+-- finish line. Both are rate-limited by being owner-only.
+function ke_onBotProgress(playerID, data)
+    if not botRacer.owner or playerID ~= botRacer.owner then return end
+    local id, dist = tostring(data or ""):match("^(%d+)|([%d%.]+)$")
+    id, dist = tonumber(id), tonumber(dist)
+    if not id or not dist then return end
+    local bot = state.bots and state.bots[id]
+    if not bot then return end
+    bot.dist = dist
+end
+
+function ke_onBotFinished(playerID, data)
+    if not botRacer.owner or playerID ~= botRacer.owner then return end
+    local id = tonumber(tostring(data or ""):match("^(%d+)"))
+    if not id then return end
+    local bot = state.bots and state.bots[id]
+    if not bot or bot.finished then return end
+    if state.phase ~= "racing" then return end
+    local rawElapsed = os.time() - (state.race_start_time or os.time())
+    if rawElapsed < MIN_FINISH_SECONDS then return end
+    bot.finished = true
+    bot.finish_time = math.max(1, rawElapsed)
+    bot.dist = 0
+    broadcast(string.format(T("%s финишировал: %s", "%s finished: %s"), bot.name, formatTime(bot.finish_time)))
+    writeStateJson()
+end
+
 -- ================= BOT RACERS (visible AI) =================
 -- BeamMP syncs player vehicles only: an AI car exists on one machine. That
 -- player is the "owner": their client drives the bots with the game's AI and
@@ -4322,6 +4383,8 @@ botRacerClear = function(reason)
     botRacer.name = nil
     botRacer.lastState = 0
     botRacer.count = 0
+    botRacer.ignoreUntil = 0
+    state.bots = {}
     botRacerBroadcast("clear")
     writeStateJson()
     return owner
@@ -5017,6 +5080,10 @@ sendStandings = function()
     for pid, p in pairs(state.participants) do
         list[#list + 1] = { pid = pid, p = p }
     end
+    -- Bots race on the owner's client but belong in the same table.
+    for id, bot in pairs(state.bots or {}) do
+        list[#list + 1] = { pid = -id, p = bot }
+    end
 
     table.sort(list, function(a, b)
         local pa, pb = a.p, b.p
@@ -5408,6 +5475,8 @@ MP.RegisterEvent("ke_bot_stop", "ke_onBotStop")
 MP.RegisterEvent("ke_bot_state", "ke_onBotState")
 MP.RegisterEvent("ke_bot_fail", "ke_onBotFail")
 MP.RegisterEvent("ke_bot_tp", "ke_onBotTeleport")
+MP.RegisterEvent("ke_bot_progress", "ke_onBotProgress")
+MP.RegisterEvent("ke_bot_finished", "ke_onBotFinished")
     MP.CreateEventTimer("ke_tick", 500)
     broadcastTime(-1)
     writeStateJson()

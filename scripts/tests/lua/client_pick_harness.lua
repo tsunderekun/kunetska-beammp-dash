@@ -546,6 +546,11 @@ sent = {}
 M._botTeleportPing()
 report("bots_teleport_ping", sent[1] ~= nil and sent[1].name == "ke_bot_tp",
   sent[1] and sent[1].name)
+-- Standings/sphere helpers are no-ops without a world or a race.
+M._botPickup(nil)
+M._botReport()
+M._botApplySphere(nil, "boost")
+report("bots_standings_helpers_safe", true, "")
 -- No race route: the path builder and the nearest-point search answer nil.
 report("bots_path_without_route", M._botPath() == nil and M._botNearest(nil, vec3(0, 0, 0)) == nil,
   tostring(M._botPath()))

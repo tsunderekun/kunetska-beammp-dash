@@ -2844,7 +2844,7 @@ end
 -- it with the game's own AI along the race route and broadcasts the transform.
 -- Every other client renders a frozen proxy that follows the packets.
 -- P1: one bot, no standings. Collisions with a proxy are local-only.
-M._bots = { mine = {}, proxies = {}, watch = {}, sendAt = 0, watchAt = 0 }
+M._bots = { mine = {}, proxies = {}, watch = {}, effect = {}, finished = {}, sendAt = 0, watchAt = 0, progressAt = 0 }
 
 M._botLog = function(msg)
     local text = "[KunetskaEvents] bot: " .. tostring(msg)
@@ -2869,8 +2869,11 @@ M._botClearAll = function()
     M._bots.mine = {}
     M._bots.proxies = {}
     M._bots.watch = {}
+    M._bots.effect = {}
+    M._bots.finished = {}
     M._bots.sendAt = 0
     M._bots.watchAt = 0
+    M._bots.progressAt = 0
     M._botPathCache = nil
 end
 
@@ -3107,11 +3110,77 @@ function M.ke_bots(raw)
     end
 end
 
+-- Bots and spheres: an AI car cannot use the player's HUD effects, so a sphere
+-- it drives through turns into a speed modifier for that bot. Everything else
+-- (shield, penalties, night) is consumed without a visible effect.
+M._BOT_FAST = 32
+M._BOT_SLOW = 12
+
+M._botApplySphere = function(veh, kind)
+    if not veh or not kind then return end
+    if kind == "mystery" then
+        kind = (M._mysteryDraw and M._mysteryDraw()) or "boost"
+    end
+    local speed, seconds = nil, 0
+    if kind == "boost" then
+        speed, seconds = M._BOT_FAST, 5
+    elseif kind == "troll_boost" then
+        speed, seconds = M._BOT_FAST, 4
+    elseif kind == "time_bonus" or kind == "refuel" then
+        speed, seconds = M._BOT_FAST, 2
+    elseif kind == "fuel_leak" or kind == "oil_burn" or kind == "overheat"
+        or kind == "high_fuel" or kind == "misfire" or kind == "flat_tire"
+        or kind == "fire" or kind == "break_panels" or kind == "jump"
+        or kind == "trampoline" then
+        speed, seconds = M._BOT_SLOW, 6
+    end
+    if not speed then return end
+    M._bots.effect = M._bots.effect or {}
+    M._bots.effect[veh] = { until_ = os.clock() + seconds }
+    pcall(function()
+        veh:queueLuaCommand('ai.setSpeed(' .. tostring(speed) .. ') ai.setSpeedMode("set")')
+    end)
+end
+
+M._botPickup = function(veh)
+    if not powerups or #powerups == 0 then return end
+    local pos = nil
+    pcall(function() pos = veh:getPosition() end)
+    if not pos then return end
+    for _, pu in ipairs(powerups) do
+        if pu.active and pu.pos and pu.pos:distance(pos) <= 3.5 then
+            pu.active = false
+            M._botApplySphere(veh, pu.type)
+            return
+        end
+    end
+end
+
+-- Bot standings tick: distance to the finish once a second, plus the finish
+-- report the server needs to place the bot in the table.
+M._botReport = function()
+    if not raceActive or not finishPos then return end
+    M._bots.finished = M._bots.finished or {}
+    for id, veh in pairs(M._bots.mine) do
+        local pos = nil
+        pcall(function() pos = veh:getPosition() end)
+        if pos then
+            local dist = pos:distance(finishPos)
+            TriggerServerEvent("ke_bot_progress", string.format("%d|%.1f", id, dist))
+            if not M._bots.finished[id] and dist <= (finishRadius or 15) then
+                M._bots.finished[id] = true
+                TriggerServerEvent("ke_bot_finished", tostring(id))
+            end
+        end
+    end
+end
+
 -- Race GO: only now may the bots drive. `script` teleports them onto the route
 -- start, so this also covers a bot spawned in the lobby. Bots are staggered
 -- along the route so several of them do not stack on the first node.
 M._botGo = function()
     M._bots.watch = {}
+    M._bots.finished = {}
     local n = 0
     for _, bot in pairs(M._bots.mine) do
         n = n + 1
@@ -3200,22 +3269,42 @@ M._botTick = function(dt)
             pcall(M._botWatch, id, veh, 0.5)
         end
     end
-    st.sendAt = (st.sendAt or 0) + (dt or 0)
-    if st.sendAt < 0.1 then return end
-    st.sendAt = 0
-    for id, veh in pairs(st.mine) do
-        local p, q = nil, nil
-        pcall(function()
-            p = veh:getPosition()
-            q = veh:getRotation()
-        end)
-        if p then
-            TriggerServerEvent("ke_bot_state", string.format("%d|%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%.3f",
-                id, p.x, p.y, p.z,
-                q and q.x or 0, q and q.y or 0, q and q.z or 0, q and q.w or 1))
-        else
-            st.mine[id] = nil
+    -- Effects decay: hand the bot back to its own speed profile.
+    if st.effect then
+        local now = os.clock()
+        for veh, info in pairs(st.effect) do
+            if now >= (info.until_ or 0) then
+                st.effect[veh] = nil
+                pcall(function()
+                    veh:queueLuaCommand('ai.setSpeed(nil) ai.setSpeedMode("off")')
+                end)
+            end
         end
+    end
+    st.sendAt = (st.sendAt or 0) + (dt or 0)
+    if st.sendAt >= 0.1 then
+        st.sendAt = 0
+        for id, veh in pairs(st.mine) do
+            local p, q = nil, nil
+            pcall(function()
+                p = veh:getPosition()
+                q = veh:getRotation()
+            end)
+            if p then
+                M._botPickup(veh)
+                TriggerServerEvent("ke_bot_state", string.format("%d|%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%.3f",
+                    id, p.x, p.y, p.z,
+                    q and q.x or 0, q and q.y or 0, q and q.z or 0, q and q.w or 1))
+            else
+                st.mine[id] = nil
+            end
+        end
+    end
+    -- Standings: one distance report per second and the finish hand-off.
+    st.progressAt = (st.progressAt or 0) + (dt or 0)
+    if st.progressAt >= 1.0 then
+        st.progressAt = 0
+        pcall(M._botReport)
     end
 end
 
