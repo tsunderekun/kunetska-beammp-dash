@@ -2931,7 +2931,7 @@ M._botSpawnSpot = function()
     if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
     flat = flat:normalized()
     local side = vec3(-flat.y, flat.x, 0)
-    return vec3(p.x + side.x * 6, p.y + side.y * 6, p.z + 1.0), flat
+    return vec3(p.x + side.x * 14, p.y + side.y * 14, p.z + 1.0), flat
 end
 
 M._botSpawn = function(model, cfg, pos, dir)
@@ -2954,12 +2954,12 @@ M._botSpawn = function(model, cfg, pos, dir)
     return veh
 end
 
--- Grid slot for bot n: two columns, rows nine metres apart, so the bots line up
--- beside and behind the player instead of stretching down the road.
+-- Grid slot for bot n: two columns behind the start line, rows 11 m apart, so
+-- the bots never overlap the player's car or each other.
 M._botGridSlot = function(n)
     local row = math.floor((n + 1) / 2)
-    local lateral = ((n % 2) == 1) and -5 or 5
-    return lateral, (row - 1) * 9
+    local lateral = ((n % 2) == 1) and -7 or 7
+    return lateral, 9 + (row - 1) * 11
 end
 
 M._botGridPos = function(n)
