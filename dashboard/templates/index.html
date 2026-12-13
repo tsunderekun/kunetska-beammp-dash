@@ -2376,7 +2376,7 @@
 
       <!-- Power Controls in Sidebar -->
       <div class="sidebar-actions">
-        <button class="btn btn-ghost btn-sm power-btn" id="btn-power-restart" title="Перезагрузить сервер" onclick="serverAction('restart', this)">
+        <button class="btn btn-ghost btn-sm power-btn" id="btn-power-restart" title="Перезагрузить сервер: отсчёт 30 секунд, можно отменить" onclick="serverAction('restart', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
           Рестарт
         </button>
@@ -2807,7 +2807,7 @@
 
             <div style="display: flex; align-items: center; gap: 8px;">
               <input type="checkbox" id="restartAfterMapChange" class="custom-check" checked onchange="updateMapApplyLabel()">
-              <label for="restartAfterMapChange" style="font-size: 13px; cursor: pointer;">Перезапустить сервер после смены карты</label>
+              <label for="restartAfterMapChange" style="font-size: 13px; cursor: pointer;">Перезапустить сервер после смены карты (отсчёт 30 с)</label>
             </div>
             <button class="btn btn-primary map-apply" id="map-apply-btn" onclick="applySelectedMap()">Сменить карту и перезапустить</button>
 
@@ -3178,6 +3178,17 @@
               <button class="btn" type="button" onclick="selectAllRacePlayers(false)" title="Снять всех участников. Запуск с пустым списком заблокирован — выбери хотя бы одного игрока.">Снять всех</button>
               <span class="ev-subtle" id="ev-player-hint">Список игроков загружается — старт применится ко всем игрокам.</span>
             </div>
+          </div>
+
+          <div class="ev-mods-language">
+            <label class="ev-field" for="ev-language">
+              <span class="ev-field-label">Язык мода (чат и клиентские сообщения KE)</span>
+              <select id="ev-language" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="saveEventsPool(true)">
+                <option value="en">English</option>
+                <option value="ru">Русский</option>
+              </select>
+            </label>
+            <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
           </div>
 
           <div class="ev-rules-title">Правила заезда</div>
@@ -3621,7 +3632,7 @@
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
-            <div class="config-actions"><button type="button" class="btn" onclick="toggleConfigSecret()" id="configSecretToggle" disabled>Показать AuthKey</button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезагрузить сервер</button></div>
+            <div class="config-actions"><button type="button" class="btn" onclick="toggleConfigSecret()" id="configSecretToggle" disabled>Показать AuthKey</button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезапустить (отсчёт 30 с)</button></div>
           </div>
           <div id="configDirty" class="p0-note" aria-live="polite">Загрузка конфигурации…</div>
           <div id="configLoadError" class="p0-note" role="alert" hidden>
@@ -4183,6 +4194,14 @@
         <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-confirm-ok">Подтвердить</button>
       </div>
     </div>
+  </div>
+
+  <div id="restartCountdown" class="restart-countdown" role="status" aria-live="polite" hidden>
+    <div class="restart-countdown-text">
+      <strong id="restartCountdownTitle">Перезапуск сервера</strong>
+      <span id="restartCountdownText">Отсчёт…</span>
+    </div>
+    <button type="button" class="btn btn-sm" id="restartCountdownCancel">Отменить</button>
   </div>
 
   <div id="toast-container"></div>
@@ -4788,6 +4807,10 @@
 
     // Server Actions
     async function serverAction(action, btn) {
+      if (restartCountdownActive()) {
+        toast('Идёт отсчёт перезапуска. Дождитесь его или нажмите «Отменить» в баннере.', 'warning');
+        return;
+      }
       if (currentServerStale) {
         toast('Нет связи с панелью — действие отменено', 'error');
         return;
@@ -4807,7 +4830,7 @@
       const confirmations = {
         start: 'Запустить сервер BeamMP?',
         stop: `Остановить сервер BeamMP?\n\n${playersNote}\nВсе игроки будут отключены.`,
-        restart: `Перезапустить сервер BeamMP?\n\n${playersNote}\nИгроки будут отключены на время перезапуска.`
+        restart: `Перезапустить сервер BeamMP?\n\n${playersNote}\nЗапустится отсчёт 30 секунд — перезапуск можно отменить в панели.`
       };
       if (!confirm(confirmations[action] || 'Выполнить действие с сервером?')) return;
 
@@ -4816,19 +4839,102 @@
       return withBusy(btn, async () => {
         toast(`Отправка команды: ${label}...`, 'info');
         try {
-          await api('/api/server/action', {
+          const d = await api('/api/server/action', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({action}),
             timeout: 30000
           });
-          toast(`Сервер: ${label} выполнен${action === 'stop' ? 'а' : ''}`, 'success');
+          if (action === 'restart') {
+            restartCountdownApply(d && d.restart ? d.restart : {active: true, seconds_left: 30, reason: 'restart'});
+            toast('Отсчёт перезапуска: 30 секунд. Отмена — в баннере.', 'info');
+          } else {
+            toast(`Сервер: ${label} выполнен${action === 'stop' ? 'а' : ''}`, 'success');
+          }
           setTimeout(updateStatus, 1500);
         } catch (e) {
+          if (e && e.data && e.data.code === 'restart_scheduled') {
+            restartCountdownSync();
+            toast('Перезапуск уже запланирован.', 'warning');
+            return;
+          }
           toast(`Ошибка ${label === 'запуск' ? 'запуска' : label === 'остановка' ? 'остановки' : 'перезапуска'}: ${e.message}`, 'error');
         }
       });
     }
+
+    // ================= DELAYED RESTART COUNTDOWN =================
+    const RESTART_REASON_LABELS = {
+      restart: 'Перезапуск сервера',
+      map: 'Смена карты',
+      config: 'Сохранение конфигурации'
+    };
+    let restartCountdown = null;
+    let restartCountdownSyncTimer = null;
+
+    function restartCountdownActive() {
+      return !!restartCountdown;
+    }
+
+    function restartCountdownApply(data) {
+      const banner = document.getElementById('restartCountdown');
+      const title = document.getElementById('restartCountdownTitle');
+      const text = document.getElementById('restartCountdownText');
+      if (!banner) return;
+      if (!data || !data.active || (data.deadline === undefined && data.seconds_left === undefined)) {
+        restartCountdown = null;
+        banner.hidden = true;
+        return;
+      }
+      restartCountdown = data;
+      // Local deadline from the server's remaining seconds: keeps a panel clock
+      // that is slightly off from showing a negative or an early zero.
+      restartCountdown.localDeadline = Date.now() / 1000 + Math.max(0, Number(data.seconds_left) || 0);
+      if (title) title.textContent = RESTART_REASON_LABELS[data.reason] || 'Перезапуск сервера';
+      banner.hidden = false;
+      restartCountdownTick();
+    }
+
+    function restartCountdownTick() {
+      if (!restartCountdown) return;
+      const text = document.getElementById('restartCountdownText');
+      if (!text) return;
+      const left = Math.max(0, Math.ceil(Number(restartCountdown.localDeadline || restartCountdown.deadline) - Date.now() / 1000));
+      if (left <= 0) {
+        text.textContent = 'Перезапуск…';
+      } else {
+        const players = currentServerStale ? '' : ` · игроков: ${currentServerPlayers}`;
+        text.textContent = `Через ${left} с${players}`;
+      }
+    }
+
+    async function restartCountdownSync() {
+      try {
+        const d = await api('/api/server/restart-schedule', {timeout: 5000});
+        restartCountdownApply(d && d.restart);
+      } catch (_) {
+        // A transient poll failure must not fake a cancel; the next tick retries.
+      }
+    }
+
+    async function cancelRestartCountdown(btn) {
+      if (!restartCountdown) return;
+      await withBusy(btn, async () => {
+        try {
+          const d = await api('/api/server/restart-schedule/cancel', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: '{}',
+            timeout: 10000
+          });
+          restartCountdownApply(null);
+          toast(d && d.cancelled ? 'Перезапуск отменён.' : 'Отсчёт уже завершился.', d && d.cancelled ? 'success' : 'info');
+        } catch (e) {
+          toast(`Не удалось отменить перезапуск: ${e.message}`, 'error');
+        }
+      });
+    }
+
 
     // ================= TIME LOGIC =================
     async function setTimeVal(val) {
@@ -5159,8 +5265,11 @@
         return toast('Неверный путь. Ожидается /levels/<имя>/info.json без кавычек и переводов строк.', 'error');
       }
       const restart = document.getElementById('restartAfterMapChange').checked;
+      if (restart && restartCountdownActive()) {
+        return toast('Идёт отсчёт перезапуска. Дождитесь его или отмените в баннере.', 'warning');
+      }
       const players = currentServerStale ? 'Число игроков неизвестно.' : `Игроков на сервере: ${currentServerPlayers}.`;
-      if (!confirm(`Установить карту "${formatMapName(mapPath)}"?\n${players}${restart ? '\nПерезапуск отключит всех игроков.' : ''}`)) return;
+      if (!confirm(`Установить карту "${formatMapName(mapPath)}"?\n${players}${restart ? '\nЗапустится отсчёт 30 секунд; перезапуск можно отменить в панели.' : ''}`)) return;
 
       toast('Применение новой карты...', 'info');
       try {
@@ -5174,7 +5283,12 @@
           toast(d.error || `Не удалось установить карту (${res.status})`, 'error');
           return;
         }
-        toast('Карта успешно установлена!', 'success');
+        if (d.restart) {
+          restartCountdownApply(d.restart);
+          toast('Карта установлена. Отсчёт перезапуска: 30 секунд.', 'success');
+        } else {
+          toast('Карта успешно установлена!', 'success');
+        }
         fetchMaps();
         setTimeout(updateStatus, 1500);
       } catch (e) {
@@ -5750,7 +5864,8 @@
       let restartError = '';
       if (uploaded) {
         try {
-          await api('/api/server/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'restart'}), timeout: 30000});
+          const syncRestart = await api('/api/server/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'restart'}), timeout: 30000});
+          if (syncRestart && syncRestart.restart) restartCountdownApply(syncRestart.restart);
         } catch (e) { restartError = ` Перезапуск не подтверждён: ${e.message}. Проверьте состояние сервера.`; }
       }
       document.getElementById('syncDiffSummary').textContent = `Загружено ${uploaded} из ${total}. Ошибок: ${errors.length}.${restartError}`;
@@ -6586,7 +6701,7 @@
         const status = await api('/api/status');
         if (Number.isFinite(Number(status.players))) count = String(status.players);
       } catch (_) {}
-      return confirm(`${message}\n\nСервер будет перезапущен, игроки отключатся. Сейчас игроков: ${count}.`);
+      return confirm(`${message}\n\nСервер перезапустится после 30-секундного отсчёта, игроки отключатся. Отменить можно в панели. Сейчас игроков: ${count}.`);
     }
 
     // Destructive confirmations use a real dialog so Cancel can hold focus.
@@ -6758,11 +6873,15 @@
         toast('Нет изменений для сохранения', 'info');
         return;
       }
+      if (restartCountdownActive()) {
+        toast('Идёт отсчёт перезапуска. Дождитесь его или отмените в баннере.', 'warning');
+        return;
+      }
       if (!await confirmRestart('Сохранить конфигурацию и перезагрузить сервер?')) return;
       await withBusy(btn, async () => {
         toast('Сохранение конфигурации...', 'info');
         try {
-          await api('/api/config', {
+          const d = await api('/api/config', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({content, restart: true}),
@@ -6770,8 +6889,14 @@
           });
           configLoaded = content;
           configSecretSource = content;
-          toast('Конфигурация сохранена! Сервер перезагружается.', 'success');
+          if (d && d.restart) restartCountdownApply(d.restart);
+          toast('Конфигурация сохранена. Отсчёт перезапуска: 30 секунд.', 'success');
         } catch (e) {
+          if (e && e.data && e.data.code === 'restart_scheduled') {
+            restartCountdownSync();
+            toast('Перезапуск уже запланирован — конфигурация не сохранена.', 'warning');
+            return;
+          }
           toast(`Ошибка сохранения: ${e.message}`, 'error');
         }
       });
@@ -7018,6 +7143,7 @@
       setValue('ev-countdown-sec', d.countdown_sec || 10);
       setValue('ev-finish-timeout', d.finish_timeout_sec || 45);
       setValue('ev-finish-radius', d.finish_radius || 15);
+      setValue('ev-language', d.language === 'ru' ? 'ru' : 'en');
       setValue('ev-min-power', d.min_power_hp || 0);
       setValue('ev-max-power', d.max_power_hp || 0);
       applyRepairModeDependentControls();
@@ -7459,6 +7585,7 @@
         const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
         const finish_timeout_sec = parseInt(document.getElementById('ev-finish-timeout').value || '45', 10);
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
+        const language = (document.getElementById('ev-language') || {}).value === 'ru' ? 'ru' : 'en';
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();
@@ -7481,7 +7608,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, language, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;
@@ -8348,6 +8475,11 @@
     updateMobileTopbarTitle(activeTab);
     updateMapApplyLabel();
     setPowerControlsState(false);
+    const restartCancelBtn = document.getElementById('restartCountdownCancel');
+    if (restartCancelBtn) restartCancelBtn.addEventListener('click', function () { cancelRestartCountdown(this); });
+    setInterval(restartCountdownTick, 1000);
+    restartCountdownSync();
+    restartCountdownSyncTimer = setInterval(restartCountdownSync, 5000);
     fetchStatusLogs();
     fetchMods();
   </script>

@@ -61,7 +61,21 @@
   var confirmReturnFocus = null;
   var confirmInert = [];
   var modalReturnFocus = null;
-  var live = { players: null, moderation: null, timer: null, pending: null, target: null };
+  var live = { players: null, playersAt: 0, moderation: null, moderationAt: 0, timer: null, pending: null, target: null };
+  // One cache per open card window: opening the same player twice does not
+  // repeat the profile/moderation requests.
+  var playerCard = {
+    open: false,
+    seq: 0,
+    cache: {},
+    moderation: null,
+    moderationPromise: null,
+    players: null,
+    playersPromise: null,
+    lookup: null,
+    lookupAt: 0,
+    current: null
+  };
   var metrics = { timer: null, pending: null, data: null, error: false };
   var modsUpdate = { state: 'idle', available: false };
 
@@ -445,7 +459,8 @@
     var admin = state.roleKnown && state.role === 'admin';
     var operator = state.roleKnown && p0Can('operator');
     list.innerHTML = live.players === null ? p0Esc(p0T('Нет данных о игроках')) : !live.players.length ? p0Esc(p0T('Игроков нет')) : live.players.map(function (player, i) {
-      return '<div class="p0-user-row"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(player.name || '—') + '</strong>' +
+      return '<div class="p0-user-row"><div class="p0-user-meta">' +
+        '<button type="button" class="p0-link" data-p0-action="player-card" data-live-index="' + i + '"><strong data-i18n-skip>' + p0Esc(player.name || '—') + '</strong></button>' +
         '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(player.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(p0LiveMask(player.ip)) + '</span></div></div>' +
         '<div class="p0-user-actions">' + (operator ? '<button type="button" class="btn btn-sm" data-live-action="kick" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Кик')) + '</button> <button type="button" class="btn btn-sm" data-live-action="mute" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Мут')) + '</button>' : '') +
         (admin ? '<button type="button" class="btn btn-sm" data-live-action="ban" data-index="' + i + '" data-p0-min-role="admin">' + p0Esc(p0T('Бан')) + '</button> <button type="button" class="btn btn-sm" data-live-action="add" data-index="' + i + '" data-p0-min-role="admin">Whitelist</button>' : '') + '</div></div>';
@@ -474,7 +489,8 @@
         var action = kind === 'bans' ? 'unban' : kind === 'mutes' ? 'unmute' : 'remove';
         var label = kind === 'bans' ? 'Разбанить' : kind === 'mutes' ? 'Снять мут' : 'Удалить';
         var badge = kind === 'whitelist' ? '' : ' <span class="p0-kind" data-kind="' + (entry.kind === 'beammp' ? 'beammp' : 'ip') + '"' + (entry.kind === 'ip' ? ' title="' + p0Esc(p0T('IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.')) + '"' : '') + '>' + p0Esc(p0T(entry.kind === 'beammp' ? 'BeamMP ID' : 'IP (ненадёжно)')) + '</span>';
-        return '<div class="p0-user-row"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(entry.name || '—') + '</strong>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'mutes' || admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="' + (kind === 'mutes' ? 'operator' : 'admin') + '" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') + '</div></div>';
+        return '<div class="p0-user-row"><div class="p0-user-meta">' +
+          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'mutes' || admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="' + (kind === 'mutes' ? 'operator' : 'admin') + '" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') + '</div></div>';
       }).join('');
     });
     $('p0-identities').hidden = !admin;
@@ -488,6 +504,7 @@
     if (live.pending) return live.pending;
     live.pending = p0Api('/api/players').then(p0LiveCheck).then(function (data) {
       live.players = Array.isArray(data.players) ? data.players : [];
+      live.playersAt = Date.now();
       p0LiveRender();
       if (data.fresh === false) p0SetNote('p0-moderation-note', p0T('Данные игроков устарели'), 'warn');
     }).catch(function (err) {
@@ -500,7 +517,9 @@
     if (!state.roleKnown || !p0Can('operator')) return Promise.resolve();
     return p0Api('/api/moderation').then(p0LiveCheck).then(function (data) {
       if (!state.roleKnown || !p0Can('operator')) return;
-      live.moderation = data; p0LiveRender();
+      live.moderation = data;
+      live.moderationAt = Date.now();
+      p0LiveRender();
     }).catch(function (err) {
       live.moderation = null; p0LiveRender();
       p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error');
@@ -513,7 +532,9 @@
       if (state.role !== 'admin' || query !== $('p0-identities-search').value) return;
       live.identitiesLoaded = true;
       $('p0-identities-list').innerHTML = (data.identities || []).map(function (e) {
-        return '<div class="p0-user-row" data-i18n-skip>' + [e.name || '—', e.beammp || '—', e.ip || '—', p0Date(e.last_seen)].map(p0Esc).join(' · ') + '</div>';
+        return '<div class="p0-user-row" data-i18n-skip>' +
+          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(e.beammp || '') + '" data-ip="' + p0Esc(e.ip || '') + '" data-name="' + p0Esc(e.name || '') + '">' + p0Esc(e.name || '—') + '</button>' +
+          '<span>' + [e.beammp || '—', e.ip || '—', p0Date(e.last_seen)].map(p0Esc).join(' · ') + '</span></div>';
       }).join('') || p0Esc(p0T('Список пуст'));
       $('p0-identities-shared').innerHTML = (data.shared || []).map(function (group) {
         return '<div class="p0-note is-warn">' + p0Esc(p0T('Общий IP:')) + ' ' + p0Esc(group.ip) + ' — ' + group.identities.map(function (e) { return p0Esc((e.name || '—') + ' (' + e.beammp + ')'); }).join(', ') + '</div>';
@@ -988,6 +1009,12 @@
       suspicious: p0Bool(raw.suspicious),
       suspicion: String(raw.suspicion || ''),
       participants: participantCount,
+      participantRows: Array.isArray(participants) ? participants.map(function (participant) {
+        return {
+          pid: p0Pick(participant, ['pid', 'player_id'], ''),
+          name: String(p0Pick(participant, ['name', 'player_name'], ''))
+        };
+      }) : [],
       results: results
     };
   }
@@ -1148,9 +1175,10 @@
       var place = p0Pick(row, ['place', 'position'], index + 1);
       var name = p0Pick(row, ['name', 'player_name', 'username', 'player'], '—');
       var points = p0Pick(row, ['points', 'score', 'total'], 0);
+      var pid = p0Pick(row, ['pid', 'player_id'], '');
       return '<tr>' +
         '<td class="p0-mono">' + p0Esc(place) + '</td>' +
-        '<td>' + p0Esc(name) + '</td>' +
+        '<td>' + (pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name)) + '</td>' +
         '<td class="p0-mono">' + p0Esc(points) + '</td>' +
         '</tr>';
     }).join('');
@@ -1209,11 +1237,23 @@
         ? ' <span class="p0-history-flag" data-state="warn" title="' + p0Esc(hint) + '">' + p0Esc(p0T('Требует проверки')) + '</span>' +
           (hint ? '<span class="p0-dim p0-history-hint">' + p0Esc(hint) + '</span>' : '')
         : '';
+      var winnerPid = '';
+      (race.results || []).some(function (result) {
+        if (p0Num(p0Pick(result, ['place', 'position'], 0)) === 1) {
+          winnerPid = p0Pick(result, ['pid', 'player_id'], '');
+          return true;
+        }
+        return false;
+      });
+      var hasParticipants = (race.results && race.results.length) || (race.participantRows && race.participantRows.length);
+      var participants = hasParticipants
+        ? '<button type="button" class="p0-link" data-p0-action="race-participants" data-race="' + id + '">' + p0Esc(race.participants) + '</button>'
+        : p0Esc(race.participants);
       return '<tr>' +
         '<td class="p0-mono">' + p0Esc(date) + '</td>' +
         '<td>' + p0Esc(race.format ? p0FormatLabel(race.format) : p0ModeLabel(race.mode)) + '</td>' +
-        '<td>' + p0Esc(race.winner || '—') + flag + '</td>' +
-        '<td class="p0-mono">' + p0Esc(race.participants) + '</td>' +
+        '<td>' + (race.winner ? p0PlayerLink(race.winner, winnerPid) : '—') + flag + '</td>' +
+        '<td class="p0-mono">' + participants + '</td>' +
         '<td>' + p0Esc(p0ReasonLabel(race.reason)) + '</td>' +
         '<td class="p0-actions">' +
           '<button type="button" class="btn btn-sm" data-p0-action="race-incidents" data-race="' + id + '">' + p0Esc(p0T('Инциденты')) + '</button>' +
@@ -1232,7 +1272,7 @@
     body.innerHTML = state.players.map(function (player) {
       var pid = p0Esc(player.pid);
       return '<tr>' +
-        '<td>' + p0Esc(player.name || ('PID ' + player.pid)) + '</td>' +
+        '<td>' + (player.pid !== undefined && player.pid !== null ? p0PlayerLink(player.name || ('PID ' + player.pid), player.pid) : p0Esc(player.name || ('PID ' + player.pid))) + '</td>' +
         '<td class="p0-mono">' + p0Esc(player.races) + '</td>' +
         '<td class="p0-mono">' + p0Esc(player.wins) + '</td>' +
         '<td class="p0-mono">' + p0Esc(player.podiums) + '</td>' +
@@ -2526,90 +2566,524 @@
     });
   }
 
-  /* --------------------------------------------------------- player profile */
+  /* ------------------------------------------------------------ player card */
 
-  function p0OpenProfile(pid) {
-    if (pid === '' || pid === null || pid === undefined) return;
-    modalReturnFocus = document.activeElement;
-    var modal = $('p0ProfileModal');
-    var body = $('p0-profile-body');
-    var title = $('p0-profile-title');
-    if (!modal || !body) return;
-    if (title) title.textContent = 'Профиль игрока';
-    body.innerHTML = '<div class="p0-dim">Загрузка профиля…</div>';
-    modal.style.display = 'flex';
-    var closeBtn = $('p0-profile-close');
-    if (closeBtn) closeBtn.focus();
+  function p0PlayerLink(name, pid, extraAttrs) {
+    var attrs = extraAttrs || '';
+    if (pid !== undefined && pid !== null && pid !== '') {
+      attrs += ' data-pid="' + p0Esc(pid) + '"';
+    }
+    if (name) attrs += ' data-name="' + p0Esc(name) + '"';
+    return '<button type="button" class="p0-link" data-p0-action="player-card"' + attrs + '>' +
+      p0Esc(name || '—') + '</button>';
+  }
 
-    p0Api('/api/p0/players/' + encodeURIComponent(pid)).then(function (data) {
-      var player = (data && (data.player || data.profile)) || data || {};
-      var results = p0Array(data, ['results', 'recent', 'recent_results', 'races']);
-      var incidents = p0Array(data, ['incidents', 'player_incidents']);
-      var name = String(p0Pick(player, ['name', 'player_name', 'username'], 'PID ' + pid));
-      if (title) title.textContent = 'Профиль: ' + name;
+  function p0CardNameEq(a, b) {
+    return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  }
 
+  function p0CardPlayers() {
+    if (Array.isArray(live.players) && (Date.now() - live.playersAt) < 15000) {
+      playerCard.players = live.players;
+      return Promise.resolve(live.players);
+    }
+    if (playerCard.players) return Promise.resolve(playerCard.players);
+    if (!playerCard.playersPromise) {
+      playerCard.playersPromise = p0Api('/api/players').then(function (data) {
+        playerCard.players = Array.isArray(data.players) ? data.players : [];
+        return playerCard.players;
+      }).catch(function () {
+        playerCard.players = [];
+        return [];
+      }).then(function (players) {
+        playerCard.playersPromise = null;
+        return players;
+      });
+    }
+    return playerCard.playersPromise;
+  }
+
+  function p0CardModeration() {
+    if (live.moderation && (Date.now() - live.moderationAt) < 15000) playerCard.moderation = live.moderation;
+    if (playerCard.moderation) return Promise.resolve(playerCard.moderation);
+    if (!playerCard.moderationPromise) {
+      playerCard.moderationPromise = p0Api('/api/moderation').then(function (data) {
+        if (data && data.success) playerCard.moderation = data;
+        return playerCard.moderation;
+      }).catch(function () {
+        return null;
+      }).then(function (mod) {
+        playerCard.moderationPromise = null;
+        return mod;
+      });
+    }
+    return playerCard.moderationPromise;
+  }
+
+  function p0CardProfile(pid) {
+    if (pid === undefined || pid === null || pid === '') return Promise.resolve(null);
+    var key = 'profile:' + pid;
+    if (Object.prototype.hasOwnProperty.call(playerCard.cache, key)) {
+      return Promise.resolve(playerCard.cache[key]);
+    }
+    return p0Api('/api/p0/players/' + encodeURIComponent(pid)).then(function (data) {
+      var profile = {
+        player: (data && (data.player || data.profile)) || {},
+        results: p0Array(data, ['results', 'recent', 'recent_results', 'races']),
+        incidents: p0Array(data, ['incidents', 'player_incidents'])
+      };
+      playerCard.cache[key] = profile;
+      return profile;
+    }).catch(function (err) {
+      if (err && err.status === 401) throw err;
+      playerCard.cache[key] = null;
+      return null;
+    });
+  }
+
+  // History stores the short-lived BeamMP runtime pid, not the account id.
+  // Exact name is the only honest bridge from an online player to history.
+  function p0CardLookup(name) {
+    if (!name) return Promise.resolve(null);
+    var key = 'lookup:' + String(name).toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(playerCard.cache, key)) {
+      return Promise.resolve(playerCard.cache[key]);
+    }
+    var fresh = playerCard.lookup && (Date.now() - playerCard.lookupAt) < 60000;
+    var list = fresh ? Promise.resolve(playerCard.lookup) : p0Api('/api/p0/players?limit=500').then(function (data) {
+      playerCard.lookup = p0Array(data, ['players']).slice();
+      playerCard.lookupAt = Date.now();
+      return playerCard.lookup;
+    }).catch(function () {
+      playerCard.lookup = [];
+      playerCard.lookupAt = Date.now();
+      return [];
+    });
+    return list.then(function (players) {
+      var found = (players || []).filter(function (p) { return p0CardNameEq(p.name, name); })[0] || null;
+      playerCard.cache[key] = found;
+      return found;
+    });
+  }
+
+  // Admin-only bridge for history-only cards: moderation identities carry the
+  // account id that the race database does not store. One query per open.
+  function p0CardIdentity(ref, name) {
+    var beammp = String(ref && ref.beammp || '');
+    var ip = String(ref && ref.ip || '');
+    if (beammp || ip || !name || !state.roleKnown || state.role !== 'admin') return Promise.resolve(null);
+    var key = 'identity:' + String(name).toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(playerCard.cache, key)) {
+      return Promise.resolve(playerCard.cache[key]);
+    }
+    return p0Api('/api/moderation/identities?q=' + encodeURIComponent(name)).then(function (data) {
+      var entries = data && Array.isArray(data.identities) ? data.identities : [];
+      var found = entries.filter(function (entry) { return p0CardNameEq(entry.name, name); })[0] || null;
+      playerCard.cache[key] = found;
+      return found;
+    }).catch(function () {
+      playerCard.cache[key] = null;
+      return null;
+    });
+  }
+
+  function p0CardEntryMatches(entry, beammp, ip, name) {
+    if (!entry) return false;
+    if (beammp && entry.beammp) return String(entry.beammp) === String(beammp);
+    if (ip && entry.ip) return String(entry.ip) === String(ip);
+    if (!entry.beammp && !entry.ip && name) return p0CardNameEq(entry.name, name);
+    return false;
+  }
+
+  function p0CardFlag(label, kind) {
+    return '<span class="p0-kind"' + (kind ? ' data-kind="' + p0Esc(kind) + '"' : '') + '>' + p0Esc(label) + '</span>';
+  }
+
+  function p0CardFact(label, value) {
+    return '<div class="p0-card-fact"><dt>' + p0Esc(label) + '</dt><dd data-i18n-skip>' + value + '</dd></div>';
+  }
+
+  function p0CardActionButton(action, label, minRole, disabledReason) {
+    var allowed = state.roleKnown && p0Can(minRole);
+    var disabled = !allowed || !!disabledReason;
+    var reason = !allowed ? ('Недостаточно прав: нужна роль ' + minRole) : (disabledReason || '');
+    var danger = action === 'ban' ? ' btn-danger-ghost' : '';
+    return '<button type="button" class="btn btn-sm' + danger + '" data-card-action="' + action + '"' +
+      (disabled ? ' disabled title="' + p0Esc(reason) + '"' : '') + '>' +
+      p0Esc(p0T(label)) + '</button>';
+  }
+
+  function p0CardProfileHtml(profile, online, bans, mutes, whitelist) {
+    var html = '';
+    var player = profile && profile.player ? profile.player : null;
+    if (player) {
       var kpis = [
         ['Заездов', p0Num(p0Pick(player, ['races', 'race_count', 'starts'], 0))],
         ['Побед', p0Num(p0Pick(player, ['wins', 'victories'], 0))],
         ['Подиумов', p0Num(p0Pick(player, ['podiums', 'top3'], 0))],
         ['Лучшее время', p0Time(p0Pick(player, ['best_time', 'best_lap', 'pb'], null)), true],
-        ['Инцидентов', p0Num(p0Pick(player, ['incidents', 'incident_count'], incidents.length))]
+        ['Инцидентов', p0Num(p0Pick(player, ['incidents', 'incident_count'], 0))]
       ];
-      var html = '<div class="p0-kpis">' + kpis.map(function (kpi) {
+      html += '<div class="p0-kpis">' + kpis.map(function (kpi) {
         return '<div class="p0-kpi">' +
           '<div class="p0-kpi-label">' + p0Esc(kpi[0]) + '</div>' +
           '<div class="p0-kpi-value' + (kpi[2] ? ' is-muted' : '') + '">' + p0Esc(kpi[1]) + '</div>' +
           '</div>';
       }).join('') + '</div>';
+    } else {
+      html += '<div class="p0-note">История игрока пока недоступна: нет заездов в базе или модуль истории выключен.</div>';
+    }
+    return html;
+  }
 
-      html += '<div class="p0-subhead">Последние результаты</div>';
-      if (!results.length) {
-        html += '<div class="p0-dim">Результатов пока нет.</div>';
-      } else {
-        html += '<div class="table-container"><table><thead><tr>' +
-          '<th>Дата</th><th>Заезд</th><th>Место</th><th>Время</th><th>Штраф</th><th>Очки</th><th>Статус</th>' +
-          '</tr></thead><tbody>' + results.slice(0, 20).map(function (row) {
-            var disq = p0Bool(p0Pick(row, ['disq', 'dq'], false));
-            var dnf = p0Bool(p0Pick(row, ['dnf'], false));
-            var status = disq ? 'DQ' : dnf ? 'DNF' : 'Финиш';
-            return '<tr>' +
-              '<td class="p0-mono">' + p0Esc(p0Date(p0Pick(row, ['started_at', 'ts', 'ended_at'], null))) + '</td>' +
-              '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(p0Pick(row, ['race_id', 'id'], '—')) + '</span></td>' +
-              '<td class="p0-mono">' + p0Esc(p0Pick(row, ['place', 'position'], '—')) + '</td>' +
-              '<td class="p0-mono">' + p0Esc(p0Time(p0Pick(row, ['finish_time', 'time'], null))) + '</td>' +
-              '<td class="p0-mono">' + p0Esc(p0Pick(row, ['penalty_sec', 'penalty'], 0)) + '</td>' +
-              '<td class="p0-mono">' + p0Esc(p0Pick(row, ['score', 'points'], 0)) + '</td>' +
-              '<td>' + p0Esc(status) + '</td>' +
-              '</tr>';
-          }).join('') + '</tbody></table></div>';
-      }
+  function p0CardResultsHtml(profile) {
+    var results = profile && profile.results ? profile.results : [];
+    var incidents = profile && profile.incidents ? profile.incidents : [];
+    var html = '<div class="p0-subhead">Последние результаты</div>';
+    if (!results.length) {
+      html += '<div class="p0-dim">Результатов пока нет.</div>';
+    } else {
+      html += '<div class="table-container"><table><thead><tr>' +
+        '<th>Дата</th><th>Заезд</th><th>Место</th><th>Время</th><th>Штраф</th><th>Очки</th><th>Статус</th>' +
+        '</tr></thead><tbody>' + results.slice(0, 20).map(function (row) {
+          var disq = p0Bool(p0Pick(row, ['disq', 'dq'], false));
+          var dnf = p0Bool(p0Pick(row, ['dnf'], false));
+          var status = disq ? 'DQ' : dnf ? 'DNF' : 'Финиш';
+          return '<tr>' +
+            '<td class="p0-mono">' + p0Esc(p0Date(p0Pick(row, ['started_at', 'ts', 'ended_at'], null))) + '</td>' +
+            '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(p0Pick(row, ['race_id', 'id'], '—')) + '</span></td>' +
+            '<td class="p0-mono">' + p0Esc(p0Pick(row, ['place', 'position'], '—')) + '</td>' +
+            '<td class="p0-mono">' + p0Esc(p0Time(p0Pick(row, ['finish_time', 'time'], null))) + '</td>' +
+            '<td class="p0-mono">' + p0Esc(p0Pick(row, ['penalty_sec', 'penalty'], 0)) + '</td>' +
+            '<td class="p0-mono">' + p0Esc(p0Pick(row, ['score', 'points'], 0)) + '</td>' +
+            '<td>' + p0Esc(status) + '</td>' +
+            '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    html += '<div class="p0-subhead">Инциденты</div>';
+    if (!incidents.length) {
+      html += '<div class="p0-dim">Инцидентов нет.</div>';
+    } else {
+      html += '<div class="table-container"><table><thead><tr>' +
+        '<th>Время</th><th>Заезд</th><th>Тип</th><th>Деталь</th><th>Другой игрок</th>' +
+        '</tr></thead><tbody data-i18n-skip>' + incidents.slice(0, 20).map(function (row) {
+          var inc = p0NormIncident(row);
+          return '<tr>' +
+            '<td class="p0-mono">' + p0Esc(p0Date(inc.ts)) + '</td>' +
+            '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(inc.raceId || '—') + '</span></td>' +
+            '<td><span class="p0-kind" data-kind="' + p0Esc(inc.kind) + '">' + p0Esc(p0KindLabel(inc.kind)) + '</span></td>' +
+            '<td><span class="p0-truncate" title="' + p0Esc(inc.detail) + '">' + p0Esc(inc.detail || '—') + '</span></td>' +
+            '<td>' + p0Esc(inc.otherName || (inc.otherPid !== '' ? 'PID ' + inc.otherPid : '—')) + '</td>' +
+            '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    return html;
+  }
 
-      html += '<div class="p0-subhead">Инциденты</div>';
-      if (!incidents.length) {
-        html += '<div class="p0-dim">Инцидентов нет.</div>';
-      } else {
-        html += '<div class="table-container"><table><thead><tr>' +
-          '<th>Время</th><th>Заезд</th><th>Тип</th><th>Деталь</th><th>Другой игрок</th>' +
-          '</tr></thead><tbody data-i18n-skip>' + incidents.slice(0, 20).map(function (row) {
-            var inc = p0NormIncident(row);
-            return '<tr>' +
-              '<td class="p0-mono">' + p0Esc(p0Date(inc.ts)) + '</td>' +
-              '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(inc.raceId || '—') + '</span></td>' +
-              '<td><span class="p0-kind" data-kind="' + p0Esc(inc.kind) + '">' + p0Esc(p0KindLabel(inc.kind)) + '</span></td>' +
-              '<td><span class="p0-truncate" title="' + p0Esc(inc.detail) + '">' + p0Esc(inc.detail || '—') + '</span></td>' +
-              '<td>' + p0Esc(inc.otherName || (inc.otherPid !== '' ? 'PID ' + inc.otherPid : '—')) + '</td>' +
-              '</tr>';
-          }).join('') + '</tbody></table></div>';
-      }
+  function p0CardRender(ref, profile, moderation, players, identity) {
+    var body = $('p0-profile-body');
+    var title = $('p0-profile-title');
+    if (!body) return;
+    var player = profile && profile.player ? profile.player : null;
+    var beammp = String(ref.beammp || (identity && identity.beammp) || '');
+    var ip = String(ref.ip || (identity && identity.ip) || '');
+    var name = String(
+      (player && p0Pick(player, ['name', 'player_name', 'username'], '')) ||
+      ref.name || 'PID ' + (ref.pid !== undefined ? ref.pid : '—')
+    );
+    var online = null;
+    (players || []).some(function (p) {
+      if (beammp && String(p.beammp || '') === beammp) { online = p; return true; }
+      if (!beammp && ref.id !== undefined && p.id === ref.id) { online = p; return true; }
+      if (!beammp && ref.id === undefined && name && p0CardNameEq(p.name, name)) { online = p; return true; }
+      return false;
+    });
+    beammp = beammp || String(online && online.beammp || '');
+    ip = ip || String(online && online.ip || '');
+    if (!beammp && player && player.beammp) beammp = String(player.beammp);
 
-      body.innerHTML = html;
+    var bans = moderation && Array.isArray(moderation.bans) ? moderation.bans.filter(function (e) {
+      return p0CardEntryMatches(e, beammp, ip, name);
+    }) : [];
+    var mutes = moderation && Array.isArray(moderation.mutes) ? moderation.mutes.filter(function (e) {
+      return p0CardEntryMatches(e, beammp, ip, name);
+    }) : [];
+    var whitelist = moderation && Array.isArray(moderation.whitelist) ? moderation.whitelist.filter(function (e) {
+      return p0CardEntryMatches(e, beammp, ip, name);
+    }) : [];
+    var note = whitelist.map(function (e) { return String(e.note || '').trim(); }).filter(Boolean)[0] || '';
+
+    playerCard.current = {
+      ref: {
+        pid: ref.pid,
+        name: name,
+        beammp: beammp,
+        ip: ip,
+        id: ref.id
+      },
+      profile: profile, moderation: moderation, name: name,
+      beammp: beammp, ip: ip, online: online,
+      onlineId: online ? online.id : (ref.id !== undefined ? ref.id : undefined),
+      bans: bans, mutes: mutes, whitelist: whitelist
+    };
+
+    if (title) title.textContent = 'Игрок: ' + name;
+
+    var lastSeen = online ? 'Сейчас' : (player && player.last_seen ? p0Date(player.last_seen) : '—');
+    var flags = '';
+    if (bans.length) flags += p0CardFlag('Бан', 'beammp');
+    if (mutes.length) flags += p0CardFlag('Мут', 'beammp');
+    if (whitelist.length) flags += p0CardFlag('Whitelist', 'beammp');
+    if (!flags) flags = '<span class="p0-dim">Активных банов и мутов нет.</span>';
+
+    var identifierMissing = !beammp && !ip;
+    var canIdentify = !identifierMissing;
+    var actions = [];
+    actions.push(p0CardActionButton('kick', 'Кик',
+      'operator', online ? '' : 'Игрок не в сети'));
+    actions.push(p0CardActionButton(mutes.length ? 'unmute' : 'mute', mutes.length ? 'Снять мут' : 'Мут',
+      'operator', canIdentify ? '' : 'Нет BeamMP ID или IP'));
+    actions.push(p0CardActionButton(bans.length ? 'unban' : 'ban', bans.length ? 'Разбанить' : 'Бан',
+      'admin', canIdentify ? '' : 'Нет BeamMP ID или IP'));
+    actions.push(p0CardActionButton(whitelist.length ? 'whitelist-remove' : 'whitelist-add',
+      whitelist.length ? 'Убрать из whitelist' : 'Whitelist',
+      'admin', canIdentify ? '' : 'Нет BeamMP ID или IP'));
+
+    var html = '<div class="p0-card-head">' +
+      '<h3 class="p0-card-name" data-i18n-skip>' + p0Esc(name) + '</h3>' +
+      '<span class="p0-card-state" data-online="' + (online ? '1' : '0') + '">' +
+        p0Esc(p0T(online ? 'В сети' : 'Не в сети')) + '</span>' +
+      '</div>' +
+      '<dl class="p0-card-facts">' +
+        p0CardFact('BeamMP ID', p0Esc(beammp || '—')) +
+        p0CardFact('Последний вход', p0Esc(lastSeen)) +
+        p0CardFact('Заметка', p0Esc(note || '—')) +
+      '</dl>' +
+      '<div class="p0-card-flags">' + flags + '</div>' +
+      p0CardProfileHtml(profile, online, bans, mutes, whitelist) +
+      '<div class="p0-card-actions">' + actions.join(' ') + '</div>' +
+      '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>' +
+      p0CardResultsHtml(profile);
+    body.innerHTML = html;
+  }
+
+  function p0CardLoad(ref, seq) {
+    var pid = ref.pid;
+    var profile;
+    if (pid !== undefined && pid !== null && pid !== '') {
+      profile = p0CardProfile(pid);
+    } else {
+      profile = p0CardLookup(ref.name).then(function (found) {
+        return found ? p0CardProfile(found.pid) : null;
+      });
+    }
+    return Promise.all([profile, p0CardModeration(), p0CardPlayers()]).then(function (values) {
+      if (seq !== playerCard.seq || !playerCard.open) return;
+      var profileData = values[0];
+      var displayName = (profileData && profileData.player &&
+        p0Pick(profileData.player, ['name', 'player_name', 'username'], '')) || ref.name || '';
+      return p0CardIdentity(ref, displayName).then(function (identity) {
+        if (seq !== playerCard.seq || !playerCard.open) return;
+        p0CardRender(ref, profileData, values[1], values[2], identity);
+      });
     }).catch(function (err) {
-      body.innerHTML = '<div class="p0-note is-error">Не удалось загрузить профиль: ' + p0Esc(p0Error(err)) + '</div>';
-      if (err && err.status === 403) p0Toast('Профиль недоступен: недостаточно прав', 'error');
+      if (seq !== playerCard.seq) return;
+      var body = $('p0-profile-body');
+      if (body) body.innerHTML = '<div class="p0-note is-error">Не удалось загрузить карточку: ' + p0Esc(p0Error(err)) + '</div>';
+    });
+  }
+
+  function p0OpenPlayerCard(ref, keepCache) {
+    ref = ref || {};
+    var modal = $('p0ProfileModal');
+    var body = $('p0-profile-body');
+    var title = $('p0-profile-title');
+    if (!modal || !body) return null;
+    if (!keepCache) playerCard.cache = {};
+    if (!playerCard.open) {
+      modalReturnFocus = document.activeElement;
+      playerCard.moderation = live.moderation && (Date.now() - live.moderationAt) < 15000 ? live.moderation : null;
+      playerCard.players = Array.isArray(live.players) && (Date.now() - live.playersAt) < 15000 ? live.players : null;
+    }
+    playerCard.open = true;
+    if (title) title.textContent = 'Карточка игрока';
+    body.innerHTML = '<div class="p0-dim">' + p0Esc(p0T('Загрузка профиля…')) + '</div>';
+    modal.style.display = 'flex';
+    var closeBtn = $('p0-profile-close');
+    if (closeBtn) closeBtn.focus();
+    var seq = ++playerCard.seq;
+    return p0CardLoad(ref, seq);
+  }
+
+  function p0OpenProfile(pid) {
+    if (pid === '' || pid === null || pid === undefined) return null;
+    return p0OpenPlayerCard({ pid: pid });
+  }
+
+  function p0OpenRaceParticipants(raceId) {
+    var race = (state.history || []).filter(function (item) { return String(item.id) === String(raceId); })[0];
+    if (!race) return;
+    var modal = $('p0ProfileModal');
+    var body = $('p0-profile-body');
+    var title = $('p0-profile-title');
+    if (!modal || !body) return;
+    if (!playerCard.open) {
+      modalReturnFocus = document.activeElement;
+      playerCard.cache = {};
+    }
+    playerCard.open = true;
+    playerCard.seq++;
+    playerCard.current = { ref: { race: raceId } };
+    var rows = [];
+    var seen = {};
+    (race.results || []).forEach(function (result) {
+      var pid = p0Pick(result, ['pid', 'player_id'], '');
+      var name = String(p0Pick(result, ['name', 'player_name'], ''));
+      var key = pid !== '' ? 'p' + pid : 'n' + name.toLowerCase();
+      if (!name || seen[key]) return;
+      seen[key] = true;
+      rows.push({ pid: pid, name: name, place: p0Pick(result, ['place', 'position'], null), time: p0Pick(result, ['finish_time', 'time'], null) });
+    });
+    (race.participantRows || []).forEach(function (participant) {
+      var key = participant.pid !== '' && participant.pid !== null ? 'p' + participant.pid : 'n' + String(participant.name || '').toLowerCase();
+      if (!participant.name || seen[key]) return;
+      seen[key] = true;
+      rows.push({ pid: participant.pid, name: participant.name, place: null, time: null });
+    });
+    rows.sort(function (a, b) {
+      var pa = a.place === null || a.place === undefined ? 999 : Number(a.place);
+      var pb = b.place === null || b.place === undefined ? 999 : Number(b.place);
+      return pa - pb || a.name.localeCompare(b.name);
+    });
+    if (title) title.textContent = 'Участники заезда';
+    body.innerHTML = '<div class="p0-card-head">' +
+      '<h3 class="p0-card-name">' + p0Esc(p0T('Участники заезда')) + '</h3>' +
+      '<span class="p0-card-state">' + p0Esc(p0Date(race.startedAt || race.endedAt)) + '</span></div>' +
+      '<div class="p0-participant-list">' + (rows.length ? rows.map(function (row) {
+        var place = row.place === null || row.place === undefined ? '—' : p0Esc(row.place) + '.';
+        return '<div class="p0-participant-row"><span><span class="p0-dim">' + place + '</span> ' +
+          p0PlayerLink(row.name, row.pid) + '</span><span class="p0-mono p0-dim">' +
+          p0Esc(p0Time(row.time)) + '</span></div>';
+      }).join('') : '<div class="p0-dim">' + p0Esc(p0T('Список участников пуст.')) + '</div>') + '</div>';
+    modal.style.display = 'flex';
+    var closeBtn = $('p0-profile-close');
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function p0CardIdentifiers(current) {
+    var payload = { name: current.name };
+    if (current.beammp) payload.beammp = current.beammp;
+    if (current.ip) payload.ip = current.ip;
+    if (current.online && current.onlineId !== undefined && current.onlineId !== null) {
+      payload.pid = current.onlineId;
+    }
+    return payload;
+  }
+
+  function p0CardRefreshAfterAction() {
+    var currentRef = playerCard.current ? playerCard.current.ref : {};
+    playerCard.moderation = null;
+    playerCard.moderationPromise = null;
+    var refresh = state.roleKnown && p0Can('operator') ? p0LiveModeration() : Promise.resolve();
+    return Promise.resolve(refresh).then(function () {
+      playerCard.moderation = live.moderation || null;
+      return p0OpenPlayerCard(currentRef, true);
+    });
+  }
+
+  function p0CardAction(action, button) {
+    var current = playerCard.current;
+    if (!current || !current.ref) return;
+    var operator = state.roleKnown && p0Can('operator');
+    var admin = state.roleKnown && state.role === 'admin';
+    if ((action === 'kick' || action === 'mute' || action === 'unmute') && !operator) return;
+    if (action === 'kick' && !current.online) {
+      p0SetNote('p0-card-note', p0T('Игрок не в сети — кик недоступен.'), 'warn');
+      return;
+    }
+    if ((action === 'ban' || action === 'unban' || action.indexOf('whitelist') === 0) && !admin) return;
+    var payload = p0CardIdentifiers(current);
+    var path = '/api/moderation/' + action;
+    var summary = '';
+
+    function send(nextPayload, pathOverride) {
+      return p0Busy(button, function () {
+        return p0Api(pathOverride || path, p0JsonBody(nextPayload)).then(function (result) {
+          var hint = result && result.evasion
+            ? p0T('Возможные совпадения:') + ' ' + (result.related || []).map(function (e) { return e.name || e.beammp || '—'; }).join(', ')
+            : p0T('Действие выполнено.');
+          p0Toast(hint, result && result.evasion ? 'warning' : 'success');
+          return p0CardRefreshAfterAction();
+        }).catch(function (err) {
+          var code = err && err.data && err.data.code;
+          var message = code === 'rate_limited' || err.status === 429
+            ? p0T('Слишком много запросов. Попробуйте позже.')
+            : p0Error(err);
+          p0SetNote('p0-card-note', p0T('Ошибка модерации') + ': ' + message, 'error');
+          p0Toast(message, 'error');
+        });
+      });
+    }
+
+    if (action === 'kick') {
+      var kickReason = window.prompt(p0T('Причина кика (необязательно):'), '');
+      if (kickReason === null) return;
+      payload.reason = kickReason;
+      p0Confirm({ title: 'Кикнуть игрока?', text: current.name + ' будет отключён от сервера.', okLabel: 'Кикнуть' }).then(function (ok) {
+        if (ok) send(payload);
+      });
+      return;
+    }
+    if (action === 'mute') {
+      var minutes = window.prompt(p0T('Минуты мута (0 — навсегда):'), '60');
+      if (minutes === null) return;
+      if (!/^\d+$/.test(minutes.trim()) || Number(minutes) > 52560000) {
+        p0SetNote('p0-card-note', p0T('Укажите целое число минут от 0 до 52560000.'), 'error');
+        return;
+      }
+      var muteReason = window.prompt(p0T('Причина мута (необязательно):'), '');
+      if (muteReason === null) return;
+      payload.minutes = Number(minutes);
+      payload.reason = muteReason;
+      summary = 'Мут: ' + (Number(minutes) === 0 ? 'навсегда' : minutes + ' мин');
+    } else if (action === 'ban') {
+      var banMinutes = window.prompt(p0T('Срок бана в минутах (0 — навсегда):'), '1440');
+      if (banMinutes === null) return;
+      if (!/^\d+$/.test(banMinutes.trim()) || Number(banMinutes) > 52560000) {
+        p0SetNote('p0-card-note', p0T('Укажите целое число минут от 0 до 52560000.'), 'error');
+        return;
+      }
+      var banReason = window.prompt(p0T('Причина бана (необязательно):'), '');
+      if (banReason === null) return;
+      payload.minutes = Number(banMinutes);
+      payload.reason = banReason;
+      summary = 'Бан: ' + (Number(banMinutes) === 0 ? 'навсегда' : banMinutes + ' мин');
+    } else if (action === 'unmute' || action === 'unban') {
+      summary = action === 'unmute' ? 'Снять мут?' : 'Снять бан?';
+    } else if (action === 'whitelist-add' || action === 'whitelist-remove') {
+      payload.action = action === 'whitelist-add' ? 'add' : 'remove';
+      path = '/api/moderation/whitelist';
+      summary = action === 'whitelist-add' ? 'Добавить в whitelist?' : 'Убрать из whitelist?';
+    }
+
+    var confirmText = summary +
+      (payload.reason ? ' · ' + p0T('Причина:') + ' ' + payload.reason : '') +
+      (action === 'unban' && current.bans.length ? ' · ' + p0T('Записей:') + ' ' + current.bans.length : '') +
+      (action === 'unmute' && current.mutes.length ? ' · ' + p0T('Записей:') + ' ' + current.mutes.length : '');
+    p0Confirm({ title: 'Подтверждение', text: confirmText, okLabel: 'Подтвердить' }).then(function (ok) {
+      if (ok) send(payload, path);
     });
   }
 
   function p0CloseProfile() {
+    playerCard.open = false;
+    playerCard.seq++;
+    playerCard.cache = {};
+    playerCard.moderation = null;
+    playerCard.moderationPromise = null;
+    playerCard.players = null;
+    playerCard.playersPromise = null;
+    playerCard.current = null;
     var modal = $('p0ProfileModal');
     if (modal) modal.style.display = 'none';
     if (modalReturnFocus && document.contains(modalReturnFocus)) {
@@ -3171,6 +3645,32 @@
       profileModal.addEventListener('click', function (event) {
         if (event.target === profileModal) p0CloseProfile();
       });
+      profileModal.addEventListener('keydown', function (event) {
+        if (event.key !== 'Tab') return;
+        var focusables = p0Focusable(profileModal);
+        if (!focusables.length) return;
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        if (!profileModal.contains(document.activeElement)) {
+          event.preventDefault();
+          first.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+
+    var profileBody = $('p0-profile-body');
+    if (profileBody) {
+      profileBody.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-card-action]');
+        if (!button || button.disabled) return;
+        p0CardAction(button.getAttribute('data-card-action'), button);
+      });
     }
 
     var confirmCancel = $('p0-confirm-cancel');
@@ -3240,6 +3740,21 @@
       var action = el.getAttribute('data-p0-action');
       if (action === 'open-profile') {
         p0OpenProfile(el.getAttribute('data-pid'));
+      } else if (action === 'player-card') {
+        var liveIndex = el.getAttribute('data-live-index');
+        if (liveIndex !== null && live.players && live.players[Number(liveIndex)]) {
+          var livePlayer = live.players[Number(liveIndex)];
+          p0OpenPlayerCard({ name: livePlayer.name, beammp: livePlayer.beammp, ip: livePlayer.ip, id: livePlayer.id }, playerCard.open);
+        } else {
+          p0OpenPlayerCard({
+            pid: el.getAttribute('data-pid') || '',
+            name: el.getAttribute('data-name') || '',
+            beammp: el.getAttribute('data-beammp') || '',
+            ip: el.getAttribute('data-ip') || ''
+          }, playerCard.open);
+        }
+      } else if (action === 'race-participants') {
+        p0OpenRaceParticipants(el.getAttribute('data-race'));
       } else if (action === 'race-incidents') {
         state.incidentRaceId = el.getAttribute('data-race') || '';
         state.timelineRaceId = state.incidentRaceId;

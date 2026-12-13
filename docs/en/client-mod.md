@@ -21,6 +21,8 @@ The format chip, the ready-check window and the reset counter live in it too. Th
 
 The HUD is added through the game HUD app menu in the Gameplay category. At the race start the mod adds it to the player's current layout if the app is not there yet.
 
+`/ke` opens the HUD settings: leaderboard, boost, music, intro/result panels, compact mode, 80/100/120% scale and RU/EN. Settings persist locally. `/ke compact`, `/ke reset` and `/ke en|ru` are shortcuts. The HUD language is English by default; server `ke_language=ru` switches it to Russian, and a local HUD choice overrides only the HUD.
+
 ## Time
 
 The clock lives on the server: `base_todo`, `base_epoch`, `day_length` and `frozen`. ChronosMP is not needed for this and is not part of the core. The server stores state in `time_state.json` next to `main.lua`, so time survives a restart.

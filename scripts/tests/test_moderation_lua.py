@@ -51,6 +51,9 @@ class ModerationTests(unittest.TestCase):
             }
         ''')
         source = SOURCE.read_text(encoding="utf-8")
+        # The assertions below use the Russian chat text; pin the language so
+        # the English default does not change what this test covers.
+        source = source.replace('language = "en"', 'language = "ru"', 1)
         source = source.rsplit("ke_onInit()", 1)[0]
         self.lua.execute(source + "\ntest_command = processCommandLine\ntest_players = writePlayersJson")
 

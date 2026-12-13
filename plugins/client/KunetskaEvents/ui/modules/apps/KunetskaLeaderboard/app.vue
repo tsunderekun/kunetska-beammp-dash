@@ -1,5 +1,13 @@
 <template>
-  <div class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`]">
+  <div
+    class="kl-root"
+    :class="[
+      `kl-mode-${mode}`,
+      `kl-phase-${phase}`,
+      `kl-zoom-${hudPrefs.scale}`,
+      { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen },
+    ]"
+  >
     <header class="kl-header">
       <div class="kl-head-left">
         <span class="kl-mode">{{ modeLabel }}</span>
@@ -7,16 +15,27 @@
         <span
           v-if="formatLabel && formatLabel !== modeLabel"
           class="kl-format"
-          :title="`Формат заезда: ${formatLabel}`"
+          :title="t(`Формат заезда: ${formatLabel}`, `Race format: ${formatLabel}`)"
         >{{ formatLabel }}</span>
         <span
           v-if="fairnessLimit > 0"
           class="kl-resets"
           :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }"
-          :title="`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`"
-        >ресеты {{ fairnessResets }}/{{ fairnessLimit }}</span>
+          :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)"
+        >{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>
       </div>
-      <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
+      <div class="kl-head-right">
+        <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
+        <button
+          type="button"
+          class="kl-gear"
+          :class="{ 'kl-gear-on': settingsOpen }"
+          :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'"
+          :aria-label="t('Настройки HUD', 'HUD settings')"
+          :aria-expanded="settingsOpen"
+          @click="toggleSettings"
+        >⚙</button>
+      </div>
     </header>
 
     <!-- Fairness reset notice. In-flow and pointer-transparent, so it never
@@ -24,7 +43,7 @@
          overlays, and never blocks game input. -->
     <Transition name="klf-fade">
       <div
-        v-if="fairnessNotice"
+        v-if="fairnessNotice && !isCompact"
         class="kl-fairness-toast"
         :class="`kl-fairness-${fairnessNotice.kind}`"
         role="status"
@@ -32,17 +51,17 @@
       >{{ fairnessNotice.text }}</div>
     </Transition>
 
-    <div v-if="players.length" class="kl-table">
+    <div v-if="hudPrefs.showLeaderboard && players.length" class="kl-table">
       <div class="kl-row kl-head" :class="rowModeClass">
         <span class="kl-cell kl-place">#</span>
-        <span class="kl-cell kl-name">Пилот</span>
+        <span class="kl-cell kl-name">{{ t('Пилот', 'Driver') }}</span>
         <template v-if="isDerby">
-          <span class="kl-cell kl-score">Очки</span>
+          <span class="kl-cell kl-score">{{ t('Очки', 'Score') }}</span>
         </template>
         <template v-else>
-          <span class="kl-cell kl-dist">Дист.</span>
-          <span class="kl-cell kl-time">Время</span>
-          <span class="kl-cell kl-pen">Штр.</span>
+          <span v-if="!isCompact" class="kl-cell kl-dist">{{ t('Дист.', 'Dist.') }}</span>
+          <span class="kl-cell kl-time">{{ t('Время', 'Time') }}</span>
+          <span v-if="!isCompact" class="kl-cell kl-pen">{{ t('Штр.', 'Pen.') }}</span>
         </template>
       </div>
 
@@ -61,46 +80,46 @@
 
         <template v-if="isDerby">
           <span class="kl-cell kl-score">{{ fmtScore(p.score) }}</span>
-          <span class="kl-detail">
-            урон {{ fmtScore(p.damage) }} · время {{ fmtScore(p.timePoints) }} · ремонт {{ fmtScore(p.repair) }}
+          <span v-if="!isCompact" class="kl-detail">
+            {{ t('урон', 'damage') }} {{ fmtScore(p.damage) }} · {{ t('время', 'time') }} {{ fmtScore(p.timePoints) }} · {{ t('ремонт', 'repair') }} {{ fmtScore(p.repair) }}
           </span>
         </template>
 
         <template v-else>
-          <span class="kl-cell kl-dist">{{ fmtDist(p.dist) }}</span>
+          <span v-if="!isCompact" class="kl-cell kl-dist">{{ fmtDist(p.dist) }}</span>
           <span class="kl-cell kl-time">{{ p.finished ? fmtTime(p.finishTime) : '—' }}</span>
-          <span class="kl-cell kl-pen" :class="{ 'kl-pen-active': p.penalty > 0 }">{{ fmtPenalty(p.penalty) }}</span>
+          <span v-if="!isCompact" class="kl-cell kl-pen" :class="{ 'kl-pen-active': p.penalty > 0 }">{{ fmtPenalty(p.penalty) }}</span>
         </template>
       </div>
     </div>
 
-    <div v-else class="kl-empty">{{ emptyLabel }}</div>
+    <div v-else-if="hudPrefs.showLeaderboard" class="kl-empty">{{ emptyLabel }}</div>
 
     <button
       v-if="proposeVisible"
       type="button"
       class="kl-propose"
       :disabled="proposalOpen"
-      :title="proposalOpen ? 'Голосование уже идёт' : 'Предложить случайный заезд всем игрокам'"
+      :title="proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Предложить случайный заезд всем игрокам', 'Propose a random race to every player')"
       @click="proposeRace"
-    >Предложить заезд</button>
+    >{{ t('Предложить заезд', 'Propose race') }}</button>
 
-    <div v-if="isDerby && players.length" class="kl-footnote">
-      Очки = урон + время − ремонт
+    <div v-if="isDerby && players.length && !isCompact" class="kl-footnote">
+      {{ t('Очки = урон + время − ремонт', 'Score = damage + time − repair') }}
     </div>
 
     <div
-      v-if="musicAvailable"
+      v-if="hudPrefs.showMusic && !isCompact && musicAvailable"
       class="kl-music"
       :class="{ 'kl-music-muted': musicMuted }"
-      title="Громкость гоночного саундтрека"
+      :title="t('Громкость гоночного саундтрека', 'Race soundtrack volume')"
     >
       <div class="kl-music-row">
         <button
           type="button"
           class="kl-mute"
           :class="{ 'kl-mute-off': musicMuted }"
-          :title="musicMuted ? 'Включить музыку' : 'Выключить музыку'"
+          :title="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')"
           @click="toggleMusicMute"
         >♪</button>
         <input
@@ -119,25 +138,25 @@
         type="button"
         class="kl-music-hint"
         @click="onMusicHintClick"
-      >нажми, чтобы включить музыку</button>
+      >{{ t('нажми, чтобы включить музыку', 'click to start the music') }}</button>
     </div>
     <div
-      v-else-if="musicNoTracks"
+      v-else-if="hudPrefs.showMusic && !isCompact && musicNoTracks"
       class="kl-music kl-music-empty"
-      title="Локальный плейлист не найден: добавь треки в art/sound/race"
-    >♪ нет треков</div>
+      :title="t('Локальный плейлист не найден: добавь треки в art/sound/race', 'No local playlist: add tracks to art/sound/race')"
+    >{{ t('♪ нет треков', '♪ no tracks') }}</div>
   </div>
 
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
   <Teleport to="body">
     <Transition name="ki-fade">
-      <div v-if="introVisible && intro" class="ki-overlay">
+      <div v-if="hudPrefs.showOverlays && introVisible && intro" class="ki-overlay">
         <div class="ki-panel">
-          <div class="ki-mode">{{ intro.modeLabel }}</div>
+          <div class="ki-mode">{{ localizeModeLabel(intro.modeLabel) }}</div>
           <div class="ki-name">{{ intro.name }}</div>
           <div class="ki-class" :class="`ki-class-${intro.classKey}`">
             <span class="ki-class-letter">{{ intro.classLabel }}</span>
-            <span class="ki-class-power">{{ intro.hp != null ? `${intro.hp} л.с.` : 'мощность ?' }}</span>
+            <span class="ki-class-power">{{ intro.hp != null ? t(`${intro.hp} л.с.`, `${intro.hp} hp`) : t('мощность ?', 'power ?') }}</span>
           </div>
         </div>
       </div>
@@ -147,11 +166,11 @@
   <!-- Pre-race roulette: spins the model, config and colour the race will use. -->
   <Teleport to="body">
     <Transition name="kru-fade">
-      <div v-if="rouletteVisible" class="kru-overlay">
+      <div v-if="hudPrefs.showOverlays && rouletteVisible" class="kru-overlay">
         <div class="kru-panel">
           <header class="kru-head">
-            <div class="kru-title">ЖЕРЕБЬЁВКА</div>
-            <div class="kru-sub">Случайный автомобиль заезда</div>
+            <div class="kru-title">{{ t('ЖЕРЕБЬЁВКА', 'DRAW') }}</div>
+            <div class="kru-sub">{{ t('Случайный автомобиль заезда', 'Random car for this race') }}</div>
           </header>
 
           <div class="kru-stages">
@@ -159,7 +178,7 @@
               class="kru-stage"
               :class="{ 'kru-active': rouletteStage === 0, 'kru-done': rouletteStage > 0 }"
             >
-              <span class="kru-label">МОДЕЛЬ</span>
+              <span class="kru-label">{{ t('МОДЕЛЬ', 'MODEL') }}</span>
               <span class="kru-value">{{ rouletteModel || '—' }}</span>
             </div>
 
@@ -167,7 +186,7 @@
               class="kru-stage"
               :class="{ 'kru-active': rouletteStage === 1, 'kru-done': rouletteStage > 1 }"
             >
-              <span class="kru-label">КОНФИГ</span>
+              <span class="kru-label">{{ t('КОНФИГ', 'CONFIG') }}</span>
               <span class="kru-value">{{ rouletteConfig || '—' }}</span>
             </div>
 
@@ -175,7 +194,7 @@
               class="kru-stage"
               :class="{ 'kru-active': rouletteStage === 2, 'kru-done': rouletteStage > 2 }"
             >
-              <span class="kru-label">ЦВЕТ</span>
+              <span class="kru-label">{{ t('ЦВЕТ', 'COLOUR') }}</span>
               <span class="kru-value kru-color-value">
                 <span
                   class="kru-swatch"
@@ -186,7 +205,7 @@
             </div>
           </div>
 
-          <div v-if="rouletteDone" class="kru-ready">ГОТОВО</div>
+          <div v-if="rouletteDone" class="kru-ready">{{ t('ГОТОВО', 'READY') }}</div>
         </div>
       </div>
     </Transition>
@@ -201,7 +220,7 @@
         </div>
         <!-- Drag hint for the last seconds. It rides on the existing
              KunetskaRaceFormat state, so no extra server event is needed. -->
-        <div v-if="dragCountdown" class="kc-drag">ДРАГ</div>
+        <div v-if="dragCountdown" class="kc-drag">{{ t('ДРАГ', 'DRAG') }}</div>
       </div>
     </Transition>
   </Teleport>
@@ -209,27 +228,27 @@
   <!-- Full-screen standings after the local player crosses the finish. -->
   <Teleport to="body">
     <Transition name="ki-fade">
-      <div v-if="resultVisible" class="kr-overlay">
+      <div v-if="hudPrefs.showOverlays && resultVisible" class="kr-overlay">
         <div class="kr-panel">
           <header class="kr-head">
             <div>
-              <div class="kr-title">{{ isDerby ? 'ИТОГИ ДЕРБИ' : 'ИТОГИ ЗАЕЗДА' }}</div>
-              <div class="kr-sub">Место · Пилот · Результат</div>
+              <div class="kr-title">{{ isDerby ? t('ИТОГИ ДЕРБИ', 'DERBY RESULTS') : t('ИТОГИ ЗАЕЗДА', 'RACE RESULTS') }}</div>
+              <div class="kr-sub">{{ t('Место · Пилот · Результат', 'Place · Driver · Result') }}</div>
             </div>
-            <div class="kr-count" @click="dismissResult" style="cursor:pointer" title="Закрыть">{{ players.length }} пил. · ✕</div>
+            <div class="kr-count" @click="dismissResult" style="cursor:pointer" :title="t('Закрыть', 'Close')">{{ players.length }} {{ t('пил.', 'drv.') }} · ✕</div>
           </header>
 
           <div v-if="players.length" class="kr-table">
             <div class="kr-row kr-th" :class="rowModeClass">
               <span>#</span>
-              <span>Пилот</span>
+              <span>{{ t('Пилот', 'Driver') }}</span>
               <template v-if="isDerby">
-                <span>Очки</span>
+                <span>{{ t('Очки', 'Score') }}</span>
               </template>
               <template v-else>
-                <span>Дист.</span>
-                <span>Время</span>
-                <span>Штр.</span>
+                <span>{{ t('Дист.', 'Dist.') }}</span>
+                <span>{{ t('Время', 'Time') }}</span>
+                <span>{{ t('Штр.', 'Pen.') }}</span>
               </template>
             </div>
 
@@ -255,7 +274,7 @@
               </template>
             </div>
           </div>
-          <div v-else class="kr-empty">Нет данных о пилотах</div>
+          <div v-else class="kr-empty">{{ t('Нет данных о пилотах', 'No driver data') }}</div>
 
           <div class="kr-foot">{{ resultFooter }}</div>
         </div>
@@ -266,10 +285,10 @@
   <!-- Mystery ("???") sphere: compact corner reel, never reveals the effect. -->
   <Teleport to="body">
     <Transition name="kmz-fade">
-      <div v-if="mysteryVisible" class="kmz-panel">
+      <div v-if="mysteryVisible" class="kmz-panel" :class="`kl-zoom-${hudPrefs.scale}`">
         <div class="kmz-head">
           <span class="kmz-dot"></span>
-          <span class="kmz-title">ЗАГАДОЧНАЯ СФЕРА</span>
+          <span class="kmz-title">{{ t('ЗАГАДОЧНАЯ СФЕРА', 'MYSTERY SPHERE') }}</span>
         </div>
         <div class="kmz-reel">
           <span :key="`${mysteryRunId}-${mysteryLabel}`" class="kmz-value">{{ mysteryLabel }}</span>
@@ -288,15 +307,15 @@
   <!-- Accumulated catch-up boost: compact bottom-left panel/button. -->
   <Teleport to="body">
     <Transition name="kb-fade">
-      <div v-if="boostVisible" class="kb-panel" :class="{ 'kb-ready': boostCharges > 0 }">
+      <div v-if="hudPrefs.showBoost && boostVisible" class="kb-panel" :class="[{ 'kb-ready': boostCharges > 0 }, `kl-zoom-${hudPrefs.scale}`]">
         <button
           type="button"
           class="kb-btn"
           :disabled="boostCharges < 1"
-          :title="(boostCharges > 0 ? `Потратить заряд буста (${boostCharges}/${boostMax})` : 'Нет зарядов буста') + ' · клавиша T (меняется в управлении)'"
+          :title="(boostCharges > 0 ? t(`Потратить заряд буста (${boostCharges}/${boostMax})`, `Spend a boost charge (${boostCharges}/${boostMax})`) : t('Нет зарядов буста', 'No boost charges')) + ' · ' + t('клавиша T (меняется в управлении)', 'key T (remappable in controls)')"
           @click="useBoost"
         >
-          <span class="kb-label">БУСТ</span>
+          <span class="kb-label">{{ t('БУСТ', 'BOOST') }}</span>
           <span class="kb-count">×{{ boostCharges }}</span>
         </button>
         <div class="kb-pips">
@@ -320,22 +339,22 @@
   <Teleport to="body">
     <Transition name="krp-fade">
       <div v-if="proposalOpen" class="krp-overlay">
-        <div class="krp-panel">
+        <div class="krp-panel" :class="`kl-zoom-${hudPrefs.scale}`">
           <div class="krp-head">
             <span class="krp-dot"></span>
-            <span class="krp-title">ПРЕДЛОЖЕНИЕ ЗАЕЗДА</span>
+            <span class="krp-title">{{ t('ПРЕДЛОЖЕНИЕ ЗАЕЗДА', 'RACE PROPOSAL') }}</span>
           </div>
           <div class="krp-from">
-            <span class="krp-name">{{ proposalProposer || 'Пилот' }}</span>
-            предлагает случайный заезд
+            <span class="krp-name">{{ proposalProposer || t('Пилот', 'Driver') }}</span>
+            {{ t('предлагает случайный заезд', 'proposes a random race') }}
           </div>
           <div class="krp-timer">
             <span class="krp-secs">{{ proposalSeconds }}</span>
-            <span class="krp-unit">сек</span>
+            <span class="krp-unit">{{ t('сек', 'sec') }}</span>
           </div>
           <div class="krp-counts">
-            <span class="krp-yes-count">Да {{ proposalYes }}</span>
-            <span class="krp-no-count">Нет {{ proposalNo }}</span>
+            <span class="krp-yes-count">{{ t('Да', 'Yes') }} {{ proposalYes }}</span>
+            <span class="krp-no-count">{{ t('Нет', 'No') }} {{ proposalNo }}</span>
           </div>
           <div class="krp-actions">
             <button
@@ -343,13 +362,13 @@
               class="krp-btn krp-btn-yes"
               :disabled="proposalVoted"
               @click="voteRace(1)"
-            >Да</button>
+            >{{ t('Да', 'Yes') }}</button>
             <button
               type="button"
               class="krp-btn krp-btn-no"
               :disabled="proposalVoted"
               @click="voteRace(0)"
-            >Нет</button>
+            >{{ t('Нет', 'No') }}</button>
           </div>
         </div>
       </div>
@@ -362,16 +381,16 @@
   <Teleport to="body">
     <Transition name="krc-fade">
       <div v-if="readyOpen" class="krc-overlay">
-        <div class="krc-panel" role="dialog" aria-label="Проверка готовности к заезду">
+        <div class="krc-panel" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Проверка готовности к заезду', 'Race ready check')">
           <header class="krc-head">
             <span class="krc-dot"></span>
-            <span class="krc-title">ГОТОВНОСТЬ К ЗАЕЗДУ</span>
+            <span class="krc-title">{{ t('ГОТОВНОСТЬ К ЗАЕЗДУ', 'RACE READY CHECK') }}</span>
           </header>
           <div class="krc-timer">
             <span class="krc-secs">{{ readySeconds }}</span>
-            <span class="krc-unit">сек</span>
+            <span class="krc-unit">{{ t('сек', 'sec') }}</span>
           </div>
-          <div class="krc-count">Готовы <strong>{{ readyCount }}/{{ readyTotal }}</strong></div>
+          <div class="krc-count">{{ t('Готовы', 'Ready') }} <strong>{{ readyCount }}/{{ readyTotal }}</strong></div>
           <div class="krc-bar"><span class="krc-bar-fill" :style="{ width: readyBarPct }"></span></div>
           <div class="krc-actions">
             <button
@@ -380,16 +399,140 @@
               :class="{ 'krc-btn-on': readyVote === 1 }"
               :aria-pressed="readyVote === 1"
               @click="voteReady(1)"
-            >Готов</button>
+            >{{ t('Готов', 'Ready') }}</button>
             <button
               type="button"
               class="krc-btn krc-btn-no"
               :class="{ 'krc-btn-on': readyVote === 0 }"
               :aria-pressed="readyVote === 0"
               @click="voteReady(0)"
-            >Не готов</button>
+            >{{ t('Не готов', 'Not ready') }}</button>
           </div>
-          <div class="krc-meta">нужно {{ readyRequired }} · можно передумать</div>
+          <div class="krc-meta">{{ t('нужно', 'need') }} {{ readyRequired }} · {{ t('можно передумать', 'you can change your vote') }}</div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- Settings popover: opened by the header gear or /ke. It is teleported so
+       the small HUD app never clips it. Panel-only pointer events, like the
+       ready/proposal dialogs, so it never blocks game input. -->
+  <Teleport to="body">
+    <Transition name="kst-fade">
+      <div v-if="settingsOpen" class="kst-overlay">
+        <div
+          class="kst-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Настройки HUD', 'HUD settings')"
+        >
+          <header class="kst-head">
+            <span class="kst-dot"></span>
+            <span class="kst-title">{{ t('НАСТРОЙКИ KE', 'KE SETTINGS') }}</span>
+            <button type="button" class="kst-close" :title="t('Закрыть', 'Close')" @click="closeSettings">✕</button>
+          </header>
+
+          <div class="kst-row">
+            <span class="kst-label">{{ t('Лидерборд', 'Leaderboard') }}</span>
+            <button
+              type="button"
+              class="kst-toggle"
+              :class="{ 'kst-toggle-on': hudPrefs.showLeaderboard }"
+              :aria-pressed="hudPrefs.showLeaderboard"
+              @click="setToggle('showLeaderboard')"
+            >{{ hudPrefs.showLeaderboard ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+          </div>
+
+          <div class="kst-row">
+            <span class="kst-label">{{ t('Буст', 'Boost') }}</span>
+            <button
+              type="button"
+              class="kst-toggle"
+              :class="{ 'kst-toggle-on': hudPrefs.showBoost }"
+              :aria-pressed="hudPrefs.showBoost"
+              @click="setToggle('showBoost')"
+            >{{ hudPrefs.showBoost ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+          </div>
+
+          <div class="kst-row">
+            <span class="kst-label">{{ t('Музыка', 'Music') }}</span>
+            <button
+              type="button"
+              class="kst-toggle"
+              :class="{ 'kst-toggle-on': hudPrefs.showMusic }"
+              :aria-pressed="hudPrefs.showMusic"
+              @click="setToggle('showMusic')"
+            >{{ hudPrefs.showMusic ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+          </div>
+
+          <div class="kst-row">
+            <span class="kst-label">{{ t('Интро и результаты', 'Intro & results') }}</span>
+            <button
+              type="button"
+              class="kst-toggle"
+              :class="{ 'kst-toggle-on': hudPrefs.showOverlays }"
+              :aria-pressed="hudPrefs.showOverlays"
+              @click="setToggle('showOverlays')"
+            >{{ hudPrefs.showOverlays ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+          </div>
+
+          <div class="kst-row">
+            <span class="kst-label">{{ t('Компактный режим', 'Compact mode') }}</span>
+            <button
+              type="button"
+              class="kst-toggle"
+              :class="{ 'kst-toggle-on': hudPrefs.compact }"
+              :aria-pressed="hudPrefs.compact"
+              @click="setToggle('compact')"
+            >{{ hudPrefs.compact ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+          </div>
+
+          <div class="kst-group">
+            <span class="kst-label">{{ t('Масштаб', 'Scale') }}</span>
+            <div class="kst-seg">
+              <button
+                v-for="value in [80, 100, 120]"
+                :key="value"
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': hudPrefs.scale === value }"
+                :aria-pressed="hudPrefs.scale === value"
+                @click="setScale(value)"
+              >{{ value }}%</button>
+            </div>
+          </div>
+
+          <div class="kst-group">
+            <span class="kst-label">{{ t('Язык', 'Language') }}</span>
+            <div class="kst-seg">
+              <button
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': !hudPrefs.lang }"
+                :aria-pressed="!hudPrefs.lang"
+                @click="setLang('')"
+              >{{ t('АВТО', 'AUTO') }}</button>
+              <button
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': hudPrefs.lang === 'en' }"
+                :aria-pressed="hudPrefs.lang === 'en'"
+                @click="setLang('en')"
+              >EN</button>
+              <button
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': hudPrefs.lang === 'ru' }"
+                :aria-pressed="hudPrefs.lang === 'ru'"
+                @click="setLang('ru')"
+              >RU</button>
+            </div>
+          </div>
+
+          <div class="kst-foot">
+            <button type="button" class="kst-reset" @click="resetHudPrefs">{{ t('Сбросить настройки', 'Reset settings') }}</button>
+            <span class="kst-hint">/ke</span>
+          </div>
         </div>
       </div>
     </Transition>
@@ -397,12 +540,160 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useEvents } from '@/services/events'
 import { useBridge } from '@/bridge'
 
 const events = useEvents()
 const { api: bridgeApi } = useBridge()
+
+/* ===== HUD preferences: local only, stored in localStorage ===== */
+const HUD_PREFS_KEY = 'kunetskaHud.prefs.v1'
+const HUD_PREFS_DEFAULTS = {
+  showLeaderboard: true,
+  showBoost: true,
+  showMusic: true,
+  showOverlays: true,
+  compact: false,
+  scale: 100,
+  lang: '', // '' follows the server language; 'en' / 'ru' override it
+}
+const hudPrefs = reactive({ ...HUD_PREFS_DEFAULTS })
+// Language the server asked for (ke_language). English is the default when no
+// payload arrived yet, per the project requirement.
+const serverLang = ref('en')
+const settingsOpen = ref(false)
+const isCompact = computed(() => hudPrefs.compact === true)
+const lang = computed(() => {
+  if (hudPrefs.lang === 'ru' || hudPrefs.lang === 'en') return hudPrefs.lang
+  return serverLang.value === 'ru' ? 'ru' : 'en'
+})
+
+function t(ru, en) {
+  return lang.value === 'ru' ? ru : en
+}
+
+function loadHudPrefs() {
+  try {
+    const raw = window.localStorage.getItem(HUD_PREFS_KEY)
+    if (!raw) return
+    const data = JSON.parse(raw)
+    if (!data || typeof data !== 'object') return
+    for (const key of ['showLeaderboard', 'showBoost', 'showMusic', 'showOverlays', 'compact']) {
+      if (typeof data[key] === 'boolean') hudPrefs[key] = data[key]
+    }
+    if (data.scale === 80 || data.scale === 100 || data.scale === 120) hudPrefs.scale = data.scale
+    if (data.lang === 'en' || data.lang === 'ru') hudPrefs.lang = data.lang
+    else hudPrefs.lang = ''
+  } catch (err) {
+    // localStorage may be unavailable; the defaults still work in-session.
+  }
+}
+
+function saveHudPrefs() {
+  try {
+    window.localStorage.setItem(HUD_PREFS_KEY, JSON.stringify({
+      showLeaderboard: hudPrefs.showLeaderboard,
+      showBoost: hudPrefs.showBoost,
+      showMusic: hudPrefs.showMusic,
+      showOverlays: hudPrefs.showOverlays,
+      compact: hudPrefs.compact,
+      scale: hudPrefs.scale,
+      lang: hudPrefs.lang,
+    }))
+  } catch (err) {
+    // Non-persistent session; nothing to do.
+  }
+}
+
+function pushLanguageToLua() {
+  // modScript defines a no-op stub, so this is safe while Lua is still loading.
+  engineLua(`ke_uiSetLanguage('${hudPrefs.lang === 'ru' || hudPrefs.lang === 'en' ? hudPrefs.lang : ''}')`)
+}
+
+function setToggle(key) {
+  hudPrefs[key] = !hudPrefs[key]
+  saveHudPrefs()
+}
+
+function setScale(value) {
+  if (value !== 80 && value !== 100 && value !== 120) return
+  hudPrefs.scale = value
+  saveHudPrefs()
+}
+
+function setLang(value) {
+  hudPrefs.lang = (value === 'en' || value === 'ru') ? value : ''
+  saveHudPrefs()
+  pushLanguageToLua()
+}
+
+function resetHudPrefs() {
+  Object.assign(hudPrefs, HUD_PREFS_DEFAULTS)
+  saveHudPrefs()
+  pushLanguageToLua()
+}
+
+function setSettingsOpen(value) {
+  settingsOpen.value = value === true
+  // Keep Lua's /ke toggle in sync when the panel is closed with the X or Esc;
+  // otherwise the next /ke would need two presses.
+  engineLua(`ke_uiSettingsState(${settingsOpen.value})`)
+}
+
+function toggleSettings() {
+  setSettingsOpen(!settingsOpen.value)
+}
+
+function closeSettings() {
+  setSettingsOpen(false)
+}
+
+function applyLanguage(payload) {
+  if (payload === null || payload === undefined) return
+  const data = typeof payload === 'string' ? { lang: payload } : payload
+  if (typeof data !== 'object') return
+  // `server_lang` is the raw ke_language value. Falling back to the effective
+  // `lang` would leak a local override into the server default and break AUTO.
+  const source = data.server_lang !== undefined && data.server_lang !== null
+    ? data.server_lang
+    : data.lang
+  const next = String(source || 'en').toLowerCase()
+  serverLang.value = next === 'ru' ? 'ru' : 'en'
+}
+
+// `/ke` and friends arrive from the Lua client as one action.
+function applyUiCommand(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const action = String(payload.action || '')
+  if (action === 'open') setSettingsOpen(true)
+  else if (action === 'close') setSettingsOpen(false)
+  else if (action === 'toggle') setSettingsOpen(!settingsOpen.value)
+  else if (action === 'compact') {
+    hudPrefs.compact = !hudPrefs.compact
+    saveHudPrefs()
+  } else if (action === 'reset') {
+    resetHudPrefs()
+    setSettingsOpen(false)
+  } else if (action === 'lang') {
+    setLang(payload.lang)
+  }
+}
+
+// The extension finished loading after this HUD mounted: the early
+// ke_uiSetLanguage/ke_uiHudReady calls hit modScript's no-op stubs. Re-send the
+// local choice and ask Lua for the server language.
+function applyUiSync() {
+  pushLanguageToLua()
+  engineLua('ke_uiHudReady()')
+}
+
+function localizeModeLabel(value) {
+  const text = String(value || '')
+  if (text === 'ДЕРБИ' || text === 'DERBY') return t('ДЕРБИ', 'DERBY')
+  if (text === 'ЗАЕЗД' || text === 'RACE') return t('ЗАЕЗД', 'RACE')
+  return text
+}
 
 function luaBool(value) {
   return value === true || value === 1 || value === '1' || value === 'true'
@@ -563,6 +854,7 @@ let musicRetryTimer = null
 let proposalTimer = null
 let fairnessTimer = null
 let readyTimer = null
+let hudKeydownHandler = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
 // started once a KunetskaMusic { action = "start" } arrives. Playback happens in
@@ -599,34 +891,37 @@ let mysteryGen = 0
 const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
 
-const modeLabel = computed(() => (isDerby.value ? 'ДЕРБИ' : 'ЗАЕЗД'))
+const modeLabel = computed(() => (isDerby.value ? t('ДЕРБИ', 'DERBY') : t('ЗАЕЗД', 'RACE')))
 // Keys are the payload with separators stripped (heat_final -> heatfinal), so
 // "heat final", "figure-8" and the canonical forms all resolve to one label.
 const FORMAT_LABELS = {
-  sprint: 'СПРИНТ',
-  heatfinal: 'ХИТ+ФИНАЛ',
-  drag: 'ДРАГ',
-  rally: 'РАЛЛИ',
-  derby: 'ДЕРБИ',
-  figure8: 'ВОСЬМЁРКА',
+  sprint: ['СПРИНТ', 'SPRINT'],
+  heatfinal: ['ХИТ+ФИНАЛ', 'HEAT+FINAL'],
+  drag: ['ДРАГ', 'DRAG'],
+  rally: ['РАЛЛИ', 'RALLY'],
+  derby: ['ДЕРБИ', 'DERBY'],
+  figure8: ['ВОСЬМЁРКА', 'FIGURE 8'],
 }
-const formatLabel = computed(() => FORMAT_LABELS[raceFormat.value] || '')
+const formatLabel = computed(() => {
+  const entry = FORMAT_LABELS[raceFormat.value]
+  return entry ? t(entry[0], entry[1]) : ''
+})
 const phaseLabel = computed(() => {
   switch (phase.value) {
-    case 'countdown': return 'СТАРТ'
-    case 'racing': return 'В ГОНКЕ'
-    case 'intermission': return 'ПАУЗА'
-    case 'finished': return 'ФИНИШ'
-    case 'idle': return 'ОЖИДАНИЕ'
+    case 'countdown': return t('СТАРТ', 'START')
+    case 'racing': return t('В ГОНКЕ', 'RACING')
+    case 'intermission': return t('ПАУЗА', 'PAUSE')
+    case 'finished': return t('ФИНИШ', 'FINISH')
+    case 'idle': return t('ОЖИДАНИЕ', 'WAITING')
     default: return String(phase.value || '').toUpperCase()
   }
 })
 const emptyLabel = computed(() => {
-  if (phase.value === 'countdown') return 'Старт...'
-  if (phase.value === 'racing') return 'Нет данных о пилотах'
-  if (phase.value === 'intermission') return 'Пауза перед финалом'
-  if (phase.value === 'finished') return 'Заезд завершён'
-  return 'Ожидание заезда'
+  if (phase.value === 'countdown') return t('Старт...', 'Starting...')
+  if (phase.value === 'racing') return t('Нет данных о пилотах', 'No driver data')
+  if (phase.value === 'intermission') return t('Пауза перед финалом', 'Break before the final')
+  if (phase.value === 'finished') return t('Заезд завершён', 'Race finished')
+  return t('Ожидание заезда', 'Waiting for a race')
 })
 // Proposal is a lobby action: only between races, never during start/race.
 const proposeVisible = computed(() => phase.value === 'idle' || phase.value === 'finished')
@@ -636,10 +931,11 @@ const isCountdownGo = computed(() => String(countdown.value).toUpperCase() === '
 // already carries the other formats, and the label stays off the GO frame.
 const dragCountdown = computed(() => raceFormat.value === 'drag' && !isCountdownGo.value)
 const resultFooter = computed(() => {
-  if (phase.value === 'finished') return 'Все финишировали'
-  if (!players.value.length) return 'Ожидание результатов…'
+  if (phase.value === 'finished') return t('Все финишировали', 'Everyone finished')
+  if (!players.value.length) return t('Ожидание результатов…', 'Waiting for results…')
   const done = players.value.filter(p => p.finished || p.disq).length
-  return `Ожидание остальных пилотов… (${done}/${players.value.length})`
+  return t(`Ожидание остальных пилотов… (${done}/${players.value.length})`,
+    `Waiting for other drivers… (${done}/${players.value.length})`)
 })
 
 const rouletteColorLabel = computed(() => String(rouletteColor.value || '').toUpperCase())
@@ -1699,9 +1995,10 @@ function applyFairnessReset(payload) {
   fairnessResets.value = resets
   fairnessLimit.value = limit
   if (action === 'dq') {
-    showFairnessNotice(`ДИСКВАЛИФИКАЦИЯ: превышен лимит ресетов (${resets}/${limit})`, 'dq')
+    showFairnessNotice(t(`ДИСКВАЛИФИКАЦИЯ: превышен лимит ресетов (${resets}/${limit})`,
+      `DISQUALIFIED: reset limit exceeded (${resets}/${limit})`), 'dq')
   } else if (action === 'warn') {
-    showFairnessNotice(`Лимит ресетов: ${resets}/${limit}`, 'warn')
+    showFairnessNotice(t(`Лимит ресетов: ${resets}/${limit}`, `Reset limit: ${resets}/${limit}`), 'warn')
   } else if (fairnessNotice.value && fairnessNotice.value.kind === 'warn') {
     // A plain counter update must not leave an old warning hanging.
     hideFairnessNotice()
@@ -1866,8 +2163,8 @@ function fmtTime(sec) {
 
 function fmtDist(dist) {
   if (dist === null || !Number.isFinite(dist)) return '—'
-  if (dist >= 1000) return `${(dist / 1000).toFixed(1)} км`
-  return `${Math.round(dist)} м`
+  if (dist >= 1000) return `${(dist / 1000).toFixed(1)} ${t('км', 'km')}`
+  return `${Math.round(dist)} ${t('м', 'm')}`
 }
 
 function fmtScore(value) {
@@ -1890,6 +2187,7 @@ function rowClass(p) {
 }
 
 onMounted(() => {
+  loadHudPrefs()
   events.on('KunetskaLeaderboard', applyStandings)
   events.on('KunetskaRaceIntro', applyIntro)
   events.on('KunetskaRaceRoulette', applyRoulette)
@@ -1902,6 +2200,9 @@ onMounted(() => {
   events.on('KunetskaRaceFormat', applyRaceFormat)
   events.on('KunetskaFairnessReset', applyFairnessReset)
   events.on('KunetskaReadyCheck', applyReadyCheck)
+  events.on('KunetskaLanguage', applyLanguage)
+  events.on('KunetskaUiCommand', applyUiCommand)
+  events.on('KunetskaUiSync', applyUiSync)
   // Smooth the on-screen timer between the 1 Hz server packets.
   tickTimer = setInterval(() => {
     if (phase.value === 'racing') elapsed.value += 1
@@ -1930,6 +2231,17 @@ onMounted(() => {
   // A HUD mounted during the ready phase must show the active vote window
   // without waiting for the next counter packet.
   engineLua('ke_readyCheckHudReady()')
+  // Restore the local language override and announce this HUD to Lua. The
+  // language event is the default (server) language until a local choice wins.
+  pushLanguageToLua()
+  engineLua('ke_uiHudReady()')
+  // Esc closes the settings popover; it never touches game input otherwise.
+  hudKeydownHandler = (event) => {
+    if (event.key === 'Escape' && settingsOpen.value) {
+      closeSettings()
+    }
+  }
+  document.addEventListener('keydown', hudKeydownHandler, true)
 })
 
 onUnmounted(() => {
@@ -1945,6 +2257,15 @@ onUnmounted(() => {
   events.off('KunetskaRaceFormat', applyRaceFormat)
   events.off('KunetskaFairnessReset', applyFairnessReset)
   events.off('KunetskaReadyCheck', applyReadyCheck)
+  events.off('KunetskaLanguage', applyLanguage)
+  events.off('KunetskaUiCommand', applyUiCommand)
+  events.off('KunetskaUiSync', applyUiSync)
+  if (hudKeydownHandler) {
+    document.removeEventListener('keydown', hudKeydownHandler, true)
+    hudKeydownHandler = null
+  }
+  // The popover does not outlive the HUD instance; keep /ke in sync.
+  if (settingsOpen.value) engineLua('ke_uiSettingsState(false)')
   // Drop the counter/notice and its timer so a remount starts clean.
   resetFairnessHud()
   // The vote window goes with the HUD instance; the next mount re-asks Lua.
@@ -3436,5 +3757,316 @@ onUnmounted(() => {
 .krc-fade-leave-to {
   opacity: 0;
   transform: translateY(-8px);
+}
+
+/* ===== Compact header controls ===== */
+.kl-head-right {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+}
+
+.kl-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.kl-gear:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffd46a;
+}
+
+.kl-gear-on {
+  border-color: rgba(255, 155, 61, 0.6);
+  background: rgba(255, 155, 61, 0.18);
+  color: #ffd46a;
+}
+
+/* ===== Compact mode: keeps phase, timer and position ===== */
+.kl-compact {
+  padding: 0.2rem;
+  font-size: 0.72rem;
+}
+
+.kl-compact .kl-header {
+  padding: 0.05rem 0.15rem 0.2rem;
+}
+
+.kl-compact .kl-mode {
+  font-size: 0.78rem;
+}
+
+.kl-compact .kl-phase {
+  font-size: 0.58rem;
+}
+
+.kl-compact .kl-format,
+.kl-compact .kl-resets {
+  display: none;
+}
+
+.kl-compact .kl-elapsed {
+  font-size: 0.92rem;
+}
+
+.kl-compact .kl-table {
+  margin-top: 0.05rem;
+}
+
+.kl-compact .kl-row {
+  padding: 0.09rem 0.18rem;
+}
+
+.kl-compact .kl-row.race {
+  grid-template-columns: 1.15rem minmax(0, 1fr) 2.8rem;
+}
+
+.kl-compact .kl-row.derby {
+  grid-template-columns: 1.15rem minmax(0, 1fr) auto;
+}
+
+.kl-compact .kl-head {
+  font-size: 0.55rem;
+}
+
+.kl-compact .kl-propose {
+  margin: 0 0.1rem 0.2rem;
+  padding: 0.3rem 0.35rem;
+  font-size: 0.62rem;
+}
+
+.kl-compact .kl-empty {
+  padding: 0.35rem;
+  font-size: 0.68rem;
+}
+
+/* ===== HUD scale (main panel and compact corner panels) ===== */
+.kl-root.kl-zoom-80,
+.kb-panel.kl-zoom-80,
+.kmz-panel.kl-zoom-80,
+.krp-panel.kl-zoom-80,
+.krc-panel.kl-zoom-80,
+.kst-panel.kl-zoom-80 {
+  zoom: 0.8;
+}
+
+.kl-root.kl-zoom-120,
+.kb-panel.kl-zoom-120,
+.kmz-panel.kl-zoom-120,
+.krp-panel.kl-zoom-120,
+.krc-panel.kl-zoom-120,
+.kst-panel.kl-zoom-120 {
+  zoom: 1.2;
+}
+
+/* ===== Settings popover (/ke) ===== */
+.kst-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8800;
+  pointer-events: none;
+}
+
+.kst-panel {
+  position: absolute;
+  top: 4.2rem;
+  right: 1rem;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  width: min(18.5rem, 84vw);
+  max-height: 76vh;
+  overflow-y: auto;
+  padding: 0.7rem 0.8rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 155, 61, 0.42);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.96), rgba(9, 11, 15, 0.97));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(9px);
+  color: #e9edf3;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.kst-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.64rem;
+  letter-spacing: 0.13em;
+  color: rgba(233, 237, 243, 0.72);
+}
+
+.kst-dot {
+  flex: 0 0 auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #ff9b3d;
+  box-shadow: 0 0 8px rgba(255, 155, 61, 0.9);
+}
+
+.kst-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.kst-close {
+  flex: 0 0 auto;
+  width: 1.3rem;
+  height: 1.3rem;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.72);
+  font: inherit;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.kst-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.kst-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.kst-label {
+  font-size: 0.66rem;
+  letter-spacing: 0.03em;
+  color: rgba(233, 237, 243, 0.78);
+}
+
+.kst-toggle {
+  flex: 0 0 auto;
+  min-width: 3.1rem;
+  padding: 0.18rem 0.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(233, 237, 243, 0.5);
+  font: inherit;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.kst-toggle:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.kst-toggle-on {
+  border-color: rgba(87, 217, 138, 0.55);
+  background: rgba(87, 217, 138, 0.16);
+  color: #8ff0b4;
+}
+
+.kst-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-top: 0.2rem;
+  padding-top: 0.32rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.kst-seg {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.kst-seg-btn {
+  flex: 1 1 0;
+  padding: 0.24rem 0.3rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(233, 237, 243, 0.6);
+  font: inherit;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.kst-seg-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.kst-seg-on {
+  border-color: rgba(255, 155, 61, 0.6);
+  background: rgba(255, 155, 61, 0.18);
+  color: #ffd46a;
+}
+
+.kst-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.kst-reset {
+  padding: 0.24rem 0.4rem;
+  border: 1px solid rgba(255, 122, 122, 0.4);
+  border-radius: 5px;
+  background: rgba(255, 122, 122, 0.08);
+  color: #ffa8a8;
+  font: inherit;
+  font-size: 0.58rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.kst-reset:hover {
+  background: rgba(255, 122, 122, 0.18);
+}
+
+.kst-hint {
+  font-size: 0.58rem;
+  color: rgba(233, 237, 243, 0.4);
+}
+
+.kst-fade-enter-active,
+.kst-fade-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.kst-fade-enter-from,
+.kst-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
 }
 </style>

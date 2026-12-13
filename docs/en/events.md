@@ -20,6 +20,8 @@ A rule set can be saved as a preset: format, checkpoints, repair, collisions, DN
 
 The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.
 
+The KE chat and client message language is chosen there too: English by default, Russian can be switched in the dashboard. The server broadcasts `ke_language` and the HUD follows without a reconnect; a local `/ke` choice changes only the HUD.
+
 - `sprint` — a normal race with the current rules.
 - `drag` — a race without checkpoints. A short distance is not set automatically, the finish is chosen as usual.
 - `rally` — a race with checkpoints forced on.

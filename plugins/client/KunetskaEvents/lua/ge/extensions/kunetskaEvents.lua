@@ -3,6 +3,88 @@ local M = {}
 M.modulesHud = true
 M.modulesTime = true
 
+-- ================= UI LANGUAGE =================
+-- English is the default. A server `ke_language` ("ru"/"en") changes the
+-- default for every client, while the local HUD choice (ke_uiSetLanguage)
+-- overrides only this client's HUD and toasts. No payload and no local choice
+-- means English.
+M.ui = {
+    lang = nil,         -- local override from the HUD settings
+    serverLang = nil,   -- ke_language from the server
+    settingsOpen = false,
+}
+local L = function(ru, en)
+    local lang = M.ui.lang or M.ui.serverLang
+    if lang == "ru" then return ru end
+    return en
+end
+
+-- Push the current language to the HUD. `local` is empty when the HUD follows
+-- the server, so a late mount can restore the exact state without guessing.
+M._emitLanguage = function()
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaLanguage", {
+                lang = (M.ui.lang or M.ui.serverLang or "en"),
+                local_lang = M.ui.lang or "",
+                server_lang = M.ui.serverLang or "",
+            })
+        end
+    end)
+end
+
+function M.ke_language(raw)
+    local text = tostring(raw or "")
+    local v = text:lower():match("^%s*([a-z][a-z])")
+    if v == "ru" or v == "en" then
+        M.ui.serverLang = v
+    elseif text:match("^%s*$") then
+        -- An empty payload falls back to the English default.
+        M.ui.serverLang = nil
+    end
+    M._emitLanguage()
+end
+
+-- HUD setting. "" / "auto" drops the override and follows the server again.
+function ke_uiSetLanguage(raw)
+    local v = tostring(raw or ""):lower()
+    if v == "ru" or v == "en" then
+        M.ui.lang = v
+    else
+        M.ui.lang = nil
+    end
+    M._emitLanguage()
+    return M.ui.lang or "auto"
+end
+M.ke_uiSetLanguage = ke_uiSetLanguage
+
+-- The HUD reports its popover state back, so a later `/ke` toggles from the
+-- real state even after the player closed the panel with the X button.
+function ke_uiSettingsState(value)
+    local v = value == true or value == 1 or value == "1" or value == "true" or value == "open"
+    M.ui.settingsOpen = v
+    return v
+end
+M.ke_uiSettingsState = ke_uiSettingsState
+
+-- A mounted HUD may have called the no-op modScript stubs before this
+-- extension finished loading. This event asks it to re-send the local language
+-- and fetch the current server language once the real functions exist.
+M._emitUiSync = function()
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaUiSync", {})
+        end
+    end)
+end
+
+-- A HUD that mounted after ke_language asks for the last value instead of
+-- waiting for the next server packet. modScript keeps a no-op stub.
+function ke_languageHudReady()
+    M._emitLanguage()
+end
+M.ke_languageHudReady = ke_languageHudReady
+
 -- Accumulated catch-up boost. Charges build up while the player is chasing
 -- and are spent manually, so no checkpoint/orb placement is involved.
 M._boostMax = 3
@@ -595,7 +677,7 @@ local function showScreenMessage(txt, ttl, icon)
 end
 
 local function showToast(title, msg, toastType, ttl)
-    local titleStr = tostring(title or "Заезд")
+    local titleStr = tostring(title or L("Заезд", "Race"))
     local msgStr = tostring(msg or "")
     local t = ttl or 4
     pcall(function()
@@ -658,7 +740,7 @@ function M.onDynastyTrack(raw)
     end
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
     if startNightTrack(duration, M._dynastyTrackFiles) then
-        showToast("ДИНАСТИЯ", "Вечер на трассе...", "info", 4)
+        showToast(L("ДИНАСТИЯ", "DYNASTY"), L("Вечер на трассе...", "Evening on the track..."), "info", 4)
     end
 end
 
@@ -690,17 +772,17 @@ local DEBUFF_DURATION = {
 local HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
 -- Targeted pickups: the player who takes it sabotages a random rival.
 local TARGET_PICKUPS = {
-    target_overheat  = { base = "overheat",  label = "ПЕРЕГРЕВ" },
-    target_fuel_leak = { base = "fuel_leak", label = "ПРОТЕЧКА БАКА" },
-    target_misfire   = { base = "misfire",   label = "ТРОИТ ДВИЖОК" },
-    target_freeze    = { base = "freeze",    label = "СТОПОР" },
-    target_jump      = { base = "jump",      label = "ПРЫЖОК 2-3М" },
-    target_trampoline = { base = "trampoline", label = "ТРАМПЛИН" },
-    target_break_panels = { base = "break_panels", label = "ОТВАЛ ПАНЕЛЕЙ" },
-    target_fire      = { base = "fire",      label = "ПОДЖОГ" },
-    target_flat_tire = { base = "flat_tire", label = "ПРОКОЛ КОЛЕСА" },
-    derby_steal      = { base = "score_steal", label = "ОТЖАТЬ ОЧКИ" },
-    troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ" },
+    target_overheat  = { base = "overheat",  label = "ПЕРЕГРЕВ", labelEn = "OVERHEAT" },
+    target_fuel_leak = { base = "fuel_leak", label = "ПРОТЕЧКА БАКА", labelEn = "FUEL LEAK" },
+    target_misfire   = { base = "misfire",   label = "ТРОИТ ДВИЖОК", labelEn = "MISFIRE" },
+    target_freeze    = { base = "freeze",    label = "СТОПОР", labelEn = "FREEZE" },
+    target_jump      = { base = "jump",      label = "ПРЫЖОК 2-3М", labelEn = "JUMP 2-3M" },
+    target_trampoline = { base = "trampoline", label = "ТРАМПЛИН", labelEn = "RAMP" },
+    target_break_panels = { base = "break_panels", label = "ОТВАЛ ПАНЕЛЕЙ", labelEn = "PANELS OFF" },
+    target_fire      = { base = "fire",      label = "ПОДЖОГ", labelEn = "FIRE" },
+    target_flat_tire = { base = "flat_tire", label = "ПРОКОЛ КОЛЕСА", labelEn = "FLAT TIRE" },
+    derby_steal      = { base = "score_steal", label = "ОТЖАТЬ ОЧКИ", labelEn = "STEAL POINTS" },
+    troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ", labelEn = "SUDDEN BOOST" },
 }
 local HARDCORE_PICKUPS = {
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
@@ -873,56 +955,61 @@ function freeRoam.onConfig(raw)
 end
 
 local DEBUFF_INFO = {
-    fuel_leak = { title = "ПРОТЕЧКА БАКА", desc = "Топливо вытекает на дорогу!" },
-    oil_burn  = { title = "МАСЛОЖОР",      desc = "Масло горит, температура быстро растёт!" },
-    overheat  = { title = "ПЕРЕГРЕВ",      desc = "Движок закипает!" },
-    high_fuel = { title = "ЖОР БЕНЗИНА",   desc = "При газе топливо улетает в 3 раза быстрее!" },
-    misfire   = { title = "ТРОИТ ДВИЖОК",  desc = "Пропуски зажигания, мотор дёргается!" },
+    fuel_leak = { title = "ПРОТЕЧКА БАКА", titleEn = "FUEL LEAK",
+        desc = "Топливо вытекает на дорогу!", descEn = "Fuel is leaking onto the road!" },
+    oil_burn  = { title = "МАСЛОЖОР", titleEn = "OIL BURN",
+        desc = "Масло горит, температура быстро растёт!", descEn = "Oil is burning, temperature climbs fast!" },
+    overheat  = { title = "ПЕРЕГРЕВ", titleEn = "OVERHEAT",
+        desc = "Движок закипает!", descEn = "The engine is boiling!" },
+    high_fuel = { title = "ЖОР БЕНЗИНА", titleEn = "FUEL GUZZLER",
+        desc = "При газе топливо улетает в 3 раза быстрее!", descEn = "Throttle burns fuel 3x faster!" },
+    misfire   = { title = "ТРОИТ ДВИЖОК", titleEn = "MISFIRE",
+        desc = "Пропуски зажигания, мотор дёргается!", descEn = "Ignition misses, the engine stutters!" },
 }
 
 local POWERUP_META = {
     -- Arcade buffs
-    boost           = { label = "НИТРО БУСТ",     color = ColorF(0.2, 0.6, 1.0, 0.55) },
-    shield          = { label = "ЩИТ (10с)",       color = ColorF(0.2, 0.95, 0.6, 0.55) },
-    time_bonus      = { label = "-5 СЕК",          color = ColorF(1.0, 0.85, 0.1, 0.55) },
-    freeze_leader   = { label = "СТОПОР ЛИДЕРА",   color = ColorF(0.55, 0.85, 1.0, 0.55) },
-    field_repair    = { label = "ПОЛЕВОЙ РЕМОНТ",  color = ColorF(0.3, 1.0, 0.3, 0.55) },
-    swap_car        = { label = "СВАП-РУЛЕТКА",    color = ColorF(0.85, 0.3, 1.0, 0.55) },
-    clear_penalties = { label = "СНЯТЬ ШТРАФЫ",    color = ColorF(0.95, 0.95, 0.95, 0.55) },
-    cigarette       = { label = "СИГАРЕТКА",       color = ColorF(0.7, 0.7, 0.7, 0.5) },
-    disco           = { label = "ДИСКОТЕКА",       color = ColorF(0.9, 0.2, 0.9, 0.55) },
-    confetti        = { label = "КОНФЕТТИ",        color = ColorF(1.0, 0.5, 0.8, 0.55) },
-    honk            = { label = "БИ-БИП",          color = ColorF(1.0, 0.8, 0.2, 0.55) },
+    boost           = { label = "НИТРО БУСТ",     labelEn = "NITRO BOOST",     color = ColorF(0.2, 0.6, 1.0, 0.55) },
+    shield          = { label = "ЩИТ (10с)",       labelEn = "SHIELD (10s)",       color = ColorF(0.2, 0.95, 0.6, 0.55) },
+    time_bonus      = { label = "-5 СЕК",          labelEn = "-5 SEC",          color = ColorF(1.0, 0.85, 0.1, 0.55) },
+    freeze_leader   = { label = "СТОПОР ЛИДЕРА",   labelEn = "FREEZE LEADER",   color = ColorF(0.55, 0.85, 1.0, 0.55) },
+    field_repair    = { label = "ПОЛЕВОЙ РЕМОНТ",  labelEn = "FIELD REPAIR",  color = ColorF(0.3, 1.0, 0.3, 0.55) },
+    swap_car        = { label = "СВАП-РУЛЕТКА",    labelEn = "CAR ROULETTE",    color = ColorF(0.85, 0.3, 1.0, 0.55) },
+    clear_penalties = { label = "СНЯТЬ ШТРАФЫ",    labelEn = "CLEAR PENALTIES",    color = ColorF(0.95, 0.95, 0.95, 0.55) },
+    cigarette       = { label = "СИГАРЕТКА",       labelEn = "CIGARETTE",       color = ColorF(0.7, 0.7, 0.7, 0.5) },
+    disco           = { label = "ДИСКОТЕКА",       labelEn = "DISCO",       color = ColorF(0.9, 0.2, 0.9, 0.55) },
+    confetti        = { label = "КОНФЕТТИ",        labelEn = "CONFETTI",        color = ColorF(1.0, 0.5, 0.8, 0.55) },
+    honk            = { label = "БИ-БИП",          labelEn = "BEEP",          color = ColorF(1.0, 0.8, 0.2, 0.55) },
     -- Hardcore debuffs
-    target_overheat  = { label = "ПОРЧА: ПЕРЕГРЕВ", color = ColorF(1.0, 0.2, 0.1, 0.6) },
-    target_fuel_leak = { label = "ПОРЧА: ТЕЧКА",    color = ColorF(0.9, 0.2, 0.2, 0.6) },
-    target_misfire   = { label = "ПОРЧА: ТРОИТ",    color = ColorF(0.8, 0.2, 0.5, 0.6) },
-    target_freeze    = { label = "ПОРЧА: СТОПОР",   color = ColorF(0.5, 0.8, 1.0, 0.6) },
-    target_jump      = { label = "ПОРЧА: ПРЫЖОК",   color = ColorF(0.4, 0.7, 1.0, 0.6) },
-    target_trampoline = { label = "ПОРЧА: ТРАМПЛИН", color = ColorF(0.3, 0.9, 0.8, 0.6) },
-    target_break_panels = { label = "ПОРЧА: ПАНЕЛИ", color = ColorF(0.8, 0.3, 0.2, 0.6) },
-    target_fire      = { label = "ПОРЧА: ПОДЖОГ",   color = ColorF(1.0, 0.35, 0.05, 0.7) },
-    target_flat_tire = { label = "ПОРЧА: ПРОКОЛ",   color = ColorF(0.75, 0.1, 0.1, 0.65) },
-    derby_rage       = { label = "ЯРОСТЬ x1.5",     color = ColorF(1.0, 0.25, 0.1, 0.65) },
-    derby_repair     = { label = "РЕМОНТНЫЙ ЩИТ",   color = ColorF(0.2, 0.95, 0.45, 0.6) },
-    derby_steal      = { label = "ОТЖАТЬ ОЧКИ",     color = ColorF(0.8, 0.2, 0.9, 0.65) },
-    derby_time       = { label = "+30 ОЧКОВ ВРЕМЕНИ", color = ColorF(1.0, 0.85, 0.1, 0.6) },
-    derby_armor      = { label = "БРОНЯ 12с",       color = ColorF(0.45, 0.75, 1.0, 0.65) },
-    troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",color = ColorF(0.3, 0.8, 1.0, 0.6) },
-    night            = { label = "НОЧЬ",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
-    jump             = { label = "ПРЫЖОК 2-3М",     color = ColorF(0.4, 0.65, 1.0, 0.6) },
-    trampoline       = { label = "ТРАМПЛИН 25°",    color = ColorF(0.3, 0.9, 0.8, 0.6) },
-    break_panels     = { label = "ОТВАЛ ПАНЕЛЕЙ",   color = ColorF(0.8, 0.4, 0.2, 0.6) },
-    refuel           = { label = "ДОЛИВ ТОПЛИВА",   color = ColorF(0.2, 0.9, 0.4, 0.55) },
-    fuel_leak       = { label = "ПРОТЕЧКА БАКА",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
-    oil_burn        = { label = "МАСЛОЖОР",        color = ColorF(0.85, 0.35, 0.05, 0.6) },
-    overheat        = { label = "ПЕРЕГРЕВ",        color = ColorF(1.0, 0.15, 0.05, 0.6) },
-    high_fuel       = { label = "ЖОР БЕНЗИНА",     color = ColorF(0.9, 0.45, 0.1, 0.6) },
-    misfire         = { label = "ТРОИТ ДВИЖОК",    color = ColorF(0.75, 0.15, 0.45, 0.6) },
-    flat_tire       = { label = "ПРОКОЛ КОЛЕСА",   color = ColorF(0.6, 0.1, 0.1, 0.6) },
-    fire            = { label = "ПОДЖОГ (10с)",    color = ColorF(1.0, 0.4, 0.05, 0.65) },
-    dynasty         = { label = "ДИНАСТИЯ",        color = ColorF(0.9, 0.65, 0.2, 0.7) },
-    mystery         = { label = "???",             color = ColorF(0.75, 0.4, 1.0, 0.7) },
+    target_overheat  = { label = "ПОРЧА: ПЕРЕГРЕВ", labelEn = "SABOTAGE: OVERHEAT", color = ColorF(1.0, 0.2, 0.1, 0.6) },
+    target_fuel_leak = { label = "ПОРЧА: ТЕЧКА",    labelEn = "SABOTAGE: LEAK",    color = ColorF(0.9, 0.2, 0.2, 0.6) },
+    target_misfire   = { label = "ПОРЧА: ТРОИТ",    labelEn = "SABOTAGE: MISFIRE",    color = ColorF(0.8, 0.2, 0.5, 0.6) },
+    target_freeze    = { label = "ПОРЧА: СТОПОР",   labelEn = "SABOTAGE: FREEZE",   color = ColorF(0.5, 0.8, 1.0, 0.6) },
+    target_jump      = { label = "ПОРЧА: ПРЫЖОК",   labelEn = "SABOTAGE: JUMP",   color = ColorF(0.4, 0.7, 1.0, 0.6) },
+    target_trampoline = { label = "ПОРЧА: ТРАМПЛИН", labelEn = "SABOTAGE: RAMP", color = ColorF(0.3, 0.9, 0.8, 0.6) },
+    target_break_panels = { label = "ПОРЧА: ПАНЕЛИ", labelEn = "SABOTAGE: PANELS", color = ColorF(0.8, 0.3, 0.2, 0.6) },
+    target_fire      = { label = "ПОРЧА: ПОДЖОГ",   labelEn = "SABOTAGE: FIRE",   color = ColorF(1.0, 0.35, 0.05, 0.7) },
+    target_flat_tire = { label = "ПОРЧА: ПРОКОЛ",   labelEn = "SABOTAGE: FLAT",   color = ColorF(0.75, 0.1, 0.1, 0.65) },
+    derby_rage       = { label = "ЯРОСТЬ x1.5",     labelEn = "RAGE x1.5",     color = ColorF(1.0, 0.25, 0.1, 0.65) },
+    derby_repair     = { label = "РЕМОНТНЫЙ ЩИТ",   labelEn = "REPAIR SHIELD",   color = ColorF(0.2, 0.95, 0.45, 0.6) },
+    derby_steal      = { label = "ОТЖАТЬ ОЧКИ",     labelEn = "STEAL POINTS",     color = ColorF(0.8, 0.2, 0.9, 0.65) },
+    derby_time       = { label = "+30 ОЧКОВ ВРЕМЕНИ", labelEn = "+30 TIME POINTS", color = ColorF(1.0, 0.85, 0.1, 0.6) },
+    derby_armor      = { label = "БРОНЯ 12с",       labelEn = "ARMOR 12s",       color = ColorF(0.45, 0.75, 1.0, 0.65) },
+    troll_boost      = { label = "ПОРЧА: УСКОРЕНИЕ",labelEn = "SABOTAGE: BOOST",color = ColorF(0.3, 0.8, 1.0, 0.6) },
+    night            = { label = "НОЧЬ",            labelEn = "NIGHT",            color = ColorF(0.1, 0.15, 0.35, 0.65) },
+    jump             = { label = "ПРЫЖОК 2-3М",     labelEn = "JUMP 2-3M",     color = ColorF(0.4, 0.65, 1.0, 0.6) },
+    trampoline       = { label = "ТРАМПЛИН 25°",    labelEn = "RAMP 25°",    color = ColorF(0.3, 0.9, 0.8, 0.6) },
+    break_panels     = { label = "ОТВАЛ ПАНЕЛЕЙ",   labelEn = "PANELS OFF",   color = ColorF(0.8, 0.4, 0.2, 0.6) },
+    refuel           = { label = "ДОЛИВ ТОПЛИВА",   labelEn = "REFUEL",   color = ColorF(0.2, 0.9, 0.4, 0.55) },
+    fuel_leak       = { label = "ПРОТЕЧКА БАКА",   labelEn = "FUEL LEAK",   color = ColorF(0.95, 0.2, 0.15, 0.6) },
+    oil_burn        = { label = "МАСЛОЖОР",        labelEn = "OIL BURN",        color = ColorF(0.85, 0.35, 0.05, 0.6) },
+    overheat        = { label = "ПЕРЕГРЕВ",        labelEn = "OVERHEAT",        color = ColorF(1.0, 0.15, 0.05, 0.6) },
+    high_fuel       = { label = "ЖОР БЕНЗИНА",     labelEn = "FUEL GUZZLER",     color = ColorF(0.9, 0.45, 0.1, 0.6) },
+    misfire         = { label = "ТРОИТ ДВИЖОК",    labelEn = "MISFIRE",    color = ColorF(0.75, 0.15, 0.45, 0.6) },
+    flat_tire       = { label = "ПРОКОЛ КОЛЕСА",   labelEn = "FLAT TIRE",   color = ColorF(0.6, 0.1, 0.1, 0.6) },
+    fire            = { label = "ПОДЖОГ (10с)",    labelEn = "FIRE (10s)",    color = ColorF(1.0, 0.4, 0.05, 0.65) },
+    dynasty         = { label = "ДИНАСТИЯ",        labelEn = "DYNASTY",        color = ColorF(0.9, 0.65, 0.2, 0.7) },
+    mystery         = { label = "???",             labelEn = "???",             color = ColorF(0.75, 0.4, 1.0, 0.7) },
 }
 
 -- Mystery sphere: the colour is random per orb and never reveals the effect.
@@ -1490,7 +1577,9 @@ local function applyTimedDebuff(kind, prefix, durationOverride)
     if not info then return end
     local duration = tonumber(durationOverride) or DEBUFF_DURATION[kind] or 15
     activeDebuffs[kind] = duration
-    notifyDebuff(info.title, (prefix or "") .. info.desc .. " (" .. duration .. " сек)")
+    local title = L(info.title, info.titleEn or info.title)
+    local desc = L(info.desc, info.descEn or info.desc)
+    notifyDebuff(title, (prefix or "") .. desc .. " (" .. duration .. L(" сек)", " s)"))
 end
 
 local function deflatePlayerTire()
@@ -1545,13 +1634,15 @@ local function applyPowerup(pu)
         pcall(function()
             guihooks.trigger("KunetskaMystery", { show = true, duration = M._mysterySoundDuration or 5.0 })
         end)
-        showToast("???", "Колесо судьбы крутится... Что выпадет?", "info", 5)
+        showToast("???", L("Колесо судьбы крутится... Что выпадет?", "The wheel of fate spins... what will you get?"), "info", 5)
         return
     end
     local targetInfo = TARGET_PICKUPS[pu.type]
     if targetInfo then
         playEventSound("powerup")
-        showToast("ПОДЛОЖИЛ СВИНЬЮ!", targetInfo.label .. " — цель выбирает сервер.", "warning", 4)
+        showToast(L("ПОДЛОЖИЛ СВИНЬЮ!", "YOU SET A TRAP!"),
+            L(targetInfo.label .. " — цель выбирает сервер.", (targetInfo.labelEn or targetInfo.label) .. " — the server picks the target."),
+            "warning", 4)
         if TriggerServerEvent then
             if pu.froam then
                 TriggerServerEvent("ke_froam_sabotage", pu.type)
@@ -1560,24 +1651,24 @@ local function applyPowerup(pu)
             end
         else
             -- No multiplayer event available: harmless fallback.
-            showToast("НЕКОМУ ПАКОСТИТЬ", "Ты один на сервере.", "info", 3)
+            showToast(L("НЕКОМУ ПАКОСТИТЬ", "NOBODY TO PRANK"), L("Ты один на сервере.", "You are alone on the server."), "info", 3)
         end
         return
     elseif pu.type == "cigarette" then
         jokeEffects.cigarette = 20
-        showToast("СИГАРЕТКА!", "Машина дымит как паровоз 20 сек. На скорость не влияет.", "info", 4)
+        showToast(L("СИГАРЕТКА!", "CIGARETTE!"), L("Машина дымит как паровоз 20 сек. На скорость не влияет.", "The car smokes like a train for 20 s. No effect on speed."), "info", 4)
         return
     elseif pu.type == "disco" then
         jokeEffects.disco = 15
-        showToast("ДИСКОТЕКА!", "Машина светится всеми цветами 15 сек.", "info", 4)
+        showToast(L("ДИСКОТЕКА!", "DISCO!"), L("Машина светится всеми цветами 15 сек.", "The car glows in all colours for 15 s."), "info", 4)
         return
     elseif pu.type == "confetti" then
         jokeEffects.confetti = 12
-        showToast("КОНФЕТТИ!", "Салют из машины на 12 сек.", "info", 4)
+        showToast(L("КОНФЕТТИ!", "CONFETTI!"), L("Салют из машины на 12 сек.", "Fireworks from the car for 12 s."), "info", 4)
         return
     elseif pu.type == "honk" then
         playEventSound("powerup")
-        showToast("БИ-БИП!", "Просто би-бип. Ни на что не влияет.", "info", 3)
+        showToast(L("БИ-БИП!", "BEEP!"), L("Просто би-бип. Ни на что не влияет.", "Just a beep. No effect."), "info", 3)
         return
     elseif pu.type == "night" then
         playEventSound("penalty")
@@ -1587,13 +1678,13 @@ local function applyPowerup(pu)
             -- work without the optional audio, and the toast must not promise
             -- a track that is not installed.
             if M._hasNightTrack and M._hasNightTrack() then
-                showToast("НОЧЬ!", "Локальный трек на 25 сек. Небо не меняется.", "info", 5)
+                showToast(L("НОЧЬ!", "NIGHT!"), L("Локальный трек на 25 сек. Небо не меняется.", "A local track for 25 s. The sky does not change."), "info", 5)
             else
-                showToast("НОЧЬ!", "Трека нет: без музыки. Небо не меняется.", "info", 5)
+                showToast(L("НОЧЬ!", "NIGHT!"), L("Трека нет: без музыки. Небо не меняется.", "No track installed: silent. The sky does not change."), "info", 5)
             end
             startNightTrack(25)
         else
-            showToast("НОЧЬ!", "Сервер переводит трассу на ночное время на 20-30 сек.", "warning", 5)
+            showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
             -- The server broadcasts ke_night_track to every client, so the
             -- caller only starts the track locally in single-player.
             if TriggerServerEvent then
@@ -1610,16 +1701,16 @@ local function applyPowerup(pu)
             -- Audio-only in free roam: the server does not move the time of
             -- day for a local bubble, so never promise an evening sky.
             if hasDynastyTrack then
-                showToast("ДИНАСТИЯ!", "Локальный трек «ДИНАСТИЯ» на 22 сек. Небо не меняется.", "info", 4)
+                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Локальный трек «ДИНАСТИЯ» на 22 сек. Небо не меняется.", "Local DYNASTY track for 22 s. The sky does not change."), "info", 4)
             else
-                showToast("ДИНАСТИЯ!", "Трека нет: без музыки. Небо не меняется.", "info", 4)
+                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Трека нет: без музыки. Небо не меняется.", "No track installed: silent. The sky does not change."), "info", 4)
             end
             if M.onDynastyTrack then M.onDynastyTrack("22") end
         else
             if hasDynastyTrack then
-                showToast("ДИНАСТИЯ!", "Вечер на трассе и трек «ДИНАСТИЯ».", "success", 4)
+                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)
             else
-                showToast("ДИНАСТИЯ!", "Вечер на трассе. Трек не установлен.", "success", 4)
+                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе. Трек не установлен.", "Evening on the track. Track not installed."), "success", 4)
             end
             if TriggerServerEvent then
                 TriggerServerEvent("ke_powerup", "dynasty")
@@ -1631,61 +1722,61 @@ local function applyPowerup(pu)
     elseif pu.type == "jump" then
         local h = 2.0 + math.random() * 1.0
         playEventSound("penalty")
-        showToast("ПРЫЖОК!", "Машину подкинуло на ~2-3 метра!", "warning", 4)
+        showToast(L("ПРЫЖОК!", "JUMP!"), L("Машину подкинуло на ~2-3 метра!", "The car was launched ~2-3 m up!"), "warning", 4)
         launchCar(h)
         return
     elseif pu.type == "trampoline" then
         playEventSound("penalty")
-        showToast("ТРАМПЛИН!", "Машину запустило под 25° вверх!", "warning", 4)
+        showToast(L("ТРАМПЛИН!", "RAMP!"), L("Машину запустило под 25° вверх!", "The car was launched at 25° upward!"), "warning", 4)
         trampolineLaunch()
         return
     elseif pu.type == "break_panels" then
         playEventSound("penalty")
-        showToast("ОТВАЛ ПАНЕЛЕЙ!", "Двери, капот и багажник улетели, но подвеска цела!", "warning", 5)
+        showToast(L("ОТВАЛ ПАНЕЛЕЙ!", "PANELS OFF!"), L("Двери, капот и багажник улетели, но подвеска цела!", "Doors, hood and trunk flew off, the suspension is fine!"), "warning", 5)
         breakPanels()
         return
     elseif pu.type == "refuel" then
         playEventSound("powerup")
-        showToast("ДОЛИВ ТОПЛИВА!", "Бак заполнен под пробку.", "success", 4)
+        showToast(L("ДОЛИВ ТОПЛИВА!", "REFUELED!"), L("Бак заполнен под пробку.", "The tank is filled to the brim."), "success", 4)
         refuelCar()
         return
     elseif pu.type == "derby_rage" then
         playEventSound("powerup")
-        showToast("ЯРОСТЬ!", "Очки за таран x1.5 на 12 сек.", "success", 4)
+        showToast(L("ЯРОСТЬ!", "RAGE!"), L("Очки за таран x1.5 на 12 сек.", "Ramming score x1.5 for 12 s."), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_rage") end
         return
     elseif pu.type == "derby_repair" then
         playEventSound("powerup")
-        showToast("РЕМОНТНЫЙ ЩИТ!", "Следующая замена деталей / ресет — без штрафа.", "info", 4)
+        showToast(L("РЕМОНТНЫЙ ЩИТ!", "REPAIR SHIELD!"), L("Следующая замена деталей / ресет — без штрафа.", "The next parts swap / reset has no penalty."), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_repair") end
         return
     elseif pu.type == "derby_time" then
         playEventSound("powerup")
-        showToast("ХРОНО-БОНУС!", "+30 к очкам времени на финише.", "success", 4)
+        showToast(L("ХРОНО-БОНУС!", "CHRONO BONUS!"), L("+30 к очкам времени на финише.", "+30 time points at the finish."), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_time") end
         return
     elseif pu.type == "derby_armor" then
         playEventSound("powerup")
-        showToast("БРОНЯ!", "12 сек диверсии не проходят.", "info", 4)
+        showToast(L("БРОНЯ!", "ARMOR!"), L("12 сек диверсии не проходят.", "Sabotage is blocked for 12 s."), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_armor") end
         return
     elseif DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
         return
     elseif pu.type == "flat_tire" then
-        notifyDebuff("ПРОКОЛ КОЛЕСА", "Минус одно колесо!")
+        notifyDebuff(L("ПРОКОЛ КОЛЕСА", "FLAT TIRE"), L("Минус одно колесо!", "One wheel is flat!"))
         deflatePlayerTire()
         return
     elseif pu.type == "fire" then
         fireTimeLeft = FIRE_DURATION
         setPlayerVehicleFire(true)
-        notifyDebuff("ПОДЖОГ", "Машина горит! Потухнет сама через " .. FIRE_DURATION .. " сек.")
+        notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Машина горит! Потухнет сама через " .. FIRE_DURATION .. " сек.", "The car is on fire! It burns out in " .. FIRE_DURATION .. " s."))
         return
     end
     playEventSound("powerup")
     if pu.type == "boost" then
         local impulse = 16
-        showToast("НИТРО БУСТ!", "Ускорение +55 км/ч!", "success", 3)
+        showToast(L("НИТРО БУСТ!", "NITRO BOOST!"), L("Ускорение +55 км/ч!", "+55 km/h!"), "success", 3)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -1700,26 +1791,26 @@ local function applyPowerup(pu)
         end)
     elseif pu.type == "shield" then
         shieldTimer = 10.0
-        showToast("ЩИТ АКТИВИРОВАН!",
-            "10 сек: блок саботажа + первый таран не даёт очков", "info", 4)
+        showToast(L("ЩИТ АКТИВИРОВАН!", "SHIELD ACTIVE!"),
+            L("10 сек: блок саботажа + первый таран не даёт очков", "10 s: blocks sabotage + the first ram scores nothing"), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "shield") end
     elseif pu.type == "time_bonus" then
         if derbyMode then
-            showToast("БОНУС ВРЕМЕНИ!", "+5 очков времени в дерби!", "success", 4)
+            showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("+5 очков времени в дерби!", "+5 time points in the derby!"), "success", 4)
         else
-            showToast("БОНУС ВРЕМЕНИ!", "-5 секунд к итогу заезда!", "success", 4)
+            showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("-5 секунд к итогу заезда!", "-5 seconds off the race result!"), "success", 4)
         end
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "time_bonus") end
     elseif pu.type == "freeze_leader" then
-        showToast("СТОПОР ЛИДЕРА!", "Лидер гонки заморожен на 2 сек!", "info", 4)
+        showToast(L("СТОПОР ЛИДЕРА!", "LEADER FREEZE!"), L("Лидер гонки заморожен на 2 сек!", "The race leader is frozen for 2 s!"), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "freeze_leader") end
     elseif pu.type == "field_repair" then
         local gb = tostring(M._gearboxType or "")
         local isAuto = (gb == "automaticGearbox" or gb == "cvtGearbox" or gb == "dctGearbox")
         if isAuto then
-            showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена, передача сохранена, скорость возвращена.", "success", 4)
+            showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, передача сохранена, скорость возвращена.", "Car repaired, gear kept, speed restored."), "success", 4)
         else
-            showToast("ПОЛЕВОЙ РЕМОНТ!", "Машина починена, нейтраль, скорость возвращена.", "success", 4)
+            showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, нейтраль, скорость возвращена.", "Car repaired, neutral, speed restored."), "success", 4)
         end
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "field_repair") end
         pcall(function()
@@ -1751,10 +1842,10 @@ local function applyPowerup(pu)
             end
         end)
     elseif pu.type == "swap_car" then
-        showToast("СВАП-РУЛЕТКА!", "Меняем твою тачку на случайную!", "warning", 4)
+        showToast(L("СВАП-РУЛЕТКА!", "CAR ROULETTE!"), L("Меняем твою тачку на случайную!", "Swapping your car for a random one!"), "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "swap_car") end
     elseif pu.type == "clear_penalties" then
-        showToast("СНЯТИЕ ШТРАФОВ!", "Все накопленные штрафы обнулены!", "success", 4)
+        showToast(L("СНЯТИЕ ШТРАФОВ!", "PENALTIES CLEARED!"), L("Все накопленные штрафы обнулены!", "All accumulated penalties are cleared!"), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "clear_penalties") end
     end
 end
@@ -1822,15 +1913,15 @@ function freeRoam.onAction(raw)
     if action == "confetti_all" then
         jokeEffects.confetti = 12
         playEventSound("powerup")
-        showToast("КОНФЕТТИ!", "Прикол из дашборда", "info", 3)
+        showToast(L("КОНФЕТТИ!", "CONFETTI!"), L("Прикол из дашборда", "A prank from the dashboard"), "info", 3)
     elseif action == "disco_all" then
         jokeEffects.disco = 15
         jokeEffects.confetti = 10
         playEventSound("powerup")
-        showToast("ДИСКОТЕКА!", "Прикол из дашборда", "info", 3)
+        showToast(L("ДИСКОТЕКА!", "DISCO!"), L("Прикол из дашборда", "A prank from the dashboard"), "info", 3)
     elseif action == "jump_all" then
         playEventSound("penalty")
-        showToast("ПОДБРОСИЛО!", "Прикол из дашборда", "warning", 3)
+        showToast(L("ПОДБРОСИЛО!", "AIRBORNE!"), L("Прикол из дашборда", "A prank from the dashboard"), "warning", 3)
         launchCar(2.5)
     end
 end
@@ -1844,7 +1935,8 @@ local function maybeApplyDistanceDebuff()
     if raceDistance < nextDebuffDistance then return end
 
     local kind = HARDCORE_DEBUFFS[math.random(1, #HARDCORE_DEBUFFS)]
-    applyTimedDebuff(kind, string.format("На %d м дистанции: ", math.floor(raceDistance)))
+    applyTimedDebuff(kind, L(string.format("На %d м дистанции: ", math.floor(raceDistance)),
+        string.format("At %d m: ", math.floor(raceDistance))))
     nextDebuffDistance = raceDistance + 1200 + math.random(0, 1200)
 end
 
@@ -1853,20 +1945,20 @@ local function onFreezeTemp(secStr)
     tempFreezeTimer = sec
     setVehicleFreeze(true)
     playEventSound("penalty")
-    showToast("СТОПОР!", "Машина остановлена на " .. tostring(sec) .. " сек!", "warning", sec + 1)
+    showToast(L("СТОПОР!", "FREEZE!"), L("Машина остановлена на " .. tostring(sec) .. " сек!", "The car is stopped for " .. tostring(sec) .. " s!"), "warning", sec + 1)
 end
 
 local function onTargetDebuff(raw)
     if shieldTimer > 0 then
         playEventSound("powerup")
-        showToast("ЩИТ ВЫДЕРЖАЛ", "Порча не прошла.", "info", 3)
+        showToast(L("ЩИТ ВЫДЕРЖАЛ", "SHIELD HELD"), L("Порча не прошла.", "The sabotage was blocked."), "info", 3)
         return
     end
     local kind, dur = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     kind = tostring(kind or "")
     if kind == "boost" then
         playEventSound("penalty")
-        showToast("ВНЕЗАПНОЕ УСКОРЕНИЕ!", "Кто-то подтолкнул твою машину вперёд!", "warning", 4)
+        showToast(L("ВНЕЗАПНОЕ УСКОРЕНИЕ!", "SUDDEN BOOST!"), L("Кто-то подтолкнул твою машину вперёд!", "Someone pushed your car forward!"), "warning", 4)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -1883,39 +1975,40 @@ local function onTargetDebuff(raw)
     elseif kind == "jump" then
         local h = 2.0 + math.random() * 1.0
         playEventSound("penalty")
-        showToast("ТЕБЯ ПОДКИНУЛО!", "Прыжок на ~2-3 метра!", "warning", 4)
+        showToast(L("ТЕБЯ ПОДКИНУЛО!", "YOU WERE LAUNCHED!"), L("Прыжок на ~2-3 метра!", "A ~2-3 m jump!"), "warning", 4)
         launchCar(h)
     elseif kind == "trampoline" then
         playEventSound("penalty")
-        showToast("ТЕБЯ ЗАПУСТИЛИ С ТРАМПЛИНА!", "Ускорение под 25° вверх!", "warning", 4)
+        showToast(L("ТЕБЯ ЗАПУСТИЛИ С ТРАМПЛИНА!", "YOU WERE LAUNCHED OFF A RAMP!"), L("Ускорение под 25° вверх!", "25° launch upward!"), "warning", 4)
         trampolineLaunch()
     elseif kind == "break_panels" then
         playEventSound("penalty")
-        showToast("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "Двери, капот и багажник улетели!", "warning", 5)
+        showToast(L("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "YOUR PANELS WERE TORN OFF!"), L("Двери, капот и багажник улетели!", "Doors, hood and trunk flew off!"), "warning", 5)
         breakPanels()
     elseif kind == "score_steal" then
         local n = tonumber(dur) or 0
         playEventSound("penalty")
-        showToast("ОЧКИ ОТЖАТЫ!", "Соперник отжал у тебя " .. n .. " очков!", "warning", 4)
+        showToast(L("ОЧКИ ОТЖАТЫ!", "POINTS STOLEN!"), L("Соперник отжал у тебя " .. n .. " очков!", "A rival stole " .. n .. " points from you!"), "warning", 4)
     elseif kind == "fire" then
         local durSec = tonumber(dur)
         if not durSec or durSec < 2 then durSec = FIRE_DURATION end
         fireTimeLeft = durSec
         setPlayerVehicleFire(true)
-        notifyDebuff("ПОДЖОГ", "Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.")
+        notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.", "Someone set your car on fire! It burns out in " .. durSec .. " s."))
     elseif kind == "flat_tire" then
         deflatePlayerTire()
-        notifyDebuff("ПРОКОЛ КОЛЕСА", "Кто-то проколол тебе колесо!")
+        notifyDebuff(L("ПРОКОЛ КОЛЕСА", "FLAT TIRE"), L("Кто-то проколол тебе колесо!", "Someone flattened your tire!"))
     else
-        applyTimedDebuff(kind, "ТЕБЕ ПОДЛОЖИЛИ: ", tonumber(dur))
+        applyTimedDebuff(kind, L("ТЕБЕ ПОДЛОЖИЛИ: ", "SABOTAGE: "), tonumber(dur))
     end
 end
 
 local function onShieldBreak(attackerName)
     shieldTimer = 0
     playEventSound("powerup")
-    showToast("ЩИТ ВЫДЕРЖАЛ ТАРАН",
-        "Удар " .. tostring(attackerName or "соперника") .. " не принёс очков. Щит спал.",
+    showToast(L("ЩИТ ВЫДЕРЖАЛ ТАРАН", "SHIELD ABSORBED THE RAM"),
+        L("Удар " .. tostring(attackerName or "соперника") .. " не принёс очков. Щит спал.",
+            "The hit from " .. tostring(attackerName or "a rival") .. " scored nothing. The shield is gone."),
         "info", 5)
 end
 
@@ -1923,9 +2016,9 @@ local function onShieldBlocked(targetName)
     playEventSound("penalty")
     local name = tostring(targetName or "")
     local text = (name ~= "")
-        and ("Атака по " .. name .. " не прошла — щит выдержал.")
-        or "Атака не прошла — цель под щитом."
-    showToast("ЩИТ СОПЕРНИКА", text, "warning", 4)
+        and L("Атака по " .. name .. " не прошла — щит выдержал.", "The attack on " .. name .. " failed — the shield held.")
+        or L("Атака не прошла — цель под щитом.", "The attack failed — the target is shielded.")
+    showToast(L("ЩИТ СОПЕРНИКА", "RIVAL SHIELD"), text, "warning", 4)
 end
 
 local pendingSwap = nil
@@ -2157,8 +2250,8 @@ function M.onTotalled(reason)
     clearMarkers()
     stopRaceMusic()
     playEventSound("disq")
-    local msg = tostring(reason or "Поломан двигатель / кардан / полуоси!")
-    showToast("ВЫБЫТИЕ (DNF)", msg, "error", 6)
+    local msg = tostring(reason or L("Поломан двигатель / кардан / полуоси!", "Engine / driveshaft / axle broken!"))
+    showToast(L("ВЫБЫТИЕ (DNF)", "RETIRED (DNF)"), msg, "error", 6)
     if TriggerServerEvent then
         TriggerServerEvent("ke_dnf", msg)
     end
@@ -2232,8 +2325,16 @@ function M.reportBrokenTick(isBroken, reason, detail)
             brokenStrikes = 0
             local r = tostring(reason or "")
             if r == "" then r = "двигатель / кардан / полуоси" end
+            local rText = r
+            if r == "двигатель" then
+                rText = L("двигатель", "engine")
+            elseif r == "кардан/полуось" then
+                rText = L("кардан/полуось", "driveshaft/axle")
+            elseif r == "двигатель / кардан / полуоси" then
+                rText = L("двигатель / кардан / полуоси", "engine / driveshaft / axle")
+            end
             local extra = (detail and detail ~= "") and (" (" .. tostring(detail) .. ")") or ""
-            M.onTotalled("Сломан " .. r .. extra .. "!")
+            M.onTotalled(L("Сломан " .. rText .. extra .. "!", "Broken " .. rText .. extra .. "!"))
         end
     else
         brokenStrikes = 0
@@ -2512,7 +2613,7 @@ end
 M._configDisplayName = function(model, cfgKey)
     local key = tostring(cfgKey or "")
     if key == "" then return "" end
-    if key == "__random__" then return "случайный" end
+    if key == "__random__" then return L("случайный", "random") end
     local ok, modelData = pcall(function()
         return core_vehicles and core_vehicles.getModel and core_vehicles.getModel(model)
     end)
@@ -2905,7 +3006,7 @@ local function onPickRandomFinish(rawData)
         local src = M._originSource or "unknown"
         if not origin or src == "none" then
             reply("NONE", "no origin", 0, "origin=" .. src)
-            showMsg("Не удалось определить позицию для случайного финиша.", 4)
+            showMsg(L("Не удалось определить позицию для случайного финиша.", "Could not determine a position for the random finish."), 4)
             return
         end
         local mode, minDist, maxDist = "auto", 700, 3200
@@ -2986,12 +3087,12 @@ local function onPickRandomFinish(rawData)
         reply(string.format("%.2f|%.2f|%.2f|%s",
             origin.x, origin.y, origin.z, "текущая позиция (нет дорог)"),
             "origin fallback", 0, detail)
-        showMsg("Рядом нет дорог — финиш поставлен на текущую позицию.", 4)
+        showMsg(L("Рядом нет дорог — финиш поставлен на текущую позицию.", "No roads nearby — the finish is placed at the current position."), 4)
     end)
 
     if not ok then
         reply("NONE", "error", 0, tostring(err))
-        showMsg("Ошибка выбора финиша — сервер стартует с текущей точкой.", 4)
+        showMsg(L("Ошибка выбора финиша — сервер стартует с текущей точкой.", "Finish pick failed — the server starts from the current point."), 4)
     elseif not answered then
         reply("NONE", "no decision", 0, "picker ended without a point")
     end
@@ -3323,6 +3424,68 @@ local function updateLeaderboardHud(dt)
     end
 end
 
+-- ================= /ke SETTINGS BRIDGE =================
+-- `/ke` typed in BeamMP chat toggles the HUD settings popover on this client.
+-- BeamMP fires ChatMessageSent locally for our own message, so no server round
+-- trip is needed. A server relay may also call "ke_ui_command".
+function M.ke_ui_command(raw)
+    local text = tostring(raw or ""):lower():match("^%s*(.-)%s*$")
+    if text ~= "/ke" and not text:match("^/ke%s") then return end
+    local sub = text:match("^/ke%s+(%a+)")
+    local action = "toggle"
+    if sub == "compact" then action = "compact"
+    elseif sub == "reset" then action = "reset"
+    elseif sub == "en" or sub == "ru" then
+        action = "lang"
+        ke_uiSetLanguage(sub)
+    elseif sub and sub ~= "" then
+        return
+    end
+    if action == "toggle" then
+        M.ui.settingsOpen = not M.ui.settingsOpen
+        action = M.ui.settingsOpen and "open" or "close"
+    elseif action == "reset" then
+        M.ui.settingsOpen = false
+    end
+    -- The HUD is auto-added during a race; /ke in the lobby should still work
+    -- once the app mounts.
+    if action == "open" then queueLeaderboardHud(true) end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaUiCommand", { action = action, lang = M.ui.lang or "" })
+        end
+    end)
+end
+M.ke_ui_command = M.ke_ui_command
+
+function ke_uiCommand(raw)
+    return M.ke_ui_command(raw)
+end
+M.ke_uiCommand = ke_uiCommand
+
+-- Local chat hook: "/ke", "/ke compact", "/ke reset", "/ke en|ru".
+local function onChatSent(raw)
+    local text = tostring(raw or "")
+    local msg = text:match("^C:[^:]*:%s*(.-)%s*$")
+    if not msg then return end
+    if msg == "/ke" or msg:match("^/ke%s") then
+        M.ke_ui_command(msg)
+    end
+end
+
+-- A HUD that mounts late restores the language and an open settings popover.
+function ke_uiHudReady()
+    M._emitLanguage()
+    if M.ui.settingsOpen then
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaUiCommand", { action = "open", lang = M.ui.lang or "" })
+            end
+        end)
+    end
+end
+M.ke_uiHudReady = ke_uiHudReady
+
 -- ================= POWER CLASS / RACE INTRO =================
 -- Forza-style power classes used by the centre HUD intro. Keep these
 -- thresholds in sync with the dashboard (D<=100, C<=200, B<=300, A<=500,
@@ -3594,7 +3757,7 @@ local function onPrepare(rawData)
             hp = hp,
             classKey = cls.key,
             classLabel = cls.label,
-            modeLabel = (mode == "derby") and "ДЕРБИ" or "ЗАЕЗД",
+            modeLabel = (mode == "derby") and L("ДЕРБИ", "DERBY") or L("ЗАЕЗД", "RACE"),
         }
         raceIntroVisible = true
         pushRaceIntro()
@@ -3652,13 +3815,13 @@ local function onPrepare(rawData)
             clearPowerups()
         end
         playEventSound("prepare")
-        local repTxt = allowRepair and "Ремонт разрешён" or "Ремонт ЗАПРЕЩЁН!"
-        showMsg("Заезд! Тачка: " .. tostring(carName) .. " | " .. repTxt, 5)
+        local repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
+        showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
         queueLeaderboardHud(true)
     else
         clearMarkers()
         playEventSound("prepare")
-        showMsg("Рулетка! Всем выпало: " .. tostring(carName), 5)
+        showMsg(L("Рулетка! Всем выпало: ", "Roulette! Everyone got: ") .. tostring(carName), 5)
     end
 end
 
@@ -3687,7 +3850,9 @@ local function onCountdown(val)
         lastDistancePos = nil
         nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
-        showMsg(checkpointsEnabled and "ПОГНАЛИ! Следующий чекпоинт на синем луче!" or "ПОГНАЛИ! Едем к зелёному лучу!", 4)
+        showMsg(checkpointsEnabled
+            and L("ПОГНАЛИ! Следующий чекпоинт на синем луче!", "GO! The next checkpoint is on the blue beam!")
+            or L("ПОГНАЛИ! Едем к зелёному лучу!", "GO! Head for the green beam!"), 4)
         hideRaceIntro()
         pushRaceCountdown("GO")
         if lastPreparedMode == "race" or lastPreparedMode == "derby" then
@@ -3703,7 +3868,7 @@ local function onCountdown(val)
         else
             -- Re-send every tick: the HUD app may have mounted after ke_prepare.
             if raceIntroVisible then pushRaceIntro() end
-            showMsg("Старт через " .. tostring(val) .. "...", 1.2)
+            showMsg(L("Старт через ", "Start in ") .. tostring(val) .. "...", 1.2)
         end
     end
 end
@@ -3742,22 +3907,24 @@ local function onDisq(reason)
         pushRaceResult(false)
     end
     playEventSound("disq")
-    showToast("ДИСКВАЛИФИКАЦИЯ", tostring(reason or "Вы сняты с заезда!"), "error", 6)
+    showToast(L("ДИСКВАЛИФИКАЦИЯ", "DISQUALIFIED"), tostring(reason or L("Вы сняты с заезда!", "You were removed from the race!")), "error", 6)
 end
 
 local function onPenalty(reason)
     playEventSound("penalty")
-    showToast("ШТРАФ!", tostring(reason or "Столкновение с игроком!"), "warning", 5)
+    showToast(L("ШТРАФ!", "PENALTY!"), tostring(reason or L("Столкновение с игроком!", "Collision with a player!")), "warning", 5)
 end
 
 local function onReqPos()
     local veh = be and be:getPlayerVehicle(0)
     if not veh then
-        showMsg("Сядь в машину, чтобы поставить финиш!", 4)
+        showMsg(L("Сядь в машину, чтобы поставить финиш!", "Get in a car to place the finish!"), 4)
         return
     end
     local pos = veh:getPosition()
     if pos and TriggerServerEvent then
+        -- Keep the "вручную" token: the server uses it to tell a manual finish
+        -- from a random pick, so this label is protocol, not UI copy.
         TriggerServerEvent("ke_send_pos", string.format("%.2f|%.2f|%.2f|вручную", pos.x, pos.y, pos.z))
     end
 end
@@ -3783,7 +3950,7 @@ local function onRadarsSync(rawData)
         if id and x and y and z then
             radars[#radars + 1] = {
                 id = id,
-                name = (name ~= "" and name or ("Камера #" .. id)),
+                name = (name ~= "" and name or (L("Камера #", "Camera #") .. id)),
                 pos = vec3(x, y, z),
                 top = vec3(x, y, z + 8),
                 radius = rad or 18
@@ -3860,12 +4027,12 @@ end
 local function onReqRadarPos(radarName)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then
-        showMsg("Сядь в машину, чтобы поставить радар!", 4)
+        showMsg(L("Сядь в машину, чтобы поставить радар!", "Get in a car to place a radar!"), 4)
         return
     end
     local pos = veh:getPosition()
     if pos and TriggerServerEvent then
-        TriggerServerEvent("ke_add_radar_pos", string.format("%s|%.2f|%.2f|%.2f", tostring(radarName or "Камера"), pos.x, pos.y, pos.z))
+        TriggerServerEvent("ke_add_radar_pos", string.format("%s|%.2f|%.2f|%.2f", tostring(radarName or L("Камера", "Camera")), pos.x, pos.y, pos.z))
     end
 end
 
@@ -4012,7 +4179,7 @@ local function onPotatoSync(rawData)
     local prevMe = potatoState and potatoState.isMe
     potatoState = {
         isMe = isMe,
-        name = tName or "Игрок",
+        name = tName or L("Игрок", "Player"),
         -- The server sends 0,0,0 before the holder reports an arena position.
         -- Do not treat world origin as a real potato position.
         pos = ((x ~= 0) or (y ~= 0) or (z ~= 0)) and vec3(x, y, z) or nil,
@@ -4021,13 +4188,13 @@ local function onPotatoSync(rawData)
     if announced == "1" then
         playEventSound(isMe and "penalty" or "prepare")
         if isMe then
-            showToast("У ТЕБЯ КАРТОШКА!", "Догони и коснись любого игрока за " .. tostring(math.floor(potatoState.timeLeft)) .. "с!", "error", 5)
+            showToast(L("У ТЕБЯ КАРТОШКА!", "YOU HAVE THE POTATO!"), L("Догони и коснись любого игрока за " .. tostring(math.floor(potatoState.timeLeft)) .. "с!", "Chase and touch any player within " .. tostring(math.floor(potatoState.timeLeft)) .. " s!"), "error", 5)
         else
-            showToast("ГОРЯЧАЯ КАРТОШКА!", "Цель: " .. tostring(potatoState.name) .. " (" .. tostring(math.floor(potatoState.timeLeft)) .. "с)", "info", 4)
+            showToast(L("ГОРЯЧАЯ КАРТОШКА!", "HOT POTATO!"), L("Цель: ", "Target: ") .. tostring(potatoState.name) .. " (" .. tostring(math.floor(potatoState.timeLeft)) .. L("с)", "s)"), "info", 4)
         end
     elseif isMe and not prevMe then
         playEventSound("penalty")
-        showToast("ТЕБЕ ПЕРЕДАЛИ КАРТОШКУ!", "Избавься от неё!", "error", 4)
+        showToast(L("ТЕБЕ ПЕРЕДАЛИ КАРТОШКУ!", "THE POTATO WAS PASSED TO YOU!"), L("Избавься от неё!", "Get rid of it!"), "error", 4)
     end
 end
 
@@ -4037,7 +4204,7 @@ local function onPotatoStop(msg)
     potatoOutCooldown = 0
     potatoArenaReqUntil = 0
     if msg and msg ~= "" then
-        showToast("Горячая картошка", tostring(msg), "info", 4)
+        showToast(L("Горячая картошка", "Hot potato"), tostring(msg), "info", 4)
     end
 end
 
@@ -4046,7 +4213,7 @@ local function onPotatoBoom(msg)
     pendingPotatoTp = nil
     potatoOutCooldown = 0
     playEventSound("disq")
-    showToast("БУМ! КАРТОШКА ВЗОРВАЛАСЬ!", tostring(msg or "Ты не успел передать картошку!"), "error", 6)
+    showToast(L("БУМ! КАРТОШКА ВЗОРВАЛАСЬ!", "BOOM! THE POTATO EXPLODED!"), tostring(msg or L("Ты не успел передать картошку!", "You did not pass the potato in time!")), "error", 6)
     pcall(function()
         local veh = be and be:getPlayerVehicle(0)
         if veh then
@@ -4106,8 +4273,9 @@ local function enforcePotatoArena(myPos)
     tempFreezeTimer = 2.5
     setVehicleFreeze(true)
     doTeleportToGrid(pendingPotatoTp)
-    showToast("ГОРЯЧАЯ КАРТОШКА",
-        string.format("Нельзя отъезжать от картошки дальше %d м!", POTATO_MAX_DIST),
+    showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"),
+        L(string.format("Нельзя отъезжать от картошки дальше %d м!", POTATO_MAX_DIST),
+            string.format("Do not move further than %d m from the potato!", POTATO_MAX_DIST)),
         "warning", 4)
     return true
 end
@@ -4165,7 +4333,7 @@ local function updatePotatoTeleport(dt)
     if potatoArenaReqUntil > 0 then
         if os.time() > potatoArenaReqUntil then
             potatoArenaReqUntil = 0
-            showToast("ГОРЯЧАЯ КАРТОШКА", "Сядь в машину, чтобы игра началась!", "warning", 4)
+            showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L("Сядь в машину, чтобы игра началась!", "Get in a car to start the game!"), "warning", 4)
         else
             potatoArenaReqTimer = potatoArenaReqTimer + dt
             if potatoArenaReqTimer >= 0.5 then
@@ -4202,7 +4370,7 @@ local function onPotatoReqArena()
     potatoArenaReqUntil = os.time() + 12
     potatoArenaReqTimer = 0
     if not sendPotatoArena() then
-        showToast("ГОРЯЧАЯ КАРТОШКА", "Сядь в машину — жду появления авто...", "warning", 4)
+        showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L("Сядь в машину — жду появления авто...", "Get in a car — waiting for the vehicle..."), "warning", 4)
     end
 end
 
@@ -4235,9 +4403,9 @@ local function onPotatoTpNear(rawData)
         tempFreezeTimer = 4.0
         setVehicleFreeze(true)
         doTeleportToGrid(pendingPotatoTp)
-        showToast("ГОРЯЧАЯ КАРТОШКА", string.format("Ты в ~%d м от картошки!", math.floor(pick.dist or 0)), "info", 3)
+        showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L(string.format("Ты в ~%d м от картошки!", math.floor(pick.dist or 0)), string.format("You are ~%d m from the potato!", math.floor(pick.dist or 0))), "info", 3)
     else
-        showToast("ГОРЯЧАЯ КАРТОШКА", "Не нашёл дорогу рядом — оставайся на месте!", "warning", 4)
+        showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L("Не нашёл дорогу рядом — оставайся на месте!", "No road found nearby — stay where you are!"), "warning", 4)
     end
 end
 
@@ -4283,7 +4451,7 @@ function M.onPreRender(dt)
             -- Small ground marker instead of a giant column that blocks the view.
             debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 0.4), 6.0, colors.potatoGround)
             debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 9.0), 0.35, colors.potatoColumn)
-            debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), "КАРТОШКА: " .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. "с)", colors.potatoText, true, false, colors.textBackground)
+            debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), L("КАРТОШКА: ", "POTATO: ") .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. L("с)", "s)"), colors.potatoText, true, false, colors.textBackground)
         end
 
         if raceActive then
@@ -4294,7 +4462,7 @@ function M.onPreRender(dt)
                     -- Show the name only when the driver is approaching it;
                     -- otherwise labels are readable across the whole map.
                     if not vp or vp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
-                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), meta.label, colors.powerupText, true, false, colors.powerupBackground)
+                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), L(meta.label, meta.labelEn or meta.label), colors.powerupText, true, false, colors.powerupBackground)
                     end
                 end
             end
@@ -4307,7 +4475,7 @@ function M.onPreRender(dt)
                     debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
                     if not vp or vp:distance(pu.pos) <= 90 then
                         debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0),
-                            meta.label, colors.powerupText, true, false, colors.powerupBackground)
+                            L(meta.label, meta.labelEn or meta.label), colors.powerupText, true, false, colors.powerupBackground)
                     end
                 end
             end
@@ -4317,7 +4485,7 @@ function M.onPreRender(dt)
             local cp = checkpoints[currentCpIdx]
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
-            debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
+            debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), L(string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), string.format("CHECKPOINT %d/%d", currentCpIdx, #checkpoints)), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
         end
 
         if finishPos then
@@ -4333,21 +4501,21 @@ function M.onPreRender(dt)
                     -- around the car filled the cockpit view.
                     debugDrawer:drawCylinder(vec3(vp.x, vp.y, vp.z + 0.1), vec3(vp.x, vp.y, vp.z + 0.35), 2.6, ColorF(0.2, 0.95, 0.6, 0.22))
                     debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 4.2),
-                        "ЩИТ " .. math.ceil(shieldTimer) .. "с", ColorF(0.35, 1, 0.65, 1),
+                        L("ЩИТ ", "SHIELD ") .. math.ceil(shieldTimer) .. L("с", "s"), ColorF(0.35, 1, 0.65, 1),
                         true, false, ColorI(0, 0, 0, 190))
                 end
                 local active = {}
                 if fireTimeLeft > 0 then
-                    active[#active + 1] = "ПОДЖОГ " .. math.ceil(fireTimeLeft) .. "с"
+                    active[#active + 1] = L("ПОДЖОГ ", "FIRE ") .. math.ceil(fireTimeLeft) .. L("с", "s")
                 end
                 for name, left in pairs(activeDebuffs) do
                     if left and left > 0 then
                         local meta = POWERUP_META[name]
-                        active[#active + 1] = (meta and meta.label or name) .. " " .. math.ceil(left) .. "с"
+                        active[#active + 1] = L(meta and meta.label or name, (meta and meta.labelEn) or name) .. " " .. math.ceil(left) .. L("с", "s")
                     end
                 end
                 if #active > 0 then
-                    debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 3.2), "ДЕБАФФ: " .. table.concat(active, ", "), ColorF(1, 0.35, 0.25, 1), true, false, ColorI(0, 0, 0, 190))
+                    debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 3.2), L("ДЕБАФФ: ", "DEBUFF: ") .. table.concat(active, ", "), ColorF(1, 0.35, 0.25, 1), true, false, ColorI(0, 0, 0, 190))
                 end
 
                 local dir = veh:getDirectionVector()
@@ -4495,7 +4663,7 @@ function M.onUpdate(dt)
         end)
         spawnOrReplaceCar(sw.model, sw.cfg)
         playEventSound("prepare")
-        showToast("НОВАЯ ТАЧКА!", "Тебе выпало: " .. tostring(sw.carName or sw.model), "info", 4)
+        showToast(L("НОВАЯ ТАЧКА!", "NEW CAR!"), L("Тебе выпало: ", "You got: ") .. tostring(sw.carName or sw.model), "info", 4)
     end
     if pendingRepairVel then
         pendingRepairTimer = pendingRepairTimer - dt
@@ -4615,7 +4783,7 @@ function M.onUpdate(dt)
         local cpPos = checkpoints[currentCpIdx]
         if cpPos and pos:distance(cpPos) <= 30 then
             playEventSound("powerup")
-            showToast("ЧЕКПОИНТ!", string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), "info", 3)
+            showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), string.format("Passed %d of %d", currentCpIdx, #checkpoints)), "info", 3)
             local passedCpIdx = currentCpIdx
             currentCpIdx = currentCpIdx + 1
             -- Checkpoint evidence: send the passed index once per checkpoint.
@@ -4634,7 +4802,7 @@ function M.onUpdate(dt)
             -- zone; the toast itself is capped to once per 6 s.
             if not M._finishLockToastAt or os.clock() - M._finishLockToastAt >= 6 then
                 M._finishLockToastAt = os.clock()
-                showToast("ФИНИШ ЗАКРЫТ", string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), "warning", 4)
+                showToast(L("ФИНИШ ЗАКРЫТ", "FINISH LOCKED"), L(string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), string.format("Passed %d of %d checkpoints", currentCpIdx - 1, #checkpoints)), "warning", 4)
             end
             -- Checkpoints live only on the client, so the server cannot see a
             -- blocked finish on its own. Report it once per race; the guard is
@@ -4653,7 +4821,7 @@ function M.onUpdate(dt)
         M._finishFreezeUntil = os.clock() + 20
         setVehicleFreeze(true)
         playEventSound("finish")
-        showMsg("ФИНИШ!", 5)
+        showMsg(L("ФИНИШ!", "FINISH!"), 5)
         pushRaceResult(true)
         pushRaceCountdown(nil, false)
         -- Keep the soundtrack until the whole race ends (ke_stop).
@@ -4844,11 +5012,11 @@ end
 function M.useBoost()
     local charges = M._boostCharges or 0
     if charges <= 0 then
-        showToast("БУСТ", "Нет зарядов буста", "info", 2.5)
+        showToast(L("БУСТ", "BOOST"), L("Нет зарядов буста", "No boost charges"), "info", 2.5)
         return false
     end
     if not raceActive or derbyMode or localFinished or pendingTeleport or freezeActive then
-        showToast("БУСТ", "Буст доступен только в заезде", "info", 2.0)
+        showToast(L("БУСТ", "BOOST"), L("Буст доступен только в заезде", "Boost is available only during a race"), "info", 2.0)
         return false
     end
     M._boostCharges = charges - 1
@@ -4867,7 +5035,7 @@ function M.useBoost()
             dir.x * impulse, dir.y * impulse, dir.z * 1.5)
     end)
     playEventSound("powerup")
-    showToast("БУСТ!", "БУСТ! Осталось " .. tostring(M._boostCharges), "success", 2.5)
+    showToast(L("БУСТ!", "BOOST!"), L("БУСТ! Осталось ", "BOOST! Charges left: ") .. tostring(M._boostCharges), "success", 2.5)
     M._emitBoost()
     return true
 end
@@ -4978,11 +5146,11 @@ function M.ke_repair_checkpoint()
                 end
             end
             playEventSound("penalty")
-            showToast("ШТРАФ ЗА РЕМОНТ", "Возврат на старт (" .. M._repairStartChances .. "/2).", "warning", 4)
+            showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на старт (" .. M._repairStartChances .. "/2).", "Back to the start (" .. M._repairStartChances .. "/2)."), "warning", 4)
             return
         end
         playEventSound("penalty")
-        showToast("ШТРАФ ЗА РЕМОНТ", "Шансы на старт закончились — дисквалификация.", "warning", 4)
+        showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Шансы на старт закончились — дисквалификация.", "No start chances left — disqualified."), "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_repair_no_checkpoint", "") end
         return
     end
@@ -5004,7 +5172,7 @@ function M.ke_repair_checkpoint()
         end
     end
     playEventSound("penalty")
-    showToast("ШТРАФ ЗА РЕМОНТ", "Возврат на последний чекпоинт.", "warning", 4)
+    showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на последний чекпоинт.", "Back to the last checkpoint."), "warning", 4)
 end
 
 -- ================= TIME SYNC =================
@@ -5149,6 +5317,14 @@ M.RACE_FORMAT_LABELS = {
     derby = "ДЕРБИ",
     figure8 = "ВОСЬМЁРКА",
 }
+M.RACE_FORMAT_LABELS_EN = {
+    sprint = "SPRINT",
+    heatfinal = "HEAT+FINAL",
+    drag = "DRAG",
+    rally = "RALLY",
+    derby = "DERBY",
+    figure8 = "FIGURE 8",
+}
 M._raceFormatKey = ""
 
 M._emitRaceFormat = function(raw)
@@ -5156,11 +5332,12 @@ M._emitRaceFormat = function(raw)
     -- heat_final -> heatfinal, figure-8 -> figure8, sprint -> sprint
     local key = text:gsub("[^%w]", "")
     local label = M.RACE_FORMAT_LABELS[key]
+    local labelEn = M.RACE_FORMAT_LABELS_EN[key]
     if not label then key = "" end
     M._raceFormatKey = key
     pcall(function()
         if guihooks and guihooks.trigger then
-            guihooks.trigger("KunetskaRaceFormat", { format = key, label = label or "" })
+            guihooks.trigger("KunetskaRaceFormat", { format = key, label = label or "", label_en = labelEn or "" })
         end
     end)
 end
@@ -5355,9 +5532,16 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
         addSafeHandler("ke_ready_check", M.ke_ready_check)
+        addSafeHandler("ke_language", M.ke_language)
+        -- BeamMP fires this locally for the local player's own chat message,
+        -- which is what makes /ke work without a server round trip.
+        addSafeHandler("ChatMessageSent", onChatSent)
     end
     -- Request immediately; onUpdate retries until the server sync arrives.
     M._timeSyncTick(true)
+    -- A HUD mounted before this extension finished loading may still hold the
+    -- no-op stubs; let it re-send the local language now.
+    M._emitUiSync()
 end
 
 M.ke_prepare = onPrepare

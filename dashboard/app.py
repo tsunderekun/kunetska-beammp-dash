@@ -426,6 +426,163 @@ def run_beammp_service(action, check=False):
     finally:
         # The process table changed (or may have); do not serve a stale poll.
         invalidate_server_process_cache()
+
+
+# ---------------------------------------------------------------------------
+# Delayed restart: one countdown at a time, owned by this dashboard process.
+#
+# The state is intentionally in memory.  Restarting the dashboard therefore
+# drops the countdown instead of firing a stale restart after a panel restart.
+# ---------------------------------------------------------------------------
+RESTART_COUNTDOWN_SECONDS = 30
+_RESTART_LOCK = threading.Lock()
+_RESTART_JOB = None  # {'token','deadline','reason','created'}
+_RESTART_TIMER = None
+
+
+def _restart_job_snapshot(job=None):
+    job = _RESTART_JOB if job is None else job
+    if not job:
+        return None
+    remaining = max(0, int(math.ceil(job['deadline'] - time.time())))
+    firing = bool(job.get('firing'))
+    return {
+        'active': remaining > 0 or firing,
+        'firing': firing,
+        'reason': job.get('reason') or 'restart',
+        'seconds_left': remaining,
+        'seconds_total': RESTART_COUNTDOWN_SECONDS,
+        'deadline': int(job['deadline']),
+    }
+
+
+def restart_countdown_state():
+    with _RESTART_LOCK:
+        return _restart_job_snapshot()
+
+
+def _restart_countdown_message(reason, players):
+    labels = {
+        'restart': 'перезапуск',
+        'map': 'смена карты',
+        'config': 'новая конфигурация',
+    }
+    label = labels.get(reason, reason or 'перезапуск')
+    count = RESTART_COUNTDOWN_SECONDS
+    if players == 0:
+        # Nobody reads the chat when the server is empty; keep it short anyway.
+        return f'Сервер: {label} через {count} с.'
+    tail = f' Игроков: {players}.' if isinstance(players, int) else ''
+    return (f'Сервер: {label} через {count} с. '
+            f'Отмена — в панели.{tail}')
+
+
+def _restart_fire(token):
+    global _RESTART_JOB, _RESTART_TIMER
+    with _RESTART_LOCK:
+        job = _RESTART_JOB
+        if not job or job.get('token') != token:
+            return
+        # Keep the slot reserved while systemctl runs: a second restart cannot
+        # be queued in the gap between "countdown done" and "service restarted".
+        job['firing'] = True
+        _RESTART_TIMER = None
+    app.logger.info('Delayed server restart fired (reason=%s)', job.get('reason'))
+    try:
+        try:
+            run_beammp_service('restart', check=True)
+        except Exception:
+            app.logger.exception('Delayed server restart failed')
+        try:
+            players, _, fresh = _read_players_file()
+            notifier.emit('server.restart', {
+                'action': 'restart',
+                'players': len(players) if fresh else None,
+                'delayed': True,
+                'reason': job.get('reason') or 'restart',
+            })
+        except Exception:
+            pass
+        try:
+            try:
+                from .p0_backend import clear_modules_pending_restart
+            except ImportError:
+                from p0_backend import clear_modules_pending_restart
+            clear_modules_pending_restart()
+        except Exception:
+            pass
+    finally:
+        with _RESTART_LOCK:
+            if _RESTART_JOB is not None and _RESTART_JOB.get('token') == token:
+                _RESTART_JOB = None
+
+
+def schedule_server_restart(reason='restart'):
+    """Reserve the single countdown slot and warn the in-game chat.
+
+    Returns the snapshot, or ``None`` when another countdown is already
+    running.  The caller writes files after the slot is reserved and can call
+    :func:`cancel_server_restart` with the returned token on failure.
+    """
+    global _RESTART_JOB, _RESTART_TIMER
+    with _RESTART_LOCK:
+        if _RESTART_JOB is not None:
+            return None
+        token = secrets.token_hex(8)
+        _RESTART_JOB = {
+            'token': token,
+            'deadline': time.time() + RESTART_COUNTDOWN_SECONDS,
+            'reason': reason or 'restart',
+            'created': time.time(),
+        }
+        snapshot = _restart_job_snapshot()
+    players = None
+    try:
+        _players, _updated, fresh = _read_players_file()
+        players = len(_players) if fresh else None
+    except Exception:
+        players = None
+    try:
+        send_screen_command('say ' + _restart_countdown_message(reason, players))
+    except Exception:
+        app.logger.exception('Failed to announce delayed restart in chat')
+    timer = threading.Timer(RESTART_COUNTDOWN_SECONDS, _restart_fire, args=(token,))
+    timer.daemon = True
+    with _RESTART_LOCK:
+        if _RESTART_JOB is not None and _RESTART_JOB.get('token') == token:
+            _RESTART_TIMER = timer
+            timer.start()
+    snapshot['token'] = token
+    return snapshot
+
+
+def cancel_server_restart(token=None):
+    global _RESTART_JOB, _RESTART_TIMER
+    with _RESTART_LOCK:
+        job = _RESTART_JOB
+        if job is None:
+            return False
+        if job.get('firing'):
+            return False
+        if token is not None and job.get('token') != token:
+            return False
+        _RESTART_JOB = None
+        if _RESTART_TIMER is not None:
+            _RESTART_TIMER.cancel()
+            _RESTART_TIMER = None
+        return True
+
+
+def _restart_countdown_conflict():
+    snapshot = restart_countdown_state()
+    if not snapshot:
+        return None
+    return jsonify({
+        'success': False,
+        'error': 'Перезапуск уже запланирован. Дождитесь окончания или отмените отсчёт.',
+        'code': 'restart_scheduled',
+        'restart': snapshot,
+    }), 409
 MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client')
 DISABLED_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client_Disabled')
 SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server')
@@ -1532,22 +1689,62 @@ def api_server_action():
     action = data.get('action')
     if action not in ['start', 'stop', 'restart']:
         return jsonify({'error': 'Invalid action'}), 400
+    if action != 'restart':
+        conflict = _restart_countdown_conflict()
+        if conflict:
+            return conflict
+    else:
+        # One code path for every restart: the power button, the module prompt
+        # and old callers all get the same cancelable countdown.
+        conflict = _restart_countdown_conflict()
+        if conflict:
+            return conflict
+        snapshot = schedule_server_restart('restart')
+        if snapshot is None:
+            return _restart_countdown_conflict()
+        audit_action(session.get('user'), 'server.restart_scheduled', {
+            'reason': snapshot['reason'], 'seconds': snapshot['seconds_total']})
+        snapshot.pop('token', None)
+        return jsonify({'success': True, 'action': 'restart', 'restart': snapshot})
     try:
         run_beammp_service(action, check=True)
+        if action == 'start' and not events_language_configured():
+            # First start on a fresh install: tell the mod which language to
+            # use before it has a saved settings.txt value.
+            send_events_cmd('SET_LANGUAGE|' + EVENTS_LANGUAGE_DEFAULT)
         try:
             players, _, fresh = _read_players_file()
             notifier.emit('server.' + action, {'action': action, 'players': len(players) if fresh else None})
         except Exception:
             pass
-        if action == 'restart':
-            try:
-                from .p0_backend import clear_modules_pending_restart
-            except ImportError:
-                from p0_backend import clear_modules_pending_restart
-            clear_modules_pending_restart()
         return jsonify({'success': True, 'action': action})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/server/restart-schedule', methods=['GET', 'POST'])
+def api_server_restart_schedule():
+    if request.method == 'GET':
+        return jsonify({'success': True, 'restart': restart_countdown_state()})
+    data, error = _request_json_dict()
+    if error:
+        return error
+    snapshot = schedule_server_restart(str(data.get('reason') or 'restart')[:40])
+    if snapshot is None:
+        return _restart_countdown_conflict()
+    audit_action(session.get('user'), 'server.restart_scheduled', {
+        'reason': snapshot['reason'], 'seconds': snapshot['seconds_total']})
+    snapshot.pop('token', None)
+    return jsonify({'success': True, 'restart': snapshot})
+
+
+@app.route('/api/server/restart-schedule/cancel', methods=['POST'])
+def api_server_restart_cancel():
+    cancelled = cancel_server_restart()
+    if cancelled:
+        audit_action(session.get('user'), 'server.restart_cancelled', {})
+    return jsonify({'success': True, 'cancelled': cancelled})
+
 
 @app.route('/api/maps')
 def api_maps():
@@ -1646,11 +1843,19 @@ def api_maps_set():
             'error': ('Карта не найдена среди стандартных или включённых модовых карт. '
                       'Включите мод или укажите существующий путь.')
         }), 400
+    restart = _as_bool(data.get('restart', True), True)
+    scheduled = None
+    if restart:
+        scheduled = schedule_server_restart('map')
+        if scheduled is None:
+            return _restart_countdown_conflict()
     if not set_toml_key(CONFIG_PATH, 'Map', map_path):
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
         return jsonify({'error': 'Не удалось записать карту в ServerConfig.toml'}), 500
-    if _as_bool(data.get('restart', True), True):
-        run_beammp_service('restart')
-    return jsonify({'success': True, 'current_map': map_path})
+    if scheduled:
+        scheduled.pop('token', None)
+    return jsonify({'success': True, 'current_map': map_path, 'restart': scheduled})
 
 @app.route('/api/time', methods=['POST'])
 def api_time():
@@ -2811,6 +3016,12 @@ def api_config():
             tomllib.loads(content)
         except tomllib.TOMLDecodeError as exc:
             return jsonify({'error': f'Некорректный TOML: {exc}'}), 400
+        restart = _as_bool(data.get('restart'), False)
+        scheduled = None
+        if restart:
+            scheduled = schedule_server_restart('config')
+            if scheduled is None:
+                return _restart_countdown_conflict()
         try:
             os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
             backup_path = None
@@ -2819,11 +3030,13 @@ def api_config():
                 shutil.copy2(CONFIG_PATH, backup_path)
             _atomic_write_text(CONFIG_PATH, content)
         except OSError:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
             app.logger.exception('Failed to write ServerConfig.toml')
             return jsonify({'error': 'Не удалось сохранить конфигурацию'}), 500
-        if _as_bool(data.get('restart'), False):
-            run_beammp_service('restart')
-        return jsonify({'success': True, 'backup_path': backup_path})
+        if scheduled:
+            scheduled.pop('token', None)
+        return jsonify({'success': True, 'backup_path': backup_path, 'restart': scheduled})
 
 
 # ================= KUNETSKA EVENTS (KUNETSKA RACE / ROULETTE) =================
@@ -2890,6 +3103,8 @@ EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
 EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
 EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery')
 EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
+EVENTS_LANGUAGES = ('ru', 'en')
+EVENTS_LANGUAGE_DEFAULT = 'en'
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -3561,7 +3776,8 @@ def _build_events_pool_config(mod_vehicles):
         'ready_check_enabled': False,
         'balance_enabled': True,
         'sabotage_target': 'top_self',
-        'finish_radius': 15
+        'finish_radius': 15,
+        'language': EVENTS_LANGUAGE_DEFAULT
     }
     warnings = []
     if os.path.exists(EVENTS_POOL_CFG_PATH):
@@ -3610,6 +3826,8 @@ def _build_events_pool_config(mod_vehicles):
                 saved.get('finish_timeout_sec'), cfg['finish_timeout_sec'], 30, 120)
         if 'finish_radius' in saved:
             cfg['finish_radius'] = _safe_int(saved.get('finish_radius'), cfg['finish_radius'], 5, 150)
+        if 'language' in saved:
+            cfg['language'] = _sanitize_language(saved.get('language'))
         if 'sabotage_target' in saved:
             cfg['sabotage_target'] = _sanitize_sabotage_target(saved.get('sabotage_target'))
         # repair_mode is the single source of truth; allow_repair is derived.
@@ -3680,6 +3898,36 @@ def load_events_pool_config():
 EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
 
 
+def _sanitize_language(value):
+    """Only ru/en are persisted; unknown or missing values mean English."""
+    if isinstance(value, str):
+        language = value.strip().lower()
+        if language in EVENTS_LANGUAGES:
+            return language
+    return EVENTS_LANGUAGE_DEFAULT
+
+
+def _read_events_settings_values():
+    """Parse settings.txt into a dict without creating or repairing it."""
+    values = {}
+    try:
+        with open(EVENTS_SETTINGS_PATH, 'r', encoding='utf-8') as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                key, _, value = line.partition('=')
+                values[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return values
+
+
+def events_language_configured():
+    value = _read_events_settings_values().get('language')
+    return isinstance(value, str) and value.strip().lower() in EVENTS_LANGUAGES
+
+
 def _sanitize_reset_limit(value):
     """Accept only the supported reset-limit choices; unknown values default to 2."""
     if isinstance(value, bool):
@@ -3722,6 +3970,7 @@ def write_events_settings_file(cfg):
         f"finish_timeout={finish_timeout}",
         f"powerup_mode={_safe_choice(cfg.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)}",
         f"finish_radius={radius}",
+        f"language={_sanitize_language(cfg.get('language'))}",
     ]
     _atomic_write_text(EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
@@ -4395,6 +4644,7 @@ def api_events_pool():
                                      for key, label in EVENTS_TRANSMISSIONS],
             'min_power_hp': cfg['min_power_hp'],
             'max_power_hp': cfg['max_power_hp'],
+            'language': cfg['language'],
             'power_limits': list(EVENTS_POWER_LIMITS),
             'power_filter_note': power_note,
             'transmission_filter_note': transmission_note,
@@ -4521,6 +4771,7 @@ def api_events_pool():
                 'repair_mode': repair_mode,
                 'race_format': race_format,
                 'finish_radius': _safe_int(data.get('finish_radius'), 15, 5, 150),
+                'language': _sanitize_language(data.get('language', cfg.get('language'))),
             }
             if repair_mode == 'checkpoint':
                 # Rollback needs checkpoints; enable them together with the mode.
@@ -4573,6 +4824,7 @@ def api_events_pool():
             send_events_cmd(f"SET_READY_CHECK|{'1' if cfg['ready_check_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
             send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
+            send_events_cmd(f"SET_LANGUAGE|{cfg['language']}")
         return jsonify({
             'success': True,
             'active_count': pool_stats['active_count'],

@@ -26,6 +26,14 @@ A separate “Load” card draws CPU, RAM and player sparklines for the last 30 
 
 `GET /metrics` returns Prometheus text: server state, CPU, RAM, uptime, players, module flags, time, race phase, the notification queue and disk. The endpoint is public, without a session, and carries aggregates only: no names, IPs, chat, race ids or webhook URLs. Prometheus and Grafana are not bundled; if you want long-term graphs, point your own instance at this endpoint. Short history stays in `metrics.db`.
 
+## Quick actions
+
+Clicking a player name in Online, history, moderation or the leaderboard opens a card: BeamMP ID, races/wins/podiums, best time, ban/mute/whitelist and quick actions. The card caches profile requests while it is open.
+
+Power restart, map change with restart and config save use a 30-second countdown: chat warning, Cancel button, and a second restart is blocked. Cancel stops the restart only; files already written for the map/config stay for the next start.
+
+Race rules include the mod language: English by default, Russian can be switched and is stored in `settings.txt`. This is the KE chat and client message language, not the dashboard UI or Discord/Telegram notifications.
+
 ### Players and moderation
 
 The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason and mute for a number of minutes or permanently; `admin` can ban, add to the whitelist and unban. The IP is returned only to `admin`.

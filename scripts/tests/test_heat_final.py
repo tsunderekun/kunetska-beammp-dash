@@ -35,6 +35,7 @@ class HeatFinalHarnessTests(unittest.TestCase):
         (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
         (plugin / 'finish_point.txt').write_text('0.00|0.00|0.00|15.0|Test Finish\n', encoding='utf-8')
         (plugin / 'settings.txt').write_text(
+            'language=ru\n'
             'allow_repair=0\n'
             'repair_mode=disq\n'
             'race_format=heat_final\n'
