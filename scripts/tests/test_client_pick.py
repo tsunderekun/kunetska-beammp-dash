@@ -82,6 +82,9 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS handler_source_stable',
                 'PASS handlers_removed_on_unload',
                 'PASS handlers_single_after_reload',
+                'PASS ready_check_dashed_id_shows',
+                'PASS ready_vote_dashed_id',
+                'PASS ready_vote_rejects_cancel',
             ]
             for name in expected:
                 self.assertIn(name, text)

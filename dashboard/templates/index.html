@@ -5359,6 +5359,9 @@
         } else {
           toast('Карта успешно установлена!', 'success');
         }
+        if (d.finish_cleared) {
+          toast('Точка финиша сброшена: она была с прежней карты. Поставь новую — /randomfinish или /setfinish.', 'warning');
+        }
         fetchMaps();
         setTimeout(updateStatus, 1500);
       } catch (e) {

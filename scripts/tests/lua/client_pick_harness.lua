@@ -95,14 +95,18 @@ _G.RemoveEventHandler = function(name, source)
 end
 _G.log = nil
 
--- HUD bridge: only the /ke command stream matters for these checks.
+-- HUD bridge: only the /ke command stream matters for these checks, plus the
+-- ready-check payloads (the HUD hides the panel when it cannot parse the id).
 local uiCommands = {}
 local uiLangs = {}
+local readyChecks = {}
 _G.guihooks = {
   trigger = function(name, payload)
     if name == "KunetskaUiCommand" then
       uiCommands[#uiCommands + 1] = tostring(payload and payload.action or "")
       uiLangs[#uiLangs + 1] = tostring(payload and payload.lang or "")
+    elseif name == "KunetskaReadyCheck" then
+      readyChecks[#readyChecks + 1] = payload
     end
   end,
 }
@@ -490,6 +494,25 @@ M.onExtensionLoaded()
 report("handlers_single_after_reload",
   countHandlers("ke_modules") == 1 and countHandlers("ChatMessageSent") == 1 and countHandlers("ke_language") == 1,
   countHandlers("ke_modules") .. "/" .. countHandlers("ke_language") .. "/" .. countHandlers("ChatMessageSent"))
+
+-- 17. The ready-check keeps the server race id "<epoch>-<counter>". A digits-only
+-- check used to throw the whole panel away, so the HUD never showed it.
+reset()
+readyChecks = {}
+sent = {}
+M.ke_ready_check("1797186278-1|" .. tostring(os.time() + 25) .. "|0|1|1")
+local readyPayload = readyChecks[#readyChecks]
+report("ready_check_dashed_id_shows",
+  readyPayload ~= nil and readyPayload.show == true and readyPayload.race_id == "1797186278-1"
+    and readyPayload.seconds > 0 and readyPayload.total == 1,
+  readyPayload and (tostring(readyPayload.show) .. " id=" .. tostring(readyPayload.race_id)))
+
+local voted = M.ke_ready_vote("1797186278-1|1")
+report("ready_vote_dashed_id", voted == true and sent[1] ~= nil
+  and sent[1].name == "ke_ready" and sent[1].data == "1797186278-1|1", sent[1] and sent[1].data)
+
+local cancelled = M.ke_ready_vote("-1|1")
+report("ready_vote_rejects_cancel", cancelled == false and #sent == 1, "sent=" .. #sent)
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

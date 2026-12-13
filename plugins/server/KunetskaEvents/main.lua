@@ -4773,6 +4773,14 @@ local function processCommandLine(line)
                 writeStateJson()
             end
         end
+    elseif line == "CLEAR_FINISH" then
+        -- The dashboard drops the saved point when the map changes: a finish
+        -- from another map hangs in the air and makes the race unfinishable.
+        state.finish = nil
+        os.remove(FINISH_FILE)
+        broadcast(T("Точка финиша сброшена: карта сменилась. Поставь новую — /randomfinish или /setfinish.",
+                    "Finish point cleared: the map changed. Pick a new one — /randomfinish or /setfinish."))
+        writeStateJson()
     elseif line:match("^SET_REPAIR|([01])") then
         local rep = line:match("^SET_REPAIR|([01])")
         state.allow_repair = (rep == "1")

@@ -2024,6 +2024,7 @@ def api_maps_set():
                       'Включите мод или укажите существующий путь.')
         }), 400
     restart = _as_bool(data.get('restart', True), True)
+    previous_map = str(get_server_config().get('Map', '') or '').strip()
     scheduled = None
     if restart:
         scheduled, conflict = _begin_interactive_restart('map')
@@ -2033,7 +2034,14 @@ def api_maps_set():
         if scheduled:
             cancel_server_restart(scheduled.get('token'))
         return jsonify({'error': 'Не удалось записать карту в ServerConfig.toml'}), 500
-    return jsonify({'success': True, 'current_map': map_path, 'restart': scheduled})
+    # A finish picked on map A is meaningless on map B: the coordinates point
+    # somewhere hundreds of metres in the air there and the race cannot be
+    # finished. Dropping the saved point with the map change keeps maps apart.
+    finish_cleared = False
+    if map_path != previous_map:
+        finish_cleared = clear_events_finish()
+    return jsonify({'success': True, 'current_map': map_path, 'restart': scheduled,
+                    'finish_cleared': finish_cleared})
 
 @app.route('/api/time', methods=['POST'])
 def api_time():
@@ -4663,6 +4671,26 @@ def _fresh_online_ids():
     if not fresh:
         return None
     return {str(p['id']) for p in players}
+
+
+def clear_events_finish():
+    """Forget the saved race finish and tell the running plugin too.
+
+    Called when the map changes: the point was picked on the previous map, so
+    its height is wrong on the new one and the finish becomes unreachable.
+    Deleting the file also covers a plugin that is down for the restart.
+    """
+    path = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'finish_point.txt')
+    removed = False
+    try:
+        os.remove(path)
+        removed = True
+    except FileNotFoundError:
+        removed = True
+    except OSError:
+        app.logger.warning('could not remove %s', path)
+    sent = send_events_cmd('CLEAR_FINISH')
+    return removed or sent
 
 
 def queue_race_selection(data):

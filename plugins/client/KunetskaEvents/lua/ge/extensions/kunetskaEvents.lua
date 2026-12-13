@@ -5643,7 +5643,9 @@ function M.ke_ready_check(raw)
     for token in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
         parts[#parts + 1] = token
     end
-    local raceId = tostring(parts[1] or ""):match("^%s*(-?%d+)%s*$")
+    -- race_id is "<epoch>-<counter>" (see newRaceId on the server), so the id is
+    -- not a plain number: matching only digits used to hide every ready check.
+    local raceId = tostring(parts[1] or ""):match("^%s*([%w%.%-_]+)%s*$")
     if not raceId then
         M._hideReadyCheck()
         return
@@ -5664,7 +5666,7 @@ end
 -- server in the same shape. -1 and malformed ids are stale clicks: drop them.
 function ke_ready_vote(raw)
     local payload = tostring(raw or "")
-    local raceId = payload:match("^(%-?%d+)|")
+    local raceId = payload:match("^([%w%.%-_]+)|")
     local vote = payload:match("|([01])$")
     if not raceId or not vote or raceId == "-1" then return false end
     if not TriggerServerEvent then return false end

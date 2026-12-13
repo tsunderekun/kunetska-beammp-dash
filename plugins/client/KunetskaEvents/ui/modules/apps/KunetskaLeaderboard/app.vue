@@ -2029,8 +2029,9 @@ function hideReadyCheck() {
 
 function voteReady(vote) {
   const id = String(readyRaceId.value || '').trim()
-  // A stale click after the window closed must not reach the server.
-  if (!/^-?\d+$/.test(id) || id === '-1') {
+  // A stale click after the window closed must not reach the server. Race ids
+  // look like "1797186278-1", so only "-1"/empty/non-token values are dropped.
+  if (!/^[A-Za-z0-9_.-]+$/.test(id) || id === '-1') {
     hideReadyCheck()
     return
   }
@@ -2050,7 +2051,8 @@ function applyReadyCheck(payload) {
   const required = Math.max(0, Math.round(toNumber(payload.required, 0)))
   const seconds = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
   // Cancelled payloads, disabled checks and an expired timer all close it.
-  if (!/^-?\d+$/.test(raceId) || raceId === '-1'
+  // race_id is "<epoch>-<counter>", not a bare number.
+  if (!/^[A-Za-z0-9_.-]+$/.test(raceId) || raceId === '-1'
       || total <= 0 || required <= 0 || seconds <= 0) {
     hideReadyCheck()
     return
