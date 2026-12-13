@@ -2910,7 +2910,9 @@
     if (!flags) flags = '<span class="p0-dim">Активных банов и мутов нет.</span>';
 
     var actionLock = ambiguous ? 'PID из истории относится к другому игроку'
-      : (trustedBeammp ? '' : 'Нет надёжного BeamMP ID');
+      : (trustedBeammp ? '' : (displayBeammp
+        ? 'BeamMP ID не подтверждён записью заезда'
+        : 'Нет надёжного BeamMP ID'));
     var actions = [];
     actions.push(p0CardActionButton('kick', 'Кик',
       'operator', ambiguous ? actionLock : (online ? '' : 'Игрок не в сети')));
@@ -2928,7 +2930,8 @@
         p0Esc(p0T(online ? 'В сети' : 'Не в сети')) + '</span>' +
       '</div>' +
       '<dl class="p0-card-facts">' +
-        p0CardFact('BeamMP ID', p0Esc(displayBeammp || '—')) +
+        p0CardFact('BeamMP ID', p0Esc(displayBeammp || '—') +
+          (displayBeammp && !trustedBeammp ? ' <span class="p0-dim">(по имени, не подтверждён)</span>' : '')) +
         p0CardFact('Последний вход', p0Esc(lastSeen)) +
         p0CardFact('Заметка', p0Esc(note || '—')) +
       '</dl>' +
@@ -2943,8 +2946,11 @@
     } else {
       html += p0CardProfileHtml(profile, online, bans, mutes, whitelist) +
         '<div class="p0-card-actions">' + actions.join(' ') + '</div>' +
-        (trustedBeammp ? '' : '<div class="p0-note is-warn">У записи нет надёжного BeamMP ID: ' +
-          'статистика доступна, но модерация отключена.</div>') +
+        (trustedBeammp ? '' : '<div class="p0-note is-warn">' +
+          (displayBeammp
+            ? 'BeamMP ID найден по имени, но не подтверждён записью заезда: модерация отключена.'
+            : 'У записи нет надёжного BeamMP ID: статистика доступна, но модерация отключена.') +
+          '</div>') +
         '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>' +
         p0CardResultsHtml(profile);
     }
