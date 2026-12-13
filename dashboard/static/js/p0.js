@@ -2603,6 +2603,27 @@
     return playerCard.playersPromise;
   }
 
+  // A moderation action must check who holds the slot right now, not the
+  // snapshot taken when the card was opened.
+  function p0CardFreshPlayers() {
+    return p0Api('/api/players', { timeout: 8000 }).then(function (data) {
+      var players = data && Array.isArray(data.players) ? data.players : [];
+      playerCard.players = players;
+      live.players = players;
+      live.playersAt = Date.now();
+      return players;
+    }).catch(function () {
+      return [];
+    });
+  }
+
+  function p0CardInvalidatePlayers() {
+    live.players = null;
+    live.playersAt = 0;
+    playerCard.players = null;
+    playerCard.playersPromise = null;
+  }
+
   function p0CardModeration() {
     if (live.moderation && (Date.now() - live.moderationAt) < 15000) playerCard.moderation = live.moderation;
     if (playerCard.moderation) return Promise.resolve(playerCard.moderation);
@@ -2695,6 +2716,45 @@
     return false;
   }
 
+  function p0CardOnlineMatches(players, beammp, name) {
+    var wanted = String(beammp || '');
+    return (players || []).filter(function (p) {
+      if (wanted) return String(p.beammp || '') === wanted;
+      if (name) return p0CardNameEq(p.name, name);
+      return false;
+    });
+  }
+
+  // Re-checks who holds the slot right before a kick/mute/ban. A stale card
+  // must never moderate the player who inherited an old pid.
+  function p0CardActionTarget(current, players, action) {
+    var trusted = String(current && current.trustedBeammp || '');
+    var name = String(current && current.name || '');
+    var matches = p0CardOnlineMatches(players, trusted, name);
+    if (matches.length > 1) {
+      return { ok: false, reason: 'Сейчас несколько игроков с таким именем — действие отменено.' };
+    }
+    if (matches.length === 1) {
+      var online = matches[0];
+      return {
+        ok: true,
+        online: online,
+        payload: {
+          name: online.name,
+          beammp: String(online.beammp || ''),
+          pid: online.id
+        }
+      };
+    }
+    if (action === 'kick') {
+      return { ok: false, reason: 'Игрок не в сети — кик недоступен.' };
+    }
+    if (!trusted) {
+      return { ok: false, reason: 'Нет надёжного BeamMP ID — действие недоступно.' };
+    }
+    return { ok: true, payload: { name: name, beammp: trusted } };
+  }
+
   function p0CardFlag(label, kind) {
     return '<span class="p0-kind"' + (kind ? ' data-kind="' + p0Esc(kind) + '"' : '') + '>' + p0Esc(label) + '</span>';
   }
@@ -2780,36 +2840,48 @@
     return html;
   }
 
-  function p0CardRender(ref, profile, moderation, players, identity) {
+  function p0CardRender(ref, profile, moderation, players, identity, mismatchName) {
     var body = $('p0-profile-body');
     var title = $('p0-profile-title');
     if (!body) return;
-    var player = profile && profile.player ? profile.player : null;
-    var beammp = String(ref.beammp || (identity && identity.beammp) || '');
-    var ip = String(ref.ip || (identity && identity.ip) || '');
-    var name = String(
-      (player && p0Pick(player, ['name', 'player_name', 'username'], '')) ||
-      ref.name || 'PID ' + (ref.pid !== undefined ? ref.pid : '—')
-    );
+    var ambiguous = !!mismatchName;
+    var profilePlayer = profile && profile.player ? profile.player : null;
+    var profileName = profilePlayer
+      ? String(p0Pick(profilePlayer, ['name', 'player_name', 'username'], ''))
+      : '';
+    var historyName = String(ref.name || '');
+    var name = ambiguous
+      ? (historyName || 'PID ' + (ref.pid !== undefined ? ref.pid : '—'))
+      : (profileName || historyName || 'PID ' + (ref.pid !== undefined ? ref.pid : '—'));
+    var refBeammp = String(ref.beammp || '');
     var online = null;
-    (players || []).some(function (p) {
-      if (beammp && String(p.beammp || '') === beammp) { online = p; return true; }
-      if (!beammp && ref.id !== undefined && p.id === ref.id) { online = p; return true; }
-      if (!beammp && ref.id === undefined && name && p0CardNameEq(p.name, name)) { online = p; return true; }
-      return false;
-    });
-    beammp = beammp || String(online && online.beammp || '');
-    ip = ip || String(online && online.ip || '');
-    if (!beammp && player && player.beammp) beammp = String(player.beammp);
+    if (!ambiguous) {
+      (players || []).some(function (p) {
+        if (refBeammp && String(p.beammp || '') === refBeammp) { online = p; return true; }
+        if (!refBeammp && ref.id !== undefined && p.id === ref.id) { online = p; return true; }
+        if (!refBeammp && ref.id === undefined && profileName && p0CardNameEq(p.name, profileName)) { online = p; return true; }
+        return false;
+      });
+    }
+    var ip = String(ref.ip || (online && online.ip) || (identity && identity.ip) || '');
+    var trustedBeammp = ambiguous ? '' : (refBeammp || String(online && online.beammp || ''));
+    var displayBeammp = ambiguous
+      ? refBeammp
+      : (trustedBeammp || String(identity && identity.beammp || '') ||
+         String(profilePlayer && profilePlayer.beammp || ''));
+    // Ambiguous cards may only show a ban that is pinned to the explicit
+    // BeamMP ID/IP they were opened with; no name-based matching.
+    var matchBeammp = ambiguous ? refBeammp : displayBeammp;
+    var matchName = ambiguous ? '' : name;
 
     var bans = moderation && Array.isArray(moderation.bans) ? moderation.bans.filter(function (e) {
-      return p0CardEntryMatches(e, beammp, ip, name);
+      return p0CardEntryMatches(e, matchBeammp, ip, matchName);
     }) : [];
     var mutes = moderation && Array.isArray(moderation.mutes) ? moderation.mutes.filter(function (e) {
-      return p0CardEntryMatches(e, beammp, ip, name);
+      return p0CardEntryMatches(e, matchBeammp, ip, matchName);
     }) : [];
     var whitelist = moderation && Array.isArray(moderation.whitelist) ? moderation.whitelist.filter(function (e) {
-      return p0CardEntryMatches(e, beammp, ip, name);
+      return p0CardEntryMatches(e, matchBeammp, ip, matchName);
     }) : [];
     var note = whitelist.map(function (e) { return String(e.note || '').trim(); }).filter(Boolean)[0] || '';
 
@@ -2817,37 +2889,38 @@
       ref: {
         pid: ref.pid,
         name: name,
-        beammp: beammp,
+        beammp: displayBeammp,
         ip: ip,
         id: ref.id
       },
-      profile: profile, moderation: moderation, name: name,
-      beammp: beammp, ip: ip, online: online,
+      profile: ambiguous ? null : profile, moderation: moderation, name: name,
+      beammp: displayBeammp, trustedBeammp: trustedBeammp, ip: ip,
+      online: ambiguous ? null : online, ambiguous: ambiguous,
       onlineId: online ? online.id : (ref.id !== undefined ? ref.id : undefined),
       bans: bans, mutes: mutes, whitelist: whitelist
     };
 
     if (title) title.textContent = 'Игрок: ' + name;
 
-    var lastSeen = online ? 'Сейчас' : (player && player.last_seen ? p0Date(player.last_seen) : '—');
+    var lastSeen = online ? 'Сейчас' : (profilePlayer && profilePlayer.last_seen ? p0Date(profilePlayer.last_seen) : '—');
     var flags = '';
     if (bans.length) flags += p0CardFlag('Бан', 'beammp');
     if (mutes.length) flags += p0CardFlag('Мут', 'beammp');
     if (whitelist.length) flags += p0CardFlag('Whitelist', 'beammp');
     if (!flags) flags = '<span class="p0-dim">Активных банов и мутов нет.</span>';
 
-    var identifierMissing = !beammp && !ip;
-    var canIdentify = !identifierMissing;
+    var actionLock = ambiguous ? 'PID из истории относится к другому игроку'
+      : (trustedBeammp ? '' : 'Нет надёжного BeamMP ID');
     var actions = [];
     actions.push(p0CardActionButton('kick', 'Кик',
-      'operator', online ? '' : 'Игрок не в сети'));
+      'operator', ambiguous ? actionLock : (online ? '' : 'Игрок не в сети')));
     actions.push(p0CardActionButton(mutes.length ? 'unmute' : 'mute', mutes.length ? 'Снять мут' : 'Мут',
-      'operator', canIdentify ? '' : 'Нет BeamMP ID или IP'));
+      'operator', actionLock));
     actions.push(p0CardActionButton(bans.length ? 'unban' : 'ban', bans.length ? 'Разбанить' : 'Бан',
-      'admin', canIdentify ? '' : 'Нет BeamMP ID или IP'));
+      'admin', actionLock));
     actions.push(p0CardActionButton(whitelist.length ? 'whitelist-remove' : 'whitelist-add',
       whitelist.length ? 'Убрать из whitelist' : 'Whitelist',
-      'admin', canIdentify ? '' : 'Нет BeamMP ID или IP'));
+      'admin', actionLock));
 
     var html = '<div class="p0-card-head">' +
       '<h3 class="p0-card-name" data-i18n-skip>' + p0Esc(name) + '</h3>' +
@@ -2855,15 +2928,26 @@
         p0Esc(p0T(online ? 'В сети' : 'Не в сети')) + '</span>' +
       '</div>' +
       '<dl class="p0-card-facts">' +
-        p0CardFact('BeamMP ID', p0Esc(beammp || '—')) +
+        p0CardFact('BeamMP ID', p0Esc(displayBeammp || '—')) +
         p0CardFact('Последний вход', p0Esc(lastSeen)) +
         p0CardFact('Заметка', p0Esc(note || '—')) +
       '</dl>' +
-      '<div class="p0-card-flags">' + flags + '</div>' +
-      p0CardProfileHtml(profile, online, bans, mutes, whitelist) +
-      '<div class="p0-card-actions">' + actions.join(' ') + '</div>' +
-      '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>' +
-      p0CardResultsHtml(profile);
+      '<div class="p0-card-flags">' + flags + '</div>';
+    if (ambiguous) {
+      html += '<div class="p0-note is-warn">' +
+        'PID ' + p0Esc(ref.pid !== undefined ? ref.pid : '—') + ' в истории принадлежал «' +
+        p0Esc(historyName || '—') + '», но сейчас в базе это «' + p0Esc(mismatchName) +
+        '». Временный PID мог достаться другому игроку: статистика не подставлена, ' +
+        'быстрые действия отключены.</div>' +
+        '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>';
+    } else {
+      html += p0CardProfileHtml(profile, online, bans, mutes, whitelist) +
+        '<div class="p0-card-actions">' + actions.join(' ') + '</div>' +
+        (trustedBeammp ? '' : '<div class="p0-note is-warn">У записи нет надёжного BeamMP ID: ' +
+          'статистика доступна, но модерация отключена.</div>') +
+        '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>' +
+        p0CardResultsHtml(profile);
+    }
     body.innerHTML = html;
   }
 
@@ -2880,11 +2964,18 @@
     return Promise.all([profile, p0CardModeration(), p0CardPlayers()]).then(function (values) {
       if (seq !== playerCard.seq || !playerCard.open) return;
       var profileData = values[0];
-      var displayName = (profileData && profileData.player &&
-        p0Pick(profileData.player, ['name', 'player_name', 'username'], '')) || ref.name || '';
-      return p0CardIdentity(ref, displayName).then(function (identity) {
+      var profileName = profileData && profileData.player &&
+        p0Pick(profileData.player, ['name', 'player_name', 'username'], '');
+      var displayName = profileName || ref.name || '';
+      // History stores a temporary PID. If the profile behind that PID now
+      // has another name, the pid was reused and the profile is not this player.
+      var mismatchName = ref.name && profileName && !p0CardNameEq(profileName, ref.name)
+        ? String(profileName) : '';
+      var identity = mismatchName ? Promise.resolve(null) : p0CardIdentity(ref, displayName);
+      return identity.then(function (found) {
         if (seq !== playerCard.seq || !playerCard.open) return;
-        p0CardRender(ref, profileData, values[1], values[2], identity);
+        p0CardRender(ref, mismatchName ? null : profileData, values[1], values[2],
+          found, mismatchName);
       });
     }).catch(function (err) {
       if (seq !== playerCard.seq) return;
@@ -2972,7 +3063,7 @@
 
   function p0CardIdentifiers(current) {
     var payload = { name: current.name };
-    if (current.beammp) payload.beammp = current.beammp;
+    if (current.trustedBeammp) payload.beammp = current.trustedBeammp;
     if (current.ip) payload.ip = current.ip;
     if (current.online && current.onlineId !== undefined && current.onlineId !== null) {
       payload.pid = current.onlineId;
@@ -2981,13 +3072,19 @@
   }
 
   function p0CardRefreshAfterAction() {
-    var currentRef = playerCard.current ? playerCard.current.ref : {};
+    // Capture both the open window and the exact card so a closed card or a
+    // newly opened player is never reopened/overwritten by this refresh.
+    var token = playerCard.current;
+    if (!token || !token.ref) return Promise.resolve();
+    var seq = playerCard.seq;
     playerCard.moderation = null;
     playerCard.moderationPromise = null;
     var refresh = state.roleKnown && p0Can('operator') ? p0LiveModeration() : Promise.resolve();
     return Promise.resolve(refresh).then(function () {
+      if (!playerCard.open || playerCard.seq !== seq) return;
+      if (playerCard.current !== token) return;
       playerCard.moderation = live.moderation || null;
-      return p0OpenPlayerCard(currentRef, true);
+      return p0OpenPlayerCard(token.ref, true);
     });
   }
 
@@ -2997,8 +3094,16 @@
     var operator = state.roleKnown && p0Can('operator');
     var admin = state.roleKnown && state.role === 'admin';
     if ((action === 'kick' || action === 'mute' || action === 'unmute') && !operator) return;
+    if (current.ambiguous) {
+      p0SetNote('p0-card-note', p0T('PID из истории относится к другому игроку — действие отменено.'), 'warn');
+      return;
+    }
     if (action === 'kick' && !current.online) {
       p0SetNote('p0-card-note', p0T('Игрок не в сети — кик недоступен.'), 'warn');
+      return;
+    }
+    if (action !== 'kick' && !current.trustedBeammp) {
+      p0SetNote('p0-card-note', p0T('Нет надёжного BeamMP ID — действие недоступно.'), 'warn');
       return;
     }
     if ((action === 'ban' || action === 'unban' || action.indexOf('whitelist') === 0) && !admin) return;
@@ -3008,19 +3113,41 @@
 
     function send(nextPayload, pathOverride) {
       return p0Busy(button, function () {
-        return p0Api(pathOverride || path, p0JsonBody(nextPayload)).then(function (result) {
-          var hint = result && result.evasion
-            ? p0T('Возможные совпадения:') + ' ' + (result.related || []).map(function (e) { return e.name || e.beammp || '—'; }).join(', ')
-            : p0T('Действие выполнено.');
-          p0Toast(hint, result && result.evasion ? 'warning' : 'success');
-          return p0CardRefreshAfterAction();
-        }).catch(function (err) {
-          var code = err && err.data && err.data.code;
-          var message = code === 'rate_limited' || err.status === 429
-            ? p0T('Слишком много запросов. Попробуйте позже.')
-            : p0Error(err);
-          p0SetNote('p0-card-note', p0T('Ошибка модерации') + ': ' + message, 'error');
-          p0Toast(message, 'error');
+        if (playerCard.current !== current) {
+          p0Toast(p0T('Карточка уже закрыта или открыт другой игрок.'), 'warning');
+          return;
+        }
+        return p0CardFreshPlayers().then(function (players) {
+          if (playerCard.current !== current) {
+            p0Toast(p0T('Карточка уже закрыта или открыт другой игрок.'), 'warning');
+            return;
+          }
+          var target = p0CardActionTarget(current, players, action);
+          if (!target.ok) {
+            p0SetNote('p0-card-note', p0T(target.reason), 'warn');
+            p0Toast(target.reason, 'warning');
+            return;
+          }
+          var body = Object.assign({}, nextPayload, target.payload);
+          if (!Object.prototype.hasOwnProperty.call(target.payload, 'pid')) {
+            // Never carry a stale runtime pid into an offline moderation call.
+            delete body.pid;
+          }
+          return p0Api(pathOverride || path, p0JsonBody(body)).then(function (result) {
+            var hint = result && result.evasion
+              ? p0T('Возможные совпадения:') + ' ' + (result.related || []).map(function (e) { return e.name || e.beammp || '—'; }).join(', ')
+              : p0T('Действие выполнено.');
+            p0Toast(hint, result && result.evasion ? 'warning' : 'success');
+            if (action === 'kick') p0CardInvalidatePlayers();
+            return p0CardRefreshAfterAction();
+          }).catch(function (err) {
+            var code = err && err.data && err.data.code;
+            var message = code === 'rate_limited' || err.status === 429
+              ? p0T('Слишком много запросов. Попробуйте позже.')
+              : p0Error(err);
+            p0SetNote('p0-card-note', p0T('Ошибка модерации') + ': ' + message, 'error');
+            p0Toast(message, 'error');
+          });
         });
       });
     }

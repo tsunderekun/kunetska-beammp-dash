@@ -3183,7 +3183,7 @@
           <div class="ev-mods-language">
             <label class="ev-field" for="ev-language">
               <span class="ev-field-label">Язык мода (чат и клиентские сообщения KE)</span>
-              <select id="ev-language" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="saveEventsPool(true)">
+              <select id="ev-language" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="onEventsLanguageChange()">
                 <option value="en">English</option>
                 <option value="ru">Русский</option>
               </select>
@@ -4870,27 +4870,54 @@
       config: 'Сохранение конфигурации'
     };
     let restartCountdown = null;
+    let restartFailure = null;
+    let restartLastErrorAt = 0;
     let restartCountdownSyncTimer = null;
 
     function restartCountdownActive() {
       return !!restartCountdown;
     }
 
+    function restartCountdownFailure(error) {
+      const banner = document.getElementById('restartCountdown');
+      const title = document.getElementById('restartCountdownTitle');
+      const text = document.getElementById('restartCountdownText');
+      const cancel = document.getElementById('restartCountdownCancel');
+      if (!banner) return;
+      restartCountdown = null;
+      restartFailure = error || { error: 'Сервер не перезапустился.' };
+      banner.classList.add('is-error');
+      if (title) title.textContent = 'Перезапуск не выполнен';
+      if (text) text.textContent = restartFailure.error || 'Сервер не перезапустился.';
+      if (cancel) cancel.hidden = true;
+      banner.hidden = false;
+    }
+
     function restartCountdownApply(data) {
       const banner = document.getElementById('restartCountdown');
       const title = document.getElementById('restartCountdownTitle');
       const text = document.getElementById('restartCountdownText');
+      const cancel = document.getElementById('restartCountdownCancel');
       if (!banner) return;
       if (!data || !data.active || (data.deadline === undefined && data.seconds_left === undefined)) {
         restartCountdown = null;
-        banner.hidden = true;
+        if (restartFailure) {
+          // Keep a failed attempt visible until the next schedule replaces it.
+          restartCountdownFailure(restartFailure);
+        } else {
+          banner.classList.remove('is-error');
+          banner.hidden = true;
+        }
         return;
       }
+      restartFailure = null;
       restartCountdown = data;
       // Local deadline from the server's remaining seconds: keeps a panel clock
       // that is slightly off from showing a negative or an early zero.
       restartCountdown.localDeadline = Date.now() / 1000 + Math.max(0, Number(data.seconds_left) || 0);
       if (title) title.textContent = RESTART_REASON_LABELS[data.reason] || 'Перезапуск сервера';
+      if (cancel) cancel.hidden = false;
+      banner.classList.remove('is-error');
       banner.hidden = false;
       restartCountdownTick();
     }
@@ -4911,7 +4938,20 @@
     async function restartCountdownSync() {
       try {
         const d = await api('/api/server/restart-schedule', {timeout: 5000});
-        restartCountdownApply(d && d.restart);
+        if (d && d.last_error) {
+          if (!restartFailure || restartFailure.at !== d.last_error.at) {
+            restartCountdownFailure(d.last_error);
+            if (restartLastErrorAt !== d.last_error.at) {
+              restartLastErrorAt = d.last_error.at;
+              toast(`Перезапуск не выполнен: ${d.last_error.error || 'неизвестная ошибка'}`, 'error');
+            }
+          }
+        }
+        if (d && d.restart) {
+          restartCountdownApply(d.restart);
+        } else if (!d || !d.last_error) {
+          restartCountdownApply(null);
+        }
       } catch (_) {
         // A transient poll failure must not fake a cancel; the next tick retries.
       }
@@ -4919,20 +4959,45 @@
 
     async function cancelRestartCountdown(btn) {
       if (!restartCountdown) return;
+      const token = restartCountdown.token;
       await withBusy(btn, async () => {
         try {
           const d = await api('/api/server/restart-schedule/cancel', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: '{}',
+            body: JSON.stringify(token ? {token} : {}),
             timeout: 10000
           });
+          restartFailure = null;
           restartCountdownApply(null);
           toast(d && d.cancelled ? 'Перезапуск отменён.' : 'Отсчёт уже завершился.', d && d.cancelled ? 'success' : 'info');
         } catch (e) {
+          // 409 carries the actual task: refresh the banner instead of faking a cancel.
+          if (e && e.data && e.data.restart) {
+            restartCountdownApply(e.data.restart);
+          } else if (e && e.data && e.data.code === 'restart_token_mismatch') {
+            restartCountdownSync();
+          }
           toast(`Не удалось отменить перезапуск: ${e.message}`, 'error');
         }
       });
+    }
+
+    function applyScheduledRestart(data) {
+      if (data && data.restart) {
+        restartCountdownApply(data.restart);
+        return true;
+      }
+      return false;
+    }
+
+    function handleRestartConflict(error) {
+      if (error && error.data && (error.data.code === 'restart_scheduled' || error.data.code === 'restart_cancelled')) {
+        restartCountdownApply(error.data.restart || null);
+        toast(error.data.error || 'Перезапуск уже запланирован.', 'warning');
+        return true;
+      }
+      return false;
     }
 
 
@@ -5280,6 +5345,11 @@
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok || !d.success) {
+          if (d && (d.code === 'restart_scheduled' || d.code === 'restart_cancelled')) {
+            applyScheduledRestart(d);
+            toast(d.error || 'Перезапуск уже запланирован.', 'warning');
+            return;
+          }
           toast(d.error || `Не удалось установить карту (${res.status})`, 'error');
           return;
         }
@@ -5565,15 +5635,17 @@
       if (!await confirmRestart(`${enable ? 'Включить' : 'Отключить'} мод ${filename}?`)) return;
       return withBusy(btn, async () => {
         try {
-          await api('/api/mods/toggle', {
+          const d = await api('/api/mods/toggle', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({filename, enable, restart: true}),
             timeout: 30000
           });
-          toast(`Мод ${filename}: ${enable ? 'включен' : 'отключен'}`, 'success');
+          const scheduled = applyScheduledRestart(d);
+          toast(`Мод ${filename}: ${enable ? 'включен' : 'отключен'}${scheduled ? '. Отсчёт перезапуска запущен.' : ''}`, 'success');
           fetchMods();
         } catch (e) {
+          if (handleRestartConflict(e)) return;
           toast(`Ошибка переключения мода: ${e.message}`, 'error');
         }
       });
@@ -5639,9 +5711,13 @@
         });
         const d = await res.json();
         if (d.success) {
-          toast(`Успешно обработано: ${d.processed} модов!`, 'success');
+          const scheduled = applyScheduledRestart(d);
+          toast(`Успешно обработано: ${d.processed} модов${scheduled ? '. Отсчёт перезапуска запущен.' : '!'}`, 'success');
           selectedMods.clear();
           fetchMods();
+        } else {
+          applyScheduledRestart(d);
+          toast(d.error || 'Ошибка групповой операции', 'error');
         }
       } catch (e) {
         toast('Ошибка групповой операции', 'error');
@@ -5670,7 +5746,7 @@
       if (!ok) return;
       return withBusy(btn, async () => {
         try {
-          await api('/api/mods/delete-permanent', {
+          const d = await api('/api/mods/delete-permanent', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
@@ -5680,10 +5756,12 @@
             }),
             timeout: 30000
           });
+          const scheduled = applyScheduledRestart(d);
           selectedMods.delete(filename);
-          toast(`${isBackup ? 'Бэкап' : 'Мод'} ${filename} удален`, 'success');
+          toast(`${isBackup ? 'Бэкап' : 'Мод'} ${filename} удален${scheduled ? '. Отсчёт перезапуска запущен.' : ''}`, 'success');
           fetchMods();
         } catch (e) {
+          if (handleRestartConflict(e)) return;
           toast(`Ошибка удаления: ${e.message}`, 'error');
         }
       });
@@ -5693,15 +5771,17 @@
       if (!await confirmRestart(`Восстановить ${filename}?`)) return;
       return withBusy(btn, async () => {
         try {
-          await api('/api/mods/restore', {
+          const d = await api('/api/mods/restore', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({filename, restart: true}),
             timeout: 30000
           });
-          toast(`${filename} восстановлен!`, 'success');
+          const scheduled = applyScheduledRestart(d);
+          toast(`${filename} восстановлен${scheduled ? '. Отсчёт перезапуска запущен.' : '!'}`, 'success');
           fetchMods();
         } catch (e) {
+          if (handleRestartConflict(e)) return;
           toast(`Ошибка восстановления: ${e.message}`, 'error');
         }
       });
@@ -5715,9 +5795,11 @@
       formData.append('restart', 'true');
       try {
         const d = await uploadModWithProgress(formData);
-        toast(`Мод ${d.filename} загружен!`, 'success');
+        const scheduled = applyScheduledRestart(d);
+        toast(`Мод ${d.filename} загружен${scheduled ? '. Отсчёт перезапуска запущен.' : '!'}`, 'success');
         fetchMods();
       } catch (e) {
+        if (handleRestartConflict(e)) return;
         toast(`Ошибка загрузки: ${e.message}`, 'error');
       } finally {
         document.getElementById('modUploadProgress').hidden = true;
@@ -5739,7 +5821,12 @@
           modUploadRequest = null;
           let data = {}; try { data = JSON.parse(xhr.responseText); } catch (_) {}
           if (xhr.status >= 200 && xhr.status < 300 && data.success) resolve(data);
-          else reject(new Error(xhr.status === 413 ? 'Файл превышает допустимый размер (2 ГБ).' : (data.error || `HTTP ${xhr.status}`)));
+          else {
+            const error = new Error(xhr.status === 413 ? 'Файл превышает допустимый размер (2 ГБ).' : (data.error || `HTTP ${xhr.status}`));
+            error.status = xhr.status;
+            error.data = data;
+            reject(error);
+          }
         };
         xhr.onerror = () => { modUploadRequest = null; reject(new Error('Ошибка сети')); };
         xhr.onabort = () => { modUploadRequest = null; reject(new Error('Загрузка отменена; сервер мог уже получить файл')); };
@@ -5866,7 +5953,13 @@
         try {
           const syncRestart = await api('/api/server/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'restart'}), timeout: 30000});
           if (syncRestart && syncRestart.restart) restartCountdownApply(syncRestart.restart);
-        } catch (e) { restartError = ` Перезапуск не подтверждён: ${e.message}. Проверьте состояние сервера.`; }
+        } catch (e) {
+          if (handleRestartConflict(e)) {
+            restartError = ' Перезапуск уже был запланирован.';
+          } else {
+            restartError = ` Перезапуск не подтверждён: ${e.message}. Проверьте состояние сервера.`;
+          }
+        }
       }
       document.getElementById('syncDiffSummary').textContent = `Загружено ${uploaded} из ${total}. Ошибок: ${errors.length}.${restartError}`;
       document.getElementById('syncDiskInfo').textContent = (uploadedNames.length ? 'Загружены: ' + uploadedNames.join(', ') + '. ' : '') + (errors.length ? 'Ошибки: ' + errors.join(' · ') : '');
@@ -5975,11 +6068,17 @@
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({name, enable, restart: true})
         });
-        const d = await res.json();
-        if (d.success) {
-          toast(`Плагин ${name}: ${enable ? 'включен' : 'отключен'}`, 'success');
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success) {
+          const scheduled = applyScheduledRestart(d);
+          toast(`Плагин ${name}: ${enable ? 'включен' : 'отключен'}${scheduled ? '. Отсчёт перезапуска запущен.' : ''}`, 'success');
           fetchServerPlugins();
           updateStatus();
+        } else if (d && d.code === 'restart_scheduled') {
+          applyScheduledRestart(d);
+          toast(d.error || 'Перезапуск уже запланирован.', 'warning');
+        } else {
+          toast(d && d.error ? d.error : 'Ошибка изменения статуса плагина', 'error');
         }
       } catch (e) {
         toast('Ошибка изменения статуса плагина', 'error');
@@ -6000,14 +6099,16 @@
       });
       if (!ok) return;
       try {
-        await api('/api/server-plugins/batch', {
+        const d = await api('/api/server-plugins/batch', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({action: 'delete', names: [name], restart: true})
         });
-        toast(`Плагин ${name} удален`, 'success');
+        const scheduled = applyScheduledRestart(d);
+        toast(`Плагин ${name} удален${scheduled ? '. Отсчёт перезапуска запущен.' : ''}`, 'success');
         fetchServerPlugins();
       } catch (e) {
+        if (handleRestartConflict(e)) return;
         toast('Ошибка удаления плагина', 'error');
       }
     }
@@ -6021,13 +6122,19 @@
       formData.append('restart', 'true');
       try {
         const res = await fetch('/api/server-plugins/upload', {method: 'POST', body: formData});
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (res.ok && d.success) {
-          toast(`Плагин ${d.name} установлен!`, 'success');
+          const scheduled = applyScheduledRestart(d);
+          toast(`Плагин ${d.name} установлен${scheduled ? '. Отсчёт перезапуска запущен.' : '!'}`, 'success');
           fetchServerPlugins();
-        } else throw new Error(d.error || `HTTP ${res.status}`);
+        } else if (d && d.code === 'restart_scheduled') {
+          applyScheduledRestart(d);
+          toast(d.error || 'Перезапуск уже запланирован.', 'warning');
+        } else {
+          throw new Error(d.error || `HTTP ${res.status}`);
+        }
       } catch (e) {
-        toast('Ошибка загрузки плагина', 'error');
+        toast(`Ошибка загрузки плагина: ${e.message}`, 'error');
       }
     }
 
@@ -6121,10 +6228,16 @@
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({plugin: currentEditingPlugin, file: filename, content, restart: true})
         });
-        const d = await res.json();
-        if (d.success) {
-          toast(`Файл ${filename} сохранен и применен!`, 'success');
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success) {
+          const scheduled = applyScheduledRestart(d);
+          toast(`Файл ${filename} сохранен${scheduled ? '. Отсчёт перезапуска запущен.' : ' и применен!'}`, 'success');
           closePluginEditorModal();
+        } else if (d && d.code === 'restart_scheduled') {
+          applyScheduledRestart(d);
+          toast(d.error || 'Перезапуск уже запланирован.', 'warning');
+        } else {
+          toast(d && d.error ? d.error : 'Ошибка сохранения файла', 'error');
         }
       } catch (e) {
         toast('Ошибка сохранения файла', 'error');
@@ -6752,7 +6865,7 @@
           const status = await api('/api/status');
           if (Number.isFinite(Number(status.players))) count = String(status.players);
         } catch (_) {}
-        text += `\n\nСервер будет перезапущен, игроки отключатся. Сейчас игроков: ${count}.`;
+        text += `\n\nСервер перезапустится после 30-секундного отсчёта — отменить можно в панели. Игроки отключатся. Сейчас игроков: ${count}.`;
       }
       return confirmDestructive(options.title, text, options.okLabel);
     }
@@ -7519,6 +7632,13 @@
     }
 
     let evSaveQueued = false;
+    let evLanguageSeq = 0;
+
+    function onEventsLanguageChange() {
+      // Bump the version so an older pool save cannot restore its stale language.
+      evLanguageSeq++;
+      saveEventsPool(true);
+    }
 
     function allowEmptyPool() {
       const el = document.getElementById('ev-allow-empty');
@@ -7586,6 +7706,7 @@
         const finish_timeout_sec = parseInt(document.getElementById('ev-finish-timeout').value || '45', 10);
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
         const language = (document.getElementById('ev-language') || {}).value === 'ru' ? 'ru' : 'en';
+        const languageSeq = evLanguageSeq;
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();
@@ -7612,10 +7733,16 @@
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;
+        const currentLanguage = (document.getElementById('ev-language') || {}).value;
         if (d.config) {
           evPoolData.vehicle_classes = d.config.vehicle_classes || evPoolData.vehicle_classes;
           evPoolData.transmissions = d.config.transmissions || evPoolData.transmissions;
           applyEventsPoolControls(d.config);
+        }
+        if (languageSeq !== evLanguageSeq) {
+          // A newer language choice landed while this save was in flight.
+          const languageEl = document.getElementById('ev-language');
+          if (languageEl) languageEl.value = currentLanguage === 'ru' ? 'ru' : 'en';
         }
         renderPoolPowerNote(d.pool_stats);
         renderPoolTransmissionNote(d.pool_stats);

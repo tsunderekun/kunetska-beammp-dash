@@ -60,9 +60,52 @@ local sent = {}
 _G.TriggerServerEvent = function(name, data)
   sent[#sent + 1] = { name = tostring(name), data = tostring(data) }
 end
-_G.AddEventHandler = function() end
-_G.RemoveEventHandler = function() end
+-- BeamMP event registry mock. Real MPGameNetwork keys handlers by a source
+-- string: AddEventHandler(event, func, name) stores `name or caller source`
+-- and RemoveEventHandler(event, name) removes by that string. Keeping the same
+-- shape here catches a wrapper-as-source regression.
+local eventRegistry = {}
+local function countHandlers(name)
+  return #(eventRegistry[name] or {})
+end
+_G.AddEventHandler = function(name, func, source)
+  source = source or "@harness"
+  local calls = eventRegistry[name]
+  if not calls then
+    calls = {}
+    eventRegistry[name] = calls
+  end
+  for index, call in ipairs(calls) do
+    if call.source == source then
+      calls[index] = { source = source, func = func }
+      return
+    end
+  end
+  calls[#calls + 1] = { source = source, func = func }
+end
+_G.RemoveEventHandler = function(name, source)
+  local calls = eventRegistry[name]
+  if not calls then return end
+  for index, call in ipairs(calls) do
+    if call.source == source then
+      table.remove(calls, index)
+      return
+    end
+  end
+end
 _G.log = nil
+
+-- HUD bridge: only the /ke command stream matters for these checks.
+local uiCommands = {}
+local uiLangs = {}
+_G.guihooks = {
+  trigger = function(name, payload)
+    if name == "KunetskaUiCommand" then
+      uiCommands[#uiCommands + 1] = tostring(payload and payload.action or "")
+      uiLangs[#uiLangs + 1] = tostring(payload and payload.lang or "")
+    end
+  end,
+}
 
 local vehicle = nil
 local camera = nil
@@ -307,6 +350,117 @@ report("start_diag_not_spammed", (function()
   pickStart()
   return countLogs("pick start: no origin or finish") <= 1
 end)(), table.concat(logs, " / "))
+
+-- 13. `/ke compact|reset` typed before the HUD exists must wait, then apply
+-- exactly once. A KunetskaUiSync-triggered ke_uiHudReady must not replay them.
+local function resetUi()
+  uiCommands = {}
+  uiLangs = {}
+  M.ui.hudReady = false
+  M.ui.pending = {}
+  M.ui.pendingLang = nil
+  M.ui.lang = nil
+  M.ui.serverLang = nil
+  M.ui.settingsOpen = false
+end
+
+resetUi()
+M.ke_ui_command("/ke compact")
+report("ke_early_compact_queued", #uiCommands == 0 and #M.ui.pending == 1,
+  "cmds=" .. #uiCommands .. " pending=" .. #M.ui.pending)
+M.ke_uiHudReady()
+report("ke_early_compact_applied_once", #uiCommands == 1 and uiCommands[1] == "compact",
+  table.concat(uiCommands, ","))
+M.ke_uiHudReady()
+report("ke_early_compact_sync_no_replay", #uiCommands == 1, table.concat(uiCommands, ","))
+
+resetUi()
+M.ke_ui_command("/ke reset")
+report("ke_early_reset_queued", #uiCommands == 0 and #M.ui.pending == 1, #uiCommands)
+M.ke_uiHudReady()
+report("ke_early_reset_applied_once", #uiCommands == 1 and uiCommands[1] == "reset",
+  table.concat(uiCommands, ","))
+
+-- A live HUD gets the command immediately and nothing is queued for a remount.
+resetUi()
+M.ke_uiHudReady()
+uiCommands = {}
+M.ke_ui_command("/ke compact")
+report("ke_live_compact_immediate", #uiCommands == 1 and uiCommands[1] == "compact" and #M.ui.pending == 0,
+  table.concat(uiCommands, ","))
+
+-- 14. An early `/ke ru` outranks the localStorage language the app pushes at
+-- mount, and reaches the app exactly once.
+resetUi()
+M.ke_ui_command("/ke ru")
+report("ke_early_lang_stored", M.ui.lang == "ru" and M.ui.pendingLang == "ru",
+  tostring(M.ui.lang) .. "/" .. tostring(M.ui.pendingLang))
+ke_uiSetLanguage("", "init")
+report("ke_init_push_keeps_early_lang", M.ui.lang == "ru", tostring(M.ui.lang))
+M.ke_uiHudReady()
+report("ke_late_hud_lang_once", #uiCommands == 1 and uiCommands[1] == "lang" and uiLangs[1] == "ru",
+  table.concat(uiCommands, ",") .. " lang=" .. table.concat(uiLangs, ","))
+ke_uiSetLanguage("ru")
+report("ke_lang_confirmed", M.ui.pendingLang == nil and M.ui.lang == "ru",
+  tostring(M.ui.pendingLang) .. "/" .. tostring(M.ui.lang))
+M.ke_uiHudReady()
+report("ke_lang_sync_no_replay", #uiCommands == 1, table.concat(uiCommands, ","))
+
+-- A HUD that was removed must not swallow the next command: it is queued and
+-- replayed on the remount.
+resetUi()
+M.ke_uiHudReady()
+uiCommands = {}
+M.ke_uiHudGone()
+M.ke_ui_command("/ke compact")
+report("ke_compact_requeued_after_unmount", #uiCommands == 0 and #M.ui.pending == 1,
+  "cmds=" .. #uiCommands .. " pending=" .. #M.ui.pending)
+M.ke_uiHudReady()
+report("ke_compact_after_remount_once", #uiCommands == 1 and uiCommands[1] == "compact",
+  table.concat(uiCommands, ","))
+
+-- A `/ke` popover toggle typed in the lobby survives the mount as well.
+resetUi()
+M.ke_ui_command("/ke")
+report("ke_open_queued", M.ui.settingsOpen == true and #uiCommands == 0, #uiCommands)
+M.ke_uiHudReady()
+report("ke_open_applied_once", #uiCommands == 1 and uiCommands[1] == "open",
+  table.concat(uiCommands, ","))
+
+-- 15. DNF sends a stable code; the toast stays localized.
+resetUi()
+local dnfWire, dnfMsg = M._dnfPayload("engine", "engine_boost")
+report("dnf_code_engine", dnfWire == "engine|engine_boost", tostring(dnfWire))
+report("dnf_toast_en", dnfMsg == "Engine broken (engine_boost)!", tostring(dnfMsg))
+M.ui.lang = "ru"
+dnfWire, dnfMsg = M._dnfPayload("driveshaft", "")
+report("dnf_code_driveshaft", dnfWire == "driveshaft", tostring(dnfWire))
+report("dnf_toast_ru", dnfMsg == "Сломан кардан / полуось!", tostring(dnfMsg))
+M.ui.lang = nil
+dnfWire = M._dnfPayload("powertrain", "shaft|one\ntwo")
+report("dnf_detail_sanitized", dnfWire == "powertrain|shaft one two", tostring(dnfWire))
+dnfWire, dnfMsg = M._dnfPayload("", "")
+report("dnf_code_unknown", dnfWire == "unknown" and dnfMsg == "Breakdown!", tostring(dnfWire) .. " / " .. tostring(dnfMsg))
+
+-- 16. BeamMP removes handlers by source string. Load -> unload -> load must
+-- leave exactly one handler per event, including ke_language/ChatMessageSent.
+eventRegistry = {}
+M._loaded = false
+M.onExtensionLoaded()
+report("handlers_registered_once",
+  countHandlers("ke_modules") == 1 and countHandlers("ke_language") == 1 and countHandlers("ChatMessageSent") == 1,
+  countHandlers("ke_modules") .. "/" .. countHandlers("ke_language") .. "/" .. countHandlers("ChatMessageSent"))
+report("handler_source_stable",
+  eventRegistry["ke_language"] and eventRegistry["ke_language"][1].source == "kunetskaEvents.ke_language",
+  tostring(eventRegistry["ke_language"] and eventRegistry["ke_language"][1].source))
+M.onExtensionUnloaded()
+report("handlers_removed_on_unload",
+  countHandlers("ke_modules") == 0 and countHandlers("ke_language") == 0 and countHandlers("ChatMessageSent") == 0,
+  countHandlers("ke_modules") .. "/" .. countHandlers("ke_language") .. "/" .. countHandlers("ChatMessageSent"))
+M.onExtensionLoaded()
+report("handlers_single_after_reload",
+  countHandlers("ke_modules") == 1 and countHandlers("ChatMessageSent") == 1 and countHandlers("ke_language") == 1,
+  countHandlers("ke_modules") .. "/" .. countHandlers("ke_language") .. "/" .. countHandlers("ChatMessageSent"))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

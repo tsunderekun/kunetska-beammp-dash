@@ -12,6 +12,9 @@ M.ui = {
     lang = nil,         -- local override from the HUD settings
     serverLang = nil,   -- ke_language from the server
     settingsOpen = false,
+    hudReady = false,   -- the HUD app called ke_uiHudReady and is listening
+    pendingLang = nil,  -- /ke ru|en not confirmed by the HUD yet
+    pending = {},       -- /ke compact|reset typed before the HUD mounted
 }
 local L = function(ru, en)
     local lang = M.ui.lang or M.ui.serverLang
@@ -46,17 +49,55 @@ function M.ke_language(raw)
 end
 
 -- HUD setting. "" / "auto" drops the override and follows the server again.
-function ke_uiSetLanguage(raw)
+-- `origin` is "init" when the app reports the preference it restored from
+-- localStorage at mount, and "command" when `/ke ru|en` set it. A `/ke` typed
+-- before the app existed is newer than the stored value, so init must not
+-- overwrite it, and the command itself must keep it queued for the mount.
+function ke_uiSetLanguage(raw, origin)
     local v = tostring(raw or ""):lower()
-    if v == "ru" or v == "en" then
-        M.ui.lang = v
-    else
-        M.ui.lang = nil
+    if v ~= "ru" and v ~= "en" then v = nil end
+    if origin == "init" and M.ui.pendingLang then
+        v = M.ui.pendingLang
+    elseif origin ~= "init" and origin ~= "command" then
+        -- The HUD confirmed its own state (settings or the replayed /ke lang),
+        -- so the queued choice no longer has to survive a late mount.
+        M.ui.pendingLang = nil
     end
+    M.ui.lang = v
     M._emitLanguage()
     return M.ui.lang or "auto"
 end
 M.ke_uiSetLanguage = ke_uiSetLanguage
+
+-- One-shot HUD commands. In the lobby the HUD app mounts later (or is added by
+-- `/ke` itself), so compact/reset typed now wait here instead of being lost.
+M._emitUiCommand = function(action, lang)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaUiCommand", { action = action, lang = lang or M.ui.lang or "" })
+        end
+    end)
+end
+
+M._queueUiCommand = function(action)
+    local pending = M.ui.pending
+    if type(pending) ~= "table" then
+        pending = {}
+        M.ui.pending = pending
+    end
+    -- Keep a short tail only: spamming /ke must not replay as a burst on mount.
+    if #pending >= 6 then table.remove(pending, 1) end
+    pending[#pending + 1] = action
+end
+
+M._flushUiCommands = function()
+    local pending = M.ui.pending
+    if type(pending) ~= "table" or #pending == 0 then return end
+    M.ui.pending = {}
+    for _, action in ipairs(pending) do
+        M._emitUiCommand(action)
+    end
+end
 
 -- The HUD reports its popover state back, so a later `/ke` toggles from the
 -- real state even after the player closed the panel with the X button.
@@ -2245,15 +2286,39 @@ local preStartFreeze = false
 -- Forward declaration: M.onTotalled is defined before the real function.
 local clearMarkers
 
-function M.onTotalled(reason)
+-- Split a stable DNF code into the wire payload and the localized toast. The
+-- wire never carries localized text: the server phrases its own broadcast.
+-- Payload: "engine|detail", "driveshaft|detail", "powertrain|detail" or
+-- "unknown". Older servers still accept the string and just print the code.
+M._dnfPayload = function(code, detail)
+    local c = tostring(code or ""):lower()
+    local text
+    if c == "engine" then
+        text = L("Сломан двигатель", "Engine broken")
+    elseif c == "driveshaft" then
+        text = L("Сломан кардан / полуось", "Driveshaft / axle broken")
+    elseif c == "powertrain" then
+        text = L("Сломана трансмиссия", "Powertrain broken")
+    else
+        c = "unknown"
+        text = L("Поломка", "Breakdown")
+    end
+    local extra = tostring(detail or ""):gsub("[|\r\n]", " "):sub(1, 40)
+    local msg = text
+    if extra ~= "" then msg = text .. " (" .. extra .. ")" end
+    msg = msg .. "!"
+    return (extra ~= "" and (c .. "|" .. extra) or c), msg
+end
+
+function M.onTotalled(code, detail)
     if not raceActive then return end
     clearMarkers()
     stopRaceMusic()
     playEventSound("disq")
-    local msg = tostring(reason or L("Поломан двигатель / кардан / полуоси!", "Engine / driveshaft / axle broken!"))
+    local wire, msg = M._dnfPayload(code, detail)
     showToast(L("ВЫБЫТИЕ (DNF)", "RETIRED (DNF)"), msg, "error", 6)
     if TriggerServerEvent then
-        TriggerServerEvent("ke_dnf", msg)
+        TriggerServerEvent("ke_dnf", wire)
     end
 end
 
@@ -2324,17 +2389,17 @@ function M.reportBrokenTick(isBroken, reason, detail)
         if brokenStrikes >= 3 then
             brokenStrikes = 0
             local r = tostring(reason or "")
-            if r == "" then r = "двигатель / кардан / полуоси" end
-            local rText = r
+            local code = "unknown"
             if r == "двигатель" then
-                rText = L("двигатель", "engine")
+                code = "engine"
             elseif r == "кардан/полуось" then
-                rText = L("кардан/полуось", "driveshaft/axle")
+                code = "driveshaft"
             elseif r == "двигатель / кардан / полуоси" then
-                rText = L("двигатель / кардан / полуоси", "engine / driveshaft / axle")
+                code = "powertrain"
             end
-            local extra = (detail and detail ~= "") and (" (" .. tostring(detail) .. ")") or ""
-            M.onTotalled(L("Сломан " .. rText .. extra .. "!", "Broken " .. rText .. extra .. "!"))
+            -- The vehicle-side check reports the Russian device category; it is
+            -- only used to pick the stable wire code here.
+            M.onTotalled(code, detail)
         end
     else
         brokenStrikes = 0
@@ -3437,7 +3502,10 @@ function M.ke_ui_command(raw)
     elseif sub == "reset" then action = "reset"
     elseif sub == "en" or sub == "ru" then
         action = "lang"
-        ke_uiSetLanguage(sub)
+        -- Keep the choice until the HUD confirms it: a HUD that mounts later
+        -- would otherwise restore its localStorage language over this one.
+        M.ui.pendingLang = sub
+        ke_uiSetLanguage(sub, "command")
     elseif sub and sub ~= "" then
         return
     end
@@ -3448,13 +3516,18 @@ function M.ke_ui_command(raw)
         M.ui.settingsOpen = false
     end
     -- The HUD is auto-added during a race; /ke in the lobby should still work
-    -- once the app mounts.
+    -- once the app mounts. Nothing is written into an event nobody listens to:
+    -- compact/reset wait in the queue, the language stays in pendingLang and
+    -- the popover state lives in M.ui.settingsOpen. ke_uiHudReady replays all
+    -- three exactly once.
     if action == "open" then queueLeaderboardHud(true) end
-    pcall(function()
-        if guihooks and guihooks.trigger then
-            guihooks.trigger("KunetskaUiCommand", { action = action, lang = M.ui.lang or "" })
+    if not M.ui.hudReady then
+        if action == "compact" or action == "reset" then
+            M._queueUiCommand(action)
         end
-    end)
+        return
+    end
+    M._emitUiCommand(action)
 end
 M.ke_ui_command = M.ke_ui_command
 
@@ -3473,18 +3546,32 @@ local function onChatSent(raw)
     end
 end
 
--- A HUD that mounts late restores the language and an open settings popover.
+-- A HUD that mounts late restores the language, an open settings popover and
+-- the /ke subcommands typed before it existed. Everything is applied exactly
+-- once: the queue is drained here and never replayed by KunetskaUiSync.
 function ke_uiHudReady()
+    M.ui.hudReady = true
     M._emitLanguage()
-    if M.ui.settingsOpen then
-        pcall(function()
-            if guihooks and guihooks.trigger then
-                guihooks.trigger("KunetskaUiCommand", { action = "open", lang = M.ui.lang or "" })
-            end
-        end)
+    if M.ui.pendingLang then
+        -- The app pushed its localStorage language a moment ago; the /ke
+        -- choice wins and also becomes the app's saved preference.
+        local v = M.ui.pendingLang
+        M.ui.lang = v
+        M._emitUiCommand("lang", v)
     end
+    if M.ui.settingsOpen then
+        M._emitUiCommand("open")
+    end
+    M._flushUiCommands()
 end
 M.ke_uiHudReady = ke_uiHudReady
+
+-- The app was removed: /ke subcommands have to wait again instead of being
+-- written into an empty event. A remount calls ke_uiHudReady.
+function ke_uiHudGone()
+    M.ui.hudReady = false
+end
+M.ke_uiHudGone = ke_uiHudGone
 
 -- ================= POWER CLASS / RACE INTRO =================
 -- Forza-style power classes used by the centre HUD intro. Keep these
@@ -4579,13 +4666,15 @@ local function addSafeHandler(name, handler)
         if not ok then logClientError(name, err) end
     end
     M._handlers = M._handlers or {}
-    -- A reload must not leave the previous wrapper attached (or the event
-    -- would fire twice). Replace it if one is already recorded.
-    if M._handlers[name] and RemoveEventHandler then
-        pcall(RemoveEventHandler, name, M._handlers[name])
-    end
-    M._handlers[name] = wrapper
-    AddEventHandler(name, wrapper)
+    -- BeamMP keys its handlers by a source string, not by the function:
+    -- AddEventHandler(event, func, name) stores `name or debug.getinfo(2).source`
+    -- and RemoveEventHandler(event, name) removes by that same string. Passing
+    -- the wrapper to RemoveEventHandler made removal a silent no-op, so each
+    -- event gets a stable source here. Re-adding with the same source patches
+    -- the previous entry, which keeps load -> unload -> load single-registered.
+    local source = M._handlers[name] or ("kunetskaEvents." .. name)
+    M._handlers[name] = source
+    AddEventHandler(name, wrapper, source)
 end
 
 function M.onUpdate(dt)
@@ -5579,10 +5668,11 @@ M.ke_race_proposal = M.onRaceProposal
 
 function M.onExtensionUnloaded()
     -- Remove every wrapper addSafeHandler installed so reloading the extension
-    -- cannot double-fire ke_* events.
+    -- cannot double-fire ke_* events. BeamMP removes by source string, which is
+    -- what M._handlers stores.
     if RemoveEventHandler and M._handlers then
-        for name, wrapper in pairs(M._handlers) do
-            pcall(RemoveEventHandler, name, wrapper)
+        for name, source in pairs(M._handlers) do
+            pcall(RemoveEventHandler, name, source)
         end
     end
     M._handlers = nil

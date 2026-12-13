@@ -436,8 +436,26 @@ def run_beammp_service(action, check=False):
 # ---------------------------------------------------------------------------
 RESTART_COUNTDOWN_SECONDS = 30
 _RESTART_LOCK = threading.Lock()
-_RESTART_JOB = None  # {'token','deadline','reason','created'}
+_RESTART_JOB = None  # {'token','deadline','reason','created','firing'}
 _RESTART_TIMER = None
+# Kept separately so a failed fire is visible after the slot is released.
+_RESTART_LAST_FAILURE = None
+
+
+class RestartScheduled(RuntimeError):
+    """Another countdown already owns the single restart slot."""
+
+    def __init__(self, snapshot):
+        super().__init__('Restart already scheduled')
+        self.snapshot = snapshot
+
+
+class RestartAnnounceError(RuntimeError):
+    """The in-game warning could not be delivered, so the countdown was dropped."""
+
+
+class RestartCancelled(RuntimeError):
+    """The countdown was cancelled while the warning was being sent."""
 
 
 def _restart_job_snapshot(job=None):
@@ -453,6 +471,9 @@ def _restart_job_snapshot(job=None):
         'seconds_left': remaining,
         'seconds_total': RESTART_COUNTDOWN_SECONDS,
         'deadline': int(job['deadline']),
+        'token': job.get('token'),
+        'failed': bool(job.get('failed')),
+        'error': job.get('error') or '',
     }
 
 
@@ -461,14 +482,40 @@ def restart_countdown_state():
         return _restart_job_snapshot()
 
 
+def restart_last_error():
+    with _RESTART_LOCK:
+        return dict(_RESTART_LAST_FAILURE) if _RESTART_LAST_FAILURE else None
+
+
 def _restart_countdown_message(reason, players):
     labels = {
         'restart': 'перезапуск',
         'map': 'смена карты',
         'config': 'новая конфигурация',
+        'mods': 'обновление модов',
+        'plugins': 'обновление плагинов',
+        'scheduled': 'плановый перезапуск',
     }
     label = labels.get(reason, reason or 'перезапуск')
     count = RESTART_COUNTDOWN_SECONDS
+    try:
+        english = _events_language_from_settings() == 'en'
+    except Exception:
+        english = False
+    if english:
+        labels = {
+            'restart': 'restart',
+            'map': 'map change',
+            'config': 'new configuration',
+            'mods': 'mod update',
+            'plugins': 'plugin update',
+            'scheduled': 'scheduled restart',
+        }
+        label = labels.get(reason, reason or 'restart')
+        if players == 0:
+            return f'Server: {label} in {count}s.'
+        tail = f' Players: {players}.' if isinstance(players, int) else ''
+        return f'Server: {label} in {count}s. Cancel in the dashboard.{tail}'
     if players == 0:
         # Nobody reads the chat when the server is empty; keep it short anyway.
         return f'Сервер: {label} через {count} с.'
@@ -478,7 +525,7 @@ def _restart_countdown_message(reason, players):
 
 
 def _restart_fire(token):
-    global _RESTART_JOB, _RESTART_TIMER
+    global _RESTART_JOB, _RESTART_TIMER, _RESTART_LAST_FAILURE
     with _RESTART_LOCK:
         job = _RESTART_JOB
         if not job or job.get('token') != token:
@@ -486,20 +533,32 @@ def _restart_fire(token):
         # Keep the slot reserved while systemctl runs: a second restart cannot
         # be queued in the gap between "countdown done" and "service restarted".
         job['firing'] = True
+        reason = job.get('reason') or 'restart'
         _RESTART_TIMER = None
-    app.logger.info('Delayed server restart fired (reason=%s)', job.get('reason'))
+    app.logger.info('Delayed server restart fired (reason=%s)', reason)
     try:
         try:
             run_beammp_service('restart', check=True)
-        except Exception:
+        except Exception as exc:
             app.logger.exception('Delayed server restart failed')
+            with _RESTART_LOCK:
+                _RESTART_LAST_FAILURE = {
+                    'token': token,
+                    'reason': reason,
+                    'error': str(exc)[:300] or exc.__class__.__name__,
+                    'at': int(time.time()),
+                }
+            # The module marker stays pending: the new configuration is not
+            # live yet, and the operator can retry from the panel.
+            return
+        # Everything below only runs after the service command succeeded.
         try:
             players, _, fresh = _read_players_file()
             notifier.emit('server.restart', {
                 'action': 'restart',
                 'players': len(players) if fresh else None,
                 'delayed': True,
-                'reason': job.get('reason') or 'restart',
+                'reason': reason,
             })
         except Exception:
             pass
@@ -511,78 +570,184 @@ def _restart_fire(token):
             clear_modules_pending_restart()
         except Exception:
             pass
+        with _RESTART_LOCK:
+            _RESTART_LAST_FAILURE = None
     finally:
+        # Release the slot even on failure so the operator can retry.
         with _RESTART_LOCK:
             if _RESTART_JOB is not None and _RESTART_JOB.get('token') == token:
                 _RESTART_JOB = None
 
 
-def schedule_server_restart(reason='restart'):
-    """Reserve the single countdown slot and warn the in-game chat.
-
-    Returns the snapshot, or ``None`` when another countdown is already
-    running.  The caller writes files after the slot is reserved and can call
-    :func:`cancel_server_restart` with the returned token on failure.
-    """
-    global _RESTART_JOB, _RESTART_TIMER
+def _reserve_restart_slot(reason):
+    """Reserve the single countdown slot. Returns ``(token, snapshot)``."""
+    global _RESTART_JOB, _RESTART_LAST_FAILURE
     with _RESTART_LOCK:
         if _RESTART_JOB is not None:
-            return None
+            return None, _restart_job_snapshot()
+        now = time.time()
         token = secrets.token_hex(8)
         _RESTART_JOB = {
             'token': token,
-            'deadline': time.time() + RESTART_COUNTDOWN_SECONDS,
+            'deadline': now + RESTART_COUNTDOWN_SECONDS,
             'reason': reason or 'restart',
-            'created': time.time(),
+            'created': now,
         }
-        snapshot = _restart_job_snapshot()
+        _RESTART_LAST_FAILURE = None
+        return token, _restart_job_snapshot()
+
+
+def _cancel_restart_token(token):
+    """Drop a reserved job without touching a job that is already firing."""
+    global _RESTART_JOB, _RESTART_TIMER
+    with _RESTART_LOCK:
+        job = _RESTART_JOB
+        if job is None or job.get('token') != token or job.get('firing'):
+            return False
+        _RESTART_JOB = None
+        timer = _RESTART_TIMER
+        _RESTART_TIMER = None
+    if timer is not None:
+        timer.cancel()
+    return True
+
+
+def schedule_server_restart(reason='restart'):
+    """Reserve the single countdown slot and warn the in-game chat.
+
+    Returns the snapshot (including the task token).  Raises
+    :class:`RestartScheduled` when another countdown owns the slot,
+    :class:`RestartAnnounceError` when the chat warning could not be delivered,
+    and :class:`RestartCancelled` when the countdown was cancelled while the
+    warning was in flight.  Callers write files after the slot is reserved and
+    pass the token to :func:`cancel_server_restart` if the write fails.
+    """
+    global _RESTART_JOB, _RESTART_TIMER
+    token, snapshot = _reserve_restart_slot(reason)
+    if token is None:
+        raise RestartScheduled(snapshot)
+
     players = None
     try:
         _players, _updated, fresh = _read_players_file()
         players = len(_players) if fresh else None
     except Exception:
         players = None
+
+    # A stopped server has nobody to warn; a running one must receive the
+    # warning or the countdown is cancelled with a visible error.
+    running = False
     try:
-        send_screen_command('say ' + _restart_countdown_message(reason, players))
+        running = bool(get_server_process().get('running'))
     except Exception:
-        app.logger.exception('Failed to announce delayed restart in chat')
-    timer = threading.Timer(RESTART_COUNTDOWN_SECONDS, _restart_fire, args=(token,))
-    timer.daemon = True
+        running = False
+    if running:
+        try:
+            sent = bool(send_screen_command(
+                'say ' + _restart_countdown_message(reason, players)))
+        except Exception:
+            app.logger.exception('Failed to announce delayed restart in chat')
+            sent = False
+        if not sent:
+            _cancel_restart_token(token)
+            raise RestartAnnounceError(
+                'Не удалось отправить предупреждение о перезапуске в игровой чат')
+
+    timer = None
     with _RESTART_LOCK:
-        if _RESTART_JOB is not None and _RESTART_JOB.get('token') == token:
-            _RESTART_TIMER = timer
-            timer.start()
-    snapshot['token'] = token
+        job = _RESTART_JOB
+        if not job or job.get('token') != token:
+            # The cancel button won the race while the warning was sending.
+            raise RestartCancelled('Отсчёт отменён во время отправки предупреждения')
+        # Start from the same deadline the API reports, so a slow announcement
+        # shortens the remaining wait instead of adding extra seconds.
+        delay = max(0.0, job['deadline'] - time.time())
+        timer = threading.Timer(delay, _restart_fire, args=(token,))
+        timer.daemon = True
+        _RESTART_TIMER = timer
+        snapshot = _restart_job_snapshot(job)
+    timer.start()
     return snapshot
 
 
 def cancel_server_restart(token=None):
+    """Cancel the current countdown only when ``token`` matches.
+
+    Returns ``(cancelled, snapshot)``.  On a mismatch or while firing, the
+    snapshot is the actual current task so the panel can refresh its banner.
+    """
     global _RESTART_JOB, _RESTART_TIMER
     with _RESTART_LOCK:
         job = _RESTART_JOB
         if job is None:
-            return False
-        if job.get('firing'):
-            return False
-        if token is not None and job.get('token') != token:
-            return False
+            return False, None
+        if job.get('firing') or not token or job.get('token') != token:
+            return False, _restart_job_snapshot(job)
         _RESTART_JOB = None
-        if _RESTART_TIMER is not None:
-            _RESTART_TIMER.cancel()
-            _RESTART_TIMER = None
-        return True
+        timer = _RESTART_TIMER
+        _RESTART_TIMER = None
+    if timer is not None:
+        timer.cancel()
+    return True, None
 
 
-def _restart_countdown_conflict():
-    snapshot = restart_countdown_state()
-    if not snapshot:
-        return None
+def _restart_countdown_conflict(snapshot=None):
+    """Always a valid 409 body, even when the slot disappeared mid-request."""
+    if snapshot is None:
+        snapshot = restart_countdown_state()
+    if snapshot:
+        message = 'Перезапуск уже запланирован. Дождитесь окончания или отмените отсчёт.'
+    else:
+        message = 'Перезапуск уже выполняется или только что завершился.'
     return jsonify({
         'success': False,
-        'error': 'Перезапуск уже запланирован. Дождитесь окончания или отмените отсчёт.',
+        'error': message,
         'code': 'restart_scheduled',
         'restart': snapshot,
+        'last_error': restart_last_error(),
     }), 409
+
+
+def _restart_announce_failure(exc):
+    return jsonify({
+        'success': False,
+        'error': str(exc) or 'Не удалось предупредить игроков о перезапуске',
+        'code': 'restart_announce_failed',
+        'restart': None,
+        'last_error': restart_last_error(),
+    }), 503
+
+
+def _restart_cancelled_while_announcing(exc):
+    return jsonify({
+        'success': False,
+        'error': str(exc) or 'Отсчёт отменён',
+        'code': 'restart_cancelled',
+        'restart': restart_countdown_state(),
+        'last_error': restart_last_error(),
+    }), 409
+
+
+def _begin_interactive_restart(reason):
+    """Reserve the countdown and return ``(snapshot, error_response)``."""
+    try:
+        return schedule_server_restart(reason), None
+    except RestartScheduled as exc:
+        return None, _restart_countdown_conflict(exc.snapshot)
+    except RestartAnnounceError as exc:
+        return None, _restart_announce_failure(exc)
+    except RestartCancelled as exc:
+        return None, _restart_cancelled_while_announcing(exc)
+
+
+def _scheduled_restart_snapshot(reason='scheduled'):
+    """Cron-friendly wrapper: a busy slot is a skip, not an exception."""
+    try:
+        return schedule_server_restart(reason)
+    except (RestartScheduled, RestartCancelled):
+        return None
+    except RestartAnnounceError as exc:
+        raise RuntimeError(str(exc))
 MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client')
 DISABLED_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Client_Disabled')
 SERVER_MODS_DIR = os.path.join(BEAMMP_DIR, 'Resources/Server')
@@ -1690,21 +1855,17 @@ def api_server_action():
     if action not in ['start', 'stop', 'restart']:
         return jsonify({'error': 'Invalid action'}), 400
     if action != 'restart':
-        conflict = _restart_countdown_conflict()
-        if conflict:
-            return conflict
+        active = restart_countdown_state()
+        if active:
+            return _restart_countdown_conflict(active)
     else:
         # One code path for every restart: the power button, the module prompt
         # and old callers all get the same cancelable countdown.
-        conflict = _restart_countdown_conflict()
+        snapshot, conflict = _begin_interactive_restart('restart')
         if conflict:
             return conflict
-        snapshot = schedule_server_restart('restart')
-        if snapshot is None:
-            return _restart_countdown_conflict()
         audit_action(session.get('user'), 'server.restart_scheduled', {
             'reason': snapshot['reason'], 'seconds': snapshot['seconds_total']})
-        snapshot.pop('token', None)
         return jsonify({'success': True, 'action': 'restart', 'restart': snapshot})
     try:
         run_beammp_service(action, check=True)
@@ -1725,25 +1886,44 @@ def api_server_action():
 @app.route('/api/server/restart-schedule', methods=['GET', 'POST'])
 def api_server_restart_schedule():
     if request.method == 'GET':
-        return jsonify({'success': True, 'restart': restart_countdown_state()})
+        return jsonify({
+            'success': True,
+            'restart': restart_countdown_state(),
+            'last_error': restart_last_error(),
+        })
     data, error = _request_json_dict()
     if error:
         return error
-    snapshot = schedule_server_restart(str(data.get('reason') or 'restart')[:40])
-    if snapshot is None:
-        return _restart_countdown_conflict()
+    snapshot, conflict = _begin_interactive_restart(str(data.get('reason') or 'restart')[:40])
+    if conflict:
+        return conflict
     audit_action(session.get('user'), 'server.restart_scheduled', {
         'reason': snapshot['reason'], 'seconds': snapshot['seconds_total']})
-    snapshot.pop('token', None)
     return jsonify({'success': True, 'restart': snapshot})
 
 
 @app.route('/api/server/restart-schedule/cancel', methods=['POST'])
 def api_server_restart_cancel():
-    cancelled = cancel_server_restart()
+    data = request.get_json(silent=True)
+    token = data.get('token') if isinstance(data, dict) else None
+    cancelled, snapshot = cancel_server_restart(token)
     if cancelled:
         audit_action(session.get('user'), 'server.restart_cancelled', {})
-    return jsonify({'success': True, 'cancelled': cancelled})
+        return jsonify({'success': True, 'cancelled': True, 'restart': None})
+    if snapshot is not None:
+        code = 'restart_fired' if snapshot.get('firing') else 'restart_token_mismatch'
+        message = ('Перезапуск уже выполняется — отмена невозможна.'
+                   if snapshot.get('firing')
+                   else 'Отсчёт уже изменился. Обновите баннер и попробуйте снова.')
+        return jsonify({
+            'success': False,
+            'cancelled': False,
+            'error': message,
+            'code': code,
+            'restart': snapshot,
+            'last_error': restart_last_error(),
+        }), 409
+    return jsonify({'success': True, 'cancelled': False, 'restart': None})
 
 
 @app.route('/api/maps')
@@ -1846,15 +2026,13 @@ def api_maps_set():
     restart = _as_bool(data.get('restart', True), True)
     scheduled = None
     if restart:
-        scheduled = schedule_server_restart('map')
-        if scheduled is None:
-            return _restart_countdown_conflict()
+        scheduled, conflict = _begin_interactive_restart('map')
+        if conflict:
+            return conflict
     if not set_toml_key(CONFIG_PATH, 'Map', map_path):
         if scheduled:
             cancel_server_restart(scheduled.get('token'))
         return jsonify({'error': 'Не удалось записать карту в ServerConfig.toml'}), 500
-    if scheduled:
-        scheduled.pop('token', None)
     return jsonify({'success': True, 'current_map': map_path, 'restart': scheduled})
 
 @app.route('/api/time', methods=['POST'])
@@ -2086,44 +2264,58 @@ def api_mods_batch_action():
             return jsonify({'error': f'Invalid mod filename: {raw_name!r}'}), 400
         targets.append(fname)
 
+    # Reserve the countdown before touching files so a busy slot changes nothing.
+    scheduled = None
+    if restart:
+        scheduled, conflict = _begin_interactive_restart('mods')
+        if conflict:
+            return conflict
+
     processed = 0
-    for fname in targets:
-        src_active = os.path.join(MODS_DIR, fname)
-        src_disabled = os.path.join(DISABLED_MODS_DIR, fname)
-        src_backup = os.path.join(BACKUP_DIR, fname)
+    try:
+        for fname in targets:
+            src_active = os.path.join(MODS_DIR, fname)
+            src_disabled = os.path.join(DISABLED_MODS_DIR, fname)
+            src_backup = os.path.join(BACKUP_DIR, fname)
 
-        if action == 'disable':
-            if os.path.isfile(src_active):
-                shutil.move(src_active, os.path.join(DISABLED_MODS_DIR, fname))
-                processed += 1
-        elif action == 'enable':
-            if os.path.isfile(src_disabled):
-                shutil.move(src_disabled, os.path.join(MODS_DIR, fname))
-                processed += 1
-            elif os.path.isfile(src_backup):
-                shutil.copy2(src_backup, os.path.join(MODS_DIR, fname))
-                processed += 1
-        elif action == 'delete':
-            target_location = data.get('location', 'client')
-            if target_location == 'backup':
-                if os.path.isfile(src_backup):
-                    os.remove(src_backup)
+            if action == 'disable':
+                if os.path.isfile(src_active):
+                    shutil.move(src_active, os.path.join(DISABLED_MODS_DIR, fname))
                     processed += 1
-            else:
-                for path in (src_active, src_disabled):
-                    if os.path.isfile(path):
-                        os.remove(path)
+            elif action == 'enable':
+                if os.path.isfile(src_disabled):
+                    shutil.move(src_disabled, os.path.join(MODS_DIR, fname))
+                    processed += 1
+                elif os.path.isfile(src_backup):
+                    shutil.copy2(src_backup, os.path.join(MODS_DIR, fname))
+                    processed += 1
+            elif action == 'delete':
+                target_location = data.get('location', 'client')
+                if target_location == 'backup':
+                    if os.path.isfile(src_backup):
+                        os.remove(src_backup)
                         processed += 1
-        elif action == 'backup':
-            # Move to backup
-            src = src_active if os.path.isfile(src_active) else (
-                src_disabled if os.path.isfile(src_disabled) else None)
-            if src:
-                shutil.move(src, os.path.join(BACKUP_DIR, fname))
-                processed += 1
+                else:
+                    for path in (src_active, src_disabled):
+                        if os.path.isfile(path):
+                            os.remove(path)
+                            processed += 1
+            elif action == 'backup':
+                # Move to backup
+                src = src_active if os.path.isfile(src_active) else (
+                    src_disabled if os.path.isfile(src_disabled) else None)
+                if src:
+                    shutil.move(src, os.path.join(BACKUP_DIR, fname))
+                    processed += 1
+    except Exception:
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        raise
 
-    if restart and processed > 0:
-        run_beammp_service('restart')
+    if scheduled and processed == 0:
+        # Nothing changed, so there is nothing to restart for.
+        cancel_server_restart(scheduled.get('token'))
+        scheduled = None
 
     try:
         audit_action(session.get('user'), 'mods.batch', {
@@ -2131,7 +2323,8 @@ def api_mods_batch_action():
     except Exception:
         app.logger.exception('mods batch audit failed')
 
-    return jsonify({'success': True, 'processed': processed, 'action': action})
+    return jsonify({'success': True, 'processed': processed, 'action': action,
+                    'restart': scheduled})
 
 @app.route('/api/mods/toggle', methods=['POST'])
 def api_mods_toggle():
@@ -2151,17 +2344,25 @@ def api_mods_toggle():
     if not os.path.isfile(src_active) and not os.path.isfile(src_disabled):
         return jsonify({'error': 'File not found'}), 404
 
-    if target_state: # wants enabled
-        if os.path.isfile(src_disabled):
-            shutil.move(src_disabled, src_active)
-    else: # wants disabled
-        if os.path.isfile(src_active):
-            shutil.move(src_active, src_disabled)
-
+    scheduled = None
     if restart:
-        run_beammp_service('restart')
+        scheduled, conflict = _begin_interactive_restart('mods')
+        if conflict:
+            return conflict
+    try:
+        if target_state: # wants enabled
+            if os.path.isfile(src_disabled):
+                shutil.move(src_disabled, src_active)
+        else: # wants disabled
+            if os.path.isfile(src_active):
+                shutil.move(src_active, src_disabled)
+    except Exception:
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        raise
 
-    return jsonify({'success': True, 'filename': fname, 'enabled': target_state})
+    return jsonify({'success': True, 'filename': fname, 'enabled': target_state,
+                    'restart': scheduled})
 
 @app.route('/api/mods/sync-diff', methods=['POST'])
 def api_mods_sync_diff():
@@ -2252,17 +2453,26 @@ def api_mods_upload():
             free_space = None
         if free_space is not None and free_space < content_length + 64 * 1024 * 1024:
             return jsonify({'error': 'Недостаточно места на диске для загрузки мода'}), 507
-    if os.path.exists(dest_path):
-        shutil.copy2(dest_path, os.path.join(BACKUP_DIR, fname))
-    file.save(dest_path)
-    if _as_bool(request.form.get('restart'), False):
-        run_beammp_service('restart')
+    restart = _as_bool(request.form.get('restart'), False)
+    scheduled = None
+    if restart:
+        scheduled, conflict = _begin_interactive_restart('mods')
+        if conflict:
+            return conflict
+    try:
+        if os.path.exists(dest_path):
+            shutil.copy2(dest_path, os.path.join(BACKUP_DIR, fname))
+        file.save(dest_path)
+    except Exception:
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        raise
     try:
         audit_action(session.get('user'), 'mods.upload', {
             'filename': fname, 'size': os.path.getsize(dest_path)})
     except Exception:
         app.logger.exception('mods upload audit failed')
-    return jsonify({'success': True, 'filename': fname})
+    return jsonify({'success': True, 'filename': fname, 'restart': scheduled})
 
 @app.route('/api/mods/delete', methods=['POST'])
 def api_mods_delete():
@@ -2274,14 +2484,22 @@ def api_mods_delete():
         return jsonify({'error': 'Invalid mod filename'}), 400
     src = _existing_mod_source(fname)
     if src and os.path.isfile(src):
-        shutil.move(src, os.path.join(BACKUP_DIR, fname))
+        scheduled = None
         if _as_bool(data.get('restart'), False):
-            run_beammp_service('restart')
+            scheduled, conflict = _begin_interactive_restart('mods')
+            if conflict:
+                return conflict
+        try:
+            shutil.move(src, os.path.join(BACKUP_DIR, fname))
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
         try:
             audit_action(session.get('user'), 'mods.delete', {'filename': fname})
         except Exception:
             app.logger.exception('mods delete audit failed')
-        return jsonify({'success': True})
+        return jsonify({'success': True, 'restart': scheduled})
     return jsonify({'error': 'File not found'}), 404
 
 @app.route('/api/mods/delete-permanent', methods=['POST'])
@@ -2295,7 +2513,6 @@ def api_mods_delete_permanent():
     if not fname:
         return jsonify({'error': 'Invalid mod filename'}), 400
 
-    deleted = False
     if location == 'backup':
         dirs_to_check = [BACKUP_DIR]
     elif location == 'client':
@@ -2306,22 +2523,30 @@ def api_mods_delete_permanent():
         if not any(os.path.isfile(os.path.join(d, fname)) for d in dirs_to_check):
             dirs_to_check = [BACKUP_DIR]
 
-    for d in dirs_to_check:
-        p = os.path.join(d, fname)
-        if os.path.isfile(p):
-            os.remove(p)
-            deleted = True
+    existing = [os.path.join(d, fname) for d in dirs_to_check
+                if os.path.isfile(os.path.join(d, fname))]
+    if not existing:
+        return jsonify({'error': 'File not found'}), 404
 
-    if deleted:
-        if _as_bool(data.get('restart'), False) and location != 'backup':
-            run_beammp_service('restart')
-        try:
-            audit_action(session.get('user'), 'mods.delete_permanent', {
-                'filename': fname, 'location': location or 'client'})
-        except Exception:
-            app.logger.exception('mods delete permanent audit failed')
-        return jsonify({'success': True, 'deleted_from': location or 'client'})
-    return jsonify({'error': 'File not found'}), 404
+    scheduled = None
+    if _as_bool(data.get('restart'), False) and location != 'backup':
+        scheduled, conflict = _begin_interactive_restart('mods')
+        if conflict:
+            return conflict
+    try:
+        for path in existing:
+            os.remove(path)
+    except Exception:
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        raise
+    try:
+        audit_action(session.get('user'), 'mods.delete_permanent', {
+            'filename': fname, 'location': location or 'client'})
+    except Exception:
+        app.logger.exception('mods delete permanent audit failed')
+    return jsonify({'success': True, 'deleted_from': location or 'client',
+                    'restart': scheduled})
 
 @app.route('/api/mods/backup/delete', methods=['POST'])
 def api_mods_backup_delete():
@@ -2376,10 +2601,18 @@ def api_mods_restore():
     if not os.path.isfile(src):
         src = os.path.join(DISABLED_MODS_DIR, fname)
     if os.path.isfile(src):
-        shutil.copy2(src, os.path.join(MODS_DIR, fname))
+        scheduled = None
         if _as_bool(data.get('restart'), False):
-            run_beammp_service('restart')
-        return jsonify({'success': True})
+            scheduled, conflict = _begin_interactive_restart('mods')
+            if conflict:
+                return conflict
+        try:
+            shutil.copy2(src, os.path.join(MODS_DIR, fname))
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
+        return jsonify({'success': True, 'restart': scheduled})
     return jsonify({'error': 'Backup not found'}), 404
 
 @app.route('/api/mods/cleanup-manifest')
@@ -2813,17 +3046,25 @@ def api_server_plugins_toggle():
     src_active = os.path.join(SERVER_MODS_DIR, name)
     src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
 
-    if target_state:
-        if os.path.exists(src_disabled):
-            shutil.move(src_disabled, src_active)
-    else:
-        if os.path.exists(src_active):
-            shutil.move(src_active, src_disabled)
-
+    scheduled = None
     if restart:
-        run_beammp_service('restart')
+        scheduled, conflict = _begin_interactive_restart('plugins')
+        if conflict:
+            return conflict
+    try:
+        if target_state:
+            if os.path.exists(src_disabled):
+                shutil.move(src_disabled, src_active)
+        else:
+            if os.path.exists(src_active):
+                shutil.move(src_active, src_disabled)
+    except Exception:
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        raise
 
-    return jsonify({'success': True, 'name': name, 'enabled': target_state})
+    return jsonify({'success': True, 'name': name, 'enabled': target_state,
+                    'restart': scheduled})
 
 @app.route('/api/server-plugins/batch', methods=['POST'])
 def api_server_plugins_batch():
@@ -2839,32 +3080,44 @@ def api_server_plugins_batch():
     if action in ('disable', 'delete') and any(safe_clean_filename(n).lower() == 'kunetskaevents' for n in names):
         return jsonify({'error': 'KunetskaEvents защищён от отключения и удаления'}), 403
 
+    scheduled = None
+    if restart:
+        scheduled, conflict = _begin_interactive_restart('plugins')
+        if conflict:
+            return conflict
+
     processed = 0
-    for name in names:
-        name = safe_clean_filename(name)
-        if not name:
-            continue
-        src_active = os.path.join(SERVER_MODS_DIR, name)
-        src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
-        
-        if action == 'disable':
-            if os.path.exists(src_active):
-                shutil.move(src_active, src_disabled)
-                processed += 1
-        elif action == 'enable':
-            if os.path.exists(src_disabled):
-                shutil.move(src_disabled, src_active)
-                processed += 1
-        elif action == 'delete':
-            p = src_active if os.path.exists(src_active) else (src_disabled if os.path.exists(src_disabled) else None)
-            if p:
-                shutil.rmtree(p)
-                processed += 1
+    try:
+        for name in names:
+            name = safe_clean_filename(name)
+            if not name:
+                continue
+            src_active = os.path.join(SERVER_MODS_DIR, name)
+            src_disabled = os.path.join(DISABLED_SERVER_MODS_DIR, name)
 
-    if restart and processed > 0:
-        run_beammp_service('restart')
+            if action == 'disable':
+                if os.path.exists(src_active):
+                    shutil.move(src_active, src_disabled)
+                    processed += 1
+            elif action == 'enable':
+                if os.path.exists(src_disabled):
+                    shutil.move(src_disabled, src_active)
+                    processed += 1
+            elif action == 'delete':
+                p = src_active if os.path.exists(src_active) else (src_disabled if os.path.exists(src_disabled) else None)
+                if p:
+                    shutil.rmtree(p)
+                    processed += 1
+    except Exception:
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        raise
 
-    return jsonify({'success': True, 'processed': processed})
+    if scheduled and processed == 0:
+        cancel_server_restart(scheduled.get('token'))
+        scheduled = None
+
+    return jsonify({'success': True, 'processed': processed, 'restart': scheduled})
 
 @app.route('/api/server-plugins/file', methods=['GET', 'POST'])
 def api_server_plugins_file():
@@ -2901,13 +3154,18 @@ def api_server_plugins_file():
         if not target:
             return jsonify({'error': 'Недопустимый путь к файлу'}), 400
 
+        scheduled = None
+        if restart:
+            scheduled, conflict = _begin_interactive_restart('plugins')
+            if conflict:
+                return conflict
         try:
             _atomic_write_text(target, content)
-            if restart:
-                run_beammp_service('restart')
-            return jsonify({'success': True})
         except OSError as e:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
             return jsonify({'error': str(e)}), 500
+        return jsonify({'success': True, 'restart': scheduled})
 
 @app.route('/api/server-plugins/upload', methods=['POST'])
 def api_server_plugins_upload():
@@ -2919,10 +3177,16 @@ def api_server_plugins_upload():
         return jsonify({'error': 'Invalid file'}), 400
 
     role = user_role(session.get('user'))
+    restart = request.form.get('restart') == 'true'
+    scheduled = None
     if fname.endswith('.zip'):
         p_name = os.path.splitext(fname)[0]
         if p_name.lower() == 'kunetskaevents' and role != 'admin':
             return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
+        if restart:
+            scheduled, conflict = _begin_interactive_restart('plugins')
+            if conflict:
+                return conflict
         # mkstemp keeps the archive path unpredictable; the file is removed in finally.
         tmp_fd, tmp_zip = tempfile.mkstemp(suffix='.zip')
         os.close(tmp_fd)
@@ -2930,7 +3194,13 @@ def api_server_plugins_upload():
             file.save(tmp_zip)
             p_name = extract_server_plugin_zip(tmp_zip, p_name)
         except ValueError as exc:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
             return jsonify({'error': str(exc)}), 400
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
         finally:
             if os.path.exists(tmp_zip):
                 os.remove(tmp_zip)
@@ -2938,15 +3208,22 @@ def api_server_plugins_upload():
         p_name = os.path.splitext(fname)[0]
         if p_name.lower() == 'kunetskaevents' and role != 'admin':
             return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
-        dest_dir = os.path.join(SERVER_MODS_DIR, p_name)
-        os.makedirs(dest_dir, exist_ok=True)
-        file.save(os.path.join(dest_dir, 'main.lua'))
+        if restart:
+            scheduled, conflict = _begin_interactive_restart('plugins')
+            if conflict:
+                return conflict
+        try:
+            dest_dir = os.path.join(SERVER_MODS_DIR, p_name)
+            os.makedirs(dest_dir, exist_ok=True)
+            file.save(os.path.join(dest_dir, 'main.lua'))
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
     else:
         return jsonify({'error': 'Only .zip or .lua files allowed'}), 400
 
-    if request.form.get('restart') == 'true':
-        run_beammp_service('restart')
-    return jsonify({'success': True, 'name': p_name})
+    return jsonify({'success': True, 'name': p_name, 'restart': scheduled})
 
 # ----------------- LOGS, CONSOLE & CONFIG ----------------- #
 
@@ -3019,9 +3296,9 @@ def api_config():
         restart = _as_bool(data.get('restart'), False)
         scheduled = None
         if restart:
-            scheduled = schedule_server_restart('config')
-            if scheduled is None:
-                return _restart_countdown_conflict()
+            scheduled, conflict = _begin_interactive_restart('config')
+            if conflict:
+                return conflict
         try:
             os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
             backup_path = None
@@ -3034,8 +3311,6 @@ def api_config():
                 cancel_server_restart(scheduled.get('token'))
             app.logger.exception('Failed to write ServerConfig.toml')
             return jsonify({'error': 'Не удалось сохранить конфигурацию'}), 500
-        if scheduled:
-            scheduled.pop('token', None)
         return jsonify({'success': True, 'backup_path': backup_path, 'restart': scheduled})
 
 
@@ -3440,11 +3715,14 @@ def _mod_files_signature():
 
 
 def _pool_config_signature():
-    try:
-        st = os.stat(EVENTS_POOL_CFG_PATH)
-        return (st.st_mtime_ns, st.st_size)
-    except OSError:
-        return None
+    entries = []
+    for path in (EVENTS_POOL_CFG_PATH, EVENTS_SETTINGS_PATH):
+        try:
+            st = os.stat(path)
+            entries.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            entries.append(None)
+    return tuple(entries)
 
 
 def _mod_scan_signature():
@@ -3826,8 +4104,6 @@ def _build_events_pool_config(mod_vehicles):
                 saved.get('finish_timeout_sec'), cfg['finish_timeout_sec'], 30, 120)
         if 'finish_radius' in saved:
             cfg['finish_radius'] = _safe_int(saved.get('finish_radius'), cfg['finish_radius'], 5, 150)
-        if 'language' in saved:
-            cfg['language'] = _sanitize_language(saved.get('language'))
         if 'sabotage_target' in saved:
             cfg['sabotage_target'] = _sanitize_sabotage_target(saved.get('sabotage_target'))
         # repair_mode is the single source of truth; allow_repair is derived.
@@ -3858,6 +4134,9 @@ def _build_events_pool_config(mod_vehicles):
             warnings.append(
                 'Сохранённый минимум мощности был больше максимума — минимум сброшен в 0.')
             cfg['min_power_hp'] = 0
+    # settings.txt is the single source of truth for the KE language.  A stale
+    # language in pool_config.json must never override the in-game setting.
+    cfg['language'] = _events_language_from_settings()
     cfg['_warnings'] = warnings
     if warnings:
         try:
@@ -3926,6 +4205,28 @@ def _read_events_settings_values():
 def events_language_configured():
     value = _read_events_settings_values().get('language')
     return isinstance(value, str) and value.strip().lower() in EVENTS_LANGUAGES
+
+
+def _events_language_from_settings():
+    """The KE language lives in settings.txt; pool_config.json cannot override it."""
+    value = _read_events_settings_values().get('language')
+    if isinstance(value, str) and value.strip().lower() in EVENTS_LANGUAGES:
+        return value.strip().lower()
+    return EVENTS_LANGUAGE_DEFAULT
+
+
+def _persistable_events_pool_config(cfg):
+    """Drop derived keys so pool_config.json stays a pool/rules file only."""
+    return {key: value for key, value in cfg.items()
+            if key not in ('language', '_warnings')}
+
+
+def _events_language_command(cfg, previous_language):
+    """Return SET_LANGUAGE only when the effective language actually changed."""
+    language = _sanitize_language(cfg.get('language'))
+    if language == _sanitize_language(previous_language):
+        return None
+    return f'SET_LANGUAGE|{language}'
 
 
 def _sanitize_reset_limit(value):
@@ -4684,6 +4985,7 @@ def api_events_pool():
 
         with _EVENTS_POOL_LOCK:
             cfg, mod_vehicles = load_events_pool_config()
+            previous_language = cfg.get('language')
             known_vanilla = set(ROULETTE_VANILLA_MODELS)
             known_mods = {m['id'] for m in mod_vehicles}
 
@@ -4797,8 +5099,10 @@ def api_events_pool():
                 }), 400
 
             try:
-                _atomic_write_json(EVENTS_POOL_CFG_PATH, cfg)
+                _atomic_write_json(EVENTS_POOL_CFG_PATH, _persistable_events_pool_config(cfg))
                 write_active_pool_lines(pool_lines)
+                # settings.txt is authoritative and is written before the mod
+                # command below, so it survives a lost SET_LANGUAGE.
                 write_events_settings_file(cfg)
             except Exception:
                 app.logger.exception('Failed to persist events pool config')
@@ -4808,6 +5112,7 @@ def api_events_pool():
                 }), 500
 
             invalidate_events_pool_cache()
+            language_cmd = _events_language_command(cfg, previous_language)
             send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
             send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
             send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
@@ -4824,7 +5129,8 @@ def api_events_pool():
             send_events_cmd(f"SET_READY_CHECK|{'1' if cfg['ready_check_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
             send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
-            send_events_cmd(f"SET_LANGUAGE|{cfg['language']}")
+            if language_cmd:
+                send_events_cmd(language_cmd)
         return jsonify({
             'success': True,
             'active_count': pool_stats['active_count'],
@@ -5313,7 +5619,8 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     send_events_cmd=send_events_cmd,
                     events_state_path=EVENTS_STATE_PATH,
                     events_path=EVENTS_NDJSON,
-                     announce_event=announce_calendar_event, notify_emit=notifier.emit)
+                    restart_scheduler=_scheduled_restart_snapshot,
+                    announce_event=announce_calendar_event, notify_emit=notifier.emit)
 
 try:
     from .moderation import register_moderation_routes
@@ -5417,9 +5724,11 @@ def _audio_admin():
         raise AudioError('Admin role required', 'forbidden', 403)
 
 
-def _audio_restart(value):
-    if _as_bool(value):
-        run_beammp_service('restart')
+def _audio_schedule(value):
+    """Reserve the shared countdown for an interactive audio mutation."""
+    if not _as_bool(value):
+        return None, None
+    return _begin_interactive_restart('restart')
 
 
 @app.route('/api/audio/tracks', methods=['GET', 'POST'])
@@ -5430,10 +5739,18 @@ def api_audio_tracks():
         upload = request.files.get('file')
         if upload is None or not upload.filename:
             raise AudioError('File is required', 'missing_file')
-        record, result = audio_store.add(upload.stream, upload.filename, request.form.get('target'),
-                                         request.form.get('title', ''), _as_bool(request.form.get('replace')))
-        _audio_restart(request.form.get('restart'))
-        return jsonify(success=True, track=record, empty=result['empty'], restart_required=result['changed'])
+        scheduled, conflict = _audio_schedule(request.form.get('restart'))
+        if conflict:
+            return conflict
+        try:
+            record, result = audio_store.add(upload.stream, upload.filename, request.form.get('target'),
+                                             request.form.get('title', ''), _as_bool(request.form.get('replace')))
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
+        return jsonify(success=True, track=record, empty=result['empty'],
+                       restart_required=result['changed'], restart=scheduled)
     except AudioError as exc:
         return _audio_error(exc)
 
@@ -5443,9 +5760,16 @@ def api_audio_delete():
     try:
         _audio_admin()
         data = _audio_json()
-        result = audio_store.delete(data.get('id'))
-        _audio_restart(data.get('restart'))
-        return jsonify(success=True, empty=result['empty'])
+        scheduled, conflict = _audio_schedule(data.get('restart'))
+        if conflict:
+            return conflict
+        try:
+            result = audio_store.delete(data.get('id'))
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
+        return jsonify(success=True, empty=result['empty'], restart=scheduled)
     except AudioError as exc:
         return _audio_error(exc)
 
@@ -5454,9 +5778,17 @@ def api_audio_delete():
 def api_audio_rebuild():
     try:
         data = _audio_json() if request.data else {}
-        result = audio_store.rebuild()
-        _audio_restart(data.get('restart'))
-        return jsonify(success=True, empty=result['empty'], zip=result['zip'], restart_required=result['changed'])
+        scheduled, conflict = _audio_schedule(data.get('restart'))
+        if conflict:
+            return conflict
+        try:
+            result = audio_store.rebuild()
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
+        return jsonify(success=True, empty=result['empty'], zip=result['zip'],
+                       restart_required=result['changed'], restart=scheduled)
     except AudioError as exc:
         return _audio_error(exc)
 
@@ -5468,9 +5800,16 @@ def api_audio_clear():
         data = _audio_json()
         if data.get('confirm') != 'clear':
             raise AudioError('Confirmation must be clear', 'confirmation_required')
-        result = audio_store.clear()
-        _audio_restart(data.get('restart'))
-        return jsonify(success=True, empty=result['empty'])
+        scheduled, conflict = _audio_schedule(data.get('restart'))
+        if conflict:
+            return conflict
+        try:
+            result = audio_store.clear()
+        except Exception:
+            if scheduled:
+                cancel_server_restart(scheduled.get('token'))
+            raise
+        return jsonify(success=True, empty=result['empty'], restart=scheduled)
     except AudioError as exc:
         return _audio_error(exc)
 

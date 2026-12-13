@@ -606,9 +606,13 @@ function saveHudPrefs() {
   }
 }
 
-function pushLanguageToLua() {
+function pushLanguageToLua(origin) {
   // modScript defines a no-op stub, so this is safe while Lua is still loading.
-  engineLua(`ke_uiSetLanguage('${hudPrefs.lang === 'ru' || hudPrefs.lang === 'en' ? hudPrefs.lang : ''}')`)
+  const value = hudPrefs.lang === 'ru' || hudPrefs.lang === 'en' ? hudPrefs.lang : ''
+  // "init" marks the preference restored from localStorage at mount; Lua keeps
+  // a newer `/ke ru|en` typed before this app existed instead of overwriting it.
+  const suffix = origin === 'init' ? ", 'init'" : ''
+  engineLua(`ke_uiSetLanguage('${value}'${suffix})`)
 }
 
 function setToggle(key) {
@@ -682,9 +686,10 @@ function applyUiCommand(payload) {
 
 // The extension finished loading after this HUD mounted: the early
 // ke_uiSetLanguage/ke_uiHudReady calls hit modScript's no-op stubs. Re-send the
-// local choice and ask Lua for the server language.
+// local choice and ask Lua for the server language. The queued /ke subcommands
+// are drained by ke_uiHudReady exactly once; this event never replays them.
 function applyUiSync() {
-  pushLanguageToLua()
+  pushLanguageToLua('init')
   engineLua('ke_uiHudReady()')
 }
 
@@ -2233,7 +2238,7 @@ onMounted(() => {
   engineLua('ke_readyCheckHudReady()')
   // Restore the local language override and announce this HUD to Lua. The
   // language event is the default (server) language until a local choice wins.
-  pushLanguageToLua()
+  pushLanguageToLua('init')
   engineLua('ke_uiHudReady()')
   // Esc closes the settings popover; it never touches game input otherwise.
   hudKeydownHandler = (event) => {
@@ -2266,6 +2271,9 @@ onUnmounted(() => {
   }
   // The popover does not outlive the HUD instance; keep /ke in sync.
   if (settingsOpen.value) engineLua('ke_uiSettingsState(false)')
+  // Lua must queue /ke subcommands again instead of writing them into an
+  // event no app is listening to.
+  engineLua('ke_uiHudGone()')
   // Drop the counter/notice and its timer so a remount starts clean.
   resetFairnessHud()
   // The vote window goes with the HUD instance; the next mount re-asks Lua.

@@ -17,6 +17,7 @@ if not ke_ready_vote then function ke_ready_vote() end end
 if not ke_uiSetLanguage then function ke_uiSetLanguage() end end
 if not ke_languageHudReady then function ke_languageHudReady() end end
 if not ke_uiHudReady then function ke_uiHudReady() end end
+if not ke_uiHudGone then function ke_uiHudGone() end end
 if not ke_uiSettingsState then function ke_uiSettingsState() end end
 
 -- registerCoreModule is deprecated in newer builds but still the reliable way

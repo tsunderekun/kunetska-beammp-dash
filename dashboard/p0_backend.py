@@ -1193,7 +1193,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                        apply_race_preset_config=None, crash_log_path=None,
                        process_state=None, snapshots_dir=None, start_background=True,
                        start_event_action=None, send_events_cmd=None, events_state_path=None,
-                       announce_event=None, notify_emit=None, events_path=None):
+                       announce_event=None, notify_emit=None, events_path=None,
+                       restart_scheduler=None):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
@@ -2992,8 +2993,19 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                             result = _backup_create(beammp_dir, backups_dir, False)
                             notify('backup', result)
                         elif job['action'] == 'restart':
-                            run_service('restart', check=True)
-                            result = {'action': 'restart'}
+                            if restart_scheduler is not None:
+                                # Scheduled restarts share the panel countdown
+                                # so players get the same 30-second warning.
+                                snapshot = restart_scheduler('scheduled')
+                                if snapshot:
+                                    result = {'action': 'restart', 'scheduled': True,
+                                              'seconds': snapshot.get('seconds_total')}
+                                else:
+                                    result = {'action': 'restart',
+                                              'skipped': 'restart_already_scheduled'}
+                            else:
+                                run_service('restart', check=True)
+                                result = {'action': 'restart'}
                         else:
                             continue
                         with _DB_LOCK, _connect(db_path) as conn:

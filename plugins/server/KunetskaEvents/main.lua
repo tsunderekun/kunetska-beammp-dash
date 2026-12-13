@@ -213,7 +213,8 @@ local state = {
     froam_pool = "fun",
     froam_rev = 0,
     -- ru | en for player-facing chat and HUD strings. English is the default;
-    -- Russian is opt-in with language=ru in settings.txt.
+    -- Russian is opt-in with language=ru in settings.txt. The panel is the only
+    -- writer of that file: SET_LANGUAGE here changes runtime state only.
     language = "en",
 }
 
@@ -907,34 +908,8 @@ local function loadSettings()
     end
 end
 
-local function saveLanguageSetting()
-    -- The panel owns settings.txt, but a language switch from the dashboard or
-    -- the console must survive a restart. Rewrite only the language line and
-    -- keep every other setting as is; a missing file leaves the default.
-    local lines, found = {}, false
-    local f = io.open(SETTINGS_FILE, "r")
-    if f then
-        for line in f:lines() do
-            line = line:gsub("\r", "")
-            if line:match("^%s*language%s*=") then
-                lines[#lines + 1] = "language=" .. languageCode()
-                found = true
-            elseif line ~= "" then
-                lines[#lines + 1] = line
-            end
-        end
-        f:close()
-    end
-    if not found then lines[#lines + 1] = "language=" .. languageCode() end
-    local tmp = tmpPathFor(SETTINGS_FILE)
-    if not tmp then return end
-    local out = io.open(tmp, "w")
-    if not out then return end
-    out:write(table.concat(lines, "\n") .. "\n")
-    out:close()
-    os.rename(tmp, SETTINGS_FILE)
-end
-
+-- settings.txt is owned by the dashboard: the panel writes it and then sends
+-- SET_LANGUAGE. Lua never writes the file, so there is exactly one writer.
 local function saveFinishPoint()
     if not state.finish then return end
     local f = io.open(FINISH_FILE, "w")
@@ -1855,8 +1830,10 @@ local function startRollOnly()
     local cpFlag = state.checkpoints_enabled and "1" or "0"
     local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
         model, cfg, seed, name, bomzhFlag, puFlag, dnfFlag, cpFlag)
-    MP.TriggerClientEvent(-1, "ke_prepare", payload)
+    -- Language first: ke_prepare can immediately surface HUD text, and the
+    -- client should already have the right locale when it does.
     sendLanguage(-1)
+    MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast(T("Рулетка крутанулась! Всем выпало ведро: ", "Roulette spun! Everyone gets the same car: ") .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
     loadSettings()
     loadRadars()
@@ -2451,15 +2428,14 @@ local function tickHeatFinalIntermission()
     startHeatFinalFinal()
 end
 
-local function stopRace(reason)
+-- reasonCode keeps race_end.reason stable and language-independent: timeouts
+-- send "timeout", every manual stop (player, dashboard, console, empty grid)
+-- sends "stopped". The human text stays in `reason`.
+local function stopRace(reason, reasonCode)
     local wasActive = (state.phase ~= "idle")
     local wasReady = (state.phase == "ready")
     if wasActive then
-        local why = "stopped"
-        local text = tostring(reason or ""):lower()
-        if text:find("истек", 1, true) or text:find("timeout", 1, true)
-            or text:find("expired", 1, true) then why = "timeout" end
-        logRaceEnd(why)
+        logRaceEnd(reasonCode == "timeout" and "timeout" or "stopped")
     end
     clearReadyCheck(true, wasReady)
     -- Clear catch-up/leader assist on every client that was on the grid so a
@@ -2508,7 +2484,7 @@ local function checkAllFinished()
         end
     end
     if activeCount == 0 then
-        stopRace(T("Все участники вышли.", "All participants left."))
+        stopRace(T("Все участники вышли.", "All participants left."), "stopped")
         return
     end
     if doneCount >= activeCount then
@@ -2605,7 +2581,7 @@ local function tickFinishDeadline()
         end
         return
     end
-    stopRace(T("Время после первого финиша истекло.", "Finish deadline expired."))
+    stopRace(T("Время после первого финиша истекло.", "Finish deadline expired."), "timeout")
 end
 
 local function requestRandomFinish(targetPid, mode, minDist, maxDist)
@@ -3547,18 +3523,44 @@ function ke_onArrived(playerID, data)
     checkAllFinished()
 end
 
+-- The client reports a stable DNF code (engine, driveshaft, powertrain,
+-- unknown), optionally as "code|detail". Older clients send localized free
+-- text instead: it is kept verbatim under "unknown" so it still shows.
+local DNF_REASONS = {
+    engine = { ru = "отказ двигателя", en = "engine failure" },
+    driveshaft = { ru = "отрыв кардана", en = "driveshaft failure" },
+    powertrain = { ru = "поломка трансмиссии", en = "powertrain failure" },
+    unknown = { ru = "поломка", en = "breakdown" },
+}
+
+-- Returns the stable code for logs and the localized text for players.
+local function dnfReason(data)
+    local raw = tostring(data or ""):gsub("[\r\n]", " ")
+    local head = raw:match("^([^|]*)|") or raw
+    local code = tostring(head):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local entry = DNF_REASONS[code]
+    if not entry then
+        -- Legacy client: the whole payload is already localized text.
+        local legacy = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        local fallback = DNF_REASONS.unknown
+        return "unknown", legacy ~= "" and legacy or T(fallback.ru, fallback.en)
+    end
+    return code, T(entry.ru, entry.en)
+end
+
 function ke_onDnf(playerID, data)
+    local code, reason = dnfReason(data)
     if duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
         local name = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-        stopDuel(name .. T(" выбыл из дуэли (", " dropped out of the duel (") .. tostring(data or T("поломка", "breakdown")) .. ").")
+        stopDuel(name .. T(" выбыл из дуэли (", " dropped out of the duel (") .. reason .. ").")
         return
     end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
-    local reason = tostring(data or T("Сошёл с дистанции", "Retired from the race"))
     p.disq = true
-    logIncident(playerID, "dq", "DNF: " .. reason)
+    -- History and NDJSON stay language-neutral: the stable code, not the text.
+    logIncident(playerID, "dq", "DNF: " .. code)
     broadcast(string.format(T("%s выбыл из заезда (%s)!", "%s dropped out of the race (%s)!"), p.name, reason))
     writeStateJson()
     checkAllFinished()
@@ -4190,7 +4192,7 @@ function ke_onPlayerDisconnect(playerID)
         end
         writeStateJson()
         if state.phase == "countdown" and next(state.participants) == nil then
-            stopRace(T("Все участники вышли.", "All participants left."))
+            stopRace(T("Все участники вышли.", "All participants left."), "stopped")
         else
             checkAllFinished()
         end
@@ -4365,7 +4367,7 @@ function ke_onChatMessage(playerID, playerName, message)
         end
         return 1
     elseif low == "/stoprace" then
-        stopRace(T("Заезд остановлен игроком ", "Race stopped by player ") .. tostring(playerName))
+        stopRace(T("Заезд остановлен игроком ", "Race stopped by player ") .. tostring(playerName), "stopped")
         return 1
     elseif low:match("^/addradar") then
         local rName = msg:match("^/[Aa][Dd][Dd][Rr][Aa][Dd][Aa][Rr]%s+(.+)$") or ""
@@ -4538,7 +4540,6 @@ local function processCommandLine(line)
         local lang = line:match("^SET_LANGUAGE|(%a+)$")
         if lang == "ru" or lang == "en" then
             state.language = lang
-            saveLanguageSetting()
             MP.TriggerClientEvent(-1, "ke_language", languageCode())
             broadcast(T("Язык сервера: русский.", "Server language: English."))
             writeStateJson()
@@ -4552,7 +4553,7 @@ local function processCommandLine(line)
         state.ready_check_override = enabled
         writeStateJson()
     elseif line == "STOP_RACE" then
-        stopRace(T("Заезд остановлен из дашборда.", "Race stopped from the dashboard."))
+        stopRace(T("Заезд остановлен из дашборда.", "Race stopped from the dashboard."), "stopped")
     elseif line:match("^RANDOM_FINISH") then
         if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
             or state.phase == "intermission" then
@@ -4789,7 +4790,7 @@ function ke_onConsoleInput(cmd)
         startRace(nil, nil)
         return 1
     elseif low == "ke-stop" then
-        stopRace(T("Заезд остановлен из консоли.", "Race stopped from the console."))
+        stopRace(T("Заезд остановлен из консоли.", "Race stopped from the console."), "stopped")
         return 1
     end
     return nil
@@ -5042,7 +5043,7 @@ function ke_onTick(playerID)
 
     if state.phase == "countdown" then
         if next(state.participants) == nil then
-            stopRace(T("Все участники вышли.", "All participants left."))
+            stopRace(T("Все участники вышли.", "All participants left."), "stopped")
         else
             state.countdown_left = state.countdown_left - 1
             state.countdown_announced = state.countdown_announced or {}
@@ -5056,7 +5057,7 @@ function ke_onTick(playerID)
             end
             if state.countdown_left <= 0 then
                 if next(state.participants) == nil then
-                    stopRace(T("Все участники вышли.", "All participants left."))
+                    stopRace(T("Все участники вышли.", "All participants left."), "stopped")
                 else
                     state.phase = "racing"
                     broadcastTime(-1)
@@ -5090,7 +5091,7 @@ function ke_onTick(playerID)
             checkAllFinished()
         end
         if now - (state.race_start_time or now) > 3600 then
-            stopRace(T("Время заезда истекло (1 час).", "Race time expired (1 hour)."))
+            stopRace(T("Время заезда истекло (1 час).", "Race time expired (1 hour)."), "timeout")
         elseif tickCounter % 2 == 0 then
             writeStateJson()
         end
