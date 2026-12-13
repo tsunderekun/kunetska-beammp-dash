@@ -2147,6 +2147,9 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.car_config = cfg
     state.car_seed = seed
     state.start_info = startInfo or nil
+    -- The bot must race the same car as the players: a bot added in the lobby
+    -- still holds the previous race's model.
+    if botRacerRefresh then botRacerRefresh(model, cfg) end
     local cdSec = math.max(3, math.min(30, tonumber(state.countdown_sec) or 10))
     state.countdown_left = 0
     state.countdown_announced = {}
@@ -4298,6 +4301,19 @@ botRacerClear = function(reason)
     botRacerBroadcast("clear")
     writeStateJson()
     return owner
+end
+
+-- Race car changed: respawn the bot for the owner and every proxy so it drives
+-- the same model as the players.
+botRacerRefresh = function(model, cfg)
+    if not botRacer.owner then return end
+    if type(model) ~= "string" or model == "" then return end
+    if type(cfg) ~= "string" or cfg == "__random__" then cfg = "" end
+    if botRacer.model == model and botRacer.cfg == cfg then return end
+    botRacer.model = model
+    botRacer.cfg = cfg
+    botRacerBroadcast(string.format("respawn|%d|%s|%s", botRacer.botId or 0, model, cfg))
+    writeStateJson()
 end
 
 botRacerStart = function(playerID)

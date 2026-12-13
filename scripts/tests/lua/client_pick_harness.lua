@@ -530,6 +530,7 @@ report("markers_missing_module_falls_back",
 reset()
 M.ke_bots("clear")
 M.ke_bots("proxy|1|etk800|")
+M.ke_bots("respawn|1|etk800|")
 M.ke_bot_state("1|0|0|0|0|0|0|1")
 M._botTick(0.1)
 report("bots_control_packets_safe",

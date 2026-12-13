@@ -3011,6 +3011,22 @@ function M.ke_bots(raw)
     local kind, id, model, cfg = text:match("^([%a_]+)|(%d+)|([%w_%-%.]+)|(.*)$")
     id = tonumber(id)
     if not kind or not id then return end
+    -- The race car changed (a bot added in the lobby has the previous model):
+    -- drop the local copy and let the normal spawn path build the new one.
+    if kind == "respawn" then
+        local oldMine = M._bots.mine[id]
+        local oldProxy = M._bots.proxies[id]
+        if oldMine then
+            pcall(function() oldMine:delete() end)
+            M._bots.mine[id] = nil
+        end
+        if oldProxy then
+            if oldProxy.veh then pcall(function() oldProxy.veh:delete() end) end
+            M._bots.proxies[id] = nil
+        end
+        if M._bots.watch then M._bots.watch[id] = nil end
+        kind = oldMine and "owner" or "proxy"
+    end
     local pos, dir = M._botSpawnSpot()
     if not pos then
         M._botLog("no spawn position")
@@ -3027,7 +3043,12 @@ function M.ke_bots(raw)
         M._bots.mine[id] = veh
         -- Hold the bot for the race start: a bot added in the lobby must not
         -- drive off during the countdown.
-        if raceActive then M._botDrive(veh) end
+        if raceActive then
+            M._botDrive(veh)
+        elseif M._botToGrid then
+            -- Respawned for a prepared race: put it straight on the grid.
+            M._botToGrid()
+        end
     else
         M._bots.proxies[id] = { veh = veh, target = nil }
     end
