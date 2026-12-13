@@ -3156,6 +3156,32 @@ M._botPickup = function(veh)
     end
 end
 
+-- Remaining distance along the planned route for an arbitrary point. The
+-- player's own standings distance uses the same metric, so bots and players are
+-- comparable; a straight line to the finish made winding routes look unfair.
+M._routeRemaining = function(pos)
+    local route = racePath and racePath.route
+    if not pos or not route or #route < 2 or (racePath.len or 0) <= 0 then return nil end
+    local bestD, bestAt = 1e9, 0
+    for i = 2, #route do
+        local a, b = route[i - 1], route[i]
+        local ab = b.pos - a.pos
+        local ap = pos - a.pos
+        local len2 = ab:dot(ab)
+        local t = 0
+        if len2 > 1e-6 then
+            t = math.max(0, math.min(1, ap:dot(ab) / len2))
+        end
+        local closest = a.pos + ab * t
+        local d = pos:distance(closest)
+        if d < bestD then
+            bestD = d
+            bestAt = a.dist + (b.dist - a.dist) * t
+        end
+    end
+    return math.max(0, racePath.len - bestAt)
+end
+
 -- Bot standings tick: distance to the finish once a second, plus the finish
 -- report the server needs to place the bot in the table.
 M._botReport = function()
@@ -3165,7 +3191,7 @@ M._botReport = function()
         local pos = nil
         pcall(function() pos = veh:getPosition() end)
         if pos then
-            local dist = pos:distance(finishPos)
+            local dist = M._routeRemaining(pos) or pos:distance(finishPos)
             TriggerServerEvent("ke_bot_progress", string.format("%d|%.1f", id, dist))
             if not M._bots.finished[id] and dist <= (finishRadius or 15) then
                 M._bots.finished[id] = true
