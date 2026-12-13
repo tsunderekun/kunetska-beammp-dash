@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "bundle_version": "1.1.42",
+  "bundle_version": "1.1.43",
   "modules": [
     {
       "id": "core",
-      "name": "РЇРґСЂРѕ",
+      "name": "Ядро",
       "version": "1.0.0",
       "server": true,
       "client": true,
@@ -22,7 +22,7 @@
     },
     {
       "id": "race",
-      "name": "Р—Р°РµР·РґС‹",
+      "name": "Заезды",
       "version": "1.0.0",
       "server": true,
       "client": true,
@@ -47,7 +47,7 @@
     },
     {
       "id": "time",
-      "name": "Р’СЂРµРјСЏ СЃСѓС‚РѕРє",
+      "name": "Время суток",
       "version": "1.0.0",
       "server": true,
       "client": true,
@@ -70,7 +70,7 @@
     },
     {
       "id": "powerups",
-      "name": "Р‘РѕРЅСѓСЃС‹ Рё СЃРІРѕР±РѕРґРЅР°СЏ РµР·РґР°",
+      "name": "Бонусы и свободная езда",
       "version": "1.0.0",
       "server": true,
       "client": true,
@@ -94,7 +94,7 @@
     },
     {
       "id": "hud",
-      "name": "HUD Рё РёРЅС‚РµСЂС„РµР№СЃ РєР»РёРµРЅС‚Р°",
+      "name": "HUD и интерфейс клиента",
       "version": "1.0.0",
       "server": true,
       "client": true,
@@ -115,7 +115,7 @@
     },
     {
       "id": "history",
-      "name": "РСЃС‚РѕСЂРёСЏ Рё СЃС‚Р°С‚РёСЃС‚РёРєР°",
+      "name": "История и статистика",
       "version": "1.0.0",
       "server": false,
       "client": false,
@@ -133,7 +133,7 @@
     },
     {
       "id": "admin",
-      "name": "РЈРїСЂР°РІР»РµРЅРёРµ Рё РґРѕСЃС‚СѓРї",
+      "name": "Управление и доступ",
       "version": "1.0.0",
       "server": false,
       "client": false,

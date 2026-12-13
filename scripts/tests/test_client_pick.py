@@ -90,6 +90,7 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS markers_missing_module_falls_back',
                 'PASS bots_control_packets_safe',
                 'PASS bots_lifecycle_without_bots',
+                'PASS bots_teleport_ping',
                 'PASS bots_path_without_route',
                 'PASS mystery_no_repeats',
                 'PASS mystery_no_jokes',

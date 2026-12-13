@@ -541,6 +541,11 @@ M._botToGrid()
 M._botGo()
 M._botHalt()
 report("bots_lifecycle_without_bots", next(M._bots.mine) == nil, "mine not empty")
+-- The teleport ping tells the server to ignore the bot's reset/edit events.
+sent = {}
+M._botTeleportPing()
+report("bots_teleport_ping", sent[1] ~= nil and sent[1].name == "ke_bot_tp",
+  sent[1] and sent[1].name)
 -- No race route: the path builder and the nearest-point search answer nil.
 report("bots_path_without_route", M._botPath() == nil and M._botNearest(nil, vec3(0, 0, 0)) == nil,
   tostring(M._botPath()))

@@ -3989,6 +3989,13 @@ local function isRaceCarEvent(playerID, vehID)
 end
 
 function ke_onVehicleEdited(playerID, vehID, data)
+    -- A bot teleport arrives here as the owner's own edit; the client pings us
+    -- right before it so the player is not sent to the last checkpoint.
+    if botRacer and botRacer.owner == playerID and os.time() < (botRacer.ignoreUntil or 0) then return end
+    if not botRacer.vehDiag then
+        botRacer.vehDiag = true
+        print("[KunetskaEvents] vehicle edit id: " .. tostring(vehID))
+    end
     if not isRaceCarEvent(playerID, vehID) then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -4042,6 +4049,7 @@ function ke_onVehicleEdited(playerID, vehID, data)
 end
 
 function ke_onVehicleReset(playerID, vehID, data)
+    if botRacer and botRacer.owner == playerID and os.time() < (botRacer.ignoreUntil or 0) then return end
     if not isRaceCarEvent(playerID, vehID) then return end
     if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -4404,6 +4412,14 @@ function ke_onBotState(playerID, data)
             MP.TriggerClientEvent(pid, "ke_bot_state", text)
         end
     end
+end
+
+-- The owner's client pings this right before it teleports a bot. BeamMP reports
+-- that teleport as the player's own vehicle event, so the server ignores those
+-- for a few seconds.
+function ke_onBotTeleport(playerID, data)
+    if not botRacer.owner or playerID ~= botRacer.owner then return end
+    botRacer.ignoreUntil = os.time() + 4
 end
 
 function ke_onChatMessage(playerID, playerName, message)
@@ -5391,6 +5407,7 @@ MP.RegisterEvent("ke_bot_start", "ke_onBotStart")
 MP.RegisterEvent("ke_bot_stop", "ke_onBotStop")
 MP.RegisterEvent("ke_bot_state", "ke_onBotState")
 MP.RegisterEvent("ke_bot_fail", "ke_onBotFail")
+MP.RegisterEvent("ke_bot_tp", "ke_onBotTeleport")
     MP.CreateEventTimer("ke_tick", 500)
     broadcastTime(-1)
     writeStateJson()

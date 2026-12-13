@@ -2852,6 +2852,13 @@ M._botLog = function(msg)
     if log then pcall(log, "W", text) end
 end
 
+-- BeamMP reports the bot's teleports as the owner's own vehicle reset/edit, and
+-- there is no reliable vehicle id to filter on. Tell the server to ignore those
+-- events for a short window instead.
+M._botTeleportPing = function()
+    if TriggerServerEvent then TriggerServerEvent("ke_bot_tp", "") end
+end
+
 M._botClearAll = function()
     for _, veh in pairs(M._bots.mine) do
         pcall(function() veh:delete() end)
@@ -2950,6 +2957,7 @@ M._botSpawn = function(model, cfg, pos, dir)
         M._botLog("spawn failed for " .. tostring(model) .. ": " .. tostring(veh))
         return nil
     end
+    M._botTeleportPing()
     pcall(function() veh:queueLuaCommand("controller.setFreeze(1)") end)
     return veh
 end
@@ -3001,6 +3009,7 @@ M._botDrive = function(veh, fromIdx, startPos)
         return false
     end
     pcall(function()
+        M._botTeleportPing()
         veh:queueLuaCommand("controller.setFreeze(0)")
         veh:queueLuaCommand("ai.driveUsingPath{ script = {" .. table.concat(parts, ",") ..
             "}, avoidCars = 'on', aggression = 0.9 }")
@@ -3133,6 +3142,7 @@ M._botToGrid = function()
             local flat = vec3(dir.x, dir.y, 0)
             if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
             local rot = quatFromDir(flat:normalized())
+            M._botTeleportPing()
             pcall(function()
                 bot:setPositionRotation(slot.x, slot.y, slot.z, rot.x, rot.y, rot.z, rot.w)
                 bot:queueLuaCommand("controller.setFreeze(1)")
