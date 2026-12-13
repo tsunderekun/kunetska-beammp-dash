@@ -8081,8 +8081,9 @@
         const botHint = document.getElementById('ev-bot-hint');
         if (botHint) {
           const active = !!(bot && bot.active);
+          const count = Number(bot && bot.count) || 0;
           botHint.textContent = active
-            ? `Бот: ${bot.model || 'машина'} · ведёт ${bot.owner || '—'}`
+            ? `Ботов: ${count} · ${bot.model || 'машина'} · ведёт ${bot.owner || '—'}`
             : 'Ботов нет';
           botHint.classList.toggle('ev-bot-on', active);
         }

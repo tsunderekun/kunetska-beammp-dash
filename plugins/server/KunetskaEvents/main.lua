@@ -709,8 +709,9 @@ writeStateJson = function()
     state.current_time = currentTime
     local botJson = "null"
     if botRacer and botRacer.owner then
-        botJson = string.format('{"active":true,"owner":"%s","model":"%s","id":%d}',
-            jsonEscape(botRacer.name or ""), jsonEscape(botRacer.model or ""), tonumber(botRacer.botId) or 0)
+        botJson = string.format('{"active":true,"owner":"%s","model":"%s","count":%d,"id":%d}',
+            jsonEscape(botRacer.name or ""), jsonEscape(botRacer.model or ""),
+            tonumber(botRacer.count) or 0, tonumber(botRacer.nextId) or 0)
     end
     local payload = string.format(
         '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
@@ -4293,10 +4294,11 @@ end
 
 -- ================= BOT RACERS (visible AI) =================
 -- BeamMP syncs player vehicles only: an AI car exists on one machine. That
--- player is the "owner": their client drives the bot with the game's AI and
--- broadcasts its transform; every other client shows a frozen proxy. Collisions
--- with a proxy are local-only, so a bot can be passed through.
-botRacer = { owner = nil, botId = 0, model = nil, cfg = nil, name = nil, lastState = 0 }
+-- player is the "owner": their client drives the bots with the game's AI and
+-- broadcasts their transforms; every other client shows frozen proxies.
+-- Collisions with a proxy are local-only, so a bot can be passed through.
+botRacer = { owner = nil, model = nil, cfg = nil, name = nil, lastState = 0, nextId = 0, count = 0 }
+BOT_RACER_MAX = 3
 
 botRacerBroadcast = function(payload)
     for pid in pairs(MP.GetPlayers() or {}) do
@@ -4311,46 +4313,59 @@ botRacerClear = function(reason)
     botRacer.cfg = nil
     botRacer.name = nil
     botRacer.lastState = 0
+    botRacer.count = 0
     botRacerBroadcast("clear")
     writeStateJson()
     return owner
 end
 
--- Race car changed: respawn the bot for the owner and every proxy so it drives
--- the same model as the players.
+-- Race car changed: respawn every bot for the owner and every proxy so they
+-- drive the same model as the players.
 botRacerRefresh = function(model, cfg)
-    if not botRacer.owner then return end
+    if not botRacer.owner or (botRacer.count or 0) <= 0 then return end
     if type(model) ~= "string" or model == "" then return end
     if type(cfg) ~= "string" or cfg == "__random__" then cfg = "" end
     if botRacer.model == model and botRacer.cfg == cfg then return end
     botRacer.model = model
     botRacer.cfg = cfg
-    botRacerBroadcast(string.format("respawn|%d|%s|%s", botRacer.botId or 0, model, cfg))
+    for i = 1, botRacer.count do
+        botRacerBroadcast(string.format("respawn|%d|%s|%s", botRacer.nextId - i + 1, model, cfg))
+    end
     writeStateJson()
 end
 
+-- Add one more bot for this owner. Bot ids are global and monotonic, so the
+-- owner and the proxies always agree on which car is which.
 botRacerStart = function(playerID)
-    if botRacer.owner == playerID then
-        botRacerClear("restart")
+    if botRacer.owner and botRacer.owner ~= playerID then
+        botRacerClear("switch")
+    end
+    if (botRacer.count or 0) >= BOT_RACER_MAX then
+        MP.SendChatMessage(playerID, string.format(
+            T("[Кунецка] Больше нельзя: максимум %d бота в заезде.", "[Kunetska] Not more: the limit is %d bots per race."),
+            BOT_RACER_MAX))
+        return false
     end
     local model = state.car_model
     if type(model) ~= "string" or model == "" then model = "etk800" end
     local cfg = state.car_config
     if type(cfg) ~= "string" or cfg == "" or cfg == "__random__" then cfg = "" end
-    botRacer.botId = (botRacer.botId or 0) + 1
     botRacer.owner = playerID
     botRacer.model = model
     botRacer.cfg = cfg
     botRacer.name = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-    local payload = string.format("proxy|%d|%s|%s", botRacer.botId, model, cfg)
+    botRacer.nextId = (botRacer.nextId or 0) + 1
+    botRacer.count = (botRacer.count or 0) + 1
+    local id = botRacer.nextId
+    local payload = string.format("proxy|%d|%s|%s", id, model, cfg)
     for pid in pairs(MP.GetPlayers() or {}) do
         if pid ~= playerID then
             MP.TriggerClientEvent(pid, "ke_bots", payload)
         end
     end
-    MP.TriggerClientEvent(playerID, "ke_bots", string.format("owner|%d|%s|%s", botRacer.botId, model, cfg))
-    broadcast(string.format(T("Бот-соперник добавлен: %s. Машину ведёт %s.", "Bot racer added: %s. Driven by %s."),
-        tostring(model), botRacer.name))
+    MP.TriggerClientEvent(playerID, "ke_bots", string.format("owner|%d|%s|%s", id, model, cfg))
+    broadcast(string.format(T("Бот-соперник добавлен: %s (у %s теперь %d).", "Bot racer added: %s (%s now has %d)."),
+        tostring(model), botRacer.name, botRacer.count))
     writeStateJson()
     return true
 end

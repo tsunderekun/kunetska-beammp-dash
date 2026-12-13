@@ -545,5 +545,24 @@ report("bots_lifecycle_without_bots", next(M._bots.mine) == nil, "mine not empty
 report("bots_path_without_route", M._botPath() == nil and M._botNearest(nil, vec3(0, 0, 0)) == nil,
   tostring(M._botPath()))
 
+-- 20. Mystery bag: consecutive draws never repeat and joke effects are gone.
+reset()
+M._mysteryBag = nil
+M._mysteryRecent = {}
+local draws = {}
+local repeats = 0
+for i = 1, 12 do
+  local eff = M._mysteryDraw()
+  if not eff then break end
+  draws[#draws + 1] = eff
+  if i > 1 and draws[i] == draws[i - 1] then repeats = repeats + 1 end
+end
+local jokeSeen = false
+for _, eff in ipairs(draws) do
+  if eff == "cigarette" or eff == "disco" or eff == "confetti" then jokeSeen = true end
+end
+report("mystery_no_repeats", #draws == 12 and repeats == 0, table.concat(draws, ","))
+report("mystery_no_jokes", not jokeSeen, table.concat(draws, ","))
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

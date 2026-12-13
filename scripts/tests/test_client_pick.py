@@ -91,6 +91,8 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS bots_control_packets_safe',
                 'PASS bots_lifecycle_without_bots',
                 'PASS bots_path_without_route',
+                'PASS mystery_no_repeats',
+                'PASS mystery_no_jokes',
             ]
             for name in expected:
                 self.assertIn(name, text)

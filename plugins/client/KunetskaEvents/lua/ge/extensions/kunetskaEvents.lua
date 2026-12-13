@@ -878,7 +878,7 @@ local freeRoam = {
     origin = nil,
     playerSalt = 0,
     pool = "fun",
-    pickups = { "boost", "refuel", "disco", "confetti", "cigarette", "honk", "jump", "trampoline", "dynasty", "night" },
+    pickups = { "boost", "refuel", "jump", "trampoline", "dynasty", "night" },
     arcade = { "boost", "shield", "refuel" },
     hardcore = {
         "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
@@ -1070,15 +1070,46 @@ end
 
 M._mysteryEffects = {
     "boost", "shield", "time_bonus", "clear_penalties", "refuel", "dynasty",
-    "night", "cigarette", "disco", "confetti",
+    "night",
     "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire",
     "flat_tire", "fire", "break_panels", "jump", "trampoline",
     -- Real sabotage rolls: the bag in applyPowerup draws without replacement,
-    -- so the wheel can hand out targeted debuffs as well as buffs and jokes.
+    -- so the wheel can hand out targeted debuffs as well as buffs.
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
     "target_jump", "target_trampoline", "target_break_panels", "target_fire",
     "target_flat_tire", "troll_boost",
 }
+
+-- Draw one effect: skip anything that just happened (a bag boundary must not
+-- hand out the same effect twice) and refill the bag when it runs out.
+M._mysteryDraw = function()
+    local list = M._mysteryEffects
+    if not list or #list == 0 then return nil end
+    M._mysteryRecent = M._mysteryRecent or {}
+    local blocked = {}
+    for _, recent in ipairs(M._mysteryRecent) do blocked[recent] = true end
+    for _ = 1, 6 do
+        local bag = M._mysteryBag
+        if not bag or #bag == 0 then
+            bag = {}
+            for i = 1, #list do bag[i] = list[i] end
+            for i = #bag, 2, -1 do
+                local j = math.random(1, i)
+                bag[i], bag[j] = bag[j], bag[i]
+            end
+            M._mysteryBag = bag
+        end
+        local eff = table.remove(bag, 1)
+        if not eff then return nil end
+        if not blocked[eff] then
+            table.insert(M._mysteryRecent, 1, eff)
+            while #M._mysteryRecent > 4 do table.remove(M._mysteryRecent) end
+            return eff
+        end
+        table.insert(bag, eff)
+    end
+    return table.remove(M._mysteryBag, 1)
+end
 M._mysterySoundDuration = 5.0
 
 -- Build the mystery bag deterministically from the race seed, so every client
@@ -1651,21 +1682,8 @@ local function applyPowerup(pu)
         -- The orb only says "???". Play the wheel sound, then reveal the effect
         -- after it finishes (M.onUpdate applies M._mysteryEffect).
         if M._mysteryAt then return end
-        local list = M._mysteryEffects
-        if not list or #list == 0 then return end
-        -- Draw without replacement: a full shuffled bag guarantees that the
-        -- same effect does not repeat until every effect has been seen once.
-        local bag = M._mysteryBag
-        if not bag or #bag == 0 then
-            bag = {}
-            for i = 1, #list do bag[i] = list[i] end
-            for i = #bag, 2, -1 do
-                local j = math.random(1, i)
-                bag[i], bag[j] = bag[j], bag[i]
-            end
-            M._mysteryBag = bag
-        end
-        local eff = table.remove(bag, 1)
+        local eff = M._mysteryDraw and M._mysteryDraw() or nil
+        if not eff then return end
         if not M._playMysterySound() then
             applyPowerup({ type = eff })
             return
@@ -3055,11 +3073,14 @@ function M.ke_bots(raw)
 end
 
 -- Race GO: only now may the bots drive. `script` teleports them onto the route
--- start, so this also covers a bot spawned in the lobby.
+-- start, so this also covers a bot spawned in the lobby. Bots are staggered
+-- along the route so several of them do not stack on the first node.
 M._botGo = function()
     M._bots.watch = {}
+    local n = 0
     for _, bot in pairs(M._bots.mine) do
-        pcall(M._botDrive, bot)
+        n = n + 1
+        pcall(M._botDrive, bot, 1 + (n - 1) * 4)
     end
 end
 
@@ -3085,9 +3106,12 @@ M._botToGrid = function()
     flat = flat:normalized()
     local side = vec3(-flat.y, flat.x, 0)
     local rot = quatFromDir(flat)
+    local n = 0
     for _, bot in pairs(M._bots.mine) do
+        n = n + 1
+        local off = 4 + n * 5
         pcall(function()
-            bot:setPositionRotation(start.x + side.x * 5, start.y + side.y * 5, start.z + 0.8,
+            bot:setPositionRotation(start.x + side.x * off, start.y + side.y * off, start.z + 0.8,
                 rot.x, rot.y, rot.z, rot.w)
             bot:queueLuaCommand("controller.setFreeze(1)")
         end)
@@ -4573,6 +4597,15 @@ local function onPrepare(rawData)
         stopNightTrack()
         pendingSwap = nil
         if powerupMode ~= "off" then
+            -- One mystery bag per race seed: every client rolls the same order,
+            -- so an orb gives the same effect to everyone and nothing repeats
+            -- until the bag is empty.
+            local seedNum = tonumber(seed)
+            if seedNum and seedNum ~= M._mysteryBagSeed then
+                M._mysteryBagSeed = seedNum
+                M._mysteryBag = M._mysteryBagForSeed(seedNum)
+                M._mysteryRecent = {}
+            end
             generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
         else
             clearPowerups()
