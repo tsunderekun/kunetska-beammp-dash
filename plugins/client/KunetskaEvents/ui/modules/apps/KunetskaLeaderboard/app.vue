@@ -487,6 +487,17 @@
             >{{ hudPrefs.compact ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
           </div>
 
+          <div class="kst-row">
+            <span class="kst-label">{{ t('Маркеры BeamNG', 'BeamNG markers') }}</span>
+            <button
+              type="button"
+              class="kst-toggle"
+              :class="{ 'kst-toggle-on': hudPrefs.nativeMarkers }"
+              :aria-pressed="hudPrefs.nativeMarkers"
+              @click="setToggle('nativeMarkers')"
+            >{{ hudPrefs.nativeMarkers ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+          </div>
+
           <div class="kst-group">
             <span class="kst-label">{{ t('Масштаб', 'Scale') }}</span>
             <div class="kst-seg">
@@ -555,6 +566,7 @@ const HUD_PREFS_DEFAULTS = {
   showMusic: true,
   showOverlays: true,
   compact: false,
+  nativeMarkers: true,
   scale: 100,
   lang: '', // '' follows the server language; 'en' / 'ru' override it
 }
@@ -579,7 +591,7 @@ function loadHudPrefs() {
     if (!raw) return
     const data = JSON.parse(raw)
     if (!data || typeof data !== 'object') return
-    for (const key of ['showLeaderboard', 'showBoost', 'showMusic', 'showOverlays', 'compact']) {
+    for (const key of ['showLeaderboard', 'showBoost', 'showMusic', 'showOverlays', 'compact', 'nativeMarkers']) {
       if (typeof data[key] === 'boolean') hudPrefs[key] = data[key]
     }
     if (data.scale === 80 || data.scale === 100 || data.scale === 120) hudPrefs.scale = data.scale
@@ -598,6 +610,7 @@ function saveHudPrefs() {
       showMusic: hudPrefs.showMusic,
       showOverlays: hudPrefs.showOverlays,
       compact: hudPrefs.compact,
+      nativeMarkers: hudPrefs.nativeMarkers,
       scale: hudPrefs.scale,
       lang: hudPrefs.lang,
     }))
@@ -615,9 +628,16 @@ function pushLanguageToLua(origin) {
   engineLua(`ke_uiSetLanguage('${value}'${suffix})`)
 }
 
+function pushMarkersToLua() {
+  // Native BeamNG checkpoint/finish visuals. modScript keeps a no-op stub, so
+  // this is safe while the Lua extension is still loading.
+  engineLua(`ke_uiSetMarkers(${hudPrefs.nativeMarkers ? 1 : 0})`)
+}
+
 function setToggle(key) {
   hudPrefs[key] = !hudPrefs[key]
   saveHudPrefs()
+  if (key === 'nativeMarkers') pushMarkersToLua()
 }
 
 function setScale(value) {
@@ -636,6 +656,7 @@ function resetHudPrefs() {
   Object.assign(hudPrefs, HUD_PREFS_DEFAULTS)
   saveHudPrefs()
   pushLanguageToLua()
+  pushMarkersToLua()
 }
 
 function setSettingsOpen(value) {
@@ -2241,6 +2262,9 @@ onMounted(() => {
   // Restore the local language override and announce this HUD to Lua. The
   // language event is the default (server) language until a local choice wins.
   pushLanguageToLua('init')
+  // Chat/HUD language is separate from the world visuals: restore the marker
+  // preference the same way, before the first race can start.
+  pushMarkersToLua()
   engineLua('ke_uiHudReady()')
   // Esc closes the settings popover; it never touches game input otherwise.
   hudKeydownHandler = (event) => {

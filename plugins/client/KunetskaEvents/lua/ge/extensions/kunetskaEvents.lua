@@ -2616,10 +2616,224 @@ local function updateActiveGpsTarget()
         else
             core_groundMarkers.setPath(nil)
         end
+        if M._markerSync then M._markerSync() end
     end)
 end
 
+-- ================= NATIVE BEAMNG RACE MARKERS =================
+-- BeamNG ships the checkpoint visuals its own scenarios use
+-- (scenario/raceMarkers/*): side columns, rings, hologram gates. They are
+-- plain TSStatic objects with an instance colour, so they are client-side
+-- only and safe in multiplayer. The hand-drawn debug beams stay as the
+-- fallback: the HUD toggle selects them, and a failed require (older build,
+-- broken mod pack) selects them automatically.
+M._markerState = {
+    checked = false,
+    module = nil,
+    failed = false,
+    cp = nil,
+    cpKey = nil,
+    finish = nil,
+    finishKey = nil,
+    diag = nil,
+}
+M.ui.markers = true -- native markers on by default
+
+M._markerDiag = function(reason)
+    local st = M._markerState
+    if st.diag == reason then return end
+    st.diag = reason
+    local msg = "[KunetskaEvents] native race markers unavailable: " .. tostring(reason)
+    print(msg)
+    if log then pcall(log, "W", msg) end
+end
+
+M._markerModule = function()
+    local st = M._markerState
+    if st.checked then return st.module end
+    st.checked = true
+    local ok, mod = pcall(require, "scenario/race_marker")
+    if ok and type(mod) == "table" and mod.createRaceMarker then
+        st.module = mod
+        return mod
+    end
+    st.failed = true
+    M._markerDiag("scenario/race_marker is not loaded")
+    return nil
+end
+
+M._markerCreate = function(markerType)
+    local mod = M._markerModule()
+    if not mod then return nil end
+    local ok, marker = pcall(function()
+        local m = mod.createRaceMarker(true, markerType)
+        m:createMarkers()
+        return m
+    end)
+    if not ok or not marker then
+        M._markerState.failed = true
+        M._markerDiag("could not create " .. tostring(markerType))
+        return nil
+    end
+    return marker
+end
+
+-- Recolour one mode so the race keeps its own language: blue checkpoints and
+-- the green finish, instead of BeamNG's red checkpoint and blue finish.
+M._markerTint = function(marker, mode, rgb)
+    local info = marker and marker.modeInfos and marker.modeInfos[mode]
+    if not info then return end
+    info.color = { rgb[1], rgb[2], rgb[3] }
+    info.baseColor = { 1, 1, 1 }
+end
+
+M._markerApply = function(marker, pos, radius, mode, normal, rgb)
+    if not marker or not pos then return end
+    pcall(function()
+        marker:setToCheckpoint({
+            pos = vec3(pos),
+            radius = radius,
+            normal = normal,
+            up = vec3(0, 0, 1),
+            mode = mode,
+        })
+        M._markerTint(marker, mode, rgb)
+        marker:setMode(mode)
+    end)
+end
+
+-- Travel direction at a race point: the route segment there, otherwise the
+-- car's heading. The ring marker needs it, or the hoop lies flat on the road.
+M._markerDir = function(pos)
+    local route = racePath and racePath.route
+    if route and #route > 1 and pos then
+        local bestI, bestD = nil, math.huge
+        for i = 1, #route do
+            local p = route[i].pos
+            if p then
+                local dx, dy, dz = p.x - pos.x, p.y - pos.y, p.z - pos.z
+                local d = dx * dx + dy * dy + dz * dz
+                if d < bestD then bestD, bestI = d, i end
+            end
+        end
+        if bestI then
+            local a = route[math.max(1, bestI - 1)].pos
+            local b = route[math.min(#route, bestI + 1)].pos
+            if a and b then
+                local dir = vec3(b.x - a.x, b.y - a.y, b.z - a.z)
+                if dir:length() > 0.5 then return dir:normalized() end
+            end
+        end
+    end
+    local veh = be and be:getPlayerVehicle(0)
+    if veh then
+        local d = veh:getDirectionVector()
+        if d then
+            local flat = vec3(d.x, d.y, 0)
+            if flat:length() > 0.01 then return flat:normalized() end
+        end
+    end
+    return nil
+end
+
+M._markerDrop = function(key)
+    local st = M._markerState
+    local marker = st[key]
+    if marker then
+        pcall(function() marker:clearMarkers() end)
+    end
+    st[key] = nil
+    st[key .. "Key"] = nil
+end
+
+M._markerClear = function()
+    M._markerDrop("cp")
+    M._markerDrop("finish")
+    local st = M._markerState
+    st.lastCpIdx = nil
+    st.lastActive = nil
+    st.lastFinishPos = nil
+    st.lastRadius = nil
+end
+
+M._markerWanted = function()
+    local st = M._markerState
+    if M.ui.markers == false or st.failed then return false end
+    return raceActive or finishPos ~= nil
+end
+
+M._markerSync = function(force)
+    local st = M._markerState
+    if not M._markerWanted() then
+        if st.cp or st.finish then M._markerClear() end
+        return
+    end
+    if not M._markerModule() then
+        M._markerClear()
+        return
+    end
+    -- Called every frame, so the real work only runs when the target changes.
+    if not force and st.lastCpIdx == currentCpIdx and st.lastActive == raceActive
+        and st.lastFinishPos == finishPos and st.lastRadius == finishRadius then
+        return
+    end
+    st.lastCpIdx, st.lastActive = currentCpIdx, raceActive
+    st.lastFinishPos, st.lastRadius = finishPos, finishRadius
+
+    local cp = nil
+    if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints then
+        cp = checkpoints[currentCpIdx]
+    end
+    local cpKey = cp and string.format("%d|%.1f|%.1f|%.1f", currentCpIdx, cp.x, cp.y, cp.z) or nil
+    if cpKey then
+        if cpKey ~= st.cpKey then
+            st.cp = st.cp or M._markerCreate("sideColumnMarker")
+            if not st.cp then return end
+            -- 15 m half-width: a 30 m gate, close to the 30 m checkpoint
+            -- trigger without drawing a wall across the road.
+            M._markerApply(st.cp, cp, 15, "default", M._markerDir(cp), { 0.15, 0.75, 1.0 })
+            st.cpKey = cpKey
+        end
+    elseif st.cp then
+        M._markerDrop("cp")
+    end
+
+    local finishKey = finishPos and string.format("%.1f|%.1f|%.1f|%.1f",
+        finishPos.x, finishPos.y, finishPos.z, finishRadius or 0) or nil
+    if finishKey then
+        if finishKey ~= st.finishKey then
+            st.finish = st.finish or M._markerCreate("ringMarker")
+            if not st.finish then return end
+            M._markerApply(st.finish, finishPos, finishRadius, "final", M._markerDir(finishPos), { 0.1, 0.95, 0.35 })
+            st.finishKey = finishKey
+        end
+    elseif st.finish then
+        M._markerDrop("finish")
+    end
+end
+
+M._markerUpdate = function(dt)
+    local st = M._markerState
+    if not st.cp and not st.finish then return end
+    pcall(function()
+        if st.cp then st.cp:update(dt, 0) end
+        if st.finish then st.finish:update(dt, 0) end
+    end)
+end
+
+-- HUD setting: 1 keeps the native markers, 0 forces the debug beams.
+function ke_uiSetMarkers(value)
+    local text = tostring(value or "")
+    M.ui.markers = not (text == "0" or text == "false" or text == "")
+    M._markerClear()
+    M._markerSync()
+    return M.ui.markers
+end
+M.ke_uiSetMarkers = ke_uiSetMarkers
+
+
 clearMarkers = function()
+    if M._markerClear then M._markerClear() end
     preStartFreeze = false
     finishFreeze = false
     finishPos = nil
@@ -4687,18 +4901,23 @@ function M.onPreRender(dt)
             end
         end
 
-        if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints then
+        -- Native BeamNG markers replace the debug beams one by one: a failed
+        -- marker (or the HUD toggle) falls back to the beam for that point.
+        local ms = M._markerState
+        if M._markerSync then M._markerSync() end
+        if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints and not ms.cp then
             local cp = checkpoints[currentCpIdx]
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
             debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), L(string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), string.format("CHECKPOINT %d/%d", currentCpIdx, #checkpoints)), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
         end
 
-        if finishPos then
+        if finishPos and not ms.finish then
             local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
             debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
             debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
         end
+        if ms.cp or ms.finish then M._markerUpdate(dt) end
 
         if raceActive or freeRoam.enabled then
             if vp then

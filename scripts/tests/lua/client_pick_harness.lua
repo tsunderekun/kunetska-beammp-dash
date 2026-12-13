@@ -514,5 +514,16 @@ report("ready_vote_dashed_id", voted == true and sent[1] ~= nil
 local cancelled = M.ke_ready_vote("-1|1")
 report("ready_vote_rejects_cancel", cancelled == false and #sent == 1, "sent=" .. #sent)
 
+-- 18. Native BeamNG markers: the HUD toggle round-trips, and a game without
+-- scenario/race_marker falls back to the debug beams instead of erroring.
+reset()
+local markersOn = M.ke_uiSetMarkers(1)
+report("markers_toggle_on", markersOn == true and M.ui.markers == true, tostring(M.ui.markers))
+local markersOff = M.ke_uiSetMarkers(0)
+report("markers_toggle_off", markersOff == false and M.ui.markers == false, tostring(M.ui.markers))
+local nativeModule = M._markerModule()
+report("markers_missing_module_falls_back",
+  nativeModule == nil and M._markerState.failed == true, tostring(nativeModule))
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

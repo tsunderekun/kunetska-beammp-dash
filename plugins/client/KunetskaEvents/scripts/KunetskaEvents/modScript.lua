@@ -15,6 +15,7 @@ if not ke_fairnessResetHudReady then function ke_fairnessResetHudReady() end end
 if not ke_readyCheckHudReady then function ke_readyCheckHudReady() end end
 if not ke_ready_vote then function ke_ready_vote() end end
 if not ke_uiSetLanguage then function ke_uiSetLanguage() end end
+if not ke_uiSetMarkers then function ke_uiSetMarkers() end end
 if not ke_languageHudReady then function ke_languageHudReady() end end
 if not ke_uiHudReady then function ke_uiHudReady() end end
 if not ke_uiHudGone then function ke_uiHudGone() end end
