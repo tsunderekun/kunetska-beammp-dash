@@ -2826,7 +2826,7 @@ end
 -- it with the game's own AI along the race route and broadcasts the transform.
 -- Every other client renders a frozen proxy that follows the packets.
 -- P1: one bot, no standings. Collisions with a proxy are local-only.
-M._bots = { mine = {}, proxies = {}, sendAt = 0 }
+M._bots = { mine = {}, proxies = {}, watch = {}, sendAt = 0, watchAt = 0 }
 
 M._botLog = function(msg)
     local text = "[KunetskaEvents] bot: " .. tostring(msg)
@@ -2843,38 +2843,69 @@ M._botClearAll = function()
     end
     M._bots.mine = {}
     M._bots.proxies = {}
+    M._bots.watch = {}
     M._bots.sendAt = 0
+    M._bots.watchAt = 0
+    M._botPathCache = nil
 end
 
--- AI path literal: {x=..,y=..,z=..} list from the race route (or start->finish).
-M._botRoutePoints = function()
+-- Route waypoints for the AI, cached per race route. Points are kept every ~6 m
+-- instead of every N-th node: a coarse path cut the corners and the bot drove
+-- straight off the first turn.
+M._botPath = function()
     local route = racePath and racePath.route
     if (not route or #route < 2) and finishPos and racePath.startPos then
         local ok, built = pcall(buildRoutePath, racePath.startPos, finishPos)
         if ok then route = built end
     end
     if not route or #route < 2 then return nil end
-    local step = math.max(1, math.floor(#route / 180))
-    local parts = {}
-    for i = 1, #route, step do
+    local cache = M._botPathCache
+    if cache and cache.route == route then return cache end
+    local pts = {}
+    local lastX, lastY, lastZ = nil, nil, nil
+    for i = 1, #route do
         local node = route[i]
         local p = node and (node.pos or node) or nil
-        if p then parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", p.x, p.y, p.z) end
+        if p then
+            local keep = lastX == nil
+            if not keep then
+                local dx, dy, dz = p.x - lastX, p.y - lastY, p.z - lastZ
+                keep = (dx * dx + dy * dy + dz * dz) >= 36 -- 6 m
+            end
+            if keep then
+                pts[#pts + 1] = { x = p.x, y = p.y, z = p.z }
+                lastX, lastY, lastZ = p.x, p.y, p.z
+            end
+        end
     end
-    local tail = route[#route]
-    local tp = tail and (tail.pos or tail) or nil
-    if tp then parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", tp.x, tp.y, tp.z) end
-    if #parts < 2 then return nil end
-    return "{" .. table.concat(parts, ",") .. "}"
+    if #pts < 2 then return nil end
+    cache = { route = route, pts = pts }
+    M._botPathCache = cache
+    return cache
+end
+
+M._botNearest = function(path, pos)
+    if not path or not pos then return nil, nil end
+    local bestI, bestD = nil, math.huge
+    for i = 1, #path.pts do
+        local q = path.pts[i]
+        local dx, dy, dz = q.x - pos.x, q.y - pos.y, q.z - pos.z
+        local d = dx * dx + dy * dy + dz * dz
+        if d < bestD then bestD, bestI = d, i end
+    end
+    return bestI, bestD and math.sqrt(bestD) or nil
 end
 
 M._botSpawnSpot = function()
     local veh = be and be:getPlayerVehicle(0)
     local p = veh and veh:getPosition()
     if not p and racePath.startPos then p = racePath.startPos end
-    if not p and getOriginPos then
-        local ok, origin = pcall(getOriginPos)
-        if ok then p = origin end
+    if not p and core_camera and core_camera.getPosition then
+        -- On foot in the lobby there is no vehicle and no race start yet; the
+        -- free camera is the only position we have. The AI path teleports the
+        -- bot onto the route at GO anyway.
+        local ok, cam = pcall(function() return core_camera.getPosition() end)
+        if ok and cam then p = cam end
     end
     if not p then return nil, nil end
     local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
@@ -2905,21 +2936,69 @@ M._botSpawn = function(model, cfg, pos, dir)
     return veh
 end
 
-M._botDrive = function(veh)
-    local path = M._botRoutePoints()
+-- Drive the bot along the route from a waypoint index. `script` takes positions
+-- (wpTargetList takes waypoint names) and teleports the car onto the first node,
+-- so this doubles as the recovery reset.
+M._botDrive = function(veh, fromIdx)
+    local path = M._botPath()
     if not path then
         M._botLog("no route to drive")
         return false
     end
+    local start = tonumber(fromIdx) or 1
+    start = math.max(1, math.min(#path.pts, start))
+    local parts = {}
+    for i = start, #path.pts do
+        local q = path.pts[i]
+        parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", q.x, q.y, q.z)
+    end
+    if #parts < 2 then
+        M._botLog("route tail is too short")
+        return false
+    end
     pcall(function()
         veh:queueLuaCommand("controller.setFreeze(0)")
-        -- `wpTargetList` takes waypoint NAMES, not coordinates. The `script`
-        -- argument is the one that accepts positions, and it also teleports the
-        -- car onto the first node, so a bot spawned in the grass still starts
-        -- on the route.
-        veh:queueLuaCommand("ai.driveUsingPath{ script = " .. path .. ", avoidCars = 'on', aggression = 0.9 }")
+        veh:queueLuaCommand("ai.driveUsingPath{ script = {" .. table.concat(parts, ",") ..
+            "}, avoidCars = 'on', aggression = 0.9 }")
     end)
     return true
+end
+
+-- Watchdog: a bot that flipped, stopped or left the route is put back on it.
+-- Called a few times per second from the owner's tick.
+M._botWatch = function(id, veh, dt)
+    if not raceActive then return end
+    local w = M._bots.watch[id]
+    if not w then
+        w = { stuck = 0, flip = 0, off = 0, recover = 0 }
+        M._bots.watch[id] = w
+    end
+    local pos, vel, up = nil, nil, nil
+    pcall(function()
+        pos = veh:getPosition()
+        vel = veh:getVelocity()
+        up = veh:getDirectionVectorUp()
+    end)
+    if not pos then return end
+    local speed = vel and vel:length() or 0
+    local path = M._botPath()
+    local idx, dist = M._botNearest(path, pos)
+    w.stuck = (speed < 0.7) and (w.stuck + dt) or 0
+    w.flip = (up and up.z < 0.3) and (w.flip + dt) or 0
+    w.off = (dist and dist > 70) and (w.off + dt) or 0
+    if not (w.flip > 2 or w.stuck > 6 or w.off > 6) then return end
+    w.stuck, w.flip, w.off = 0, 0, 0
+    w.recover = w.recover + 1
+    if w.recover > 8 then
+        M._botLog("bot " .. tostring(id) .. ": recovery limit reached, stopping")
+        pcall(function()
+            veh:queueLuaCommand('ai.setMode("stop")')
+            veh:queueLuaCommand("controller.setFreeze(1)")
+        end)
+        return
+    end
+    M._botLog(string.format("bot %d: recovery %d at route point %s", id, w.recover, tostring(idx)))
+    M._botDrive(veh, (idx or 1) + 1)
 end
 
 -- Server control packet: "owner|id|model|cfg", "proxy|id|model|cfg" or "clear".
@@ -2935,10 +3014,15 @@ function M.ke_bots(raw)
     local pos, dir = M._botSpawnSpot()
     if not pos then
         M._botLog("no spawn position")
+        if TriggerServerEvent then TriggerServerEvent("ke_bot_fail", "") end
         return
     end
     local veh = M._botSpawn(model, cfg, pos, dir)
-    if not veh then return end
+    if not veh then
+        -- Tell the server so the panel does not show a bot that never spawned.
+        if TriggerServerEvent then TriggerServerEvent("ke_bot_fail", "") end
+        return
+    end
     if kind == "owner" then
         M._bots.mine[id] = veh
         -- Hold the bot for the race start: a bot added in the lobby must not
@@ -2952,6 +3036,7 @@ end
 -- Race GO: only now may the bots drive. `script` teleports them onto the route
 -- start, so this also covers a bot spawned in the lobby.
 M._botGo = function()
+    M._bots.watch = {}
     for _, bot in pairs(M._bots.mine) do
         pcall(M._botDrive, bot)
     end
@@ -3028,6 +3113,15 @@ M._botTick = function(dt)
     local anyMine = false
     for _ in pairs(st.mine) do anyMine = true; break end
     if not anyMine then return end
+    -- Watchdog at ~2 Hz: cheaper than every frame and fast enough to catch a
+    -- bot that flipped or left the road.
+    st.watchAt = (st.watchAt or 0) + (dt or 0)
+    if st.watchAt >= 0.5 then
+        st.watchAt = 0
+        for id, veh in pairs(st.mine) do
+            pcall(M._botWatch, id, veh, 0.5)
+        end
+    end
     st.sendAt = (st.sendAt or 0) + (dt or 0)
     if st.sendAt < 0.1 then return end
     st.sendAt = 0

@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.36](en/releases/v1.1.36.md) | Bot rival waits for the start (experiment) |
+| [Release v1.1.37](en/releases/v1.1.37.md) | Bot recovers and joins from the lobby (experiment) |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.36](releases/v1.1.36.md) | Бот-соперник ждёт старта (эксперимент) |
+| [Релиз v1.1.37](releases/v1.1.37.md) | Бот восстанавливается и едет из лобби (эксперимент) |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts

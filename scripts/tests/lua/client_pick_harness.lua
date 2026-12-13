@@ -540,6 +540,9 @@ M._botToGrid()
 M._botGo()
 M._botHalt()
 report("bots_lifecycle_without_bots", next(M._bots.mine) == nil, "mine not empty")
+-- No race route: the path builder and the nearest-point search answer nil.
+report("bots_path_without_route", M._botPath() == nil and M._botNearest(nil, vec3(0, 0, 0)) == nil,
+  tostring(M._botPath()))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

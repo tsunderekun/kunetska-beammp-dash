@@ -4338,6 +4338,14 @@ function ke_onBotStop(playerID, data)
     end
 end
 
+-- The owner could not spawn the car (no free slot, missing model). Do not keep
+-- a "bot is active" state that the panel would show as working.
+function ke_onBotFail(playerID, data)
+    if not botRacer.owner or playerID ~= botRacer.owner then return end
+    botRacerClear("spawn failed")
+    broadcast(T("Бот не добавлен: ведущий не смог создать машину.", "No bot added: the owner could not spawn the car."))
+end
+
 -- Transform relay. The owner is the only accepted source and the rate is
 -- capped, so a client cannot flood every peer through the server.
 function ke_onBotState(playerID, data)
@@ -5338,6 +5346,7 @@ function ke_onInit()
 MP.RegisterEvent("ke_bot_start", "ke_onBotStart")
 MP.RegisterEvent("ke_bot_stop", "ke_onBotStop")
 MP.RegisterEvent("ke_bot_state", "ke_onBotState")
+MP.RegisterEvent("ke_bot_fail", "ke_onBotFail")
     MP.CreateEventTimer("ke_tick", 500)
     broadcastTime(-1)
     writeStateJson()
