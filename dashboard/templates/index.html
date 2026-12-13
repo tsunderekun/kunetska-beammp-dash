@@ -3168,6 +3168,13 @@
                 <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
               </div>
             </div>
+            <div class="ev-action-group">
+              <div class="ev-action-label">Бот-соперник</div>
+              <div class="ev-action-buttons">
+                <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника — ему нужен поставленный финиш.">Добавить бота</button>
+                <button class="btn" id="ev-bot-stop-btn" data-ev-action onclick="triggerEventAction('bot_stop', this)" title="Убрать бота у всех игроков">Убрать бота</button>
+              </div>
+            </div>
           </div>
 
           <div class="ev-filter-block" style="margin-bottom: 14px;">
@@ -7129,6 +7136,12 @@
       const stopBtn = document.getElementById('ev-stop-btn');
       setControl(stopBtn, !stopReady, stopReady ? 'Остановить текущий заезд или дерби' : 'Нет активного заезда или дерби');
       if (stopBtn) stopBtn.classList.toggle('is-danger', stopReady);
+
+      // The bot runs on a player's client; the plugin picks the owner.
+      const botStartBtn = document.getElementById('ev-bot-start-btn');
+      setControl(botStartBtn, !online, online ? 'AI-машина проедет по маршруту заезда' : 'Сервер не в сети');
+      const botStopBtn = document.getElementById('ev-bot-stop-btn');
+      setControl(botStopBtn, !online, online ? 'Убрать бота у всех игроков' : 'Сервер не в сети');
 
       // A finish point must not be moved while a countdown/race is running.
       const randomFinishBtn = document.getElementById('ev-random-finish-btn');

@@ -4869,6 +4869,32 @@ local function processCommandLine(line)
         broadcast(T("Точка финиша сброшена: карта сменилась. Поставь новую — /randomfinish или /setfinish.",
                     "Finish point cleared: the map changed. Pick a new one — /randomfinish or /setfinish."))
         writeStateJson()
+    elseif line == "BOT_START" then
+        -- Dashboard path: the panel has no player context, so the owner is a
+        -- participant that is still online, else the first online player.
+        local players = MP.GetPlayers() or {}
+        local pid = nil
+        for p in pairs(state.participants or {}) do
+            if players[p] then pid = p; break end
+        end
+        if not pid then pid = next(players) end
+        if pid then
+            botRacerStart(pid)
+        else
+            broadcast(T("Бот не добавлен: на сервере нет игроков.", "No bot added: no players online."))
+        end
+    elseif line:match("^BOT_START|(%d+)$") then
+        local pid = tonumber(line:match("^BOT_START|(%d+)$"))
+        local players = MP.GetPlayers() or {}
+        if pid and players[pid] then
+            botRacerStart(pid)
+        else
+            broadcast(T("Бот не добавлен: игрок не в сети.", "No bot added: that player is offline."))
+        end
+    elseif line == "BOT_STOP" then
+        if botRacerClear("stopped") then
+            broadcast(T("Бот-соперник убран.", "Bot racer removed."))
+        end
     elseif line:match("^SET_REPAIR|([01])") then
         local rep = line:match("^SET_REPAIR|([01])")
         state.allow_repair = (rep == "1")

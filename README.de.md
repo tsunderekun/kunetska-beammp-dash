@@ -6,7 +6,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.1.33` — ein Admin kann einen Bot-Gegner hinzufügen, der die Strecke fährt und für alle sichtbar ist (Experiment). Änderungen und Update: [docs/en/releases/v1.1.33.md](docs/en/releases/v1.1.33.md).
+Aktuelle Version: `v1.1.34` — ein Bot-Gegner wird im Dashboard hinzugefügt, fährt die Strecke und ist für alle sichtbar (Experiment). Änderungen und Update: [docs/en/releases/v1.1.34.md](docs/en/releases/v1.1.34.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -39,7 +39,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
-| [Release v1.1.33](docs/en/releases/v1.1.33.md) | Bot-Gegner auf der Strecke (Experiment) |
+| [Release v1.1.34](docs/en/releases/v1.1.34.md) | Bot-Gegner aus dem Dashboard (Experiment) |
 
 ## Wichtig
 
