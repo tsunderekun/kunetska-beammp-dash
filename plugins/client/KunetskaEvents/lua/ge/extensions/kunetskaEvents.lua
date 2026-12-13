@@ -3346,7 +3346,6 @@ M.ke_uiSetMarkers = ke_uiSetMarkers
 
 
 clearMarkers = function()
-    if M._botHalt then M._botHalt() end
     if M._markerClear then M._markerClear() end
     preStartFreeze = false
     finishFreeze = false
