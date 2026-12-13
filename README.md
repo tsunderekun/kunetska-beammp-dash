@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.40`: joke spheres are gone, mystery orbs never repeat an effect in a row, and a race can have up to three bots (experiment). What changed and how to update: [docs/en/releases/v1.1.40.md](docs/en/releases/v1.1.40.md).
+The current version is `v1.1.41`: bots line up on the start grid instead of starting ahead of the player (experiment). What changed and how to update: [docs/en/releases/v1.1.41.md](docs/en/releases/v1.1.41.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -46,7 +46,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.40](docs/en/releases/v1.1.40.md) | No joke spheres, up to three bots (experiment) |
+| [Release v1.1.41](docs/en/releases/v1.1.41.md) | Bots line up on the grid (experiment) |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

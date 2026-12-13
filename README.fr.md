@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.40` — plus de sphères blague, les mystérieuses ne répètent pas un effet d’affilée et une course accepte jusqu’à trois bots (expérience). Changements et mise à jour : [docs/en/releases/v1.1.40.md](docs/en/releases/v1.1.40.md).
+Version actuelle : `v1.1.41` — les bots prennent place sur la grille de départ au lieu de partir devant le joueur (expérience). Changements et mise à jour : [docs/en/releases/v1.1.41.md](docs/en/releases/v1.1.41.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.40](docs/en/releases/v1.1.40.md) | Plus de sphères blague, jusqu’à trois bots (expérience) |
+| [Release v1.1.41](docs/en/releases/v1.1.41.md) | Les bots prennent la grille (expérience) |
 
 ## Important
 

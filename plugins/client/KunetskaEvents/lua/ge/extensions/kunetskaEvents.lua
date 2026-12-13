@@ -2954,10 +2954,33 @@ M._botSpawn = function(model, cfg, pos, dir)
     return veh
 end
 
+-- Grid slot for bot n: two columns, rows nine metres apart, so the bots line up
+-- beside and behind the player instead of stretching down the road.
+M._botGridSlot = function(n)
+    local row = math.floor((n + 1) / 2)
+    local lateral = ((n % 2) == 1) and -5 or 5
+    return lateral, (row - 1) * 9
+end
+
+M._botGridPos = function(n)
+    local start = racePath and racePath.startPos
+    if not start then return nil end
+    local veh = be and be:getPlayerVehicle(0)
+    local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
+    local flat = vec3(dir.x, dir.y, 0)
+    if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
+    flat = flat:normalized()
+    local side = vec3(-flat.y, flat.x, 0)
+    local lateral, back = M._botGridSlot(n)
+    return vec3(start.x + side.x * lateral - flat.x * back,
+        start.y + side.y * lateral - flat.y * back, start.z + 0.8)
+end
+
 -- Drive the bot along the route from a waypoint index. `script` takes positions
 -- (wpTargetList takes waypoint names) and teleports the car onto the first node,
--- so this doubles as the recovery reset.
-M._botDrive = function(veh, fromIdx)
+-- so this doubles as the recovery reset. `startPos` overrides that first node:
+-- at GO it is the bot's own grid slot, so several bots do not stack.
+M._botDrive = function(veh, fromIdx, startPos)
     local path = M._botPath()
     if not path then
         M._botLog("no route to drive")
@@ -2966,6 +2989,9 @@ M._botDrive = function(veh, fromIdx)
     local start = tonumber(fromIdx) or 1
     start = math.max(1, math.min(#path.pts, start))
     local parts = {}
+    if startPos then
+        parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", startPos.x, startPos.y, startPos.z)
+    end
     for i = start, #path.pts do
         local q = path.pts[i]
         parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", q.x, q.y, q.z)
@@ -3080,7 +3106,7 @@ M._botGo = function()
     local n = 0
     for _, bot in pairs(M._bots.mine) do
         n = n + 1
-        pcall(M._botDrive, bot, 1 + (n - 1) * 4)
+        pcall(M._botDrive, bot, 1, M._botGridPos(n))
     end
 end
 
@@ -3097,24 +3123,21 @@ end
 -- Put the owner's bots on the start line so they are visible during the
 -- countdown instead of standing wherever they were added.
 M._botToGrid = function()
-    local start = racePath and racePath.startPos
-    if not start then return end
-    local veh = be and be:getPlayerVehicle(0)
-    local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
-    local flat = vec3(dir.x, dir.y, 0)
-    if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
-    flat = flat:normalized()
-    local side = vec3(-flat.y, flat.x, 0)
-    local rot = quatFromDir(flat)
     local n = 0
     for _, bot in pairs(M._bots.mine) do
         n = n + 1
-        local off = 4 + n * 5
-        pcall(function()
-            bot:setPositionRotation(start.x + side.x * off, start.y + side.y * off, start.z + 0.8,
-                rot.x, rot.y, rot.z, rot.w)
-            bot:queueLuaCommand("controller.setFreeze(1)")
-        end)
+        local slot = M._botGridPos(n)
+        if slot then
+            local veh = be and be:getPlayerVehicle(0)
+            local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
+            local flat = vec3(dir.x, dir.y, 0)
+            if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
+            local rot = quatFromDir(flat:normalized())
+            pcall(function()
+                bot:setPositionRotation(slot.x, slot.y, slot.z, rot.x, rot.y, rot.z, rot.w)
+                bot:queueLuaCommand("controller.setFreeze(1)")
+            end)
+        end
     end
 end
 
