@@ -46,6 +46,7 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS finish_relaxed_ring',
                 'PASS finish_poi_falls_back_to_road',
                 'PASS finish_poi_sphere',
+                'PASS finish_sky_poi_rejected',
                 'PASS finish_one_reply_per_request',
                 'PASS start_one_reply_per_request',
                 'PASS start_answers_coords',

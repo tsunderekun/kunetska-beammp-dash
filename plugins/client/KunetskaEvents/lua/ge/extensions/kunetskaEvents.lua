@@ -2806,9 +2806,13 @@ local function getOriginPos()
     return vec3(0, 0, 0)
 end
 
-local function collectPoiCandidates(origin, minDist, maxDist, strictOnly)
+local function collectPoiCandidates(origin, minDist, maxDist, strictOnly, requireRoad)
     local candidates = {}
     local fallback = {}
+    local roadGrid, roadCell
+    if requireRoad then
+        roadGrid, roadCell = M._buildRoadGrid(64)
+    end
     pcall(function()
         if scenetree and scenetree.findClassObjects then
             local names = scenetree.findClassObjects("SpawnSphere")
@@ -2817,7 +2821,7 @@ local function collectPoiCandidates(origin, minDist, maxDist, strictOnly)
                     local obj = scenetree.findObject(objName)
                     if obj and obj.getPosition then
                         local pos = obj:getPosition()
-                        if pos then
+                        if pos and (not requireRoad or M._nearRoad(roadGrid, roadCell, pos, 100, 15)) then
                             local d = pos:distance(origin)
                             local label = obj.uiName or obj.internalName or obj.name or objName
                             if type(label) ~= "string" or label == "" then label = objName end
@@ -2981,6 +2985,49 @@ function M._pickNearestRoad(origin, limit)
     return pool
 end
 
+-- Finish/start POIs must be reachable by car. SpawnSphere objects can sit high
+-- above the map (plane spawns, camera points), so a POI is only accepted when
+-- a drivable road node is close horizontally and at a sane height.
+function M._buildRoadGrid(cellSize)
+    local grid, cs = {}, cellSize or 64
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        for _, node in pairs(mapData.nodes) do
+            if node.pos and countDrivableLinks(node) > 0 then
+                local key = string.format("%d|%d",
+                    math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
+                local list = grid[key]
+                if not list then list = {}; grid[key] = list end
+                list[#list + 1] = vec3(node.pos.x, node.pos.y, node.pos.z)
+            end
+        end
+    end)
+    return grid, cs
+end
+
+function M._nearRoad(grid, cs, pos, maxDist, maxDz)
+    if not grid or not next(grid) then return true end
+    local radius = maxDist or 100
+    local dz = maxDz or 15
+    local cx, cy = math.floor(pos.x / cs), math.floor(pos.y / cs)
+    local cellR = math.ceil(radius / cs)
+    for gx = cx - cellR, cx + cellR do
+        for gy = cy - cellR, cy + cellR do
+            local list = grid[string.format("%d|%d", gx, gy)]
+            if list then
+                for _, np in ipairs(list) do
+                    if math.abs(np.z - pos.z) <= dz then
+                        local dx, dy = np.x - pos.x, np.y - pos.y
+                        if dx * dx + dy * dy <= radius * radius then return true end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
 function freeRoam.build(origin)
     freeRoam.spheres = {}
     freeRoam.anchors = {}
@@ -3087,9 +3134,9 @@ local function onPickRandomFinish(rawData)
         -- Ask for the strict distance window first, then relax. The relaxed
         -- collectors keep their old behaviour (>=250 m ring, then anything).
         local poiNote, roadNote = "window", "window"
-        local pois = collectPoiCandidates(origin, minDist, maxDist, true)
+        local pois = collectPoiCandidates(origin, minDist, maxDist, true, true)
         if #pois == 0 then
-            pois = collectPoiCandidates(origin, minDist, maxDist)
+            pois = collectPoiCandidates(origin, minDist, maxDist, false, true)
             poiNote = "relaxed"
         end
         if #pois == 0 then poiNote = "none" end
@@ -3223,7 +3270,7 @@ local function onPickRandomStart(rawData)
         if #roadPool > 0 then
             pick, kind = roadPool[math.random(1, #roadPool)], "road"
         else
-            local pois = collectPoiCandidates(fPos, 0, 1e9)
+            local pois = collectPoiCandidates(fPos, 0, 1e9, false, true)
             local poiPool = M._pickRefine(pois, fPos, 150, true)
             if #poiPool > 0 then
                 pick, kind = poiPool[math.random(1, #poiPool)], "poi"

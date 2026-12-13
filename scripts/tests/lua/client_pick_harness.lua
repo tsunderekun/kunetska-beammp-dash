@@ -305,6 +305,18 @@ parts = split(pos and pos.data)
 report("finish_poi_sphere", ok and tonumber(parts[2]) == 1400
   and tostring(parts[4]):find("место: Мост", 1, true) ~= nil, pos and pos.data)
 
+-- 8b. A SpawnSphere far above the road is not a valid race finish.
+reset()
+vehicle = makeVehicle(0, 0, 0, 0, 1)
+addNode(1, 0, 1400, 0)
+link(1, 2) -- neighbour absent on purpose; drivability is what matters
+spawns["sky"] = { name = "Спавн в небе", x = 0, y = 1400, z = 163 }
+ok = pickFinish("poi|700|3200")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("finish_sky_poi_rejected", ok and pos.data ~= "NONE"
+  and tostring(parts[4]):find("случайная дорога", 1, true) ~= nil, pos and pos.data)
+
 -- 9. One request == one reply, even when called repeatedly.
 reset()
 vehicle = makeVehicle(10, 10, 10, 0, 1)
