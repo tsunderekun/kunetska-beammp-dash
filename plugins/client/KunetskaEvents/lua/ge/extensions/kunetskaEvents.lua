@@ -2872,6 +2872,10 @@ M._botSpawnSpot = function()
     local veh = be and be:getPlayerVehicle(0)
     local p = veh and veh:getPosition()
     if not p and racePath.startPos then p = racePath.startPos end
+    if not p and getOriginPos then
+        local ok, origin = pcall(getOriginPos)
+        if ok then p = origin end
+    end
     if not p then return nil, nil end
     local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
     local flat = vec3(dir.x, dir.y, 0)
@@ -2909,9 +2913,11 @@ M._botDrive = function(veh)
     end
     pcall(function()
         veh:queueLuaCommand("controller.setFreeze(0)")
-        veh:queueLuaCommand("ai.driveUsingPath({wpTargetList = " .. path .. ", noOfLaps = 1, avoidCars = 'on'})")
-        veh:queueLuaCommand("ai.setParameters({turnForceCoef = 4, awarenessForceCoef = 0.15})")
-        veh:queueLuaCommand("ai.setAggression(0.9)")
+        -- `wpTargetList` takes waypoint NAMES, not coordinates. The `script`
+        -- argument is the one that accepts positions, and it also teleports the
+        -- car onto the first node, so a bot spawned in the grass still starts
+        -- on the route.
+        veh:queueLuaCommand("ai.driveUsingPath{ script = " .. path .. ", avoidCars = 'on', aggression = 0.9 }")
     end)
     return true
 end

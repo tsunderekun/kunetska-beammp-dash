@@ -1673,6 +1673,8 @@
       color: #fbbf24;
     }
     .ev-action-hint:empty { display: none; }
+    /* The bot line is a status readout, not a warning. */
+    .ev-action-hint.ev-bot-on { color: #7ad9a3; }
     .ev-mini-note {
       margin-top: 2px;
       font-size: 11px;
@@ -3174,6 +3176,7 @@
                 <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника — ему нужен поставленный финиш.">Добавить бота</button>
                 <button class="btn" id="ev-bot-stop-btn" data-ev-action onclick="triggerEventAction('bot_stop', this)" title="Убрать бота у всех игроков">Убрать бота</button>
               </div>
+              <p class="ev-action-hint" id="ev-bot-hint" aria-live="polite">Ботов нет</p>
             </div>
           </div>
 
@@ -8073,6 +8076,16 @@
         evControlState.mode = st.mode || 'race';
         evControlState.finish = st.finish || null;
         applyEventsControlState();
+
+        const bot = st.bot || null;
+        const botHint = document.getElementById('ev-bot-hint');
+        if (botHint) {
+          const active = !!(bot && bot.active);
+          botHint.textContent = active
+            ? `Бот: ${bot.model || 'машина'} · ведёт ${bot.owner || '—'}`
+            : 'Ботов нет';
+          botHint.classList.toggle('ev-bot-on', active);
+        }
 
         const nowMs = Date.now();
         if (!evPlayersFresh || nowMs - evPlayersFetchAt > 5000) {

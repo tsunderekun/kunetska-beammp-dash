@@ -707,10 +707,15 @@ writeStateJson = function()
 
     local currentTime = currentClockTime()
     state.current_time = currentTime
+    local botJson = "null"
+    if botRacer and botRacer.owner then
+        botJson = string.format('{"active":true,"owner":"%s","model":"%s","id":%d}',
+            jsonEscape(botRacer.name or ""), jsonEscape(botRacer.model or ""), tonumber(botRacer.botId) or 0)
+    end
     local payload = string.format(
         '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
-            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d}',
+            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.race_id or ""),
@@ -741,7 +746,8 @@ writeStateJson = function()
         tonumber(state.ready_count) or 0,
         tonumber(state.ready_total) or 0,
         tonumber(state.ready_deadline) or 0,
-        tonumber(state.ready_required) or 0
+        tonumber(state.ready_required) or 0,
+        botJson
     )
     f:write(payload)
     f:close()
@@ -4290,6 +4296,7 @@ botRacerClear = function(reason)
     botRacer.name = nil
     botRacer.lastState = 0
     botRacerBroadcast("clear")
+    writeStateJson()
     return owner
 end
 
@@ -4315,6 +4322,7 @@ botRacerStart = function(playerID)
     MP.TriggerClientEvent(playerID, "ke_bots", string.format("owner|%d|%s|%s", botRacer.botId, model, cfg))
     broadcast(string.format(T("Бот-соперник добавлен: %s. Машину ведёт %s.", "Bot racer added: %s. Driven by %s."),
         tostring(model), botRacer.name))
+    writeStateJson()
     return true
 end
 
