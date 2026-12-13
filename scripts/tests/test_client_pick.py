@@ -88,6 +88,7 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS markers_toggle_on',
                 'PASS markers_toggle_off',
                 'PASS markers_missing_module_falls_back',
+                'PASS bots_control_packets_safe',
             ]
             for name in expected:
                 self.assertIn(name, text)

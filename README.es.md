@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.32` — el punto de control y la meta usan los marcadores de carrera de BeamNG, y los haces antiguos quedan como alternativa conmutables. Cambios y actualización: [docs/en/releases/v1.1.32.md](docs/en/releases/v1.1.32.md).
+Versión actual: `v1.1.33` — un administrador puede añadir un rival bot que recorre el trazado y es visible para todos (experimento). Cambios y actualización: [docs/en/releases/v1.1.33.md](docs/en/releases/v1.1.33.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.32](docs/en/releases/v1.1.32.md) | Marcadores de carrera nativos |
+| [Release v1.1.33](docs/en/releases/v1.1.33.md) | Rival bot en pista (experimento) |
 
 ## Importante
 

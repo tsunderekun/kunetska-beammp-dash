@@ -4269,6 +4269,83 @@ guardAdminCommand = function(pid, command)
     return true
 end
 
+-- ================= BOT RACERS (visible AI) =================
+-- BeamMP syncs player vehicles only: an AI car exists on one machine. That
+-- player is the "owner": their client drives the bot with the game's AI and
+-- broadcasts its transform; every other client shows a frozen proxy. Collisions
+-- with a proxy are local-only, so a bot can be passed through.
+botRacer = { owner = nil, botId = 0, model = nil, cfg = nil, name = nil, lastState = 0 }
+
+botRacerBroadcast = function(payload)
+    for pid in pairs(MP.GetPlayers() or {}) do
+        MP.TriggerClientEvent(pid, "ke_bots", payload)
+    end
+end
+
+botRacerClear = function(reason)
+    local owner = botRacer.owner
+    botRacer.owner = nil
+    botRacer.model = nil
+    botRacer.cfg = nil
+    botRacer.name = nil
+    botRacer.lastState = 0
+    botRacerBroadcast("clear")
+    return owner
+end
+
+botRacerStart = function(playerID)
+    if botRacer.owner == playerID then
+        botRacerClear("restart")
+    end
+    local model = state.car_model
+    if type(model) ~= "string" or model == "" then model = "etk800" end
+    local cfg = state.car_config
+    if type(cfg) ~= "string" or cfg == "" or cfg == "__random__" then cfg = "" end
+    botRacer.botId = (botRacer.botId or 0) + 1
+    botRacer.owner = playerID
+    botRacer.model = model
+    botRacer.cfg = cfg
+    botRacer.name = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    local payload = string.format("proxy|%d|%s|%s", botRacer.botId, model, cfg)
+    for pid in pairs(MP.GetPlayers() or {}) do
+        if pid ~= playerID then
+            MP.TriggerClientEvent(pid, "ke_bots", payload)
+        end
+    end
+    MP.TriggerClientEvent(playerID, "ke_bots", string.format("owner|%d|%s|%s", botRacer.botId, model, cfg))
+    broadcast(string.format(T("Бот-соперник добавлен: %s. Машину ведёт %s.", "Bot racer added: %s. Driven by %s."),
+        tostring(model), botRacer.name))
+    return true
+end
+
+function ke_onBotStart(playerID, data)
+    if not guardAdminCommand(playerID, "kebot") then return end
+    botRacerStart(playerID)
+end
+
+function ke_onBotStop(playerID, data)
+    if not guardAdminCommand(playerID, "kebotstop") then return end
+    if botRacerClear("stopped") then
+        broadcast(T("Бот-соперник убран.", "Bot racer removed."))
+    end
+end
+
+-- Transform relay. The owner is the only accepted source and the rate is
+-- capped, so a client cannot flood every peer through the server.
+function ke_onBotState(playerID, data)
+    if not botRacer.owner or playerID ~= botRacer.owner then return end
+    local text = tostring(data or "")
+    if text == "" or #text > 220 then return end
+    local now = os.clock()
+    if now - (botRacer.lastState or 0) < 0.05 then return end
+    botRacer.lastState = now
+    for pid in pairs(MP.GetPlayers() or {}) do
+        if pid ~= playerID then
+            MP.TriggerClientEvent(pid, "ke_bot_state", text)
+        end
+    end
+end
+
 function ke_onChatMessage(playerID, playerName, message)
     local mute = moderation.hasMute(playerID)
     if mute then
@@ -4298,6 +4375,7 @@ function ke_onChatMessage(playerID, playerName, message)
     local adminCommands = {
         ["/stoprace"] = true, ["/randomfinish"] = true,
         ["/rf"] = true, ["/auto"] = true, ["/derby"] = true,
+        ["/kebot"] = true, ["/kebotstop"] = true,
     }
     -- /setfinish is deliberately available to everyone: it only asks the
     -- client for its position and moves a checkpoint, so the owner must not be
@@ -4368,6 +4446,16 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low == "/stoprace" then
         stopRace(T("Заезд остановлен игроком ", "Race stopped by player ") .. tostring(playerName), "stopped")
+        return 1
+    elseif low == "/kebot" then
+        botRacerStart(playerID)
+        return 1
+    elseif low == "/kebotstop" then
+        if botRacerClear("stopped") then
+            broadcast(T("Бот-соперник убран.", "Bot racer removed."))
+        else
+            MP.SendChatMessage(playerID, T("[Кунецка] Бота сейчас нет.", "[Kunetska] There is no bot right now."))
+        end
         return 1
     elseif low:match("^/addradar") then
         local rName = msg:match("^/[Aa][Dd][Dd][Rr][Aa][Dd][Aa][Rr]%s+(.+)$") or ""
@@ -5213,6 +5301,9 @@ function ke_onInit()
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")
     MP.RegisterEvent("ke_tick", "ke_onTick")
+MP.RegisterEvent("ke_bot_start", "ke_onBotStart")
+MP.RegisterEvent("ke_bot_stop", "ke_onBotStop")
+MP.RegisterEvent("ke_bot_state", "ke_onBotState")
     MP.CreateEventTimer("ke_tick", 500)
     broadcastTime(-1)
     writeStateJson()

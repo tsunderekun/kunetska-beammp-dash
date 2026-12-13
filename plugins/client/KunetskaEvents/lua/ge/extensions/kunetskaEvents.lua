@@ -2821,6 +2821,185 @@ M._markerUpdate = function(dt)
     end)
 end
 
+-- ================= BOT RACERS (visible AI) =================
+-- BeamMP does not sync AI, so one client owns the bot: it spawns the car, drives
+-- it with the game's own AI along the race route and broadcasts the transform.
+-- Every other client renders a frozen proxy that follows the packets.
+-- P1: one bot, no standings. Collisions with a proxy are local-only.
+M._bots = { mine = {}, proxies = {}, sendAt = 0 }
+
+M._botLog = function(msg)
+    local text = "[KunetskaEvents] bot: " .. tostring(msg)
+    print(text)
+    if log then pcall(log, "W", text) end
+end
+
+M._botClearAll = function()
+    for _, veh in pairs(M._bots.mine) do
+        pcall(function() veh:delete() end)
+    end
+    for _, proxy in pairs(M._bots.proxies) do
+        if proxy.veh then pcall(function() proxy.veh:delete() end) end
+    end
+    M._bots.mine = {}
+    M._bots.proxies = {}
+    M._bots.sendAt = 0
+end
+
+-- AI path literal: {x=..,y=..,z=..} list from the race route (or start->finish).
+M._botRoutePoints = function()
+    local route = racePath and racePath.route
+    if (not route or #route < 2) and finishPos and racePath.startPos then
+        local ok, built = pcall(buildRoutePath, racePath.startPos, finishPos)
+        if ok then route = built end
+    end
+    if not route or #route < 2 then return nil end
+    local step = math.max(1, math.floor(#route / 180))
+    local parts = {}
+    for i = 1, #route, step do
+        local node = route[i]
+        local p = node and (node.pos or node) or nil
+        if p then parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", p.x, p.y, p.z) end
+    end
+    local tail = route[#route]
+    local tp = tail and (tail.pos or tail) or nil
+    if tp then parts[#parts + 1] = string.format("{x=%.2f,y=%.2f,z=%.2f}", tp.x, tp.y, tp.z) end
+    if #parts < 2 then return nil end
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+M._botSpawnSpot = function()
+    local veh = be and be:getPlayerVehicle(0)
+    local p = veh and veh:getPosition()
+    if not p and racePath.startPos then p = racePath.startPos end
+    if not p then return nil, nil end
+    local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
+    local flat = vec3(dir.x, dir.y, 0)
+    if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
+    flat = flat:normalized()
+    local side = vec3(-flat.y, flat.x, 0)
+    return vec3(p.x + side.x * 6, p.y + side.y * 6, p.z + 1.0), flat
+end
+
+M._botSpawn = function(model, cfg, pos, dir)
+    if not (core_vehicles and core_vehicles.spawnNewVehicle) then
+        M._botLog("core_vehicles.spawnNewVehicle is missing")
+        return nil
+    end
+    local ok, veh = pcall(core_vehicles.spawnNewVehicle, model, {
+        config = (type(cfg) == "string" and cfg ~= "") and cfg or nil,
+        pos = pos,
+        rot = dir and quatFromDir(dir) or nil,
+        autoEnterVehicle = false,
+        canSpawnAnotherVehicleCheck = false,
+    })
+    if not ok or not veh then
+        M._botLog("spawn failed for " .. tostring(model) .. ": " .. tostring(veh))
+        return nil
+    end
+    pcall(function() veh:queueLuaCommand("controller.setFreeze(1)") end)
+    return veh
+end
+
+M._botDrive = function(veh)
+    local path = M._botRoutePoints()
+    if not path then
+        M._botLog("no route to drive")
+        return false
+    end
+    pcall(function()
+        veh:queueLuaCommand("controller.setFreeze(0)")
+        veh:queueLuaCommand("ai.driveUsingPath({wpTargetList = " .. path .. ", noOfLaps = 1, avoidCars = 'on'})")
+        veh:queueLuaCommand("ai.setParameters({turnForceCoef = 4, awarenessForceCoef = 0.15})")
+        veh:queueLuaCommand("ai.setAggression(0.9)")
+    end)
+    return true
+end
+
+-- Server control packet: "owner|id|model|cfg", "proxy|id|model|cfg" or "clear".
+function M.ke_bots(raw)
+    local text = tostring(raw or "")
+    if text == "clear" then
+        M._botClearAll()
+        return
+    end
+    local kind, id, model, cfg = text:match("^([%a_]+)|(%d+)|([%w_%-%.]+)|(.*)$")
+    id = tonumber(id)
+    if not kind or not id then return end
+    local pos, dir = M._botSpawnSpot()
+    if not pos then
+        M._botLog("no spawn position")
+        return
+    end
+    local veh = M._botSpawn(model, cfg, pos, dir)
+    if not veh then return end
+    if kind == "owner" then
+        M._bots.mine[id] = veh
+        M._botDrive(veh)
+    else
+        M._bots.proxies[id] = { veh = veh, target = nil }
+    end
+end
+
+-- Owner -> server -> peers: "id|x|y|z|qx|qy|qz|qw".
+function M.ke_bot_state(raw)
+    local id, x, y, z, qx, qy, qz, qw = tostring(raw or ""):match(
+        "^(%d+)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)$")
+    id = tonumber(id)
+    if not id then return end
+    local proxy = M._bots.proxies[id]
+    if not proxy then return end
+    proxy.target = {
+        x = tonumber(x), y = tonumber(y), z = tonumber(z),
+        qx = tonumber(qx) or 0, qy = tonumber(qy) or 0,
+        qz = tonumber(qz) or 0, qw = tonumber(qw) or 1,
+    }
+end
+
+-- Per frame: lerp the proxies toward the packets, and on the owner broadcast at
+-- 10 Hz. Both halves stay silent when no bot exists.
+M._botTick = function(dt)
+    local st = M._bots
+    for id, proxy in pairs(st.proxies) do
+        local tgt = proxy.target
+        if tgt and proxy.veh then
+            local t = math.min(1, (dt or 0.016) * 12)
+            local moved = false
+            pcall(function()
+                local cur = proxy.veh:getPosition()
+                if cur then
+                    local nx = cur.x + (tgt.x - cur.x) * t
+                    local ny = cur.y + (tgt.y - cur.y) * t
+                    local nz = cur.z + (tgt.z - cur.z) * t
+                    proxy.veh:setPositionRotation(nx, ny, nz, tgt.qx, tgt.qy, tgt.qz, tgt.qw)
+                    moved = true
+                end
+            end)
+            if not moved then st.proxies[id] = nil end
+        end
+    end
+    local anyMine = false
+    for _ in pairs(st.mine) do anyMine = true; break end
+    if not anyMine then return end
+    st.sendAt = (st.sendAt or 0) + (dt or 0)
+    if st.sendAt < 0.1 then return end
+    st.sendAt = 0
+    for id, veh in pairs(st.mine) do
+        local p, q = nil, nil
+        pcall(function()
+            p = veh:getPosition()
+            q = veh:getRotation()
+        end)
+        if p then
+            TriggerServerEvent("ke_bot_state", string.format("%d|%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%.3f",
+                id, p.x, p.y, p.z,
+                q and q.x or 0, q and q.y or 0, q and q.z or 0, q and q.w or 1))
+        else
+            st.mine[id] = nil
+        end
+    end
+end
+
 -- HUD setting: 1 keeps the native markers, 0 forces the debug beams.
 function ke_uiSetMarkers(value)
     local text = tostring(value or "")
@@ -4918,6 +5097,7 @@ function M.onPreRender(dt)
             debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
         end
         if ms.cp or ms.finish then M._markerUpdate(dt) end
+        if M._botTick then M._botTick(dt) end
 
         if raceActive or freeRoam.enabled then
             if vp then
@@ -5697,6 +5877,7 @@ function M.onClientEndMission()
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         clearMarkers()
+        M._botClearAll()
         preStartFreeze = false
         finishFreeze = false
         M._finishFreezeUntil = nil
@@ -5961,6 +6142,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
         addSafeHandler("ke_ready_check", M.ke_ready_check)
+        addSafeHandler("ke_bots", M.ke_bots)
+        addSafeHandler("ke_bot_state", M.ke_bot_state)
         addSafeHandler("ke_language", M.ke_language)
         -- BeamMP fires this locally for the local player's own chat message,
         -- which is what makes /ke work without a server round trip.
@@ -6018,6 +6201,7 @@ function M.onExtensionUnloaded()
     M._handlers = nil
     M._loaded = false
     pcall(function() clearMarkers() end)
+    pcall(function() M._botClearAll() end)
     pcall(stopRaceMusic)
     pcall(freeRoam.clear)
 end

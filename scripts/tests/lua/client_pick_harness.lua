@@ -525,5 +525,16 @@ local nativeModule = M._markerModule()
 report("markers_missing_module_falls_back",
   nativeModule == nil and M._markerState.failed == true, tostring(nativeModule))
 
+-- 19. Bot racers: control packets are parsed without a 3D world and a bot tick
+-- with no bots is a no-op instead of an error.
+reset()
+M.ke_bots("clear")
+M.ke_bots("proxy|1|etk800|")
+M.ke_bot_state("1|0|0|0|0|0|0|1")
+M._botTick(0.1)
+report("bots_control_packets_safe",
+  next(M._bots.mine) == nil and next(M._bots.proxies) == nil,
+  countLogs("bot: no spawn position"))
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
