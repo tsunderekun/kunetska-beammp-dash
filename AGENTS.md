@@ -92,6 +92,7 @@
 - `deploy/install_beammp_server.sh` — установка BeamMP с нуля.
 - `scripts/verify_ui.py` — Playwright UI/a11y аудит.
 - `scripts/check_lua_limits.py` — лимиты LuaJIT и тесты.
+- `scripts/graphify_route_edges.py` — пост-проход к графу graphify: матчит URL из `index.html`/`p0.js` с `@app.route` в `app.py` и дорисовывает рёбра `calls` (JS-функция → Flask-обработчик). `graphify-out/` в `.gitignore`. Запускать после сборки графа и после `graphify --update`: `python scripts/graphify_route_edges.py`.
 - `docs/` — документация. `docs/roadmap.md` — приоритеты.
 
 ## Проверки перед коммитом

@@ -1,0 +1,266 @@
+"""Draw calls edges between the dashboard JS and Flask handlers.
+
+graphify's extractors cannot see an HTTP call: the browser side passes a URL
+string (``api('/api/logs?lines=150')``) and the server side registers the path
+in a decorator (``@app.route('/api/logs')``). Without these edges the whole
+panel UI hangs off the graph as weakly connected islands.
+
+This post-pass reads ``graphify-out/graph.json``, matches URL literals in
+``dashboard/templates/index.html`` and ``dashboard/static/js/p0.js`` against the
+routes parsed from ``dashboard/app.py`` and adds one ``calls`` edge per
+(JS function, Flask handler) pair, then rebuilds communities, the report and
+the HTML view.
+
+Run it after a graphify build (or after ``graphify --update``, which may drop
+these edges when it re-extracts a changed file):
+
+    python scripts/graphify_route_edges.py
+    python scripts/graphify_route_edges.py --dry-run
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GRAPH_PATH = ROOT / 'graphify-out' / 'graph.json'
+APP_PY = ROOT / 'dashboard' / 'app.py'
+JS_FILES = (
+    'dashboard/templates/index.html',
+    'dashboard/static/js/p0.js',
+)
+
+ROUTE_RE = re.compile(r"@app\.route\(\s*['\"]([^'\"]+)['\"]")
+DEF_RE = re.compile(r'^\s*def\s+(\w+)\s*\(')
+URL_RE = re.compile(r"""['"`](/api/[^'"`\s]*?)['"`]""")
+FUNCTION_PATTERNS = (
+    re.compile(r'(?:async\s+)?function\s+(\w+)\s*\('),
+    re.compile(r'(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:function\s*)?\('),
+    re.compile(r'(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\w+\s*=>'),
+)
+
+
+def parse_routes(app_path):
+    """Return [(path, handler_name)] for every @app.route in app.py."""
+    lines = app_path.read_text(encoding='utf-8').splitlines()
+    routes, pending = [], []
+    for line in lines:
+        match = ROUTE_RE.search(line)
+        if match:
+            pending.append(match.group(1))
+            continue
+        definition = DEF_RE.match(line)
+        if definition and pending:
+            for path in pending:
+                routes.append((path, definition.group(1)))
+            pending = []
+        elif pending and line.strip() and not line.strip().startswith('@'):
+            pending = []
+    return routes
+
+
+def route_pattern(path):
+    parts = []
+    for part in path.split('/'):
+        if part.startswith('<') and part.endswith('>'):
+            parts.append('[^/]+')
+        else:
+            parts.append(re.escape(part))
+    return '^' + '/'.join(parts) + '/?$'
+
+
+def compile_routes(routes):
+    return [(re.compile(route_pattern(path)), handler) for path, handler in routes]
+
+
+def match_route(compiled, url):
+    url = url.split('?')[0]
+    if url.endswith('/') and len(url) > 1:
+        url = url[:-1]
+    hits = [handler for regex, handler in compiled if regex.match(url)]
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+def nodes_by_file(graph):
+    index = {}
+    for node in graph['nodes']:
+        index.setdefault(node.get('source_file') or '', []).append(node)
+    return index
+
+
+def line_of(node):
+    return int(re.sub(r'\D', '', str(node.get('source_location') or '')) or 0)
+
+
+def find_js_node(by_file, file, name, line):
+    for node in by_file.get(file, []):
+        label = str(node.get('label') or '')
+        if label == name or label.startswith(name + '(') or label.startswith(name + ' '):
+            if abs(line_of(node) - line) <= 300:
+                return node
+    return None
+
+
+def nearest_node(by_file, file, line):
+    best, best_gap = None, 10 ** 9
+    for node in by_file.get(file, []):
+        num = line_of(node)
+        if num and num <= line and line - num < best_gap:
+            best, best_gap = node, line - num
+    return best if best_gap <= 220 else None
+
+
+def enclosing_function(lines, idx):
+    for back in range(idx - 1, max(-1, idx - 400), -1):
+        for pattern in FUNCTION_PATTERNS:
+            match = pattern.search(lines[back])
+            if match:
+                return match.group(1)
+    return None
+
+
+def collect_edges(graph, routes, dry_run=False):
+    compiled = compile_routes(routes)
+    by_file = nodes_by_file(graph)
+    known_nodes = {node['id'] for node in graph['nodes']}
+    existing = {(e.get('source'), e.get('target'), e.get('relation')) for e in graph['links']}
+    edges = []
+    for file in JS_FILES:
+        full = ROOT / file
+        if not full.exists():
+            continue
+        lines = full.read_text(encoding='utf-8', errors='replace').splitlines()
+        for idx, line in enumerate(lines, 1):
+            if 'api/' not in line:
+                continue
+            stripped = line.strip()
+            if stripped.startswith('//') or stripped.startswith('href=') or '<a href="/api' in line:
+                continue
+            for match in URL_RE.finditer(line):
+                url = match.group(1).split('${')[0]
+                handler = match_route(compiled, url)
+                if not handler:
+                    continue
+                handler_id = 'dashboard_app_' + handler.lower()
+                if handler_id not in known_nodes:
+                    continue
+                function = enclosing_function(lines, idx)
+                js_node = find_js_node(by_file, file, function, idx) if function else None
+                if not js_node:
+                    js_node = nearest_node(by_file, file, idx)
+                if not js_node:
+                    continue
+                key = (js_node['id'], handler_id, 'calls')
+                if key in existing:
+                    continue
+                existing.add(key)
+                edge = {
+                    'source': js_node['id'],
+                    'target': handler_id,
+                    'relation': 'calls',
+                    '_origin': 'route_match',
+                    'confidence': 'EXTRACTED',
+                    'confidence_score': 1.0,
+                    'source_file': file,
+                    'source_location': 'L%d' % idx,
+                    'context': 'http ' + url,
+                }
+                edges.append(edge)
+                if dry_run:
+                    print('  %s -> %s (%s)' % (js_node['id'], handler_id, url))
+    return edges
+
+
+def rebuild(graph, edges, use_graphify=True):
+    """Add the edges to graph.json and re-cluster, re-label, re-report."""
+    old_names = {node['id']: node.get('community_name') for node in graph['nodes']}
+    links = list(graph['links']) + edges
+    if not use_graphify:
+        graph['links'] = links
+        GRAPH_PATH.write_text(json.dumps(graph, ensure_ascii=False), encoding='utf-8')
+        return None
+
+    from graphify.analyze import god_nodes, suggest_questions, surprising_connections
+    from graphify.build import build_from_json
+    from graphify.cluster import cluster, score_all
+    from graphify.detect import detect
+    from graphify.export import to_json
+    from graphify.paths import out_path
+    from graphify.report import generate
+    from graphify.watch import _read_build_excludes, _read_build_gitignore
+
+    os.chdir(ROOT)
+    root_path = (ROOT / 'graphify-out' / '.graphify_root')
+    scan_root = root_path.read_text(encoding='utf-8-sig').strip() if root_path.exists() else str(ROOT)
+    extraction = {
+        'nodes': graph['nodes'],
+        'edges': links,
+        'hyperedges': graph.get('hyperedges') or [],
+        'input_tokens': 0,
+        'output_tokens': 0,
+    }
+    built = build_from_json(extraction, root=scan_root, directed=False)
+    communities = cluster(built)
+    cohesion = score_all(built, communities)
+    labels = {}
+    for cid, members in communities.items():
+        names = Counter(old_names.get(member) for member in members if old_names.get(member))
+        labels[cid] = names.most_common(1)[0][0] if names else ('Community %s' % cid)
+    gods = god_nodes(built)
+    surprises = surprising_connections(built, communities)
+    questions = suggest_questions(built, communities, labels)
+    detection = detect(Path(scan_root), extra_excludes=_read_build_excludes(out_path()),
+                       gitignore=_read_build_gitignore(out_path()))
+    tokens = {'input': 0, 'output': 0}
+    report = generate(built, communities, cohesion, labels, gods, surprises, detection, tokens,
+                      scan_root, suggested_questions=questions)
+    (ROOT / 'graphify-out' / 'GRAPH_REPORT.md').write_text(report, encoding='utf-8')
+    wrote = to_json(built, communities, str(GRAPH_PATH), community_labels=labels)
+    (ROOT / 'graphify-out' / '.graphify_labels.json').write_text(
+        json.dumps({str(k): v for k, v in labels.items()}, ensure_ascii=False), encoding='utf-8')
+    return built, wrote, len(communities)
+
+
+def export_html():
+    try:
+        subprocess.run(['graphify', 'export', 'html'], cwd=str(ROOT), check=True, timeout=300)
+    except Exception as exc:  # graphify CLI may be missing: the graph is still rebuilt
+        print('graph.html not regenerated:', exc)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--dry-run', action='store_true', help='print matched edges only')
+    parser.add_argument('--no-rebuild', action='store_true', help='skip cluster/report/html rewrite')
+    args = parser.parse_args()
+
+    if not GRAPH_PATH.exists():
+        print('graphify-out/graph.json not found: run graphify first')
+        return 1
+    graph = json.loads(GRAPH_PATH.read_text(encoding='utf-8'))
+    routes = parse_routes(APP_PY)
+    edges = collect_edges(graph, routes, dry_run=args.dry_run)
+    print('routes parsed: %d | new edges: %d' % (len(routes), len(edges)))
+    if args.dry_run or not edges:
+        return 0
+    if args.no_rebuild:
+        graph['links'] = list(graph['links']) + edges
+        GRAPH_PATH.write_text(json.dumps(graph, ensure_ascii=False), encoding='utf-8')
+        print('graph.json updated, communities not rebuilt')
+        return 0
+    built, wrote, communities = rebuild(graph, edges)
+    print('graph written: %s | nodes %d edges %d communities %d' % (
+        wrote, built.number_of_nodes(), built.number_of_edges(), communities))
+    export_html()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
