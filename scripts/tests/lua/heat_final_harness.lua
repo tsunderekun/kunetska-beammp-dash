@@ -359,6 +359,46 @@ report("drag_no_checkpoints",
 report("drag_powerups_off", drag_pu == "off" and drag_cp == "0", tostring(drag_pu) .. "|" .. tostring(drag_cp))
 ke_onChatMessage(0, "Player0", "/stoprace")
 
+-- Rally car configs must match the chosen road surface.
+local pool_file = assert(io.open("Resources/Server/KunetskaEvents/active_pool.txt", "w"))
+pool_file:write("bolide|Bolide|rally_gravel,rally_asphalt\ncovet|Covet|rally_gravel,rally_asphalt\n")
+pool_file:close()
+local rally_seen, rally_match, rally_surface_event = {}, true, true
+for attempt = 1, 8 do
+  set_format("rally")
+  events = {}
+  start_race()
+  local pick, surf_ev = nil, nil
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_pick_random_finish" then pick = ev end
+    if ev.event == "ke_rally_surface" then surf_ev = ev end
+  end
+  if pick then
+    local requested = tostring(pick.data):match("^([^|]+)") or ""
+    local surface = (requested == "rally_asphalt") and "asphalt" or "gravel"
+    if requested ~= "rally_asphalt" and requested ~= "rally_gravel" then
+      rally_match = false
+    end
+    if not surf_ev or surf_ev.data ~= surface then rally_surface_event = false end
+    ke_onSendPos(pick.pid, "10.00|20.00|30.00|rally finish|" .. surface)
+    run_ticks(8)
+    local cfg_ok = state_phase() == "racing"
+      and state_text():find('"car_config":"rally_' .. surface .. '"', 1, true) ~= nil
+      and state_text():find('"rally_surface":"' .. surface .. '"', 1, true) ~= nil
+    rally_seen[surface] = cfg_ok
+    ke_onChatMessage(0, "Player0", "/stoprace")
+    if rally_seen.gravel and rally_seen.asphalt then break end
+  else
+    rally_match = false
+  end
+end
+report("rally_surface_both_pick",
+  rally_seen.gravel == true and rally_seen.asphalt == true and rally_match,
+  tostring(rally_seen.gravel) .. "|" .. tostring(rally_seen.asphalt) .. "|match=" .. tostring(rally_match))
+report("rally_car_matches_surface", rally_seen.gravel == true and rally_seen.asphalt == true,
+  state_text())
+report("rally_surface_broadcast", rally_surface_event, state_text())
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

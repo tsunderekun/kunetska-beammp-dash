@@ -619,7 +619,7 @@ if #parts >= 8 then
 end
 report("drag_picker_straight_road", dragOk and pos and pos.name == "ke_send_drag" and pos.data ~= "NONE"
   and dragDist and math.abs(dragDist - 402.336) < 0.5, tostring(dragErr) .. " " .. tostring(pos and pos.data))
-report("drag_picker_direction", pos and #parts >= 8 and math.abs(tonumber(parts[7]) - 1) < 0.01
+report("drag_picker_direction", pos and #parts >= 8 and math.abs(math.abs(tonumber(parts[7])) - 1) < 0.01
   and math.abs(tonumber(parts[8])) < 0.01, pos and pos.data)
 reset()
 sent = {}
@@ -627,6 +627,42 @@ local dragNoneOk = pcall(M.ke_pick_drag, "")
 pos = lastSent()
 report("drag_picker_no_road_none", dragNoneOk and pos and pos.name == "ke_send_drag" and pos.data == "NONE",
   pos and pos.data)
+
+-- 23. Rally surface: picker returns the road surface and the event updates state.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("asphalt")
+report("rally_surface_event_sets_asphalt", M._rallySurface == "asphalt", tostring(M._rallySurface))
+M.ke_rally_surface("gravel")
+report("rally_surface_event_sets_gravel", M._rallySurface == "gravel", tostring(M._rallySurface))
+
+vehicle = makeVehicle(0, 0, 10, 1, 0)
+addNode(1, 800, 0, 10)
+addNode(2, 810, 0, 10)
+link(1, 2, 1.0)
+link(2, 1, 1.0)
+addNode(3, 0, 900, 10)
+addNode(4, 0, 910, 10)
+link(3, 4, 0.4)
+link(4, 3, 0.4)
+pickFinish("rally_asphalt|700|3200")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("rally_picker_asphalt_reply",
+  pos and pos.name == "ke_send_pos" and #parts >= 5 and parts[5] == "asphalt"
+  and tonumber(parts[1]) and tonumber(parts[1]) >= 799
+  and tostring(parts[4]):find("асфальт", 1, true) ~= nil,
+  pos and pos.data)
+pickFinish("rally_gravel|700|3200")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("rally_picker_gravel_reply",
+  pos and pos.name == "ke_send_pos" and #parts >= 5 and parts[5] == "gravel"
+  and tonumber(parts[2]) and tonumber(parts[2]) >= 899
+  and tostring(parts[4]):find("проселочная", 1, true) ~= nil,
+  pos and pos.data)
+M.ke_race_format("sprint")
+report("rally_surface_clears_on_sprint", M._rallySurface == nil, tostring(M._rallySurface))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

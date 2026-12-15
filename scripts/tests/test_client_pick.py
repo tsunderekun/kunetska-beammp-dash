@@ -101,6 +101,11 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS drag_picker_straight_road',
                 'PASS drag_picker_direction',
                 'PASS drag_picker_no_road_none',
+                'PASS rally_surface_event_sets_asphalt',
+                'PASS rally_surface_event_sets_gravel',
+                'PASS rally_picker_asphalt_reply',
+                'PASS rally_picker_gravel_reply',
+                'PASS rally_surface_clears_on_sprint',
             ]
             for name in expected:
                 self.assertIn(name, text)

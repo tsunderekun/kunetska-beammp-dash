@@ -6,7 +6,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.1.47` — Drag auf einer geraden Viertelmeile, Rally auf Schotterstraßen mit Rallyefahrzeugen und ???-Sphären ohne wiederholte Effekte. Änderungen und Update: [docs/en/releases/v1.1.47.md](docs/en/releases/v1.1.47.md).
+Aktuelle Version: `v1.1.48` — Rally paart den Streckenbelag (Schotter oder Asphalt) mit der Fahrzeugkonfiguration. Änderungen und Update: [docs/en/releases/v1.1.48.md](docs/en/releases/v1.1.48.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -39,7 +39,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
-| [Release v1.1.47](docs/en/releases/v1.1.47.md) | Drag auf der Viertelmeile, Rally auf Schotter, Sphären ohne Wiederholung |
+| [Release v1.1.48](docs/en/releases/v1.1.48.md) | Rally: Streckenbelag und Fahrzeugkonfiguration passend |
 
 ## Wichtig
 

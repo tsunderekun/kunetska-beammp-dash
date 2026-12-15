@@ -4,7 +4,7 @@
 
 Updated: 2026-12-15.
 
-Release `v1.1.47`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.1.47.md](releases/v1.1.47.md).
+Release `v1.1.48`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.1.48.md](releases/v1.1.48.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -22,7 +22,7 @@ The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. 
 
 ## P0 — remaining
 
-P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map road graph; for `rally` the finish, route and car pool prefer dirt roads and rally configs.
+P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map road graph; for `rally` the stage surface (gravel or asphalt) is chosen together with the finish, route and matching car config.
 
 ## Modules
 

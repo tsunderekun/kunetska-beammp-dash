@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.47` — drag sur un quart de mile droit, rally sur routes de terre avec voitures de rallye et sphères ??? sans effets répétés. Changements et mise à jour : [docs/en/releases/v1.1.47.md](docs/en/releases/v1.1.47.md).
+Version actuelle : `v1.1.48` — le rally associe le revêtement (terre ou asphalte) à la configuration de la voiture. Changements et mise à jour : [docs/en/releases/v1.1.48.md](docs/en/releases/v1.1.48.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.47](docs/en/releases/v1.1.47.md) | Drag d'un quart de mile, rally sur terre, sphères sans répétition |
+| [Release v1.1.48](docs/en/releases/v1.1.48.md) | Rally : revêtement et configuration assortis |
 
 ## Important
 

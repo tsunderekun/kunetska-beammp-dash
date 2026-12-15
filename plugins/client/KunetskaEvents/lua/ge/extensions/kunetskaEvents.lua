@@ -1315,8 +1315,13 @@ local function buildRoutePath(startPos, fPos)
         if rp and rp.setupPathMulti then
             if rp.setRouteParams then
                 if M._raceFormatKey == "rally" then
-                    -- Rally prefers unpaved roads (low drivability) over highways.
-                    rp:setRouteParams(0.75, nil, 25, 1)
+                    if M._rallySurface == "asphalt" then
+                        -- Asphalt rally: penalise dirt roads below the cutoff.
+                        rp:setRouteParams(0.75, nil, 1, 25)
+                    else
+                        -- Gravel rally: penalise asphalt above the cutoff.
+                        rp:setRouteParams(0.75, nil, 25, 1)
+                    end
                 else
                     rp:setRouteParams(nil, nil, nil, nil, nil, nil)
                 end
@@ -3620,7 +3625,7 @@ local function collectPoiCandidates(origin, minDist, maxDist, strictOnly, requir
     return fallback
 end
 
-local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt)
+local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt, preferAsphalt)
     local candidates = {}
     local relaxed = {}
     local anyRoad = {}
@@ -3632,25 +3637,30 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
             if node.pos and node.links then
                 local hasDrivable = false
                 local hasDirt = false
+                local hasAsphalt = false
                 local neighborPos = nil
                 for linkId, link in pairs(node.links) do
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv then
                         hasDrivable = true
                         local isDirt = preferDirt and driv <= 0.75
+                        local isAsphalt = preferAsphalt and driv > 0.75
                         if isDirt then hasDirt = true end
+                        if isAsphalt then hasAsphalt = true end
                         local nb = mapData.nodes[linkId]
-                        if nb and nb.pos and (not neighborPos or isDirt) then
+                        if nb and nb.pos and (not neighborPos or isDirt or isAsphalt) then
                             neighborPos = vec3(nb.pos.x, nb.pos.y, nb.pos.z)
                         end
                     end
                 end
                 local usable = hasDrivable
-                if preferDirt then usable = hasDirt end
+                if preferDirt then usable = hasDirt
+                elseif preferAsphalt then usable = hasAsphalt end
                 if usable then
                     local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                     local d = pos:distance(origin)
-                    local item = { pos = pos, dist = d, neighbor = neighborPos, dirt = hasDirt }
+                    local item = { pos = pos, dist = d, neighbor = neighborPos,
+                        dirt = hasDirt, asphalt = hasAsphalt }
                     anyRoad[#anyRoad + 1] = item
                     if d >= minDist and d <= maxDist then
                         candidates[#candidates + 1] = item
@@ -3965,8 +3975,17 @@ local function onPickRandomFinish(rawData)
             if tonumber(mn) then minDist = tonumber(mn) end
             if tonumber(mx) then maxDist = tonumber(mx) end
         end
-        local wantDirt = (M._raceFormatKey == "rally") or mode == "dirt" or mode == "rally"
-        if mode == "dirt" or mode == "rally" then mode = "road" end
+        local wantAsphalt = (mode == "rally_asphalt" or mode == "asphalt")
+        local wantDirt = (not wantAsphalt) and ((M._raceFormatKey == "rally")
+            or mode == "dirt" or mode == "rally" or mode == "rally_gravel")
+        if M._raceFormatKey == "rally" and M._rallySurface == "asphalt"
+            and mode ~= "rally_gravel" and mode ~= "dirt" then
+            wantAsphalt = true
+            wantDirt = false
+        end
+        if mode == "dirt" or mode == "rally" or mode == "rally_gravel" or mode == "rally_asphalt" then
+            mode = "road"
+        end
 
         math.randomseed(os.time() + math.floor((origin.x or 0) * 13))
 
@@ -3979,16 +3998,17 @@ local function onPickRandomFinish(rawData)
             poiNote = "relaxed"
         end
         if #pois == 0 then poiNote = "none" end
-        local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt)
-        if #roads == 0 and wantDirt then
+        local surfaceWanted = wantDirt or wantAsphalt
+        local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt)
+        if #roads == 0 and surfaceWanted then
             roads = collectRoadCandidates(origin, minDist, maxDist, true)
             roadNote = "window-any"
         end
         if #roads == 0 then
-            roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt)
+            roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt, wantAsphalt)
             roadNote = "relaxed"
         end
-        if #roads == 0 and wantDirt then
+        if #roads == 0 and surfaceWanted then
             roads = collectRoadCandidates(origin, minDist, maxDist)
             roadNote = "relaxed-any"
         end
@@ -4014,7 +4034,7 @@ local function onPickRandomFinish(rawData)
         else
             local poolPoi = M._pickRefine(pois, origin, 150)
             local poolRoad = M._pickRefine(roads, origin, 150)
-            if wantDirt and #poolRoad > 0 then
+            if surfaceWanted and #poolRoad > 0 then
                 pick, kind = poolRoad[math.random(1, #poolRoad)], "road"
             elseif #poolPoi >= 2 and (#poolRoad == 0 or math.random(1, 2) == 1) then
                 pick, kind = poolPoi[math.random(1, #poolPoi)], "poi"
@@ -4036,12 +4056,18 @@ local function onPickRandomFinish(rawData)
                 label = "ближайший узел (~" .. math.floor(pick.dist or 0) .. "м)"
             elseif pick.dirt then
                 label = "проселочная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
+            elseif pick.asphalt then
+                label = "асфальтовая дорога (~" .. math.floor(pick.dist or 0) .. "м)"
             else
                 label = "случайная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
             end
-            reply(string.format("%.2f|%.2f|%.2f|%s",
-                pick.pos.x, pick.pos.y, pick.pos.z, label),
-                "picked " .. tostring(kind), #pois + #roads, detail)
+            local payload = string.format("%.2f|%.2f|%.2f|%s",
+                pick.pos.x, pick.pos.y, pick.pos.z, label)
+            if kind == "road" then
+                if pick.asphalt then payload = payload .. "|asphalt"
+                elseif pick.dirt then payload = payload .. "|gravel" end
+            end
+            reply(payload, "picked " .. tostring(kind), #pois + #roads, detail)
             return
         end
 
@@ -4104,18 +4130,21 @@ local function onPickRandomStart(rawData)
         end
 
         math.randomseed(os.time() + math.floor((fPos.x or 0) * 17))
-        local wantDirt = (M._raceFormatKey == "rally")
+        local rallyStart = (M._raceFormatKey == "rally")
+        local wantAsphalt = rallyStart and M._rallySurface == "asphalt"
+        local wantDirt = rallyStart and not wantAsphalt
+        local surfaceWanted = wantDirt or wantAsphalt
         local note = "window"
-        local roads = collectRoadCandidates(fPos, mn, mx, true, wantDirt)
-        if #roads == 0 and wantDirt then
+        local roads = collectRoadCandidates(fPos, mn, mx, true, wantDirt, wantAsphalt)
+        if #roads == 0 and surfaceWanted then
             roads = collectRoadCandidates(fPos, mn, mx, true)
             note = "window-any"
         end
         if #roads == 0 then
-            roads = collectRoadCandidates(fPos, mn, mx, false, wantDirt)
+            roads = collectRoadCandidates(fPos, mn, mx, false, wantDirt, wantAsphalt)
             note = "relaxed"
         end
-        if #roads == 0 and wantDirt then
+        if #roads == 0 and surfaceWanted then
             roads = collectRoadCandidates(fPos, mn, mx)
             note = "relaxed-any"
         end
@@ -6541,6 +6570,7 @@ M.RACE_FORMAT_LABELS_EN = {
     figure8 = "FIGURE 8",
 }
 M._raceFormatKey = ""
+M._rallySurface = nil
 
 M._emitRaceFormat = function(raw)
     local text = tostring(raw or ""):lower():match("^([^|%s]*)") or ""
@@ -6550,6 +6580,7 @@ M._emitRaceFormat = function(raw)
     local labelEn = M.RACE_FORMAT_LABELS_EN[key]
     if not label then key = "" end
     M._raceFormatKey = key
+    if key ~= "rally" then M._rallySurface = nil end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceFormat", { format = key, label = label or "", label_en = labelEn or "" })
@@ -6559,6 +6590,17 @@ end
 
 function M.ke_race_format(raw)
     M._emitRaceFormat(raw)
+end
+
+-- Rally surface from the server: gravel or asphalt. It picks the matching
+-- rally car configs and biases the route planner and start picker.
+function M.ke_rally_surface(raw)
+    local surface = tostring(raw or ""):lower()
+    if surface == "asphalt" or surface == "gravel" then
+        M._rallySurface = surface
+    else
+        M._rallySurface = nil
+    end
 end
 
 -- Late-mounting HUD asks for the current label instead of waiting for the next
@@ -6749,6 +6791,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
+        addSafeHandler("ke_rally_surface", M.ke_rally_surface)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
         addSafeHandler("ke_ready_check", M.ke_ready_check)
         addSafeHandler("ke_bots", M.ke_bots)

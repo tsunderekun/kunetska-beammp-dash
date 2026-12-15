@@ -182,6 +182,7 @@ local state = {
     pending_random_race = nil,
     pending_start_race = nil,
     pending_drag = nil,     -- [drag] awaiting a straight-road pick from a client
+    rally_surface = nil,    -- [rally] "gravel" or "asphalt" chosen for this stage
     race_selection = nil,   -- [pid] = true from the dashboard, nil/* = all players
     start_info = nil,       -- grid point/dir of the current race (for late joins)
     race_next_slot = 0,     -- next free grid slot index during countdown
@@ -715,13 +716,14 @@ writeStateJson = function()
             tonumber(botRacer.count) or 0, tonumber(botRacer.nextId) or 0)
     end
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
             '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.race_id or ""),
         jsonEscape(state.race_format or "sprint"),
+        jsonEscape(state.rally_surface or ""),
         jsonEscape(currentTime or ""),
         tostring(moduleFlags.time and currentTime ~= nil),
         tostring(moduleFlags.time),
@@ -1005,17 +1007,27 @@ local function pickRandomCar()
     if not pool or #pool == 0 then return nil end
     math.randomseed(os.time() + tickCounter * 31)
     if state.race_format == "rally" then
-        local options = {}
+        local surface = state.rally_surface or "gravel"
+        local options, fallback = {}, {}
         for _, entry in ipairs(pool) do
             local modelLow = tostring(entry.model or ""):lower()
             local nameLow = tostring(entry.name or ""):lower()
             for _, c in ipairs(entry.configs or {}) do
                 local cLow = tostring(c):lower()
                 if cLow:find("rally", 1, true) or modelLow:find("rally", 1, true) or nameLow:find("rally", 1, true) then
-                    options[#options + 1] = { entry = entry, cfg = c }
+                    local item = { entry = entry, cfg = c }
+                    local isAsphalt = cLow:find("asphalt", 1, true) ~= nil
+                        or cLow:find("_asp", 1, true) ~= nil
+                    local isGravel = cLow:find("gravel", 1, true) ~= nil
+                        or cLow:find("dirt", 1, true) ~= nil
+                    local wrong = (surface == "asphalt" and isGravel)
+                        or (surface == "gravel" and isAsphalt)
+                    if not wrong then options[#options + 1] = item end
+                    fallback[#fallback + 1] = item
                 end
             end
         end
+        if #options == 0 then options = fallback end
         if #options > 0 then
             local pick = options[math.random(1, #options)]
             local seed = math.random(1, 999999)
@@ -1410,6 +1422,12 @@ local function sendLanguage(playerID)
     MP.TriggerClientEvent(playerID, "ke_language", languageCode())
 end
 
+local function sendRallySurface(playerID)
+    local value = ""
+    if state.race_format == "rally" then value = state.rally_surface or "gravel" end
+    MP.TriggerClientEvent(playerID or -1, "ke_rally_surface", value)
+end
+
 local function sendModuleFlags(playerID)
     MP.TriggerClientEvent(playerID, "ke_modules", string.format("hud=%d;time=%d",
         moduleFlags.hud and 1 or 0, moduleFlags.time and 1 or 0))
@@ -1422,6 +1440,7 @@ function ke_onPlayerJoin(playerID)
     sendModuleFlags(playerID)
     broadcastTime(playerID)
     if state.race_format then MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format) end
+    sendRallySurface(playerID)
     syncRadarsToClients(playerID)
     -- Late joiners need the race seed to hear the same shuffled playlist.
     if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
@@ -1485,6 +1504,7 @@ end
 
 function ke_onRaceFormatRequest(playerID, data)
     MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
+    sendRallySurface(playerID)
 end
 
 local function sendSessionStatsToChat(targetPid)
@@ -1800,6 +1820,7 @@ addCountdownParticipant = function(playerID)
     MP.TriggerClientEvent(playerID, "ke_roulette",
         roulettePayload(state.car_model, state.car_config, math.min(4, cdLeft)))
     sendModuleFlags(playerID)
+    sendRallySurface(playerID)
     MP.TriggerClientEvent(playerID, "ke_prepare", payload)
     state.prepare_payloads[playerID] = payload
     writeStateJson()
@@ -2186,7 +2207,9 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     if seedRaceBots then seedRaceBots() end
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.finish_order = {}
+    if state.race_format ~= "rally" then state.rally_surface = nil end
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
+    sendRallySurface(-1)
 
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
@@ -2252,16 +2275,26 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         elseif state.race_format == "rally" then
             state.pending_start_race = nil
             state.pending_drag = nil
+            math.randomseed(os.time() + tickCounter * 17 + (state.race_id_counter or 0))
+            local surface = (math.random(1, 2) == 2) and "asphalt" or "gravel"
+            state.rally_surface = surface
+            sendRallySurface(-1)
             state.pending_random_race = {
                 allow_repair = allowRepair,
                 radius = radiusOverride,
                 derby = false,
                 random_start = useRandomStart,
                 skip_format_pick = true,
+                surface = surface,
                 deadline = os.time() + 10,
             }
-            if requestRandomFinish(pid, "dirt", 700, 3200) then
-                broadcast(T("Ралли: ищу проселочную дорогу...", "Rally: looking for a dirt road..."))
+            local mode = (surface == "asphalt") and "rally_asphalt" or "rally_gravel"
+            if requestRandomFinish(pid, mode, 700, 3200) then
+                if surface == "asphalt" then
+                    broadcast(T("Ралли: ищу асфальтовую трассу...", "Rally: looking for an asphalt road..."))
+                else
+                    broadcast(T("Ралли: ищу проселочную трассу...", "Rally: looking for a dirt road..."))
+                end
                 return true
             end
             state.pending_random_race = nil
@@ -3006,6 +3039,12 @@ function ke_onSendPos(playerID, data)
     end
     local x, y, z = finiteNum(parts[1], -1e6, 1e6), finiteNum(parts[2], -1e6, 1e6), finiteNum(parts[3], -1e6, 1e6)
     local label = parts[4] or ""
+    local surface = parts[5] and tostring(parts[5]):lower() or ""
+    if surface == "asphalt" or surface == "gravel" then
+        state.rally_surface = surface
+        if state.pending_random_race then state.pending_random_race.surface = surface end
+        if state.race_format == "rally" then sendRallySurface(-1) end
+    end
     if not x or not y or not z then
         MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
         state.pending_random_race = nil
@@ -4882,7 +4921,9 @@ local function processCommandLine(line)
             or format == "rally" or format == "derby" or format == "figure8" then
             if state.phase == "ready" then cancelPendingReady(T("Проверка готовности отменена: изменён формат заезда.", "Ready check cancelled: the race format changed.")) end
             state.race_format = format
+            if format ~= "rally" then state.rally_surface = nil end
             MP.TriggerClientEvent(-1, "ke_race_format", format)
+            sendRallySurface(-1)
             writeStateJson()
         end
     elseif line:match("^SET_LANGUAGE|(%a+)$") then

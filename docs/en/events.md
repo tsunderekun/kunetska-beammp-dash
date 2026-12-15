@@ -24,7 +24,7 @@ The KE chat and client message language is chosen there too: English by default,
 
 - `sprint` — a normal race with the current rules.
 - `drag` — a 1/4 mile (402 m) drag on an automatically found straight road. Start and finish are chosen by the plugin, spheres and boosts (including catch-up) are off, and there are no checkpoints.
-- `rally` — rally: the route and finish prefer dirt roads, the pool uses rally car configs only (the stock/beaten filter does not remove them), and checkpoints are on.
+- `rally` — rally: the stage surface (gravel or asphalt) is picked at random, the finish, start and route follow that surface, and car configs match the track (gravel configs are not used on asphalt and vice versa). The pool uses rally car configs only (the stock/beaten filter does not remove them), and checkpoints are on.
 - `derby` — a normal derby.
 - `heat_final` — a qualifying heat followed by a final for the fastest. Details below.
 

@@ -88,7 +88,8 @@ class HeatFinalHarnessTests(unittest.TestCase):
 
     def test_existing_formats_are_unchanged(self):
         self._passes('sprint_unchanged', 'rally_checkpoints', 'drag_no_checkpoints',
-                     'drag_powerups_off')
+                     'drag_powerups_off', 'rally_surface_both_pick',
+                     'rally_car_matches_surface', 'rally_surface_broadcast')
 
     def test_harness_has_no_failures(self):
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
