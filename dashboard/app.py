@@ -788,7 +788,10 @@ STOCK_MAPS = [
     {"name": "Small Island, USA", "path": "/levels/small_island/info.json", "type": "stock"},
     {"name": "Hirochi Raceway", "path": "/levels/hirochi_raceway/info.json", "type": "stock"},
     {"name": "Automation Test Track", "path": "/levels/automation_test_track/info.json", "type": "stock"},
-    {"name": "Derby Arenas", "path": "/levels/driver_training/info.json", "type": "stock"}
+    {"name": "Derby Arenas", "path": "/levels/driver_training/info.json", "type": "stock"},
+    {"name": "North Cascades", "path": "/levels/snowy_mountain/info.json", "type": "stock"},
+    {"name": "Cliff", "path": "/levels/Cliff/info.json", "type": "stock"},
+    {"name": "Glow City", "path": "/levels/glow_city/info.json", "type": "stock"}
 ]
 
 def format_size(bytes_sz):
@@ -3420,6 +3423,7 @@ ROULETTE_VANILLA_CARS = [
     {"model": "sbr", "name": "Hirochi SBR4", "category": "Спорткар", "vehicle_class": "passenger"},
     {"model": "scintilla", "name": "Civetta Scintilla", "category": "Суперкар", "vehicle_class": "passenger"},
     {"model": "sunburst2", "name": "Hirochi Sunburst", "category": "Седан", "vehicle_class": "passenger"},
+    {"model": "starlander", "name": "Hirochi Starlander", "category": "Внедорожник / Пикап", "vehicle_class": "pickup_van"},
     {"model": "van", "name": "Gavril H-Series", "category": "Фургон", "vehicle_class": "pickup_van"},
     {"model": "vivace", "name": "Cherrier FCV", "category": "Хэтчбек", "vehicle_class": "passenger"},
     {"model": "wendover", "name": "Soliad Wendover", "category": "Купе", "vehicle_class": "passenger"},
@@ -3442,6 +3446,11 @@ ROULETTE_VANILLA_CARS = [
 
 ROULETTE_VANILLA_MODELS = {c["model"] for c in ROULETTE_VANILLA_CARS}
 ROULETTE_VANILLA_MODELS_LOWER = {model.lower() for model in ROULETTE_VANILLA_MODELS}
+# New stock vehicles added to the catalog after a saved pool_config already
+# existed. Bump the version when adding a default-enabled base car so existing
+# configs pick it up once; later saves preserve the user's choice.
+EVENTS_VANILLA_CATALOG_VERSION = 2
+EVENTS_VANILLA_ADDED_BY_VERSION = {2: ("starlander",)}
 
 HEAVY_KEYWORDS = ('truck', 'semi', 'bus', 'trailer', 'prop', 'heavy', 'utility', 'tractor', 'tanker', 'loader', 'roller', 'container')
 
@@ -4041,6 +4050,7 @@ def _build_events_pool_config(mod_vehicles):
     cfg = {
         'enabled_vanilla': default_vanilla,
         'enabled_mods': default_mods,
+        'vanilla_catalog_version': EVENTS_VANILLA_CATALOG_VERSION,
         'vehicle_classes': list(EVENTS_CLASS_KEYS),
         'transmissions': list(EVENTS_TRANSMISSION_KEYS),
         'min_power_hp': 0,
@@ -4085,6 +4095,17 @@ def _build_events_pool_config(mod_vehicles):
             cfg['enabled_vanilla'], ok = _to_str_list(saved['enabled_vanilla'], default_vanilla)
             if not ok:
                 _warn('enabled_vanilla', saved['enabled_vanilla'])
+        saved_vanilla_version = 1
+        try:
+            saved_vanilla_version = int(saved.get('vanilla_catalog_version') or 1)
+        except (TypeError, ValueError, OverflowError):
+            saved_vanilla_version = 1
+        for version, added_models in sorted(EVENTS_VANILLA_ADDED_BY_VERSION.items()):
+            if saved_vanilla_version < version:
+                for model in added_models:
+                    if model in default_vanilla and model not in cfg['enabled_vanilla']:
+                        cfg['enabled_vanilla'].append(model)
+        cfg['vanilla_catalog_version'] = EVENTS_VANILLA_CATALOG_VERSION
         if 'enabled_mods' in saved:
             cfg['enabled_mods'], ok = _to_str_list(saved['enabled_mods'], default_mods)
             if not ok:
@@ -5076,6 +5097,7 @@ def api_events_pool():
             cfg = {
                 'enabled_vanilla': enabled_vanilla,
                 'enabled_mods': enabled_mods,
+                'vanilla_catalog_version': EVENTS_VANILLA_CATALOG_VERSION,
                 'vehicle_classes': vehicle_classes,
                 'transmissions': transmissions,
                 'min_power_hp': min_power_hp,

@@ -323,5 +323,43 @@ class VehiclePoolOverlayTests(unittest.TestCase):
         self.assertEqual(0, plain['config_count'])
 
 
+class StockCatalogTests(unittest.TestCase):
+    def test_starlander_and_new_stock_maps_are_listed(self):
+        self.assertIn('starlander', dashboard.ROULETTE_VANILLA_MODELS)
+        paths = {m['path'] for m in dashboard.STOCK_MAPS}
+        for path in ('/levels/snowy_mountain/info.json',
+                     '/levels/Cliff/info.json',
+                     '/levels/glow_city/info.json'):
+            self.assertIn(path, paths)
+        for key in ('snowy_mountain', 'cliff', 'glow_city'):
+            self.assertTrue(os.path.isfile(dashboard._stock_map_preview_path(key)))
+
+    def test_saved_config_picks_up_starlander_before_catalog_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'pool_config.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'enabled_vanilla': ['pickup'], 'enabled_mods': []}, f)
+            with mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', path):
+                cfg, _ = dashboard._build_events_pool_config([])
+            self.assertIn('starlander', cfg['enabled_vanilla'])
+            self.assertIn('pickup', cfg['enabled_vanilla'])
+            self.assertEqual(dashboard.EVENTS_VANILLA_CATALOG_VERSION,
+                             cfg['vanilla_catalog_version'])
+
+    def test_saved_config_keeps_disabled_starlander_after_catalog_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'pool_config.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({
+                    'enabled_vanilla': ['pickup'],
+                    'enabled_mods': [],
+                    'vanilla_catalog_version': dashboard.EVENTS_VANILLA_CATALOG_VERSION,
+                }, f)
+            with mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', path):
+                cfg, _ = dashboard._build_events_pool_config([])
+            self.assertNotIn('starlander', cfg['enabled_vanilla'])
+            self.assertIn('pickup', cfg['enabled_vanilla'])
+
+
 if __name__ == '__main__':
     unittest.main()
