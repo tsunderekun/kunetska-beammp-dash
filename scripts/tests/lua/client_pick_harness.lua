@@ -574,5 +574,59 @@ end
 report("mystery_no_repeats", #draws == 12 and repeats == 0, table.concat(draws, ","))
 report("mystery_no_jokes", not jokeSeen, table.concat(draws, ","))
 
+-- 21. Mystery penalty: an effect recently rolled by another player is skipped.
+reset()
+M._mysteryBag = nil
+M._mysteryRecent = {}
+M._mysteryPenalty = {}
+M._penalizeMysteryEffect("misfire", 60)
+local penalizedSeen = false
+for i = 1, 20 do
+  local eff = M._mysteryDraw()
+  if eff == "misfire" then penalizedSeen = true end
+end
+report("mystery_penalty_skips_effect", not penalizedSeen, tostring(penalizedSeen))
+sent = {}
+M._mysteryPenalty = {}
+M._markMysteryUsed("boost")
+report("mystery_mark_used_broadcasts", sent[1] and sent[1].name == "ke_mystery_used" and sent[1].data == "boost"
+  and (M._mysteryPenalty["boost"] or 0) > os.clock(), sent[1] and sent[1].name)
+M._mysteryPenalty = {}
+M.ke_mystery_penalty("fire|30")
+report("mystery_penalty_event_sets_cooldown", (M._mysteryPenalty["fire"] or 0) > os.clock(),
+  tostring(M._mysteryPenalty["fire"]))
+
+-- 22. Drag picker: straight road graph yields a 1/4 mile start/finish pair.
+reset()
+for i = 0, 20 do
+  addNode(i + 1, i * 25, 0, 10)
+end
+for i = 1, 20 do
+  link(i, i + 1, 1.0)
+  link(i + 1, i, 1.0)
+end
+sent = {}
+local dragOk, dragErr = pcall(M.ke_pick_drag, "")
+pos = lastSent()
+parts = split(pos and pos.data)
+local dragDist = nil
+if #parts >= 8 then
+  local sx, sy, sz, fx, fy, fz = tonumber(parts[1]), tonumber(parts[2]), tonumber(parts[3]),
+    tonumber(parts[4]), tonumber(parts[5]), tonumber(parts[6])
+  if sx and sy and sz and fx and fy and fz then
+    dragDist = math.sqrt((fx - sx) ^ 2 + (fy - sy) ^ 2 + (fz - sz) ^ 2)
+  end
+end
+report("drag_picker_straight_road", dragOk and pos and pos.name == "ke_send_drag" and pos.data ~= "NONE"
+  and dragDist and math.abs(dragDist - 402.336) < 0.5, tostring(dragErr) .. " " .. tostring(pos and pos.data))
+report("drag_picker_direction", pos and #parts >= 8 and math.abs(tonumber(parts[7]) - 1) < 0.01
+  and math.abs(tonumber(parts[8])) < 0.01, pos and pos.data)
+reset()
+sent = {}
+local dragNoneOk = pcall(M.ke_pick_drag, "")
+pos = lastSent()
+report("drag_picker_no_road_none", dragNoneOk and pos and pos.name == "ke_send_drag" and pos.data == "NONE",
+  pos and pos.data)
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

@@ -314,7 +314,16 @@ report("sprint_unchanged",
   state_phase() .. " | " .. sprint_log)
 
 set_format("rally")
+events = {}
 start_race()
+-- Rally asks the client to pick a dirt-road finish first.
+local rally_finish_pick = nil
+for _, ev in ipairs(events) do
+  if ev.event == "ke_pick_random_finish" then rally_finish_pick = ev end
+end
+if rally_finish_pick then
+  ke_onSendPos(rally_finish_pick.pid, "10.00|20.00|30.00|проселочная дорога (~800м)")
+end
 run_ticks(8)
 report("rally_checkpoints",
   state_phase() == "racing" and state_text():find('"checkpoints_enabled":true', 1, true) ~= nil,
@@ -322,11 +331,32 @@ report("rally_checkpoints",
 ke_onChatMessage(0, "Player0", "/stoprace")
 
 set_format("drag")
+events = {}
 start_race()
+-- Drag asks the client for a straight 1/4 mile stretch.
+local drag_pick = nil
+for _, ev in ipairs(events) do
+  if ev.event == "ke_pick_drag" then drag_pick = ev end
+end
+if drag_pick then
+  ke_onSendDrag(drag_pick.pid, "0.00|0.00|0.00|0.00|402.34|0.00|0.00|1.00")
+end
 run_ticks(8)
+local drag_prepare = nil
+for _, ev in ipairs(events) do
+  if ev.event == "ke_prepare" then drag_prepare = ev end
+end
+local drag_pu, drag_cp = nil, nil
+if drag_prepare and type(drag_prepare.data) == "string" then
+  local dp = {}
+  for token in (drag_prepare.data .. "|"):gmatch("([^|]*)|") do dp[#dp + 1] = token end
+  drag_pu = dp[20]
+  drag_cp = dp[22]
+end
 report("drag_no_checkpoints",
   state_phase() == "racing" and state_text():find('"checkpoints_enabled":false', 1, true) ~= nil,
   state_text())
+report("drag_powerups_off", drag_pu == "off" and drag_cp == "0", tostring(drag_pu) .. "|" .. tostring(drag_cp))
 ke_onChatMessage(0, "Player0", "/stoprace")
 
 results_text = table.concat(lines, "\n")

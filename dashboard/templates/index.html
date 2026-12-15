@@ -7099,7 +7099,11 @@
       const mode = evControlState.mode || 'race';
       const phaseBusy = phase === 'countdown' || phase === 'racing' || phase === 'intermission';
       const selectedMode = (document.getElementById('ev-start-mode') || {}).value || 'start_race';
-      const needsFinish = selectedMode === 'start_race' || selectedMode === 'start_derby';
+      const selectedFormat = (document.getElementById('ev-race-format') || {}).value || 'sprint';
+      const autoFinishFormat = selectedMode === 'start_race'
+        && (selectedFormat === 'drag' || selectedFormat === 'rally');
+      const needsFinish = (selectedMode === 'start_race' && !autoFinishFormat)
+        || selectedMode === 'start_derby';
       const finishReady = !needsFinish || !!evControlState.finish;
       const saving = evSaveInFlight > 0 || evFilterSaveTimer !== null;
       // `null` selection (roster not loaded yet) means "all players" for the
@@ -7201,8 +7205,8 @@
 
     function raceFormatNoteText(format) {
       switch (format) {
-        case 'drag': return 'Драг не сокращает дистанцию автоматически.';
-        case 'rally': return 'Чекпоинты включаются принудительно для всех участников.';
+        case 'drag': return 'Драг: 1/4 мили по прямой дороге, без сфер и бустов. Старт и финиш подбираются автоматически.';
+        case 'rally': return 'Ралли: поиск проселочных дорог, только раллийные машины, чекпоинты включены.';
         case 'derby': return 'Дерби: очки за урон и время, ремонт их снимает. Дерби-сферы включаются автоматически.';
         case 'heat_final': return 'Два этапа: отбор, пауза 10 сек, затем финал для лучших N (не больше 8). Меньше трёх участников — один заезд без финала.';
         default: return 'Обычный заезд по текущим правилам.';

@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.46` — los bots se colocan en la parrilla de salida en lugar de arrancar por delante del jugador (experimento). Cambios y actualización: [docs/en/releases/v1.1.46.md](docs/en/releases/v1.1.46.md).
+Versión actual: `v1.1.47` — drag en un cuarto de milla recto, rally por caminos de tierra con coches de rally y esferas ??? sin repetir efectos. Cambios y actualización: [docs/en/releases/v1.1.47.md](docs/en/releases/v1.1.47.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.46](docs/en/releases/v1.1.46.md) | Los bots se colocan en la parrilla (experimento) |
+| [Release v1.1.47](docs/en/releases/v1.1.47.md) | Drag de un cuarto de milla, rally en tierra, esferas sin repetición |
 
 ## Importante
 

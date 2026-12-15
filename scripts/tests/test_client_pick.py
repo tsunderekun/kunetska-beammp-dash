@@ -95,6 +95,12 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS bots_path_without_route',
                 'PASS mystery_no_repeats',
                 'PASS mystery_no_jokes',
+                'PASS mystery_penalty_skips_effect',
+                'PASS mystery_mark_used_broadcasts',
+                'PASS mystery_penalty_event_sets_cooldown',
+                'PASS drag_picker_straight_road',
+                'PASS drag_picker_direction',
+                'PASS drag_picker_no_road_none',
             ]
             for name in expected:
                 self.assertIn(name, text)

@@ -5251,10 +5251,10 @@ def api_events_action():
         return _queue_events_command(f"START_AUTO|{rep}|{rad}|{rs}")
 
     if action == 'start_race':
-        # Cheap preflight: the plugin refuses to start without a finish point.
-        if not _read_events_state().get('finish'):
-            return _events_finish_missing_response()
         cfg, mod_vehicles = load_events_pool_config()
+        # Drag/Rally pick their own finish: straight 1/4 mile or a dirt road.
+        if cfg['race_format'] not in ('drag', 'rally') and not _read_events_state().get('finish'):
+            return _events_finish_missing_response()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if cfg['allow_repair'] else '0'
         rs = '1' if data.get('random_start', cfg['random_start']) else '0'

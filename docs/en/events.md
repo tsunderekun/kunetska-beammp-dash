@@ -23,8 +23,8 @@ The format is chosen in the dashboard rules and arrives in the HUD as a separate
 The KE chat and client message language is chosen there too: English by default, Russian can be switched in the dashboard. The server broadcasts `ke_language` and the HUD follows without a reconnect; a local `/ke` choice changes only the HUD.
 
 - `sprint` — a normal race with the current rules.
-- `drag` — a race without checkpoints. A short distance is not set automatically, the finish is chosen as usual.
-- `rally` — a race with checkpoints forced on.
+- `drag` — a 1/4 mile (402 m) drag on an automatically found straight road. Start and finish are chosen by the plugin, spheres and boosts (including catch-up) are off, and there are no checkpoints.
+- `rally` — rally: the route and finish prefer dirt roads, the pool uses rally car configs only (the stock/beaten filter does not remove them), and checkpoints are on.
 - `derby` — a normal derby.
 - `heat_final` — a qualifying heat followed by a final for the fastest. Details below.
 

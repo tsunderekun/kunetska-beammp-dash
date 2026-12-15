@@ -1080,37 +1080,74 @@ M._mysteryEffects = {
     "target_flat_tire", "troll_boost",
 }
 
--- Draw one effect: skip anything that just happened (a bag boundary must not
--- hand out the same effect twice) and refill the bag when it runs out.
+-- Draw one effect: skip anything that just happened locally and anything
+-- another player has recently rolled (temporary penalty), refill the bag when
+-- it runs out.
 M._mysteryDraw = function()
     local list = M._mysteryEffects
     if not list or #list == 0 then return nil end
     M._mysteryRecent = M._mysteryRecent or {}
+    M._mysteryPenalty = M._mysteryPenalty or {}
+    local now = os.clock()
     local blocked = {}
     for _, recent in ipairs(M._mysteryRecent) do blocked[recent] = true end
-    for _ = 1, 6 do
-        local bag = M._mysteryBag
-        if not bag or #bag == 0 then
-            bag = {}
-            for i = 1, #list do bag[i] = list[i] end
-            for i = #bag, 2, -1 do
-                local j = math.random(1, i)
-                bag[i], bag[j] = bag[j], bag[i]
-            end
-            M._mysteryBag = bag
+    for eff, untilAt in pairs(M._mysteryPenalty) do
+        if (tonumber(untilAt) or 0) > now then
+            blocked[eff] = true
+        else
+            M._mysteryPenalty[eff] = nil
         end
-        local eff = table.remove(bag, 1)
-        if not eff then return nil end
-        if not blocked[eff] then
-            table.insert(M._mysteryRecent, 1, eff)
-            while #M._mysteryRecent > 4 do table.remove(M._mysteryRecent) end
-            return eff
-        end
-        table.insert(bag, eff)
     end
-    return table.remove(M._mysteryBag, 1)
+    local bag = M._mysteryBag
+    if not bag or #bag == 0 then
+        local seed = math.floor((os.time() or 0) * 1000 + (os.clock() or 0) * 100000)
+        bag = M._mysteryBagForSeed(seed)
+        M._mysteryBag = bag
+    end
+    local idx = nil
+    for i = 1, #bag do
+        if not blocked[bag[i]] then idx = i; break end
+    end
+    if not idx then idx = 1 end
+    local eff = table.remove(bag, idx)
+    if not eff then return nil end
+    table.insert(M._mysteryRecent, 1, eff)
+    while #M._mysteryRecent > 4 do table.remove(M._mysteryRecent) end
+    return eff
 end
 M._mysterySoundDuration = 5.0
+M._mysteryPenaltySeconds = 30
+
+-- Penalty map: effect id -> os.clock() expiry. Effects recently rolled by any
+-- player are skipped for other players for a short window so several racers
+-- do not all receive the same effect in a row.
+M._mysteryPenalty = {}
+
+M._penalizeMysteryEffect = function(eff, seconds)
+    if not eff or eff == "" then return end
+    M._mysteryPenalty = M._mysteryPenalty or {}
+    local t = tonumber(seconds) or M._mysteryPenaltySeconds or 30
+    if t < 1 then t = 1 elseif t > 120 then t = 120 end
+    local untilAt = (os.clock() or 0) + t
+    if untilAt > (tonumber(M._mysteryPenalty[eff]) or 0) then
+        M._mysteryPenalty[eff] = untilAt
+    end
+end
+
+M._markMysteryUsed = function(eff)
+    if not eff then return end
+    M._penalizeMysteryEffect(eff, M._mysteryPenaltySeconds)
+    if TriggerServerEvent then
+        pcall(TriggerServerEvent, "ke_mystery_used", eff)
+    end
+end
+
+function M.ke_mystery_penalty(raw)
+    local kind, seconds = tostring(raw or ""):match("^([%w_]+)|?([%d%.]*)$")
+    if kind and kind ~= "" and kind ~= "mystery" then
+        M._penalizeMysteryEffect(kind, tonumber(seconds) or M._mysteryPenaltySeconds)
+    end
+end
 
 -- Build the mystery bag deterministically from the race seed, so every client
 -- in the same race sees the same effect order (and a different order next race).
@@ -1276,6 +1313,14 @@ local function buildRoutePath(startPos, fPos)
     pcall(function()
         local rp = core_groundMarkers and core_groundMarkers.routePlanner
         if rp and rp.setupPathMulti then
+            if rp.setRouteParams then
+                if M._raceFormatKey == "rally" then
+                    -- Rally prefers unpaved roads (low drivability) over highways.
+                    rp:setRouteParams(0.75, nil, 25, 1)
+                else
+                    rp:setRouteParams(nil, nil, nil, nil, nil, nil)
+                end
+            end
             rp:setupPathMulti({ startPos, fPos })
             path = rp.path
         end
@@ -1684,6 +1729,7 @@ local function applyPowerup(pu)
         if M._mysteryAt then return end
         local eff = M._mysteryDraw and M._mysteryDraw() or nil
         if not eff then return end
+        if M._markMysteryUsed then M._markMysteryUsed(eff) end
         if not M._playMysterySound() then
             applyPowerup({ type = eff })
             return
@@ -3383,6 +3429,7 @@ clearMarkers = function()
     M._mysteryEffect = nil
     M._mysteryBag = nil
     M._mysteryBagSeed = nil
+    M._mysteryPenalty = {}
     M._repairStartChances = 0
     M._repairChancesSeed = nil
     M._fieldRepairAt = nil
@@ -3573,31 +3620,37 @@ local function collectPoiCandidates(origin, minDist, maxDist, strictOnly, requir
     return fallback
 end
 
-local function collectRoadCandidates(origin, minDist, maxDist, strictOnly)
+local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt)
     local candidates = {}
     local relaxed = {}
     local anyRoad = {}
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
+        local minDriv = preferDirt and 0.05 or 0.35
         for _, node in pairs(mapData.nodes) do
             if node.pos and node.links then
                 local hasDrivable = false
+                local hasDirt = false
                 local neighborPos = nil
                 for linkId, link in pairs(node.links) do
-                    if (link.drivability or 0) >= 0.35 then
+                    local driv = (link and link.drivability) or 0
+                    if driv >= minDriv then
                         hasDrivable = true
+                        local isDirt = preferDirt and driv <= 0.75
+                        if isDirt then hasDirt = true end
                         local nb = mapData.nodes[linkId]
-                        if nb and nb.pos then
+                        if nb and nb.pos and (not neighborPos or isDirt) then
                             neighborPos = vec3(nb.pos.x, nb.pos.y, nb.pos.z)
                         end
-                        break
                     end
                 end
-                if hasDrivable then
+                local usable = hasDrivable
+                if preferDirt then usable = hasDirt end
+                if usable then
                     local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                     local d = pos:distance(origin)
-                    local item = { pos = pos, dist = d, neighbor = neighborPos }
+                    local item = { pos = pos, dist = d, neighbor = neighborPos, dirt = hasDirt }
                     anyRoad[#anyRoad + 1] = item
                     if d >= minDist and d <= maxDist then
                         candidates[#candidates + 1] = item
@@ -3912,6 +3965,8 @@ local function onPickRandomFinish(rawData)
             if tonumber(mn) then minDist = tonumber(mn) end
             if tonumber(mx) then maxDist = tonumber(mx) end
         end
+        local wantDirt = (M._raceFormatKey == "rally") or mode == "dirt" or mode == "rally"
+        if mode == "dirt" or mode == "rally" then mode = "road" end
 
         math.randomseed(os.time() + math.floor((origin.x or 0) * 13))
 
@@ -3924,10 +3979,18 @@ local function onPickRandomFinish(rawData)
             poiNote = "relaxed"
         end
         if #pois == 0 then poiNote = "none" end
-        local roads = collectRoadCandidates(origin, minDist, maxDist, true)
+        local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt)
+        if #roads == 0 and wantDirt then
+            roads = collectRoadCandidates(origin, minDist, maxDist, true)
+            roadNote = "window-any"
+        end
         if #roads == 0 then
-            roads = collectRoadCandidates(origin, minDist, maxDist)
+            roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt)
             roadNote = "relaxed"
+        end
+        if #roads == 0 and wantDirt then
+            roads = collectRoadCandidates(origin, minDist, maxDist)
+            roadNote = "relaxed-any"
         end
         if #roads == 0 then
             roads = M._pickNearestRoad(origin, 24)
@@ -3951,7 +4014,9 @@ local function onPickRandomFinish(rawData)
         else
             local poolPoi = M._pickRefine(pois, origin, 150)
             local poolRoad = M._pickRefine(roads, origin, 150)
-            if #poolPoi >= 2 and (#poolRoad == 0 or math.random(1, 2) == 1) then
+            if wantDirt and #poolRoad > 0 then
+                pick, kind = poolRoad[math.random(1, #poolRoad)], "road"
+            elseif #poolPoi >= 2 and (#poolRoad == 0 or math.random(1, 2) == 1) then
                 pick, kind = poolPoi[math.random(1, #poolPoi)], "poi"
             elseif #poolRoad > 0 then
                 pick, kind = poolRoad[math.random(1, #poolRoad)], "road"
@@ -3969,6 +4034,8 @@ local function onPickRandomFinish(rawData)
                 label = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist or 0) .. "м)"
             elseif pick.fallback then
                 label = "ближайший узел (~" .. math.floor(pick.dist or 0) .. "м)"
+            elseif pick.dirt then
+                label = "проселочная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
             else
                 label = "случайная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
             end
@@ -4037,11 +4104,20 @@ local function onPickRandomStart(rawData)
         end
 
         math.randomseed(os.time() + math.floor((fPos.x or 0) * 17))
+        local wantDirt = (M._raceFormatKey == "rally")
         local note = "window"
-        local roads = collectRoadCandidates(fPos, mn, mx, true)
+        local roads = collectRoadCandidates(fPos, mn, mx, true, wantDirt)
+        if #roads == 0 and wantDirt then
+            roads = collectRoadCandidates(fPos, mn, mx, true)
+            note = "window-any"
+        end
         if #roads == 0 then
-            roads = collectRoadCandidates(fPos, mn, mx)
+            roads = collectRoadCandidates(fPos, mn, mx, false, wantDirt)
             note = "relaxed"
+        end
+        if #roads == 0 and wantDirt then
+            roads = collectRoadCandidates(fPos, mn, mx)
+            note = "relaxed-any"
         end
         if #roads == 0 then
             roads = M._pickNearestRoad(fPos, 24)
@@ -4092,6 +4168,196 @@ local function onPickRandomStart(rawData)
         reply("NONE", "error", 0, tostring(err))
     elseif not answered then
         reply("NONE", "no decision", 0, "picker ended without a point")
+    end
+end
+
+-- Drag picker: find a straight drivable road stretch and return the start and
+-- finish points exactly 1/4 mile apart plus the start direction.
+M.ke_pick_drag = function(rawData)
+    M._pickState.seq = (M._pickState.seq or 0) + 1
+    local answered = false
+    local function reply(payload, why, count, detail)
+        if answered then return end
+        answered = true
+        local sent = pcall(function()
+            if TriggerServerEvent then TriggerServerEvent("ke_send_drag", payload) end
+        end)
+        M._pickDiag("drag", why, count or 0,
+            (detail and (detail .. "; ") or "")
+            .. "seq=" .. tostring(M._pickState.seq)
+            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (sent and "" or " send-error"))
+    end
+
+    local ok, err = pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then
+            reply("NONE", "no map", 0)
+            return
+        end
+        local nodes = mapData.nodes
+        local nodeIds = {}
+        for id, node in pairs(nodes) do
+            if node and node.pos and node.links then
+                nodeIds[#nodeIds + 1] = id
+            end
+        end
+        if #nodeIds < 2 then
+            reply("NONE", "no road graph", 0)
+            return
+        end
+
+        local function posOf(id)
+            local n = nodes[id]
+            if not n or not n.pos then return nil end
+            return vec3(n.pos.x, n.pos.y, n.pos.z)
+        end
+
+        local target = 402.336 -- 1/4 mile in meters
+        local adj = {}
+
+        local function buildAdj(minDriv)
+            adj = {}
+            for _, id in ipairs(nodeIds) do
+                local node = nodes[id]
+                local list = {}
+                for nbId, link in pairs(node.links) do
+                    local driv = (link and link.drivability) or 0
+                    if driv >= minDriv then
+                        local nbPos = posOf(nbId)
+                        if nbPos then list[#list + 1] = { id = nbId, pos = nbPos, driv = driv } end
+                    end
+                end
+                adj[id] = list
+            end
+        end
+
+        local function evaluateWalk(startPos, pathPts)
+            local acc = 0
+            local finishPos = nil
+            local checked = { startPos }
+            for i = 2, #pathPts do
+                local a, b = pathPts[i - 1], pathPts[i]
+                local seg = a:distance(b)
+                if seg > 0.001 and acc + seg >= target then
+                    local t = (target - acc) / seg
+                    finishPos = vec3(a.x + (b.x - a.x) * t,
+                        a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+                    checked[#checked + 1] = finishPos
+                    break
+                end
+                acc = acc + seg
+                checked[#checked + 1] = b
+            end
+            if not finishPos then return nil end
+            local hx, hy = finishPos.x - startPos.x, finishPos.y - startPos.y
+            local hl = math.sqrt(hx * hx + hy * hy)
+            if hl < 50 then return nil end
+            local ux, uy = hx / hl, hy / hl
+            local maxLat = 0
+            for i = 2, #checked do
+                local p = checked[i]
+                local rx, ry = p.x - startPos.x, p.y - startPos.y
+                local lat = math.abs(rx * uy - ry * ux)
+                if lat > maxLat then maxLat = lat end
+            end
+            return { startPos = startPos, finishPos = finishPos, ux = ux, uy = uy,
+                lat = maxLat, score = maxLat + math.abs(finishPos.z - startPos.z) * 0.5 }
+        end
+
+        local function search(minDriv, maxLatAllowed, minDotAllowed)
+            buildAdj(minDriv)
+            local seed = math.floor((os.time() or 0) + (os.clock() or 0) * 100000)
+            seed = math.abs(seed) % 2147483647
+            if seed < 1 then seed = 1 end
+            local order = {}
+            for i = 1, #nodeIds do order[i] = nodeIds[i] end
+            for i = #order, 2, -1 do
+                seed = (seed * 48271) % 2147483647
+                local j = (seed % i) + 1
+                order[i], order[j] = order[j], order[i]
+            end
+            local best, examined = nil, 0
+            for oi = 1, #order do
+                local sid = order[oi]
+                local startPos = posOf(sid)
+                local startAdj = adj[sid]
+                if startPos and startAdj then
+                    for ai = 1, #startAdj do
+                        local first = startAdj[ai]
+                        local sfx, sfy = first.pos.x - startPos.x, first.pos.y - startPos.y
+                        local sfl = math.sqrt(sfx * sfx + sfy * sfy)
+                        if sfl > 0.5 then
+                            local sux, suy = sfx / sfl, sfy / sfl
+                            local pathPts = { startPos, first.pos }
+                            local prevId, curId = sid, first.id
+                            local total = startPos:distance(first.pos)
+                            local steps = 0
+                            while total < target and steps < 200 do
+                                steps = steps + 1
+                                local curAdj = adj[curId]
+                                if not curAdj then break end
+                                local curPos = pathPts[#pathPts]
+                                local prevPos = pathPts[#pathPts - 1]
+                                local hx, hy = curPos.x - prevPos.x, curPos.y - prevPos.y
+                                local hl = math.sqrt(hx * hx + hy * hy)
+                                if hl < 0.01 then break end
+                                hx, hy = hx / hl, hy / hl
+                                local bestNb, bestDot = nil, -2
+                                for bi = 1, #curAdj do
+                                    local nb = curAdj[bi]
+                                    if nb.id ~= prevId then
+                                        local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
+                                        local vl = math.sqrt(vx * vx + vy * vy)
+                                        if vl > 0.5 then
+                                            local dot = (vx * hx + vy * hy) / vl
+                                            if dot > bestDot then bestDot, bestNb = dot, nb end
+                                        end
+                                    end
+                                end
+                                if not bestNb or bestDot < minDotAllowed then break end
+                                local rx, ry = bestNb.pos.x - startPos.x, bestNb.pos.y - startPos.y
+                                if math.abs(rx * suy - ry * sux) > maxLatAllowed then break end
+                                total = total + curPos:distance(bestNb.pos)
+                                prevId, curId = curId, bestNb.id
+                                pathPts[#pathPts + 1] = bestNb.pos
+                            end
+                            if total >= target then
+                                local cand = evaluateWalk(startPos, pathPts)
+                                if cand and cand.lat <= maxLatAllowed then
+                                    if not best or cand.score < best.score then best = cand end
+                                    if best.lat <= 1.5 then return best end
+                                end
+                            end
+                            examined = examined + 1
+                            if examined > 3000 and best then return best end
+                        end
+                    end
+                end
+            end
+            return best
+        end
+
+        local best = search(0.75, 3.0, 0.995)
+        if not best then best = search(0.35, 6.0, 0.97) end
+        if not best then best = search(0.05, 12.0, 0.92) end
+        if not best then
+            reply("NONE", "no straight road", #nodeIds)
+            return
+        end
+        local detail = string.format("lat=%.1f start=%.0f,%.0f,%.0f finish=%.0f,%.0f,%.0f",
+            best.lat, best.startPos.x, best.startPos.y, best.startPos.z,
+            best.finishPos.x, best.finishPos.y, best.finishPos.z)
+        reply(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f",
+            best.startPos.x, best.startPos.y, best.startPos.z,
+            best.finishPos.x, best.finishPos.y, best.finishPos.z,
+            best.ux, best.uy), "picked straight road", #nodeIds, detail)
+    end)
+
+    if not ok then
+        reply("NONE", "error", 0, tostring(err))
+    elseif not answered then
+        reply("NONE", "no decision", 0, "drag picker ended without a point")
     end
 end
 
@@ -4603,10 +4869,15 @@ local function onPrepare(rawData)
     -- New race: allow one cut report again.
     M._cutReported = nil
     if not M._mysteryBag or M._mysteryBagSeed ~= seed then
-        -- Built once per race seed. A recovery ke_prepare with the same seed
-        -- keeps the bag (and its remaining draws) instead of reshuffling it.
-        M._mysteryBag = M._mysteryBagForSeed(seed)
+        -- Per-player random order: a shared race seed made every player's
+        -- first mystery orb give the same effect. Cross-player penalties below
+        -- keep one player's effect from landing on everyone else at once.
+        local localSeed = math.floor((os.time() or 0) * 1000 + (os.clock() or 0) * 100000)
+            + (tonumber(seed) or 0)
+        M._mysteryBag = M._mysteryBagForSeed(localSeed)
         M._mysteryBagSeed = seed
+        M._mysteryRecent = {}
+        M._mysteryPenalty = {}
     end
     if M._repairChancesSeed ~= seed then
         -- A duplicate/recovery prepare with the same seed must not hand back
@@ -4744,15 +5015,6 @@ local function onPrepare(rawData)
         stopNightTrack()
         pendingSwap = nil
         if powerupMode ~= "off" then
-            -- One mystery bag per race seed: every client rolls the same order,
-            -- so an orb gives the same effect to everyone and nothing repeats
-            -- until the bag is empty.
-            local seedNum = tonumber(seed)
-            if seedNum and seedNum ~= M._mysteryBagSeed then
-                M._mysteryBagSeed = seedNum
-                M._mysteryBag = M._mysteryBagForSeed(seedNum)
-                M._mysteryRecent = {}
-            end
             generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
         else
             clearPowerups()
@@ -6456,6 +6718,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_req_pos", onReqPos)
         addSafeHandler("ke_pick_random_finish", onPickRandomFinish)
         addSafeHandler("ke_pick_random_start", onPickRandomStart)
+        addSafeHandler("ke_pick_drag", M.ke_pick_drag)
+        addSafeHandler("ke_mystery_penalty", M.ke_mystery_penalty)
         addSafeHandler("ke_radars_sync", onRadarsSync)
         addSafeHandler("ke_standings", onStandings)
         addSafeHandler("ke_req_radar_pos", onReqRadarPos)
