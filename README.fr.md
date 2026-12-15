@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.50` — Hirochi Starlander et de nouvelles cartes de base sont dans le tableau de bord. Changements et mise à jour : [docs/en/releases/v1.1.50.md](docs/en/releases/v1.1.50.md).
+Version actuelle : `v1.1.51` — Starlander a une vignette dans le tableau de bord. Changements et mise à jour : [docs/en/releases/v1.1.51.md](docs/en/releases/v1.1.51.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.50](docs/en/releases/v1.1.50.md) | Starlander et nouvelles cartes de base |
+| [Release v1.1.51](docs/en/releases/v1.1.51.md) | Vignette de Starlander |
 
 ## Important
 
