@@ -1428,6 +1428,35 @@ local function sendRallySurface(playerID)
     MP.TriggerClientEvent(playerID or -1, "ke_rally_surface", value)
 end
 
+-- Deterministic picker order: selected participants first, then all online
+-- players sorted by id. The old next(players) order depended on Lua's table
+-- layout and could keep targeting a client that never answered.
+local function pickOrder(players, selected)
+    local rest = {}
+    for pid in pairs(players) do rest[#rest + 1] = pid end
+    table.sort(rest, function(a, b)
+        local na, nb = tonumber(a), tonumber(b)
+        if na and nb then return na < nb end
+        return tostring(a) < tostring(b)
+    end)
+    local ordered, seen = {}, {}
+    if selected then
+        for _, pid in ipairs(rest) do
+            if selected[pid] then
+                seen[pid] = true
+                ordered[#ordered + 1] = pid
+            end
+        end
+    end
+    for _, pid in ipairs(rest) do
+        if not seen[pid] then
+            seen[pid] = true
+            ordered[#ordered + 1] = pid
+        end
+    end
+    return ordered
+end
+
 local function sendModuleFlags(playerID)
     MP.TriggerClientEvent(playerID, "ke_modules", string.format("hud=%d;time=%d",
         moduleFlags.hud and 1 or 0, moduleFlags.time and 1 or 0))
@@ -2249,17 +2278,9 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     end
 
     if not derby and not skipFormatPick then
-        local selected = state.race_selection
-        local pid = nil
-        if selected then
-            for candidate in pairs(players) do
-                if selected[candidate] then
-                    pid = candidate
-                    break
-                end
-            end
-        end
-        if not pid then pid = next(players) end
+        local order = pickOrder(players, state.race_selection)
+        local pid = order[1]
+        if not pid then return false end
         if state.race_format == "drag" then
             state.pending_start_race = nil
             state.pending_random_race = nil
@@ -2267,7 +2288,9 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
                 allow_repair = allowRepair,
                 radius = radiusOverride,
                 asked_pid = pid,
-                deadline = os.time() + 10,
+                candidates = order,
+                candidate_index = 1,
+                deadline = os.time() + 4,
             }
             MP.TriggerClientEvent(pid, "ke_pick_drag", "")
             broadcast(T("Драг: ищу прямую дорогу на 1/4 мили...", "Drag: looking for a 1/4 mile straight road..."))
@@ -2286,7 +2309,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
                 random_start = useRandomStart,
                 skip_format_pick = true,
                 surface = surface,
-                deadline = os.time() + 10,
+                deadline = os.time() + 4,
             }
             local mode = (surface == "asphalt") and "rally_asphalt" or "rally_gravel"
             if requestRandomFinish(pid, mode, 700, 3200) then
@@ -2312,23 +2335,17 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     if doRandStart then
         -- Prefer a player who is actually in the dashboard's selection so the
         -- random start is computed from a participant's position.
-        local pid = nil
-        local sel = state.race_selection
-        if sel then
-            for candidate in pairs(players) do
-                if sel[candidate] then
-                    pid = candidate
-                    break
-                end
-            end
-        end
-        if not pid then pid = next(players) end
+        local order = pickOrder(players, state.race_selection)
+        local pid = order[1]
+        if not pid then return false end
         state.pending_start_race = {
             allow_repair = allowRepair,
             radius = radiusOverride,
             derby = (derby == true) or state.race_format == "derby",
             asked_pid = pid,
-            deadline = os.time() + 8,
+            candidates = order,
+            candidate_index = 1,
+            deadline = os.time() + 4,
         }
         MP.TriggerClientEvent(pid, "ke_pick_random_start",
             string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
@@ -2741,17 +2758,33 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
         print("[KunetskaEvents] No players online for random finish.")
         return false
     end
-    local pid = targetPid
-    if not pid or not players[pid] then
-        pid = next(players)
-    end
-    if state.pending_random_race then
-        state.pending_random_race.asked_pid = pid
-        state.pending_random_race.deadline = os.time() + 10
-    end
     local m = mode or "auto"
     local mn = tonumber(minDist) or 700
     local mx = tonumber(maxDist) or 3200
+    local pending = state.pending_random_race
+    if pending then
+        local priority = nil
+        if targetPid and players[targetPid] then
+            priority = { [targetPid] = true }
+        else
+            priority = state.race_selection
+        end
+        local order = pickOrder(players, priority)
+        if #order == 0 then return false end
+        pending.candidates = order
+        pending.candidate_index = 1
+        pending.request_mode = m
+        pending.request_min = mn
+        pending.request_max = mx
+        pending.asked_pid = order[1]
+        pending.deadline = os.time() + 4
+        MP.TriggerClientEvent(order[1], "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
+        return true
+    end
+    local pid = targetPid
+    if not pid or not players[pid] then
+        pid = pickOrder(players, nil)[1]
+    end
     MP.TriggerClientEvent(pid, "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
     return true
 end
@@ -5411,33 +5444,63 @@ function ke_onTick(playerID)
     if state.pending_start_race and state.pending_start_race.deadline
         and os.time() > state.pending_start_race.deadline then
         local pr = state.pending_start_race
-        state.pending_start_race = nil
-        if launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby) then
-            MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор старта — стартовали с текущих позиций.", "[Kunetska] The client did not answer the start pick — starting from current positions."))
+        local cands = pr.candidates
+        local idx = pr.candidate_index or 1
+        if cands and idx < #cands and state.finish then
+            pr.candidate_index = idx + 1
+            pr.asked_pid = cands[idx + 1]
+            pr.deadline = os.time() + 4
+            MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_start",
+                string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
+        else
+            state.pending_start_race = nil
+            if launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby) then
+                MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор старта — стартовали с текущих позиций.", "[Kunetska] The client did not answer the start pick — starting from current positions."))
+            end
         end
     end
 
     if state.pending_random_race and state.pending_random_race.deadline
         and os.time() > state.pending_random_race.deadline then
         local pr = state.pending_random_race
-        state.pending_random_race = nil
-        if state.finish then
-            broadcast(T("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.", "The client did not answer the random finish pick — starting from the current point."))
-            startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
-                pr.skip_format_pick or state.race_format == "rally")
+        local cands = pr.candidates
+        local idx = pr.candidate_index or 1
+        if cands and idx < #cands then
+            pr.candidate_index = idx + 1
+            pr.asked_pid = cands[idx + 1]
+            pr.deadline = os.time() + 4
+            MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_finish",
+                string.format("%s|%d|%d", pr.request_mode or "auto",
+                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200))
         else
-            MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
+            state.pending_random_race = nil
+            if state.finish then
+                broadcast(T("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.", "The client did not answer the random finish pick — starting from the current point."))
+                startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
+                    pr.skip_format_pick or state.race_format == "rally")
+            else
+                MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
+            end
         end
     end
 
     if state.pending_drag and state.pending_drag.deadline and os.time() > state.pending_drag.deadline then
         local pr = state.pending_drag
-        state.pending_drag = nil
-        if state.finish then
-            broadcast(T("Клиент не ответил на поиск прямой дороги для драга — стартуем с текущей точки финиша.", "The client did not answer the drag pick — starting from the current finish."))
-            launchRaceWithStart(pr.allow_repair, pr.radius, nil, false)
+        local cands = pr.candidates
+        local idx = pr.candidate_index or 1
+        if cands and idx < #cands then
+            pr.candidate_index = idx + 1
+            pr.asked_pid = cands[idx + 1]
+            pr.deadline = os.time() + 4
+            MP.TriggerClientEvent(pr.asked_pid, "ke_pick_drag", "")
         else
-            MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на поиск прямой дороги для драга — запуск отменён.", "[Kunetska] The client did not answer the drag pick — launch cancelled."))
+            state.pending_drag = nil
+            if state.finish then
+                broadcast(T("Клиент не ответил на поиск прямой дороги для драга — стартуем с текущей точки финиша.", "The client did not answer the drag pick — starting from the current finish."))
+                launchRaceWithStart(pr.allow_repair, pr.radius, nil, false)
+            else
+                MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на поиск прямой дороги для драга — запуск отменён.", "[Kunetska] The client did not answer the drag pick — launch cancelled."))
+            end
         end
     end
 

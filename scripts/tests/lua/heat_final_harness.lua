@@ -399,6 +399,45 @@ report("rally_car_matches_surface", rally_seen.gravel == true and rally_seen.asp
   state_text())
 report("rally_surface_broadcast", rally_surface_event, state_text())
 
+-- Picker retry: the first client stays silent, the next player gets asked.
+set_format("sprint")
+local sf = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+sf:write(
+  "allow_repair=0\nrepair_mode=disq\nrace_format=sprint\nrandom_start=1\n"
+  .. "ready_check_enabled=0\ncountdown_sec=3\nfinish_timeout=30\n"
+  .. "checkpoints_enabled=0\ndnf_broken=0\npowerup_mode=off\nbalance_enabled=0\nfinish_radius=15\n"
+)
+sf:close()
+local cf = assert(io.open(runtime .. "cmd.txt", "w"))
+cf:write("SET_RANDOM_START|1\n")
+cf:close()
+advance(1)
+ke_onTick()
+set_world({ 0, 1 })
+events = {}
+start_race()
+local first_pick_pid = -1
+for _, ev in ipairs(events) do
+  if ev.event == "ke_pick_random_start" then first_pick_pid = ev.pid end
+end
+events = {}
+run_ticks(5)
+local second_pick_pid = -1
+for _, ev in ipairs(events) do
+  if ev.event == "ke_pick_random_start" and second_pick_pid == -1 then
+    second_pick_pid = ev.pid
+  end
+end
+if second_pick_pid ~= -1 then
+  ke_onSendStart(second_pick_pid, "100.00|200.00|30.00|0|1|0|1500")
+end
+run_ticks(8)
+report("picker_retry_uses_next_pid",
+  first_pick_pid ~= second_pick_pid and second_pick_pid == 1,
+  tostring(first_pick_pid) .. "|" .. tostring(second_pick_pid))
+report("picker_retry_launches", state_phase() == "racing", state_phase())
+ke_onChatMessage(0, "Player0", "/stoprace")
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")
