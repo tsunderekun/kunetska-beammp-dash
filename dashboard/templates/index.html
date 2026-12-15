@@ -3237,7 +3237,7 @@
               <label class="ev-field">
                 <span class="ev-field-label">Формат заезда</span>
                 <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRaceFormatChange(this)">
-                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="derby">Дерби</option><option value="heat_final">Хит + финал</option>
+                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="heat_final">Хит + финал</option>
                 </select>
               </label>
               <div id="ev-race-format-note" class="ev-mini-note">Обычный заезд по текущим правилам.</div>
@@ -7083,6 +7083,12 @@
       };
       btn.textContent = labels[sel.value] || 'Старт';
       btn.title = 'Запустить выбранный режим';
+      const formatEl = document.getElementById('ev-race-format');
+      if (formatEl) {
+        const derbyMode = sel.value === 'start_derby' || sel.value === 'start_random_derby';
+        formatEl.disabled = derbyMode;
+        formatEl.title = derbyMode ? 'Дерби не использует формат заезда' : '';
+      }
       applyEventsControlState();
     }
 
@@ -7257,7 +7263,7 @@
         if (el) el.checked = !!value;
       };
       const repairMode = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
-      const raceFormats = ['sprint', 'drag', 'rally', 'derby', 'heat_final'];
+      const raceFormats = ['sprint', 'drag', 'rally', 'heat_final'];
       // Older persisted values (for example figure8) are not exposed as
       // choices and fall back to the safe default in the form.
       setValue('ev-race-format', raceFormats.includes(d.race_format) ? d.race_format : 'sprint');
