@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.52](en/releases/v1.1.52.md) | Random picker retries across players |
+| [Release v1.1.53](en/releases/v1.1.53.md) | Closed-road routing and roundabout checkpoints |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.52](releases/v1.1.52.md) | Рандом-пикеры перебирают игроков |
+| [Релиз v1.1.53](releases/v1.1.53.md) | Закрытые дороги и чекпоинты не на кольце |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts

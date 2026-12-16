@@ -120,21 +120,33 @@ local mapData = { nodes = {} }
 _G.map = { getMap = function() return mapData end }
 
 local spawns = {}
+local statics = {}
 _G.scenetree = {
   findClassObjects = function(class)
     local names = {}
     if class == "SpawnSphere" then
       for name in pairs(spawns) do names[#names + 1] = name end
+    elseif class == "TSStatic" then
+      for name in pairs(statics) do names[#names + 1] = name end
     end
     return names
   end,
   findObject = function(name)
     local s = spawns[name]
-    if not s then return nil end
-    return {
-      uiName = s.name,
-      getPosition = function() return vec(s.x, s.y, s.z) end,
-    }
+    if s then
+      return {
+        uiName = s.name,
+        getPosition = function() return vec(s.x, s.y, s.z) end,
+      }
+    end
+    local t = statics[name]
+    if t then
+      return {
+        getPosition = function() return vec(t.x, t.y, t.z) end,
+        getField = function(_, field) if field == "shapeName" then return t.shape end end,
+      }
+    end
+    return nil
   end,
 }
 
@@ -165,8 +177,13 @@ local function reset()
   camera = nil
   mapData.nodes = {}
   spawns = {}
+  statics = {}
   sent = {}
   logs = {}
+  if M then
+    M._barrierPtsCache = nil
+    M._blockedGraphCache = nil
+  end
   if M and M._pickState then
     M._pickState.diagKey = ""
     M._pickState.diagAt = 0
@@ -663,6 +680,45 @@ report("rally_picker_gravel_reply",
   pos and pos.data)
 M.ke_race_format("sprint")
 report("rally_surface_clears_on_sprint", M._rallySurface == nil, tostring(M._rallySurface))
+
+-- Barrier detection: a row of barrier props across an edge blocks it, while
+-- roadside barriers running along the road do not.
+local bpts = {}
+for i = 0, 4 do bpts[#bpts + 1] = { x = 50, y = -6 + i * 3, z = 0 } end
+local bgrid = M._barrierGrid(bpts, 32)
+report("barrier_blocks_crossing",
+  M._barrierBlocksEdge(0, 0, 0, 100, 0, 0, bgrid, 32) == true, "crossing")
+local side = {}
+for i = 0, 20 do side[#side + 1] = { x = i * 5, y = 7, z = 0 } end
+local sgrid = M._barrierGrid(side, 32)
+report("barrier_allows_roadside",
+  M._barrierBlocksEdge(0, 0, 0, 100, 0, 0, sgrid, 32) == false, "roadside")
+
+-- A gated link is skipped by the picker and disconnects the closed arm.
+reset()
+vehicle = makeVehicle(0, 0, 0, 1, 0)
+addNode(1, 800, 0, 10)
+addNode(2, 810, 0, 10)
+link(1, 2, 1.0)
+link(2, 1, 1.0)
+addNode(3, 900, 0, 10)
+addNode(4, 910, 0, 10)
+mapData.nodes[3].links[4] = { drivability = 1.0, gatedRoad = true }
+mapData.nodes[4].links[3] = { drivability = 1.0, gatedRoad = true }
+pickFinish("road|700|3200")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("picker_skips_gated_road",
+  pos and tonumber(parts[1]) and tonumber(parts[1]) == 800 or tonumber(parts[1]) == 810,
+  pos and pos.data)
+
+-- Static TSStatic barrier detection feeds the edge filter.
+reset()
+statics["b1"] = { shape = "art/shapes/objects/jerseybarrier_3m.dae", x = 50, y = -5, z = 0 }
+statics["b2"] = { shape = "art/shapes/objects/jerseybarrier_3m.dae", x = 50, y = 5, z = 0 }
+statics["sign"] = { shape = "/assets/signs/road_blocked.dae", x = 10, y = 10, z = 0 }
+local ptsSeen = M._barrierPoints(mapData)
+report("barrier_scan_reads_static_shapes", #ptsSeen == 2, "pts=" .. #ptsSeen)
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

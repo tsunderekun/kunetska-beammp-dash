@@ -1306,6 +1306,270 @@ local function clearPowerups()
     end
 end
 
+-- ================= BLOCKED / GATED ROAD FILTER =================
+-- Maps like North Cascades contain road arms closed by static barriers
+-- (map exit) and private/gated links. BeamNG's road graph still connects
+-- them, so the stock planner can route through a barrier. Build a cached
+-- map-wide view: barrier-blocked edges, gated/private links and the main
+-- connected road component.
+M._barrierPtsCache = nil
+M._blockedGraphCache = nil
+
+M._edgePairKey = function(a, b)
+    local sa, sb = tostring(a), tostring(b)
+    if sa <= sb then return sa .. "|" .. sb end
+    return sb .. "|" .. sa
+end
+
+M._mapCacheKey = function(mapData)
+    local level = ""
+    pcall(function()
+        if getMissionFilename then level = tostring(getMissionFilename() or "") end
+    end)
+    if level == "" and mapData then
+        level = tostring(mapData.name or mapData.path or mapData.levelName or "")
+    end
+    return level .. "|" .. tostring(mapData and mapData.nodes or "")
+end
+
+M._barrierPoints = function(mapData)
+    local key = M._mapCacheKey(mapData)
+    local cache = M._barrierPtsCache
+    if cache and cache.key == key then return cache.pts end
+    local pts = {}
+    pcall(function()
+        if not (scenetree and scenetree.findClassObjects and scenetree.findObject) then return end
+        local names = scenetree.findClassObjects("TSStatic")
+        if not names then return end
+        for _, objName in ipairs(names) do
+            local obj = scenetree.findObject(objName)
+            if obj then
+                local shape = nil
+                pcall(function()
+                    if obj.getField then shape = obj:getField("shapeName", 0) end
+                end)
+                if not shape or shape == "" then
+                    pcall(function() shape = obj.shapeName end)
+                end
+                shape = tostring(shape or ""):lower()
+                if shape ~= "" and (shape:find("barrier", 1, true)
+                    or shape:find("barricade", 1, true)
+                    or shape:find("roadblock", 1, true)
+                    or shape:find("s_metal_fence", 1, true)) then
+                    local okP, pos = pcall(function() return obj:getPosition() end)
+                    if (not okP or not pos) then
+                        pcall(function() pos = obj.position end)
+                    end
+                    if pos and pos.x then
+                        pts[#pts + 1] = { x = pos.x, y = pos.y, z = pos.z }
+                    end
+                end
+            end
+        end
+    end)
+    M._barrierPtsCache = { key = key, pts = pts }
+    return pts
+end
+
+M._barrierGrid = function(pts, cs)
+    local grid = {}
+    for _, p in ipairs(pts or {}) do
+        local key = string.format("%d|%d", math.floor(p.x / cs), math.floor(p.y / cs))
+        local list = grid[key]
+        if not list then list = {}; grid[key] = list end
+        list[#list + 1] = p
+    end
+    return grid
+end
+
+M._barrierBlocksEdge = function(ax, ay, az, bx, by, bz, grid, cs)
+    local dx, dy = bx - ax, by - ay
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len < 0.5 then return false end
+    local ux, uy = dx / len, dy / len
+    local x0 = math.floor((math.min(ax, bx) - 12) / cs)
+    local x1 = math.floor((math.max(ax, bx) + 12) / cs)
+    local y0 = math.floor((math.min(ay, by) - 12) / cs)
+    local y1 = math.floor((math.max(ay, by) + 12) / cs)
+    local midZ = (az + bz) * 0.5
+    local bins = {}
+    for gx = x0, x1 do
+        for gy = y0, y1 do
+            local list = grid[string.format("%d|%d", gx, gy)]
+            if list then
+                for _, p in ipairs(list) do
+                    if math.abs(p.z - midZ) <= 8 then
+                        local rx, ry = p.x - ax, p.y - ay
+                        local s = rx * ux + ry * uy
+                        if s >= -6 and s <= len + 6 then
+                            local lat = math.abs(rx * uy - ry * ux)
+                            if lat <= 18 then
+                                local k = math.floor(s / 4)
+                                local b = bins[k]
+                                if not b then
+                                    bins[k] = { mn = lat, mx = lat, cnt = 1 }
+                                else
+                                    if lat < b.mn then b.mn = lat end
+                                    if lat > b.mx then b.mx = lat end
+                                    b.cnt = b.cnt + 1
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for _, b in pairs(bins) do
+        if b.cnt >= 2 and (b.mx - b.mn) >= 4.0 then return true end
+    end
+    return false
+end
+
+M._blockedGraph = function()
+    local mapData = map and map.getMap and map.getMap() or nil
+    if not mapData or not mapData.nodes then return nil end
+    local key = M._mapCacheKey(mapData)
+    local cache = M._blockedGraphCache
+    if cache and cache.key == key then return cache end
+    local blockedEdges = {}
+    local blockedPairs = {}
+    local gp = map and map.getGraphpath and map.getGraphpath() or nil
+    local graph = gp and gp.graph or nil
+    local barrierPts = M._barrierPoints(mapData)
+    if graph and #barrierPts > 0 then
+        local cs = 32
+        local bgrid = M._barrierGrid(barrierPts, cs)
+        local ngrid = {}
+        for nid in pairs(graph) do
+            local p = gp.positions and gp.positions[nid] or (mapData.nodes[nid] and mapData.nodes[nid].pos)
+            if p and p.x then
+                local gkey = string.format("%d|%d", math.floor(p.x / cs), math.floor(p.y / cs))
+                local list = ngrid[gkey]
+                if not list then list = {}; ngrid[gkey] = list end
+                list[#list + 1] = { id = nid, x = p.x, y = p.y, z = p.z }
+            end
+        end
+        local tested = {}
+        for _, bp in ipairs(barrierPts) do
+            local cx = math.floor(bp.x / cs)
+            local cy = math.floor(bp.y / cs)
+            for gx = cx - 1, cx + 1 do
+                for gy = cy - 1, cy + 1 do
+                    local nodes = ngrid[string.format("%d|%d", gx, gy)]
+                    if nodes then
+                        for _, n in ipairs(nodes) do
+                            local dx, dy = n.x - bp.x, n.y - bp.y
+                            if math.abs(n.z - bp.z) <= 10 and dx * dx + dy * dy <= cs * cs then
+                                local links = graph[n.id]
+                                if links then
+                                    for nb, ed in pairs(links) do
+                                        if not tested[ed] then
+                                            tested[ed] = true
+                                            local a = gp.positions[ed.inNode or n.id]
+                                            local b = gp.positions[ed.outNode or nb]
+                                            if a and b and M._barrierBlocksEdge(
+                                                a.x, a.y, a.z, b.x, b.y, b.z, bgrid, cs) then
+                                                blockedEdges[ed] = true
+                                                blockedPairs[M._edgePairKey(ed.inNode or n.id,
+                                                    ed.outNode or nb)] = true
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if graph and mapData.nodes then
+        for nid, links in pairs(graph) do
+            local mnode = mapData.nodes[nid]
+            if mnode and mnode.links then
+                for nb, ed in pairs(links) do
+                    if ed then
+                        local ml = mnode.links[nb]
+                        local driv = tonumber(ml and ml.drivability) or 0
+                        if driv >= 0.05 and (ml.gatedRoad or ml.gated
+                            or ml.type == "private"
+                            or blockedPairs[M._edgePairKey(nid, nb)]) then
+                            blockedEdges[ed] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local mainNodes = {}
+    local nodes = mapData.nodes
+    local visited = {}
+    local bestSize = 0
+    local filterComponents = false
+    for startId, startNode in pairs(nodes) do
+        if not visited[startId] and startNode and startNode.pos then
+            local comp = {}
+            local stack = { startId }
+            visited[startId] = true
+            while #stack > 0 do
+                local id = table.remove(stack)
+                comp[#comp + 1] = id
+                local node = nodes[id]
+                if node and node.links then
+                    for nbId, link in pairs(node.links) do
+                        local driv = tonumber(link and link.drivability) or 0
+                        if driv >= 0.05 and (link.gatedRoad or link.gated
+                            or link.type == "private"
+                            or blockedPairs[M._edgePairKey(id, nbId)]) then
+                            filterComponents = true
+                        end
+                        if not visited[nbId] and nodes[nbId] and nodes[nbId].pos then
+                            if driv >= 0.05 and not (link.gatedRoad or link.gated
+                                or link.type == "private")
+                                and not blockedPairs[M._edgePairKey(id, nbId)] then
+                                visited[nbId] = true
+                                stack[#stack + 1] = nbId
+                            end
+                        end
+                    end
+                end
+            end
+            if #comp > bestSize then
+                bestSize = #comp
+                mainNodes = {}
+                for _, id in ipairs(comp) do mainNodes[id] = true end
+            end
+        end
+    end
+    local result = {
+        key = key,
+        blockedEdges = blockedEdges,
+        blockedPairs = blockedPairs,
+        mainNodes = mainNodes,
+        mainCount = bestSize,
+        filterComponents = filterComponents,
+    }
+    M._blockedGraphCache = result
+    return result
+end
+
+M._nodeAllowed = function(cg, nodeId)
+    if not cg or not cg.filterComponents or not cg.mainNodes
+        or (cg.mainCount or 0) == 0 then
+        return true
+    end
+    return cg.mainNodes[nodeId] == true
+end
+
+M._isOpenRoadLink = function(link, a, b, cg)
+    if not link then return false end
+    if (tonumber(link.drivability) or 0) < 0.05 then return false end
+    if link.gatedRoad or link.gated or link.type == "private" then return false end
+    if cg and cg.blockedPairs and cg.blockedPairs[M._edgePairKey(a, b)] then return false end
+    return true
+end
+
 -- Build the actual road route start -> finish with the game's route planner.
 -- Returns {{pos=vec3, dist=meters}, ...}, totalLength.
 local function buildRoutePath(startPos, fPos)
@@ -1326,8 +1590,31 @@ local function buildRoutePath(startPos, fPos)
                     rp:setRouteParams(nil, nil, nil, nil, nil, nil)
                 end
             end
-            rp:setupPathMulti({ startPos, fPos })
-            path = rp.path
+            local cg = M._blockedGraph and M._blockedGraph() or nil
+            local gp = map and map.getGraphpath and map.getGraphpath() or nil
+            local savedLens = nil
+            if gp and gp.graph and cg then
+                savedLens = {}
+                local seen = {}
+                for _, links in pairs(gp.graph) do
+                    for _, ed in pairs(links) do
+                        if ed and not seen[ed] then
+                            seen[ed] = true
+                            local gated = ed.gated and (ed.gated == true
+                                or (tonumber(ed.gated) or 0) > 0)
+                            if gated or cg.blockedEdges[ed] then
+                                savedLens[#savedLens + 1] = { ed = ed, len = ed.len }
+                                ed.len = (tonumber(ed.len) or 1e6) + 1e8
+                            end
+                        end
+                    end
+                end
+            end
+            local okRun = pcall(function() rp:setupPathMulti({ startPos, fPos }) end)
+            if savedLens then
+                for _, s in ipairs(savedLens) do s.ed.len = s.len end
+            end
+            if okRun then path = rp.path end
         end
     end)
     if not path or #path < 2 then return nil end
@@ -2486,11 +2773,14 @@ local function clearCheckpoints()
     currentCpIdx = 1
 end
 
-local function countDrivableLinks(node)
+local function countDrivableLinks(node, nodeId, cg)
     local n = 0
     if not node or not node.links then return 0 end
-    for _, link in pairs(node.links) do
-        if link and (link.drivability or 0) >= 0.35 then n = n + 1 end
+    for linkId, link in pairs(node.links) do
+        if link and (link.drivability or 0) >= 0.35
+            and M._isOpenRoadLink(link, nodeId, linkId, cg) then
+            n = n + 1
+        end
     end
     return n
 end
@@ -2502,8 +2792,10 @@ local function buildJunctionGrid(cellSize)
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
-        for _, node in pairs(mapData.nodes) do
-            if node.pos and countDrivableLinks(node) > 2 then
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        for nodeId, node in pairs(mapData.nodes) do
+            if node.pos and M._nodeAllowed(cg, nodeId)
+                and countDrivableLinks(node, nodeId, cg) > 2 then
                 local key = string.format("%d|%d",
                     math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
                 local list = grid[key]
@@ -2561,7 +2853,7 @@ local function checkpointScore(route, dist, junctionGrid, gridCell)
     -- Junction = very bad. Then take the sharpest turn in a long window
     -- ahead (220 m): at speed a checkpoint 70 m before a 90-degree corner is
     -- still a trap, because the driver only sees the turn after the trigger.
-    local score = isNearJunction(p, junctionGrid, gridCell, 30) and 1000 or 0
+    local score = isNearJunction(p, junctionGrid, gridCell, 60) and 1000 or 0
     local total = route[#route].dist or 0
     local worst = 0
     for d = math.max(0, dist - 20), math.min(total, dist + 220), 20 do
@@ -2624,9 +2916,10 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
-        for _, node in pairs(mapData.nodes) do
-            if node.pos then
-                local links = countDrivableLinks(node)
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        for nodeId, node in pairs(mapData.nodes) do
+            if node.pos and M._nodeAllowed(cg, nodeId) then
+                local links = countDrivableLinks(node, nodeId, cg)
                 if links > 0 then
                     local p = vec3(node.pos.x, node.pos.y, node.pos.z)
                     anyNodes[#anyNodes + 1] = p
@@ -3632,16 +3925,17 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
+        local cg = M._blockedGraph and M._blockedGraph() or nil
         local minDriv = preferDirt and 0.05 or 0.35
-        for _, node in pairs(mapData.nodes) do
-            if node.pos and node.links then
+        for nodeId, node in pairs(mapData.nodes) do
+            if node.pos and node.links and M._nodeAllowed(cg, nodeId) then
                 local hasDrivable = false
                 local hasDirt = false
                 local hasAsphalt = false
                 local neighborPos = nil
                 for linkId, link in pairs(node.links) do
                     local driv = (link and link.drivability) or 0
-                    if driv >= minDriv then
+                    if driv >= minDriv and M._isOpenRoadLink(link, nodeId, linkId, cg) then
                         hasDrivable = true
                         local isDirt = preferDirt and driv <= 0.75
                         local isAsphalt = preferAsphalt and driv > 0.75
@@ -3760,12 +4054,20 @@ function M._pickNearestRoad(origin, limit)
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
-        for _, node in pairs(mapData.nodes) do
-            if node.pos then
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        for nodeId, node in pairs(mapData.nodes) do
+            if node.pos and M._nodeAllowed(cg, nodeId) then
                 local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                 local item = { pos = pos, dist = pos:distance(origin), fallback = true }
                 remember(anyNode, item)
-                if node.links and next(node.links) then remember(linked, item) end
+                if node.links then
+                    for linkId, link in pairs(node.links) do
+                        if M._isOpenRoadLink(link, nodeId, linkId, cg) then
+                            remember(linked, item)
+                            break
+                        end
+                    end
+                end
             end
         end
     end)
@@ -3783,8 +4085,10 @@ function M._buildRoadGrid(cellSize)
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
-        for _, node in pairs(mapData.nodes) do
-            if node.pos and countDrivableLinks(node) > 0 then
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        for nodeId, node in pairs(mapData.nodes) do
+            if node.pos and M._nodeAllowed(cg, nodeId)
+                and countDrivableLinks(node, nodeId, cg) > 0 then
                 local key = string.format("%d|%d",
                     math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
                 local list = grid[key]
@@ -4225,9 +4529,10 @@ M.ke_pick_drag = function(rawData)
             return
         end
         local nodes = mapData.nodes
+        local cg = M._blockedGraph and M._blockedGraph() or nil
         local nodeIds = {}
         for id, node in pairs(nodes) do
-            if node and node.pos and node.links then
+            if node and node.pos and node.links and M._nodeAllowed(cg, id) then
                 nodeIds[#nodeIds + 1] = id
             end
         end
@@ -4252,7 +4557,7 @@ M.ke_pick_drag = function(rawData)
                 local list = {}
                 for nbId, link in pairs(node.links) do
                     local driv = (link and link.drivability) or 0
-                    if driv >= minDriv then
+                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
                         local nbPos = posOf(nbId)
                         if nbPos then list[#list + 1] = { id = nbId, pos = nbPos, driv = driv } end
                     end
@@ -6497,6 +6802,8 @@ end
 
 function M.onClientStartMission()
     local ok, err = pcall(function()
+        M._barrierPtsCache = nil
+        M._blockedGraphCache = nil
         local st = M._timeState
         if not st then return end
         st.synced, st.retries, st.retryAt = false, 0, 0
@@ -6510,6 +6817,8 @@ end
 -- alive into the next mission. Tear everything down here.
 function M.onClientEndMission()
     local ok, err = pcall(function()
+        M._barrierPtsCache = nil
+        M._blockedGraphCache = nil
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         clearMarkers()
