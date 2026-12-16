@@ -1567,16 +1567,25 @@ M._nodeHeightOk = function(cg, nodeId, node)
     if cache.bad[nodeId] then return false end
     if cache.ok[nodeId] then return true end
     local ok = true
-    local terrain = core_terrain and core_terrain.getTerrainHeight
-    if terrain then
-        local okH, h = pcall(function()
-            return terrain(vec3(node.pos.x, node.pos.y, 0))
-        end)
-        if okH and type(h) == "number" then
-            -- AI-only placeholder roads can sit at z=0 far below the terrain
-            -- (North Cascades road_east_end). Keep bridges/tunnels, drop those.
-            if math.abs(node.pos.z - h) > 300 then ok = false end
+    local h = nil
+    pcall(function()
+        local terrain = core_terrain
+        if not terrain and extensions then terrain = extensions.core_terrain end
+        if terrain and terrain.getTerrainHeight then
+            h = terrain.getTerrainHeight(vec3(node.pos.x, node.pos.y, 0))
         end
+    end)
+    if type(h) ~= "number" then
+        pcall(function()
+            if be and be.getSurfaceHeightBelow then
+                h = be:getSurfaceHeightBelow(vec3(node.pos.x, node.pos.y, 10000))
+            end
+        end)
+    end
+    if type(h) == "number" then
+        -- AI-only placeholder roads can sit at z=0 far below the terrain
+        -- (North Cascades road_east_end). Keep bridges/tunnels, drop those.
+        if math.abs(node.pos.z - h) > 300 then ok = false end
     end
     if ok then cache.ok[nodeId] = true else cache.bad[nodeId] = true end
     return ok
@@ -3903,6 +3912,32 @@ local function getOriginPos()
         if p and p.x then
             M._originSource = "camera"
             return vec3(p.x, p.y, p.z)
+        end
+    end
+    local okCam, camPos = pcall(function()
+        local cam = core_camera
+        if not cam and extensions then cam = extensions.core_camera end
+        return cam and cam.getPosition and cam.getPosition() or nil
+    end)
+    if okCam and camPos and camPos.x then
+        M._originSource = "camera"
+        return vec3(camPos.x, camPos.y, camPos.z)
+    end
+    -- Loading screen / no camera: still answer with a valid road node instead
+    -- of NONE so the server does not fall back to a stale finish point.
+    local mapData = map and map.getMap and map.getMap() or nil
+    if mapData and mapData.nodes then
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        local fallback = nil
+        for id, node in pairs(mapData.nodes) do
+            if node.pos and M._nodeAllowed(cg, id, node) then
+                fallback = vec3(node.pos.x, node.pos.y, node.pos.z)
+                break
+            end
+        end
+        if fallback then
+            M._originSource = "map"
+            return fallback
         end
     end
     M._originSource = "none"
