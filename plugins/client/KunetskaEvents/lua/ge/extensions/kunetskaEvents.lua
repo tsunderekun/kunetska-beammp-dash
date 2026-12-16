@@ -1554,7 +1554,38 @@ M._blockedGraph = function()
     return result
 end
 
-M._nodeAllowed = function(cg, nodeId)
+M._zCache = nil
+
+M._nodeHeightOk = function(cg, nodeId, node)
+    if not node or not node.pos then return false end
+    local cache = M._zCache
+    local key = (cg and cg.key) or ""
+    if not cache or cache.key ~= key then
+        cache = { key = key, ok = {}, bad = {} }
+        M._zCache = cache
+    end
+    if cache.bad[nodeId] then return false end
+    if cache.ok[nodeId] then return true end
+    local ok = true
+    local terrain = core_terrain and core_terrain.getTerrainHeight
+    if terrain then
+        local okH, h = pcall(function()
+            return terrain(vec3(node.pos.x, node.pos.y, 0))
+        end)
+        if okH and type(h) == "number" then
+            -- AI-only placeholder roads can sit at z=0 far below the terrain
+            -- (North Cascades road_east_end). Keep bridges/tunnels, drop those.
+            if math.abs(node.pos.z - h) > 300 then ok = false end
+        end
+    end
+    if ok then cache.ok[nodeId] = true else cache.bad[nodeId] = true end
+    return ok
+end
+
+M._nodeAllowed = function(cg, nodeId, node)
+    if node and not M._nodeHeightOk(cg, nodeId, node) then
+        return false
+    end
     if not cg or not cg.filterComponents or not cg.mainNodes
         or (cg.mainCount or 0) == 0 then
         return true
@@ -2794,7 +2825,7 @@ local function buildJunctionGrid(cellSize)
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and M._nodeAllowed(cg, nodeId)
+            if node.pos and M._nodeAllowed(cg, nodeId, node)
                 and countDrivableLinks(node, nodeId, cg) > 2 then
                 local key = string.format("%d|%d",
                     math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
@@ -2918,7 +2949,7 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and M._nodeAllowed(cg, nodeId) then
+            if node.pos and M._nodeAllowed(cg, nodeId, node) then
                 local links = countDrivableLinks(node, nodeId, cg)
                 if links > 0 then
                     local p = vec3(node.pos.x, node.pos.y, node.pos.z)
@@ -3928,7 +3959,7 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
         local cg = M._blockedGraph and M._blockedGraph() or nil
         local minDriv = preferDirt and 0.05 or 0.35
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and node.links and M._nodeAllowed(cg, nodeId) then
+            if node.pos and node.links and M._nodeAllowed(cg, nodeId, node) then
                 local hasDrivable = false
                 local hasDirt = false
                 local hasAsphalt = false
@@ -4056,7 +4087,7 @@ function M._pickNearestRoad(origin, limit)
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and M._nodeAllowed(cg, nodeId) then
+            if node.pos and M._nodeAllowed(cg, nodeId, node) then
                 local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                 local item = { pos = pos, dist = pos:distance(origin), fallback = true }
                 remember(anyNode, item)
@@ -4087,7 +4118,7 @@ function M._buildRoadGrid(cellSize)
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and M._nodeAllowed(cg, nodeId)
+            if node.pos and M._nodeAllowed(cg, nodeId, node)
                 and countDrivableLinks(node, nodeId, cg) > 0 then
                 local key = string.format("%d|%d",
                     math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
@@ -4532,7 +4563,7 @@ M.ke_pick_drag = function(rawData)
         local cg = M._blockedGraph and M._blockedGraph() or nil
         local nodeIds = {}
         for id, node in pairs(nodes) do
-            if node and node.pos and node.links and M._nodeAllowed(cg, id) then
+            if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
                 nodeIds[#nodeIds + 1] = id
             end
         end
@@ -6804,6 +6835,7 @@ function M.onClientStartMission()
     local ok, err = pcall(function()
         M._barrierPtsCache = nil
         M._blockedGraphCache = nil
+        M._zCache = nil
         local st = M._timeState
         if not st then return end
         st.synced, st.retries, st.retryAt = false, 0, 0
@@ -6819,6 +6851,7 @@ function M.onClientEndMission()
     local ok, err = pcall(function()
         M._barrierPtsCache = nil
         M._blockedGraphCache = nil
+        M._zCache = nil
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         clearMarkers()

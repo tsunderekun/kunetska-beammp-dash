@@ -183,6 +183,7 @@ local function reset()
   if M then
     M._barrierPtsCache = nil
     M._blockedGraphCache = nil
+    M._zCache = nil
   end
   if M and M._pickState then
     M._pickState.diagKey = ""
@@ -719,6 +720,18 @@ statics["b2"] = { shape = "art/shapes/objects/jerseybarrier_3m.dae", x = 50, y =
 statics["sign"] = { shape = "/assets/signs/road_blocked.dae", x = 10, y = 10, z = 0 }
 local ptsSeen = M._barrierPoints(mapData)
 report("barrier_scan_reads_static_shapes", #ptsSeen == 2, "pts=" .. #ptsSeen)
+
+-- Placeholder AI road nodes at z=0 under a 1400 m map are rejected, while
+-- grounded road nodes are accepted.
+reset()
+_G.core_terrain = { getTerrainHeight = function() return 1400 end }
+local zBad = M._nodeHeightOk({ key = "z-test" }, "low",
+  { pos = { x = 10, y = 20, z = 0 } })
+local zGood = M._nodeHeightOk({ key = "z-test" }, "ok",
+  { pos = { x = 10, y = 20, z = 1400 } })
+_G.core_terrain = nil
+report("height_filter_rejects_underground_ai_node", zBad == false and zGood == true,
+  tostring(zBad) .. "|" .. tostring(zGood))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
