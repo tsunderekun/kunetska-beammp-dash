@@ -56,7 +56,10 @@ secure_filename = safe_clean_filename
 # Mod archives that ship with the server/plugins.  They can be listed and
 # downloaded, but never toggled, deleted, restored or overwritten through the
 # dashboard.
-PROTECTED_MOD_FILES = frozenset({'beammp.zip', 'kunetskaevents.zip', 'kunetskamusic.zip'})
+PROTECTED_MOD_FILES = frozenset({
+    'beammp.zip', 'kunetskaevents.zip', 'kunetskamusic.zip',
+    'kunetskawinterstock.zip',
+})
 
 _TRUE_STRINGS = frozenset({'1', 'true', 'on', 'yes'})
 
@@ -2037,6 +2040,10 @@ def api_maps_set():
         if scheduled:
             cancel_server_restart(scheduled.get('token'))
         return jsonify({'error': 'Не удалось записать карту в ServerConfig.toml'}), 500
+    try:
+        _sync_events_winter_settings()
+    except Exception:
+        app.logger.exception('Failed to sync winter_tires after map change')
     # A finish picked on map A is meaningless on map B: the coordinates point
     # somewhere hundreds of metres in the air there and the race cannot be
     # finished. Dropping the saved point with the map change keeps maps apart.
@@ -3831,14 +3838,124 @@ def _merge_vanilla_config_overlay(overlay, model, v_data, zip_name):
             current['transmission'] = transmission
 
 
+def _zip_config_pack_marker(z, names):
+    """Return the parsed ke_config_pack.json marker, or None for a plain zip.
+
+    The marker sits in the archive root.  Config-pack zips (for example
+    KunetskaWinterStock.zip / KunetskaWinterMods.zip) ship only configs and
+    info files; they extend an existing vehicle instead of becoming a new mod.
+    """
+    for name in names:
+        parts = [part for part in name.replace('\\', '/').split('/') if part]
+        if len(parts) != 1 or parts[0].lower() != 'ke_config_pack.json':
+            continue
+        try:
+            raw = z.read(name).decode('utf-8', errors='ignore')
+        except Exception:
+            return {'kind': 'ke_config_pack'}
+        marker = _json_loads_tolerant(raw)
+        if isinstance(marker, dict):
+            kind = str(marker.get('kind') or '').strip().lower()
+            if kind and kind != 'ke_config_pack':
+                return None
+            return marker
+        # Presence of the root marker is enough even if it is slightly broken.
+        return {'kind': 'ke_config_pack'}
+    return None
+
+
+def _merge_mod_config_pack_pending(pending, model, v_data, zip_name):
+    """Accumulate config-pack data for a non-stock model until all zips are read."""
+    key = model.lower()
+    entry = pending.get(key)
+    if entry is None:
+        entry = {
+            'model': model,
+            'zips': [],
+            'pcs': set(),
+            'config_power_info': {},
+            'config_transmission': {},
+        }
+        pending[key] = entry
+    if zip_name not in entry['zips']:
+        entry['zips'].append(zip_name)
+    entry['pcs'].update(v_data.get('pcs') or ())
+    for cfg_name, hp in (v_data.get('config_power_info') or {}).items():
+        if hp and cfg_name not in entry['config_power_info']:
+            entry['config_power_info'][cfg_name] = hp
+    for cfg_name, transmission in (v_data.get('config_transmission') or {}).items():
+        if transmission and cfg_name not in entry['config_transmission']:
+            entry['config_transmission'][cfg_name] = transmission
+
+
+def _merge_mod_config_pack(mod_entry, pack):
+    """Merge a config pack into an existing active mod entry (same model)."""
+    configs = list(mod_entry.get('configs') or [])
+    seen = set(configs)
+    pack_pcs = sorted(pack.get('pcs') or ())
+    for cfg_name in pack_pcs:
+        if cfg_name and cfg_name not in seen:
+            configs.append(cfg_name)
+            seen.add(cfg_name)
+    configs.sort()
+    info_power = pack.get('config_power_info') or {}
+    info_transmission = pack.get('config_transmission') or {}
+    config_power = dict(mod_entry.get('config_power') or {})
+    for cfg_name in pack_pcs:
+        if not cfg_name:
+            continue
+        if cfg_name in info_power and info_power[cfg_name]:
+            config_power[cfg_name] = info_power[cfg_name]
+            continue
+        hp = _config_power_hp(cfg_name)
+        if hp and cfg_name not in config_power:
+            config_power[cfg_name] = hp
+    for cfg_name, hp in info_power.items():
+        if hp:
+            config_power[cfg_name] = hp
+    config_transmission = dict(mod_entry.get('config_transmission') or {})
+    for cfg_name, transmission in info_transmission.items():
+        if transmission:
+            config_transmission[cfg_name] = transmission
+
+    old_power_hp = mod_entry.get('power_hp')
+    old_power_source = mod_entry.get('power_source')
+    values = [hp for hp in config_power.values() if hp]
+    if info_power:
+        candidates = [hp for hp in info_power.values() if hp]
+        if old_power_source in ('info', 'info_config') and old_power_hp:
+            candidates.append(old_power_hp)
+        if candidates:
+            mod_entry['power_hp'] = max(candidates)
+            mod_entry['power_source'] = 'info_config'
+    elif old_power_source in ('info', 'info_config') and old_power_hp:
+        if values:
+            mod_entry['power_hp'] = max([old_power_hp] + values)
+        mod_entry['power_source'] = old_power_source
+    elif values:
+        mod_entry['power_hp'] = max(values)
+        mod_entry['power_source'] = old_power_source or 'config_name'
+
+    mod_entry['configs'] = configs
+    mod_entry['config_count'] = len(configs)
+    mod_entry['config_power'] = config_power
+    mod_entry['config_transmission'] = config_transmission
+    mod_entry['power_min_hp'] = min(values) if values else None
+    mod_entry['power_max_hp'] = max(values) if values else None
+
+
 def _scan_modded_vehicles_uncached():
     """Return (mod_vehicles, vanilla_config_overlay) from the active zips.
 
     Folders named after a curated stock model never become a mod entry: their
-    configs land in the overlay so the stock car can offer them.
+    configs land in the overlay so the stock car can offer them.  Config-pack
+    zips with ke_config_pack.json also extend an existing non-stock mod by
+    model name instead of creating a zip::model duplicate; that merge runs
+    after all zips are read so archive alphabetical order does not matter.
     """
     results = []
     overlay = {}
+    pending_mod_packs = {}
     if not os.path.exists(MODS_DIR):
         return results, overlay
     for fname in sorted(os.listdir(MODS_DIR)):
@@ -3847,8 +3964,10 @@ def _scan_modded_vehicles_uncached():
         fpath = os.path.join(MODS_DIR, fname)
         try:
             with zipfile.ZipFile(fpath, 'r') as z:
+                names = z.namelist()
+                is_config_pack = _zip_config_pack_marker(z, names) is not None
                 vehicles = {}
-                for n in z.namelist():
+                for n in names:
                     parts = n.split('/')
                     if len(parts) >= 3 and parts[0].lower() == 'vehicles' and parts[1]:
                         v = parts[1]
@@ -3903,6 +4022,12 @@ def _scan_modded_vehicles_uncached():
                         # creating a zip::model duplicate.
                         _merge_vanilla_config_overlay(overlay, v_model, v_data, fname)
                         continue
+                    if is_config_pack:
+                        # Config pack for a modded model: wait until every zip
+                        # is read, then merge into the real mod entry (if any).
+                        _merge_mod_config_pack_pending(
+                            pending_mod_packs, v_model, v_data, fname)
+                        continue
                     if not v_data['has_info'] and not (v_data['has_root_jbeam'] and len(v_data['pcs']) > 0 and v_model.lower() not in vanilla_keys):
                         continue
                     v_type = (v_data['type'] or '').lower()
@@ -3945,6 +4070,7 @@ def _scan_modded_vehicles_uncached():
                         'configs': configs,
                         'config_count': len(configs),
                         'config_power': config_power,
+                        'config_transmission': dict(v_data.get('config_transmission') or {}),
                         'power_hp': power_hp,
                         'power_min_hp': min(config_power.values()) if config_power else None,
                         'power_max_hp': max(config_power.values()) if config_power else None,
@@ -3952,6 +4078,16 @@ def _scan_modded_vehicles_uncached():
                     })
         except Exception:
             continue
+    for model_key in sorted(pending_mod_packs):
+        pack = pending_mod_packs[model_key]
+        target = next(
+            (mv for mv in results if str(mv.get('model') or '').lower() == model_key),
+            None)
+        if target is None:
+            # No active mod ships this model: ignore the pack configs rather
+            # than inventing a standalone mod that only has winter configs.
+            continue
+        _merge_mod_config_pack(target, pack)
     return results, overlay
 
 def _sanitize_vehicle_classes(value):
@@ -4205,6 +4341,23 @@ def load_events_pool_config():
 
 EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
 
+# Maps that run in winter mode (snow/ice): KunetskaEvents enables winter tyres
+# via winter_tires=1 in settings.txt.  Extend this set when more snow maps are
+# added.
+EVENTS_WINTER_MAP_PATHS = frozenset({'/levels/snowy_mountain/info.json'})
+
+
+def _events_map_is_winter():
+    try:
+        map_path = str(get_server_config().get('Map', '') or '').strip()
+    except Exception:
+        map_path = ''
+    return map_path in EVENTS_WINTER_MAP_PATHS
+
+
+def _events_winter_tires_line():
+    return f"winter_tires={'1' if _events_map_is_winter() else '0'}"
+
 
 def _sanitize_language(value):
     """Only ru/en are persisted; unknown or missing values mean English."""
@@ -4301,8 +4454,59 @@ def write_events_settings_file(cfg):
         f"powerup_mode={_safe_choice(cfg.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)}",
         f"finish_radius={radius}",
         f"language={_sanitize_language(cfg.get('language'))}",
+        _events_winter_tires_line(),
     ]
     _atomic_write_text(EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
+
+
+def _update_events_settings_file_key(key, value):
+    """Replace one key in an existing settings.txt without touching the rest."""
+    try:
+        with open(EVENTS_SETTINGS_PATH, 'r', encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return False
+    out = []
+    found = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith('#') and '=' in stripped:
+            line_key, _, _rest = stripped.partition('=')
+            if line_key.strip() == key:
+                if not found:
+                    out.append(f'{key}={value}')
+                    found = True
+                continue
+        out.append(line)
+    if not found:
+        out.append(f'{key}={value}')
+    try:
+        _atomic_write_text(EVENTS_SETTINGS_PATH, '\n'.join(out) + '\n')
+    except OSError:
+        return False
+    return True
+
+
+def _sync_events_winter_settings():
+    """Refresh winter_tires in settings.txt after the active map changed.
+
+    When pool_config.json exists, rewrite settings.txt from it (same path as a
+    pool save, so every key stays consistent).  Otherwise patch only the
+    winter_tires line of an existing settings.txt; a server without any KE
+    files is left untouched.
+    """
+    value = '1' if _events_map_is_winter() else '0'
+    if os.path.isfile(EVENTS_POOL_CFG_PATH):
+        try:
+            cfg, _vehicles = load_events_pool_config()
+            if isinstance(cfg, dict):
+                write_events_settings_file(cfg)
+                return True
+        except Exception:
+            app.logger.exception('winter settings sync via pool config failed')
+    if os.path.isfile(EVENTS_SETTINGS_PATH):
+        return _update_events_settings_file_key('winter_tires', value)
+    return False
 
 def _sanitize_fun_config(data):
     if not isinstance(data, dict):

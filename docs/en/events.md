@@ -50,6 +50,10 @@ The pool consists of mod cars in `Resources/Client/*.zip` and 42 stock vehicles,
 
 If an active zip mod adds configs to a stock model (`vehicles/<model>/*.pc`), they join that car's pool entry instead of becoming a duplicate mod. Power and transmission come from the mod's `info_<config>.json`; without data the usual filter rules apply.
 
+### Winter tyres
+
+Two config packs cover winter maps: `KunetskaWinterStock.zip` (protected system mod with `ke_winter_*` winter configs for stock models and stock-model overlays plus `ke_winter_*` tire parts with stronger grip) and `KunetskaWinterMods.zip` (winter configs for server modded models). They live in `plugins/client/winter/` and are built with `scripts/build_winter_packs.py --game-dir <BeamNG> --client-dir <Resources/Client> --out-dir <dir>`. Winter mode currently applies to `/levels/snowy_mountain/info.json`: the dashboard writes `winter_tires=1` to `settings.txt`, the server picks only `ke_winter_*` configs, and they are hidden on normal maps. Config-pack mods with `ke_config_pack.json` merge into existing models instead of creating duplicates.
+
 Dashboard filters:
 
 - class: passenger cars, pickups and vans, trucks, buses, SUVs, other;

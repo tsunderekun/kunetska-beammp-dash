@@ -188,6 +188,7 @@ local state = {
     race_next_slot = 0,     -- next free grid slot index during countdown
     random_start = true,
     bomzh_filter = true,
+    winter_tires = false,
     collision_mode = "off",
     collision_both = true,
     countdown_sec = 10,
@@ -716,7 +717,7 @@ writeStateJson = function()
             tonumber(botRacer.count) or 0, tonumber(botRacer.nextId) or 0)
     end
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
             '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
         jsonEscape(state.phase),
@@ -732,6 +733,7 @@ writeStateJson = function()
         jsonEscape(state.car_model),
         jsonEscape(state.car_name),
         jsonEscape(state.car_config),
+        tostring(state.winter_tires == true),
         tostring(state.allow_repair),
         state.countdown_left or 0,
         elapsed,
@@ -851,6 +853,7 @@ end
 
 local function loadSettings()
     state.reset_limit = 2
+    state.winter_tires = false
     local f = io.open(SETTINGS_FILE, "r")
     if not f then return end
     for line in f:lines() do
@@ -868,6 +871,7 @@ local function loadSettings()
             elseif k == "repair_mode" then state.repair_mode = v
             elseif k == "random_start" then state.random_start = (v == "1")
             elseif k == "bomzh_filter" then state.bomzh_filter = (v == "1")
+            elseif k == "winter_tires" then state.winter_tires = (v == "1")
             elseif k == "collision_mode" then state.collision_mode = v
             elseif k == "collision_both" then state.collision_both = (v == "1")
             elseif k == "countdown_sec" then state.countdown_sec = tonumber(v) or 10
@@ -1002,17 +1006,48 @@ local function isBadModConfig(c)
     return false
 end
 
+-- Winter map support: configs generated for winter start with ke_winter_.
+-- In winter mode prefer those configs; off-season hide them. If a filter
+-- would leave nothing, fall back to the unfiltered list so a race still starts.
+local function seasonConfigCandidates(configs, winter, useBomzh)
+    local source = {}
+    for _, c in ipairs(configs or {}) do
+        if not (useBomzh and isBadModConfig(c)) then
+            source[#source + 1] = c
+        end
+    end
+    if #source == 0 and configs and #configs > 0 then
+        for _, c in ipairs(configs) do source[#source + 1] = c end
+    end
+    local winterOnly, normalOnly = {}, {}
+    for _, c in ipairs(source) do
+        if tostring(c or ""):lower():sub(1, 10) == "ke_winter_" then
+            winterOnly[#winterOnly + 1] = c
+        else
+            normalOnly[#normalOnly + 1] = c
+        end
+    end
+    if winter then
+        if #winterOnly > 0 then return winterOnly end
+    elseif #normalOnly > 0 then
+        return normalOnly
+    end
+    return source
+end
+
 local function pickRandomCar()
     local pool = loadPool()
     if not pool or #pool == 0 then return nil end
     math.randomseed(os.time() + tickCounter * 31)
+    local winter = state.winter_tires == true
     if state.race_format == "rally" then
         local surface = state.rally_surface or "gravel"
         local options, fallback = {}, {}
         for _, entry in ipairs(pool) do
             local modelLow = tostring(entry.model or ""):lower()
             local nameLow = tostring(entry.name or ""):lower()
-            for _, c in ipairs(entry.configs or {}) do
+            local cfgs = seasonConfigCandidates(entry.configs, winter, false)
+            for _, c in ipairs(cfgs) do
                 local cLow = tostring(c):lower()
                 if cLow:find("rally", 1, true) or modelLow:find("rally", 1, true) or nameLow:find("rally", 1, true) then
                     local item = { entry = entry, cfg = c }
@@ -1034,21 +1069,29 @@ local function pickRandomCar()
             return pick.entry.model, pick.entry.name, pick.cfg, seed
         end
     end
-    local entry = pool[math.random(1, #pool)]
-    local cfg = "__random__"
-    if entry.configs and #entry.configs > 0 then
-        local candidates = entry.configs
-        if state.bomzh_filter then
-            local filtered = {}
-            for _, c in ipairs(entry.configs) do
-                if not isBadModConfig(c) then
-                    filtered[#filtered + 1] = c
-                end
-            end
-            if #filtered > 0 then
-                candidates = filtered
+    -- Prefer models that actually have a config for the current season; fall
+    -- back to the whole pool when none do.
+    local eligible = {}
+    for _, item in ipairs(pool) do
+        local hasSeason = false
+        for _, c in ipairs(item.configs or {}) do
+            local isWinter = tostring(c or ""):lower():sub(1, 10) == "ke_winter_"
+            if isWinter == winter then
+                hasSeason = true
+                break
             end
         end
+        if hasSeason then eligible[#eligible + 1] = item end
+    end
+    local entry
+    if #eligible > 0 then
+        entry = eligible[math.random(1, #eligible)]
+    else
+        entry = pool[math.random(1, #pool)]
+    end
+    local cfg = "__random__"
+    if entry.configs and #entry.configs > 0 then
+        local candidates = seasonConfigCandidates(entry.configs, winter, state.bomzh_filter)
         cfg = candidates[math.random(1, #candidates)]
     end
     local seed = math.random(1, 999999)
@@ -4998,6 +5041,9 @@ local function processCommandLine(line)
     elseif line:match("^SET_BOMZH_FILTER|([01])") then
         local bf = line:match("^SET_BOMZH_FILTER|([01])")
         state.bomzh_filter = (bf == "1")
+    elseif line:match("^SET_WINTER_TIRES|[01]$") then
+        state.winter_tires = (line:match("^SET_WINTER_TIRES|([01])$") == "1")
+        writeStateJson()
     elseif line:match("^ADD_RADAR|") then
         local parts = {}
         for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end

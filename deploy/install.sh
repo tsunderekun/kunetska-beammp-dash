@@ -130,6 +130,13 @@ PY
   mv "$CLIENT_ZIP_TMP" "$CLIENT_ZIP"
 )
 
+# Optional prebuilt winter config packs (stock system pack + modded models).
+for winter_zip in KunetskaWinterStock.zip KunetskaWinterMods.zip; do
+  if [ -f "$REPO_DIR/plugins/client/winter/$winter_zip" ]; then
+    cp "$REPO_DIR/plugins/client/winter/$winter_zip" "$BEAMMP_DIR/Resources/Client/$winter_zip"
+  fi
+done
+
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."
 SUDOERS_FILE="/etc/sudoers.d/beammp-dashboard"
 echo "$USER_NAME ALL=(ALL) NOPASSWD: /bin/systemctl start $BEAMMP_SERVICE, /bin/systemctl stop $BEAMMP_SERVICE, /bin/systemctl restart $BEAMMP_SERVICE, /usr/bin/systemctl start $BEAMMP_SERVICE, /usr/bin/systemctl stop $BEAMMP_SERVICE, /usr/bin/systemctl restart $BEAMMP_SERVICE" | sudo tee "$SUDOERS_FILE" >/dev/null

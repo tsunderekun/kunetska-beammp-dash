@@ -1,0 +1,1659 @@
+#!/usr/bin/env python3
+"""Build winter tyre config packs for BeamNG 0.41 / BeamMP.
+
+The generator reads stock BeamNG vehicle packs and the active client mods,
+then produces two zip packs:
+
+* ``KunetskaWinterStock.zip`` - winter configs for stock models plus winter
+  tyre part definitions under ``vehicles/common/...``;
+* ``KunetskaWinterMods.zip`` - winter configs for non-stock (mod) models.
+
+Each pack has a root ``ke_config_pack.json`` marker::
+
+    {"schema": 1, "kind": "ke_config_pack", "target": "stock"}
+
+A winter config is written next to the original config as
+``ke_winter_<config>.pc``.  Only the values of part slots whose key starts
+with ``tire_`` are rewritten to ``ke_winter_<original_part>``; the rest of
+the ``.pc`` text, including formatting, is kept byte-for-byte.  When the
+source model has ``info_<config>.json``, it is copied unchanged as
+``info_ke_winter_<config>.json`` for the dashboard power/transmission
+filters.
+
+Winter tyre parts are built by copying the original jbeam part under the new
+name ``ke_winter_<original>`` and replacing the grip coefficients listed in
+``WINTER_TIRE_COEFS`` below.  Use ``--tire-overrides`` (inline JSON or a path
+to a JSON file) to tweak one or all tyres for a single build, for example::
+
+    {
+      "*": {"frictionCoef": 1.50},
+      "tire_F_165_70_13_standard": {"treadCoef": 1.0}
+    }
+
+The short form ``{"frictionCoef": 1.5}`` is treated as global overrides too.
+
+Usage::
+
+    python scripts/build_winter_packs.py \\
+        --game-dir "D:/SteamLibrary/steamapps/common/BeamNG.drive" \\
+        --client-dir "D:/BeamMP/Resources/Client" \\
+        --out-dir dist/winter
+"""
+
+import argparse
+import ast
+import json
+import math
+import os
+import posixpath
+import re
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# Tunables
+# ---------------------------------------------------------------------------
+
+WINTER_TIRE_COEFS = {
+    "frictionCoef": 1.45,
+    "slidingFrictionCoef": 1.35,
+    "treadCoef": 0.95,
+    "noLoadCoef": 1.35,
+    "fullLoadCoef": 0.6,
+    "softnessCoef": 0.75,
+}
+
+WINTER_PREFIX = "ke_winter_"
+STOCK_PACK_NAME = "KunetskaWinterStock.zip"
+MODS_PACK_NAME = "KunetskaWinterMods.zip"
+PACK_MARKER_NAME = "ke_config_pack.json"
+PACK_SCHEMA = 1
+PACK_KIND = "ke_config_pack"
+
+# Client zips that must never be treated as vehicle content.  The winter
+# packs themselves are skipped too so re-running the generator with its
+# output directory feeding the client dir cannot double-prefix parts.
+IGNORED_ZIP_NAMES = {"kunetskaevents.zip", "kunetskamusic.zip"}
+IGNORED_ZIP_PREFIXES = ("kunetskawinter",)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DASHBOARD_APP = REPO_ROOT / "dashboard" / "app.py"
+
+
+class BuildError(RuntimeError):
+    """Raised when the input cannot be processed safely."""
+
+
+# ---------------------------------------------------------------------------
+# Tolerant text scanning (comments / trailing commas / missing commas)
+# ---------------------------------------------------------------------------
+
+def mask_comments(text):
+    """Return ``text`` with // and /* */ comments replaced by spaces.
+
+    String literals are left intact and the returned string always has the
+    exact same length/offsets as the input.
+    """
+    out = list(text)
+    i = 0
+    n = len(text)
+    in_str = False
+    esc = False
+    while i < n:
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            i += 1
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            out[i] = " "
+            out[i + 1] = " "
+            i += 2
+            while i < n and text[i] not in "\r\n":
+                out[i] = " "
+                i += 1
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            out[i] = " "
+            out[i + 1] = " "
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] not in "\r\n":
+                    out[i] = " "
+                i += 1
+            if i + 1 < n:
+                out[i] = " "
+                out[i + 1] = " "
+                i += 2
+            else:
+                i = n
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _skip_ws(text, i, end=None):
+    if end is None:
+        end = len(text)
+    while i < end and (text[i].isspace() or text[i] == "\ufeff"):
+        i += 1
+    return i
+
+
+def _skip_string(text, i, end):
+    """Return index one past the closing quote of a string starting at i."""
+    if i >= end or text[i] != '"':
+        raise BuildError(f"expected string at offset {i}")
+    i += 1
+    while i < end:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == '"':
+            return i + 1
+        i += 1
+    raise BuildError("unterminated string literal")
+
+
+def _decode_string(text, i, end):
+    after = _skip_string(text, i, end)
+    raw = text[i:after]
+    try:
+        return json.loads(raw), after
+    except Exception as exc:
+        raise BuildError(f"bad string literal at offset {i}: {exc}") from exc
+
+
+def _find_matching(masked, open_idx, open_ch, close_ch):
+    depth = 0
+    i = open_idx
+    n = len(masked)
+    while i < n:
+        c = masked[i]
+        if c == '"':
+            i = _skip_string(masked, i, n)
+            continue
+        if c == open_ch:
+            depth += 1
+        elif c == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise BuildError(f"unbalanced {open_ch!r} starting at offset {open_idx}")
+
+
+def _skip_value(masked, i, end):
+    """Return one past the end of a value starting at i."""
+    if i >= end:
+        return i
+    c = masked[i]
+    if c == '"':
+        return _skip_string(masked, i, end)
+    if c == "{":
+        return _find_matching(masked, i, "{", "}") + 1
+    if c == "[":
+        return _find_matching(masked, i, "[", "]") + 1
+    j = i
+    while j < end and masked[j] not in ",}]" and not masked[j].isspace():
+        j += 1
+    return j
+
+
+def iterate_object_members(masked, open_idx, close_idx):
+    """Yield (key, value_start, value_end) for direct members of an object.
+
+    ``open_idx`` points at ``{`` and ``close_idx`` at its matching ``}``.
+    The scanner tolerates trailing commas and missing commas between members
+    (both occur in BeamNG jbeam files).
+    """
+    i = open_idx + 1
+    end = close_idx
+    while i < end:
+        i = _skip_ws(masked, i, end)
+        if i >= end:
+            break
+        if masked[i] == ",":
+            i += 1
+            continue
+        if masked[i] != '"':
+            # Ignore stray tokens rather than failing the whole archive scan.
+            i += 1
+            continue
+        try:
+            key, after_key = _decode_string(masked, i, end)
+        except BuildError:
+            i += 1
+            continue
+        j = _skip_ws(masked, after_key, end)
+        if j < end and masked[j] == ":":
+            j += 1
+            j = _skip_ws(masked, j, end)
+        else:
+            i = after_key
+            continue
+        if j >= end:
+            break
+        value_start = j
+        try:
+            value_end = _skip_value(masked, j, end)
+        except BuildError:
+            break
+        if value_end <= value_start:
+            break
+        yield key, value_start, value_end
+        i = value_end
+
+
+def _clean_tolerant_json(raw, context):
+    """Strip comments/trailing commas outside strings and parse JSON."""
+    if not isinstance(raw, str):
+        raise BuildError(f"{context}: expected text input")
+    masked = mask_comments(raw)
+    out = []
+    i = 0
+    n = len(masked)
+    in_str = False
+    esc = False
+    while i < n:
+        c = masked[i]
+        if in_str:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+            continue
+        if c == ",":
+            j = i + 1
+            while j < n and masked[j].isspace():
+                j += 1
+            if j < n and masked[j] in "}]":
+                i += 1
+                continue
+        out.append(c)
+        i += 1
+    cleaned = "".join(out).lstrip("\ufeff")
+    try:
+        return json.loads(cleaned)
+    except Exception as exc:
+        raise BuildError(f"{context}: cannot parse JSON: {exc}") from exc
+
+
+def _root_object_span(masked, context):
+    start = _skip_ws(masked, 0)
+    if start >= len(masked) or masked[start] != "{":
+        raise BuildError(f"{context}: expected a top-level JSON object")
+    end = _find_matching(masked, start, "{", "}")
+    return start, end
+
+
+# ---------------------------------------------------------------------------
+# .pc handling
+# ---------------------------------------------------------------------------
+
+def _locate_pc_parts(text, context):
+    """Return (masked, container_open_idx, container_close_idx) for a .pc.
+
+    Modern configs wrap part slots in a top-level ``"parts"`` object.  Older
+    stock configs (for example some Gavril D-Series configs) are a flat map
+    of part slots at the root; both layouts are supported.
+    """
+    masked = mask_comments(text)
+    try:
+        open_idx, close_idx = _root_object_span(masked, context)
+    except BuildError as exc:
+        raise BuildError(f"{context}: {exc}") from exc
+    found_parts = False
+    for key, value_start, value_end in iterate_object_members(
+        masked, open_idx, close_idx
+    ):
+        if key == "parts":
+            found_parts = True
+            if value_start >= len(masked) or masked[value_start] != "{":
+                raise BuildError(f"{context}: .pc 'parts' is not an object")
+            return masked, value_start, value_end - 1
+    if found_parts:
+        raise BuildError(f"{context}: cannot locate .pc 'parts' object")
+    # Legacy flat config: root members are part slots.
+    return masked, open_idx, close_idx
+
+
+def collect_pc_slots(text, context="config.pc"):
+    """Return [(slot, value, value_start, value_end), ...] for all string slots.
+
+    Non-string entries are skipped, except that legacy ``tire_*`` slots are
+    still validated strictly so broken configs fail loudly.
+    """
+    masked, parts_open, parts_close = _locate_pc_parts(text, context)
+    slots = []
+    for key, value_start, value_end in iterate_object_members(
+        masked, parts_open, parts_close
+    ):
+        raw_value = text[value_start:value_end]
+        if not raw_value.startswith('"'):
+            if key.startswith("tire_"):
+                raise BuildError(
+                    f"{context}: tire slot {key!r} is not a string literal"
+                )
+            continue
+        try:
+            value = json.loads(raw_value)
+        except Exception as exc:
+            if key.startswith("tire_"):
+                raise BuildError(
+                    f"{context}: cannot parse tire slot {key!r}: {exc}"
+                ) from exc
+            continue
+        if not isinstance(value, str):
+            if key.startswith("tire_"):
+                raise BuildError(f"{context}: tire slot {key!r} is not a string")
+            continue
+        slots.append((key, value, value_start, value_end))
+    return slots
+
+
+def _collect_pc_tire_slots(text, context):
+    """Backward-compatible helper: only slots whose key starts with tire_."""
+    return [
+        entry for entry in collect_pc_slots(text, context)
+        if entry[0].startswith("tire_")
+    ]
+
+
+def inject_pc_slots(text, context, additions):
+    """Append explicit part slots to a .pc ``parts``/root object.
+
+    ``additions`` is an iterable of (slot_name, value) pairs.  Existing slots
+    are never overwritten; the rest of the file text is preserved.  Returns
+    (new_text, inserted_items).
+    """
+    items = []
+    seen = set()
+    if additions:
+        existing = {slot for slot, _v, _s, _e in collect_pc_slots(text, context)}
+        for slot, value in additions:
+            if not slot or not value:
+                continue
+            if slot in existing or slot in seen:
+                continue
+            seen.add(slot)
+            items.append((slot, value))
+    if not items:
+        return text, []
+
+    masked, _parts_open, parts_close = _locate_pc_parts(text, context)
+    before = masked[:parts_close]
+    j = len(before) - 1
+    while j >= 0 and before[j].isspace():
+        j -= 1
+    last_char = before[j] if j >= 0 else "{"
+
+    line_start = text.rfind("\n", 0, parts_close)
+    closing_indent = ""
+    if line_start != -1:
+        candidate = text[line_start + 1:parts_close]
+        if not candidate.strip():
+            closing_indent = candidate
+    indent = closing_indent + "  " if closing_indent else "  "
+    body = ",\n".join(
+        f'{indent}"{slot}": {json.dumps(value, ensure_ascii=False)}'
+        for slot, value in items
+    )
+    prefix = "" if last_char in ("{", ",") else ","
+    trailing = text[j + 1:parts_close] if j >= 0 else ""
+    if not trailing.strip():
+        # No trailing comment: splice cleanly after the last token and keep
+        # the original closing-brace indentation.
+        new_text = (
+            text[:j + 1] + prefix + "\n" + body + trailing
+            + text[parts_close:]
+        )
+    else:
+        insertion = prefix + "\n" + body + "\n"
+        new_text = text[:parts_close] + insertion + text[parts_close:]
+    check = {
+        slot: value for slot, value, _s, _e
+        in collect_pc_slots(new_text, context + " (after slot injection)")
+    }
+    for slot, value in items:
+        if check.get(slot) != value:
+            raise BuildError(
+                f"{context}: failed to inject nested tire slot {slot!r}"
+            )
+    return new_text, items
+
+
+def transform_pc(text, context="config.pc", tire_parts=None):
+    """Return (new_text, [(slot, original_part), ...]) for one .pc file.
+
+    When ``tire_parts`` is given (a collection of original tire part names
+    resolved from jbeam definitions), every slot whose value is one of those
+    parts is rewritten to ``ke_winter_<part>``.  When it is omitted the legacy
+    fallback only follows slot keys starting with ``tire_``.
+
+    The text outside the rewritten value strings is preserved exactly.
+    BeamNG's .pc loader is lenient (comments, trailing commas and even missing
+    commas in unrelated blocks like ``vars``), so the file is scanned
+    structurally instead of parsed as strict JSON.
+    """
+    slots = collect_pc_slots(text, context)
+    if tire_parts is None:
+        tire_set = None
+    elif isinstance(tire_parts, (set, frozenset, dict)):
+        tire_set = set(tire_parts)
+    else:
+        tire_set = set(tire_parts)
+
+    expected = {}
+    edits = []
+    refs = []
+    for slot, original, value_start, value_end in slots:
+        if not original:
+            continue
+        if tire_set is None:
+            is_tire = slot.startswith("tire_")
+        else:
+            is_tire = (original in tire_set
+                       or original.startswith(WINTER_PREFIX))
+        if not is_tire:
+            continue
+        if original.startswith(WINTER_PREFIX):
+            new_value = original
+            expected[slot] = original
+        else:
+            new_value = WINTER_PREFIX + original
+            expected[slot] = new_value
+            refs.append((slot, original))
+            edits.append(
+                (value_start, value_end,
+                 json.dumps(new_value, ensure_ascii=False))
+            )
+
+    # Apply edits from the end so earlier offsets stay valid.
+    new_text = text
+    for start, end, replacement in sorted(edits, key=lambda e: e[0], reverse=True):
+        new_text = new_text[:start] + replacement + new_text[end:]
+
+    # Sanity check: the rewritten file must still expose the expected tire
+    # references.  Never hand back a silently broken config.
+    check_slots = {
+        slot: value for slot, value, _s, _e
+        in collect_pc_slots(new_text, context + " (after rewrite)")
+    }
+    for slot, value in expected.items():
+        if check_slots.get(slot) != value:
+            raise BuildError(
+                f"{context}: tire slot {slot!r} rewrite mismatch "
+                f"({check_slots.get(slot)!r} != {value!r})"
+            )
+    return new_text, refs
+
+
+# ---------------------------------------------------------------------------
+# jbeam handling
+# ---------------------------------------------------------------------------
+
+def extract_jbeam_parts(text, wanted=None):
+    """Yield (part_name, block_text) for top-level jbeam part objects.
+
+    ``block_text`` is the exact ``{...}`` slice from the source, so slot types
+    and meshes stay untouched.  Comments and multiple parts per file are
+    supported.  If ``wanted`` is given, only those part names are returned.
+    """
+    masked = mask_comments(text)
+    n = len(masked)
+    i = _skip_ws(masked, 0)
+    while i < n and masked[i] == ",":
+        i = _skip_ws(masked, i + 1)
+    if i >= n:
+        return
+    while i < n:
+        if masked[i] != "{":
+            raise BuildError(
+                f"unexpected character {masked[i]!r} at top level (offset {i})"
+            )
+        end = _find_matching(masked, i, "{", "}")
+        for key, value_start, value_end in iterate_object_members(
+            masked, i, end
+        ):
+            if wanted is not None and key not in wanted:
+                continue
+            if value_start < len(masked) and masked[value_start] == "{":
+                yield key, text[value_start:value_end]
+        i = _skip_ws(masked, end + 1)
+        # BeamNG tolerates stray/trailing commas between root objects.
+        while i < n and masked[i] == ",":
+            i = _skip_ws(masked, i + 1)
+
+
+_NUM_RE = r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
+_COEF_SCAN_RE = re.compile(
+    r'"(?:' + "|".join(WINTER_TIRE_COEFS) + r')"\s*:\s*(' + _NUM_RE + r")"
+)
+
+
+_TIRE_COEF_VALUE_RES = {
+    key: re.compile(
+        r'"' + re.escape(key) + r'"\s*:\s*(' + _NUM_RE + r")"
+    )
+    for key in WINTER_TIRE_COEFS
+}
+_SLOT_TYPE_RE = re.compile(r'"slotType"\s*:\s*"([^"]*)"')
+_PRESSURE_WHEELS_RE = re.compile(r'"pressureWheels"\s*:')
+
+
+def _has_tire_word(value):
+    """True when a part name, slotType or slot key clearly refers to a tire.
+
+    Spare-tire props/covers are excluded: they are not rolling tires and often
+    carry unrelated node frictionCoef values.
+    """
+    if not value:
+        return False
+    low = str(value).lower()
+    low = low.replace("sparetire", "").replace("spare_tire", "")
+    low = low.replace("sparetyre", "").replace("spare_tyre", "")
+    return "tire" in low or "tyre" in low
+
+
+def numeric_tire_coefficients(block):
+    """Return {coefficient: float} for numeric tire grip coefficients."""
+    masked = mask_comments(block)
+    out = {}
+    for key, regex in _TIRE_COEF_VALUE_RES.items():
+        match = regex.search(masked)
+        if not match:
+            continue
+        try:
+            out[key] = float(match.group(1))
+        except ValueError:
+            continue
+    return out
+
+
+def is_tire_part_block(part_name, block, slot_names=None):
+    """Classify a jbeam part block as a tire part.
+
+    Real BeamNG tires carry numeric ``frictionCoef`` + ``slidingFrictionCoef``
+    (plus tread/load/softness coefficients).  Non-tire bodies/suspensions also
+    have a lone numeric ``frictionCoef`` in their node/beam arrays, and
+    ``*_wheeldata_*`` parts have a pressureWheels block with empty friction
+    placeholders, so a single frictionCoef or a "wheel" name is not enough.
+    """
+    masked = mask_comments(block)
+    numeric = {}
+    for key, regex in _TIRE_COEF_VALUE_RES.items():
+        match = regex.search(masked)
+        if match:
+            try:
+                numeric[key] = float(match.group(1))
+            except ValueError:
+                pass
+    has_friction = "frictionCoef" in numeric
+    has_sliding = "slidingFrictionCoef" in numeric
+    if has_friction and has_sliding:
+        return True
+
+    slot_type_match = _SLOT_TYPE_RE.search(masked)
+    slot_type = slot_type_match.group(1) if slot_type_match else ""
+    identity = (_has_tire_word(part_name) or _has_tire_word(slot_type)
+                or any(_has_tire_word(name) for name in (slot_names or ())))
+    if not identity:
+        return False
+    if len(numeric) >= 2:
+        return True
+    if numeric and _PRESSURE_WHEELS_RE.search(masked):
+        return True
+    return False
+
+
+def _split_array_elements(masked, open_idx, close_idx):
+    """Yield (start, end) spans of direct elements of a jbeam array."""
+    i = _skip_ws(masked, open_idx + 1, close_idx)
+    while i < close_idx:
+        if masked[i] == ",":
+            i = _skip_ws(masked, i + 1, close_idx)
+            continue
+        start = i
+        try:
+            end = _skip_value(masked, i, close_idx)
+        except BuildError:
+            break
+        if end <= start:
+            break
+        yield start, end
+        i = _skip_ws(masked, end, close_idx)
+
+
+def _parse_jbeam_literal_value(text, masked, start, end):
+    if start >= end:
+        return None
+    char = masked[start]
+    if char == '"':
+        try:
+            return _decode_string(masked, start, end)[0]
+        except BuildError:
+            return None
+    if char == "[":
+        try:
+            close = _find_matching(masked, start, "[", "]")
+        except BuildError:
+            return None
+        return [
+            _parse_jbeam_literal_value(text, masked, s, e)
+            for s, e in _split_array_elements(masked, start, close)
+        ]
+    if char == "{":
+        return None
+    raw = text[start:end].strip()
+    low = raw.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if low == "null":
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return raw
+
+
+def extract_nested_tire_slots(block):
+    """Return [(nested_slot_name, default_tire_part), ...] from a jbeam part.
+
+    Supports both ``slots`` rows (``["type","default","description"]``) and
+    ``slots2`` rows (``["name","allowTypes","denyTypes","default",...]``).
+    Only nested slots that look like tires (name or default part) are
+    returned; spare-tire props are ignored by ``_has_tire_word``.
+    """
+    if '"slots' not in block:
+        return []
+    masked = mask_comments(block)
+    try:
+        start = _skip_ws(masked, 0)
+        if start >= len(masked) or masked[start] != "{":
+            return []
+        end = _find_matching(masked, start, "{", "}")
+    except BuildError:
+        return []
+
+    result = []
+    seen = set()
+    for key, value_start, value_end in iterate_object_members(
+        masked, start, end
+    ):
+        if key not in ("slots", "slots2"):
+            continue
+        if masked[value_start] != "[":
+            continue
+        try:
+            value_close = _find_matching(masked, value_start, "[", "]")
+        except BuildError:
+            continue
+        rows = []
+        for row_start, row_end in _split_array_elements(
+            masked, value_start, value_close
+        ):
+            if masked[row_start] != "[":
+                continue
+            try:
+                row_close = _find_matching(masked, row_start, "[", "]")
+            except BuildError:
+                continue
+            row = [
+                _parse_jbeam_literal_value(block, masked, s, e)
+                for s, e in _split_array_elements(masked, row_start, row_close)
+            ]
+            rows.append(row)
+
+        default_idx = None
+        for row_index, row in enumerate(rows):
+            if not row:
+                continue
+            first = row[0]
+            if (row_index == 0 and isinstance(first, str)
+                    and first.strip().lower() in ("name", "type")):
+                for col_index, col in enumerate(row):
+                    if (isinstance(col, str)
+                            and col.strip().lower() == "default"):
+                        default_idx = col_index
+                        break
+                continue
+            if default_idx is None:
+                if len(row) >= 4 and isinstance(row[1], list):
+                    default_idx = 3
+                else:
+                    default_idx = 1
+            if not isinstance(first, str) or not first.strip():
+                continue
+            if len(row) <= default_idx:
+                continue
+            default_part = row[default_idx]
+            if not isinstance(default_part, str) or not default_part.strip():
+                continue
+            if default_part.strip().lower() in ("none", "null"):
+                continue
+            if not (_has_tire_word(first) or _has_tire_word(default_part)):
+                continue
+            item = (first, default_part)
+            if item not in seen:
+                seen.add(item)
+                result.append(item)
+    return result
+
+
+def _format_number(value):
+    return "%.10g" % float(value)
+
+
+def replace_tire_coefficients(block, coefficients):
+    """Replace grip coefficient numbers inside one jbeam part block.
+
+    Returns (new_block, replaced_count).  Only real (non-comment) keys are
+    touched.
+    """
+    masked = mask_comments(block)
+    edits = []
+    coef_keys = set(coefficients)
+    for match in _COEF_SCAN_RE.finditer(masked):
+        # Recover the key by parsing back the text before the colon.
+        head = masked[match.start():match.end()]
+        key = head[1:head.index('"', 1)]
+        if key not in coef_keys:
+            continue
+        value_start, value_end = match.span(1)
+        edits.append(
+            (value_start, value_end, _format_number(coefficients[key]))
+        )
+    if not edits:
+        return block, 0
+    new_block = block
+    for start, end, replacement in sorted(edits, key=lambda e: e[0], reverse=True):
+        new_block = new_block[:start] + replacement + new_block[end:]
+    return new_block, len(edits)
+
+
+def winter_jbeam_pack_path(source_path):
+    """Map an original jbeam path to its path inside the stock pack."""
+    norm = source_path.replace("\\", "/").lstrip("/")
+    if norm.lower().startswith("vehicles/common/"):
+        dirname, filename = posixpath.split(norm)
+        return posixpath.join(dirname, WINTER_PREFIX + filename)
+    safe = norm.replace(":", "_").replace(" ", "_").replace("/", "__")
+    return "vehicles/common/ke_winter_tires/" + WINTER_PREFIX + safe
+
+
+# ---------------------------------------------------------------------------
+# Inputs and archive scanning
+# ---------------------------------------------------------------------------
+
+def resolve_vehicles_dir(game_dir):
+    """Accept the BeamNG.drive root or its content folder."""
+    if not game_dir:
+        raise BuildError("--game-dir is required")
+    candidates = [
+        os.path.join(game_dir, "vehicles"),
+        os.path.join(game_dir, "content", "vehicles"),
+    ]
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    raise BuildError(
+        f"not a BeamNG install: no vehicles folder under {game_dir!r}"
+    )
+
+
+def load_default_stock_models(app_py=None):
+    """Read ROULETTE_VANILLA_CARS from dashboard/app.py without importing it."""
+    path = Path(app_py) if app_py else DASHBOARD_APP
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BuildError(f"cannot read {path}: {exc}") from exc
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError as exc:
+        raise BuildError(f"cannot parse {path}: {exc}") from exc
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        if "ROULETTE_VANILLA_CARS" not in names:
+            continue
+        try:
+            cars = ast.literal_eval(node.value)
+        except Exception as exc:
+            raise BuildError(
+                f"{path}: ROULETTE_VANILLA_CARS is not a literal: {exc}"
+            ) from exc
+        models = []
+        for car in cars:
+            if isinstance(car, dict) and isinstance(car.get("model"), str):
+                model = car["model"]
+                if model and model not in models:
+                    models.append(model)
+        if not models:
+            raise BuildError(f"{path}: ROULETTE_VANILLA_CARS has no models")
+        return models
+    raise BuildError(f"{path}: ROULETTE_VANILLA_CARS not found")
+
+
+def _list_zips(directory):
+    if not directory or not os.path.isdir(directory):
+        return []
+    names = []
+    for name in os.listdir(directory):
+        if not name.lower().endswith(".zip"):
+            continue
+        if not os.path.isfile(os.path.join(directory, name)):
+            continue
+        names.append(name)
+    return sorted(names, key=lambda s: (s.lower(), s))
+
+
+def is_ignored_client_zip(name):
+    low = name.lower()
+    if low in IGNORED_ZIP_NAMES:
+        return True
+    return any(low.startswith(prefix) for prefix in IGNORED_ZIP_PREFIXES)
+
+
+def load_tire_overrides_arg(value):
+    """Load --tire-overrides from a JSON string or a path to a JSON file."""
+    if value is None:
+        return {}
+    if not isinstance(value, str):
+        raise BuildError("--tire-overrides must be a JSON string or file path")
+    raw = value.strip()
+    if not raw:
+        return {}
+    if os.path.isfile(value):
+        try:
+            raw = Path(value).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise BuildError(f"cannot read {value}: {exc}") from exc
+    try:
+        data = json.loads(raw)
+    except Exception as exc:
+        raise BuildError(f"--tire-overrides: invalid JSON: {exc}") from exc
+    return normalize_tire_overrides(data)
+
+
+def _clean_coef_map(data, where):
+    if not isinstance(data, dict):
+        raise BuildError(f"{where}: expected an object of coefficients")
+    out = {}
+    for key, value in data.items():
+        if key not in WINTER_TIRE_COEFS:
+            raise BuildError(
+                f"{where}: unknown tire coefficient {key!r}; "
+                f"known: {', '.join(WINTER_TIRE_COEFS)}"
+            )
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise BuildError(f"{where}: {key} must be a number")
+        number = float(value)
+        if not math.isfinite(number):
+            raise BuildError(f"{where}: {key} must be finite")
+        out[key] = number
+    return out
+
+
+def normalize_tire_overrides(raw):
+    """Normalize override payload into {selector: {coef: value}}.
+
+    ``selector`` is ``*`` for global overrides or the original part name
+    (``ke_winter_`` prefix is accepted and stripped).
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise BuildError("tire overrides must be a JSON object")
+    if not raw:
+        return {}
+
+    # Short form: {"frictionCoef": 1.5, ...}
+    if all(k in WINTER_TIRE_COEFS for k in raw):
+        return {"*": _clean_coef_map(raw, "tire overrides")}
+
+    result = {}
+    for raw_key, value in raw.items():
+        if raw_key in ("default", "*"):
+            result["*"] = _clean_coef_map(value, "tire overrides default")
+            continue
+        if raw_key == "parts":
+            parts = normalize_tire_overrides(value)
+            for key, coefs in parts.items():
+                result[key] = dict(result.get(key, {}), **coefs)
+            continue
+        key = raw_key
+        if key.startswith(WINTER_PREFIX):
+            key = key[len(WINTER_PREFIX):]
+        coefs = _clean_coef_map(value, f"tire override {raw_key!r}")
+        result.setdefault(key, {}).update(coefs)
+    return result
+
+
+def _scan_config_zip(zip_path, label, is_client, stock_lower,
+                     stock_records, mod_records):
+    """Read .pc/.json info entries from one zip and merge into records."""
+    try:
+        with zipfile.ZipFile(zip_path, "r") as z:
+            names = z.namelist()
+            pc_entries = []
+            info_entries = []
+            for name in names:
+                if not name or name.endswith("/"):
+                    continue
+                parts = name.split("/")
+                if len(parts) != 3 or parts[0].lower() != "vehicles":
+                    continue
+                model, filename = parts[1], parts[2]
+                if not model or model.lower() == "common":
+                    continue
+                if filename.startswith("."):
+                    continue
+                is_stock = model.lower() in stock_lower
+                if not is_client and not is_stock:
+                    continue
+                low = filename.lower()
+                if low.endswith(".pc"):
+                    pc_entries.append((model, filename, name))
+                elif (low.startswith("info_") and low.endswith(".json")
+                      and len(filename) > len("info_.json")):
+                    info_entries.append((model, filename, name))
+
+            for model, filename, entry in sorted(pc_entries):
+                config = filename[:-3]
+                if config.startswith(".") or config.lower().startswith(WINTER_PREFIX):
+                    continue
+                try:
+                    text = z.read(entry).decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise BuildError(
+                        f"{zip_path}!{entry}: not valid UTF-8: {exc}"
+                    ) from exc
+                target = (stock_records if model.lower() in stock_lower
+                          else mod_records)
+                key = (model.lower(), config)
+                rec = target.get(key)
+                source = f"{label}:{entry}"
+                if rec is None:
+                    target[key] = {
+                        "model_key": model.lower(),
+                        "model_dir": model,
+                        "config": config,
+                        "pc_text": text,
+                        "source": source,
+                        "info": None,
+                    }
+                else:
+                    rec["model_dir"] = model
+                    rec["pc_text"] = text
+                    rec["source"] = source
+
+            for model, filename, entry in sorted(info_entries):
+                info_key = filename[len("info_"):-len(".json")]
+                target = (stock_records if model.lower() in stock_lower
+                          else mod_records)
+                matches = [
+                    rec for (model_key, _cfg), rec in target.items()
+                    if model_key == model.lower()
+                    and rec["config"].lower() == info_key.lower()
+                ]
+                if not matches:
+                    continue
+                data = z.read(entry)
+                for rec in matches:
+                    rec["info"] = data
+    except zipfile.BadZipFile as exc:
+        raise BuildError(f"{zip_path}: not a valid zip: {exc}") from exc
+
+
+def _archive_order(game_vehicles_dir, client_dir, contributing_game_zips):
+    archives = []
+    if client_dir and os.path.isdir(client_dir):
+        for name in _list_zips(client_dir):
+            if is_ignored_client_zip(name):
+                continue
+            archives.append(os.path.join(client_dir, name))
+    if os.path.isdir(game_vehicles_dir):
+        names = _list_zips(game_vehicles_dir)
+        common = [os.path.join(game_vehicles_dir, n)
+                  for n in names if n.lower() == "common.zip"]
+        archives.extend(common)
+        for path in sorted(contributing_game_zips,
+                           key=lambda p: (os.path.basename(p).lower(), p)):
+            if path.lower().endswith("common.zip"):
+                continue
+            if path not in archives:
+                archives.append(path)
+        # Fallback for mod configs that reference a tire part shipped by a
+        # stock model outside the curated list.  Only reached if a needed part
+        # is still unresolved after the main archives.
+        for name in names:
+            if name.lower() == "common.zip" or is_ignored_client_zip(name):
+                continue
+            path = os.path.join(game_vehicles_dir, name)
+            if path not in archives:
+                archives.append(path)
+    return archives
+
+
+class TireDefinition:
+    __slots__ = ("name", "block", "source_path", "archive")
+
+    def __init__(self, name, block, source_path, archive):
+        self.name = name
+        self.block = block
+        self.source_path = source_path
+        self.archive = archive
+
+
+_QUOTED_TOKEN_RE = re.compile(r'"([^"\\\r\n]{1,160})"')
+
+
+def _text_mentions_any_part(text, unresolved):
+    """Fast pre-check: does the jbeam text contain any pending part name?"""
+    for match in _QUOTED_TOKEN_RE.finditer(text):
+        if match.group(1) in unresolved:
+            return True
+    return False
+
+
+def resolve_tire_parts(candidates, archives, references=None):
+    """Resolve referenced part names and return a 4-tuple.
+
+    Returns ``(tire_definitions, unresolved, nested_tire_slots, parse_errors)``.
+    Every referenced part name is looked up in the jbeam archives (client
+    mods, common.zip, contributing stock zips, then the rest of the stock
+    packs).  Definitions are classified as tire parts by block content and
+    part/slot identity; non-tire parts with nested tire slots (wheel parts)
+    are recorded in ``nested_tire_slots``.  Unrelated or malformed jbeam files
+    are skipped instead of aborting the whole build.
+    """
+    unresolved = set(candidates)
+    found = {}
+    nested_slots = {}
+    parse_errors = []
+    if not unresolved:
+        return found, unresolved, nested_slots, parse_errors
+    for archive in archives:
+        if not unresolved:
+            break
+        if not os.path.isfile(archive):
+            continue
+        try:
+            with zipfile.ZipFile(archive, "r") as z:
+                for info in z.infolist():
+                    if info.is_dir() or not info.filename.lower().endswith(".jbeam"):
+                        continue
+                    data = z.read(info)
+                    text = data.decode("utf-8", errors="replace")
+                    if not _text_mentions_any_part(text, unresolved):
+                        continue
+                    try:
+                        for part_name, block in extract_jbeam_parts(text, unresolved):
+                            if part_name not in unresolved:
+                                continue
+                            ref_info = (references or {}).get(part_name) or {}
+                            if isinstance(ref_info, dict):
+                                slot_names = ref_info.get("slots") or ()
+                            else:
+                                slot_names = ()
+                            if is_tire_part_block(part_name, block, slot_names):
+                                found[part_name] = TireDefinition(
+                                    part_name, block, info.filename, archive
+                                )
+                            else:
+                                nested = extract_nested_tire_slots(block)
+                                if nested:
+                                    nested_slots[part_name] = nested
+                            unresolved.discard(part_name)
+                            if not unresolved:
+                                break
+                    except BuildError as exc:
+                        # A broken unrelated jbeam (or a broken part block) must
+                        # not abort the whole build.  Already yielded parts stay
+                        # resolved; if a truly needed tire is never found, the
+                        # normal missing-part error below reports it.
+                        parse_errors.append(
+                            f"{archive}!{info.filename}: {exc}"
+                        )
+                        continue
+                    if not unresolved:
+                        break
+        except zipfile.BadZipFile as exc:
+            raise BuildError(f"{archive}: not a valid zip: {exc}") from exc
+    return found, unresolved, nested_slots, parse_errors
+
+
+# ---------------------------------------------------------------------------
+# Output generation
+# ---------------------------------------------------------------------------
+
+def _zip_bytes(entries):
+    """Build a deterministic zip in memory (sorted names, fixed mtime)."""
+    import io
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(entries):
+            zip_info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            zip_info.compress_type = zipfile.ZIP_DEFLATED
+            zip_info.external_attr = 0o644 << 16
+            z.writestr(zip_info, entries[name])
+    return buffer.getvalue()
+
+
+def _write_bytes_atomic(path, data):
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".ke_winter_", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _marker_bytes(target):
+    payload = {
+        "schema": PACK_SCHEMA,
+        "kind": PACK_KIND,
+        "target": target,
+    }
+    return (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
+            + "\n").encode("utf-8")
+
+
+def _build_config_entries(records):
+    entries = {}
+    for key in sorted(records):
+        rec = records[key]
+        pc_path = posixpath.join(
+            "vehicles", rec["model_dir"],
+            WINTER_PREFIX + rec["config"] + ".pc"
+        )
+        if pc_path in entries:
+            raise BuildError(f"duplicate output path {pc_path}")
+        entries[pc_path] = rec["pc_text_out"].encode("utf-8")
+        if rec.get("info") is not None:
+            info_path = posixpath.join(
+                "vehicles", rec["model_dir"],
+                "info_" + WINTER_PREFIX + rec["config"] + ".json"
+            )
+            entries[info_path] = rec["info"]
+    return entries
+
+
+def _normalize_exclude_configs(values):
+    if not values:
+        return set()
+    if isinstance(values, str):
+        values = [values]
+    excluded = set()
+    for value in values:
+        for chunk in str(value).split(","):
+            item = chunk.strip().replace("\\", "/")
+            if not item:
+                continue
+            if item.lower().endswith(".pc"):
+                item = item[:-3]
+            excluded.add(item.lower())
+    return excluded
+
+
+def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
+                       tire_overrides=None, coefs=None, exclude_configs=None):
+    """Build both winter packs and return a summary dict."""
+    stock_models = list(stock_models) if stock_models else load_default_stock_models()
+    stock_lower = {m.lower() for m in stock_models}
+    if not stock_lower:
+        raise BuildError("stock model list is empty")
+    if not out_dir:
+        raise BuildError("--out-dir is required")
+    excluded = _normalize_exclude_configs(exclude_configs)
+
+    base_coefs = dict(WINTER_TIRE_COEFS)
+    if coefs:
+        base_coefs.update(_clean_coef_map(coefs, "tire coefficient constants"))
+    if isinstance(tire_overrides, str):
+        overrides = load_tire_overrides_arg(tire_overrides)
+    else:
+        overrides = normalize_tire_overrides(tire_overrides)
+
+    game_vehicles_dir = resolve_vehicles_dir(game_dir)
+    stock_records = {}
+    mod_records = {}
+    contributing_game_zips = []
+
+    game_names = _list_zips(game_vehicles_dir)
+    for name in game_names:
+        if name.lower() == "common.zip":
+            continue
+        if is_ignored_client_zip(name):
+            continue
+        path = os.path.join(game_vehicles_dir, name)
+        try:
+            with zipfile.ZipFile(path, "r") as z:
+                has_stock = any(
+                    n.count("/") == 2 and n.split("/")[0].lower() == "vehicles"
+                    and n.split("/")[1].lower() in stock_lower
+                    and not n.endswith("/")
+                    for n in z.namelist()
+                )
+        except zipfile.BadZipFile:
+            continue
+        if not has_stock:
+            continue
+        _scan_config_zip(path, name, False, stock_lower,
+                         stock_records, mod_records)
+        contributing_game_zips.append(path)
+
+    if client_dir:
+        if not os.path.isdir(client_dir):
+            raise BuildError(f"client dir not found: {client_dir!r}")
+        for name in _list_zips(client_dir):
+            if is_ignored_client_zip(name):
+                continue
+            path = os.path.join(client_dir, name)
+            _scan_config_zip(path, name, True, stock_lower,
+                             stock_records, mod_records)
+
+    if excluded:
+        for records in (stock_records, mod_records):
+            for key in list(records):
+                rec = records[key]
+                label = f"{rec['model_dir']}/{rec['config']}".lower()
+                if label in excluded:
+                    del records[key]
+
+    # Collect every part slot referenced by .pc files.  Tire slots are not
+    # limited to keys starting with tire_: atv/citybus/utv configs use keys
+    # like atv_tire_F, and mods may use arbitrary names.  Definitions are
+    # resolved before rewriting so tire parts are detected by jbeam content.
+    references = {}
+    for records in (stock_records, mod_records):
+        for rec in records.values():
+            slots = collect_pc_slots(rec["pc_text"], rec["source"])
+            rec["pc_slots"] = slots
+            label = f"{rec['model_dir']}/{rec['config']} ({rec['source']})"
+            for slot, value, _vs, _ve in slots:
+                if not value or value.startswith(WINTER_PREFIX):
+                    continue
+                if value.strip().lower() == "none":
+                    continue
+                info = references.setdefault(value, {"slots": set(), "refs": []})
+                info["slots"].add(slot)
+                if label not in info["refs"]:
+                    info["refs"].append(label)
+
+    archives = _archive_order(
+        game_vehicles_dir, client_dir, contributing_game_zips
+    )
+    (definitions, unresolved, nested_slots,
+     parse_errors) = resolve_tire_parts(
+        set(references), archives, references=references
+    )
+    missing_tire = []
+    for part in sorted(unresolved):
+        info = references.get(part, {})
+        slot_names = info.get("slots", ())
+        # Keep strict errors for the legacy tire_* namespace (the original
+        # contract).  Other unresolved tire-looking names can be old broken
+        # vanilla configs (for example pigeon/stabilizer references missing
+        # pigeon_tire_* parts); those configs are simply skipped below.
+        if part.startswith("tire_") or any(
+                str(slot).startswith("tire_") for slot in slot_names):
+            missing_tire.append(part)
+    if missing_tire:
+        lines = []
+        for part in missing_tire:
+            refs = references.get(part, {}).get("refs") or []
+            suffix = f" (used by: {', '.join(refs[:5])})" if refs else ""
+            lines.append(part + suffix)
+        raise BuildError(
+            "unknown tire part(s) referenced by configs, no jbeam definition "
+            "found: " + "; ".join(lines)
+        )
+
+    def _has_direct_tire(slots):
+        for _slot, value, _vs, _ve in slots:
+            if not value or value.strip().lower() == "none":
+                continue
+            if value in definitions or value.startswith(WINTER_PREFIX):
+                return True
+        return False
+
+    # Configs without direct tire slots can still get their tires from nested
+    # wheel slots (for example starlander wheels: slots2 default
+    # "tire_F_37x12_5R16_5_MTHD").  Resolve those nested default parts too.
+    extra_references = {}
+    for records in (stock_records, mod_records):
+        for rec in records.values():
+            slots = rec["pc_slots"]
+            rec["has_direct_tire"] = _has_direct_tire(slots)
+            if rec["has_direct_tire"]:
+                continue
+            label = f"{rec['model_dir']}/{rec['config']} ({rec['source']})"
+            for _slot, value, _vs, _ve in slots:
+                if not value or value.startswith(WINTER_PREFIX):
+                    continue
+                for nested_slot, default_part in nested_slots.get(value, ()):
+                    if default_part in definitions:
+                        continue
+                    info = extra_references.setdefault(
+                        default_part, {"slots": set(), "refs": []}
+                    )
+                    info["slots"].add(nested_slot)
+                    if label not in info["refs"]:
+                        info["refs"].append(label)
+
+    if extra_references:
+        (extra_defs, _extra_unresolved, _extra_nested,
+         extra_errors) = resolve_tire_parts(
+            set(extra_references), archives, references=extra_references
+        )
+        definitions.update(extra_defs)
+        parse_errors.extend(extra_errors)
+
+    tire_part_names = set(definitions)
+    needed_parts = {}
+    skipped_configs = []
+    skipped_reasons = {}
+    stock_skipped = 0
+    mod_skipped = 0
+    for records, is_stock in ((stock_records, True), (mod_records, False)):
+        for key in list(records):
+            rec = records[key]
+            slots = rec["pc_slots"]
+            existing_slot_names = {slot for slot, _v, _s, _e in slots}
+            source_text = rec["pc_text"]
+            skip_reason = None
+            injected_items = []
+
+            if not rec["has_direct_tire"]:
+                nested_candidates = {}
+                for _slot, value, _vs, _ve in slots:
+                    if not value or value.startswith(WINTER_PREFIX):
+                        continue
+                    for nested_slot, default_part in nested_slots.get(value, ()):
+                        if nested_slot in existing_slot_names:
+                            continue
+                        if default_part not in definitions:
+                            skip_reason = (
+                                "nested tire default part "
+                                f"{default_part!r} has no jbeam definition"
+                            )
+                            break
+                        previous = nested_candidates.get(nested_slot)
+                        if previous is not None and previous != default_part:
+                            skip_reason = (
+                                f"conflicting nested tire defaults for "
+                                f"{nested_slot!r}"
+                            )
+                            break
+                        nested_candidates[nested_slot] = default_part
+                    if skip_reason:
+                        break
+                if skip_reason is None and nested_candidates:
+                    try:
+                        source_text, injected_items = inject_pc_slots(
+                            source_text, rec["source"],
+                            sorted(nested_candidates.items())
+                        )
+                    except BuildError as exc:
+                        skip_reason = f"nested tire slot injection failed: {exc}"
+                        source_text = rec["pc_text"]
+
+            refs = []
+            new_text = source_text
+            if skip_reason is None:
+                new_text, refs = transform_pc(
+                    source_text, rec["source"], tire_parts=tire_part_names
+                )
+            if skip_reason is not None or not refs:
+                label = f"{rec['model_dir']}/{rec['config']}"
+                skipped_configs.append(label)
+                skipped_reasons[label] = skip_reason or "no tire slots"
+                if is_stock:
+                    stock_skipped += 1
+                else:
+                    mod_skipped += 1
+                del records[key]
+                continue
+            rec["pc_text_out"] = new_text
+            rec["tire_refs"] = refs
+            if injected_items:
+                rec["injected_slots"] = injected_items
+            label = f"{rec['model_dir']}/{rec['config']} ({rec['source']})"
+            for _slot, original in refs:
+                needed_parts.setdefault(original, []).append(label)
+
+    # Build winter tire jbeam files for the stock pack.
+    stock_entries = {PACK_MARKER_NAME: _marker_bytes("stock")}
+    mods_entries = {PACK_MARKER_NAME: _marker_bytes("mods")}
+    stock_entries.update(_build_config_entries(stock_records))
+    mods_entries.update(_build_config_entries(mod_records))
+
+    jbeam_files = {}
+    used_paths = {}
+    parts_without_coef = []
+    for part_name in sorted(needed_parts):
+        definition = definitions[part_name]
+        coefficients = dict(base_coefs)
+        if "*" in overrides:
+            coefficients.update(overrides["*"])
+        if part_name in overrides:
+            coefficients.update(overrides[part_name])
+        new_block, replaced = replace_tire_coefficients(
+            definition.block, coefficients
+        )
+        if not replaced:
+            parts_without_coef.append(part_name)
+        target_path = winter_jbeam_pack_path(definition.source_path)
+        owner = (definition.archive, definition.source_path)
+        if target_path in used_paths and used_paths[target_path] != owner:
+            # Different source files mapped to the same sanitized path:
+            # disambiguate deterministically.
+            suffix = "%08x" % (abs(hash(owner)) & 0xffffffff)
+            base = target_path[:-len(".jbeam")] if target_path.endswith(".jbeam") else target_path
+            target_path = base + "_" + suffix + ".jbeam"
+        used_paths[target_path] = owner
+        entry = jbeam_files.setdefault(target_path, [])
+        entry.append((WINTER_PREFIX + part_name, new_block))
+
+    for path in sorted(jbeam_files):
+        chunks = ["{\n"]
+        parts = sorted(jbeam_files[path])
+        for index, (new_name, block) in enumerate(parts):
+            comma = "," if index + 1 < len(parts) else ""
+            chunks.append(f'"{new_name}": {block}{comma}\n')
+        chunks.append("}\n")
+        stock_entries[path] = "".join(chunks).encode("utf-8")
+
+    stock_zip = os.path.join(out_dir, STOCK_PACK_NAME)
+    mods_zip = os.path.join(out_dir, MODS_PACK_NAME)
+    # Build both archives fully in memory before touching the output files,
+    # so a failure never leaves a half-written pack behind.
+    stock_bytes = _zip_bytes(stock_entries)
+    mods_bytes = _zip_bytes(mods_entries)
+    os.makedirs(out_dir, exist_ok=True)
+    _write_bytes_atomic(stock_zip, stock_bytes)
+    _write_bytes_atomic(mods_zip, mods_bytes)
+
+    return {
+        "stock_zip": stock_zip,
+        "mods_zip": mods_zip,
+        "stock_configs": len(stock_records),
+        "mod_configs": len(mod_records),
+        "stock_skipped_no_tires": stock_skipped,
+        "mod_skipped_no_tires": mod_skipped,
+        "skipped_no_tires": stock_skipped + mod_skipped,
+        "skipped_configs": skipped_configs,
+        "skipped_reasons": skipped_reasons,
+        "jbeam_parse_errors": len(parse_errors),
+        "jbeam_parse_error_files": parse_errors,
+        "tire_parts": len(needed_parts),
+        "tire_files": sorted(jbeam_files),
+        "tire_parts_without_coef": parts_without_coef,
+        "needed_parts": needed_parts,
+    }
+
+
+def _parse_stock_models_arg(values):
+    if not values:
+        return None
+    models = []
+    for value in values:
+        for chunk in value.split(","):
+            name = chunk.strip()
+            if name and name not in models:
+                models.append(name)
+    if not models:
+        raise BuildError("--stock-models is empty")
+    return models
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Build KunetskaWinterStock.zip and KunetskaWinterMods.zip"
+    )
+    parser.add_argument(
+        "--game-dir", default=os.environ.get("BEAMNG_GAME_DIR", ""),
+        help="BeamNG.drive root or its content folder"
+    )
+    parser.add_argument(
+        "--client-dir", default=None,
+        help="BeamMP Resources/Client folder with active mod zips (optional)"
+    )
+    parser.add_argument(
+        "--out-dir", required=True,
+        help="Folder where both winter zips are written"
+    )
+    parser.add_argument(
+        "--stock-models", nargs="+", default=None,
+        help="Comma/space separated stock model names (default: "
+             "dashboard/app.py ROULETTE_VANILLA_CARS)"
+    )
+    parser.add_argument(
+        "--tire-overrides", default=None,
+        help="JSON string or path to JSON with per-part/global coefficient "
+             "overrides"
+    )
+    parser.add_argument(
+        "--exclude-configs", nargs="+", default=None,
+        help="Comma/space separated model/config entries to skip, e.g. "
+             "bluebuck/lowrider fullsize/track"
+    )
+    parser.add_argument("--friction-coef", type=float, default=None)
+    parser.add_argument("--sliding-friction-coef", type=float, default=None)
+    parser.add_argument("--tread-coef", type=float, default=None)
+    parser.add_argument("--no-load-coef", type=float, default=None)
+    parser.add_argument("--full-load-coef", type=float, default=None)
+    parser.add_argument("--softness-coef", type=float, default=None)
+    args = parser.parse_args(argv)
+
+    if not args.game_dir:
+        parser.error("--game-dir is required (or set BEAMNG_GAME_DIR)")
+
+    try:
+        coefs = {}
+        flag_map = {
+            "frictionCoef": args.friction_coef,
+            "slidingFrictionCoef": args.sliding_friction_coef,
+            "treadCoef": args.tread_coef,
+            "noLoadCoef": args.no_load_coef,
+            "fullLoadCoef": args.full_load_coef,
+            "softnessCoef": args.softness_coef,
+        }
+        for key, value in flag_map.items():
+            if value is not None:
+                coefs[key] = value
+        overrides = load_tire_overrides_arg(args.tire_overrides)
+        stock_models = _parse_stock_models_arg(args.stock_models)
+        summary = build_winter_packs(
+            game_dir=args.game_dir,
+            out_dir=args.out_dir,
+            client_dir=args.client_dir,
+            stock_models=stock_models,
+            tire_overrides=overrides,
+            coefs=coefs,
+            exclude_configs=args.exclude_configs,
+        )
+    except BuildError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"wrote {summary['stock_zip']}: "
+        f"{summary['stock_configs']} stock configs changed, "
+        f"{summary.get('stock_skipped_no_tires', 0)} skipped (no tires), "
+        f"{summary['tire_parts']} winter tire parts, "
+        f"{len(summary['tire_files'])} jbeam files"
+    )
+    print(
+        f"wrote {summary['mods_zip']}: "
+        f"{summary['mod_configs']} mod configs changed, "
+        f"{summary.get('mod_skipped_no_tires', 0)} skipped (no tires)"
+    )
+    if summary.get("jbeam_parse_errors"):
+        print(
+            f"warning: skipped {summary['jbeam_parse_errors']} malformed "
+            "jbeam file(s) during part lookup",
+            file=sys.stderr,
+        )
+    if summary.get("skipped_configs"):
+        reasons = summary.get("skipped_reasons") or {}
+        for label in summary["skipped_configs"][:10]:
+            print(
+                f"warning: skipped config {label}: "
+                f"{reasons.get(label, 'no tire slots')}",
+                file=sys.stderr,
+            )
+        more = len(summary["skipped_configs"]) - 10
+        if more > 0:
+            print(
+                f"warning: ... and {more} more skipped config(s)",
+                file=sys.stderr,
+            )
+    if summary.get("tire_parts_without_coef"):
+        print(
+            "warning: no grip coefficient keys replaced in: "
+            + ", ".join(summary["tire_parts_without_coef"]),
+            file=sys.stderr,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -303,6 +303,76 @@ class VehiclePoolOverlayTests(unittest.TestCase):
         self.assertTrue(item['has_power_data'])
         self.assertFalse(item['enabled'])
 
+    def test_config_pack_for_modded_model_without_source_mod_is_ignored(self):
+        self.write_zip('KunetskaWinterMods.zip', {
+            'ke_config_pack.json': {
+                'schema': 1, 'kind': 'ke_config_pack', 'target': 'mods'},
+            'vehicles/orphan/info.json': {
+                'Name': 'Orphan Car', 'Brand': 'Mod', 'Type': 'Car'},
+            'vehicles/orphan/ke_winter_base.pc': '',
+            'vehicles/orphan/info_ke_winter_base.json': {'Power': 300},
+            'vehicles/common/tyre_part.pc': '',
+        })
+
+        self.assertEqual([], dashboard.scan_modded_vehicles())
+
+    def test_config_pack_merges_into_existing_modded_model(self):
+        # The pack sorts before the source mod by archive name, so the merge
+        # must happen after every zip has been read.
+        self.write_zip('KunetskaWinterMods.zip', {
+            'ke_config_pack.json': (
+                '{"schema": 1, "kind": "ke_config_pack", '
+                '"target": "mods",}'),
+            'vehicles/MyMod/ke_winter_base.pc': '',
+            'vehicles/MyMod/info_ke_winter_base.json': {
+                'Power': 300, 'Transmission': 'Manual'},
+            'vehicles/common/tyre_part.pc': '',
+        })
+        self.write_zip('mymod.zip', {
+            'vehicles/mymod/info.json': {
+                'Name': 'My Mod Car', 'Brand': 'Mod', 'Type': 'Car'},
+            'vehicles/mymod/base.pc': '',
+            'vehicles/mymod/info_base.json': {
+                'Power': 200, 'Transmission': 'Automatic'},
+        })
+
+        mods = dashboard.scan_modded_vehicles()
+        self.assertEqual(1, len(mods))
+        mod = mods[0]
+        mod_id = mod['id']
+        self.assertEqual('mymod.zip::mymod', mod_id)
+        self.assertEqual(['base', 'ke_winter_base'], mod['configs'])
+        self.assertEqual(2, mod['config_count'])
+        self.assertAlmostEqual(
+            round(300 * PS_TO_HP, 1), mod['config_power']['ke_winter_base'])
+        self.assertEqual(
+            'manual', mod['config_transmission']['ke_winter_base'])
+        self.assertEqual('info_config', mod['power_source'])
+        self.assertEqual(round(300 * PS_TO_HP, 1), mod['power_hp'])
+        self.assertEqual(round(200 * PS_TO_HP, 1), mod['power_min_hp'])
+        self.assertEqual(round(300 * PS_TO_HP, 1), mod['power_max_hp'])
+
+        entries, stats = self.build(pool_config(enabled_mods=[mod_id]))
+        self.assertEqual(['base', 'ke_winter_base'], entries['mymod']['configs'])
+        self.assertEqual(1, stats['active_mods'])
+
+    def test_stock_config_pack_marker_still_merges_into_overlay(self):
+        self.write_zip('KunetskaWinterStock.zip', {
+            'ke_config_pack.json': {
+                'schema': 1, 'kind': 'ke_config_pack', 'target': 'stock'},
+            'vehicles/pickup/ke_winter_stock_cfg.pc': '',
+            'vehicles/pickup/info_ke_winter_stock_cfg.json': {
+                'Power': 280, 'Transmission': 'Manual'},
+            'vehicles/common/tyre_part.pc': '',
+        })
+
+        self.assertEqual([], dashboard.scan_modded_vehicles())
+        overlay = dashboard._vanilla_config_overlay()
+        self.assertIn('ke_winter_stock_cfg', overlay['pickup']['configs'])
+        entries, stats = self.build(pool_config(enabled_vanilla=['pickup']))
+        self.assertIn('ke_winter_stock_cfg', entries['pickup']['configs'])
+        self.assertEqual(0, stats['active_mods'])
+
     def test_pool_item_overlay_only_data_is_not_missing(self):
         self.write_zip('pack.zip', {
             'vehicles/pickup/test_cfg.pc': '',
@@ -359,6 +429,73 @@ class StockCatalogTests(unittest.TestCase):
                 cfg, _ = dashboard._build_events_pool_config([])
             self.assertNotIn('starlander', cfg['enabled_vanilla'])
             self.assertIn('pickup', cfg['enabled_vanilla'])
+
+
+class WinterTiresSettingsTests(unittest.TestCase):
+    def test_winter_tires_follows_current_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = os.path.join(tmp, 'settings.txt')
+            with mock.patch.object(dashboard, 'EVENTS_SETTINGS_PATH', settings):
+                for map_path, expected in (
+                        ('/levels/snowy_mountain/info.json', 'winter_tires=1'),
+                        ('/levels/utah/info.json', 'winter_tires=0'),
+                        ('', 'winter_tires=0')):
+                    with mock.patch.object(
+                            dashboard, 'get_server_config',
+                            return_value={'Map': map_path}):
+                        dashboard.write_events_settings_file({'language': 'en'})
+                    with open(settings, encoding='utf-8') as handle:
+                        lines = handle.read().splitlines()
+                    self.assertIn(expected, lines)
+                    self.assertIn('language=en', lines)
+
+    def test_map_set_refreshes_winter_tires_without_pool_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = os.path.join(tmp, 'settings.txt')
+            with open(settings, 'w', encoding='utf-8') as handle:
+                handle.write('language=en\nwinter_tires=0\n')
+            pool = os.path.join(tmp, 'pool_config.json')  # not created yet
+            cmd_path = os.path.join(tmp, 'cmd.txt')
+            mods = os.path.join(tmp, 'Server')
+            os.makedirs(os.path.join(mods, 'KunetskaEvents'))
+            state = {'Map': '/levels/utah/info.json'}
+
+            def fake_get_config():
+                return dict(state)
+
+            def fake_set_toml(_path, key, value):
+                state[key] = value
+                return True
+
+            app = dashboard.app
+            app.config['TESTING'] = True
+            with mock.patch.object(dashboard, 'SERVER_MODS_DIR', mods), \
+                 mock.patch.object(dashboard, 'EVENTS_CMD_PATH', cmd_path), \
+                 mock.patch.object(dashboard, 'EVENTS_SETTINGS_PATH', settings), \
+                 mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', pool), \
+                 mock.patch.object(dashboard, 'get_server_config',
+                                   side_effect=fake_get_config), \
+                 mock.patch.object(dashboard, '_known_enabled_map_paths',
+                                   return_value={'/levels/snowy_mountain/info.json'}), \
+                 mock.patch.object(dashboard, '_begin_interactive_restart',
+                                   return_value=(None, None)), \
+                 mock.patch.object(dashboard, 'set_toml_key',
+                                   side_effect=fake_set_toml), \
+                 mock.patch.object(dashboard, 'local_user_exists',
+                                   return_value=False), \
+                 mock.patch.object(dashboard, 'user_role',
+                                   side_effect=lambda user: user):
+                client = app.test_client()
+                with client.session_transaction() as session:
+                    session['user'] = 'admin'
+                response = client.post(
+                    '/api/maps/set',
+                    json={'map': '/levels/snowy_mountain/info.json'})
+            self.assertEqual(200, response.status_code, response.get_json())
+            with open(settings, encoding='utf-8') as handle:
+                lines = handle.read().splitlines()
+            self.assertIn('winter_tires=1', lines)
+            self.assertIn('language=en', lines)
 
 
 if __name__ == '__main__':
