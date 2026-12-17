@@ -15,6 +15,7 @@ from scripts.build_winter_packs import (
     STOCK_PACK_NAME,
     WINTER_TIRE_COEFS,
     _clean_tolerant_json,
+    apply_snowflake_badge,
     build_winter_packs,
     collect_pc_slots,
     extract_jbeam_parts,
@@ -23,6 +24,19 @@ from scripts.build_winter_packs import (
     main,
     transform_pc,
 )
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - Pillow is optional for the generator
+    Image = None
+
+
+def make_preview_bytes(fmt="JPEG", size=(200, 120), color=(235, 235, 235)):
+    if Image is None:
+        return None
+    stream = io.BytesIO()
+    Image.new("RGB", size, color).save(stream, format=fmt)
+    return stream.getvalue()
 
 
 def write_zip(path, files):
@@ -42,6 +56,12 @@ def read_zip(path):
 
 def tolerant(text):
     return _clean_tolerant_json(text, "test")
+
+
+def image_pixels(image):
+    if hasattr(image, "get_flattened_data"):
+        return list(image.get_flattened_data())
+    return list(image.getdata())
 
 
 STOCK_PC = """{
@@ -216,6 +236,10 @@ class WinterPackFixture:
                     '"wheel_F_4":"wheel_only"}}'
                 ),
                 "vehicles/covet/readme.txt": "not a config",
+                "vehicles/covet/notires.jpg": make_preview_bytes("JPEG"),
+                "vehicles/covet/base.jpg": make_preview_bytes("JPEG"),
+                "vehicles/covet/tuned.png": make_preview_bytes("PNG"),
+                "vehicles/covet/STOCK_ONLY.JPG": make_preview_bytes("JPEG"),
             },
         )
         write_zip(
@@ -250,6 +274,7 @@ class WinterPackFixture:
             {
                 "vehicles/covet/overlay.pc": STOCK_PC,
                 "vehicles/covet/info_overlay.json": b'{"Power": 90}\n',
+                "vehicles/covet/overlay.jpg": make_preview_bytes("JPEG"),
                 # Info overlay for an already existing stock config.
                 "vehicles/covet/info_base.json": b'{"Power": 75}\n',
             },
@@ -263,6 +288,7 @@ class WinterPackFixture:
                 ),
                 "vehicles/modcar/info_mod_cfg.json": b'{"Power": 300}\n',
                 "vehicles/modcar/mod_tire.jbeam": MOD_JBEAM,
+                "vehicles/modcar/mod_cfg.png": make_preview_bytes("PNG"),
             },
         )
         for ignored_name in (
@@ -274,6 +300,7 @@ class WinterPackFixture:
                 self.client_dir / ignored_name,
                 {
                     "vehicles/covet/ignored.pc": STOCK_PC,
+                    "vehicles/covet/ignored.jpg": make_preview_bytes("JPEG"),
                 },
             )
         write_zip(
@@ -337,6 +364,90 @@ class WinterPackBuildTests(unittest.TestCase):
         self.assertIn("vehicles/modcar/info_ke_winter_mod_cfg.json", mods)
         self.assertFalse(any(name.endswith(".jbeam") for name in mods))
         self.assertFalse(any(name.startswith("vehicles/covet/") for name in mods))
+        if Image is not None:
+            self.assertIn("vehicles/covet/ke_winter_base.jpg", stock)
+            self.assertIn("vehicles/covet/ke_winter_tuned.png", stock)
+            self.assertIn("vehicles/covet/ke_winter_stock_only.jpg", stock)
+            self.assertIn("vehicles/covet/ke_winter_overlay.jpg", stock)
+            self.assertNotIn("vehicles/covet/ke_winter_notires.jpg", stock)
+            self.assertFalse(
+                any(name.startswith("vehicles/atv/ke_winter_base.")
+                    and name.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+                    for name in stock)
+            )
+            self.assertFalse(
+                any("ignored." in name for name in stock)
+            )
+            self.assertIn("vehicles/modcar/ke_winter_mod_cfg.png", mods)
+            self.assertFalse(
+                any(name.endswith((".jpg", ".jpeg", ".jpg"))
+                    and name.startswith("vehicles/modcar/ke_winter_mod_cfg")
+                    for name in mods)
+            )
+
+    @unittest.skipIf(Image is None, "Pillow is not installed")
+    def test_previews_are_copied_with_snowflake_badge(self):
+        summary = self.fixture.build()
+        self.assertEqual(summary["stock_previews"], 4)
+        self.assertEqual(summary["mod_previews"], 1)
+        self.assertEqual(summary["previews"], 5)
+        stock = self.fixture.stock()
+        mods = self.fixture.mods()
+
+        for name, fmt in (
+            ("vehicles/covet/ke_winter_base.jpg", "JPEG"),
+            ("vehicles/covet/ke_winter_tuned.png", "PNG"),
+            ("vehicles/covet/ke_winter_stock_only.jpg", "JPEG"),
+            ("vehicles/covet/ke_winter_overlay.jpg", "JPEG"),
+        ):
+            with Image.open(io.BytesIO(stock[name])) as out_img:
+                self.assertEqual(out_img.format, fmt)
+                self.assertEqual(out_img.size, (200, 120))
+                rgb = out_img.convert("RGB")
+                # The badge sits in the top-right corner and contains black
+                # snowflake pixels on the light preview background.
+                corner = rgb.crop((140, 0, 200, 45))
+                dark = [
+                    px for px in image_pixels(corner)
+                    if max(px) < 80
+                ]
+                self.assertGreater(len(dark), 20, name)
+                # The rest of the preview stays untouched.
+                left = rgb.crop((0, 0, 100, 120))
+                light = [
+                    px for px in image_pixels(left)
+                    if min(px) > 180
+                ]
+                self.assertGreater(len(light), 10000, name)
+
+        with Image.open(io.BytesIO(
+                mods["vehicles/modcar/ke_winter_mod_cfg.png"])) as out_img:
+            self.assertEqual(out_img.format, "PNG")
+            rgb = out_img.convert("RGB")
+            corner = rgb.crop((140, 0, 200, 45))
+            self.assertTrue(
+                any(max(px) < 80 for px in image_pixels(corner))
+            )
+
+    @unittest.skipIf(Image is None, "Pillow is not installed")
+    def test_snowflake_badge_preserves_png_outside_corner(self):
+        source = make_preview_bytes(
+            "PNG", size=(200, 120), color=(240, 240, 240)
+        )
+        result = apply_snowflake_badge(source, ".png")
+        with Image.open(io.BytesIO(source)) as src_img, \
+                Image.open(io.BytesIO(result)) as out_img:
+            self.assertEqual(src_img.mode, "RGB")
+            self.assertEqual(out_img.mode, "RGB")
+            self.assertEqual(src_img.size, out_img.size)
+            out_rgb = out_img.convert("RGB")
+            self.assertEqual(src_img.getpixel((0, 0)), out_rgb.getpixel((0, 0)))
+            self.assertEqual(
+                src_img.getpixel((100, 60)), out_rgb.getpixel((100, 60))
+            )
+            corner = out_rgb.crop((130, 0, 200, 60))
+            dark = [px for px in image_pixels(corner) if max(px) < 60]
+            self.assertGreater(len(dark), 20)
 
     def test_pc_replaces_only_tire_slots_and_keeps_text(self):
         self.fixture.build()

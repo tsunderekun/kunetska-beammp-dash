@@ -13,12 +13,17 @@ Each pack has a root ``ke_config_pack.json`` marker::
     {"schema": 1, "kind": "ke_config_pack", "target": "stock"}
 
 A winter config is written next to the original config as
-``ke_winter_<config>.pc``.  Only the values of part slots whose key starts
-with ``tire_`` are rewritten to ``ke_winter_<original_part>``; the rest of
-the ``.pc`` text, including formatting, is kept byte-for-byte.  When the
-source model has ``info_<config>.json``, it is copied unchanged as
+``ke_winter_<config>.pc``.  Tire slots are detected by their jbeam part
+definitions, so custom slot names like ``atv_tire_F`` work too, and their
+values are rewritten to ``ke_winter_<original_part>``; the rest of the
+``.pc`` text, including formatting, is kept byte-for-byte.  When the source
+model has ``info_<config>.json``, it is copied unchanged as
 ``info_ke_winter_<config>.json`` for the dashboard power/transmission
-filters.
+filters.  When the source config has a preview image
+(``<config>.jpg/.jpeg/.png/.webp``), it is copied as
+``ke_winter_<config>.<ext>`` with a black snowflake badge in the top-right
+corner so winter configs are easy to tell apart in the vehicle selector.
+Drawing the badge requires Pillow (``pip install Pillow``).
 
 Winter tyre parts are built by copying the original jbeam part under the new
 name ``ke_winter_<original>`` and replacing the grip coefficients listed in
@@ -72,6 +77,15 @@ MODS_PACK_NAME = "KunetskaWinterMods.zip"
 PACK_MARKER_NAME = "ke_config_pack.json"
 PACK_SCHEMA = 1
 PACK_KIND = "ke_config_pack"
+
+PREVIEW_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+_PREVIEW_FORMATS = {
+    ".jpg": "JPEG",
+    ".jpeg": "JPEG",
+    ".png": "PNG",
+    ".webp": "WEBP",
+}
+SNOWFLAKE_COLOR = (0, 0, 0, 255)
 
 # Client zips that must never be treated as vehicle content.  The winter
 # packs themselves are skipped too so re-running the generator with its
@@ -958,12 +972,14 @@ def normalize_tire_overrides(raw):
 
 def _scan_config_zip(zip_path, label, is_client, stock_lower,
                      stock_records, mod_records):
-    """Read .pc/.json info entries from one zip and merge into records."""
+    """Read .pc/.json info/preview entries from one zip and merge records."""
+    previews = {}
     try:
         with zipfile.ZipFile(zip_path, "r") as z:
             names = z.namelist()
             pc_entries = []
             info_entries = []
+            preview_entries = []
             for name in names:
                 if not name or name.endswith("/"):
                     continue
@@ -984,6 +1000,8 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                 elif (low.startswith("info_") and low.endswith(".json")
                       and len(filename) > len("info_.json")):
                     info_entries.append((model, filename, name))
+                elif low.endswith(PREVIEW_EXTENSIONS):
+                    preview_entries.append((model, filename, name))
 
             for model, filename, entry in sorted(pc_entries):
                 config = filename[:-3]
@@ -1008,6 +1026,8 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                         "pc_text": text,
                         "source": source,
                         "info": None,
+                        "preview": None,
+                        "preview_ext": None,
                     }
                 else:
                     rec["model_dir"] = model
@@ -1028,6 +1048,34 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                 data = z.read(entry)
                 for rec in matches:
                     rec["info"] = data
+
+            # Previews are <config>.<jpg|jpeg|png|webp> beside the config.
+            # Match them case-insensitively against known config records; a
+            # client zip may also override the preview of a stock config.
+            if preview_entries:
+                index = {}
+                for target in (stock_records, mod_records):
+                    for rec in target.values():
+                        index[(rec["model_key"], rec["config"].lower())] = rec
+                best = {}
+                for model, filename, entry in preview_entries:
+                    stem, ext = os.path.splitext(filename)
+                    key = (model.lower(), stem.lower())
+                    if key not in index:
+                        continue
+                    ext = ext.lower()
+                    try:
+                        rank = PREVIEW_EXTENSIONS.index(ext)
+                    except ValueError:
+                        continue
+                    prev = best.get(key)
+                    if prev is None or rank < prev[0]:
+                        best[key] = (rank, entry, ext)
+                for key, (_rank, entry, ext) in sorted(best.items()):
+                    previews[key] = z.read(entry)
+                    rec = index[key]
+                    rec["preview"] = previews[key]
+                    rec["preview_ext"] = ext
     except zipfile.BadZipFile as exc:
         raise BuildError(f"{zip_path}: not a valid zip: {exc}") from exc
 
@@ -1195,8 +1243,123 @@ def _marker_bytes(target):
             + "\n").encode("utf-8")
 
 
+def _pillow_modules():
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError as exc:
+        raise BuildError(
+            "Pillow is required to add snowflake badges to preview images "
+            "(pip install Pillow)"
+        ) from exc
+    return Image, ImageDraw
+
+
+def _draw_snowflake_layer(size):
+    """Draw a black six-arm snowflake with a thin white halo on RGBA."""
+    Image, ImageDraw = _pillow_modules()
+    scale = 4
+    canvas = max(1, int(size)) * scale
+    layer = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    core = max(1.8, size * 0.078)
+    halo = max(1.4, size * 0.028)
+    radius = (size / 2.0 - 1.0) - (core / 2.0 + halo)
+    radius *= scale
+    cx = cy = (canvas - 1) / 2.0
+    core_w = max(1.0, core * scale)
+    halo_w = max(1.0, (core + 2.0 * halo) * scale)
+
+    def point(angle_deg, dist, origin=None):
+        rad = math.radians(angle_deg)
+        ox, oy = origin if origin is not None else (cx, cy)
+        return (ox + math.cos(rad) * dist, oy + math.sin(rad) * dist)
+
+    segments = []
+    for index in range(6):
+        angle = -90.0 + index * 60.0
+        tip = point(angle, radius)
+        segments.append(((cx, cy), tip))
+        for fraction, length, spread in (
+                (0.54, 0.28, 55.0), (0.79, 0.17, 55.0)):
+            base = point(angle, radius * fraction)
+            segments.append((
+                base, point(angle - spread, radius * length, base)
+            ))
+            segments.append((
+                base, point(angle + spread, radius * length, base)
+            ))
+
+    nodes = {(cx, cy)}
+    for start, end in segments:
+        nodes.add(start)
+        nodes.add(end)
+
+    def stroke(color, width):
+        w = max(1, int(round(width)))
+        half = w / 2.0
+        for start, end in segments:
+            draw.line([start, end], fill=color, width=w)
+        for x, y in nodes:
+            draw.ellipse([x - half, y - half, x + half, y + half], fill=color)
+
+    stroke((255, 255, 255, 235), halo_w)
+    stroke(SNOWFLAKE_COLOR, core_w)
+    return layer.resize((int(size), int(size)), Image.Resampling.LANCZOS)
+
+
+def apply_snowflake_badge(image_bytes, ext):
+    """Return preview bytes with a black snowflake badge in the top-right."""
+    Image, _ImageDraw = _pillow_modules()
+    ext = (ext or "").lower()
+    fmt = _PREVIEW_FORMATS.get(ext)
+    if not fmt:
+        raise BuildError(f"unsupported preview image extension: {ext!r}")
+    import io
+    try:
+        img = Image.open(io.BytesIO(image_bytes))
+        img.load()
+    except Exception as exc:
+        raise BuildError(f"cannot read preview image: {exc}") from exc
+    if fmt == "JPEG":
+        if img.mode in ("RGBA", "LA") or (
+                img.mode == "P" and "transparency" in img.info):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            img = bg
+        elif img.mode != "RGB":
+            img = img.convert("RGB")
+    width, height = img.size
+    short_side = min(width, height)
+    size = max(24, int(round(short_side * 0.20)))
+    size = min(size, max(16, short_side - 4))
+    padding = max(2, int(round(short_side * 0.035)))
+    if padding + size > short_side:
+        padding = max(0, short_side - size)
+    layer = _draw_snowflake_layer(size)
+    left = max(0, width - size - padding)
+    top = max(0, min(height - size, padding))
+    if img.mode in ("RGBA", "LA") or "A" in img.getbands():
+        img = img.convert("RGBA")
+        img.alpha_composite(layer, (left, top))
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+        img.paste(layer, (left, top), layer)
+    else:
+        img.paste(layer, (left, top), layer)
+    out = io.BytesIO()
+    if fmt == "JPEG":
+        img.save(out, format="JPEG", quality=92, optimize=True)
+    elif fmt == "WEBP":
+        img.save(out, format="WEBP", quality=90, method=4)
+    else:
+        img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
 def _build_config_entries(records):
     entries = {}
+    preview_count = 0
     for key in sorted(records):
         rec = records[key]
         pc_path = posixpath.join(
@@ -1212,7 +1375,17 @@ def _build_config_entries(records):
                 "info_" + WINTER_PREFIX + rec["config"] + ".json"
             )
             entries[info_path] = rec["info"]
-    return entries
+        if rec.get("preview") is not None:
+            preview_ext = rec.get("preview_ext") or ".jpg"
+            preview_path = posixpath.join(
+                "vehicles", rec["model_dir"],
+                WINTER_PREFIX + rec["config"] + preview_ext
+            )
+            entries[preview_path] = apply_snowflake_badge(
+                rec["preview"], preview_ext
+            )
+            preview_count += 1
+    return entries, preview_count
 
 
 def _normalize_exclude_configs(values):
@@ -1462,8 +1635,10 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
     # Build winter tire jbeam files for the stock pack.
     stock_entries = {PACK_MARKER_NAME: _marker_bytes("stock")}
     mods_entries = {PACK_MARKER_NAME: _marker_bytes("mods")}
-    stock_entries.update(_build_config_entries(stock_records))
-    mods_entries.update(_build_config_entries(mod_records))
+    stock_config_entries, stock_previews = _build_config_entries(stock_records)
+    mod_config_entries, mod_previews = _build_config_entries(mod_records)
+    stock_entries.update(stock_config_entries)
+    mods_entries.update(mod_config_entries)
 
     jbeam_files = {}
     used_paths = {}
@@ -1523,6 +1698,9 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
         "skipped_reasons": skipped_reasons,
         "jbeam_parse_errors": len(parse_errors),
         "jbeam_parse_error_files": parse_errors,
+        "stock_previews": stock_previews,
+        "mod_previews": mod_previews,
+        "previews": stock_previews + mod_previews,
         "tire_parts": len(needed_parts),
         "tire_files": sorted(jbeam_files),
         "tire_parts_without_coef": parts_without_coef,
@@ -1618,13 +1796,15 @@ def main(argv=None):
         f"wrote {summary['stock_zip']}: "
         f"{summary['stock_configs']} stock configs changed, "
         f"{summary.get('stock_skipped_no_tires', 0)} skipped (no tires), "
+        f"{summary.get('stock_previews', 0)} previews, "
         f"{summary['tire_parts']} winter tire parts, "
         f"{len(summary['tire_files'])} jbeam files"
     )
     print(
         f"wrote {summary['mods_zip']}: "
         f"{summary['mod_configs']} mod configs changed, "
-        f"{summary.get('mod_skipped_no_tires', 0)} skipped (no tires)"
+        f"{summary.get('mod_skipped_no_tires', 0)} skipped (no tires), "
+        f"{summary.get('mod_previews', 0)} previews"
     )
     if summary.get("jbeam_parse_errors"):
         print(

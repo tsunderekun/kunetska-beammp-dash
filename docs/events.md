@@ -52,7 +52,7 @@
 
 ### Зимние шины
 
-Для зимних карт есть два конфиг-пака: `KunetskaWinterStock.zip` (защищённый системный мод: зимние конфиги `ke_winter_*` для стоковых моделей и оверлеев стоковых моделей, плюс зимние части шин `ke_winter_*` с усиленным сцеплением) и `KunetskaWinterMods.zip` (зимние конфиги для модовых моделей сервера). Паки лежат в `plugins/client/winter/` и собираются скриптом `scripts/build_winter_packs.py --game-dir <BeamNG> --client-dir <Resources/Client> --out-dir <папка>`. Сейчас зимний режим включается для карты `/levels/snowy_mountain/info.json`: панель пишет `winter_tires=1` в `settings.txt`, сервер выбирает только конфиги `ke_winter_*`, на обычных картах они скрыты. Config-pack моды с `ke_config_pack.json` подмешиваются к существующим моделям и не создают дублей.
+Для зимних карт есть два конфиг-пака: `KunetskaWinterStock.zip` (защищённый системный мод: зимние конфиги `ke_winter_*` для стоковых моделей и оверлеев стоковых моделей, плюс зимние части шин `ke_winter_*` с усиленным сцеплением) и `KunetskaWinterMods.zip` (зимние конфиги для модовых моделей сервера). Превью исходных конфигов копируются как `ke_winter_<config>.jpg/.jpeg/.png/.webp`; в правом верхнем углу каждого — чёрная снежинка с тонкой белой обводкой. Паки лежат в `plugins/client/winter/` и собираются скриптом `scripts/build_winter_packs.py --game-dir <BeamNG> --client-dir <Resources/Client> --out-dir <папка>` (для превью нужен Pillow). Сейчас зимний режим включается для карты `/levels/snowy_mountain/info.json`: панель пишет `winter_tires=1` в `settings.txt`, сервер выбирает только конфиги `ke_winter_*`, на обычных картах они скрыты. Config-pack моды с `ke_config_pack.json` подмешиваются к существующим моделям и не создают дублей.
 
 Фильтры панели:
 
