@@ -356,6 +356,48 @@ class VehiclePoolOverlayTests(unittest.TestCase):
         self.assertEqual(['base', 'ke_winter_base'], entries['mymod']['configs'])
         self.assertEqual(1, stats['active_mods'])
 
+    def test_config_pack_merges_into_every_mod_with_same_model(self):
+        self.write_zip('KunetskaWinterMod_sharedcar.zip', {
+            'ke_config_pack.json': {
+                'schema': 1, 'kind': 'ke_config_pack', 'target': 'mods'},
+            'vehicles/sharedcar/ke_winter_cfg.pc': '',
+            'vehicles/sharedcar/info_ke_winter_cfg.json': {'Power': 300},
+        })
+        self.write_zip('dupe_a.zip', {
+            'vehicles/sharedcar/info.json': {
+                'Name': 'Shared Car A', 'Brand': 'Mod', 'Type': 'Car'},
+            'vehicles/sharedcar/base.pc': '',
+        })
+        self.write_zip('dupe_b.zip', {
+            'vehicles/sharedcar/info.json': {
+                'Name': 'Shared Car B', 'Brand': 'Mod', 'Type': 'Car'},
+            'vehicles/sharedcar/alt.pc': '',
+        })
+
+        mods = dashboard.scan_modded_vehicles()
+        self.assertEqual(2, len(mods))
+        by_id = {mod['id']: mod for mod in mods}
+        self.assertEqual(
+            {'dupe_a.zip::sharedcar', 'dupe_b.zip::sharedcar'}, set(by_id))
+        for mod_id, base_cfg in (
+                ('dupe_a.zip::sharedcar', 'base'),
+                ('dupe_b.zip::sharedcar', 'alt')):
+            mod = by_id[mod_id]
+            self.assertEqual(
+                sorted([base_cfg, 'ke_winter_cfg']), mod['configs'])
+            self.assertEqual(2, mod['config_count'])
+            self.assertEqual(1, mod['configs'].count('ke_winter_cfg'))
+            self.assertAlmostEqual(
+                round(300 * PS_TO_HP, 1),
+                mod['config_power']['ke_winter_cfg'])
+            self.assertEqual('info_config', mod['power_source'])
+            self.assertAlmostEqual(
+                round(300 * PS_TO_HP, 1), mod['power_hp'])
+
+        _entries, stats = self.build(pool_config(
+            enabled_mods=['dupe_a.zip::sharedcar', 'dupe_b.zip::sharedcar']))
+        self.assertEqual(2, stats['active_mods'])
+
     def test_stock_config_pack_marker_still_merges_into_overlay(self):
         self.write_zip('KunetskaWinterStock.zip', {
             'ke_config_pack.json': {
@@ -496,6 +538,15 @@ class WinterTiresSettingsTests(unittest.TestCase):
                 lines = handle.read().splitlines()
             self.assertIn('winter_tires=1', lines)
             self.assertIn('language=en', lines)
+            # The old map is still loaded, so no SET_WINTER_TIRES is queued;
+            # the mod reads settings.txt on restart / next race prep.  Other
+            # map-change commands such as CLEAR_FINISH may still be written.
+            cmds = []
+            if os.path.exists(cmd_path):
+                with open(cmd_path, encoding='utf-8') as handle:
+                    cmds = handle.read().splitlines()
+            self.assertFalse(
+                any(cmd.startswith('SET_WINTER_TIRES') for cmd in cmds))
 
 
 if __name__ == '__main__':

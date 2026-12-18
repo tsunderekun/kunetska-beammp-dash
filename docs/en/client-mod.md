@@ -57,11 +57,11 @@ When checkpoints are enabled, after generating them the client sends `ke_cp_tota
 
 A separate `ke_cut` is sent on a finish attempt with unpassed checkpoints; the server rejects such a finish using `cp_total` and penalizes `missing × 10 sec` (cap 60, 2 second cooldown).
 
-During a race the client checks `extensions.core_nodegrabberGamepad.state.grabbing`: grabbing a node with Ctrl + LMB for more than ~0.25 seconds or moving the car by ~1.5 m sends `ke_nodegrab`, forcibly releases the node via `be.nodeGrabber:onMouseButton(false)` and shows a warning. With `drag_mode=off` the check is disabled and the node is not released. Outside an active race the check sends nothing.
+During a race the client checks `extensions.core_nodegrabberGamepad.state.grabbing` only for its own vehicle (`state.vehId` must match the player's vehicle id): grabbing a node with Ctrl + LMB for more than ~0.25 seconds or moving the car by ~1.5 m sends `ke_nodegrab`, forcibly releases the node via `be.nodeGrabber:onMouseButton(false)` and shows a warning. With `drag_mode=off` the check is disabled and the node is not released. Outside an active race the check sends nothing.
 
-The client requests the rule settings via `ke_fairness_req` and receives `ke_fairness_config` (`cut_mode|cut_penalty_sec|cut_limit|drag_mode|drag_penalty_sec|drag_limit`). For every confirmed violation the server sends `ke_fairness_violation` (`kind|count|limit|penalty_sec|mode`); the HUD shows a `cut N/M` or `ctrl drag N/M` chip and a notice with the reason and penalty seconds.
+The client requests the rule settings via `ke_fairness_req` and receives `ke_fairness_config` (`cut_mode|cut_penalty_sec|cut_limit|drag_mode|drag_penalty_sec|drag_limit`). Until the config arrives, the request is repeated every 3 seconds. For every confirmed violation the server sends `ke_fairness_violation` (`kind|count|limit|penalty_sec|mode`); the HUD shows a `cut N/M` or `ctrl drag N/M` chip and a notice with the reason and penalty seconds.
 
-If the car is more than 40 m off the route for 3 seconds, the client shows an "OFF ROUTE!" warning. If the route progress advances by 120 m while off route, the client sends `ke_offroute` (`advanced|offset`) once; returning within 25 m of the route resets the episode.
+If the car is more than 40 m off the route for 3 seconds, the client shows an "OFF ROUTE!" warning. If the route progress advances by 120 m while off route and the car is not heading back to the route, the client sends `ke_offroute` (`advanced|offset`) once; returning within 25 m of the route resets the episode.
 
 ## Music
 

@@ -3273,7 +3273,7 @@
                 <span class="ev-field-label">Зимние карты (пути Map)</span>
                 <textarea id="ev-winter-maps" class="input-field" rows="2" placeholder="/levels/snowy_mountain/info.json" style="padding:4px 8px; font-size:12px; width:100%; resize:vertical; box-sizing:border-box;" onchange="saveEventsPool(true)"></textarea>
               </label>
-              <div id="ev-winter-tires-note" class="ev-mini-note">Работает в режиме «Авто». Сейчас: — — шины выкл.</div>
+              <div id="ev-winter-tires-note" class="ev-mini-note">Работает в режиме «Авто». Сейчас: карта не выбрана — шины выкл.</div>
               </div>
             </details>
             <details class="ev-rule">
@@ -7364,11 +7364,15 @@
     function renderWinterTiresNote() {
       const note = document.getElementById('ev-winter-tires-note');
       if (!note) return;
+      const t = (window.ki18n && typeof window.ki18n.t === 'function')
+        ? (text) => window.ki18n.t(text)
+        : (text) => text;
       const mapPath = (evPoolData && evPoolData.current_map) ? String(evPoolData.current_map) : '';
       const active = !!(evPoolData && evPoolData.winter_tires_active);
-      const mapLabel = mapPath || 'карта не выбрана';
-      note.textContent = `Работает в режиме «Авто». Сейчас: ${mapLabel} — шины ${active ? 'вкл' : 'выкл'}.`;
+      const mapLabel = mapPath || t('карта не выбрана');
+      note.textContent = `${t('Работает в режиме «Авто». Сейчас:')} ${mapLabel} — ${t(active ? 'шины вкл' : 'шины выкл')}.`;
     }
+    document.addEventListener('ki18n:change', renderWinterTiresNote);
 
     function onWinterModeChange() {
       const modeEl = document.getElementById('ev-winter-tires-mode');

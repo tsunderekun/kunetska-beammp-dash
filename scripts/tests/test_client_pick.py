@@ -120,6 +120,8 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS nodegrab_not_sent_before_go',
                 'PASS checkpoint_resets_cut_reported',
                 'PASS nodegrab_not_sent_after_disq',
+                'PASS nodegrab_other_vehicle_ignored',
+                'PASS nodegrab_own_vehicle_reports_and_releases',
                 'PASS fairness_cfg_defaults',
                 'PASS fairness_cfg_parses',
                 'PASS fairness_cfg_clamps_and_defaults',
@@ -128,6 +130,9 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS fairness_violation_hud_ready',
                 'PASS fairness_violation_hud_drag_disq',
                 'PASS fairness_config_request_sent',
+                'PASS fairness_config_retry_waits',
+                'PASS fairness_config_retry_resends',
+                'PASS fairness_config_retry_stops_after_receive',
                 'PASS fairness_prepare_requests_config_and_resets_hud',
                 'PASS nodegrab_off_mode_no_report_no_release',
                 'PASS nodegrab_off_mode_holds_ignored',
@@ -141,6 +146,8 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS offroute_resets_on_return',
                 'PASS offroute_not_reported_when_cut_off',
                 'PASS offroute_reset_on_stop',
+                'PASS offroute_returning_not_reported',
+                'PASS offroute_moving_away_still_reported',
             ]
             for name in expected:
                 self.assertIn(name, text)

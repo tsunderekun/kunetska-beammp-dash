@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.61` — corrections des pénalités selon la revue de code, installateur plus sûr et règles gitignore. Changements et mise à jour : [docs/en/releases/v1.1.61.md](docs/en/releases/v1.1.61.md).
+Version actuelle : `v1.1.62` — corrections restantes de la revue : secteur, nouvelle tentative d'arrivée, événements DQ, nouvelle tentative du client et hash déterministe des packs. Changements et mise à jour : [docs/en/releases/v1.1.62.md](docs/en/releases/v1.1.62.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.61](docs/en/releases/v1.1.61.md) | Corrections des pénalités, installateur et gitignore |
+| [Release v1.1.62](docs/en/releases/v1.1.62.md) | Secteur, arrivée, événements DQ, client, hash déterministe |
 
 ## Important
 

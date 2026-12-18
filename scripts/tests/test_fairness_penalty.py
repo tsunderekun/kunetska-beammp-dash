@@ -84,10 +84,11 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
     def test_ke_cut_and_arrived(self):
         self._passes(
             'ke_cut_penalty_and_throttle',
-            'ke_cut_repeats_after_cooldown',
+            'cut_repeated_finish_attempt_no_double',
             'arrived_incomplete_cp_rejected',
             'arrived_rejection_no_finish_order',
             'arrived_after_cut_no_double',
+            'cut_arrived_after_ke_cut_no_double',
             'arrived_without_cp_total_allowed',
             'honest_finish_with_penalty',
         )
@@ -146,6 +147,7 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'sector_gap_priority_single_violation',
             'sector_too_fast_disq',
             'sector_too_fast_off',
+            'sector_base_reset_after_route_jump',
             'offroute_penalty_and_detail',
             'offroute_throttled',
             'offroute_repeats_after_throttle',

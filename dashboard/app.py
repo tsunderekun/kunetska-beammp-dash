@@ -4089,14 +4089,16 @@ def _scan_modded_vehicles_uncached():
             continue
     for model_key in sorted(pending_mod_packs):
         pack = pending_mod_packs[model_key]
-        target = next(
-            (mv for mv in results if str(mv.get('model') or '').lower() == model_key),
-            None)
-        if target is None:
+        targets = [
+            mv for mv in results
+            if str(mv.get('model') or '').lower() == model_key
+        ]
+        if not targets:
             # No active mod ships this model: ignore the pack configs rather
             # than inventing a standalone mod that only has winter configs.
             continue
-        _merge_mod_config_pack(target, pack)
+        for target in targets:
+            _merge_mod_config_pack(target, pack)
     return results, overlay
 
 def _sanitize_vehicle_classes(value):
@@ -4640,43 +4642,30 @@ def _update_events_settings_file_key(key, value):
     return True
 
 
-def _events_server_mod_installed():
-    try:
-        return os.path.isdir(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents'))
-    except Exception:
-        return False
-
-
 def _sync_events_winter_settings():
     """Refresh winter_tires in settings.txt after the active map changed.
 
     When pool_config.json exists, rewrite settings.txt from it (same path as a
     pool save, so every key stays consistent).  Otherwise patch only the
     winter_tires line of an existing settings.txt; a server without any KE
-    files is left untouched.  The running server also gets SET_WINTER_TIRES so
-    the change applies without restarting the map.
+    files is left untouched.  No runtime command is queued: the running server
+    still has the old map loaded, and the mod reads settings.txt on restart or
+    on the next race preparation anyway.
     """
-    active = None
     synced = False
     if os.path.isfile(EVENTS_POOL_CFG_PATH):
         try:
             cfg, _vehicles = load_events_pool_config()
             if isinstance(cfg, dict):
-                active = _events_winter_tires_enabled(cfg)
                 write_events_settings_file(cfg)
                 synced = True
         except Exception:
             app.logger.exception('winter settings sync via pool config failed')
-    if active is None:
+    if not synced:
         active = _events_winter_tires_enabled()
         if os.path.isfile(EVENTS_SETTINGS_PATH):
             synced = _update_events_settings_file_key(
                 'winter_tires', '1' if active else '0')
-    if _events_server_mod_installed():
-        try:
-            send_events_cmd(f"SET_WINTER_TIRES|{'1' if active else '0'}")
-        except Exception:
-            app.logger.exception('Failed to queue SET_WINTER_TIRES after map change')
     return synced
 
 def _sanitize_fun_config(data):

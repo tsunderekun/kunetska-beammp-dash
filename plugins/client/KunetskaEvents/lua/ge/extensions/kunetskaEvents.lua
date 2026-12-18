@@ -6240,6 +6240,20 @@ M._nodegrabTick = function(dt)
         local ng = extensions and extensions.core_nodegrabberGamepad
         local st = ng and ng.state
         grabbing = st and (st.grabbing == true or st.grabbing == 1) or false
+        if grabbing and st.vehId ~= nil then
+            local veh = be and be:getPlayerVehicle(0)
+            local myId = nil
+            if veh then
+                if veh.getID then myId = veh:getID() end
+                if myId == nil and veh.getId then myId = veh:getId() end
+            end
+            if myId == nil and be and be.getPlayerVehicleID then
+                myId = be:getPlayerVehicleID(0)
+            end
+            if myId ~= nil and tostring(st.vehId) ~= tostring(myId) then
+                grabbing = false
+            end
+        end
     end)
     if not grabbing then
         M._nodegrabActive = nil
@@ -6281,6 +6295,7 @@ end
 function M.onUpdate(dt)
     local ok, err = pcall(function()
     M._nodegrabTick(dt)
+    M._fairnessRequestTick(dt)
     -- Resolve the mystery sphere only after its wheel sound finishes.
     if M._mysteryAt and os.clock() >= M._mysteryAt then
         local eff = M._mysteryEffect
@@ -6577,21 +6592,26 @@ function M.onUpdate(dt)
                 M._offRouteStartDist = routeDist
                 M._offRouteWarned = false
                 M._offRouteReported = false
+                M._offRoutePrevD = nil
             end
+            local returning = M._offRoutePrevD ~= nil and bestD < M._offRoutePrevD - 2
             if not M._offRouteWarned and os.clock() - M._offRouteSince >= 3 then
                 M._offRouteWarned = true
                 showToast(L("ВНЕ МАРШРУТА! Вернись на трассу.", "OFF ROUTE! Get back on the track."), L("Ты срезал или ушёл с трассы.", "You left the route."), "warning", 3)
             end
             local advanced = (M._offRouteStartDist or routeDist) - routeDist
-            if not M._offRouteReported and advanced >= 120
+            if not returning and not M._offRouteReported and advanced >= 120
                 and (M._fairnessCfg.cut_mode or "penalty") ~= "off" then
                 M._offRouteReported = true
                 if TriggerServerEvent then
                     TriggerServerEvent("ke_offroute", string.format("%.0f|%.0f", advanced, bestD))
                 end
             end
+            M._offRoutePrevD = bestD
         elseif bestD <= 25 then
             if M._clearOffRoute then M._clearOffRoute() end
+        else
+            M._offRoutePrevD = bestD
         end
     else
         if M._clearOffRoute then M._clearOffRoute() end
@@ -7144,8 +7164,19 @@ M._fairnessCfg = {
     drag_limit = 3,
 }
 
+M._fairnessCfgReceived = false
+M._fairnessReqAt = 0
+
 M._requestFairnessConfig = function()
+    M._fairnessReqAt = os.clock()
     if TriggerServerEvent then TriggerServerEvent("ke_fairness_req", "") end
+end
+
+M._fairnessRequestTick = function(dt)
+    if M._fairnessCfgReceived then return end
+    if os.clock() - (M._fairnessReqAt or 0) >= 3 then
+        M._requestFairnessConfig()
+    end
 end
 
 M.ke_fairness_config = function(raw)
@@ -7176,6 +7207,7 @@ M.ke_fairness_config = function(raw)
         if n then cfg.drag_limit = math.max(0, math.min(10, math.floor(n))) end
     end
     M._fairnessCfg = cfg
+    M._fairnessCfgReceived = true
 end
 
 -- ================= FAIRNESS VIOLATION HUD =================
@@ -7229,6 +7261,7 @@ M._clearOffRoute = function()
     M._offRouteStartDist = nil
     M._offRouteWarned = nil
     M._offRouteReported = nil
+    M._offRoutePrevD = nil
 end
 
 -- ================= READY-CHECK HUD =================

@@ -247,7 +247,8 @@ ke_onCpTotal(0, "4")
 ke_onCheckpoint(0, "1|4")
 ke_onCheckpoint(0, "1|4")
 report("cp_sequence_duplicate_ignored",
-  part_num(0, "cp_progress") == 1 and part_num(0, "penalty_sec") == 0 and incident_count("cut") == 0,
+  part_num(0, "cp_progress") == 1 and part_num(0, "penalty_sec") == 0 and incident_count("cut") == 0
+    and state_text():find('"dq_reason":null', 1, true) ~= nil,
   tostring(part_num(0, "cp_progress")) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
 ke_onCheckpoint(0, "3|4")
 report("cp_skip_cut_penalty",
@@ -281,11 +282,27 @@ report("ke_cut_penalty_and_throttle",
     and incident_count("cut") == 1 and event_count("ke_penalty") == 1
     and incident_has('"detail":"checkpoint 1/5"'),
   tostring(firstPenalty) .. " incidents=" .. tostring(firstIncidents))
+stop_race()
+
+-- First ke_cut with progress 0/5 charges all five remaining CPs (cap 6*perCp);
+-- a repeated finish attempt after progress grows adds nothing.
+start_sprint_race("sprint", true)
+ke_onCpTotal(0, "5")
+reset_logs()
+ke_onCut(0, "1|5")
+local firstCutPenalty = part_num(0, "penalty_sec")
+local firstCutIncidents = incident_count("cut")
 advance(2)
-ke_onCut(0, "2|5")
-report("ke_cut_repeats_after_cooldown",
-  part_num(0, "penalty_sec") == 80 and incident_count("cut") == 2 and part_num(0, "cut_count") == 2,
-  tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+ke_onCut(0, "3|5")
+report("cut_repeated_finish_attempt_no_double",
+  firstCutPenalty == 50 and firstCutIncidents == 1
+    and part_num(0, "penalty_sec") == 50 and part_num(0, "cut_count") == 1
+    and part_num(0, "cut_penalties") == 50 and incident_count("cut") == 1
+    and event_count("ke_penalty") == 1 and event_count("ke_fairness_violation") == 1
+    and incident_has('"detail":"checkpoint 0/5"'),
+  tostring(firstCutPenalty) .. " incidents=" .. tostring(firstCutIncidents)
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
 -- ---------------------------------------------------------------------------
@@ -320,6 +337,24 @@ report("arrived_after_cut_no_double",
   not part_bool(0, "finished") and part_num(0, "penalty_sec") == 30
     and incident_count("cut") == 1 and event_count("ke_penalty") == 0
     and chat_has("Финиш отклонён", 0),
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+-- ke_arrived after ke_cut on the same progress must not double-charge.
+start_sprint_race("sprint", true)
+advance(6)
+ke_onCpTotal(0, "5")
+reset_logs()
+ke_onCut(0, "1|5")
+local cutBeforeArrived = part_num(0, "penalty_sec")
+advance(2)
+reset_logs()
+ke_onArrived(0, "")
+report("cut_arrived_after_ke_cut_no_double",
+  cutBeforeArrived == 50 and not part_bool(0, "finished")
+    and part_num(0, "penalty_sec") == 50 and part_num(0, "cut_count") == 1
+    and incident_count("cut") == 1 and event_count("ke_penalty") == 0
+    and event_count("ke_fairness_violation") == 0 and chat_has("Финиш отклонён", 0),
   "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
@@ -381,7 +416,8 @@ ke_onNodegrab(0, "")
 report("nodegrab_third_disq",
   part_num(0, "penalty_sec") == 60 and part_num(0, "drag_violations") == 3
     and incident_count("drag") == 3 and incident_count("dq") == 1
-    and part_bool(0, "disq") and event_count("ke_disq") == 1,
+    and part_bool(0, "disq") and event_count("ke_disq") == 1
+    and state_text():find('"dq_reason":"nodegrabber_drag"', 1, true) ~= nil,
   "pen=" .. tostring(part_num(0, "penalty_sec")) .. " disq=" .. tostring(part_bool(0, "disq"))
     .. " dq=" .. tostring(incident_count("dq")))
 stop_race()
@@ -744,15 +780,18 @@ local firstCustomPen = part_num(0, "penalty_sec")
 local firstCustomViolation = event_data("ke_fairness_violation", 0)
 local firstCustomDisq = part_bool(0, "disq")
 advance(2)
-ke_onCut(0, "2|3")
+-- A repeated ke_cut at the same progress is covered by cut_finish_charged;
+-- trigger the second custom cut through a checkpoint gap instead.
+ke_onCheckpoint(0, "3|3")
 report("cut_custom_penalty_limit_dq",
   customCutOk and firstCustomPen == 50 and firstCustomViolation == "cut|1|2|50|penalty"
     and not firstCustomDisq and part_num(0, "penalty_sec") == 100
     and part_num(0, "cut_count") == 2 and incident_count("cut") == 2
     and event_count("ke_fairness_violation") == 2
-    and event_data("ke_fairness_violation", 0) == "cut|2|2|50|penalty"
+    and event_data("ke_fairness_violation", 0) == "cut|2|2|50|disq"
     and incident_count("dq") == 1 and incident_has("cut limit exceeded")
-    and part_bool(0, "disq") and event_count("ke_disq") == 1,
+    and part_bool(0, "disq") and event_count("ke_disq") == 1
+    and state_text():find('"dq_reason":"cut_limit"', 1, true) ~= nil,
   "first=" .. tostring(firstCustomPen) .. " violation=" .. tostring(firstCustomViolation)
     .. " pen=" .. tostring(part_num(0, "penalty_sec")) .. " dq=" .. tostring(incident_count("dq")))
 advance(2)
@@ -786,7 +825,8 @@ report("cut_disq_mode_immediate",
     and part_num(0, "cut_count") == 1 and incident_count("cut") == 1
     and incident_count("dq") == 1 and incident_has("cut disqualification")
     and event_data("ke_fairness_violation", 0) == "cut|1|5|0|disq"
-    and event_count("ke_disq") == 1,
+    and event_count("ke_disq") == 1
+    and state_text():find('"dq_reason":"cut"', 1, true) ~= nil,
   "disq=" .. tostring(part_bool(0, "disq")) .. " dq=" .. tostring(incident_count("dq"))
     .. " violation=" .. tostring(event_data("ke_fairness_violation", 0)))
 stop_race()
@@ -863,7 +903,8 @@ report("sector_too_fast_disq",
   sectorDisqOk and part_bool(0, "disq") and part_num(0, "cut_count") == 1
     and part_num(0, "penalty_sec") == 0 and incident_count("cut") == 1
     and incident_has("sector too fast") and incident_has("cut disqualification")
-    and event_count("ke_disq") == 1,
+    and event_count("ke_disq") == 1
+    and state_text():find('"dq_reason":"cut"', 1, true) ~= nil,
   "disq=" .. tostring(part_bool(0, "disq")) .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
@@ -876,6 +917,31 @@ report("sector_too_fast_off",
     and incident_has("sector too fast") and event_count("ke_penalty") == 0
     and event_count("ke_disq") == 0,
   "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+-- A route jump resets the sector baseline; the next normal checkpoint must not
+-- be punished again as "sector too fast".
+start_sprint_race("sprint", true)
+advance(13)
+ke_onCpTotal(0, "5")
+ke_onPosUpdate(0, "1000.0")
+ke_onCheckpoint(0, "1|5")
+reset_logs()
+advance(1)
+ke_onPosUpdate(0, "100.0")
+advance(2)
+ke_onPosUpdate(0, "40.0")
+ke_onCheckpoint(0, "2|5")
+report("sector_base_reset_after_route_jump",
+  part_num(0, "dist") == 40 and part_num(0, "cp_progress") == 2
+    and part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and part_num(0, "cut_penalties") == 10
+    and incident_count("cut") == 1 and incident_has("route jump -900m")
+    and not incident_has("sector too fast")
+    and event_count("ke_penalty") == 1 and event_count("ke_fairness_violation") == 1,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut"))
+    .. " sector=" .. tostring(incident_has("sector too fast")))
 stop_race()
 
 -- ---------------------------------------------------------------------------
@@ -1063,7 +1129,8 @@ report("drag_disq_mode_immediate",
     and part_num(0, "drag_violations") == 1 and incident_count("drag") == 1
     and incident_count("dq") == 1 and incident_has("nodegrabber drag disqualification")
     and event_data("ke_fairness_violation", 0) == "drag|1|3|0|disq"
-    and event_count("ke_disq") == 1,
+    and event_count("ke_disq") == 1
+    and state_text():find('"dq_reason":"nodegrabber_drag"', 1, true) ~= nil,
   "disq=" .. tostring(part_bool(0, "disq")) .. " dq=" .. tostring(incident_count("dq")))
 stop_race()
 
@@ -1103,9 +1170,10 @@ ke_onNodegrab(0, "1.0")
 report("drag_custom_penalty_limit_dq",
   dragCustomOk and firstDragPen == 35 and firstDragViolation == "drag|1|2|35|penalty"
     and part_num(0, "penalty_sec") == 70 and part_num(0, "drag_violations") == 2
-    and event_data("ke_fairness_violation", 0) == "drag|2|2|35|penalty"
+    and event_data("ke_fairness_violation", 0) == "drag|2|2|35|disq"
     and part_bool(0, "disq") and incident_count("dq") == 1
-    and incident_has("nodegrabber drag limit exceeded") and event_count("ke_disq") == 1,
+    and incident_has("nodegrabber drag limit exceeded") and event_count("ke_disq") == 1
+    and state_text():find('"dq_reason":"nodegrabber_drag"', 1, true) ~= nil,
   "first=" .. tostring(firstDragPen) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
     .. " violation=" .. tostring(event_data("ke_fairness_violation", 0)))
 stop_race()

@@ -177,46 +177,56 @@ class WinterSyncTests(unittest.TestCase):
         self.settings = os.path.join(self.tmp.name, 'settings.txt')
         self.pool = os.path.join(self.tmp.name, 'pool_config.json')
         self.cmd = os.path.join(self.tmp.name, 'cmd.txt')
-        self.mods = os.path.join(self.tmp.name, 'Server')
-        os.makedirs(os.path.join(self.mods, 'KunetskaEvents'))
 
     def patch_common(self, map_path='/levels/snowy_mountain/info.json'):
         return (
             mock.patch.object(dashboard, 'EVENTS_SETTINGS_PATH', self.settings),
             mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', self.pool),
             mock.patch.object(dashboard, 'EVENTS_CMD_PATH', self.cmd),
-            mock.patch.object(dashboard, 'SERVER_MODS_DIR', self.mods),
             mock.patch.object(dashboard, 'get_server_config',
                               return_value={'Map': map_path}),
         )
 
-    def test_sync_without_pool_config_patches_settings_and_sends_command(self):
+    def test_sync_without_pool_config_patches_settings_without_command(self):
         with open(self.settings, 'w', encoding='utf-8') as handle:
             handle.write('language=en\nwinter_tires=0\n')
         patchers = self.patch_common('/levels/snowy_mountain/info.json')
-        with patchers[0], patchers[1], patchers[2], patchers[3], patchers[4]:
+        with patchers[0], patchers[1], patchers[2], patchers[3]:
             self.assertTrue(dashboard._sync_events_winter_settings())
         with open(self.settings, encoding='utf-8') as handle:
             lines = handle.read().splitlines()
         self.assertIn('winter_tires=1', lines)
         self.assertIn('language=en', lines)
-        with open(self.cmd, encoding='utf-8') as handle:
-            self.assertIn('SET_WINTER_TIRES|1', handle.read().splitlines())
+        self.assertFalse(os.path.exists(self.cmd))
 
-    def test_sync_without_pool_config_respects_off_mode(self):
+    def test_sync_with_pool_config_writes_settings_without_command(self):
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump({'winter_tires_mode': 'off', 'language': 'en'}, handle)
+        patchers = self.patch_common('/levels/snowy_mountain/info.json')
+        fake_cfg = {'language': 'en', 'winter_tires_mode': 'off'}
+        with patchers[0], patchers[1], patchers[2], patchers[3], \
+                mock.patch.object(dashboard, 'load_events_pool_config',
+                                  return_value=(fake_cfg, [])):
+            self.assertTrue(dashboard._sync_events_winter_settings())
+        with open(self.settings, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertIn('winter_tires=0', lines)
+        self.assertIn('language=en', lines)
+        self.assertFalse(os.path.exists(self.cmd))
+
+    def test_sync_with_pool_config_respects_off_mode_without_command(self):
         with open(self.pool, 'w', encoding='utf-8') as handle:
             json.dump({'winter_tires_mode': 'off'}, handle)
         with open(self.settings, 'w', encoding='utf-8') as handle:
             handle.write('language=en\nwinter_tires=1\n')
         patchers = self.patch_common('/levels/snowy_mountain/info.json')
         fake_load = mock.Mock(side_effect=lambda: dashboard._build_events_pool_config([]))
-        with patchers[0], patchers[1], patchers[2], patchers[3], patchers[4], \
+        with patchers[0], patchers[1], patchers[2], patchers[3], \
                 mock.patch.object(dashboard, 'load_events_pool_config', fake_load):
             self.assertTrue(dashboard._sync_events_winter_settings())
         with open(self.settings, encoding='utf-8') as handle:
             self.assertIn('winter_tires=0', handle.read().splitlines())
-        with open(self.cmd, encoding='utf-8') as handle:
-            self.assertIn('SET_WINTER_TIRES|0', handle.read().splitlines())
+        self.assertFalse(os.path.exists(self.cmd))
 
 
 class WinterPoolApiTests(unittest.TestCase):

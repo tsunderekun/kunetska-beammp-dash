@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.61](en/releases/v1.1.61.md) | Fairness penalty fixes, safer installer and git ignore |
+| [Release v1.1.62](en/releases/v1.1.62.md) | Sector, finish retry, DQ events, client retry, deterministic hashing |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.61](releases/v1.1.61.md) | Исправления штрафов, безопасный установщик, gitignore |
+| [Релиз v1.1.62](releases/v1.1.62.md) | Сектор, повторный финиш, DQ-события, ретрай клиента, хэш паков |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts

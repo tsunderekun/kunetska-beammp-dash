@@ -57,6 +57,7 @@ Usage::
 
 import argparse
 import ast
+import hashlib
 import json
 import math
 import os
@@ -846,6 +847,11 @@ def winter_jbeam_pack_path(source_path):
         return posixpath.join(dirname, WINTER_PREFIX + filename)
     safe = norm.replace(":", "_").replace(" ", "_").replace("/", "__")
     return "vehicles/common/ke_winter_tires/" + WINTER_PREFIX + safe
+
+
+def _path_collision_suffix(owner):
+    """Return a deterministic 8-hex suffix for a colliding jbeam path owner."""
+    return hashlib.sha1(repr(owner).encode("utf-8")).hexdigest()[:8]
 
 
 # ---------------------------------------------------------------------------
@@ -1939,7 +1945,7 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
         if target_path in used_paths and used_paths[target_path] != owner:
             # Different source files mapped to the same sanitized path:
             # disambiguate deterministically.
-            suffix = "%08x" % (abs(hash(owner)) & 0xffffffff)
+            suffix = _path_collision_suffix(owner)
             base = target_path[:-len(".jbeam")] if target_path.endswith(".jbeam") else target_path
             target_path = base + "_" + suffix + ".jbeam"
         used_paths[target_path] = owner

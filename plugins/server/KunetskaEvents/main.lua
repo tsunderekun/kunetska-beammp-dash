@@ -684,13 +684,14 @@ writeStateJson = function()
         local distVal = p.dist and string.format("%.1f", finiteNum(p.dist) or 0) or "null"
         local ftVal = p.finish_time and string.format("%.2f", finiteNum(p.finish_time) or 0) or "null"
         local plVal = p.place and tostring(p.place) or "null"
+        local dqVal = (p.dq_reason and p.dq_reason ~= "") and ('"' .. jsonEscape(p.dq_reason) .. '"') or "null"
         partsArr[#partsArr + 1] = string.format(
             '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s,' ..
             '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d,' ..
-            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d}',
+            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d,"dq_reason":%s}',
             pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), distVal,
             p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0,
-            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0
+            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0, dqVal
         )
     end
 
@@ -1866,6 +1867,7 @@ local function newRaceParticipant(pname)
         cut_penalties = 0,
         cut_count = 0,
         cut_since_cp = false,
+        cut_finish_charged = 0,
         drag_violations = 0,
         cp_progress = 0,
         cp_total = 0,
@@ -3679,13 +3681,14 @@ local function applyCutPenalty(playerID, p, missing, detail)
     local count = math.max(0, math.floor(tonumber(missing) or 0))
     local amount = math.min(perCp * 6, count * perCp)
     if amount <= 0 then return 0 end
+    local willDq = limit > 0 and ((p.cut_count or 0) + 1) >= limit
     p.penalty_sec = (p.penalty_sec or 0) + amount
     p.cut_penalties = (p.cut_penalties or 0) + amount
     p.cut_count = (p.cut_count or 0) + 1
     logIncident(playerID, "cut", text)
     MP.TriggerClientEvent(playerID, "ke_fairness_violation",
-        string.format("cut|%d|%d|%d|penalty", p.cut_count, limit, amount))
-    if limit > 0 and p.cut_count >= limit then
+        string.format("cut|%d|%d|%d|%s", p.cut_count, limit, amount, willDq and "disq" or "penalty"))
+    if willDq then
         p.disq = true
         p.dq_reason = "cut_limit"
         logIncident(playerID, "dq", "cut limit exceeded")
@@ -3708,6 +3711,7 @@ local function recordDragViolation(playerID, p, detail)
     local text = detail or "nodegrabber drag"
     p.drag_violations = (p.drag_violations or 0) + 1
     local count = p.drag_violations
+    local willDq = limit > 0 and count >= limit
     logIncident(playerID, "drag", text)
     if mode == "disq" then
         MP.TriggerClientEvent(playerID, "ke_fairness_violation",
@@ -3724,9 +3728,9 @@ local function recordDragViolation(playerID, p, detail)
     end
     p.penalty_sec = (p.penalty_sec or 0) + penaltySec
     MP.TriggerClientEvent(playerID, "ke_fairness_violation",
-        string.format("drag|%d|%d|%d|penalty", count, limit, penaltySec))
+        string.format("drag|%d|%d|%d|%s", count, limit, penaltySec, willDq and "disq" or "penalty"))
     local limitText = limit > 0 and string.format("%d/%d", count, limit) or tostring(count)
-    if limit > 0 and count >= limit then
+    if willDq then
         p.disq = true
         p.dq_reason = "nodegrabber_drag"
         logIncident(playerID, "dq", "nodegrabber drag limit exceeded")
@@ -3790,7 +3794,11 @@ function ke_onPosUpdate(playerID, data)
         end
         p.dist = d
         p.last_pos_at = now
-        if jumped then writeStateJson() end
+        if jumped then
+            p.cp_last_at = now
+            p.cp_last_dist = d
+            writeStateJson()
+        end
     end
 end
 
@@ -3897,15 +3905,19 @@ function ke_onCut(playerID, data)
     if current > total then return end
     if not allowAt(playerID, "ke_cut", 2) then return end
     local passed = current - 1
-    local missing = total - passed
+    local originalMissing = total - passed
+    local missing = originalMissing
     if p.cut_since_cp then
         missing = math.max(0, missing - 1)
         p.cut_since_cp = false
     end
-    if missing < 1 then return end
+    local charged = p.cut_finish_charged or 0
+    local effective = math.max(0, missing - charged)
+    p.cut_finish_charged = math.max(charged, originalMissing)
+    if effective < 1 then return end
     local detail = string.format("checkpoint %d/%d", passed, total)
     if cutPenaltyAllowed() then
-        local amount = applyCutPenalty(playerID, p, missing, detail)
+        local amount = applyCutPenalty(playerID, p, effective, detail)
         if amount and amount > 0 and not p.disq then
             MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез трассы! Штраф +%d сек", "Track cut! +%d sec penalty"), amount))
             broadcast(string.format(T("%s срезал трассу (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s cut the track (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, passed, total, amount, p.penalty_sec))
@@ -3939,15 +3951,19 @@ function ke_onArrived(playerID, data)
     if cutPenaltyAllowed() and (p.cp_total or 0) > 0 and (p.cp_progress or 0) < p.cp_total then
         local progress = p.cp_progress or 0
         local total = p.cp_total
-        local missing = total - progress
+        local originalMissing = total - progress
+        local missing = originalMissing
         if p.cut_since_cp then
             missing = math.max(0, missing - 1)
             p.cut_since_cp = false
         end
+        local charged = p.cut_finish_charged or 0
+        local effective = math.max(0, missing - charged)
+        p.cut_finish_charged = math.max(charged, originalMissing)
         local detail = string.format("checkpoint %d/%d", progress, total)
         local cutMode = state.cut_mode or "penalty"
-        if allowAt(playerID, "ke_cut", 2) and missing > 0 then
-            local amount = applyCutPenalty(playerID, p, missing, detail)
+        if allowAt(playerID, "ke_cut", 2) and effective > 0 then
+            local amount = applyCutPenalty(playerID, p, effective, detail)
             if amount and amount > 0 and not p.disq then
                 MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф +%d сек", "Finish without checkpoints! +%d sec penalty"), amount))
                 broadcast(string.format(T("%s попытался финишировать без чекпоинтов (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s tried to finish without checkpoints (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, progress, total, amount, p.penalty_sec))

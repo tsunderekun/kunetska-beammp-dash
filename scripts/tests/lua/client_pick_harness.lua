@@ -751,7 +751,7 @@ end
 
 local function prepareFairnessRace()
   reset()
-  extensions = { core_nodegrabberGamepad = { state = { active = false, mouseActive = false, grabbing = false, vehId = 0 } } }
+  extensions = { core_nodegrabberGamepad = { state = { active = false, mouseActive = false, grabbing = false, vehId = 4242 } } }
   be.nodeGrabber = {
     released = 0,
     onMouseButton = function(self, down)
@@ -795,7 +795,7 @@ if prepOk then
   M.onUpdate(0.05)
   sent = {}
   be.nodeGrabber.released = 0
-  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 4242 }
   M.onUpdate(0.05)
   report("nodegrab_no_report_before_threshold", countSent("ke_nodegrab") == 0,
     "sent=" .. countSent("ke_nodegrab"))
@@ -822,7 +822,7 @@ if prepOk then
   -- Outside a race (after stop) the same grabbing state is ignored.
   M.ke_stop("")
   sent = {}
-  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 4242 }
   M.onUpdate(0.5)
   report("nodegrab_not_sent_outside_race", countSent("ke_nodegrab") == 0,
     "sent=" .. countSent("ke_nodegrab"))
@@ -832,7 +832,7 @@ end
 local prepOk2 = prepareFairnessRace()
 if prepOk2 then
   sent = {}
-  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 4242 }
   M.onUpdate(0.5)
   report("nodegrab_not_sent_before_go", countSent("ke_nodegrab") == 0,
     "sent=" .. countSent("ke_nodegrab"))
@@ -870,10 +870,30 @@ if prepOk3 then
   M.onUpdate(0.05)
   M.ke_disq("test")
   sent = {}
-  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 4242 }
   M.onUpdate(0.5)
   report("nodegrab_not_sent_after_disq", countSent("ke_nodegrab") == 0,
     "sent=" .. countSent("ke_nodegrab"))
+end
+
+-- Grabbing another vehicle (vehId != own id) is not a Ctrl pull of the race car.
+local prepOwn = prepareFairnessRace()
+if prepOwn then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  sent = {}
+  be.nodeGrabber.released = 0
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = "999" }
+  M.onUpdate(0.3)
+  report("nodegrab_other_vehicle_ignored",
+    countSent("ke_nodegrab") == 0 and be.nodeGrabber.released == 0,
+    "sent=" .. countSent("ke_nodegrab") .. " released=" .. tostring(be.nodeGrabber.released))
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = "4242" }
+  M.onUpdate(0.3)
+  report("nodegrab_own_vehicle_reports_and_releases",
+    countSent("ke_nodegrab") == 1 and be.nodeGrabber.released == 1,
+    "sent=" .. countSent("ke_nodegrab") .. " released=" .. tostring(be.nodeGrabber.released))
+  M.ke_stop("")
 end
 
 -- ---------------------------------------------------------------------------
@@ -932,10 +952,31 @@ report("fairness_violation_hud_drag_disq",
   tostring(fvDrag and fvDrag.kind) .. "/" .. tostring(fvDrag and fvDrag.mode))
 
 sent = {}
+M._fairnessCfgReceived = false
 M._requestFairnessConfig()
+M._fairnessReqAt = os.clock()
 report("fairness_config_request_sent",
   sent[1] ~= nil and sent[1].name == "ke_fairness_req",
   tostring(sent[1] and sent[1].name))
+
+-- The request is retried every 3 s until ke_fairness_config arrives.
+sent = {}
+M.onUpdate(0.01)
+report("fairness_config_retry_waits",
+  M._fairnessCfgReceived == false and countSent("ke_fairness_req") == 0,
+  "sent=" .. countSent("ke_fairness_req"))
+M._fairnessReqAt = os.clock() - 4
+M.onUpdate(0.01)
+report("fairness_config_retry_resends",
+  countSent("ke_fairness_req") == 1,
+  "sent=" .. countSent("ke_fairness_req"))
+M.ke_fairness_config("penalty|10|3|penalty|20|3")
+sent = {}
+M._fairnessReqAt = os.clock() - 10
+M.onUpdate(0.01)
+report("fairness_config_retry_stops_after_receive",
+  M._fairnessCfgReceived == true and countSent("ke_fairness_req") == 0,
+  "received=" .. tostring(M._fairnessCfgReceived) .. " sent=" .. countSent("ke_fairness_req"))
 
 fairnessViolations = {}
 local prepCfgOk = prepareFairnessRace()
@@ -955,7 +996,7 @@ if prepOff then
   M.ke_fairness_config("penalty|10|3|off|20|3")
   sent = {}
   be.nodeGrabber.released = 0
-  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 4242 }
   M.onUpdate(0.5)
   report("nodegrab_off_mode_no_report_no_release",
     countSent("ke_nodegrab") == 0 and be.nodeGrabber.released == 0,
@@ -1052,6 +1093,41 @@ if prepRoute then
     M._offRouteSince == nil and M._offRouteReported == nil and M._offRouteWarned == nil,
     "since=" .. tostring(M._offRouteSince))
   M.ke_fairness_config("penalty|10|3|penalty|20|3")
+
+  -- Driving back toward the track while off-route is not a shortcut.
+  local prepReturn = prepareFairnessRace()
+  if prepReturn then
+    M.ke_countdown("GO")
+    M.onUpdate(0.05)
+    sent = {}
+    M._clearOffRoute()
+    vehicle = makeFairVehicle(80, 10, 0, 0, 1)
+    M.onUpdate(0.5)
+    vehicle = makeFairVehicle(70, 60, 0, 0, 1)
+    M.onUpdate(0.5)
+    vehicle = makeFairVehicle(60, 130, 0, 0, 1)
+    M.onUpdate(0.5)
+    vehicle = makeFairVehicle(50, 220, 0, 0, 1)
+    M.onUpdate(0.5)
+    report("offroute_returning_not_reported",
+      countSent("ke_offroute") == 0 and M._offRouteReported == false,
+      "sent=" .. countSent("ke_offroute") .. " reported=" .. tostring(M._offRouteReported))
+
+    vehicle = makeFairVehicle(0, 220, 0, 0, 1)
+    M.onUpdate(0.5)
+    M._clearOffRoute()
+    sent = {}
+    vehicle = makeFairVehicle(80, 10, 0, 0, 1)
+    M.onUpdate(0.5)
+    vehicle = makeFairVehicle(85, 80, 0, 0, 1)
+    M.onUpdate(0.5)
+    vehicle = makeFairVehicle(90, 160, 0, 0, 1)
+    M.onUpdate(0.5)
+    report("offroute_moving_away_still_reported",
+      countSent("ke_offroute") == 1 and M._offRouteReported == true,
+      "sent=" .. countSent("ke_offroute") .. " reported=" .. tostring(M._offRouteReported))
+    M.ke_stop("")
+  end
 end
 _G.core_groundMarkers = nil
 

@@ -1,8 +1,11 @@
 """Tests for scripts/build_winter_packs.py on synthetic zip fixtures."""
 
+import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -17,6 +20,7 @@ from scripts.build_winter_packs import (
     STOCK_PACK_NAME,
     WINTER_TIRE_COEFS,
     _clean_tolerant_json,
+    _path_collision_suffix,
     apply_snowflake_badge,
     assign_mod_pack_names,
     build_winter_packs,
@@ -1262,6 +1266,105 @@ class WinterPackBuildTests(unittest.TestCase):
                 for name in pack)
         )
 
+    def test_cli_jbeam_collision_suffix_is_independent_of_hashseed(self):
+        collide_a = """{
+"tire_F_col_a": {
+    "information": {"name": "collision A"},
+    "slotType": "tire_F_14",
+    "flexbodies": [["mesh_a", ["wheel_FL"], [], {}]],
+    "pressureWheels": [
+        {"frictionCoef": 1.0},
+        {"slidingFrictionCoef": 0.9},
+        {"treadCoef": 0.7},
+        {"noLoadCoef": 1.2},
+        {"fullLoadCoef": 0.5},
+        {"softnessCoef": 0.4},
+    ],
+},
+}
+"""
+        collide_b = """{
+"tire_F_col_b": {
+    "information": {"name": "collision B"},
+    "slotType": "tire_F_14",
+    "flexbodies": [["mesh_b", ["wheel_FL"], [], {}]],
+    "pressureWheels": [
+        {"frictionCoef": 1.0},
+        {"slidingFrictionCoef": 0.9},
+        {"treadCoef": 0.7},
+        {"noLoadCoef": 1.2},
+        {"fullLoadCoef": 0.5},
+        {"softnessCoef": 0.4},
+    ],
+},
+}
+"""
+        repo_root = Path(__file__).resolve().parents[2]
+        script = repo_root / "scripts" / "build_winter_packs.py"
+        outputs = []
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = WinterPackFixture(Path(tmp) / "src")
+            modcar_zip = fixture.client_dir / "ModCar.zip"
+            entries = read_zip(modcar_zip)
+            # Both source paths sanitize to the same winter pack path.
+            entries["vehicles/modcar/col a.jbeam"] = collide_a
+            entries["vehicles/modcar/col_a.jbeam"] = collide_b
+            entries["vehicles/modcar/collide.pc"] = (
+                '{"format":2,"parts":{'
+                '"tire_F_col_a":"tire_F_col_a",'
+                '"tire_R_col_b":"tire_F_col_b"}}'
+            )
+            write_zip(modcar_zip, entries)
+            for seed in ("1", "2"):
+                out_dir = Path(tmp) / f"out-{seed}"
+                env = os.environ.copy()
+                env["PYTHONHASHSEED"] = seed
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(script),
+                        "--game-dir", str(fixture.game_dir),
+                        "--client-dir", str(fixture.client_dir),
+                        "--out-dir", str(out_dir),
+                        "--stock-models", "covet", "atv",
+                    ],
+                    cwd=str(repo_root),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                outputs.append({
+                    path.name: path.read_bytes()
+                    for path in sorted(out_dir.glob("*.zip"))
+                })
+        self.assertEqual(len(outputs[0]), 3)
+        self.assertEqual(outputs[0], outputs[1])
+        with zipfile.ZipFile(
+            io.BytesIO(outputs[0][STOCK_PACK_NAME]), "r"
+        ) as z:
+            collided = [
+                name for name in z.namelist() if "modcar__col_a" in name
+            ]
+        self.assertEqual(len(collided), 2)
+        self.assertIn(
+            "vehicles/common/ke_winter_tires/"
+            "ke_winter_vehicles__modcar__col_a.jbeam",
+            collided,
+        )
+        self.assertTrue(
+            any(
+                name.startswith(
+                    "vehicles/common/ke_winter_tires/"
+                    "ke_winter_vehicles__modcar__col_a_"
+                ) and len(name.rsplit("_", 1)[-1]) == len("12345678.jbeam")
+                and name.endswith(".jbeam")
+                for name in collided
+            ),
+            collided,
+        )
+
     def test_unknown_tire_non_stock_fails(self):
         write_zip(
             self.fixture.client_dir / "BadMod.zip",
@@ -1279,6 +1382,20 @@ class WinterPackBuildTests(unittest.TestCase):
 
 
 class WinterPackHelpersTests(unittest.TestCase):
+    def test_path_collision_suffix_is_deterministic(self):
+        owner = ("ModCar.zip", "vehicles/modcar/tire.jbeam")
+        suffix = _path_collision_suffix(owner)
+        self.assertEqual(suffix, _path_collision_suffix(owner))
+        self.assertEqual(
+            suffix,
+            hashlib.sha1(repr(owner).encode("utf-8")).hexdigest()[:8],
+        )
+        self.assertRegex(suffix, r"^[0-9a-f]{8}$")
+        self.assertNotEqual(
+            suffix,
+            _path_collision_suffix(("Other.zip", "vehicles/modcar/tire.jbeam")),
+        )
+
     def test_transform_pc_wrapped_and_legacy_flat(self):
         text = '{"parts":{"tire_F_1":"tire_orig","body":"body"}}'
         new_text, refs = transform_pc(text, "synthetic.pc")
