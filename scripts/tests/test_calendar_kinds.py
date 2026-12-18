@@ -155,6 +155,16 @@ class CalendarKindsApiTests(unittest.TestCase):
         kinds = {item['title']: item['kind'] for item in listing.json['events']}
         self.assertEqual({'Roam': 'free_roam', 'Custom': 'custom'}, kinds)
 
+    def test_create_accepts_iso_datetime(self):
+        # The browser sends datetime-local values as ISO strings via toISOString().
+        response = self._create(title='ISO event', format='sprint',
+                                starts_at='2026-12-18T11:35:00.000Z')
+        self.assertEqual(201, response.status_code, response.json)
+        event = response.json['event']
+        self.assertEqual('ISO event', event['title'])
+        self.assertIsInstance(event['starts_at'], int)
+        self.assertGreater(event['starts_at'], 0)
+
     def test_create_validation(self):
         bad_kind = self._create(kind='concert')
         self.assertEqual(400, bad_kind.status_code)
