@@ -26,13 +26,18 @@ model has ``info_<config>.json``, it is copied unchanged as
 ``info_ke_winter_<config>.json`` for the dashboard power/transmission
 filters.  When the source config has a preview image
 (``<config>.jpg/.jpeg/.png/.webp``), it is copied as
-``ke_winter_<config>.<ext>`` with a black snowflake badge in the top-right
-corner so winter configs are easy to tell apart in the vehicle selector.
-Drawing the badge requires Pillow (``pip install Pillow``).
+``ke_winter_<config>.<ext>``, resized to at most 800x448 and given a black
+snowflake badge in the top-right corner so winter configs are easy to tell
+apart in the vehicle selector.  If a config has no exact preview, a nearby
+preview from the same zip/model may be borrowed when the names share a clear
+beginning (see ``choose_preview_fallback``).  Drawing the badge requires
+Pillow (``pip install Pillow``).
 
 Winter tyre parts are built by copying the original jbeam part under the new
 name ``ke_winter_<original>`` and replacing the grip coefficients listed in
-``WINTER_TIRE_COEFS`` below.  Use ``--tire-overrides`` (inline JSON or a path
+``WINTER_TIRE_COEFS`` below.  Missing old tyre parts listed in
+``MISSING_TIRE_DONORS`` are cloned from a stock donor part with the config's
+slotType.  Use ``--tire-overrides`` (inline JSON or a path
 to a JSON file) to tweak one or all tyres for a single build, for example::
 
     {
@@ -85,6 +90,8 @@ PACK_SCHEMA = 1
 PACK_KIND = "ke_config_pack"
 
 PREVIEW_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+PREVIEW_MAX_SIZE = (800, 448)
+PREVIEW_JPEG_QUALITY = 85
 _PREVIEW_FORMATS = {
     ".jpg": "JPEG",
     ".jpeg": "JPEG",
@@ -92,6 +99,21 @@ _PREVIEW_FORMATS = {
     ".webp": "WEBP",
 }
 SNOWFLAKE_COLOR = (0, 0, 0, 255)
+
+# Missing tire parts from old configs that reference tyres from inactive mods or
+# retired names.  The donor part is cloned from BeamNG's common.zip and rewritten
+# as ``ke_winter_<missing>`` with the slotType of the config slot.
+MISSING_TIRE_DONORS = {
+    "tire_F_135_13x5.5_maluch_sport": "tire_F_185_60_13_sport",
+    "tire_R_135_13x5.5_maluch_sport": "tire_R_185_60_13_sport",
+    "tire_F_DT_190_14_22_race": "tire_F_185_60_14_race",
+    "tire_R_DT_190_14_22_race": "tire_R_185_60_14_race",
+    "tire_F_DT_V_215_14_22_stretched": "tire_F_205_55_14_race",
+    "tire_R_DT_V_215_14_22_stretched": "tire_R_205_55_14_race",
+    "tire_F_165_70_14_standardthinww": "tire_F_165_70_14_standard_ww",
+    "tire_R_165_70_14_standardthinww": "tire_R_165_70_14_standard_ww",
+    "tire_R_255_40_18_race": "tire_R_255_40_18_sport",
+}
 
 # Client zips that must never be treated as vehicle content.  The winter
 # packs themselves are skipped too so re-running the generator with its
@@ -1009,8 +1031,57 @@ def normalize_tire_overrides(raw):
     return result
 
 
+def _preview_name_tokens(name):
+    return [token for token in re.split(r"[ _]+", str(name).lower()) if token]
+
+
+def _common_prefix_length(left, right):
+    limit = min(len(left), len(right))
+    index = 0
+    while index < limit and left[index] == right[index]:
+        index += 1
+    return index
+
+
+def choose_preview_fallback(config_name, candidates):
+    """Pick the nearest preview image for a config without an exact preview.
+
+    ``candidates`` are ``(filename, stem, ext, rank, entry)`` tuples from the
+    same archive and model.  A candidate must share at least two tokens and a
+    4-character prefix with the config name.  Preference order: more matching
+    leading tokens, a ``stock`` word in the image name, smaller length
+    difference, then deterministic filename/extension order.
+    """
+    config_low = str(config_name).lower()
+    config_tokens = _preview_name_tokens(config_name)
+    config_token_set = set(config_tokens)
+    best = None
+    best_key = None
+    for candidate in candidates:
+        filename, stem, ext, rank, entry = candidate
+        stem_low = stem.lower()
+        stem_tokens = _preview_name_tokens(stem)
+        common_tokens = config_token_set & set(stem_tokens)
+        if len(common_tokens) < 2:
+            continue
+        if _common_prefix_length(config_low, stem_low) < 4:
+            continue
+        leading = 0
+        for left, right in zip(config_tokens, stem_tokens):
+            if left != right:
+                break
+            leading += 1
+        stock_bonus = 1 if "stock" in stem_tokens else 0
+        length_diff = abs(len(config_low) - len(stem_low))
+        key = (-leading, -stock_bonus, length_diff, stem_low, rank, entry)
+        if best_key is None or key < best_key:
+            best_key = key
+            best = candidate
+    return best
+
+
 def _scan_config_zip(zip_path, label, is_client, stock_lower,
-                     stock_records, mod_records):
+                     stock_records, mod_records, preview_fallbacks=None):
     """Read .pc/.json info/preview entries from one zip and merge records."""
     previews = {}
     try:
@@ -1042,6 +1113,7 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                 elif low.endswith(PREVIEW_EXTENSIONS):
                     preview_entries.append((model, filename, name))
 
+            zip_config_keys = []
             for model, filename, entry in sorted(pc_entries):
                 config = filename[:-3]
                 if config.startswith(".") or config.lower().startswith(WINTER_PREFIX):
@@ -1055,6 +1127,7 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                 target = (stock_records if model.lower() in stock_lower
                           else mod_records)
                 key = (model.lower(), config)
+                zip_config_keys.append((model.lower(), config.lower()))
                 rec = target.get(key)
                 source = f"{label}:{entry}"
                 if rec is None:
@@ -1096,6 +1169,17 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                 for target in (stock_records, mod_records):
                     for rec in target.values():
                         index[(rec["model_key"], rec["config"].lower())] = rec
+                model_previews = {}
+                for model, filename, entry in preview_entries:
+                    stem, ext = os.path.splitext(filename)
+                    ext = ext.lower()
+                    try:
+                        rank = PREVIEW_EXTENSIONS.index(ext)
+                    except ValueError:
+                        continue
+                    model_previews.setdefault(model.lower(), []).append(
+                        (filename, stem, ext, rank, entry)
+                    )
                 best = {}
                 for model, filename, entry in preview_entries:
                     stem, ext = os.path.splitext(filename)
@@ -1108,13 +1192,38 @@ def _scan_config_zip(zip_path, label, is_client, stock_lower,
                     except ValueError:
                         continue
                     prev = best.get(key)
-                    if prev is None or rank < prev[0]:
+                    if prev is None or (rank, entry) < (prev[0], prev[1]):
                         best[key] = (rank, entry, ext)
                 for key, (_rank, entry, ext) in sorted(best.items()):
                     previews[key] = z.read(entry)
                     rec = index[key]
                     rec["preview"] = previews[key]
                     rec["preview_ext"] = ext
+                # Configs without an exact <config>.<ext> preview can borrow
+                # the nearest preview from the same zip/model when names share
+                # a clear beginning (see choose_preview_fallback).
+                for pc_key in sorted(set(zip_config_keys)):
+                    rec = index.get(pc_key)
+                    if rec is None or rec.get("preview") is not None:
+                        continue
+                    pick = choose_preview_fallback(
+                        rec["config"], model_previews.get(pc_key[0], ())
+                    )
+                    if pick is None:
+                        continue
+                    filename, _stem, ext, _rank, entry = pick
+                    data = z.read(entry)
+                    previews[pc_key] = data
+                    rec["preview"] = data
+                    rec["preview_ext"] = ext
+                    if preview_fallbacks is not None:
+                        preview_fallbacks.append({
+                            "model_key": rec["model_key"],
+                            "model": rec["model_dir"],
+                            "config": rec["config"],
+                            "preview": filename,
+                            "source": f"{label}:{entry}",
+                        })
     except zipfile.BadZipFile as exc:
         raise BuildError(f"{zip_path}: not a valid zip: {exc}") from exc
 
@@ -1235,6 +1344,88 @@ def resolve_tire_parts(candidates, archives, references=None):
         except zipfile.BadZipFile as exc:
             raise BuildError(f"{archive}: not a valid zip: {exc}") from exc
     return found, unresolved, nested_slots, parse_errors
+
+
+def _pick_missing_part_slot(part_name, references):
+    """Pick the slotType for a cloned donor part.
+
+    Several configs may reference the same missing part under different slot
+    names; prefer the first sorted ``tire_*`` slot, otherwise the first sorted
+    slot.
+    """
+    info = (references or {}).get(part_name) or {}
+    slots = sorted(str(slot) for slot in (info.get("slots") or ()))
+    if not slots:
+        return None
+    for slot in slots:
+        if slot.startswith("tire_"):
+            return slot
+    return slots[0]
+
+
+def replace_part_slot_type(block, slot_type):
+    """Return ``block`` with its top-level ``slotType`` set to ``slot_type``.
+
+    Only the existing string value (outside comments) is rewritten so the
+    formatting of the donor block stays intact.  When the donor has no
+    slotType member, one is inserted right after the opening brace.
+    """
+    if not slot_type:
+        return block
+    masked = mask_comments(block)
+    match = _SLOT_TYPE_RE.search(masked)
+    if match is not None:
+        if match.group(1) == slot_type:
+            return block
+        start, end = match.span(1)
+        return block[:start] + slot_type + block[end:]
+    open_idx = masked.find("{")
+    if open_idx == -1:
+        return block
+    member = '"slotType": ' + json.dumps(slot_type, ensure_ascii=False) + ","
+    return block[:open_idx + 1] + "\n    " + member + block[open_idx + 1:]
+
+
+def apply_donor_fallback(unresolved, references, archives, definitions):
+    """Clone donor tire blocks for missing parts listed in MISSING_TIRE_DONORS.
+
+    Returns ``(added_definitions, donor_fallbacks, unresolved_left,
+    parse_errors)``.  Donors are looked up from the same archives through the
+    normal jbeam resolver; each cloned TireDefinition keeps the donor's
+    source_path/archive so the winter jbeam lands in the stock pack at the
+    donor's common.zip location.
+    """
+    unresolved_left = set(unresolved)
+    fallbacks = []
+    added = {}
+    parse_errors = []
+    donor_names = set()
+    for part in sorted(unresolved_left):
+        donor = MISSING_TIRE_DONORS.get(part)
+        if donor and donor not in definitions:
+            donor_names.add(donor)
+    donor_defs = {}
+    if donor_names:
+        found, _missing, _nested, errors = resolve_tire_parts(
+            donor_names, archives, references={}
+        )
+        parse_errors.extend(errors)
+        donor_defs.update(found)
+    for part in sorted(unresolved_left):
+        donor_name = MISSING_TIRE_DONORS.get(part)
+        if not donor_name:
+            continue
+        donor_def = definitions.get(donor_name) or donor_defs.get(donor_name)
+        if donor_def is None:
+            continue
+        slot = _pick_missing_part_slot(part, references)
+        block = replace_part_slot_type(donor_def.block, slot)
+        added[part] = TireDefinition(
+            part, block, donor_def.source_path, donor_def.archive
+        )
+        fallbacks.append({"part": part, "donor": donor_name})
+        unresolved_left.discard(part)
+    return added, fallbacks, unresolved_left, parse_errors
 
 
 # ---------------------------------------------------------------------------
@@ -1397,6 +1588,13 @@ def apply_snowflake_badge(image_bytes, ext):
         elif img.mode != "RGB":
             img = img.convert("RGB")
     width, height = img.size
+    max_width, max_height = PREVIEW_MAX_SIZE
+    if width > max_width or height > max_height:
+        scale = min(max_width / float(width), max_height / float(height))
+        new_width = max(1, min(max_width, int(round(width * scale))))
+        new_height = max(1, min(max_height, int(round(height * scale))))
+        img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+        width, height = img.size
     short_side = min(width, height)
     size = max(24, int(round(short_side * 0.20)))
     size = min(size, max(16, short_side - 4))
@@ -1416,7 +1614,8 @@ def apply_snowflake_badge(image_bytes, ext):
         img.paste(layer, (left, top), layer)
     out = io.BytesIO()
     if fmt == "JPEG":
-        img.save(out, format="JPEG", quality=92, optimize=True)
+        img.save(out, format="JPEG", quality=PREVIEW_JPEG_QUALITY,
+                 optimize=True)
     elif fmt == "WEBP":
         img.save(out, format="WEBP", quality=90, method=4)
     else:
@@ -1495,6 +1694,7 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
     stock_records = {}
     mod_records = {}
     contributing_game_zips = []
+    preview_fallbacks = []
 
     game_names = _list_zips(game_vehicles_dir)
     for name in game_names:
@@ -1516,7 +1716,8 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
         if not has_stock:
             continue
         _scan_config_zip(path, name, False, stock_lower,
-                         stock_records, mod_records)
+                         stock_records, mod_records,
+                         preview_fallbacks=preview_fallbacks)
         contributing_game_zips.append(path)
 
     if client_dir:
@@ -1527,7 +1728,8 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
                 continue
             path = os.path.join(client_dir, name)
             _scan_config_zip(path, name, True, stock_lower,
-                             stock_records, mod_records)
+                             stock_records, mod_records,
+                             preview_fallbacks=preview_fallbacks)
 
     if excluded:
         for records in (stock_records, mod_records):
@@ -1564,6 +1766,11 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
      parse_errors) = resolve_tire_parts(
         set(references), archives, references=references
     )
+    donor_added, donor_fallbacks, unresolved, donor_errors = (
+        apply_donor_fallback(unresolved, references, archives, definitions)
+    )
+    definitions.update(donor_added)
+    parse_errors.extend(donor_errors)
     missing_tire = []
     for part in sorted(unresolved):
         info = references.get(part, {})
@@ -1619,12 +1826,20 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
                         info["refs"].append(label)
 
     if extra_references:
-        (extra_defs, _extra_unresolved, _extra_nested,
+        (extra_defs, extra_unresolved, _extra_nested,
          extra_errors) = resolve_tire_parts(
             set(extra_references), archives, references=extra_references
         )
         definitions.update(extra_defs)
         parse_errors.extend(extra_errors)
+        extra_donor_defs, extra_fallbacks, _extra_left, extra_donor_errors = (
+            apply_donor_fallback(
+                extra_unresolved, extra_references, archives, definitions
+            )
+        )
+        definitions.update(extra_donor_defs)
+        donor_fallbacks.extend(extra_fallbacks)
+        parse_errors.extend(extra_donor_errors)
 
     tire_part_names = set(definitions)
     needed_parts = {}
@@ -1783,6 +1998,21 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
     ]
     _remove_stale_mod_packs(out_dir, keep_names)
 
+    included_preview_keys = {
+        (rec["model_key"], rec["config"].lower())
+        for records in (stock_records, mod_records)
+        for rec in records.values()
+    }
+    preview_fallbacks = [
+        item for item in preview_fallbacks
+        if (item["model_key"], item["config"].lower()) in included_preview_keys
+    ]
+    donor_fallbacks = sorted(
+        (item for item in donor_fallbacks
+         if item["part"] in needed_parts),
+        key=lambda item: item["part"],
+    )
+
     return {
         "stock_zip": stock_zip,
         "mod_zips": [
@@ -1806,9 +2036,12 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
         "stock_previews": stock_previews,
         "mod_previews": mod_previews,
         "previews": stock_previews + mod_previews,
+        "preview_fallbacks": preview_fallbacks,
         "tire_parts": len(needed_parts),
         "tire_files": sorted(jbeam_files),
         "tire_parts_without_coef": parts_without_coef,
+        "donor_fallbacks": donor_fallbacks,
+        "donor_parts": len(donor_fallbacks),
         "needed_parts": needed_parts,
     }
 
@@ -1906,7 +2139,8 @@ def main(argv=None):
         f"{summary.get('stock_skipped_no_tires', 0)} skipped (no tires), "
         f"{summary.get('stock_previews', 0)} previews, "
         f"{summary['tire_parts']} winter tire parts, "
-        f"{len(summary['tire_files'])} jbeam files"
+        f"{len(summary['tire_files'])} jbeam files, "
+        f"{summary.get('donor_parts', 0)} donor fallbacks"
     )
     for pack in summary["mod_zips"]:
         print(
@@ -1920,6 +2154,28 @@ def main(argv=None):
         f"{summary.get('mod_skipped_no_tires', 0)} skipped (no tires), "
         f"{summary.get('mod_previews', 0)} previews"
     )
+    if summary.get("donor_fallbacks"):
+        pairs = ", ".join(
+            f"{item['part']} -> {item['donor']}"
+            for item in summary["donor_fallbacks"]
+        )
+        print(
+            f"warning: used tire donor fallback(s): {pairs}",
+            file=sys.stderr,
+        )
+    if summary.get("preview_fallbacks"):
+        items = summary["preview_fallbacks"]
+        sample = ", ".join(
+            f"{item['model']}/{item['config']} <- {item['preview']}"
+            for item in items[:5]
+        )
+        more = len(items) - 5
+        suffix = f", ... (+{more} more)" if more > 0 else ""
+        print(
+            f"warning: preview fallback used for {len(items)} config(s): "
+            f"{sample}{suffix}",
+            file=sys.stderr,
+        )
     if summary.get("jbeam_parse_errors"):
         print(
             f"warning: skipped {summary['jbeam_parse_errors']} malformed "

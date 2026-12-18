@@ -13,6 +13,7 @@ from scripts.build_winter_packs import (
     BuildError,
     LEGACY_MODS_PACK_NAME,
     MOD_PACK_PREFIX,
+    PREVIEW_EXTENSIONS,
     STOCK_PACK_NAME,
     WINTER_TIRE_COEFS,
     _clean_tolerant_json,
@@ -203,6 +204,44 @@ MOD_JBEAM = """{
         {"noLoadCoef": 1.25},
         {"fullLoadCoef": 0.52},
         {"softnessCoef": 0.66},
+    ],
+},
+}
+"""
+
+DONOR_R18_JBEAM = """{
+"tire_R_255_40_18_sport": {
+    "information": {"name": "donor rear sport"},
+    "slotType": "tire_R_18x10",
+    "flexbodies": [
+        ["donor_18x10_mesh", ["wheel_RL"], [], {}],
+    ],
+    "pressureWheels": [
+        {"frictionCoef": 1.0},
+        {"slidingFrictionCoef": 0.98},
+        {"treadCoef": 0.7},
+        {"noLoadCoef": 1.2},
+        {"fullLoadCoef": 0.5},
+        {"softnessCoef": 0.5},
+    ],
+},
+}
+"""
+
+DONOR_F14_JBEAM = """{
+"tire_F_185_60_14_race": {
+    "information": {"name": "donor front race"},
+    "slotType": "tire_F_14x7",
+    "flexbodies": [
+        ["donor_14x7_mesh", ["wheel_FL"], [], {}],
+    ],
+    "pressureWheels": [
+        {"frictionCoef": 1.0},
+        {"slidingFrictionCoef": 0.98},
+        {"treadCoef": 0.7},
+        {"noLoadCoef": 1.2},
+        {"fullLoadCoef": 0.5},
+        {"softnessCoef": 0.5},
     ],
 },
 }
@@ -486,6 +525,38 @@ class WinterPackBuildTests(unittest.TestCase):
                 left = rgb.crop((0, 0, 100, 120))
                 light = [px for px in image_pixels(left) if min(px) > 180]
                 self.assertGreater(len(light), 10000, key)
+
+    @unittest.skipIf(Image is None, "Pillow is not installed")
+    def test_snowflake_badge_resizes_large_jpeg_preview(self):
+        source = make_preview_bytes(
+            "JPEG", size=(2560, 1440), color=(235, 235, 235)
+        )
+        result = apply_snowflake_badge(source, ".jpg")
+        with Image.open(io.BytesIO(result)) as out_img:
+            self.assertEqual(out_img.format, "JPEG")
+            width, height = out_img.size
+            self.assertLessEqual(width, 800)
+            self.assertLessEqual(height, 448)
+            self.assertGreater(width, 600)
+            self.assertGreater(height, 300)
+            self.assertAlmostEqual(width / height, 16 / 9, delta=0.02)
+            rgb = out_img.convert("RGB")
+            dark = []
+            for y in range(height // 2):
+                for x in range(width // 2, width):
+                    if max(rgb.getpixel((x, y))) < 80:
+                        dark.append((x, y))
+            self.assertGreater(len(dark), 100)
+            xs = [x for x, _ in dark]
+            ys = [y for _, y in dark]
+            self.assertGreater(min(xs), width // 2)
+            self.assertGreater(min(ys), 2)
+            self.assertLess(max(xs), width - 2)
+            self.assertLess(max(ys), height // 2)
+            self.assertGreater(max(xs) - min(xs), 20)
+            self.assertGreater(max(ys) - min(ys), 20)
+            self.assertGreater(min(rgb.getpixel((0, 0))), 200)
+            self.assertGreater(min(rgb.getpixel((width // 4, height // 4))), 200)
 
     @unittest.skipIf(Image is None, "Pillow is not installed")
     def test_snowflake_badge_preserves_png_outside_corner(self):
@@ -1038,6 +1109,158 @@ class WinterPackBuildTests(unittest.TestCase):
         front = winter_parts["ke_winter_tire_F_37x12_5R16_5_MTHD"]
         self.assertIn('"starlander_tire_front_mesh"', front)
         self.assertIn('"frictionCoef": 1.45', front)
+
+    def test_missing_tire_donor_clones_sport_tire(self):
+        common_path = self.fixture.vehicles_dir / "common.zip"
+        common = read_zip(common_path)
+        common[
+            "vehicles/common/tires/tires_18/tires_18x10/"
+            "tires_R_18x10_sport.jbeam"
+        ] = DONOR_R18_JBEAM
+        write_zip(common_path, common)
+        write_zip(
+            self.fixture.vehicles_dir / "donorcar.zip",
+            {
+                "vehicles/donorcar/base.pc": (
+                    '{"format":2,"parts":{'
+                    '"tire_R_18x10":"tire_R_255_40_18_race",'
+                    '"donorcar_body":"donorcar_body"}}'
+                ),
+            },
+        )
+        summary = self.fixture.build(
+            stock_models=["covet", "atv", "donorcar"]
+        )
+        self.assertEqual(
+            summary["donor_fallbacks"],
+            [{"part": "tire_R_255_40_18_race",
+              "donor": "tire_R_255_40_18_sport"}],
+        )
+        self.assertEqual(summary["donor_parts"], 1)
+        stock = self.fixture.stock()
+        pc = stock["vehicles/donorcar/ke_winter_base.pc"].decode("utf-8")
+        slots = {
+            slot: value for slot, value, _s, _e
+            in collect_pc_slots(pc, "donorcar")
+        }
+        self.assertEqual(
+            slots["tire_R_18x10"], "ke_winter_tire_R_255_40_18_race"
+        )
+        winter_parts = {}
+        for name, data in stock.items():
+            if name.endswith(".jbeam"):
+                winter_parts.update(
+                    dict(extract_jbeam_parts(data.decode("utf-8")))
+                )
+        part_name = "ke_winter_tire_R_255_40_18_race"
+        self.assertIn(part_name, winter_parts)
+        block = winter_parts[part_name]
+        self.assertIn('"donor_18x10_mesh"', block)
+        self.assertIn('"slotType": "tire_R_18x10"', block)
+        for key, value in WINTER_TIRE_COEFS.items():
+            self.assertIn(f'"{key}": {"%.10g" % value}', block)
+        self.assertNotIn('"frictionCoef": 1.0', block)
+        self.assertIn(
+            "vehicles/common/tires/tires_18/tires_18x10/"
+            "ke_winter_tires_R_18x10_sport.jbeam",
+            stock,
+        )
+
+    def test_missing_tire_donor_overrides_slot_type(self):
+        common_path = self.fixture.vehicles_dir / "common.zip"
+        common = read_zip(common_path)
+        common[
+            "vehicles/common/tires/tires_14/tires_14x7/"
+            "tires_F_14x7_race.jbeam"
+        ] = DONOR_F14_JBEAM
+        write_zip(common_path, common)
+        write_zip(
+            self.fixture.vehicles_dir / "donorcar.zip",
+            {
+                "vehicles/donorcar/base.pc": (
+                    '{"format":2,"parts":{'
+                    '"tire_F_DT_14x7":"tire_F_DT_190_14_22_race",'
+                    '"donorcar_body":"donorcar_body"}}'
+                ),
+            },
+        )
+        summary = self.fixture.build(
+            stock_models=["covet", "atv", "donorcar"]
+        )
+        self.assertEqual(
+            summary["donor_fallbacks"],
+            [{"part": "tire_F_DT_190_14_22_race",
+              "donor": "tire_F_185_60_14_race"}],
+        )
+        self.assertEqual(summary["donor_parts"], 1)
+        stock = self.fixture.stock()
+        pc = stock["vehicles/donorcar/ke_winter_base.pc"].decode("utf-8")
+        slots = {
+            slot: value for slot, value, _s, _e
+            in collect_pc_slots(pc, "donorcar")
+        }
+        self.assertEqual(
+            slots["tire_F_DT_14x7"],
+            "ke_winter_tire_F_DT_190_14_22_race",
+        )
+        winter_parts = {}
+        for name, data in stock.items():
+            if name.endswith(".jbeam"):
+                winter_parts.update(
+                    dict(extract_jbeam_parts(data.decode("utf-8")))
+                )
+        part_name = "ke_winter_tire_F_DT_190_14_22_race"
+        self.assertIn(part_name, winter_parts)
+        block = winter_parts[part_name]
+        self.assertIn('"donor_14x7_mesh"', block)
+        self.assertIn('"slotType": "tire_F_DT_14x7"', block)
+        self.assertNotIn('"slotType": "tire_F_14x7"', block)
+        for key, value in WINTER_TIRE_COEFS.items():
+            self.assertIn(f'"{key}": {"%.10g" % value}', block)
+
+    @unittest.skipIf(Image is None, "Pillow is not installed")
+    def test_preview_fallback_picks_stock_preview(self):
+        stock_preview = make_preview_bytes("JPEG", color=(235, 235, 235))
+        tuning_preview = make_preview_bytes("JPEG", color=(90, 90, 90))
+        write_zip(
+            self.fixture.client_dir / "ModGaz.zip",
+            {
+                "vehicles/1GazNexKV/Evotech 2.7 gruz 200.pc": STOCK_PC,
+                "vehicles/1GazNexKV/Mystery setup.pc": STOCK_PC,
+                "vehicles/1GazNexKV/Evotech 2.7 Stock.jpg": stock_preview,
+                "vehicles/1GazNexKV/Evotech 2.7 Tuning.jpg": tuning_preview,
+            },
+        )
+        summary = self.fixture.build()
+        packs = {pack["model"]: pack for pack in summary["mod_zips"]}
+        pack_info = packs["1GazNexKV"]
+        self.assertEqual(pack_info["configs"], 2)
+        self.assertEqual(pack_info["previews"], 1)
+        self.assertEqual(len(summary["preview_fallbacks"]), 1)
+        fallback = summary["preview_fallbacks"][0]
+        self.assertEqual(fallback["config"], "Evotech 2.7 gruz 200")
+        self.assertEqual(fallback["preview"], "Evotech 2.7 Stock.jpg")
+        pack = read_zip(pack_info["zip"])
+        preview_name = (
+            "vehicles/1GazNexKV/ke_winter_Evotech 2.7 gruz 200.jpg"
+        )
+        self.assertIn(preview_name, pack)
+        with Image.open(io.BytesIO(pack[preview_name])) as out_img:
+            self.assertEqual(out_img.format, "JPEG")
+            rgb = out_img.convert("RGB")
+            # The Stock preview is light; Tuning is dark.
+            self.assertGreater(min(rgb.getpixel((10, 60))), 200)
+            corner = rgb.crop((140, 0, 200, 45))
+            dark = [px for px in image_pixels(corner) if max(px) < 80]
+            self.assertGreater(len(dark), 20)
+        self.assertIn(
+            "vehicles/1GazNexKV/ke_winter_Mystery setup.pc", pack
+        )
+        self.assertFalse(
+            any(name.startswith("vehicles/1GazNexKV/ke_winter_Mystery setup.")
+                and name.lower().endswith(PREVIEW_EXTENSIONS)
+                for name in pack)
+        )
 
     def test_unknown_tire_non_stock_fails(self):
         write_zip(

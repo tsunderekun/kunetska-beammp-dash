@@ -879,5 +879,11 @@
   "Не проверялось": "Not checked",
   "Актуальная версия": "Up to date",
   "Ошибка проверки": "Check failed",
-  "За 10 минут сбоев не было.": "No failures in the last 10 minutes."
+  "За 10 минут сбоев не было.": "No failures in the last 10 minutes.",
+  "Зимние шины": "Winter tyres",
+  "Зимние карты (пути Map)": "Winter maps (Map paths)",
+  "Авто по карте": "Auto by map",
+  "Всегда включены (ручной)": "Always on (manual)",
+  "Всегда выключены": "Always off",
+  "Работает в режиме «Авто». Сейчас: — — шины выкл.": "Used in Auto mode. Now: — — tyres off."
 }

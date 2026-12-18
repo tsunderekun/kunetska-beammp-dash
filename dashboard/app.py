@@ -4209,6 +4209,8 @@ def _build_events_pool_config(mod_vehicles):
         'balance_enabled': True,
         'sabotage_target': 'top_self',
         'finish_radius': 15,
+        'winter_tires_mode': 'auto',
+        'winter_maps': list(EVENTS_WINTER_MAP_PATHS_DEFAULT),
         'language': EVENTS_LANGUAGE_DEFAULT
     }
     warnings = []
@@ -4271,6 +4273,10 @@ def _build_events_pool_config(mod_vehicles):
             cfg['finish_radius'] = _safe_int(saved.get('finish_radius'), cfg['finish_radius'], 5, 150)
         if 'sabotage_target' in saved:
             cfg['sabotage_target'] = _sanitize_sabotage_target(saved.get('sabotage_target'))
+        if 'winter_tires_mode' in saved:
+            cfg['winter_tires_mode'] = _sanitize_winter_tires_mode(saved.get('winter_tires_mode'))
+        if 'winter_maps' in saved:
+            cfg['winter_maps'] = _sanitize_winter_maps(saved.get('winter_maps'))
         # repair_mode is the single source of truth; allow_repair is derived.
         # Legacy configs only had allow_repair, so honour it when repair_mode
         # is absent (an old allow_repair=true must not silently become disq).
@@ -4342,21 +4348,110 @@ def load_events_pool_config():
 EVENTS_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'settings.txt')
 
 # Maps that run in winter mode (snow/ice): KunetskaEvents enables winter tyres
-# via winter_tires=1 in settings.txt.  Extend this set when more snow maps are
-# added.
-EVENTS_WINTER_MAP_PATHS = frozenset({'/levels/snowy_mountain/info.json'})
+# via winter_tires=1 in settings.txt.  The list and the auto/on/off mode live
+# in pool_config.json; the default keeps snowy_mountain as the only snow map.
+EVENTS_WINTER_TIRES_MODES = ('auto', 'on', 'off')
+EVENTS_WINTER_MAP_PATHS_DEFAULT = ('/levels/snowy_mountain/info.json',)
+# Kept for backwards compatibility with code/tests that imported the old set.
+EVENTS_WINTER_MAP_PATHS = frozenset(EVENTS_WINTER_MAP_PATHS_DEFAULT)
 
 
-def _events_map_is_winter():
+def _sanitize_winter_tires_mode(value):
+    """Winter tyres mode: auto (by map), always on, always off."""
+    if isinstance(value, str):
+        mode = value.strip().lower()
+        if mode in EVENTS_WINTER_TIRES_MODES:
+            return mode
+    return 'auto'
+
+
+def _sanitize_winter_maps(value, default=None):
+    """Clean a list of BeamNG ``Map`` paths (``/levels/<name>/info.json``).
+
+    Accepts a list/tuple or a string split on newlines, commas and semicolons.
+    ``None`` returns the default list; an explicitly empty value returns ``[]``
+    so the operator can disable auto winter mode for every map.
+    """
+    fallback = EVENTS_WINTER_MAP_PATHS_DEFAULT if default is None else default
+    if value is None:
+        return list(fallback)
+    if isinstance(value, str):
+        items = re.split(r'[\r\n,;]+', value)
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        return list(fallback)
+    out = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        path = item.strip()
+        if not path or len(path) < 3 or len(path) > 200:
+            continue
+        if not path.startswith('/'):
+            continue
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+            continue
+        if '|' in path:
+            continue
+        key = path.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(path)
+    return out
+
+
+def _events_current_map_path():
     try:
-        map_path = str(get_server_config().get('Map', '') or '').strip()
+        return str(get_server_config().get('Map', '') or '').strip()
     except Exception:
-        map_path = ''
-    return map_path in EVENTS_WINTER_MAP_PATHS
+        return ''
 
 
-def _events_winter_tires_line():
-    return f"winter_tires={'1' if _events_map_is_winter() else '0'}"
+def _events_winter_settings_from_pool_file():
+    """Raw winter fields from pool_config.json without a full mod scan."""
+    mode = 'auto'
+    maps = list(EVENTS_WINTER_MAP_PATHS_DEFAULT)
+    try:
+        with open(EVENTS_POOL_CFG_PATH, 'r', encoding='utf-8') as handle:
+            raw = json.load(handle)
+    except Exception:
+        raw = None
+    if isinstance(raw, dict):
+        mode = _sanitize_winter_tires_mode(raw.get('winter_tires_mode'))
+        if 'winter_maps' in raw:
+            maps = _sanitize_winter_maps(raw.get('winter_maps'))
+    return mode, maps
+
+
+def _events_winter_tires_enabled(cfg=None):
+    """Whether winter tyres are active for the current map and config mode."""
+    if isinstance(cfg, dict):
+        mode = _sanitize_winter_tires_mode(cfg.get('winter_tires_mode'))
+        if 'winter_maps' in cfg:
+            maps = _sanitize_winter_maps(cfg.get('winter_maps'))
+        else:
+            maps = list(EVENTS_WINTER_MAP_PATHS_DEFAULT)
+    else:
+        mode, maps = _events_winter_settings_from_pool_file()
+    if mode == 'on':
+        return True
+    if mode == 'off':
+        return False
+    map_path = _events_current_map_path().lower()
+    if not map_path:
+        return False
+    return map_path in {str(item).lower() for item in maps}
+
+
+def _events_map_is_winter(cfg=None):
+    return _events_winter_tires_enabled(cfg)
+
+
+def _events_winter_tires_line(cfg=None):
+    return f"winter_tires={'1' if _events_map_is_winter(cfg) else '0'}"
 
 
 def _sanitize_language(value):
@@ -4454,7 +4549,7 @@ def write_events_settings_file(cfg):
         f"powerup_mode={_safe_choice(cfg.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)}",
         f"finish_radius={radius}",
         f"language={_sanitize_language(cfg.get('language'))}",
-        _events_winter_tires_line(),
+        _events_winter_tires_line(cfg),
     ]
     _atomic_write_text(EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
@@ -4487,26 +4582,44 @@ def _update_events_settings_file_key(key, value):
     return True
 
 
+def _events_server_mod_installed():
+    try:
+        return os.path.isdir(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents'))
+    except Exception:
+        return False
+
+
 def _sync_events_winter_settings():
     """Refresh winter_tires in settings.txt after the active map changed.
 
     When pool_config.json exists, rewrite settings.txt from it (same path as a
     pool save, so every key stays consistent).  Otherwise patch only the
     winter_tires line of an existing settings.txt; a server without any KE
-    files is left untouched.
+    files is left untouched.  The running server also gets SET_WINTER_TIRES so
+    the change applies without restarting the map.
     """
-    value = '1' if _events_map_is_winter() else '0'
+    active = None
+    synced = False
     if os.path.isfile(EVENTS_POOL_CFG_PATH):
         try:
             cfg, _vehicles = load_events_pool_config()
             if isinstance(cfg, dict):
+                active = _events_winter_tires_enabled(cfg)
                 write_events_settings_file(cfg)
-                return True
+                synced = True
         except Exception:
             app.logger.exception('winter settings sync via pool config failed')
-    if os.path.isfile(EVENTS_SETTINGS_PATH):
-        return _update_events_settings_file_key('winter_tires', value)
-    return False
+    if active is None:
+        active = _events_winter_tires_enabled()
+        if os.path.isfile(EVENTS_SETTINGS_PATH):
+            synced = _update_events_settings_file_key(
+                'winter_tires', '1' if active else '0')
+    if _events_server_mod_installed():
+        try:
+            send_events_cmd(f"SET_WINTER_TIRES|{'1' if active else '0'}")
+        except Exception:
+            app.logger.exception('Failed to queue SET_WINTER_TIRES after map change')
+    return synced
 
 def _sanitize_fun_config(data):
     if not isinstance(data, dict):
@@ -5229,7 +5342,11 @@ def api_events_pool():
             'ready_check_enabled': cfg['ready_check_enabled'],
             'balance_enabled': cfg['balance_enabled'],
             'sabotage_target': cfg['sabotage_target'],
-            'finish_radius': cfg['finish_radius']
+            'finish_radius': cfg['finish_radius'],
+            'winter_tires_mode': cfg.get('winter_tires_mode', 'auto'),
+            'winter_maps': list(cfg.get('winter_maps') or []),
+            'current_map': _events_current_map_path(),
+            'winter_tires_active': _events_winter_tires_enabled(cfg)
         })
     else:
         data, error = _request_json_dict()
@@ -5327,6 +5444,10 @@ def api_events_pool():
                 'repair_mode': repair_mode,
                 'race_format': race_format,
                 'finish_radius': _safe_int(data.get('finish_radius'), 15, 5, 150),
+                'winter_tires_mode': _sanitize_winter_tires_mode(
+                    data.get('winter_tires_mode', cfg.get('winter_tires_mode'))),
+                'winter_maps': _sanitize_winter_maps(
+                    data.get('winter_maps', cfg.get('winter_maps'))),
                 'language': _sanitize_language(data.get('language', cfg.get('language'))),
             }
             if repair_mode == 'checkpoint':
@@ -5383,6 +5504,12 @@ def api_events_pool():
             send_events_cmd(f"SET_READY_CHECK|{'1' if cfg['ready_check_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
             send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
+            try:
+                winter_active = _events_winter_tires_enabled(cfg)
+                send_events_cmd(f"SET_WINTER_TIRES|{'1' if winter_active else '0'}")
+            except Exception:
+                app.logger.exception('Failed to queue SET_WINTER_TIRES after pool save')
+                winter_active = _events_winter_tires_enabled(cfg)
             if language_cmd:
                 send_events_cmd(language_cmd)
         return jsonify({
@@ -5392,6 +5519,8 @@ def api_events_pool():
             'reset_limit': cfg['reset_limit'],
             'config': cfg,
             'warnings': warnings,
+            'current_map': _events_current_map_path(),
+            'winter_tires_active': winter_active,
         })
 
 def _read_events_state():

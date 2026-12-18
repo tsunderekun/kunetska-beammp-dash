@@ -3261,6 +3261,19 @@
                 <span>Гонка по чекпоинтам (3–16 точек)</span>
               </label>
               <div id="ev-checkpoints-note" class="ev-subtle" style="display:none; font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;"></div>
+              <label class="ev-field" for="ev-winter-tires-mode">
+                <span class="ev-field-label">Зимние шины</span>
+                <select id="ev-winter-tires-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onWinterModeChange(); saveEventsPool(true);">
+                  <option value="auto">Авто по карте</option>
+                  <option value="on">Всегда включены (ручной)</option>
+                  <option value="off">Всегда выключены</option>
+                </select>
+              </label>
+              <label class="ev-field" id="ev-winter-maps-field" for="ev-winter-maps">
+                <span class="ev-field-label">Зимние карты (пути Map)</span>
+                <textarea id="ev-winter-maps" class="input-field" rows="2" placeholder="/levels/snowy_mountain/info.json" style="padding:4px 8px; font-size:12px; width:100%; resize:vertical; box-sizing:border-box;" onchange="saveEventsPool(true)"></textarea>
+              </label>
+              <div id="ev-winter-tires-note" class="ev-mini-note">Работает в режиме «Авто». Сейчас: — — шины выкл.</div>
               </div>
             </details>
             <details class="ev-rule">
@@ -7249,6 +7262,28 @@
       saveEventsPool(true);
     }
 
+    function renderWinterTiresNote() {
+      const note = document.getElementById('ev-winter-tires-note');
+      if (!note) return;
+      const mapPath = (evPoolData && evPoolData.current_map) ? String(evPoolData.current_map) : '';
+      const active = !!(evPoolData && evPoolData.winter_tires_active);
+      const mapLabel = mapPath || 'карта не выбрана';
+      note.textContent = `Работает в режиме «Авто». Сейчас: ${mapLabel} — шины ${active ? 'вкл' : 'выкл'}.`;
+    }
+
+    function onWinterModeChange() {
+      const modeEl = document.getElementById('ev-winter-tires-mode');
+      const mapsEl = document.getElementById('ev-winter-maps');
+      const field = document.getElementById('ev-winter-maps-field');
+      const auto = !modeEl || modeEl.value === 'auto';
+      if (mapsEl) {
+        mapsEl.disabled = !auto;
+        mapsEl.style.opacity = auto ? '' : '0.55';
+      }
+      if (field) field.style.opacity = auto ? '' : '0.7';
+      renderWinterTiresNote();
+    }
+
     // Apply the authoritative config (from GET or the POST response) to the
     // controls, including the sanitised values the server actually saved.
     function applyEventsPoolControls(d) {
@@ -7289,6 +7324,21 @@
       setValue('ev-language', d.language === 'ru' ? 'ru' : 'en');
       setValue('ev-min-power', d.min_power_hp || 0);
       setValue('ev-max-power', d.max_power_hp || 0);
+      if (d.winter_tires_mode !== undefined) {
+        const winterMode = ['auto', 'on', 'off'].includes(d.winter_tires_mode) ? d.winter_tires_mode : 'auto';
+        setValue('ev-winter-tires-mode', winterMode);
+      }
+      if (d.winter_maps !== undefined) {
+        const winterMapsEl = document.getElementById('ev-winter-maps');
+        if (winterMapsEl) {
+          winterMapsEl.value = Array.isArray(d.winter_maps)
+            ? d.winter_maps.join('\n')
+            : String(d.winter_maps || '');
+        }
+      }
+      if (d.current_map !== undefined) evPoolData.current_map = d.current_map;
+      if (d.winter_tires_active !== undefined) evPoolData.winter_tires_active = !!d.winter_tires_active;
+      onWinterModeChange();
       applyRepairModeDependentControls();
     }
 
@@ -7737,6 +7787,14 @@
         const finish_radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
         const language = (document.getElementById('ev-language') || {}).value === 'ru' ? 'ru' : 'en';
         const languageSeq = evLanguageSeq;
+        const winterModeEl = document.getElementById('ev-winter-tires-mode');
+        const winter_tires_mode = (winterModeEl && ['auto', 'on', 'off'].includes(winterModeEl.value))
+          ? winterModeEl.value : 'auto';
+        const winterMapsEl = document.getElementById('ev-winter-maps');
+        const winter_maps = String((winterMapsEl && winterMapsEl.value) || '')
+          .split(/[\n,;]+/)
+          .map(s => s.trim())
+          .filter(Boolean);
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();
@@ -7759,11 +7817,13 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, language, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;
         const currentLanguage = (document.getElementById('ev-language') || {}).value;
+        if (d.current_map !== undefined) evPoolData.current_map = d.current_map;
+        if (d.winter_tires_active !== undefined) evPoolData.winter_tires_active = !!d.winter_tires_active;
         if (d.config) {
           evPoolData.vehicle_classes = d.config.vehicle_classes || evPoolData.vehicle_classes;
           evPoolData.transmissions = d.config.transmissions || evPoolData.transmissions;

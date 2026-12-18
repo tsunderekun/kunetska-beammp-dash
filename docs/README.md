@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.58](en/releases/v1.1.58.md) | Cut and Ctrl-drag penalties, winter mods per vehicle |
+| [Release v1.1.59](en/releases/v1.1.59.md) | Lighter winter packs, restored configs, winter map settings |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.58](releases/v1.1.58.md) | Штрафы за срез и Ctrl-драг, зимние моды по машинам |
+| [Релиз v1.1.59](releases/v1.1.59.md) | Лёгкие зимние паки, восстановленные конфиги, настройка зимних карт |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
