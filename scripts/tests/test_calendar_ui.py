@@ -256,6 +256,14 @@ class CalendarStyleTests(unittest.TestCase):
         for width in ('max-width: 1000px', 'max-width: 640px'):
             self.assertIn(width, css)
 
+    def test_calendar_time_fields_stack_and_mobile_scenario_save_does_not_stretch(self):
+        css = read(P0_CSS)
+        time_row = css[css.index('.p0-calendar-time-row {'):css.index('.p0-calendar-race-fields')]
+        self.assertIn('grid-template-columns: minmax(0, 1fr);', time_row)
+        self.assertNotIn('minmax(0, 1fr) minmax(0, 1fr)', time_row)
+        mobile = css[css.index('@media (max-width: 640px)'):]
+        self.assertIn('.race-preset-name-field { flex: 0 0 auto; width: 100%; max-width: none; }', mobile)
+
 
 class CalendarI18nTests(unittest.TestCase):
     def _load(self, name):

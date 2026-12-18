@@ -1280,9 +1280,20 @@
 .p0-calendar-kind-row { margin: 0; }
 .p0-calendar-time-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
+  min-width: 0;
+}
+/* Native datetime-local inputs have a wide intrinsic minimum; two columns in
+   the 380px form card clip the value and icons, so stack them full width. */
+.p0-calendar-time-row .p0-field { width: 100%; }
+.p0-calendar-time-row .input-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .p0-calendar-race-fields { display: grid; gap: 12px; min-width: 0; }
 .p0-calendar-race-fields[hidden] { display: none; }
@@ -1532,7 +1543,7 @@
 }
 @media (max-width: 640px) {
   .race-preset-save { flex-direction: column; align-items: stretch; }
-  .race-preset-name-field { max-width: none; }
+  .race-preset-name-field { flex: 0 0 auto; width: 100%; max-width: none; }
   .race-preset-cards { grid-template-columns: 1fr; }
   .race-preset-actions .btn { flex: 1 1 auto; }
   .p0-calendar-card { grid-template-columns: 1fr; gap: 10px; }
