@@ -63,6 +63,10 @@ The client requests the rule settings via `ke_fairness_req` and receives `ke_fai
 
 If the car is more than 40 m off the route for 3 seconds, the client shows an "OFF ROUTE!" warning. If the route progress advances by 120 m while off route and the car is not heading back to the route, the client sends `ke_offroute` (`advanced|offset`) once; returning within 25 m of the route resets the episode.
 
+## Car recovery
+
+During a race the HUD header has a "Recover" button (also the `Y` key, the `Kunetska Recover` action in controls). It sends `ke_recover_req`; the server answers `ke_recover_ok` or `ke_recover_denied`. On success the car moves to the nearest point of the already-driven route or the last checkpoint/start, speed is zeroed and damage is not repaired. The local cooldown is 5 seconds; for 3 seconds after the teleport collision/off-route/telemetry checks are disabled. Outside a race the button is hidden and the key shows a hint that recovery is only available during a race.
+
 ## Music
 
 The current release ships no audio. The race playlist is an optional local set: tracks in `art/sound/race/` from a separate client mod or uploaded through the dashboard (Mods → Race music), which builds `KunetskaMusic.zip`. An empty folder is a normal state: races run without music and the HUD shows that there are no tracks.

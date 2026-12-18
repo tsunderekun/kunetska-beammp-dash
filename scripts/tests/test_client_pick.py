@@ -148,6 +148,21 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS offroute_reset_on_stop',
                 'PASS offroute_returning_not_reported',
                 'PASS offroute_moving_away_still_reported',
+                'PASS recover_handlers_registered',
+                'PASS recover_not_outside_race',
+                'PASS recover_request_in_race',
+                'PASS recover_antispam_blocks',
+                'PASS recover_ok_route_candidate_not_ahead',
+                'PASS recover_ok_route_direction',
+                'PASS recover_ok_no_damage_reset',
+                'PASS recover_ok_sets_cooldown',
+                'PASS recover_cooldown_blocks',
+                'PASS recover_ok_uses_start_without_route',
+                'PASS recover_ok_uses_last_checkpoint',
+                'PASS recover_denied_toasts',
+                'PASS recover_denied_no_teleport',
+                'PASS recover_ok_ignored_after_disq',
+                'PASS recover_ok_ignored_after_finish',
             ]
             for name in expected:
                 self.assertIn(name, text)

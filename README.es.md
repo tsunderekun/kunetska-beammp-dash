@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.62` — correcciones restantes de la revisión: sector, reintento de meta, eventos DQ, reintento del cliente y hash determinista de paquetes. Cambios y actualización: [docs/en/releases/v1.1.62.md](docs/en/releases/v1.1.62.md).
+Versión actual: `v1.1.63` — botón de recuperación del coche atascado en el HUD y en la tecla `Y`. Cambios y actualización: [docs/en/releases/v1.1.63.md](docs/en/releases/v1.1.63.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.62](docs/en/releases/v1.1.62.md) | Sector, reintento de meta, eventos DQ, reintento de cliente y hash |
+| [Release v1.1.63](docs/en/releases/v1.1.63.md) | Botón de recuperación del coche atascado |
 
 ## Importante
 

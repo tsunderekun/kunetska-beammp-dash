@@ -3756,6 +3756,9 @@ clearMarkers = function()
     M._dynastyTrackEventId = nil
     M._repairDebounceAt = nil
     M._finishLockToastAt = nil
+    M._recoverReadyAt = nil
+    M._recoverReqAt = nil
+    M._recoverUntil = nil
     -- Drop any pending roulette HUD resend too.
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
@@ -5255,6 +5258,9 @@ local function onPrepare(rawData)
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
     if M._clearOffRoute then M._clearOffRoute() end
+    M._recoverReadyAt = nil
+    M._recoverReqAt = nil
+    M._recoverUntil = nil
     if M._requestFairnessConfig then M._requestFairnessConfig() end
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     -- Fresh race: reset accumulated boost charges and drop stale balance state.
@@ -5502,6 +5508,9 @@ local function onStop(reason)
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
     if M._clearOffRoute then M._clearOffRoute() end
+    M._recoverReadyAt = nil
+    M._recoverReqAt = nil
+    M._recoverUntil = nil
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
     -- ke_stop ends any phase that could still own a ready-check panel.
@@ -5691,7 +5700,8 @@ local function updateRadarsAndTelemetry(dt)
     -- reject non-finite and physically impossible values here. Otherwise
     -- "%.0f" writes values like 1714155709985075712 into the live stats JSON.
     local speedOk = speedKmh == speedKmh and speedKmh >= 0 and speedKmh <= 1000
-    if not speedOk or freezeActive or pendingTeleport or pendingRepairVel or pendingPotatoTp then
+    if not speedOk or freezeActive or pendingTeleport or pendingRepairVel or pendingPotatoTp
+        or (M._recoverUntil ~= nil and os.clock() < M._recoverUntil) then
         lastTelPos = vec3(pos.x, pos.y, pos.z)
         prevSampleVel = vec3(vel.x, vel.y, vel.z)
         prevSampleSpeed = 0
@@ -6228,6 +6238,7 @@ M._nodegrabTick = function(dt)
         return
     end
     local eligible = raceActive and raceGoTime > 0 and not localFinished and not M._localDisq
+        and not (M._recoverUntil ~= nil and os.clock() < M._recoverUntil)
     if not eligible then
         M._nodegrabActive = nil
         M._nodegrabOrigin = nil
@@ -6296,6 +6307,7 @@ function M.onUpdate(dt)
     local ok, err = pcall(function()
     M._nodegrabTick(dt)
     M._fairnessRequestTick(dt)
+    local recovering = M._recoverUntil ~= nil and os.clock() < M._recoverUntil
     -- Resolve the mystery sphere only after its wheel sound finishes.
     if M._mysteryAt and os.clock() >= M._mysteryAt then
         local eff = M._mysteryEffect
@@ -6459,7 +6471,7 @@ function M.onUpdate(dt)
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip
     -- frozen/teleport/repair frames so a teleport cannot add hundreds of meters.
-    if freezeActive or pendingTeleport or pendingRepairVel then
+    if freezeActive or pendingTeleport or pendingRepairVel or recovering then
         lastDistancePos = vec3(pos.x, pos.y, pos.z)
     else
         if lastDistancePos then
@@ -6479,7 +6491,7 @@ function M.onUpdate(dt)
     end
     -- Derby: a shielded driver may still ram; the victim's shield is enforced
     -- server-side. Race: keep suppressing the reporter's own collision penalty.
-    if derbyMode or shieldTimer <= 0 then
+    if (derbyMode or shieldTimer <= 0) and not recovering then
         checkPlayerCollision(veh, dt)
     end
 
@@ -6584,7 +6596,7 @@ function M.onUpdate(dt)
         M._routeIdx = bestIdx
         routeDist = math.max(0, racePath.len - bestAt)
         M._routeOffset = bestD
-        if freezeActive or pendingTeleport or localFinished or M._localDisq then
+        if freezeActive or pendingTeleport or localFinished or M._localDisq or recovering then
             if M._clearOffRoute then M._clearOffRoute() end
         elseif bestD > 40 then
             if not M._offRouteSince then
@@ -6916,6 +6928,171 @@ function M.ke_repair_checkpoint()
     showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на последний чекпоинт.", "Back to the last checkpoint."), "warning", 4)
 end
 
+-- ================= STUCK RECOVERY =================
+-- Server-mediated, free recovery to the nearest point on the already-driven
+-- part of the route or the last passed checkpoint. Never moves ahead of the
+-- current route segment, so it cannot be used to cut the course. Damage,
+-- penalties and reset counters are left untouched.
+M._performRecover = function()
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return false end
+    local pos = veh:getPosition()
+    if not pos then return false end
+
+    local route = racePath and racePath.route or nil
+    local cps = checkpoints
+    local anchor = nil
+    if checkpointsEnabled and currentCpIdx > 1 and cps and cps[currentCpIdx - 1] then
+        anchor = cps[currentCpIdx - 1]
+    elseif racePath and racePath.startPos then
+        anchor = racePath.startPos
+    elseif route and route[1] and route[1].pos then
+        anchor = route[1].pos
+    else
+        anchor = getOriginPos()
+    end
+
+    local aim = nil
+    if checkpointsEnabled and cps and cps[currentCpIdx] then
+        aim = cps[currentCpIdx]
+    elseif finishPos then
+        aim = finishPos
+    end
+
+    local anchorDist = (anchor and pos:distance(anchor)) or 1e9
+    local routePos, routeDir, routeDist = nil, nil, 1e9
+    if route and #route >= 2 then
+        local cur = math.max(2, math.min(#route, M._routeIdx or 2))
+        local bestD, bestI = 1e9, nil
+        for i = 2, cur do
+            local a, b = route[i - 1], route[i]
+            local pa, pb = a and a.pos, b and b.pos
+            if pa and pb then
+                local ab = pb - pa
+                local ap = pos - pa
+                local len2 = ab:dot(ab)
+                local t = 0
+                if len2 > 1e-6 then
+                    t = math.max(0, math.min(1, ap:dot(ab) / len2))
+                end
+                local closest = pa + ab * t
+                local d = pos:distance(closest)
+                if d < bestD then
+                    bestD = d
+                    bestI = i
+                    routePos = closest
+                end
+            end
+        end
+        if routePos and bestI then
+            routeDist = bestD
+            local a, b = route[bestI - 1], route[bestI]
+            local dir = b.pos - a.pos
+            dir.z = 0
+            if dir:length() < 0.01 and route[bestI + 1] and route[bestI + 1].pos then
+                dir = route[bestI + 1].pos - b.pos
+                dir.z = 0
+            end
+            if dir:length() < 0.01 and aim then
+                dir = aim - routePos
+                dir.z = 0
+            end
+            if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+            routeDir = dir
+        end
+    end
+
+    local targetPos, targetDir = nil, nil
+    if routePos and routeDist < anchorDist then
+        targetPos = routePos
+        targetDir = routeDir
+    elseif anchor then
+        targetPos = anchor
+        local dir = aim and (aim - anchor) or vec3(0, 1, 0)
+        dir.z = 0
+        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+        targetDir = dir
+    end
+    if not targetPos then
+        showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление сейчас недоступно.", "Recovery is not available right now."), "info", 3)
+        return false
+    end
+    if not targetDir then targetDir = vec3(0, 1, 0) end
+
+    local rot = quatFromDir(targetDir, vec3(0, 0, 1))
+    local called = false
+    if spawn and spawn.safeTeleport then
+        called = pcall(spawn.safeTeleport, veh, targetPos, rot, nil, nil, nil, nil, false)
+    end
+    if not called then
+        pcall(function()
+            veh:setPositionRotation(targetPos.x, targetPos.y, targetPos.z + 0.8,
+                rot.x, rot.y, rot.z, rot.w or 1)
+        end)
+    end
+    -- Stop any residual motion without resetting the vehicle: recovery must
+    -- not repair damage or change the tuning.
+    pcall(function()
+        if veh.queueLuaCommand then
+            veh:queueLuaCommand("if v and v.setVelocity then v:setVelocity(vec3(0,0,0)) end")
+        end
+    end)
+    pcall(function()
+        if veh.applyClusterVelocityScaleAdd then
+            local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+            veh:applyClusterVelocityScaleAdd(refNode, 0, 0, 0, 0)
+        end
+    end)
+    M._recoverUntil = os.clock() + 3
+    if M._clearOffRoute then M._clearOffRoute() end
+    lastVel = nil
+    playEventSound("prepare")
+    showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERED"), L("Машина возвращена на маршрут.", "Car returned to the route."), "info", 3)
+    return true
+end
+
+M.recoverVehicle = function()
+    local veh = be and be:getPlayerVehicle(0)
+    if not (raceActive and raceGoTime > 0 and not localFinished and not M._localDisq) or not veh then
+        showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление доступно только во время заезда.", "Recovery is available only during a race."), "info", 3)
+        return false
+    end
+    local now = os.clock()
+    if now < (M._recoverReadyAt or 0) then
+        local left = math.ceil((M._recoverReadyAt or 0) - now)
+        showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление доступно через " .. tostring(left) .. " с.", "Recovery is available in " .. tostring(left) .. " s."), "info", 2)
+        return false
+    end
+    if M._recoverReqAt and (now - M._recoverReqAt) < 0.5 then return false end
+    if not TriggerServerEvent then return false end
+    M._recoverReqAt = now
+    TriggerServerEvent("ke_recover_req", "")
+    return true
+end
+
+function ke_recover_car()
+    return M.recoverVehicle()
+end
+M.ke_recover_car = ke_recover_car
+
+M.ke_recover_ok = function()
+    if not (raceActive and raceGoTime > 0 and not localFinished and not M._localDisq) then return end
+    if M._performRecover and M._performRecover() then
+        M._recoverReadyAt = os.clock() + 5
+    end
+end
+
+M.ke_recover_denied = function(raw)
+    local reason = tostring(raw or ""):lower():match("^%s*([%w_]*)") or ""
+    local msg
+    if reason == "cooldown" then
+        msg = L("Восстановление будет доступно чуть позже.", "Recovery is on cooldown.")
+    else
+        msg = L("Восстановление сейчас недоступно.", "Recovery is not available right now.")
+    end
+    showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), msg, "info", 3)
+end
+
 -- ================= TIME SYNC =================
 -- The server is authoritative. Clients request and apply snapshots only.
 M._timeState = M._timeState or {
@@ -6998,6 +7175,9 @@ function M.onClientStartMission()
         M._barrierPtsCache = nil
         M._blockedGraphCache = nil
         M._zCache = nil
+        M._recoverReadyAt = nil
+        M._recoverReqAt = nil
+        M._recoverUntil = nil
         if M._requestFairnessConfig then M._requestFairnessConfig() end
         local st = M._timeState
         if not st then return end
@@ -7033,6 +7213,9 @@ function M.onClientEndMission()
         if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
         if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
         if M._clearOffRoute then M._clearOffRoute() end
+        M._recoverReadyAt = nil
+        M._recoverReqAt = nil
+        M._recoverUntil = nil
         if M._emitRaceProposal then M._emitRaceProposal(false) end
         stopRaceMusic()
         if M._stopMysterySound then M._stopMysterySound() end
@@ -7405,6 +7588,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_froam", freeRoam.onConfig)
         addSafeHandler("ke_fun_action", freeRoam.onAction)
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
+        addSafeHandler("ke_recover_ok", M.ke_recover_ok)
+        addSafeHandler("ke_recover_denied", M.ke_recover_denied)
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
         addSafeHandler("ke_race_proposal", M.onRaceProposal)

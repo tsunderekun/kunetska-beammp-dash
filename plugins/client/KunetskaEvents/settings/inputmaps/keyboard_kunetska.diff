@@ -4,6 +4,11 @@
       "action":"kunetska_boost",
       "actionMap":"Normal",
       "control":"t"
+    },
+    {
+      "action":"kunetska_recover",
+      "actionMap":"Normal",
+      "control":"y"
     }
   ]
 }

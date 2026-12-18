@@ -688,10 +688,10 @@ writeStateJson = function()
         partsArr[#partsArr + 1] = string.format(
             '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s,' ..
             '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d,' ..
-            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d,"dq_reason":%s}',
+            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d,"recoveries":%d,"dq_reason":%s}',
             pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), distVal,
             p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0,
-            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0, dqVal
+            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0, p.recoveries or 0, dqVal
         )
     end
 
@@ -1869,6 +1869,7 @@ local function newRaceParticipant(pname)
         cut_since_cp = false,
         cut_finish_charged = 0,
         drag_violations = 0,
+        recoveries = 0,
         cp_progress = 0,
         cp_total = 0,
     }
@@ -3651,6 +3652,25 @@ function ke_onFairnessReq(playerID, data)
     local players = MP.GetPlayers() or {}
     if not (players[playerID] or players[tostring(playerID)]) then return end
     ke_broadcastFairnessConfig(playerID)
+end
+
+function ke_onRecoverReq(playerID, data)
+    if state.phase ~= "racing" then
+        MP.TriggerClientEvent(playerID, "ke_recover_denied", "not_racing")
+        return
+    end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then
+        MP.TriggerClientEvent(playerID, "ke_recover_denied", "unavailable")
+        return
+    end
+    if not allowAt(playerID, "ke_recover", 5) then
+        MP.TriggerClientEvent(playerID, "ke_recover_denied", "cooldown")
+        return
+    end
+    p.recoveries = (p.recoveries or 0) + 1
+    writeStateJson()
+    MP.TriggerClientEvent(playerID, "ke_recover_ok", string.format("%d", p.recoveries))
 end
 
 local function applyCutPenalty(playerID, p, missing, detail)
@@ -6119,6 +6139,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
     MP.RegisterEvent("ke_offroute", "ke_onOffroute")
     MP.RegisterEvent("ke_fairness_req", "ke_onFairnessReq")
+    MP.RegisterEvent("ke_recover_req", "ke_onRecoverReq")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")
     MP.RegisterEvent("ke_tick", "ke_onTick")

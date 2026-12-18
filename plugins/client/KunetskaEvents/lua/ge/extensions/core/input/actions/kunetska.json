@@ -6,5 +6,13 @@
     "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useBoost then extensions.kunetskaEvents.useBoost() end",
     "title": "Kunetska Boost",
     "desc": "Spend one accumulated catch-up boost"
+  },
+  "kunetska_recover": {
+    "cat": "gameplay",
+    "order": 501,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.recoverVehicle then extensions.kunetskaEvents.recoverVehicle() end",
+    "title": "Kunetska Recover",
+    "desc": "Return the car to the nearest checkpoint or road section"
   }
 }

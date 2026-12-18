@@ -1131,5 +1131,236 @@ if prepRoute then
 end
 _G.core_groundMarkers = nil
 
+-- ---------------------------------------------------------------------------
+-- Stuck recovery: server-mediated request, cooldown, denied replies and
+-- target selection that never moves ahead of the current route segment.
+-- ---------------------------------------------------------------------------
+M.ui.lang = nil
+M.ui.serverLang = nil
+local toasts = {}
+_G.ui_toast = function(msg, title, kind, opts)
+  toasts[#toasts + 1] = { msg = tostring(msg), title = tostring(title), kind = tostring(kind) }
+end
+local function lastToastMsg()
+  local item = toasts[#toasts]
+  return item and item.msg or ""
+end
+
+local lastSafeTeleport = nil
+local lastQuatDir = nil
+_G.spawn = {
+  safeTeleport = function(v, targetPos, rot, a, b, c, d, resetFlag)
+    lastSafeTeleport = { veh = v, pos = targetPos, rot = rot, reset = resetFlag }
+    return true
+  end,
+}
+_G.quatFromDir = function(dir, up)
+  lastQuatDir = dir
+  return { x = 0, y = 0, z = 0, w = 1 }
+end
+
+local function prepareRecoverRace(cpFlag)
+  reset()
+  vehicle = makeFairVehicle(0, 0, 0, 0, 1)
+  extensions = {
+    core_nodegrabberGamepad = { state = { active = false, mouseActive = false, grabbing = false, vehId = 4242 } },
+  }
+  for i = 0, 20 do
+    addNode(i + 1, 0, i * 50, 0)
+  end
+  for i = 1, 20 do
+    link(i, i + 1, 1.0)
+    link(i + 1, i, 1.0)
+  end
+  sent = {}
+  local ok, err = pcall(M.ke_prepare,
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|" .. tostring(cpFlag))
+  return ok, err
+end
+
+report("recover_handlers_registered",
+  countHandlers("ke_recover_ok") == 1 and countHandlers("ke_recover_denied") == 1,
+  countHandlers("ke_recover_ok") .. "/" .. countHandlers("ke_recover_denied"))
+
+-- Outside a race the request is not sent and the player gets a clear toast.
+reset()
+vehicle = nil
+M._recoverReadyAt = nil
+M._recoverReqAt = nil
+M._recoverUntil = nil
+toasts = {}
+sent = {}
+local outOk = M.recoverVehicle()
+report("recover_not_outside_race",
+  outOk == false and countSent("ke_recover_req") == 0
+    and lastToastMsg() == "Recovery is available only during a race.",
+  "ok=" .. tostring(outOk) .. " sent=" .. countSent("ke_recover_req") .. " toast=" .. lastToastMsg())
+
+-- Request in an active race, then anti-spam within 0.5 s.
+local reqPrep = prepareRecoverRace(0)
+if reqPrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  toasts = {}
+  sent = {}
+  local reqOk = M.recoverVehicle()
+  local reqItem = sent[#sent]
+  report("recover_request_in_race",
+    reqOk == true and countSent("ke_recover_req") == 1 and reqItem and reqItem.data == "",
+    "ok=" .. tostring(reqOk) .. " sent=" .. countSent("ke_recover_req")
+      .. " data=" .. tostring(reqItem and reqItem.data))
+  local spamOk = M.recoverVehicle()
+  report("recover_antispam_blocks",
+    spamOk == false and countSent("ke_recover_req") == 1,
+    "ok=" .. tostring(spamOk) .. " sent=" .. countSent("ke_recover_req"))
+end
+
+-- Route candidate: only segments up to M._routeIdx are scanned. The car sits
+-- near segment 5, but with M._routeIdx = 4 the target must stay on segment 4
+-- (x = 0), never on the future part of the route (x = 50).
+local routePoints = {
+  { 0, 0, 0 }, { 0, 100, 0 }, { 0, 200, 0 },
+  { 0, 300, 0 }, { 200, 300, 0 }, { 200, 400, 0 },
+}
+_G.core_groundMarkers = {
+  setPath = function() end,
+  routePlanner = {
+    setRouteParams = function() end,
+    setupPathMulti = function(self, points)
+      local path = {}
+      for _, p in ipairs(routePoints) do
+        path[#path + 1] = { pos = vec(p[1], p[2], p[3]) }
+      end
+      self.path = path
+    end,
+  },
+}
+local routePrep = prepareRecoverRace(0)
+if routePrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  M._routeIdx = 4
+  vehicle = makeFairVehicle(50, 350, 0, 0, 1)
+  sent = {}
+  toasts = {}
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M.ke_recover_ok("")
+  local tp = lastSafeTeleport
+  report("recover_ok_route_candidate_not_ahead",
+    tp ~= nil and math.abs(tp.pos.x) < 0.01 and math.abs(tp.pos.y - 300) < 0.01
+      and math.abs(tp.pos.z) < 0.01,
+    tp and string.format("%.1f,%.1f,%.1f", tp.pos.x, tp.pos.y, tp.pos.z) or "no teleport")
+  report("recover_ok_route_direction",
+    lastQuatDir ~= nil and math.abs(lastQuatDir.x) < 0.01 and math.abs(lastQuatDir.y - 1) < 0.01,
+    lastQuatDir and string.format("%.2f,%.2f", lastQuatDir.x, lastQuatDir.y) or "no dir")
+  report("recover_ok_no_damage_reset", tp ~= nil and tp.reset == false,
+    tp and tostring(tp.reset) or "no teleport")
+  report("recover_ok_sets_cooldown",
+    (M._recoverReadyAt or 0) > os.clock() and (M._recoverReadyAt or 0) <= os.clock() + 5.5
+      and (M._recoverUntil or 0) > os.clock(),
+    "readyAt=" .. tostring(M._recoverReadyAt) .. " until=" .. tostring(M._recoverUntil))
+  toasts = {}
+  sent = {}
+  lastSafeTeleport = nil
+  local blocked = M.recoverVehicle()
+  report("recover_cooldown_blocks",
+    blocked == false and countSent("ke_recover_req") == 0
+      and lastToastMsg():find("Recovery is available", 1, true) ~= nil,
+    "ok=" .. tostring(blocked) .. " sent=" .. countSent("ke_recover_req") .. " toast=" .. lastToastMsg())
+end
+_G.core_groundMarkers = nil
+
+-- No route: the anchor is the start position (no checkpoint passed yet).
+local startPrep = prepareRecoverRace(0)
+if startPrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  vehicle = makeFairVehicle(200, 500, 0, 0, 1)
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M.ke_recover_ok("")
+  local tp = lastSafeTeleport
+  report("recover_ok_uses_start_without_route",
+    tp ~= nil and math.abs(tp.pos.x) < 0.01 and math.abs(tp.pos.y) < 0.01
+      and math.abs(tp.pos.z) < 0.01,
+    tp and string.format("%.1f,%.1f,%.1f", tp.pos.x, tp.pos.y, tp.pos.z) or "no teleport")
+end
+
+-- Checkpoint race without a route: after passing CP1 the anchor is that
+-- checkpoint instead of the start line.
+local cpPrep = prepareRecoverRace(1)
+if cpPrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  local cpSeen = false
+  for y = 0, 950, 20 do
+    vehicle = makeFairVehicle(0, y, 0, 0, 1)
+    M.onUpdate(0.05)
+    for _, item in ipairs(sent) do
+      if item.name == "ke_cp" then cpSeen = true end
+    end
+    if cpSeen then break end
+  end
+  vehicle = makeFairVehicle(150, 400, 0, 0, 1)
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M.ke_recover_ok("")
+  local tp = lastSafeTeleport
+  report("recover_ok_uses_last_checkpoint",
+    cpSeen and tp ~= nil and math.abs(tp.pos.x) < 0.01
+      and math.abs(tp.pos.y - 250) < 30 and math.abs(tp.pos.z) < 0.01,
+    "cpSeen=" .. tostring(cpSeen) .. " "
+      .. (tp and string.format("%.1f,%.1f,%.1f", tp.pos.x, tp.pos.y, tp.pos.z) or "no teleport"))
+end
+
+-- Denied replies: localized toasts, no teleport, no request.
+local denyPrep = prepareRecoverRace(0)
+if denyPrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  toasts = {}
+  sent = {}
+  lastSafeTeleport = nil
+  M.ke_recover_denied("cooldown")
+  local cdMsg = lastToastMsg()
+  M.ke_recover_denied("not_racing")
+  local nrMsg = lastToastMsg()
+  M.ke_recover_denied("unavailable")
+  local unMsg = lastToastMsg()
+  report("recover_denied_toasts",
+    cdMsg == "Recovery is on cooldown."
+      and nrMsg == "Recovery is not available right now."
+      and unMsg == "Recovery is not available right now.",
+    cdMsg .. " | " .. nrMsg .. " | " .. unMsg)
+  report("recover_denied_no_teleport",
+    lastSafeTeleport == nil and countSent("ke_recover_req") == 0,
+    "teleport=" .. tostring(lastSafeTeleport) .. " sent=" .. countSent("ke_recover_req"))
+end
+
+-- ke_recover_ok is ignored after disqualification and after the local finish.
+local disqPrep = prepareRecoverRace(0)
+if disqPrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  M.ke_disq("test")
+  lastSafeTeleport = nil
+  M.ke_recover_ok("")
+  report("recover_ok_ignored_after_disq", lastSafeTeleport == nil,
+    tostring(lastSafeTeleport))
+end
+
+local finishPrep = prepareRecoverRace(0)
+if finishPrep then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  vehicle = makeFairVehicle(0, 1000, 0, 0, 1)
+  M.onUpdate(0.05)
+  lastSafeTeleport = nil
+  M.ke_recover_ok("")
+  report("recover_ok_ignored_after_finish", lastSafeTeleport == nil,
+    tostring(lastSafeTeleport))
+end
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

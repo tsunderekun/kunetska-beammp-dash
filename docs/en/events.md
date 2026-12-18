@@ -122,7 +122,13 @@ The repair button is `R` or `Insert`. The dashboard has five modes:
 
 In the "to checkpoint" mode there is no disqualification at the start. Before the first checkpoint the player gets two returns to the starting grid, and only after them a disqualification. The "Field repair" sphere has been removed from the pools.
 
-There is also a reset limit: `0` disables the rule, `1–5` sets the allowed count, the default is `2`. After exceeding it comes a disqualification. Only server resets during a race count, without the start grace and sphere time windows.
+There is also a reset limit: `0` disables the rule, `1-5` sets the allowed count, the default is `2`. After exceeding it comes a disqualification. Only server resets during a race count, without the start grace and sphere time windows.
+
+### Car recovery
+
+When the car is stuck and Ctrl-drag is not allowed, the HUD "Recover" button or the `Y` key (the `Kunetska Recover` action, remappable in controls) can put it back during a race. The client sends `ke_recover_req`; the server allows recovery only in the racing phase for an active participant with a 5 second cooldown and answers with `ke_recover_ok` or `ke_recover_denied` (`not_racing`, `unavailable`, `cooldown`).
+
+The car returns to the nearest safe point on the already-driven part of the route (the nearest segment behind the current progress) or to the last passed checkpoint/start, whichever is closer. It never moves forward along the route, so it cannot be used to cut the course. Damage is not repaired and speed is zeroed; recovery does not change penalties, the reset limit, repair counters or incidents. For 3 seconds after the teleport, collision, off-route and telemetry checks are skipped so the jump is not treated as a crash. `state.json` participants carry a `recoveries` counter.
 
 ### Collisions
 

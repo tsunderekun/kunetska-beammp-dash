@@ -33,6 +33,15 @@
       <div class="kl-head-right">
         <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
         <button
+          v-if="phase === 'racing'"
+          type="button"
+          class="kl-recover"
+          :disabled="recoverCooldown > 0"
+          :title="t('Восстановить машину на ближайшем чекпоинте или дороге', 'Recover the car to the nearest checkpoint or road') + ' · ' + t('клавиша Y (меняется в управлении)', 'key Y (remappable in controls)')"
+          :aria-label="t('Восстановить машину', 'Recover car')"
+          @click="useRecover"
+        >{{ recoverCooldown > 0 ? t('Восстановление ' + recoverCooldown + 'с', 'Recover ' + recoverCooldown + 's') : t('Восстановить', 'Recover') }}</button>
+        <button
           type="button"
           class="kl-gear"
           :class="{ 'kl-gear-on': settingsOpen }"
@@ -793,6 +802,7 @@ const mode = ref('race')
 const phase = ref('idle')
 const elapsed = ref(0)
 const players = ref([])
+const recoverCooldown = ref(0)
 
 const intro = ref(null)
 const introVisible = ref(false)
@@ -903,6 +913,7 @@ let musicRetryTimer = null
 let proposalTimer = null
 let fairnessTimer = null
 let readyTimer = null
+let recoverTimer = null
 let hudKeydownHandler = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
@@ -1065,6 +1076,7 @@ function applyStandings(data) {
     // even if the last Lua packet was missed.
     if (boostVisible.value || boostCharges.value > 0) resetBoostPanel()
   }
+  if (phase.value !== 'racing') clearRecoverCooldown()
   if (phase.value === 'finished') {
     // Let the player read the final table, then give the screen back. If the
     // local player finished earlier, the table was held during "racing"; make
@@ -1990,6 +2002,38 @@ function useBoost() {
   engineLua('ke_use_boost()')
 }
 
+/* ===== Stuck recovery (server-mediated) ===== */
+function clearRecoverTimer() {
+  if (!recoverTimer) return
+  clearInterval(recoverTimer)
+  recoverTimer = null
+}
+
+function clearRecoverCooldown() {
+  recoverCooldown.value = 0
+  clearRecoverTimer()
+}
+
+function startRecoverCooldown() {
+  clearRecoverTimer()
+  recoverCooldown.value = 5
+  recoverTimer = setInterval(() => {
+    if (recoverCooldown.value <= 1) {
+      recoverCooldown.value = 0
+      clearRecoverTimer()
+    } else {
+      recoverCooldown.value -= 1
+    }
+  }, 1000)
+}
+
+function useRecover() {
+  if (recoverCooldown.value > 0) return
+  // modScript defines a no-op stub, safe before the extension finishes loading.
+  engineLua('ke_recover_car()')
+  startRecoverCooldown()
+}
+
 /* ===== Race format label ===== */
 // Payload from Lua: { format, label }. format is one of sprint|heat_final|drag|
 // rally|derby|figure8; an unknown value clears the chip instead of showing it.
@@ -2369,6 +2413,7 @@ onUnmounted(() => {
   // Invalidates and clears the mystery reel interval/hide/schedule timers.
   clearMysteryTimers()
   clearProposalTimer()
+  clearRecoverTimer()
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -3886,6 +3931,41 @@ onUnmounted(() => {
   border-color: rgba(255, 155, 61, 0.6);
   background: rgba(255, 155, 61, 0.18);
   color: #ffd46a;
+}
+
+/* Stuck recovery button in the header: only shown while racing. */
+.kl-recover {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.18rem 0.42rem;
+  border: 1px solid rgba(255, 155, 61, 0.55);
+  border-radius: 4px;
+  background: rgba(255, 155, 61, 0.16);
+  color: #ffd46a;
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.kl-recover:hover:not(:disabled) {
+  background: rgba(255, 155, 61, 0.28);
+  color: #fff0c2;
+}
+
+.kl-recover:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.kl-compact .kl-recover {
+  padding: 0.12rem 0.3rem;
+  font-size: 0.55rem;
 }
 
 /* ===== Compact mode: keeps phase, timer and position ===== */
