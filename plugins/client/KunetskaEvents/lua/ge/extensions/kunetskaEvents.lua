@@ -5268,6 +5268,7 @@ local function onPrepare(rawData)
     M._finishLockToastAt = nil
     -- New race: allow one cut report again.
     M._cutReported = nil
+    M._localDisq = nil
     if not M._mysteryBag or M._mysteryBagSeed ~= seed then
         -- Per-player random order: a shared race seed made every player's
         -- first mystery orb give the same effect. Cross-player penalties below
@@ -5406,6 +5407,11 @@ local function onPrepare(rawData)
         else
             clearCheckpoints()
         end
+        -- The server needs the checkpoint count to reject a finish that skips
+        -- the checkpoints; 0 also tells it that this race has none.
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_cp_total", tostring(checkpointsEnabled and #checkpoints or 0))
+        end
         updateActiveGpsTarget()
         if M._botToGrid then M._botToGrid() end
         preStartFreeze = true
@@ -5486,6 +5492,7 @@ local function onStop(reason)
     M._rouletteHudResent = nil
     -- Race over: the once-per-race cut report guard starts fresh next time.
     M._cutReported = nil
+    M._localDisq = nil
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
@@ -5506,6 +5513,7 @@ end
 
 local function onDisq(reason)
     clearMarkers()
+    M._localDisq = true
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
@@ -6202,8 +6210,63 @@ local function addSafeHandler(name, handler)
     AddEventHandler(name, wrapper, source)
 end
 
+-- Ctrl nodegrabber guard: during an active race, grabbing a node and holding
+-- or pulling the car is reported once per grab and the node is released.
+M._nodegrabTick = function(dt)
+    local eligible = raceActive and raceGoTime > 0 and not localFinished and not M._localDisq
+    if not eligible then
+        M._nodegrabActive = nil
+        M._nodegrabOrigin = nil
+        M._nodegrabReported = nil
+        M._nodegrabHeld = nil
+        return
+    end
+    local grabbing = false
+    pcall(function()
+        local ng = extensions and extensions.core_nodegrabberGamepad
+        local st = ng and ng.state
+        grabbing = st and (st.grabbing == true or st.grabbing == 1) or false
+    end)
+    if not grabbing then
+        M._nodegrabActive = nil
+        M._nodegrabOrigin = nil
+        M._nodegrabReported = nil
+        M._nodegrabHeld = nil
+        return
+    end
+    local veh = be and be:getPlayerVehicle(0)
+    local pos = veh and veh:getPosition()
+    if not M._nodegrabActive then
+        M._nodegrabActive = true
+        M._nodegrabReported = false
+        M._nodegrabHeld = 0
+        M._nodegrabOrigin = pos and { x = pos.x, y = pos.y, z = pos.z } or nil
+    end
+    M._nodegrabHeld = (M._nodegrabHeld or 0) + (tonumber(dt) or 0)
+    if M._nodegrabReported then return end
+    local dist = 0
+    if pos and M._nodegrabOrigin then
+        local o = M._nodegrabOrigin
+        local dx, dy, dz = pos.x - o.x, pos.y - o.y, pos.z - o.z
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if M._nodegrabHeld >= 0.25 or dist >= 1.5 then
+        M._nodegrabReported = true
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_nodegrab", string.format("%.1f", dist))
+        end
+        pcall(function()
+            if be and be.nodeGrabber and be.nodeGrabber.onMouseButton then
+                be.nodeGrabber:onMouseButton(false)
+            end
+        end)
+        showToast(L("ПЕРЕТЯГИВАНИЕ МАШИНЫ", "CAR PULLING"), L("Ctrl-драг машины запрещён во время заезда!", "Using Ctrl to pull the car is forbidden during a race!"), "warning", 4)
+    end
+end
+
 function M.onUpdate(dt)
     local ok, err = pcall(function()
+    M._nodegrabTick(dt)
     -- Resolve the mystery sphere only after its wheel sound finishes.
     if M._mysteryAt and os.clock() >= M._mysteryAt then
         local eff = M._mysteryEffect
@@ -6403,6 +6466,7 @@ function M.onUpdate(dt)
             -- Checkpoint evidence: send the passed index once per checkpoint.
             -- The server keeps its own progress and writes a cut incident on a
             -- gap; it never gates the finish on this event.
+            M._cutReported = nil
             if TriggerServerEvent then
                 TriggerServerEvent("ke_cp", passedCpIdx .. "|" .. #checkpoints)
             end

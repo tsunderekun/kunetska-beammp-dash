@@ -1045,7 +1045,7 @@
   }
 
   function p0KindLabel(kind) {
-    var label = ({ contact: 'Контакт', cut: 'Срезка', reset: 'Ресет', dq: 'DQ' })[kind];
+    var label = ({ contact: 'Контакт', cut: 'Срезка', reset: 'Ресет', drag: 'Ctrl-драг', dq: 'DQ' })[kind];
     return label ? p0T(label) : (kind || '—');
   }
 

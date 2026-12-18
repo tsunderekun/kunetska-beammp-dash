@@ -5865,7 +5865,7 @@ def _notify_watch():
                                 if info.get('stage') != 'heat':
                                     notifier.emit('race.finish', dict(info, race_id=race_id,
                                                                       reason=payload.get('reason'), results=payload.get('results', [])))
-                            elif kind in ('contact', 'reset', 'dq', 'cut', 'incident'):
+                            elif kind in ('contact', 'reset', 'dq', 'cut', 'drag', 'incident'):
                                 notifier.emit('incident', payload)
                         except (ValueError, AttributeError):
                             continue

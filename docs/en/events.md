@@ -52,7 +52,7 @@ If an active zip mod adds configs to a stock model (`vehicles/<model>/*.pc`), th
 
 ### Winter tyres
 
-Two config packs cover winter maps: `KunetskaWinterStock.zip` (protected system mod with `ke_winter_*` winter configs for stock models and stock-model overlays plus `ke_winter_*` tire parts with stronger grip) and `KunetskaWinterMods.zip` (winter configs for server modded models). Source previews are copied as `ke_winter_<config>.jpg/.jpeg/.png/.webp`, each with a black snowflake and a thin white halo in the top-right corner. They live in `plugins/client/winter/` and are built with `scripts/build_winter_packs.py --game-dir <BeamNG> --client-dir <Resources/Client> --out-dir <dir>` (Pillow is required for previews). Winter mode currently applies to `/levels/snowy_mountain/info.json`: the dashboard writes `winter_tires=1` to `settings.txt`, the server picks only `ke_winter_*` configs, and they are hidden on normal maps. Config-pack mods with `ke_config_pack.json` merge into existing models instead of creating duplicates.
+Winter maps use a stock config pack `KunetskaWinterStock.zip` (protected system mod with `ke_winter_*` winter configs for stock models and stock-model overlays plus `ke_winter_*` tire parts with stronger grip) and one config pack per modded vehicle model, `KunetskaWinterMod_<model>.zip` (`1GazNexKV`, `ariahatch`, `bete86`, `cxseven`, `jena_passagier`, `kajzercolt`, `tenor70`). Each mod pack holds configs only for its own model and merges into that model in the dashboard; if the original vehicle mod is disabled, the pack is ignored. Source previews are copied as `ke_winter_<config>.jpg/.jpeg/.png/.webp`, each with a black snowflake and a thin white halo in the top-right corner. They live in `plugins/client/winter/` and are built with `scripts/build_winter_packs.py --game-dir <BeamNG> --client-dir <Resources/Client> --out-dir <dir>` (Pillow is required for previews). Winter mode currently applies to `/levels/snowy_mountain/info.json`: the dashboard writes `winter_tires=1` to `settings.txt`, the server picks only `ke_winter_*` configs, and they are hidden on normal maps. Config-pack mods with `ke_config_pack.json` merge into existing models instead of creating duplicates.
 
 Dashboard filters:
 
@@ -78,7 +78,11 @@ A point is chosen at the straightest place in the window: at least 30 m from an 
 
 If you reach the finish without passing every point, the HUD shows "Финиш закрыт: X/Y" (finish closed).
 
-The client sends `ke_cp` when passing a point, the server checks the order and writes a `cut` incident if the point index jumped. A finish attempt without checkpoints gives a separate `cut`, once per race. The finish does not block a cut yet: the violation is visible in history, and auto-DQ for it is not enabled. Contract: [contracts/checkpoint-evidence.md](../contracts/checkpoint-evidence.md).
+The client sends `ke_cp_total` after generating checkpoints and `ke_cp` on every pass. The server checks the order: a gap writes a `cut` incident and gives a `+10 sec` penalty per missed checkpoint (capped at `+60 sec` per event). A finish attempt without checkpoints (`ke_cut` and `ke_arrived`) is rejected while `cp_progress < cp_total` and is penalized too (2 second cooldown so the events do not double-penalize). It applies to `sprint`, `rally` and `heat_final`; `derby` and `drag` are excluded. Auto-DQ for cutting is not enabled. Contract: [contracts/checkpoint-evidence.md](../contracts/checkpoint-evidence.md).
+
+### Pulling the car with Ctrl
+
+BeamNG lets you pull a car by its nodes with `Ctrl` + LMB (nodegrabber). During a race the client watches for such a grab: after ~0.25 seconds of holding or ~1.5 m of car movement it sends `ke_nodegrab` and releases the node. The server adds a `+20 sec` penalty per violation and writes a `drag` incident; the third violation is a disqualification (`nodegrabber_drag`). The server also rejects an impossible forward route jump (more than `max(100 m, 150 m/s × dt)`) and counts it as the same violation. Ctrl-drag is not penalized outside a race, before `GO`, after the finish, or after disqualification.
 
 ### Power class
 

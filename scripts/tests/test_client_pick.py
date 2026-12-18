@@ -111,6 +111,15 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS picker_skips_gated_road',
                 'PASS barrier_scan_reads_static_shapes',
                 'PASS height_filter_rejects_underground_ai_node',
+                'PASS prepare_sends_cp_total',
+                'PASS nodegrab_no_report_before_threshold',
+                'PASS nodegrab_in_race_reports_and_releases',
+                'PASS nodegrab_one_report_per_grab',
+                'PASS nodegrab_new_grab_move_reports',
+                'PASS nodegrab_not_sent_outside_race',
+                'PASS nodegrab_not_sent_before_go',
+                'PASS checkpoint_resets_cut_reported',
+                'PASS nodegrab_not_sent_after_disq',
             ]
             for name in expected:
                 self.assertIn(name, text)

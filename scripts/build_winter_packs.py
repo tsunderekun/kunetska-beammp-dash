@@ -2,15 +2,20 @@
 """Build winter tyre config packs for BeamNG 0.41 / BeamMP.
 
 The generator reads stock BeamNG vehicle packs and the active client mods,
-then produces two zip packs:
+then produces winter config packs:
 
 * ``KunetskaWinterStock.zip`` - winter configs for stock models plus winter
   tyre part definitions under ``vehicles/common/...``;
-* ``KunetskaWinterMods.zip`` - winter configs for non-stock (mod) models.
+* ``KunetskaWinterMod_<model>.zip`` - one separate config pack per non-stock
+  (mod) model, containing only that model's winter configs and previews.
 
 Each pack has a root ``ke_config_pack.json`` marker::
 
     {"schema": 1, "kind": "ke_config_pack", "target": "stock"}
+
+Mod packs use ``"target": "mods"``.  After a successful build, obsolete
+``KunetskaWinterMods.zip`` and ``KunetskaWinterMod_*.zip`` files from earlier
+runs are removed from the output directory.
 
 A winter config is written next to the original config as
 ``ke_winter_<config>.pc``.  Tire slots are detected by their jbeam part
@@ -73,7 +78,8 @@ WINTER_TIRE_COEFS = {
 
 WINTER_PREFIX = "ke_winter_"
 STOCK_PACK_NAME = "KunetskaWinterStock.zip"
-MODS_PACK_NAME = "KunetskaWinterMods.zip"
+LEGACY_MODS_PACK_NAME = "KunetskaWinterMods.zip"
+MOD_PACK_PREFIX = "KunetskaWinterMod_"
 PACK_MARKER_NAME = "ke_config_pack.json"
 PACK_SCHEMA = 1
 PACK_KIND = "ke_config_pack"
@@ -895,6 +901,39 @@ def is_ignored_client_zip(name):
     return any(low.startswith(prefix) for prefix in IGNORED_ZIP_PREFIXES)
 
 
+_MODEL_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def sanitize_model_name(model):
+    """Return a filesystem-safe model token for per-model pack names."""
+    safe = _MODEL_SAFE_RE.sub("_", str(model or ""))
+    return safe or "model"
+
+
+def mod_pack_name(model):
+    """Return the per-model winter pack filename for ``model``."""
+    return MOD_PACK_PREFIX + sanitize_model_name(model) + ".zip"
+
+
+def assign_mod_pack_names(model_names):
+    """Return {model: unique pack filename} in deterministic order.
+
+    Models whose sanitized names collide get a ``_2``/``_3``/... suffix.
+    """
+    result = {}
+    used = set()
+    for model in sorted(set(model_names), key=lambda name: (name.lower(), name)):
+        base = sanitize_model_name(model)
+        candidate = base
+        index = 1
+        while candidate.lower() in used:
+            index += 1
+            candidate = f"{base}_{index}"
+        used.add(candidate.lower())
+        result[model] = MOD_PACK_PREFIX + candidate + ".zip"
+    return result
+
+
 def load_tire_overrides_arg(value):
     """Load --tire-overrides from a JSON string or a path to a JSON file."""
     if value is None:
@@ -1233,6 +1272,34 @@ def _write_bytes_atomic(path, data):
         raise
 
 
+def _remove_stale_mod_packs(out_dir, keep_names):
+    """Remove obsolete mod packs from out_dir after a successful build."""
+    keep_lower = {name.lower() for name in keep_names}
+    try:
+        names = sorted(os.listdir(out_dir))
+    except OSError:
+        return []
+    removed = []
+    legacy = LEGACY_MODS_PACK_NAME.lower()
+    prefix = MOD_PACK_PREFIX.lower()
+    for name in names:
+        low = name.lower()
+        if low == legacy:
+            stale = True
+        elif low.startswith(prefix) and low.endswith(".zip"):
+            stale = low not in keep_lower
+        else:
+            continue
+        if not stale:
+            continue
+        path = os.path.join(out_dir, name)
+        if not os.path.isfile(path):
+            continue
+        os.remove(path)
+        removed.append(path)
+    return removed
+
+
 def _marker_bytes(target):
     payload = {
         "schema": PACK_SCHEMA,
@@ -1407,7 +1474,7 @@ def _normalize_exclude_configs(values):
 
 def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
                        tire_overrides=None, coefs=None, exclude_configs=None):
-    """Build both winter packs and return a summary dict."""
+    """Build the stock pack and per-model mod packs; return a summary dict."""
     stock_models = list(stock_models) if stock_models else load_default_stock_models()
     stock_lower = {m.lower() for m in stock_models}
     if not stock_lower:
@@ -1634,11 +1701,8 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
 
     # Build winter tire jbeam files for the stock pack.
     stock_entries = {PACK_MARKER_NAME: _marker_bytes("stock")}
-    mods_entries = {PACK_MARKER_NAME: _marker_bytes("mods")}
     stock_config_entries, stock_previews = _build_config_entries(stock_records)
-    mod_config_entries, mod_previews = _build_config_entries(mod_records)
     stock_entries.update(stock_config_entries)
-    mods_entries.update(mod_config_entries)
 
     jbeam_files = {}
     used_paths = {}
@@ -1676,19 +1740,60 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
         chunks.append("}\n")
         stock_entries[path] = "".join(chunks).encode("utf-8")
 
+    # Group mod configs by model and build one self-contained pack per model.
+    mod_groups = {}
+    for key in sorted(mod_records):
+        rec = mod_records[key]
+        mod_groups.setdefault(rec["model_key"], {})[key] = rec
+    group_models = {}
+    for model_key, group in mod_groups.items():
+        group_models[model_key] = sorted(
+            {rec["model_dir"] for rec in group.values()}
+        )[0]
+    pack_names = assign_mod_pack_names(group_models.values())
+    pack_specs = []
+    for model_key in sorted(
+            mod_groups, key=lambda mk: (pack_names[group_models[mk]].lower(),
+                                        group_models[mk].lower(),
+                                        group_models[mk])):
+        group = mod_groups[model_key]
+        model_dir = group_models[model_key]
+        entries = {PACK_MARKER_NAME: _marker_bytes("mods")}
+        config_entries, preview_count = _build_config_entries(group)
+        entries.update(config_entries)
+        pack_specs.append({
+            "model": model_dir,
+            "zip": os.path.join(out_dir, pack_names[model_dir]),
+            "configs": len(group),
+            "previews": preview_count,
+            "bytes": _zip_bytes(entries),
+        })
+    mod_previews = sum(spec["previews"] for spec in pack_specs)
+
     stock_zip = os.path.join(out_dir, STOCK_PACK_NAME)
-    mods_zip = os.path.join(out_dir, MODS_PACK_NAME)
-    # Build both archives fully in memory before touching the output files,
+    # Build every archive fully in memory before touching the output files,
     # so a failure never leaves a half-written pack behind.
     stock_bytes = _zip_bytes(stock_entries)
-    mods_bytes = _zip_bytes(mods_entries)
     os.makedirs(out_dir, exist_ok=True)
     _write_bytes_atomic(stock_zip, stock_bytes)
-    _write_bytes_atomic(mods_zip, mods_bytes)
+    for spec in pack_specs:
+        _write_bytes_atomic(spec["zip"], spec["bytes"])
+    keep_names = [STOCK_PACK_NAME] + [
+        os.path.basename(spec["zip"]) for spec in pack_specs
+    ]
+    _remove_stale_mod_packs(out_dir, keep_names)
 
     return {
         "stock_zip": stock_zip,
-        "mods_zip": mods_zip,
+        "mod_zips": [
+            {
+                "model": spec["model"],
+                "zip": spec["zip"],
+                "configs": spec["configs"],
+                "previews": spec["previews"],
+            }
+            for spec in pack_specs
+        ],
         "stock_configs": len(stock_records),
         "mod_configs": len(mod_records),
         "stock_skipped_no_tires": stock_skipped,
@@ -1724,7 +1829,10 @@ def _parse_stock_models_arg(values):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Build KunetskaWinterStock.zip and KunetskaWinterMods.zip"
+        description=(
+            "Build KunetskaWinterStock.zip and per-model "
+            "KunetskaWinterMod_<model>.zip"
+        )
     )
     parser.add_argument(
         "--game-dir", default=os.environ.get("BEAMNG_GAME_DIR", ""),
@@ -1736,7 +1844,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--out-dir", required=True,
-        help="Folder where both winter zips are written"
+        help="Folder where the stock zip and per-model mod zips are written"
     )
     parser.add_argument(
         "--stock-models", nargs="+", default=None,
@@ -1800,9 +1908,15 @@ def main(argv=None):
         f"{summary['tire_parts']} winter tire parts, "
         f"{len(summary['tire_files'])} jbeam files"
     )
+    for pack in summary["mod_zips"]:
+        print(
+            f"wrote {pack['zip']}: "
+            f"{pack['configs']} configs changed, "
+            f"{pack['previews']} previews"
+        )
     print(
-        f"wrote {summary['mods_zip']}: "
-        f"{summary['mod_configs']} mod configs changed, "
+        f"mod packs: {len(summary['mod_zips'])}, "
+        f"{summary['mod_configs']} configs changed, "
         f"{summary.get('mod_skipped_no_tires', 0)} skipped (no tires), "
         f"{summary.get('mod_previews', 0)} previews"
     )

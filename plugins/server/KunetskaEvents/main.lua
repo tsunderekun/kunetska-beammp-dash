@@ -680,9 +680,11 @@ writeStateJson = function()
         local plVal = p.place and tostring(p.place) or "null"
         partsArr[#partsArr + 1] = string.format(
             '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s,' ..
-            '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d}',
+            '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d,' ..
+            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d}',
             pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), distVal,
-            p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0
+            p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0,
+            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0
         )
     end
 
@@ -1833,6 +1835,9 @@ local function newRaceParticipant(pname)
         score = 0,
         hits = 0,
         cut_incident_logged = false,
+        cut_penalties = 0,
+        cut_count = 0,
+        drag_violations = 0,
         cp_progress = 0,
         cp_total = 0,
     }
@@ -3592,15 +3597,98 @@ local function loadTimedEventsState()
     end
 end
 
+-- Fairness helpers shared by cut and Ctrl-nodegrabber checks. They live here
+-- (after every dependency is declared) to keep the top-level local count low.
+local function cutPenaltyAllowed()
+    return state.checkpoints_enabled == true
+        and state.mode ~= "derby" and state.race_format ~= "derby"
+        and state.race_format ~= "drag"
+end
+
+local function applyCutPenalty(playerID, p, missing, detail)
+    local count = math.max(0, math.floor(tonumber(missing) or 0))
+    local amount = math.min(60, count * 10)
+    if amount <= 0 then return 0 end
+    p.penalty_sec = (p.penalty_sec or 0) + amount
+    p.cut_penalties = (p.cut_penalties or 0) + amount
+    p.cut_count = (p.cut_count or 0) + 1
+    logIncident(playerID, "cut", detail or "")
+    return amount
+end
+
+local function recordDragViolation(playerID, p, detail)
+    if not allowAt(playerID, "ke_nodegrab", 1) then return false end
+    p.penalty_sec = (p.penalty_sec or 0) + 20
+    p.drag_violations = (p.drag_violations or 0) + 1
+    local count = p.drag_violations
+    logIncident(playerID, "drag", detail or "nodegrabber drag")
+    if count >= 3 then
+        p.disq = true
+        p.dq_reason = "nodegrabber_drag"
+        logIncident(playerID, "dq", "nodegrabber drag limit exceeded")
+        MP.TriggerClientEvent(playerID, "ke_penalty", T("Перетягивание машины (Ctrl)! Штраф +20 сек", "Pulling the car (Ctrl)! +20 sec penalty"))
+        MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: перетягивание машины (Ctrl)!", "Disqualified: pulling the car (Ctrl)!"))
+        broadcast(string.format(T("%s дисквалифицирован за перетягивание машины (Ctrl), нарушений: %d!", "%s was disqualified for pulling the car (Ctrl), violations: %d!"), p.name, count))
+        writeStateJson()
+        if sendStandings then sendStandings() end
+        checkAllFinished()
+        return true
+    end
+    MP.TriggerClientEvent(playerID, "ke_penalty", T("Перетягивание машины (Ctrl)! Штраф +20 сек", "Pulling the car (Ctrl)! +20 sec penalty"))
+    broadcast(string.format(T("%s тянет машину через Ctrl! Штраф +20 сек (всего штраф: +%dс, нарушение %d/3)", "%s is pulling the car with Ctrl! +20 sec penalty (total penalty: +%d s, violation %d/3)"), p.name, p.penalty_sec, count))
+    writeStateJson()
+    return true
+end
+
+function ke_onCpTotal(playerID, data)
+    if state.phase ~= "countdown" and state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local total = tonumber(tostring(data or ""):match("^%s*(%d+)%s*$"))
+    if not total or total < 0 or total > 1000 then return end
+    total = math.floor(total)
+    if p.cp_total ~= total then
+        p.cp_total = total
+        writeStateJson()
+    end
+end
+
 function ke_onPosUpdate(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
     local d = finiteNum(data, 0, 1e7)
     if d then
+        local now = os.time()
+        local prev = p.dist
+        if prev ~= nil then
+            local dt = math.max(0, now - (p.last_pos_at or now))
+            local drop = prev - d
+            local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
+                or state.mode == "derby" or state.race_format == "derby"
+            if not protected and drop > math.max(100, dt * 150) then
+                -- A forward teleport/pull along the route is not accepted as
+                -- progress; keep the old distance and punish it as a drag.
+                p.last_pos_at = now
+                recordDragViolation(playerID, p, string.format("route jump -%.0fm", drop))
+                return
+            end
+        end
         p.dist = d
-        p.last_pos_at = os.time()
+        p.last_pos_at = now
     end
+end
+
+function ke_onNodegrab(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local detail = "nodegrabber drag"
+    local moved = tonumber(tostring(data or ""):match("^%s*([%d%.]+)"))
+    if moved and moved == moved and moved >= 0 and moved < 1e6 then
+        detail = string.format("nodegrabber drag %.1fm", moved)
+    end
+    recordDragViolation(playerID, p, detail)
 end
 
 function ke_onCheckpoint(playerID, data)
@@ -3619,23 +3707,43 @@ function ke_onCheckpoint(playerID, data)
     local progress = tonumber(p.cp_progress) or 0
     if index <= progress then return end
     if index > progress + 1 then
-        logIncident(playerID, "cut", string.format("checkpoint %d/%d", progress, total))
+        local detail = string.format("checkpoint %d/%d", progress, total)
+        if cutPenaltyAllowed() then
+            local skipped = index - progress - 1
+            local amount = applyCutPenalty(playerID, p, skipped, detail)
+            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф +%d сек", "Checkpoint skipped! +%d sec penalty"), amount))
+            broadcast(string.format(T("%s пропустил чекпоинт! Штраф +%d сек (всего штраф: +%dс)", "%s skipped a checkpoint! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+            writeStateJson()
+        else
+            logIncident(playerID, "cut", detail)
+        end
     end
     p.cp_progress = index
     p.cp_total = total
+    writeStateJson()
 end
 
 function ke_onCut(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
-    if not p or p.cut_incident_logged then return end
+    if not p or p.finished or p.disq then return end
     local currentRaw, totalRaw = tostring(data or ""):match("^(%d+)|(%d+)$")
     local current, total = tonumber(currentRaw), tonumber(totalRaw)
     if not current or not total or total <= 0 or current < 1 then return end
     if current > total then return end
-    p.cut_incident_logged = true
+    if not allowAt(playerID, "ke_cut", 2) then return end
     local passed = current - 1
-    logIncident(playerID, "cut", string.format("checkpoint %d/%d", passed, total))
+    local missing = total - passed
+    if missing < 1 then return end
+    local detail = string.format("checkpoint %d/%d", passed, total)
+    if cutPenaltyAllowed() then
+        local amount = applyCutPenalty(playerID, p, missing, detail)
+        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез трассы! Штраф +%d сек", "Track cut! +%d sec penalty"), amount))
+        broadcast(string.format(T("%s срезал трассу (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s cut the track (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, passed, total, amount, p.penalty_sec))
+        writeStateJson()
+    else
+        logIncident(playerID, "cut", detail)
+    end
 end
 
 function ke_onArrived(playerID, data)
@@ -3657,6 +3765,22 @@ function ke_onArrived(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+
+    if cutPenaltyAllowed() and (p.cp_total or 0) > 0 and (p.cp_progress or 0) < p.cp_total then
+        local progress = p.cp_progress or 0
+        local total = p.cp_total
+        local missing = total - progress
+        local detail = string.format("checkpoint %d/%d", progress, total)
+        if allowAt(playerID, "ke_cut", 2) then
+            local amount = applyCutPenalty(playerID, p, missing, detail)
+            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф +%d сек", "Finish without checkpoints! +%d sec penalty"), amount))
+            broadcast(string.format(T("%s попытался финишировать без чекпоинтов (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s tried to finish without checkpoints (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, progress, total, amount, p.penalty_sec))
+        end
+        MP.SendChatMessage(playerID, string.format(
+            T("Финиш отклонён: не пройдены чекпоинты (%d/%d)", "Finish rejected: checkpoints not passed (%d/%d)"), progress, total))
+        writeStateJson()
+        return
+    end
 
     if state.mode == "derby" then
         local elapsed = math.max(1, os.time() - state.race_start_time)
@@ -5752,6 +5876,8 @@ function ke_onInit()
     MP.RegisterEvent("ke_pos_update", "ke_onPosUpdate")
     MP.RegisterEvent("ke_cut", "ke_onCut")
     MP.RegisterEvent("ke_cp", "ke_onCheckpoint")
+    MP.RegisterEvent("ke_cp_total", "ke_onCpTotal")
+    MP.RegisterEvent("ke_nodegrab", "ke_onNodegrab")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")

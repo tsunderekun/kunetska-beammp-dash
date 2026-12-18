@@ -11,17 +11,21 @@ from pathlib import Path
 
 from scripts.build_winter_packs import (
     BuildError,
-    MODS_PACK_NAME,
+    LEGACY_MODS_PACK_NAME,
+    MOD_PACK_PREFIX,
     STOCK_PACK_NAME,
     WINTER_TIRE_COEFS,
     _clean_tolerant_json,
     apply_snowflake_badge,
+    assign_mod_pack_names,
     build_winter_packs,
     collect_pc_slots,
     extract_jbeam_parts,
+    is_ignored_client_zip,
     is_tire_part_block,
     load_default_stock_models,
     main,
+    mod_pack_name,
     transform_pc,
 )
 
@@ -291,6 +295,17 @@ class WinterPackFixture:
                 "vehicles/modcar/mod_cfg.png": make_preview_bytes("PNG"),
             },
         )
+        write_zip(
+            self.client_dir / "ModVan.zip",
+            {
+                "vehicles/modvan/van_cfg.pc": (
+                    '{"format":2,"parts":{"tire_F_15":'
+                    '"tire_F_mod_standard","wheel_F_15":"mod_wheel"}}'
+                ),
+                "vehicles/modvan/info_van_cfg.json": b'{"Power": 180}\n',
+                "vehicles/modvan/van_cfg.jpg": make_preview_bytes("JPEG"),
+            },
+        )
         for ignored_name in (
             "KunetskaEvents.zip",
             "KunetskaMusic.zip",
@@ -320,8 +335,8 @@ class WinterPackFixture:
     def stock(self):
         return read_zip(self.out_dir / STOCK_PACK_NAME)
 
-    def mods(self):
-        return read_zip(self.out_dir / MODS_PACK_NAME)
+    def mod(self, model):
+        return read_zip(self.out_dir / mod_pack_name(model))
 
 
 class WinterPackBuildTests(unittest.TestCase):
@@ -333,19 +348,41 @@ class WinterPackBuildTests(unittest.TestCase):
     def test_markers_and_pack_layout(self):
         summary = self.fixture.build()
         self.assertEqual(summary["stock_configs"], 5)
-        self.assertEqual(summary["mod_configs"], 1)
+        self.assertEqual(summary["mod_configs"], 2)
         self.assertEqual(summary["skipped_no_tires"], 1)
         self.assertIn("covet/notires", summary["skipped_configs"])
+        self.assertEqual(
+            [
+                (pack["model"], os.path.basename(pack["zip"]),
+                 pack["configs"], pack["previews"])
+                for pack in summary["mod_zips"]
+            ],
+            [
+                ("modcar", "KunetskaWinterMod_modcar.zip", 1, 1),
+                ("modvan", "KunetskaWinterMod_modvan.zip", 1, 1),
+            ],
+        )
+        for pack in summary["mod_zips"]:
+            self.assertEqual(
+                pack["zip"],
+                os.path.join(str(self.fixture.out_dir),
+                             os.path.basename(pack["zip"])),
+            )
         stock = self.fixture.stock()
-        mods = self.fixture.mods()
+        modcar = self.fixture.mod("modcar")
+        modvan = self.fixture.mod("modvan")
         self.assertEqual(
             json.loads(stock["ke_config_pack.json"].decode("utf-8")),
             {"schema": 1, "kind": "ke_config_pack", "target": "stock"},
         )
-        self.assertEqual(
-            json.loads(mods["ke_config_pack.json"].decode("utf-8")),
-            {"schema": 1, "kind": "ke_config_pack", "target": "mods"},
-        )
+        for mod_pack in (modcar, modvan):
+            self.assertEqual(
+                json.loads(mod_pack["ke_config_pack.json"].decode("utf-8")),
+                {"schema": 1, "kind": "ke_config_pack", "target": "mods"},
+            )
+            self.assertFalse(
+                any(name.endswith(".jbeam") for name in mod_pack)
+            )
 
         self.assertIn("vehicles/covet/ke_winter_base.pc", stock)
         self.assertIn("vehicles/covet/ke_winter_tuned.pc", stock)
@@ -357,13 +394,22 @@ class WinterPackBuildTests(unittest.TestCase):
         self.assertNotIn("vehicles/covet/ke_winter_ignored.pc", stock)
         self.assertNotIn("vehicles/prop_car/ke_winter_prop.pc", stock)
         self.assertNotIn("vehicles/modcar/ke_winter_mod_cfg.pc", stock)
+        self.assertNotIn("vehicles/modvan/ke_winter_van_cfg.pc", stock)
         self.assertFalse(any("ignored" in name for name in stock))
         self.assertFalse(any("prop_car" in name for name in stock))
 
-        self.assertIn("vehicles/modcar/ke_winter_mod_cfg.pc", mods)
-        self.assertIn("vehicles/modcar/info_ke_winter_mod_cfg.json", mods)
-        self.assertFalse(any(name.endswith(".jbeam") for name in mods))
-        self.assertFalse(any(name.startswith("vehicles/covet/") for name in mods))
+        self.assertIn("vehicles/modcar/ke_winter_mod_cfg.pc", modcar)
+        self.assertIn("vehicles/modcar/info_ke_winter_mod_cfg.json", modcar)
+        self.assertFalse(any(name.startswith("vehicles/covet/")
+                             for name in modcar))
+        self.assertFalse(any(name.startswith("vehicles/modvan/")
+                             for name in modcar))
+        self.assertIn("vehicles/modvan/ke_winter_van_cfg.pc", modvan)
+        self.assertIn("vehicles/modvan/info_ke_winter_van_cfg.json", modvan)
+        self.assertFalse(any(name.startswith("vehicles/covet/")
+                             for name in modvan))
+        self.assertFalse(any(name.startswith("vehicles/modcar/")
+                             for name in modvan))
         if Image is not None:
             self.assertIn("vehicles/covet/ke_winter_base.jpg", stock)
             self.assertIn("vehicles/covet/ke_winter_tuned.png", stock)
@@ -378,21 +424,28 @@ class WinterPackBuildTests(unittest.TestCase):
             self.assertFalse(
                 any("ignored." in name for name in stock)
             )
-            self.assertIn("vehicles/modcar/ke_winter_mod_cfg.png", mods)
+            self.assertIn("vehicles/modcar/ke_winter_mod_cfg.png", modcar)
             self.assertFalse(
                 any(name.endswith((".jpg", ".jpeg", ".jpg"))
                     and name.startswith("vehicles/modcar/ke_winter_mod_cfg")
-                    for name in mods)
+                    for name in modcar)
+            )
+            self.assertIn("vehicles/modvan/ke_winter_van_cfg.jpg", modvan)
+            self.assertFalse(
+                any(name.endswith((".png", ".jpeg", ".webp"))
+                    and name.startswith("vehicles/modvan/ke_winter_van_cfg")
+                    for name in modvan)
             )
 
     @unittest.skipIf(Image is None, "Pillow is not installed")
     def test_previews_are_copied_with_snowflake_badge(self):
         summary = self.fixture.build()
         self.assertEqual(summary["stock_previews"], 4)
-        self.assertEqual(summary["mod_previews"], 1)
-        self.assertEqual(summary["previews"], 5)
+        self.assertEqual(summary["mod_previews"], 2)
+        self.assertEqual(summary["previews"], 6)
         stock = self.fixture.stock()
-        mods = self.fixture.mods()
+        modcar = self.fixture.mod("modcar")
+        modvan = self.fixture.mod("modvan")
 
         for name, fmt in (
             ("vehicles/covet/ke_winter_base.jpg", "JPEG"),
@@ -420,14 +473,19 @@ class WinterPackBuildTests(unittest.TestCase):
                 ]
                 self.assertGreater(len(light), 10000, name)
 
-        with Image.open(io.BytesIO(
-                mods["vehicles/modcar/ke_winter_mod_cfg.png"])) as out_img:
-            self.assertEqual(out_img.format, "PNG")
-            rgb = out_img.convert("RGB")
-            corner = rgb.crop((140, 0, 200, 45))
-            self.assertTrue(
-                any(max(px) < 80 for px in image_pixels(corner))
-            )
+        for mod_pack, key, fmt in (
+            (modcar, "vehicles/modcar/ke_winter_mod_cfg.png", "PNG"),
+            (modvan, "vehicles/modvan/ke_winter_van_cfg.jpg", "JPEG"),
+        ):
+            with Image.open(io.BytesIO(mod_pack[key])) as out_img:
+                self.assertEqual(out_img.format, fmt)
+                rgb = out_img.convert("RGB")
+                corner = rgb.crop((140, 0, 200, 45))
+                dark = [px for px in image_pixels(corner) if max(px) < 80]
+                self.assertGreater(len(dark), 20, key)
+                left = rgb.crop((0, 0, 100, 120))
+                light = [px for px in image_pixels(left) if min(px) > 180]
+                self.assertGreater(len(light), 10000, key)
 
     @unittest.skipIf(Image is None, "Pillow is not installed")
     def test_snowflake_badge_preserves_png_outside_corner(self):
@@ -483,7 +541,7 @@ class WinterPackBuildTests(unittest.TestCase):
         self.assertEqual(slots["tire_F_13x5"],
                          "ke_winter_tire_F_165_70_13_standard")
 
-        mod_pc = self.fixture.mods()["vehicles/modcar/ke_winter_mod_cfg.pc"]
+        mod_pc = self.fixture.mod("modcar")["vehicles/modcar/ke_winter_mod_cfg.pc"]
         mod_parts = tolerant(mod_pc.decode("utf-8"))["parts"]
         self.assertEqual(
             mod_parts["tire_F_15"], "ke_winter_tire_F_mod_standard"
@@ -551,8 +609,14 @@ class WinterPackBuildTests(unittest.TestCase):
         # No source info file -> no generated info file.
         self.assertNotIn("vehicles/covet/info_ke_winter_tuned.json", stock)
         self.assertEqual(
-            self.fixture.mods()["vehicles/modcar/info_ke_winter_mod_cfg.json"],
+            self.fixture.mod("modcar")[
+                "vehicles/modcar/info_ke_winter_mod_cfg.json"],
             b'{"Power": 300}\n',
+        )
+        self.assertEqual(
+            self.fixture.mod("modvan")[
+                "vehicles/modvan/info_ke_winter_van_cfg.json"],
+            b'{"Power": 180}\n',
         )
 
     def test_winter_tire_jbeams_are_renamed_and_tuned(self):
@@ -630,31 +694,147 @@ class WinterPackBuildTests(unittest.TestCase):
         self.assertIn('"fullLoadCoef": 0.66', rear)
 
     def test_repeated_run_is_idempotent(self):
-        self.fixture.build()
+        first_summary = self.fixture.build()
         stock_path = self.fixture.out_dir / STOCK_PACK_NAME
-        mods_path = self.fixture.out_dir / MODS_PACK_NAME
+        modcar_path = self.fixture.out_dir / mod_pack_name("modcar")
+        modvan_path = self.fixture.out_dir / mod_pack_name("modvan")
         first_stock = stock_path.read_bytes()
-        first_mods = mods_path.read_bytes()
-        self.fixture.build()
+        first_modcar = modcar_path.read_bytes()
+        first_modvan = modvan_path.read_bytes()
+        self.assertEqual(
+            [pack["zip"] for pack in first_summary["mod_zips"]],
+            [str(modcar_path), str(modvan_path)],
+        )
+        second_summary = self.fixture.build()
+        self.assertEqual(second_summary["mod_zips"],
+                         first_summary["mod_zips"])
         self.assertEqual(stock_path.read_bytes(), first_stock)
-        self.assertEqual(mods_path.read_bytes(), first_mods)
+        self.assertEqual(modcar_path.read_bytes(), first_modcar)
+        self.assertEqual(modvan_path.read_bytes(), first_modvan)
         # Output zips fed back as active client mods must be ignored, so no
         # double-prefixed configs or tires appear.
-        write_zip(
-            self.fixture.client_dir / STOCK_PACK_NAME,
-            read_zip(stock_path),
-        )
-        write_zip(
-            self.fixture.client_dir / MODS_PACK_NAME,
-            read_zip(mods_path),
-        )
+        self.assertTrue(is_ignored_client_zip(modcar_path.name))
+        self.assertTrue(is_ignored_client_zip(modvan_path.name))
+        for path in (stock_path, modcar_path, modvan_path):
+            write_zip(
+                self.fixture.client_dir / path.name,
+                read_zip(path),
+            )
         self.fixture.build()
         stock = self.fixture.stock()
         self.assertFalse(
             any("ke_winter_ke_winter_" in name for name in stock)
         )
+        for model in ("modcar", "modvan"):
+            mod_pack = self.fixture.mod(model)
+            self.assertFalse(
+                any("ke_winter_ke_winter_" in name for name in mod_pack)
+            )
         self.assertEqual(stock_path.read_bytes(), first_stock)
-        self.assertEqual(mods_path.read_bytes(), first_mods)
+        self.assertEqual(modcar_path.read_bytes(), first_modcar)
+        self.assertEqual(modvan_path.read_bytes(), first_modvan)
+
+    def test_stale_mod_packs_are_removed_after_successful_build(self):
+        out = self.fixture.out_dir
+        out.mkdir(parents=True)
+        legacy = out / LEGACY_MODS_PACK_NAME
+        legacy.write_bytes(b"OLD")
+        stale = out / "KunetskaWinterMod_old.zip"
+        stale.write_bytes(b"OLD")
+        unrelated = out / "notes.txt"
+        unrelated.write_text("keep me", encoding="utf-8")
+        other_zip = out / "OtherMod.zip"
+        other_zip.write_bytes(b"keep me")
+        summary = self.fixture.build()
+        self.assertFalse(legacy.exists())
+        self.assertFalse(stale.exists())
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "keep me")
+        self.assertTrue(other_zip.is_file())
+        self.assertTrue((out / STOCK_PACK_NAME).is_file())
+        for pack in summary["mod_zips"]:
+            self.assertTrue(Path(pack["zip"]).is_file(), pack["zip"])
+
+    def test_empty_mod_records_writes_no_mod_zips(self):
+        for name in ("ModCar.zip", "ModVan.zip"):
+            (self.fixture.client_dir / name).unlink()
+        self.fixture.out_dir.mkdir(parents=True)
+        legacy = self.fixture.out_dir / LEGACY_MODS_PACK_NAME
+        legacy.write_bytes(b"OLD")
+        stale = self.fixture.out_dir / "KunetskaWinterMod_old.zip"
+        stale.write_bytes(b"OLD")
+        summary = self.fixture.build()
+        self.assertEqual(summary["mod_configs"], 0)
+        self.assertEqual(summary["mod_zips"], [])
+        self.assertEqual(summary["mod_previews"], 0)
+        self.assertEqual(summary["previews"], summary["stock_previews"])
+        self.assertFalse(legacy.exists())
+        self.assertFalse(stale.exists())
+        self.assertEqual(
+            list(self.fixture.out_dir.glob(MOD_PACK_PREFIX + "*.zip")), []
+        )
+        self.assertTrue(
+            (self.fixture.out_dir / STOCK_PACK_NAME).is_file()
+        )
+
+    def test_model_pack_names_sanitize_and_collisions(self):
+        self.assertEqual(
+            mod_pack_name("1GazNexKV"), "KunetskaWinterMod_1GazNexKV.zip"
+        )
+        self.assertEqual(
+            mod_pack_name("a b/c"), "KunetskaWinterMod_a_b_c.zip"
+        )
+        self.assertEqual(
+            mod_pack_name(""), "KunetskaWinterMod_model.zip"
+        )
+        names = assign_mod_pack_names(["weird car", "weird@car", "weird_car"])
+        self.assertEqual(
+            names["weird car"], "KunetskaWinterMod_weird_car.zip"
+        )
+        self.assertEqual(
+            names["weird@car"], "KunetskaWinterMod_weird_car_2.zip"
+        )
+        self.assertEqual(
+            names["weird_car"], "KunetskaWinterMod_weird_car_3.zip"
+        )
+
+    def test_weird_model_names_get_separate_collision_safe_packs(self):
+        pc = (
+            '{"format":2,"parts":{"tire_F_15":'
+            '"tire_F_mod_standard","wheel_F_15":"mod_wheel"}}'
+        )
+        for model in ("weird car", "weird@car"):
+            write_zip(
+                self.fixture.client_dir / f"Mod-{model}.zip",
+                {f"vehicles/{model}/cfg.pc": pc},
+            )
+        summary = self.fixture.build()
+        by_model = {pack["model"]: pack for pack in summary["mod_zips"]}
+        weird_space = by_model["weird car"]
+        weird_at = by_model["weird@car"]
+        self.assertEqual(
+            os.path.basename(weird_space["zip"]),
+            "KunetskaWinterMod_weird_car.zip",
+        )
+        self.assertEqual(
+            os.path.basename(weird_at["zip"]),
+            "KunetskaWinterMod_weird_car_2.zip",
+        )
+        pack_space = read_zip(weird_space["zip"])
+        pack_at = read_zip(weird_at["zip"])
+        self.assertIn("vehicles/weird car/ke_winter_cfg.pc", pack_space)
+        self.assertFalse(
+            any(name.startswith("vehicles/weird@car/") for name in pack_space)
+        )
+        self.assertIn("vehicles/weird@car/ke_winter_cfg.pc", pack_at)
+        self.assertFalse(
+            any(name.startswith("vehicles/weird car/") for name in pack_at)
+        )
+        for pack in (pack_space, pack_at):
+            self.assertEqual(
+                json.loads(pack["ke_config_pack.json"].decode("utf-8")),
+                {"schema": 1, "kind": "ke_config_pack", "target": "mods"},
+            )
+            self.assertFalse(any(name.endswith(".jbeam") for name in pack))
 
     def test_unknown_tire_part_fails_clearly_without_writing(self):
         write_zip(
@@ -669,13 +849,24 @@ class WinterPackBuildTests(unittest.TestCase):
         self.fixture.out_dir.mkdir(parents=True)
         sentinel = self.fixture.out_dir / STOCK_PACK_NAME
         sentinel.write_bytes(b"OLD")
+        legacy = self.fixture.out_dir / LEGACY_MODS_PACK_NAME
+        legacy.write_bytes(b"OLD_LEGACY")
+        old_mod = self.fixture.out_dir / "KunetskaWinterMod_old.zip"
+        old_mod.write_bytes(b"OLD_MOD")
+        old_modcar = self.fixture.out_dir / mod_pack_name("modcar")
+        old_modcar.write_bytes(b"OLD_MODCAR")
         with self.assertRaises(BuildError) as ctx:
             self.fixture.build()
         message = str(ctx.exception)
         self.assertIn("tire_F_ghost", message)
         self.assertIn("broken", message)
         self.assertEqual(sentinel.read_bytes(), b"OLD")
-        self.assertFalse((self.fixture.out_dir / MODS_PACK_NAME).exists())
+        self.assertEqual(legacy.read_bytes(), b"OLD_LEGACY")
+        self.assertEqual(old_mod.read_bytes(), b"OLD_MOD")
+        self.assertEqual(old_modcar.read_bytes(), b"OLD_MODCAR")
+        self.assertFalse(
+            (self.fixture.out_dir / mod_pack_name("modvan")).exists()
+        )
 
     def test_exclude_configs_skips_selected_pc(self):
         write_zip(
@@ -998,8 +1189,21 @@ class WinterPackHelpersTests(unittest.TestCase):
             self.assertIn('"frictionCoef": 1.6', jbeam)
             self.assertIn('"treadCoef": 0.52', jbeam)
             self.assertIn(f"wrote {out_dir / STOCK_PACK_NAME}", stdout.getvalue())
+            self.assertIn(
+                f"wrote {out_dir / mod_pack_name('modcar')}: "
+                "1 configs changed, 1 previews",
+                stdout.getvalue(),
+            )
+            self.assertIn(
+                f"wrote {out_dir / mod_pack_name('modvan')}: "
+                "1 configs changed, 1 previews",
+                stdout.getvalue(),
+            )
+            self.assertIn("mod packs: 2", stdout.getvalue())
             self.assertIn("1 skipped (no tires)", stdout.getvalue())
             self.assertIn("covet/notires", stderr.getvalue())
+            self.assertTrue((out_dir / mod_pack_name("modcar")).is_file())
+            self.assertTrue((out_dir / mod_pack_name("modvan")).is_file())
 
 
 if __name__ == "__main__":

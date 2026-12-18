@@ -130,11 +130,14 @@ PY
   mv "$CLIENT_ZIP_TMP" "$CLIENT_ZIP"
 )
 
-# Optional prebuilt winter config packs (stock system pack + modded models).
-for winter_zip in KunetskaWinterStock.zip KunetskaWinterMods.zip; do
-  if [ -f "$REPO_DIR/plugins/client/winter/$winter_zip" ]; then
-    cp "$REPO_DIR/plugins/client/winter/$winter_zip" "$BEAMMP_DIR/Resources/Client/$winter_zip"
-  fi
+# Optional prebuilt winter config packs: stock system pack plus one
+# config-pack mod per modded vehicle model.  Drop the old monolithic pack and
+# stale per-model packs so a removed model does not linger on the server.
+rm -f "$BEAMMP_DIR/Resources/Client/KunetskaWinterMods.zip"
+rm -f "$BEAMMP_DIR/Resources/Client"/KunetskaWinterMod_*.zip
+for winter_zip in "$REPO_DIR"/plugins/client/winter/KunetskaWinter*.zip; do
+  [ -f "$winter_zip" ] || continue
+  cp "$winter_zip" "$BEAMMP_DIR/Resources/Client/"
 done
 
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."

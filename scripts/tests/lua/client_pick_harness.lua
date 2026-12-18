@@ -733,5 +733,145 @@ _G.core_terrain = nil
 report("height_filter_rejects_underground_ai_node", zBad == false and zGood == true,
   tostring(zBad) .. "|" .. tostring(zGood))
 
+-- ---------------------------------------------------------------------------
+-- Fairness: ke_cp_total after prepare, _cutReported reset after CP, and the
+-- Ctrl nodegrabber guard during an active race.
+-- ---------------------------------------------------------------------------
+local function makeFairVehicle(x, y, z, fx, fy)
+  return {
+    getPosition = function() return vec(x, y, z) end,
+    getDirectionVector = function() return vec(fx or 0, fy or 1, 0) end,
+    getVelocity = function() return vec(0, 0, 0) end,
+    getID = function() return 4242 end,
+  }
+end
+
+local function prepareFairnessRace()
+  reset()
+  extensions = { core_nodegrabberGamepad = { state = { active = false, mouseActive = false, grabbing = false, vehId = 0 } } }
+  be.nodeGrabber = {
+    released = 0,
+    onMouseButton = function(self, down)
+      if down == false then self.released = self.released + 1 end
+    end,
+  }
+  vehicle = makeFairVehicle(0, 0, 0, 0, 1)
+  for i = 0, 20 do
+    addNode(i + 1, 0, i * 50, 0)
+  end
+  for i = 1, 20 do
+    link(i, i + 1, 1.0)
+    link(i + 1, i, 1.0)
+  end
+  sent = {}
+  local ok, err = pcall(M.ke_prepare,
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|1")
+  return ok, err
+end
+
+local function countSent(name)
+  local n = 0
+  for _, item in ipairs(sent) do
+    if item.name == name then n = n + 1 end
+  end
+  return n
+end
+
+local prepOk, prepErr = prepareFairnessRace()
+local cpTotalMsg = nil
+for _, item in ipairs(sent) do
+  if item.name == "ke_cp_total" then cpTotalMsg = item end
+end
+report("prepare_sends_cp_total",
+  prepOk and cpTotalMsg ~= nil and tonumber(cpTotalMsg.data) and tonumber(cpTotalMsg.data) >= 3,
+  tostring(prepErr) .. " data=" .. tostring(cpTotalMsg and cpTotalMsg.data))
+
+-- Nodegrabber: holding the grab for ~0.25s reports once and releases the node.
+if prepOk then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  sent = {}
+  be.nodeGrabber.released = 0
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  M.onUpdate(0.05)
+  report("nodegrab_no_report_before_threshold", countSent("ke_nodegrab") == 0,
+    "sent=" .. countSent("ke_nodegrab"))
+  M.onUpdate(0.25)
+  report("nodegrab_in_race_reports_and_releases",
+    countSent("ke_nodegrab") == 1 and be.nodeGrabber.released == 1,
+    "sent=" .. countSent("ke_nodegrab") .. " released=" .. tostring(be.nodeGrabber.released))
+  -- Once per capture: continued holding does not spam.
+  M.onUpdate(0.4)
+  report("nodegrab_one_report_per_grab", countSent("ke_nodegrab") == 1,
+    "sent=" .. countSent("ke_nodegrab"))
+  -- Release resets, then a new grab with a 2 m pull reports immediately.
+  extensions.core_nodegrabberGamepad.state.grabbing = false
+  M.onUpdate(0.05)
+  vehicle = makeFairVehicle(0, 2, 0, 0, 1)
+  extensions.core_nodegrabberGamepad.state.grabbing = true
+  M.onUpdate(0.02)
+  vehicle = makeFairVehicle(0, 4, 0, 0, 1)
+  M.onUpdate(0.02)
+  report("nodegrab_new_grab_move_reports",
+    countSent("ke_nodegrab") == 2 and be.nodeGrabber.released == 2,
+    "sent=" .. countSent("ke_nodegrab") .. " released=" .. tostring(be.nodeGrabber.released))
+
+  -- Outside a race (after stop) the same grabbing state is ignored.
+  M.ke_stop("")
+  sent = {}
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  M.onUpdate(0.5)
+  report("nodegrab_not_sent_outside_race", countSent("ke_nodegrab") == 0,
+    "sent=" .. countSent("ke_nodegrab"))
+end
+
+-- Countdown before GO is not an active race either.
+local prepOk2 = prepareFairnessRace()
+if prepOk2 then
+  sent = {}
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  M.onUpdate(0.5)
+  report("nodegrab_not_sent_before_go", countSent("ke_nodegrab") == 0,
+    "sent=" .. countSent("ke_nodegrab"))
+end
+
+-- Passing a checkpoint resets the cut report guard so the next cut reports.
+if prepOk2 then
+  M._cutReported = true
+  M.ke_countdown("GO")
+  M.onUpdate(4.0)
+  extensions.core_nodegrabberGamepad.state.grabbing = false
+  sent = {}
+  local cpSeen = false
+  local cpData = ""
+  for y = 0, 950, 20 do
+    vehicle = makeFairVehicle(0, y, 0, 0, 1)
+    M.onUpdate(0.05)
+    for _, item in ipairs(sent) do
+      if item.name == "ke_cp" then
+        cpSeen = true
+        cpData = tostring(item.data)
+      end
+    end
+    if cpSeen then break end
+  end
+  report("checkpoint_resets_cut_reported",
+    cpSeen and M._cutReported == nil and cpData:match("%d+|%d+") ~= nil,
+    "cpSeen=" .. tostring(cpSeen) .. " cutReported=" .. tostring(M._cutReported) .. " data=" .. cpData)
+end
+
+-- After disqualification the nodegrabber guard is off.
+local prepOk3 = prepareFairnessRace()
+if prepOk3 then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  M.ke_disq("test")
+  sent = {}
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  M.onUpdate(0.5)
+  report("nodegrab_not_sent_after_disq", countSent("ke_nodegrab") == 0,
+    "sent=" .. countSent("ke_nodegrab"))
+end
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

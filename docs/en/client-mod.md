@@ -53,9 +53,11 @@ Only server resets during a race count. The start grace, sphere windows and chec
 
 ## Checkpoint evidence
 
-When checkpoints are enabled, after every actual pass the client sends `ke_cp` with the payload `index|total`. The server stores progress and writes a `cut` incident if the index skipped one. This does not block the finish: evidence only records the gap. Duplicates and old indexes are ignored.
+When checkpoints are enabled, after generating them the client sends `ke_cp_total` (`#checkpoints`, or `0`), and after every actual pass it sends `ke_cp` with the payload `index|total`. The server stores progress: a gap writes a `cut` incident and gives a `+10 sec` penalty per missed checkpoint (capped at `+60 sec` per event). Passing a checkpoint resets the client's duplicate `ke_cut` guard.
 
-A separate `ke_cut` remains the signal of a finish attempt without checkpoints and is written once per race.
+A separate `ke_cut` is sent on a finish attempt with unpassed checkpoints; the server rejects such a finish using `cp_total` and penalizes `missing × 10 sec` (cap 60, 2 second cooldown).
+
+During a race the client checks `extensions.core_nodegrabberGamepad.state.grabbing`: grabbing a node with Ctrl + LMB for more than ~0.25 seconds or moving the car by ~1.5 m sends `ke_nodegrab`, forcibly releases the node via `be.nodeGrabber:onMouseButton(false)` and shows a warning. Outside an active race the check sends nothing.
 
 ## Music
 
