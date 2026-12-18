@@ -358,6 +358,18 @@ report("snap_grounded_finish_kept", movedGround == false and kept and math.abs(k
 local untouched, movedEmpty = M._snapToRoad({}, 64, vec3(0, 0, 163.2), 100, 15)
 report("snap_without_roads_keeps_point",
   movedEmpty == false and untouched and math.abs(untouched.z - 163.2) < 0.01, tostring(movedEmpty))
+-- A valid road point must stay put when a road on another level is closer in
+-- 3D: multi-level maps (River Highway) put checkpoints on the wrong road.
+reset()
+addNode(1, 0, 0, 40)
+link(1, 2)
+addNode(2, 20, 60, 20)
+link(2, 3)
+local multiGrid, multiCell = M._buildRoadGrid(64)
+local keptMulti, movedMulti = M._snapToRoad(multiGrid, multiCell, vec3(0, 60, 40), 60, 15)
+report("snap_same_level_node_kept_over_closer_other_level",
+  movedMulti == false and keptMulti and math.abs(keptMulti.z - 40) < 0.01,
+  tostring(movedMulti) .. " z=" .. tostring(keptMulti and keptMulti.z))
 
 -- 9. One request == one reply, even when called repeatedly.
 reset()

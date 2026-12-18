@@ -4213,39 +4213,44 @@ function M._nearestRoad(grid, cs, pos, maxDist)
     return best
 end
 
--- Race points must be drivable. The finish/checkpoint trigger is a plain 3D
--- distance check, so a point 100 m in the air can never be reached: that is
--- what a finish saved on another map (or a SpawnSphere floating above the
--- terrain) turns into after a map change. Such a point is moved onto the
--- nearest road node instead of leaving the race unfinishable.
+-- Race points must be drivable. The finish trigger is a plain 3D distance
+-- check, so a point 100 m in the air can never be reached: that is what a
+-- finish saved on another map (or a SpawnSphere floating above the terrain)
+-- turns into after a map change. Such a point is moved onto the nearest road
+-- node instead of leaving the race unfinishable.
+-- A point that already has a road node at its own height within maxDist is
+-- valid: on multi-level maps another road may be closer in 3D but lies below
+-- or above, and snapping to it moves checkpoints/finish onto the wrong road.
 function M._snapToRoad(grid, cs, pos, maxDist, maxDz)
     if not pos then return pos, false end
-    local node = M._nearestRoad(grid, cs, pos, maxDist)
-    if not node then return pos, false end
-    local dx, dy = node.x - pos.x, node.y - pos.y
-    local dist = maxDist or 100
-    if dx * dx + dy * dy <= dist * dist and math.abs(node.z - pos.z) <= (maxDz or 15) then
-        return pos, false
-    end
-    return vec3(node.x, node.y, node.z), true
-end
-
--- Same repair for the checkpoint list: a checkpoint is kept unless it hovers
--- away from every road.
-function M._snapCheckpoints(grid, cs, maxDist, maxDz)
-    local moved = 0
-    for i = 1, #checkpoints do
-        local p, changed = M._snapToRoad(grid, cs, checkpoints[i], maxDist, maxDz)
-        if changed then
-            checkpoints[i] = p
-            moved = moved + 1
+    if not grid or not next(grid) then return pos, false end
+    local radius = maxDist or 100
+    local dzLimit = maxDz or 15
+    local cx, cy = math.floor(pos.x / cs), math.floor(pos.y / cs)
+    local cellR = math.ceil(radius / cs)
+    local best, bestD = nil, math.huge
+    local sameLevel = false
+    for gx = cx - cellR, cx + cellR do
+        for gy = cy - cellR, cy + cellR do
+            local list = grid[string.format("%d|%d", gx, gy)]
+            if list then
+                for _, np in ipairs(list) do
+                    local dx, dy, dz = np.x - pos.x, np.y - pos.y, np.z - pos.z
+                    local horiz2 = dx * dx + dy * dy
+                    if horiz2 <= radius * radius then
+                        if math.abs(dz) <= dzLimit then
+                            sameLevel = true
+                        else
+                            local d2 = horiz2 + dz * dz
+                            if d2 < bestD then best, bestD = np, d2 end
+                        end
+                    end
+                end
+            end
         end
     end
-    if moved > 0 then
-        M._pickDiag("checkpoints", "snapped to road", moved,
-            "maxDist=" .. tostring(maxDist or 60))
-    end
-    return moved
+    if sameLevel or not best then return pos, false end
+    return vec3(best.x, best.y, best.z), true
 end
 
 function freeRoam.build(origin)
@@ -5411,8 +5416,10 @@ local function onPrepare(rawData)
             pendingTeleport = nil
         end
         if checkpointsEnabled then
+            -- Checkpoints come from the route polyline or road nodes, so they
+            -- are already on the road. Re-snapping them to a nearby map node
+            -- could jump a checkpoint onto another road level/road behind.
             generateCheckpoints(sp, finishPos, seed, route, routeLen)
-            M._snapCheckpoints(roadGrid, roadCell, 60, 15)
         else
             clearCheckpoints()
         end

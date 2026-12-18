@@ -50,6 +50,7 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS snap_sky_finish_to_road',
                 'PASS snap_grounded_finish_kept',
                 'PASS snap_without_roads_keeps_point',
+                'PASS snap_same_level_node_kept_over_closer_other_level',
                 'PASS finish_one_reply_per_request',
                 'PASS start_one_reply_per_request',
                 'PASS start_answers_coords',
@@ -171,6 +172,18 @@ class ClientPickLuaTests(unittest.TestCase):
         finally:
             import os
             os.chdir(previous)
+
+    def test_route_checkpoints_are_not_resnapped(self):
+        # Route-based checkpoints are already on the route road; re-snapping
+        # them to a nearby node can jump them onto another road behind.
+        source = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'lua'
+                  / 'ge' / 'extensions' / 'kunetskaEvents.lua').read_text(encoding='utf-8')
+        self.assertNotIn('_snapCheckpoints', source)
+        start = source.index('generateCheckpoints(sp, finishPos, seed, route, routeLen)')
+        end = source.index('TriggerServerEvent("ke_cp_total"', start)
+        body = source[start:end]
+        self.assertNotIn('_snapToRoad', body)
+        self.assertNotIn('_snapCheckpoints', body)
 
 
 if __name__ == '__main__':
