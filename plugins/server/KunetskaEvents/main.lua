@@ -1865,6 +1865,7 @@ local function newRaceParticipant(pname)
         cut_incident_logged = false,
         cut_penalties = 0,
         cut_count = 0,
+        cut_since_cp = false,
         drag_violations = 0,
         cp_progress = 0,
         cp_total = 0,
@@ -3764,22 +3765,32 @@ function ke_onPosUpdate(playerID, data)
     if d then
         local now = os.time()
         local prev = p.dist
+        local jumped = false
         if prev ~= nil then
             local dt = math.max(0, now - (p.last_pos_at or now))
             local drop = prev - d
             local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
-                or state.mode == "derby" or state.race_format == "derby"
-            if not protected and drop > math.max(100, dt * 150)
-                and (state.drag_mode or "penalty") ~= "off" then
-                -- A forward teleport/pull along the route is not accepted as
-                -- progress; keep the old distance and punish it as a drag.
-                p.last_pos_at = now
-                recordDragViolation(playerID, p, string.format("route jump -%.0fm", drop))
-                return
+            if not protected and drop > math.max(100, dt * 150) then
+                -- A forward teleport/pull along the route is a track cut, not
+                -- a Ctrl-drag. Accept the new distance after reporting it once
+                -- so the same jump cannot be punished again on the next tick.
+                local detail = string.format("route jump -%.0fm", drop)
+                if cutPenaltyAllowed() then
+                    local amount = applyCutPenalty(playerID, p, 1, detail)
+                    if amount and amount > 0 and not p.disq then
+                        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Резкий скачок по маршруту! Штраф +%d сек", "Route jump! +%d sec penalty"), amount))
+                        broadcast(string.format(T("%s резко скачнул по маршруту! Штраф +%d сек (всего штраф: +%dс)", "%s jumped along the route! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+                    end
+                else
+                    logIncident(playerID, "cut", detail)
+                end
+                p.cut_since_cp = true
+                jumped = true
             end
         end
         p.dist = d
         p.last_pos_at = now
+        if jumped then writeStateJson() end
     end
 end
 
@@ -3800,6 +3811,7 @@ function ke_onOffroute(playerID, data)
     else
         logIncident(playerID, "cut", detail)
     end
+    p.cut_since_cp = true
 end
 
 function ke_onNodegrab(playerID, data)
@@ -3831,23 +3843,29 @@ function ke_onCheckpoint(playerID, data)
     if index <= progress then return end
     local now = os.time()
     if index > progress + 1 then
-        local detail = string.format("checkpoint %d/%d", progress, total)
-        if cutPenaltyAllowed() then
-            local skipped = index - progress - 1
-            local amount = applyCutPenalty(playerID, p, skipped, detail)
-            if amount and amount > 0 and not p.disq then
-                MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф +%d сек", "Checkpoint skipped! +%d sec penalty"), amount))
-                broadcast(string.format(T("%s пропустил чекпоинт! Штраф +%d сек (всего штраф: +%dс)", "%s skipped a checkpoint! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+        local skipped = index - progress - 1
+        if p.cut_since_cp then
+            skipped = math.max(0, skipped - 1)
+            p.cut_since_cp = false
+        end
+        if skipped > 0 then
+            local detail = string.format("checkpoint %d/%d", progress, total)
+            if cutPenaltyAllowed() then
+                local amount = applyCutPenalty(playerID, p, skipped, detail)
+                if amount and amount > 0 and not p.disq then
+                    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф +%d сек", "Checkpoint skipped! +%d sec penalty"), amount))
+                    broadcast(string.format(T("%s пропустил чекпоинт! Штраф +%d сек (всего штраф: +%dс)", "%s skipped a checkpoint! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+                end
+                writeStateJson()
+            else
+                logIncident(playerID, "cut", detail)
             end
-            writeStateJson()
-        else
-            logIncident(playerID, "cut", detail)
         end
     elseif p.cp_last_at and p.cp_last_dist and p.dist then
         local dt = now - p.cp_last_at
         local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
         local moved = p.cp_last_dist - p.dist
-        if not protected and dt > 0 and moved > 0 and moved / dt > 150 then
+        if not protected and dt >= 2 and moved > 0 and moved / dt > 150 then
             local detail = string.format("sector too fast %.0fm in %.0fs", moved, dt)
             if cutPenaltyAllowed() then
                 local amount = applyCutPenalty(playerID, p, 1, detail)
@@ -3861,6 +3879,7 @@ function ke_onCheckpoint(playerID, data)
             end
         end
     end
+    p.cut_since_cp = false
     p.cp_last_at = now
     p.cp_last_dist = p.dist
     p.cp_progress = index
@@ -3879,6 +3898,10 @@ function ke_onCut(playerID, data)
     if not allowAt(playerID, "ke_cut", 2) then return end
     local passed = current - 1
     local missing = total - passed
+    if p.cut_since_cp then
+        missing = math.max(0, missing - 1)
+        p.cut_since_cp = false
+    end
     if missing < 1 then return end
     local detail = string.format("checkpoint %d/%d", passed, total)
     if cutPenaltyAllowed() then
@@ -3917,9 +3940,13 @@ function ke_onArrived(playerID, data)
         local progress = p.cp_progress or 0
         local total = p.cp_total
         local missing = total - progress
+        if p.cut_since_cp then
+            missing = math.max(0, missing - 1)
+            p.cut_since_cp = false
+        end
         local detail = string.format("checkpoint %d/%d", progress, total)
         local cutMode = state.cut_mode or "penalty"
-        if allowAt(playerID, "ke_cut", 2) then
+        if allowAt(playerID, "ke_cut", 2) and missing > 0 then
             local amount = applyCutPenalty(playerID, p, missing, detail)
             if amount and amount > 0 and not p.disq then
                 MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф +%d сек", "Finish without checkpoints! +%d sec penalty"), amount))

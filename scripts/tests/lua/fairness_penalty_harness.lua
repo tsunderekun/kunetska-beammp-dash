@@ -413,9 +413,9 @@ report("nodegrab_works_in_drag_format",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 7. Route jump forward in ke_pos_update -> drag penalty, old dist kept.
+-- 7. Route jump forward in ke_pos_update -> cut penalty, new dist accepted.
 -- ---------------------------------------------------------------------------
-start_sprint_race("sprint", false)
+start_sprint_race("sprint", true)
 advance(13) -- leave the start grace window
 ke_onPosUpdate(0, "500.0")
 snapshot()
@@ -424,17 +424,36 @@ ke_onPosUpdate(0, "480.0")
 snapshot()
 report("pos_normal_decrement_accepted",
   part_num(0, "dist") == 480 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0 and incident_count("cut") == 0
     and part_num(0, "drag_violations") == 0 and incident_count("drag") == 0,
   tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
 advance(1)
 reset_logs()
 ke_onPosUpdate(0, "100.0")
 report("pos_route_jump_penalized",
-  part_num(0, "dist") == 480 and part_num(0, "penalty_sec") == 20
-    and part_num(0, "drag_violations") == 1 and incident_count("drag") == 1
-    and incident_has("route jump -380m"),
+  part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 10
+    and part_num(0, "cut_count") == 1 and part_num(0, "cut_penalties") == 10
+    and part_num(0, "drag_violations") == 0
+    and incident_count("cut") == 1 and incident_count("drag") == 0
+    and incident_has("route jump -380m")
+    and event_count("ke_penalty") == 1 and event_count("ke_fairness_violation") == 1
+    and event_data("ke_fairness_violation", 0) == "cut|1|3|10|penalty"
+    and tostring(event_data("ke_penalty", 0)):find("Резкий скачок", 1, true) ~= nil
+    and chat_has("резко скачнул", 0) and not chat_has("Ctrl", 0),
   "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
-    .. " drag=" .. tostring(incident_count("drag")))
+    .. " cut=" .. tostring(incident_count("cut")) .. " drag=" .. tostring(incident_count("drag")))
+advance(1)
+ke_onPosUpdate(0, "90.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "80.0")
+snapshot()
+report("pos_route_jump_no_repeat",
+  part_num(0, "dist") == 80 and part_num(0, "penalty_sec") == 10
+    and part_num(0, "cut_count") == 1 and incident_count("cut") == 1
+    and incident_count("drag") == 0 and event_count("ke_penalty") == 1,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
 -- A backward report (dist grows) is normal and never punished.
@@ -446,11 +465,12 @@ advance(1)
 ke_onPosUpdate(0, "260.0")
 snapshot()
 report("pos_backward_move_no_penalty",
-  part_num(0, "dist") == 260 and part_num(0, "penalty_sec") == 0 and incident_count("drag") == 0,
+  part_num(0, "dist") == 260 and part_num(0, "penalty_sec") == 0
+    and incident_count("cut") == 0 and incident_count("drag") == 0,
   tostring(part_num(0, "dist")))
 stop_race()
 
--- During the start grace window a jump is accepted without a drag penalty.
+-- During the start grace window a jump is accepted without a penalty.
 start_sprint_race("sprint", false)
 advance(1)
 ke_onPosUpdate(0, "500.0")
@@ -459,8 +479,102 @@ advance(1)
 ke_onPosUpdate(0, "100.0")
 snapshot()
 report("pos_jump_in_grace_no_penalty",
-  part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0 and incident_count("drag") == 0,
+  part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+    and incident_count("cut") == 0 and incident_count("drag") == 0,
   tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
+stop_race()
+
+-- cut_limit=0 means no DQ, but the jump is still penalized exactly once.
+setup("sprint", true, nil, "cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=0\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local limitZeroOk = to_racing()
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("pos_route_jump_limit_zero_single_penalty",
+  limitZeroOk and part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 10
+    and part_num(0, "cut_count") == 1 and not part_bool(0, "disq")
+    and incident_count("cut") == 1 and incident_count("dq") == 0
+    and event_count("ke_penalty") == 1,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
+stop_race()
+
+-- cut_mode=off logs the jump as a cut incident only and still updates dist.
+setup("sprint", true, nil, "cut_mode=off\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local jumpOffOk = to_racing()
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("pos_route_jump_cut_off_mode_logs_only",
+  jumpOffOk and part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0 and part_num(0, "cut_penalties") == 0
+    and not part_bool(0, "disq") and incident_count("cut") == 1
+    and incident_has("route jump -380m") and event_count("ke_penalty") == 0
+    and event_count("ke_fairness_violation") == 0 and event_count("ke_disq") == 0,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+-- Drag format never applies cut penalties; a jump only logs a cut incident.
+start_sprint_race("sprint", true)
+send_cmd("SET_RACE_FORMAT|drag")
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("pos_route_jump_drag_format_no_penalty",
+  part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0 and part_num(0, "drag_violations") == 0
+    and incident_count("cut") == 1 and incident_count("drag") == 0
+    and incident_has("route jump -380m") and event_count("ke_penalty") == 0
+    and not part_bool(0, "disq"),
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+-- Derby never applies cut penalties; a jump only logs a cut incident.
+setup("derby", false, { 0, 99 })
+ke_onChatMessage(0, players[0] or "Player0", "/derby")
+local derbyJumpOk = to_racing(40)
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("pos_route_jump_derby_no_penalty",
+  derbyJumpOk and part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0 and part_num(0, "drag_violations") == 0
+    and incident_count("cut") == 1 and incident_count("drag") == 0
+    and incident_has("route jump -380m") and event_count("ke_penalty") == 0
+    and not part_bool(0, "disq"),
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
 -- ---------------------------------------------------------------------------
@@ -693,7 +807,7 @@ stop_race()
 -- ---------------------------------------------------------------------------
 -- 11. Sector too fast between checkpoints (min speed / teleport detection).
 -- ---------------------------------------------------------------------------
-local function sector_setup(extra)
+local function sector_setup(extra, waitSec)
   setup("sprint", true, nil, extra)
   ke_onChatMessage(0, players[0] or "Player0", "/race")
   local ok = to_racing()
@@ -703,23 +817,36 @@ local function sector_setup(extra)
   ke_onCheckpoint(0, "1|5")
   ke_onPosUpdate(0, "910.0")
   ke_onPosUpdate(0, "820.0")
-  advance(1)
+  ke_onPosUpdate(0, "730.0")
+  ke_onPosUpdate(0, "640.0")
+  advance(waitSec or 2)
   return ok
 end
 
-local sectorOk = sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n")
+-- dt=1 is ignored: integer os.time() can under-report a short sector.
+local sectorShortOk = sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n", 1)
+reset_logs()
+ke_onCheckpoint(0, "2|5")
+report("sector_short_dt_ignored",
+  sectorShortOk and part_num(0, "penalty_sec") == 0 and part_num(0, "cut_count") == 0
+    and part_num(0, "cp_progress") == 2 and incident_count("cut") == 0
+    and event_count("ke_penalty") == 0,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+local sectorOk = sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n", 2)
 reset_logs()
 ke_onCheckpoint(0, "2|5")
 report("sector_too_fast_penalty",
   sectorOk and part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
     and part_num(0, "cut_penalties") == 10 and part_num(0, "cp_progress") == 2
-    and incident_count("cut") == 1 and incident_has("sector too fast 180m in 1s")
+    and incident_count("cut") == 1 and incident_has("sector too fast 360m in 2s")
     and event_data("ke_fairness_violation", 0) == "cut|1|3|10|penalty"
     and event_count("ke_penalty") == 1,
   "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
-sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n")
+sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n", 2)
 reset_logs()
 ke_onCheckpoint(0, "3|5")
 report("sector_gap_priority_single_violation",
@@ -729,7 +856,7 @@ report("sector_gap_priority_single_violation",
   "cut=" .. tostring(incident_count("cut")) .. " has_sector=" .. tostring(incident_has("sector too fast")))
 stop_race()
 
-local sectorDisqOk = sector_setup("cut_mode=disq\n")
+local sectorDisqOk = sector_setup("cut_mode=disq\n", 2)
 reset_logs()
 ke_onCheckpoint(0, "2|5")
 report("sector_too_fast_disq",
@@ -740,7 +867,7 @@ report("sector_too_fast_disq",
   "disq=" .. tostring(part_bool(0, "disq")) .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
-local sectorOffOk = sector_setup("cut_mode=off\n")
+local sectorOffOk = sector_setup("cut_mode=off\n", 2)
 reset_logs()
 ke_onCheckpoint(0, "2|5")
 report("sector_too_fast_off",
@@ -812,6 +939,86 @@ report("offroute_ignored_outside_racing",
   incident_count("cut") == 0 and event_count("ke_penalty") == 0,
   "cut=" .. tostring(incident_count("cut")))
 
+-- One off-route cut plus a following checkpoint gap must not double-penalize.
+start_sprint_race("sprint", true)
+ke_onCpTotal(0, "4")
+reset_logs()
+ke_onOffroute(0, "120|45")
+ke_onCheckpoint(0, "2|4")
+report("offroute_then_checkpoint_gap_single_penalty",
+  part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and part_num(0, "cut_penalties") == 10 and part_num(0, "cp_progress") == 2
+    and incident_count("cut") == 1 and incident_has("offroute shortcut 120|45")
+    and not incident_has("checkpoint 0/4")
+    and event_count("ke_penalty") == 1 and event_count("ke_fairness_violation") == 1,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(part_num(0, "cut_count"))
+    .. " incidents=" .. tostring(incident_count("cut")))
+ke_onCheckpoint(0, "4|4")
+report("cut_since_cp_resets_after_checkpoint",
+  part_num(0, "penalty_sec") == 20 and part_num(0, "cut_count") == 2
+    and part_num(0, "cp_progress") == 4 and incident_count("cut") == 2
+    and incident_has("checkpoint 2/4"),
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
+-- Off-route followed by a normal next checkpoint penalizes the off-route once.
+start_sprint_race("sprint", true)
+ke_onCpTotal(0, "4")
+reset_logs()
+ke_onOffroute(0, "120|45")
+ke_onCheckpoint(0, "1|4")
+report("offroute_then_normal_checkpoint_no_double",
+  part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and part_num(0, "cp_progress") == 1 and incident_count("cut") == 1
+    and event_count("ke_penalty") == 1,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
+-- Off-route cut already accounts for the only missing checkpoint in ke_cut.
+start_sprint_race("sprint", true)
+ke_onCpTotal(0, "4")
+reset_logs()
+ke_onOffroute(0, "120|45")
+advance(2)
+ke_onCut(0, "4|4")
+report("offroute_then_ke_cut_no_double",
+  part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and incident_count("cut") == 1 and event_count("ke_penalty") == 1,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
+start_sprint_race("sprint", true)
+advance(6)
+ke_onCpTotal(0, "4")
+reset_logs()
+ke_onOffroute(0, "120|45")
+advance(2)
+ke_onArrived(0, "")
+report("offroute_then_arrived_reduces_missing",
+  not part_bool(0, "finished") and part_num(0, "penalty_sec") == 40
+    and part_num(0, "cut_count") == 2 and incident_count("cut") == 2
+    and event_count("ke_penalty") == 2 and chat_has("Финиш отклонён", 0),
+  "finished=" .. tostring(part_bool(0, "finished")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
+start_sprint_race("sprint", true)
+ke_onCpTotal(0, "4")
+ke_onCheckpoint(0, "1|4")
+ke_onCheckpoint(0, "2|4")
+ke_onCheckpoint(0, "3|4")
+reset_logs()
+ke_onOffroute(0, "120|45")
+advance(2)
+ke_onArrived(0, "")
+report("offroute_then_arrived_missing_zero_no_double",
+  not part_bool(0, "finished") and part_num(0, "penalty_sec") == 10
+    and part_num(0, "cut_count") == 1 and incident_count("cut") == 1
+    and event_count("ke_penalty") == 1 and chat_has("Финиш отклонён", 0),
+  "finished=" .. tostring(part_bool(0, "finished")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
 -- ---------------------------------------------------------------------------
 -- 13. Drag modes: off, disq, custom penalty/limit, limit 0.
 -- ---------------------------------------------------------------------------
@@ -838,8 +1045,11 @@ ke_onPosUpdate(0, "100.0")
 snapshot()
 report("drag_off_route_jump_accepted",
   part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
-    and part_num(0, "drag_violations") == 0 and incident_count("drag") == 0,
-  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
+    and part_num(0, "drag_violations") == 0 and incident_count("drag") == 0
+    and incident_count("cut") == 1 and incident_has("route jump -380m")
+    and event_count("ke_penalty") == 0,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
 setup("sprint", false, nil, "drag_mode=disq\n")
@@ -870,12 +1080,14 @@ advance(1)
 reset_logs()
 ke_onPosUpdate(0, "100.0")
 snapshot()
-report("drag_disq_route_jump",
-  dragJumpDisqOk and part_bool(0, "disq") and part_num(0, "dist") == 480
-    and part_num(0, "drag_violations") == 1 and incident_count("drag") == 1
-    and incident_has("route jump -380m") and incident_count("dq") == 1
-    and event_count("ke_disq") == 1,
-  "disq=" .. tostring(part_bool(0, "disq")) .. " dist=" .. tostring(part_num(0, "dist")))
+report("drag_disq_route_jump_not_disq",
+  dragJumpDisqOk and not part_bool(0, "disq") and part_num(0, "dist") == 100
+    and part_num(0, "penalty_sec") == 0 and part_num(0, "drag_violations") == 0
+    and incident_count("cut") == 1 and incident_count("drag") == 0
+    and incident_has("route jump -380m") and incident_count("dq") == 0
+    and event_count("ke_disq") == 0,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " dist=" .. tostring(part_num(0, "dist"))
+    .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
 setup("sprint", false, nil, "drag_mode=penalty\ndrag_penalty_sec=35\ndrag_limit=2\n")

@@ -19,7 +19,7 @@ jobs:
       - run: python -m py_compile dashboard/*.py scripts/build_winter_packs.py
       - name: No generated winter packs in git
         run: |
-          if git ls-files 'plugins/client/winter/*.zip' | grep -q .; then
+          if git ls-files | grep -iE 'KunetskaWinter.*\.zip$'; then
             echo 'Generated winter packs must not be committed; build them locally or keep them on the server.'
             exit 1
           fi

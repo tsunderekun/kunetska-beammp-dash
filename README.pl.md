@@ -6,7 +6,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.1.60` — konfigurowalne kary za skróty i Ctrl, lepsza detekcja cięć, pakiety zimowe poza git. Zmiany i aktualizacja: [docs/en/releases/v1.1.60.md](docs/en/releases/v1.1.60.md).
+Bieżąca wersja: `v1.1.61` — poprawki kar według przeglądu kodu, bezpieczniejszy instalator i zasady gitignore. Zmiany i aktualizacja: [docs/en/releases/v1.1.61.md](docs/en/releases/v1.1.61.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -39,7 +39,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów, radarów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.1.60](docs/en/releases/v1.1.60.md) | Konfigurowalne kary, detekcja cięć, pakiety poza git |
+| [Release v1.1.61](docs/en/releases/v1.1.61.md) | Poprawki kar, instalator i gitignore |
 
 ## Ważne
 

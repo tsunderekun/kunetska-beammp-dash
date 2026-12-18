@@ -131,14 +131,35 @@ PY
 )
 
 # Optional prebuilt winter config packs: stock system pack plus one
-# config-pack mod per modded vehicle model.  Drop the old monolithic pack and
-# stale per-model packs so a removed model does not linger on the server.
-rm -f "$BEAMMP_DIR/Resources/Client/KunetskaWinterMods.zip"
-rm -f "$BEAMMP_DIR/Resources/Client"/KunetskaWinterMod_*.zip
+# config-pack mod per modded vehicle model.  Running from a clean checkout
+# (no built packs) must not wipe the packs already deployed on the server.
+# When local packs exist, copy them first and then drop the old monolithic
+# pack and stale per-model packs so a removed model does not linger.
+winter_local_found=0
 for winter_zip in "$REPO_DIR"/plugins/client/winter/KunetskaWinter*.zip; do
   [ -f "$winter_zip" ] || continue
+  winter_local_found=1
   cp "$winter_zip" "$BEAMMP_DIR/Resources/Client/"
 done
+if [ "$winter_local_found" -eq 0 ]; then
+  echo "[3/5] No prebuilt winter packs found; keeping existing Resources/Client/KunetskaWinter*.zip"
+else
+  for existing in "$BEAMMP_DIR/Resources/Client/KunetskaWinterMods.zip" "$BEAMMP_DIR/Resources/Client"/KunetskaWinterMod_*.zip; do
+    [ -f "$existing" ] || continue
+    base="$(basename "$existing")"
+    keep=0
+    for winter_zip in "$REPO_DIR"/plugins/client/winter/KunetskaWinter*.zip; do
+      [ -f "$winter_zip" ] || continue
+      if [ "$base" = "$(basename "$winter_zip")" ]; then
+        keep=1
+        break
+      fi
+    done
+    if [ "$keep" -eq 0 ]; then
+      rm -f "$existing"
+    fi
+  done
+fi
 
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."
 SUDOERS_FILE="/etc/sudoers.d/beammp-dashboard"

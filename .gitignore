@@ -19,4 +19,4 @@ plugins/client/KunetskaEvents/art/sound/ke_dynasty.*
 plugins/client/KunetskaEvents/art/sound/ke_mystery.ogg
 ui-review/
 graphify-out/
-plugins/client/winter/*.zip
+KunetskaWinter*.zip

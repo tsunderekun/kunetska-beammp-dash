@@ -52,7 +52,7 @@ Usage::
     python scripts/build_winter_packs.py \\
         --game-dir "D:/SteamLibrary/steamapps/common/BeamNG.drive" \\
         --client-dir "D:/BeamMP/Resources/Client" \\
-        --out-dir dist/winter
+        --out-dir plugins/client/winter
 """
 
 import argparse

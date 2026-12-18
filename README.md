@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.60`: configurable cut and Ctrl-drag penalties, better cut detection, winter packs out of git. What changed and how to update: [docs/en/releases/v1.1.60.md](docs/en/releases/v1.1.60.md).
+The current version is `v1.1.61`: fairness penalty fixes from code review, safer installer and git ignore rules. What changed and how to update: [docs/en/releases/v1.1.61.md](docs/en/releases/v1.1.61.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -46,7 +46,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.60](docs/en/releases/v1.1.60.md) | Configurable penalties, better cut detection, packs out of git |
+| [Release v1.1.61](docs/en/releases/v1.1.61.md) | Fairness penalty fixes, safer installer and git ignore |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

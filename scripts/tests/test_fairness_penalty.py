@@ -102,8 +102,13 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'nodegrab_works_in_drag_format',
             'pos_normal_decrement_accepted',
             'pos_route_jump_penalized',
+            'pos_route_jump_no_repeat',
             'pos_backward_move_no_penalty',
             'pos_jump_in_grace_no_penalty',
+            'pos_route_jump_limit_zero_single_penalty',
+            'pos_route_jump_cut_off_mode_logs_only',
+            'pos_route_jump_drag_format_no_penalty',
+            'pos_route_jump_derby_no_penalty',
         )
 
     def test_formats_do_not_get_cut_penalty(self):
@@ -136,6 +141,7 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
 
     def test_sector_and_offroute_detection(self):
         self._passes(
+            'sector_short_dt_ignored',
             'sector_too_fast_penalty',
             'sector_gap_priority_single_violation',
             'sector_too_fast_disq',
@@ -146,6 +152,12 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'offroute_off_mode_logs_only',
             'offroute_disq_mode',
             'offroute_ignored_outside_racing',
+            'offroute_then_checkpoint_gap_single_penalty',
+            'cut_since_cp_resets_after_checkpoint',
+            'offroute_then_normal_checkpoint_no_double',
+            'offroute_then_ke_cut_no_double',
+            'offroute_then_arrived_reduces_missing',
+            'offroute_then_arrived_missing_zero_no_double',
         )
 
     def test_drag_modes_and_custom_limits(self):
@@ -153,7 +165,7 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'drag_off_nodegrab_ignored',
             'drag_off_route_jump_accepted',
             'drag_disq_mode_immediate',
-            'drag_disq_route_jump',
+            'drag_disq_route_jump_not_disq',
             'drag_custom_penalty_limit_dq',
             'drag_limit_zero_no_dq',
         )
