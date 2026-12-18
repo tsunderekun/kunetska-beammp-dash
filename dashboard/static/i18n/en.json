@@ -885,5 +885,18 @@
   "Авто по карте": "Auto by map",
   "Всегда включены (ручной)": "Always on (manual)",
   "Всегда выключены": "Always off",
-  "Работает в режиме «Авто». Сейчас: — — шины выкл.": "Used in Auto mode. Now: — — tyres off."
+  "Работает в режиме «Авто». Сейчас: — — шины выкл.": "Used in Auto mode. Now: — — tyres off.",
+  "5 сек": "5 sec",
+  "10 сек": "10 sec",
+  "15 сек": "15 sec",
+  "20 сек": "20 sec",
+  "Штраф": "Penalty",
+  "Штраф за чекпоинт": "Penalty per checkpoint",
+  "Лимит срезов до DQ": "Cut limit before DQ",
+  "0 — без DQ": "0 — no DQ",
+  "Ctrl-драг (перетягивание)": "Ctrl drag (grab)",
+  "Штраф за нарушение": "Penalty per violation",
+  "Лимит нарушений Ctrl-драга до DQ": "Ctrl drag violations before DQ",
+  "Срез: штраф за каждый пропущенный чекпоинт (не больше 6 за раз).": "Cut: penalty for each missed checkpoint (max 6 per race).",
+  "Ctrl-драг: +N сек; на лимите — дисквалификация.": "Ctrl drag: +N sec; at the limit — disqualification."
 }

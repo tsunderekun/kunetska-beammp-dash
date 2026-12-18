@@ -3320,6 +3320,72 @@
                 <input type="checkbox" id="ev-collision-both" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Штрафовать обоих при столкновении</span>
               </label>
+              <div class="ev-field ev-field--stack">
+                <span class="ev-field-label">Срезка</span>
+                <div class="ev-inline-row" style="flex-wrap:wrap; gap:6px;">
+                  <label class="ev-field" for="ev-cut-mode" style="margin:0;">
+                    <span class="ev-field-label">Режим</span>
+                    <select id="ev-cut-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onFairnessModeChange(); saveEventsPool(true);">
+                      <option value="off">Выкл</option>
+                      <option value="penalty" selected>Штраф</option>
+                      <option value="disq">Дисквалификация</option>
+                    </select>
+                  </label>
+                  <label class="ev-field" for="ev-cut-penalty" style="margin:0;">
+                    <span class="ev-field-label">Штраф за чекпоинт</span>
+                    <select id="ev-cut-penalty" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                      <option value="5">5 сек</option>
+                      <option value="10" selected>10 сек</option>
+                      <option value="15">15 сек</option>
+                      <option value="20">20 сек</option>
+                    </select>
+                  </label>
+                  <label class="ev-field" for="ev-cut-limit" style="margin:0;">
+                    <span class="ev-field-label">Лимит срезов до DQ</span>
+                    <select id="ev-cut-limit" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                      <option value="0">0 — без DQ</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3" selected>3</option>
+                      <option value="5">5</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="ev-mini-note">Срез: штраф за каждый пропущенный чекпоинт (не больше 6 за раз).</div>
+              </div>
+              <div class="ev-field ev-field--stack">
+                <span class="ev-field-label">Ctrl-драг (перетягивание)</span>
+                <div class="ev-inline-row" style="flex-wrap:wrap; gap:6px;">
+                  <label class="ev-field" for="ev-drag-mode" style="margin:0;">
+                    <span class="ev-field-label">Режим</span>
+                    <select id="ev-drag-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onFairnessModeChange(); saveEventsPool(true);">
+                      <option value="off">Выкл</option>
+                      <option value="penalty" selected>Штраф</option>
+                      <option value="disq">Дисквалификация</option>
+                    </select>
+                  </label>
+                  <label class="ev-field" for="ev-drag-penalty" style="margin:0;">
+                    <span class="ev-field-label">Штраф за нарушение</span>
+                    <select id="ev-drag-penalty" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                      <option value="10">10 сек</option>
+                      <option value="20" selected>20 сек</option>
+                      <option value="30">30 сек</option>
+                      <option value="45">45 сек</option>
+                    </select>
+                  </label>
+                  <label class="ev-field" for="ev-drag-limit" style="margin:0;">
+                    <span class="ev-field-label">Лимит нарушений Ctrl-драга до DQ</span>
+                    <select id="ev-drag-limit" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                      <option value="0">0 — без DQ</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3" selected>3</option>
+                      <option value="5">5</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="ev-mini-note">Ctrl-драг: +N сек; на лимите — дисквалификация.</div>
+              </div>
               </div>
             </details>
             <details class="ev-rule">
@@ -7262,6 +7328,39 @@
       saveEventsPool(true);
     }
 
+    function onFairnessModeChange() {
+      const cutModeEl = document.getElementById('ev-cut-mode');
+      if (cutModeEl) {
+        const cutMode = cutModeEl.value;
+        const cutPenalty = document.getElementById('ev-cut-penalty');
+        const cutLimit = document.getElementById('ev-cut-limit');
+        if (cutPenalty) {
+          cutPenalty.disabled = cutMode === 'off';
+          cutPenalty.style.opacity = cutMode === 'off' ? '0.55' : '';
+        }
+        if (cutLimit) {
+          const limitOff = cutMode === 'off' || cutMode === 'disq';
+          cutLimit.disabled = limitOff;
+          cutLimit.style.opacity = limitOff ? '0.55' : '';
+        }
+      }
+      const dragModeEl = document.getElementById('ev-drag-mode');
+      if (dragModeEl) {
+        const dragMode = dragModeEl.value;
+        const dragPenalty = document.getElementById('ev-drag-penalty');
+        const dragLimit = document.getElementById('ev-drag-limit');
+        if (dragPenalty) {
+          dragPenalty.disabled = dragMode === 'off';
+          dragPenalty.style.opacity = dragMode === 'off' ? '0.55' : '';
+        }
+        if (dragLimit) {
+          const limitOff = dragMode === 'off' || dragMode === 'disq';
+          dragLimit.disabled = limitOff;
+          dragLimit.style.opacity = limitOff ? '0.55' : '';
+        }
+      }
+    }
+
     function renderWinterTiresNote() {
       const note = document.getElementById('ev-winter-tires-note');
       if (!note) return;
@@ -7297,6 +7396,31 @@
       const setChecked = (id, value) => {
         const el = document.getElementById(id);
         if (el) el.checked = !!value;
+      };
+      const setFairnessMode = (id, value) => {
+        const el = document.getElementById(id);
+        if (!el || value === undefined || value === null) return;
+        el.value = ['off', 'penalty', 'disq'].includes(String(value)) ? String(value) : 'penalty';
+      };
+      const setFairnessInt = (id, value, choices, fallback, range, unit) => {
+        const el = document.getElementById(id);
+        if (!el || value === undefined || value === null) return;
+        let text = String(value).trim();
+        if (!choices.includes(text)) {
+          const number = Number(text);
+          if (Number.isInteger(number) && number >= range[0] && number <= range[1]) {
+            text = String(number);
+            if (!Array.from(el.options).some(opt => opt.value === text)) {
+              const option = document.createElement('option');
+              option.value = text;
+              option.textContent = unit ? `${text} ${unit}` : text;
+              el.appendChild(option);
+            }
+          } else {
+            text = String(fallback);
+          }
+        }
+        el.value = text;
       };
       const repairMode = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
       const raceFormats = ['sprint', 'drag', 'rally', 'heat_final'];
@@ -7338,6 +7462,13 @@
       }
       if (d.current_map !== undefined) evPoolData.current_map = d.current_map;
       if (d.winter_tires_active !== undefined) evPoolData.winter_tires_active = !!d.winter_tires_active;
+      setFairnessMode('ev-cut-mode', d.cut_mode);
+      setFairnessInt('ev-cut-penalty', d.cut_penalty_sec, ['5', '10', '15', '20'], 10, [5, 60], 'сек');
+      setFairnessInt('ev-cut-limit', d.cut_limit, ['0', '1', '2', '3', '5'], 3, [0, 10], '');
+      setFairnessMode('ev-drag-mode', d.drag_mode);
+      setFairnessInt('ev-drag-penalty', d.drag_penalty_sec, ['10', '20', '30', '45'], 20, [5, 120], 'сек');
+      setFairnessInt('ev-drag-limit', d.drag_limit, ['0', '1', '2', '3', '5'], 3, [0, 10], '');
+      onFairnessModeChange();
       onWinterModeChange();
       applyRepairModeDependentControls();
     }
@@ -7781,6 +7912,18 @@
         const ready_check_enabled = document.getElementById('ev-ready-check').checked;
         const collision_mode = document.getElementById('ev-collision-mode').value;
         const collision_both = document.getElementById('ev-collision-both').checked;
+        const parseSelectInt = (id, fallback) => {
+          const raw = parseInt((document.getElementById(id) || {}).value, 10);
+          return Number.isFinite(raw) ? raw : fallback;
+        };
+        const cutModeEl = document.getElementById('ev-cut-mode');
+        const cut_mode = (cutModeEl && ['off', 'penalty', 'disq'].includes(cutModeEl.value)) ? cutModeEl.value : 'penalty';
+        const cut_penalty_sec = parseSelectInt('ev-cut-penalty', 10);
+        const cut_limit = parseSelectInt('ev-cut-limit', 3);
+        const dragModeEl = document.getElementById('ev-drag-mode');
+        const drag_mode = (dragModeEl && ['off', 'penalty', 'disq'].includes(dragModeEl.value)) ? dragModeEl.value : 'penalty';
+        const drag_penalty_sec = parseSelectInt('ev-drag-penalty', 20);
+        const drag_limit = parseSelectInt('ev-drag-limit', 3);
         const reset_limit = parseInt(document.getElementById('ev-reset-limit').value || '2', 10);
         const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
         const finish_timeout_sec = parseInt(document.getElementById('ev-finish-timeout').value || '45', 10);
@@ -7817,7 +7960,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool() })
         });
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;

@@ -23,6 +23,12 @@
           :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }"
           :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)"
         >{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>
+        <span
+          v-if="fairnessViolationText"
+          class="kl-resets"
+          :class="{ 'kl-resets-hot': fairnessViolation && fairnessViolation.mode === 'disq' }"
+          :title="fairnessViolationTitle"
+        >{{ fairnessViolationText }}</span>
       </div>
       <div class="kl-head-right">
         <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
@@ -851,6 +857,23 @@ const raceFormat = ref('')
 const fairnessResets = ref(0)
 const fairnessLimit = ref(0)
 const fairnessNotice = ref(null)
+// Fairness cut/drag violation counter, pushed by Lua through
+// KunetskaFairnessViolation as { kind, count, limit, penalty_sec, mode }.
+const fairnessViolation = ref(null)
+const fairnessViolationText = computed(() => {
+  const v = fairnessViolation.value
+  if (!v || !v.kind) return ''
+  const label = v.kind === 'cut' ? t('срез', 'cut') : t('ctrl-драг', 'ctrl drag')
+  const counter = v.limit > 0 ? `${v.count}/${v.limit}` : `${v.count}`
+  return `${label} ${counter}`
+})
+const fairnessViolationTitle = computed(() => {
+  const v = fairnessViolation.value
+  if (!v || !v.kind) return ''
+  const label = v.kind === 'cut' ? t('Срез трассы', 'Track cut') : t('Ctrl-драг', 'Ctrl drag')
+  const counter = v.limit > 0 ? `${v.count}/${v.limit}` : `${v.count}`
+  return `${label}: ${counter}`
+})
 
 // Ready-check before the start, pushed by Lua through KunetskaReadyCheck as
 // { show, race_id, seconds, ready, total, required }. The countdown is local;
@@ -2009,6 +2032,37 @@ function resetFairnessHud() {
   fairnessNotice.value = null
 }
 
+function resetFairnessViolation() {
+  fairnessViolation.value = null
+}
+
+function applyFairnessViolation(payload) {
+  if (!payload || typeof payload !== 'object' || !payload.kind) {
+    resetFairnessViolation()
+    hideFairnessNotice()
+    return
+  }
+  const kind = String(payload.kind || '').toLowerCase()
+  if (kind !== 'cut' && kind !== 'drag') {
+    resetFairnessViolation()
+    return
+  }
+  const count = Math.max(0, Math.round(toNumber(payload.count, 0)))
+  const limit = Math.max(0, Math.min(10, Math.round(toNumber(payload.limit, 0))))
+  const penalty = Math.max(0, Math.round(toNumber(payload.penalty_sec, 0)))
+  const mode = String(payload.mode || 'penalty').toLowerCase() === 'disq' ? 'disq' : 'penalty'
+  fairnessViolation.value = { kind, count, limit, penalty, mode }
+  const label = kind === 'cut' ? t('Срез трассы', 'Track cut') : t('Ctrl-драг', 'Ctrl drag')
+  const counter = limit > 0 ? `${count}/${limit}` : `${count}`
+  if (mode === 'disq') {
+    showFairnessNotice(t(`ДИСКВАЛИФИКАЦИЯ: ${label} (${counter})`,
+      `DISQUALIFIED: ${label} (${counter})`), 'dq')
+  } else {
+    const pen = penalty > 0 ? t(` (+${penalty} с)`, ` (+${penalty} s)`) : ''
+    showFairnessNotice(`${label}: ${counter}${pen}`, 'warn')
+  }
+}
+
 function applyFairnessReset(payload) {
   if (!payload || typeof payload !== 'object') return
   const limit = Math.max(0, Math.min(5, Math.round(toNumber(payload.limit, 0))))
@@ -2227,6 +2281,7 @@ onMounted(() => {
   events.on('KunetskaRaceProposal', applyProposal)
   events.on('KunetskaRaceFormat', applyRaceFormat)
   events.on('KunetskaFairnessReset', applyFairnessReset)
+  events.on('KunetskaFairnessViolation', applyFairnessViolation)
   events.on('KunetskaReadyCheck', applyReadyCheck)
   events.on('KunetskaLanguage', applyLanguage)
   events.on('KunetskaUiCommand', applyUiCommand)
@@ -2256,6 +2311,7 @@ onMounted(() => {
   // Same for the fairness counter: a mounted-mid-race HUD gets the last
   // resets/limit pair instead of waiting for the next accepted reset.
   engineLua('ke_fairnessResetHudReady()')
+  engineLua('ke_fairnessViolationHudReady()')
   // A HUD mounted during the ready phase must show the active vote window
   // without waiting for the next counter packet.
   engineLua('ke_readyCheckHudReady()')
@@ -2287,6 +2343,7 @@ onUnmounted(() => {
   events.off('KunetskaRaceProposal', applyProposal)
   events.off('KunetskaRaceFormat', applyRaceFormat)
   events.off('KunetskaFairnessReset', applyFairnessReset)
+  events.off('KunetskaFairnessViolation', applyFairnessViolation)
   events.off('KunetskaReadyCheck', applyReadyCheck)
   events.off('KunetskaLanguage', applyLanguage)
   events.off('KunetskaUiCommand', applyUiCommand)
@@ -2302,6 +2359,7 @@ onUnmounted(() => {
   engineLua('ke_uiHudGone()')
   // Drop the counter/notice and its timer so a remount starts clean.
   resetFairnessHud()
+  resetFairnessViolation()
   // The vote window goes with the HUD instance; the next mount re-asks Lua.
   hideReadyCheck()
   // Stop the audio, revoke the blob URL and drop the gesture listeners.

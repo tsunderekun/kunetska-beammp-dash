@@ -113,6 +113,51 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'rally_gets_cut_penalty',
         )
 
+    def test_fairness_settings_and_commands(self):
+        self._passes(
+            'fairness_config_defaults_request',
+            'fairness_config_req_rejects_offline',
+            'fairness_settings_loaded',
+            'fairness_settings_clamped',
+            'fairness_commands_cut',
+            'fairness_commands_drag',
+        )
+
+    def test_cut_modes_custom_penalty_and_disq(self):
+        self._passes(
+            'cut_off_finish_allowed_no_penalty',
+            'cut_off_gap_logs_only',
+            'cut_custom_penalty_limit_dq',
+            'cut_disq_blocks_more_penalties',
+            'cut_penalty_custom_cap',
+            'cut_disq_mode_immediate',
+            'cut_disq_mode_checkpoint_gap',
+        )
+
+    def test_sector_and_offroute_detection(self):
+        self._passes(
+            'sector_too_fast_penalty',
+            'sector_gap_priority_single_violation',
+            'sector_too_fast_disq',
+            'sector_too_fast_off',
+            'offroute_penalty_and_detail',
+            'offroute_throttled',
+            'offroute_repeats_after_throttle',
+            'offroute_off_mode_logs_only',
+            'offroute_disq_mode',
+            'offroute_ignored_outside_racing',
+        )
+
+    def test_drag_modes_and_custom_limits(self):
+        self._passes(
+            'drag_off_nodegrab_ignored',
+            'drag_off_route_jump_accepted',
+            'drag_disq_mode_immediate',
+            'drag_disq_route_jump',
+            'drag_custom_penalty_limit_dq',
+            'drag_limit_zero_no_dq',
+        )
+
     def test_harness_has_no_failures(self):
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
         self.assertNotIn('FAIL', self.text)

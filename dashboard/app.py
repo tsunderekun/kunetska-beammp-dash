@@ -3394,6 +3394,15 @@ EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 # Enumerations persisted in pool_config.json / settings.txt.
 EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
 EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
+EVENTS_FAIRNESS_MODES = ('off', 'penalty', 'disq')
+EVENTS_CUT_PENALTY_DEFAULT = 10
+EVENTS_CUT_PENALTY_RANGE = (5, 60)
+EVENTS_CUT_LIMIT_DEFAULT = 3
+EVENTS_CUT_LIMIT_RANGE = (0, 10)
+EVENTS_DRAG_PENALTY_DEFAULT = 20
+EVENTS_DRAG_PENALTY_RANGE = (5, 120)
+EVENTS_DRAG_LIMIT_DEFAULT = 3
+EVENTS_DRAG_LIMIT_RANGE = (0, 10)
 EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery')
 EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
 EVENTS_LANGUAGES = ('ru', 'en')
@@ -4196,6 +4205,12 @@ def _build_events_pool_config(mod_vehicles):
         'bomzh_filter': True,
         'collision_mode': 'off',
         'collision_both': True,
+        'cut_mode': 'penalty',
+        'cut_penalty_sec': EVENTS_CUT_PENALTY_DEFAULT,
+        'cut_limit': EVENTS_CUT_LIMIT_DEFAULT,
+        'drag_mode': 'penalty',
+        'drag_penalty_sec': EVENTS_DRAG_PENALTY_DEFAULT,
+        'drag_limit': EVENTS_DRAG_LIMIT_DEFAULT,
         'reset_limit': 2,
         'countdown_sec': 10,
         'finish_timeout_sec': 45,
@@ -4263,6 +4278,18 @@ def _build_events_pool_config(mod_vehicles):
         if 'collision_mode' in saved:
             cfg['collision_mode'] = _safe_choice(
                 saved.get('collision_mode'), cfg['collision_mode'], EVENTS_COLLISION_MODES)
+        if 'cut_mode' in saved:
+            cfg['cut_mode'] = _sanitize_fairness_mode(saved.get('cut_mode'))
+        if 'cut_penalty_sec' in saved:
+            cfg['cut_penalty_sec'] = _sanitize_cut_penalty(saved.get('cut_penalty_sec'))
+        if 'cut_limit' in saved:
+            cfg['cut_limit'] = _sanitize_cut_limit(saved.get('cut_limit'))
+        if 'drag_mode' in saved:
+            cfg['drag_mode'] = _sanitize_fairness_mode(saved.get('drag_mode'))
+        if 'drag_penalty_sec' in saved:
+            cfg['drag_penalty_sec'] = _sanitize_drag_penalty(saved.get('drag_penalty_sec'))
+        if 'drag_limit' in saved:
+            cfg['drag_limit'] = _sanitize_drag_limit(saved.get('drag_limit'))
         cfg['reset_limit'] = _sanitize_reset_limit(saved.get('reset_limit', cfg['reset_limit']))
         if 'countdown_sec' in saved:
             cfg['countdown_sec'] = _safe_int(saved.get('countdown_sec'), cfg['countdown_sec'], 3, 30)
@@ -4521,6 +4548,31 @@ def _sanitize_reset_limit(value):
     return limit if limit in (0, 1, 2, 3, 5) else 2
 
 
+def _sanitize_fairness_mode(value, default='penalty'):
+    """Fairness mode: off, penalty or disq; unknown values fall back to default."""
+    if isinstance(value, str):
+        mode = value.strip().lower()
+        if mode in EVENTS_FAIRNESS_MODES:
+            return mode
+    return default
+
+
+def _sanitize_cut_penalty(value):
+    return _safe_int(value, EVENTS_CUT_PENALTY_DEFAULT, *EVENTS_CUT_PENALTY_RANGE)
+
+
+def _sanitize_cut_limit(value):
+    return _safe_int(value, EVENTS_CUT_LIMIT_DEFAULT, *EVENTS_CUT_LIMIT_RANGE)
+
+
+def _sanitize_drag_penalty(value):
+    return _safe_int(value, EVENTS_DRAG_PENALTY_DEFAULT, *EVENTS_DRAG_PENALTY_RANGE)
+
+
+def _sanitize_drag_limit(value):
+    return _safe_int(value, EVENTS_DRAG_LIMIT_DEFAULT, *EVENTS_DRAG_LIMIT_RANGE)
+
+
 def write_events_settings_file(cfg):
     # repair_mode is authoritative; allow_repair is derived from it here too so
     # settings.txt can never disagree with pool_config.json.
@@ -4544,6 +4596,12 @@ def write_events_settings_file(cfg):
         f"bomzh_filter={'1' if _as_bool(cfg.get('bomzh_filter'), True) else '0'}",
         f"collision_mode={_safe_choice(cfg.get('collision_mode'), 'off', EVENTS_COLLISION_MODES)}",
         f"collision_both={'1' if _as_bool(cfg.get('collision_both'), True) else '0'}",
+        f"cut_mode={_sanitize_fairness_mode(cfg.get('cut_mode'))}",
+        f"cut_penalty_sec={_sanitize_cut_penalty(cfg.get('cut_penalty_sec'))}",
+        f"cut_limit={_sanitize_cut_limit(cfg.get('cut_limit'))}",
+        f"drag_mode={_sanitize_fairness_mode(cfg.get('drag_mode'))}",
+        f"drag_penalty_sec={_sanitize_drag_penalty(cfg.get('drag_penalty_sec'))}",
+        f"drag_limit={_sanitize_drag_limit(cfg.get('drag_limit'))}",
         f"countdown_sec={countdown}",
         f"finish_timeout={finish_timeout}",
         f"powerup_mode={_safe_choice(cfg.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)}",
@@ -5330,6 +5388,12 @@ def api_events_pool():
             'bomzh_filter': cfg['bomzh_filter'],
             'collision_mode': cfg['collision_mode'],
             'collision_both': cfg['collision_both'],
+            'cut_mode': cfg.get('cut_mode', 'penalty'),
+            'cut_penalty_sec': cfg.get('cut_penalty_sec', EVENTS_CUT_PENALTY_DEFAULT),
+            'cut_limit': cfg.get('cut_limit', EVENTS_CUT_LIMIT_DEFAULT),
+            'drag_mode': cfg.get('drag_mode', 'penalty'),
+            'drag_penalty_sec': cfg.get('drag_penalty_sec', EVENTS_DRAG_PENALTY_DEFAULT),
+            'drag_limit': cfg.get('drag_limit', EVENTS_DRAG_LIMIT_DEFAULT),
             'countdown_sec': cfg['countdown_sec'],
             'finish_timeout_sec': cfg['finish_timeout_sec'],
             'powerups_enabled': cfg['powerups_enabled'],
@@ -5429,6 +5493,18 @@ def api_events_pool():
                 'collision_mode': _safe_choice(
                     data.get('collision_mode'), 'off', EVENTS_COLLISION_MODES),
                 'collision_both': _as_bool(data.get('collision_both'), True),
+                'cut_mode': _sanitize_fairness_mode(
+                    data.get('cut_mode', cfg.get('cut_mode', 'penalty'))),
+                'cut_penalty_sec': _sanitize_cut_penalty(
+                    data.get('cut_penalty_sec', cfg.get('cut_penalty_sec'))),
+                'cut_limit': _sanitize_cut_limit(
+                    data.get('cut_limit', cfg.get('cut_limit'))),
+                'drag_mode': _sanitize_fairness_mode(
+                    data.get('drag_mode', cfg.get('drag_mode', 'penalty'))),
+                'drag_penalty_sec': _sanitize_drag_penalty(
+                    data.get('drag_penalty_sec', cfg.get('drag_penalty_sec'))),
+                'drag_limit': _sanitize_drag_limit(
+                    data.get('drag_limit', cfg.get('drag_limit'))),
                 'reset_limit': _sanitize_reset_limit(data.get('reset_limit', 2)),
                 'countdown_sec': _safe_int(data.get('countdown_sec'), 10, 3, 30),
                 'finish_timeout_sec': _safe_int(data.get('finish_timeout_sec'), 45, 30, 120),
@@ -5504,6 +5580,15 @@ def api_events_pool():
             send_events_cmd(f"SET_READY_CHECK|{'1' if cfg['ready_check_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")
             send_events_cmd(f"SET_SABOTAGE_TARGET|{cfg['sabotage_target']}")
+            try:
+                send_events_cmd(f"SET_CUT_MODE|{cfg['cut_mode']}")
+                send_events_cmd(f"SET_CUT_PENALTY|{cfg['cut_penalty_sec']}")
+                send_events_cmd(f"SET_CUT_LIMIT|{cfg['cut_limit']}")
+                send_events_cmd(f"SET_DRAG_MODE|{cfg['drag_mode']}")
+                send_events_cmd(f"SET_DRAG_PENALTY|{cfg['drag_penalty_sec']}")
+                send_events_cmd(f"SET_DRAG_LIMIT|{cfg['drag_limit']}")
+            except Exception:
+                app.logger.exception('Failed to queue fairness settings after pool save')
             try:
                 winter_active = _events_winter_tires_enabled(cfg)
                 send_events_cmd(f"SET_WINTER_TIRES|{'1' if winter_active else '0'}")

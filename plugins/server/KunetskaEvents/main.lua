@@ -194,6 +194,12 @@ local state = {
     countdown_sec = 10,
     finish_timeout_sec = FINISH_TIMEOUT_DEFAULT, -- post-first-finish limit (30..120)
     reset_limit = 2,
+    cut_mode = "penalty",
+    cut_penalty_sec = 10,
+    cut_limit = 3,
+    drag_mode = "penalty",
+    drag_penalty_sec = 20,
+    drag_limit = 3,
     finish_deadline = nil,  -- os.time() deadline once the first participant finishes
     finish_warned = {},     -- countdown thresholds already announced
     finish_warn_steps = {}, -- thresholds selected for the current deadline
@@ -856,6 +862,12 @@ end
 local function loadSettings()
     state.reset_limit = 2
     state.winter_tires = false
+    state.cut_mode = "penalty"
+    state.cut_penalty_sec = 10
+    state.cut_limit = 3
+    state.drag_mode = "penalty"
+    state.drag_penalty_sec = 20
+    state.drag_limit = 3
     local f = io.open(SETTINGS_FILE, "r")
     if not f then return end
     for line in f:lines() do
@@ -863,6 +875,22 @@ local function loadSettings()
         local k, v = line:match("^([^=]+)=(.+)$")
         if k and v then
             if k == "allow_repair" then state.allow_repair = (v == "1")
+            elseif k == "cut_mode" then
+                if v == "off" or v == "penalty" or v == "disq" then state.cut_mode = v end
+            elseif k == "cut_penalty_sec" then
+                local n = tonumber(v)
+                if n then state.cut_penalty_sec = math.max(5, math.min(60, math.floor(n))) end
+            elseif k == "cut_limit" then
+                local n = tonumber(v)
+                if n then state.cut_limit = math.max(0, math.min(10, math.floor(n))) end
+            elseif k == "drag_mode" then
+                if v == "off" or v == "penalty" or v == "disq" then state.drag_mode = v end
+            elseif k == "drag_penalty_sec" then
+                local n = tonumber(v)
+                if n then state.drag_penalty_sec = math.max(5, math.min(120, math.floor(n))) end
+            elseif k == "drag_limit" then
+                local n = tonumber(v)
+                if n then state.drag_limit = math.max(0, math.min(10, math.floor(n))) end
             elseif k == "race_format" then
                 if v == "sprint" or v == "heat_final" or v == "drag" or v == "rally"
                     or v == "figure8" or v == "derby" then
@@ -3605,28 +3633,87 @@ local function cutPenaltyAllowed()
         and state.race_format ~= "drag"
 end
 
+function ke_broadcastFairnessConfig(playerID)
+    local payload = string.format("%s|%d|%d|%s|%d|%d",
+        state.cut_mode or "penalty",
+        tonumber(state.cut_penalty_sec) or 10,
+        tonumber(state.cut_limit) or 3,
+        state.drag_mode or "penalty",
+        tonumber(state.drag_penalty_sec) or 20,
+        tonumber(state.drag_limit) or 3)
+    MP.TriggerClientEvent(playerID or -1, "ke_fairness_config", payload)
+end
+
+function ke_onFairnessReq(playerID, data)
+    local players = MP.GetPlayers() or {}
+    if not (players[playerID] or players[tostring(playerID)]) then return end
+    ke_broadcastFairnessConfig(playerID)
+end
+
 local function applyCutPenalty(playerID, p, missing, detail)
+    if not p or p.disq then return 0 end
+    local mode = state.cut_mode or "penalty"
+    local text = detail or ""
+    if mode == "off" then
+        logIncident(playerID, "cut", text)
+        return 0
+    end
+    local limit = math.max(0, math.min(10, math.floor(tonumber(state.cut_limit) or 3)))
+    if mode == "disq" then
+        p.cut_count = (p.cut_count or 0) + 1
+        logIncident(playerID, "cut", text)
+        MP.TriggerClientEvent(playerID, "ke_fairness_violation",
+            string.format("cut|%d|%d|0|disq", p.cut_count, limit))
+        p.disq = true
+        p.dq_reason = "cut"
+        logIncident(playerID, "dq", "cut disqualification")
+        MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: срез трассы!", "Disqualified: track cut!"))
+        broadcast(string.format(T("%s дисквалифицирован за срез трассы!", "%s was disqualified for cutting the track!"), p.name))
+        writeStateJson()
+        if sendStandings then sendStandings() end
+        checkAllFinished()
+        return 0
+    end
+    local perCp = math.max(5, math.min(60, math.floor(tonumber(state.cut_penalty_sec) or 10)))
     local count = math.max(0, math.floor(tonumber(missing) or 0))
-    local amount = math.min(60, count * 10)
+    local amount = math.min(perCp * 6, count * perCp)
     if amount <= 0 then return 0 end
     p.penalty_sec = (p.penalty_sec or 0) + amount
     p.cut_penalties = (p.cut_penalties or 0) + amount
     p.cut_count = (p.cut_count or 0) + 1
-    logIncident(playerID, "cut", detail or "")
+    logIncident(playerID, "cut", text)
+    MP.TriggerClientEvent(playerID, "ke_fairness_violation",
+        string.format("cut|%d|%d|%d|penalty", p.cut_count, limit, amount))
+    if limit > 0 and p.cut_count >= limit then
+        p.disq = true
+        p.dq_reason = "cut_limit"
+        logIncident(playerID, "dq", "cut limit exceeded")
+        MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: превышен лимит срезов!", "Disqualified: track cut limit exceeded!"))
+        broadcast(string.format(T("%s дисквалифицирован за срезы трассы, нарушений: %d!", "%s was disqualified for track cuts, violations: %d!"), p.name, p.cut_count))
+        writeStateJson()
+        if sendStandings then sendStandings() end
+        checkAllFinished()
+    end
     return amount
 end
 
 local function recordDragViolation(playerID, p, detail)
+    if not p or p.disq then return false end
+    local mode = state.drag_mode or "penalty"
+    if mode == "off" then return false end
     if not allowAt(playerID, "ke_nodegrab", 1) then return false end
-    p.penalty_sec = (p.penalty_sec or 0) + 20
+    local penaltySec = math.max(5, math.min(120, math.floor(tonumber(state.drag_penalty_sec) or 20)))
+    local limit = math.max(0, math.min(10, math.floor(tonumber(state.drag_limit) or 3)))
+    local text = detail or "nodegrabber drag"
     p.drag_violations = (p.drag_violations or 0) + 1
     local count = p.drag_violations
-    logIncident(playerID, "drag", detail or "nodegrabber drag")
-    if count >= 3 then
+    logIncident(playerID, "drag", text)
+    if mode == "disq" then
+        MP.TriggerClientEvent(playerID, "ke_fairness_violation",
+            string.format("drag|%d|%d|0|disq", count, limit))
         p.disq = true
         p.dq_reason = "nodegrabber_drag"
-        logIncident(playerID, "dq", "nodegrabber drag limit exceeded")
-        MP.TriggerClientEvent(playerID, "ke_penalty", T("Перетягивание машины (Ctrl)! Штраф +20 сек", "Pulling the car (Ctrl)! +20 sec penalty"))
+        logIncident(playerID, "dq", "nodegrabber drag disqualification")
         MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: перетягивание машины (Ctrl)!", "Disqualified: pulling the car (Ctrl)!"))
         broadcast(string.format(T("%s дисквалифицирован за перетягивание машины (Ctrl), нарушений: %d!", "%s was disqualified for pulling the car (Ctrl), violations: %d!"), p.name, count))
         writeStateJson()
@@ -3634,8 +3721,24 @@ local function recordDragViolation(playerID, p, detail)
         checkAllFinished()
         return true
     end
-    MP.TriggerClientEvent(playerID, "ke_penalty", T("Перетягивание машины (Ctrl)! Штраф +20 сек", "Pulling the car (Ctrl)! +20 sec penalty"))
-    broadcast(string.format(T("%s тянет машину через Ctrl! Штраф +20 сек (всего штраф: +%dс, нарушение %d/3)", "%s is pulling the car with Ctrl! +20 sec penalty (total penalty: +%d s, violation %d/3)"), p.name, p.penalty_sec, count))
+    p.penalty_sec = (p.penalty_sec or 0) + penaltySec
+    MP.TriggerClientEvent(playerID, "ke_fairness_violation",
+        string.format("drag|%d|%d|%d|penalty", count, limit, penaltySec))
+    local limitText = limit > 0 and string.format("%d/%d", count, limit) or tostring(count)
+    if limit > 0 and count >= limit then
+        p.disq = true
+        p.dq_reason = "nodegrabber_drag"
+        logIncident(playerID, "dq", "nodegrabber drag limit exceeded")
+        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Перетягивание машины (Ctrl)! Штраф +%d сек", "Pulling the car (Ctrl)! +%d sec penalty"), penaltySec))
+        MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: перетягивание машины (Ctrl)!", "Disqualified: pulling the car (Ctrl)!"))
+        broadcast(string.format(T("%s дисквалифицирован за перетягивание машины (Ctrl), нарушений: %d!", "%s was disqualified for pulling the car (Ctrl), violations: %d!"), p.name, count))
+        writeStateJson()
+        if sendStandings then sendStandings() end
+        checkAllFinished()
+        return true
+    end
+    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Перетягивание машины (Ctrl)! Штраф +%d сек", "Pulling the car (Ctrl)! +%d sec penalty"), penaltySec))
+    broadcast(string.format(T("%s тянет машину через Ctrl! Штраф +%d сек (всего штраф: +%dс, нарушение %s)", "%s is pulling the car with Ctrl! +%d sec penalty (total penalty: +%d s, violation %s)"), p.name, penaltySec, p.penalty_sec, limitText))
     writeStateJson()
     return true
 end
@@ -3666,7 +3769,8 @@ function ke_onPosUpdate(playerID, data)
             local drop = prev - d
             local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
                 or state.mode == "derby" or state.race_format == "derby"
-            if not protected and drop > math.max(100, dt * 150) then
+            if not protected and drop > math.max(100, dt * 150)
+                and (state.drag_mode or "penalty") ~= "off" then
                 -- A forward teleport/pull along the route is not accepted as
                 -- progress; keep the old distance and punish it as a drag.
                 p.last_pos_at = now
@@ -3676,6 +3780,25 @@ function ke_onPosUpdate(playerID, data)
         end
         p.dist = d
         p.last_pos_at = now
+    end
+end
+
+function ke_onOffroute(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    if not allowAt(playerID, "ke_offroute", 3) then return end
+    local payload = tostring(data or ""):gsub("[\r\n\t]", " "):sub(1, 80)
+    local detail = "offroute shortcut" .. (payload ~= "" and (" " .. payload) or "")
+    if cutPenaltyAllowed() then
+        local amount = applyCutPenalty(playerID, p, 1, detail)
+        if amount and amount > 0 and not p.disq then
+            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез вне трассы! Штраф +%d сек", "Off-route shortcut! +%d sec penalty"), amount))
+            broadcast(string.format(T("%s срезал вне трассы! Штраф +%d сек (всего штраф: +%dс)", "%s cut off-route! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+        end
+        writeStateJson()
+    else
+        logIncident(playerID, "cut", detail)
     end
 end
 
@@ -3706,18 +3829,40 @@ function ke_onCheckpoint(playerID, data)
 
     local progress = tonumber(p.cp_progress) or 0
     if index <= progress then return end
+    local now = os.time()
     if index > progress + 1 then
         local detail = string.format("checkpoint %d/%d", progress, total)
         if cutPenaltyAllowed() then
             local skipped = index - progress - 1
             local amount = applyCutPenalty(playerID, p, skipped, detail)
-            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф +%d сек", "Checkpoint skipped! +%d sec penalty"), amount))
-            broadcast(string.format(T("%s пропустил чекпоинт! Штраф +%d сек (всего штраф: +%dс)", "%s skipped a checkpoint! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+            if amount and amount > 0 and not p.disq then
+                MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф +%d сек", "Checkpoint skipped! +%d sec penalty"), amount))
+                broadcast(string.format(T("%s пропустил чекпоинт! Штраф +%d сек (всего штраф: +%dс)", "%s skipped a checkpoint! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+            end
             writeStateJson()
         else
             logIncident(playerID, "cut", detail)
         end
+    elseif p.cp_last_at and p.cp_last_dist and p.dist then
+        local dt = now - p.cp_last_at
+        local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
+        local moved = p.cp_last_dist - p.dist
+        if not protected and dt > 0 and moved > 0 and moved / dt > 150 then
+            local detail = string.format("sector too fast %.0fm in %.0fs", moved, dt)
+            if cutPenaltyAllowed() then
+                local amount = applyCutPenalty(playerID, p, 1, detail)
+                if amount and amount > 0 and not p.disq then
+                    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Слишком быстрый участок! Штраф +%d сек", "Sector too fast! +%d sec penalty"), amount))
+                    broadcast(string.format(T("%s проскочил участок слишком быстро! Штраф +%d сек (всего штраф: +%dс)", "%s went through a sector too fast! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+                end
+                writeStateJson()
+            else
+                logIncident(playerID, "cut", detail)
+            end
+        end
     end
+    p.cp_last_at = now
+    p.cp_last_dist = p.dist
     p.cp_progress = index
     p.cp_total = total
     writeStateJson()
@@ -3738,8 +3883,10 @@ function ke_onCut(playerID, data)
     local detail = string.format("checkpoint %d/%d", passed, total)
     if cutPenaltyAllowed() then
         local amount = applyCutPenalty(playerID, p, missing, detail)
-        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез трассы! Штраф +%d сек", "Track cut! +%d sec penalty"), amount))
-        broadcast(string.format(T("%s срезал трассу (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s cut the track (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, passed, total, amount, p.penalty_sec))
+        if amount and amount > 0 and not p.disq then
+            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез трассы! Штраф +%d сек", "Track cut! +%d sec penalty"), amount))
+            broadcast(string.format(T("%s срезал трассу (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s cut the track (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, passed, total, amount, p.penalty_sec))
+        end
         writeStateJson()
     else
         logIncident(playerID, "cut", detail)
@@ -3771,15 +3918,21 @@ function ke_onArrived(playerID, data)
         local total = p.cp_total
         local missing = total - progress
         local detail = string.format("checkpoint %d/%d", progress, total)
+        local cutMode = state.cut_mode or "penalty"
         if allowAt(playerID, "ke_cut", 2) then
             local amount = applyCutPenalty(playerID, p, missing, detail)
-            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф +%d сек", "Finish without checkpoints! +%d sec penalty"), amount))
-            broadcast(string.format(T("%s попытался финишировать без чекпоинтов (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s tried to finish without checkpoints (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, progress, total, amount, p.penalty_sec))
+            if amount and amount > 0 and not p.disq then
+                MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф +%d сек", "Finish without checkpoints! +%d sec penalty"), amount))
+                broadcast(string.format(T("%s попытался финишировать без чекпоинтов (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s tried to finish without checkpoints (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, progress, total, amount, p.penalty_sec))
+            end
         end
-        MP.SendChatMessage(playerID, string.format(
-            T("Финиш отклонён: не пройдены чекпоинты (%d/%d)", "Finish rejected: checkpoints not passed (%d/%d)"), progress, total))
+        if cutMode ~= "off" then
+            MP.SendChatMessage(playerID, string.format(
+                T("Финиш отклонён: не пройдены чекпоинты (%d/%d)", "Finish rejected: checkpoints not passed (%d/%d)"), progress, total))
+            writeStateJson()
+            return
+        end
         writeStateJson()
-        return
     end
 
     if state.mode == "derby" then
@@ -5134,6 +5287,48 @@ local function processCommandLine(line)
             broadcast(T("Язык сервера: русский.", "Server language: English."))
             writeStateJson()
         end
+    elseif line:match("^SET_CUT_MODE|(%a+)$") then
+        local cm = line:match("^SET_CUT_MODE|(%a+)$")
+        if cm == "off" or cm == "penalty" or cm == "disq" then
+            state.cut_mode = cm
+            ke_broadcastFairnessConfig(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_CUT_PENALTY|(%-?%d+)$") then
+        local n = tonumber(line:match("^SET_CUT_PENALTY|(%-?%d+)$"))
+        if n then
+            state.cut_penalty_sec = math.max(5, math.min(60, math.floor(n)))
+            ke_broadcastFairnessConfig(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_CUT_LIMIT|(%-?%d+)$") then
+        local n = tonumber(line:match("^SET_CUT_LIMIT|(%-?%d+)$"))
+        if n then
+            state.cut_limit = math.max(0, math.min(10, math.floor(n)))
+            ke_broadcastFairnessConfig(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_DRAG_MODE|(%a+)$") then
+        local dm = line:match("^SET_DRAG_MODE|(%a+)$")
+        if dm == "off" or dm == "penalty" or dm == "disq" then
+            state.drag_mode = dm
+            ke_broadcastFairnessConfig(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_DRAG_PENALTY|(%-?%d+)$") then
+        local n = tonumber(line:match("^SET_DRAG_PENALTY|(%-?%d+)$"))
+        if n then
+            state.drag_penalty_sec = math.max(5, math.min(120, math.floor(n)))
+            ke_broadcastFairnessConfig(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_DRAG_LIMIT|(%-?%d+)$") then
+        local n = tonumber(line:match("^SET_DRAG_LIMIT|(%-?%d+)$"))
+        if n then
+            state.drag_limit = math.max(0, math.min(10, math.floor(n)))
+            ke_broadcastFairnessConfig(-1)
+            writeStateJson()
+        end
     elseif line:match("^SET_READY_CHECK|[01]$") then
         local enabled = line:match("^SET_READY_CHECK|([01])$") == "1"
         if state.phase == "ready" then
@@ -5879,6 +6074,8 @@ function ke_onInit()
     MP.RegisterEvent("ke_cp_total", "ke_onCpTotal")
     MP.RegisterEvent("ke_nodegrab", "ke_onNodegrab")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
+    MP.RegisterEvent("ke_offroute", "ke_onOffroute")
+    MP.RegisterEvent("ke_fairness_req", "ke_onFairnessReq")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")
     MP.RegisterEvent("ke_tick", "ke_onTick")

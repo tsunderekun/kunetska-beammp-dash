@@ -34,7 +34,7 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 2. Copies the dashboard to `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, templates, static files (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` and previews), `vendor/tomli` for Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` and `scripts/verify_ui.py`.
 3. Creates a virtual environment with `--system-site-packages` so the system `python3-pam` is visible, then installs the dependencies.
 4. Copies the server mod to `Resources/Server/KunetskaEvents/`: `main.lua` and `modules.json`. The installer does not create `modules.runtime`: the dashboard writes it.
-5. Builds the client zip from `scripts`, `lua`, `art`, `ui` and `settings` into `Resources/Client/KunetskaEvents.zip`. No audio is bundled. A separate `KunetskaMusic.zip` is built by the dashboard when tracks are uploaded.
+5. Builds the client zip from `scripts`, `lua`, `art`, `ui` and `settings` into `Resources/Client/KunetskaEvents.zip`. No audio is bundled. A separate `KunetskaMusic.zip` is built by the dashboard when tracks are uploaded. If prebuilt `KunetskaWinter*.zip` files are present in `plugins/client/winter/`, the installer copies them to `Resources/Client/` and removes the old `KunetskaWinterMods.zip` and stale `KunetskaWinterMod_*.zip`; these packs are not stored in git and are built locally with `scripts/build_winter_packs.py` (see `plugins/client/winter/README.md`).
 6. Adds a sudoers rule for `systemctl start`, `stop` and `restart` on the BeamMP service.
 7. Creates and starts `beammp-dashboard.service`.
 
@@ -69,6 +69,7 @@ The installer copies code over the old directory and does not delete accumulated
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | bans and whitelist, managed by the panel |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | generated music client mod, rebuilt from the audio manifest |
+| `BEAMMP_DIR/Resources/Client/KunetskaWinter*.zip` | winter config packs, built locally and not committed to git |
 
 `modules.runtime` is a simple projection of `modules.json` for Lua. If the file is missing, the server treats every module as enabled. You do not need to edit it by hand: a toggle in the dashboard rewrites the file together with the manifest.
 
@@ -139,7 +140,7 @@ The from-scratch installer reads a few more variables:
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.1.59
+git checkout v1.1.60
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```

@@ -20,7 +20,8 @@ RUN export HTTP_PROXY HTTPS_PROXY NO_PROXY; python3 -m venv --system-site-packag
 COPY plugins/client/KunetskaEvents /tmp/client
 COPY plugins/server/KunetskaEvents/main.lua plugins/server/KunetskaEvents/modules.json /opt/beammp-seed/Resources/Server/KunetskaEvents/
 RUN mkdir -p /opt/beammp-seed/Resources/Client /opt/beammp && cd /tmp/client && zip -rq /opt/beammp-seed/Resources/Client/KunetskaEvents.zip scripts lua art ui settings && rm -rf /tmp/client
-COPY plugins/client/winter/*.zip /opt/beammp-seed/Resources/Client/
+COPY plugins/client/winter/ /tmp/winter/
+RUN for z in /tmp/winter/*.zip; do if [ -f "$z" ]; then cp "$z" /opt/beammp-seed/Resources/Client/; fi; done; rm -rf /tmp/winter
 COPY deploy/docker/supervisord.conf /etc/supervisor/conf.d/beammp.conf
 COPY deploy/docker/entrypoint.sh /usr/local/bin/beammp-entrypoint
 RUN chmod 755 /usr/local/bin/beammp-entrypoint

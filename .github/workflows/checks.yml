@@ -16,7 +16,13 @@ jobs:
       - run: pip install -r dashboard/requirements.txt lupa luaparser
       - run: python scripts/check_lua_limits.py
       - run: python -m unittest discover -s scripts/tests -v
-      - run: python -m py_compile dashboard/*.py
+      - run: python -m py_compile dashboard/*.py scripts/build_winter_packs.py
+      - name: No generated winter packs in git
+        run: |
+          if git ls-files 'plugins/client/winter/*.zip' | grep -q .; then
+            echo 'Generated winter packs must not be committed; build them locally or keep them on the server.'
+            exit 1
+          fi
       - name: Validate JSON
         run: |
           python -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in glob.glob('dashboard/static/i18n/*.json') + ['plugins/server/KunetskaEvents/modules.json']]"
@@ -28,5 +34,6 @@ jobs:
           node --check /tmp/kunetska-inline.js
       - name: Validate Docker files
         run: |
+          bash -n deploy/install.sh
           sh -n deploy/docker/entrypoint.sh
           docker compose -f deploy/docker/docker-compose.yml config -q

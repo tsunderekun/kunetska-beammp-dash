@@ -109,6 +109,16 @@ local function event_count(name)
   return n
 end
 
+local function event_data(name, pid)
+  local last = nil
+  for _, ev in ipairs(events) do
+    if ev.event == name and (pid == nil or ev.pid == pid) then
+      last = tostring(ev.data or "")
+    end
+  end
+  return last
+end
+
 local function incident_count(kind)
   local n = 0
   for line in read_file(runtime .. "events.ndjson"):gmatch("[^\n]+") do
@@ -135,7 +145,7 @@ local function set_world(ids)
   end
 end
 
-local function write_settings(format, checkpoints)
+local function write_settings(format, checkpoints, extra)
   local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
   f:write(
     "language=ru\n"
@@ -153,6 +163,7 @@ local function write_settings(format, checkpoints)
     .. "powerup_mode=off\n"
     .. "balance_enabled=0\n"
     .. "finish_radius=15\n"
+    .. (extra or "")
   )
   f:close()
 end
@@ -178,10 +189,10 @@ local function stop_race()
   end
 end
 
-local function setup(format, checkpoints, ids)
+local function setup(format, checkpoints, ids, extra)
   stop_race()
   set_world(ids or { 0 })
-  write_settings(format, checkpoints)
+  write_settings(format, checkpoints, extra)
   send_cmd("SET_RACE_FORMAT|" .. format)
   os.remove(runtime .. "events.ndjson")
   reset_logs()
@@ -500,6 +511,407 @@ ke_onCheckpoint(0, "3|5")
 report("rally_gets_cut_penalty",
   rallyOk and part_num(0, "penalty_sec") == 20 and incident_count("cut") == 1,
   "racing=" .. tostring(rallyOk) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 9. Fairness settings: defaults, settings.txt, commands and config request.
+-- ---------------------------------------------------------------------------
+start_sprint_race("sprint", true)
+reset_logs()
+ke_onFairnessReq(0, "")
+report("fairness_config_defaults_request",
+  event_count("ke_fairness_config") == 1
+    and event_data("ke_fairness_config", 0) == "penalty|10|3|penalty|20|3",
+  tostring(event_data("ke_fairness_config", 0)))
+reset_logs()
+ke_onFairnessReq(99, "")
+report("fairness_config_req_rejects_offline", event_count("ke_fairness_config") == 0,
+  "events=" .. tostring(event_count("ke_fairness_config")))
+stop_race()
+
+setup("sprint", true, nil,
+  "cut_mode=off\ncut_penalty_sec=25\ncut_limit=2\ndrag_mode=disq\ndrag_penalty_sec=35\ndrag_limit=4\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local customOk = to_racing()
+reset_logs()
+ke_onFairnessReq(0, "")
+report("fairness_settings_loaded",
+  customOk and event_data("ke_fairness_config", 0) == "off|25|2|disq|35|4",
+  tostring(event_data("ke_fairness_config", 0)))
+stop_race()
+
+setup("sprint", true, nil,
+  "cut_mode=penalty\ncut_penalty_sec=999\ncut_limit=99\ndrag_mode=penalty\ndrag_penalty_sec=1\ndrag_limit=-5\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local clampOk = to_racing()
+reset_logs()
+ke_onFairnessReq(0, "")
+report("fairness_settings_clamped",
+  clampOk and event_data("ke_fairness_config", 0) == "penalty|60|10|penalty|5|0",
+  tostring(event_data("ke_fairness_config", 0)))
+stop_race()
+
+start_sprint_race("sprint", false)
+reset_logs()
+send_cmd("SET_CUT_MODE|disq")
+local cmd1 = event_data("ke_fairness_config", -1)
+send_cmd("SET_CUT_PENALTY|999")
+local cmd2 = event_data("ke_fairness_config", -1)
+send_cmd("SET_CUT_PENALTY|1")
+local cmd3 = event_data("ke_fairness_config", -1)
+send_cmd("SET_CUT_LIMIT|99")
+local cmd4 = event_data("ke_fairness_config", -1)
+send_cmd("SET_CUT_LIMIT|0")
+local cmd5 = event_data("ke_fairness_config", -1)
+send_cmd("SET_CUT_MODE|bogus")
+local cmd6 = event_data("ke_fairness_config", -1)
+report("fairness_commands_cut",
+  cmd1 == "disq|10|3|penalty|20|3" and cmd2 == "disq|60|3|penalty|20|3"
+    and cmd3 == "disq|5|3|penalty|20|3" and cmd4 == "disq|5|10|penalty|20|3"
+    and cmd5 == "disq|5|0|penalty|20|3" and cmd6 == "disq|5|0|penalty|20|3",
+  tostring(cmd1) .. " / " .. tostring(cmd2) .. " / " .. tostring(cmd3) .. " / "
+    .. tostring(cmd4) .. " / " .. tostring(cmd5) .. " / " .. tostring(cmd6))
+send_cmd("SET_DRAG_MODE|off")
+local cmd7 = event_data("ke_fairness_config", -1)
+send_cmd("SET_DRAG_PENALTY|500")
+local cmd8 = event_data("ke_fairness_config", -1)
+send_cmd("SET_DRAG_PENALTY|0")
+local cmd9 = event_data("ke_fairness_config", -1)
+send_cmd("SET_DRAG_LIMIT|99")
+local cmd10 = event_data("ke_fairness_config", -1)
+send_cmd("SET_DRAG_LIMIT|0")
+local cmd11 = event_data("ke_fairness_config", -1)
+report("fairness_commands_drag",
+  cmd7 == "disq|5|0|off|20|3" and cmd8 == "disq|5|0|off|120|3"
+    and cmd9 == "disq|5|0|off|5|3" and cmd10 == "disq|5|0|off|5|10"
+    and cmd11 == "disq|5|0|off|5|0",
+  tostring(cmd7) .. " / " .. tostring(cmd8) .. " / " .. tostring(cmd9) .. " / "
+    .. tostring(cmd10) .. " / " .. tostring(cmd11))
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 10. Cut modes: off, custom penalty/limit DQ, disq immediate.
+-- ---------------------------------------------------------------------------
+setup("sprint", true, nil, "cut_mode=off\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local offRaceOk = to_racing()
+advance(6)
+ke_onCpTotal(0, "4")
+ke_onCheckpoint(0, "1|4")
+reset_logs()
+ke_onArrived(0, "")
+report("cut_off_finish_allowed_no_penalty",
+  offRaceOk and part_bool(0, "finished") and part_num(0, "penalty_sec") == 0
+    and not part_bool(0, "disq") and incident_count("cut") == 1
+    and incident_has("checkpoint 1/4") and event_count("ke_penalty") == 0
+    and event_count("ke_disq") == 0,
+  "finished=" .. tostring(part_bool(0, "finished")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=off\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local offGapOk = to_racing()
+reset_logs()
+ke_onCheckpoint(0, "3|4")
+report("cut_off_gap_logs_only",
+  offGapOk and part_num(0, "penalty_sec") == 0 and part_num(0, "cut_count") == 0
+    and part_num(0, "cp_progress") == 3 and incident_count("cut") == 1
+    and event_count("ke_penalty") == 0 and not part_bool(0, "disq"),
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=penalty\ncut_penalty_sec=25\ncut_limit=2\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local customCutOk = to_racing()
+reset_logs()
+ke_onCut(0, "2|3")
+local firstCustomPen = part_num(0, "penalty_sec")
+local firstCustomViolation = event_data("ke_fairness_violation", 0)
+local firstCustomDisq = part_bool(0, "disq")
+advance(2)
+ke_onCut(0, "2|3")
+report("cut_custom_penalty_limit_dq",
+  customCutOk and firstCustomPen == 50 and firstCustomViolation == "cut|1|2|50|penalty"
+    and not firstCustomDisq and part_num(0, "penalty_sec") == 100
+    and part_num(0, "cut_count") == 2 and incident_count("cut") == 2
+    and event_count("ke_fairness_violation") == 2
+    and event_data("ke_fairness_violation", 0) == "cut|2|2|50|penalty"
+    and incident_count("dq") == 1 and incident_has("cut limit exceeded")
+    and part_bool(0, "disq") and event_count("ke_disq") == 1,
+  "first=" .. tostring(firstCustomPen) .. " violation=" .. tostring(firstCustomViolation)
+    .. " pen=" .. tostring(part_num(0, "penalty_sec")) .. " dq=" .. tostring(incident_count("dq")))
+advance(2)
+reset_logs()
+ke_onCut(0, "2|3")
+report("cut_disq_blocks_more_penalties",
+  part_num(0, "penalty_sec") == 100 and part_num(0, "cut_count") == 2
+    and incident_count("cut") == 2 and event_count("ke_penalty") == 0,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=penalty\ncut_penalty_sec=25\ncut_limit=3\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local capOk = to_racing()
+reset_logs()
+ke_onCut(0, "1|12")
+report("cut_penalty_custom_cap",
+  capOk and part_num(0, "penalty_sec") == 150 and part_num(0, "cut_penalties") == 150
+    and part_num(0, "cut_count") == 1
+    and event_data("ke_fairness_violation", 0) == "cut|1|3|150|penalty",
+  tostring(part_num(0, "penalty_sec")))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=disq\ncut_limit=5\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local disqCutOk = to_racing()
+reset_logs()
+ke_onCut(0, "2|4")
+report("cut_disq_mode_immediate",
+  disqCutOk and part_bool(0, "disq") and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 1 and incident_count("cut") == 1
+    and incident_count("dq") == 1 and incident_has("cut disqualification")
+    and event_data("ke_fairness_violation", 0) == "cut|1|5|0|disq"
+    and event_count("ke_disq") == 1,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " dq=" .. tostring(incident_count("dq"))
+    .. " violation=" .. tostring(event_data("ke_fairness_violation", 0)))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=disq\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local disqGapOk = to_racing()
+reset_logs()
+ke_onCpTotal(0, "8")
+ke_onCheckpoint(0, "8|8")
+report("cut_disq_mode_checkpoint_gap",
+  disqGapOk and part_bool(0, "disq") and part_num(0, "cut_count") == 1
+    and incident_count("cut") == 1 and incident_has("checkpoint 0/8")
+    and incident_has("cut disqualification") and event_count("ke_disq") == 1,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 11. Sector too fast between checkpoints (min speed / teleport detection).
+-- ---------------------------------------------------------------------------
+local function sector_setup(extra)
+  setup("sprint", true, nil, extra)
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
+  local ok = to_racing()
+  advance(13)
+  ke_onCpTotal(0, "5")
+  ke_onPosUpdate(0, "1000.0")
+  ke_onCheckpoint(0, "1|5")
+  ke_onPosUpdate(0, "910.0")
+  ke_onPosUpdate(0, "820.0")
+  advance(1)
+  return ok
+end
+
+local sectorOk = sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n")
+reset_logs()
+ke_onCheckpoint(0, "2|5")
+report("sector_too_fast_penalty",
+  sectorOk and part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and part_num(0, "cut_penalties") == 10 and part_num(0, "cp_progress") == 2
+    and incident_count("cut") == 1 and incident_has("sector too fast 180m in 1s")
+    and event_data("ke_fairness_violation", 0) == "cut|1|3|10|penalty"
+    and event_count("ke_penalty") == 1,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+sector_setup("cut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n")
+reset_logs()
+ke_onCheckpoint(0, "3|5")
+report("sector_gap_priority_single_violation",
+  part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and incident_count("cut") == 1 and incident_has("checkpoint 1/5")
+    and not incident_has("sector too fast"),
+  "cut=" .. tostring(incident_count("cut")) .. " has_sector=" .. tostring(incident_has("sector too fast")))
+stop_race()
+
+local sectorDisqOk = sector_setup("cut_mode=disq\n")
+reset_logs()
+ke_onCheckpoint(0, "2|5")
+report("sector_too_fast_disq",
+  sectorDisqOk and part_bool(0, "disq") and part_num(0, "cut_count") == 1
+    and part_num(0, "penalty_sec") == 0 and incident_count("cut") == 1
+    and incident_has("sector too fast") and incident_has("cut disqualification")
+    and event_count("ke_disq") == 1,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+local sectorOffOk = sector_setup("cut_mode=off\n")
+reset_logs()
+ke_onCheckpoint(0, "2|5")
+report("sector_too_fast_off",
+  sectorOffOk and not part_bool(0, "disq") and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0 and incident_count("cut") == 1
+    and incident_has("sector too fast") and event_count("ke_penalty") == 0
+    and event_count("ke_disq") == 0,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 12. Off-route shortcut event ke_offroute.
+-- ---------------------------------------------------------------------------
+start_sprint_race("sprint", true)
+reset_logs()
+ke_onOffroute(0, "150|55")
+report("offroute_penalty_and_detail",
+  part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and part_num(0, "cut_penalties") == 10 and incident_count("cut") == 1
+    and incident_has("offroute shortcut 150|55")
+    and event_data("ke_fairness_violation", 0) == "cut|1|3|10|penalty"
+    and event_count("ke_penalty") == 1 and not part_bool(0, "disq"),
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " violation="
+    .. tostring(event_data("ke_fairness_violation", 0)))
+ke_onOffroute(0, "160|55")
+report("offroute_throttled",
+  part_num(0, "penalty_sec") == 10 and part_num(0, "cut_count") == 1
+    and incident_count("cut") == 1,
+  "pen=" .. tostring(part_num(0, "penalty_sec")))
+advance(3)
+ke_onOffroute(0, "170|55")
+report("offroute_repeats_after_throttle",
+  part_num(0, "penalty_sec") == 20 and part_num(0, "cut_count") == 2
+    and incident_count("cut") == 2 and event_data("ke_fairness_violation", 0) == "cut|2|3|10|penalty",
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=off\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local offRouteOk = to_racing()
+reset_logs()
+ke_onOffroute(0, "100|50")
+report("offroute_off_mode_logs_only",
+  offRouteOk and part_num(0, "penalty_sec") == 0 and part_num(0, "cut_count") == 0
+    and not part_bool(0, "disq") and incident_count("cut") == 1
+    and incident_has("offroute shortcut 100|50")
+    and event_count("ke_penalty") == 0 and event_count("ke_fairness_violation") == 0,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+setup("sprint", true, nil, "cut_mode=disq\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local disqRouteOk = to_racing()
+reset_logs()
+ke_onOffroute(0, "100|50")
+report("offroute_disq_mode",
+  disqRouteOk and part_bool(0, "disq") and part_num(0, "penalty_sec") == 0
+    and incident_count("cut") == 1 and incident_count("dq") == 1
+    and event_data("ke_fairness_violation", 0) == "cut|1|3|0|disq"
+    and event_count("ke_disq") == 1,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " violation="
+    .. tostring(event_data("ke_fairness_violation", 0)))
+stop_race()
+
+setup("sprint", true)
+reset_logs()
+ke_onOffroute(0, "100|50")
+report("offroute_ignored_outside_racing",
+  incident_count("cut") == 0 and event_count("ke_penalty") == 0,
+  "cut=" .. tostring(incident_count("cut")))
+
+-- ---------------------------------------------------------------------------
+-- 13. Drag modes: off, disq, custom penalty/limit, limit 0.
+-- ---------------------------------------------------------------------------
+setup("sprint", false, nil, "drag_mode=off\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local dragOffOk = to_racing()
+advance(2)
+reset_logs()
+ke_onNodegrab(0, "2.0")
+report("drag_off_nodegrab_ignored",
+  dragOffOk and part_num(0, "penalty_sec") == 0 and part_num(0, "drag_violations") == 0
+    and incident_count("drag") == 0 and not part_bool(0, "disq")
+    and event_count("ke_penalty") == 0 and event_count("ke_fairness_violation") == 0,
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " drag=" .. tostring(incident_count("drag")))
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("drag_off_route_jump_accepted",
+  part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "drag_violations") == 0 and incident_count("drag") == 0,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
+stop_race()
+
+setup("sprint", false, nil, "drag_mode=disq\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local dragDisqOk = to_racing()
+advance(2)
+reset_logs()
+ke_onNodegrab(0, "2.5")
+report("drag_disq_mode_immediate",
+  dragDisqOk and part_bool(0, "disq") and part_num(0, "penalty_sec") == 0
+    and part_num(0, "drag_violations") == 1 and incident_count("drag") == 1
+    and incident_count("dq") == 1 and incident_has("nodegrabber drag disqualification")
+    and event_data("ke_fairness_violation", 0) == "drag|1|3|0|disq"
+    and event_count("ke_disq") == 1,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " dq=" .. tostring(incident_count("dq")))
+stop_race()
+
+setup("sprint", false, nil, "drag_mode=disq\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local dragJumpDisqOk = to_racing()
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("drag_disq_route_jump",
+  dragJumpDisqOk and part_bool(0, "disq") and part_num(0, "dist") == 480
+    and part_num(0, "drag_violations") == 1 and incident_count("drag") == 1
+    and incident_has("route jump -380m") and incident_count("dq") == 1
+    and event_count("ke_disq") == 1,
+  "disq=" .. tostring(part_bool(0, "disq")) .. " dist=" .. tostring(part_num(0, "dist")))
+stop_race()
+
+setup("sprint", false, nil, "drag_mode=penalty\ndrag_penalty_sec=35\ndrag_limit=2\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local dragCustomOk = to_racing()
+advance(2)
+reset_logs()
+ke_onNodegrab(0, "1.0")
+local firstDragPen = part_num(0, "penalty_sec")
+local firstDragViolation = event_data("ke_fairness_violation", 0)
+advance(1)
+ke_onNodegrab(0, "1.0")
+report("drag_custom_penalty_limit_dq",
+  dragCustomOk and firstDragPen == 35 and firstDragViolation == "drag|1|2|35|penalty"
+    and part_num(0, "penalty_sec") == 70 and part_num(0, "drag_violations") == 2
+    and event_data("ke_fairness_violation", 0) == "drag|2|2|35|penalty"
+    and part_bool(0, "disq") and incident_count("dq") == 1
+    and incident_has("nodegrabber drag limit exceeded") and event_count("ke_disq") == 1,
+  "first=" .. tostring(firstDragPen) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " violation=" .. tostring(event_data("ke_fairness_violation", 0)))
+stop_race()
+
+setup("sprint", false, nil, "drag_mode=penalty\ndrag_penalty_sec=15\ndrag_limit=0\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local dragNoLimitOk = to_racing()
+advance(2)
+reset_logs()
+for i = 1, 4 do
+  ke_onNodegrab(0, "1.0")
+  advance(1)
+end
+report("drag_limit_zero_no_dq",
+  dragNoLimitOk and part_num(0, "penalty_sec") == 60 and part_num(0, "drag_violations") == 4
+    and not part_bool(0, "disq") and incident_count("dq") == 0
+    and incident_count("drag") == 4 and event_data("ke_fairness_violation", 0) == "drag|4|0|15|penalty",
+  "pen=" .. tostring(part_num(0, "penalty_sec")) .. " dq=" .. tostring(incident_count("dq")))
 stop_race()
 
 _G.results_text = table.concat(lines, "\n")

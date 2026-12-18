@@ -100,6 +100,7 @@ _G.log = nil
 local uiCommands = {}
 local uiLangs = {}
 local readyChecks = {}
+local fairnessViolations = {}
 _G.guihooks = {
   trigger = function(name, payload)
     if name == "KunetskaUiCommand" then
@@ -107,6 +108,8 @@ _G.guihooks = {
       uiLangs[#uiLangs + 1] = tostring(payload and payload.lang or "")
     elseif name == "KunetskaReadyCheck" then
       readyChecks[#readyChecks + 1] = payload
+    elseif name == "KunetskaFairnessViolation" then
+      fairnessViolations[#fairnessViolations + 1] = payload
     end
   end,
 }
@@ -872,6 +875,185 @@ if prepOk3 then
   report("nodegrab_not_sent_after_disq", countSent("ke_nodegrab") == 0,
     "sent=" .. countSent("ke_nodegrab"))
 end
+
+-- ---------------------------------------------------------------------------
+-- Fairness settings, violation HUD, off-mode nodegrab and off-route reports.
+-- ---------------------------------------------------------------------------
+local cfgDefault = M._fairnessCfg
+report("fairness_cfg_defaults",
+  cfgDefault and cfgDefault.cut_mode == "penalty" and cfgDefault.cut_penalty_sec == 10
+    and cfgDefault.cut_limit == 3 and cfgDefault.drag_mode == "penalty"
+    and cfgDefault.drag_penalty_sec == 20 and cfgDefault.drag_limit == 3,
+  tostring(cfgDefault and cfgDefault.cut_mode))
+
+M.ke_fairness_config("off|25|5|disq|45|7")
+local cfg1 = M._fairnessCfg
+report("fairness_cfg_parses",
+  cfg1.cut_mode == "off" and cfg1.cut_penalty_sec == 25 and cfg1.cut_limit == 5
+    and cfg1.drag_mode == "disq" and cfg1.drag_penalty_sec == 45 and cfg1.drag_limit == 7,
+  tostring(cfg1 and cfg1.cut_mode))
+
+M.ke_fairness_config("bogus|999|99|bogus|999|99")
+local cfg2 = M._fairnessCfg
+report("fairness_cfg_clamps_and_defaults",
+  cfg2.cut_mode == "penalty" and cfg2.cut_penalty_sec == 60 and cfg2.cut_limit == 10
+    and cfg2.drag_mode == "penalty" and cfg2.drag_penalty_sec == 120 and cfg2.drag_limit == 10,
+  tostring(cfg2 and cfg2.cut_penalty_sec))
+
+M.ke_fairness_config("")
+local cfg3 = M._fairnessCfg
+report("fairness_cfg_empty_resets_defaults",
+  cfg3.cut_mode == "penalty" and cfg3.cut_penalty_sec == 10 and cfg3.cut_limit == 3
+    and cfg3.drag_mode == "penalty" and cfg3.drag_penalty_sec == 20 and cfg3.drag_limit == 3,
+  tostring(cfg3 and cfg3.cut_mode))
+
+fairnessViolations = {}
+M.ke_fairness_violation("cut|2|3|10|penalty")
+local fv = fairnessViolations[#fairnessViolations]
+report("fairness_violation_hud_parse_emit",
+  fv ~= nil and fv.kind == "cut" and fv.count == 2 and fv.limit == 3
+    and fv.penalty_sec == 10 and fv.mode == "penalty"
+    and M._fairnessViolationHud.kind == "cut" and M._fairnessViolationHud.count == 2,
+  tostring(fv and fv.kind) .. "/" .. tostring(fv and fv.count))
+
+fairnessViolations = {}
+ke_fairnessViolationHudReady()
+local fvReady = fairnessViolations[#fairnessViolations]
+report("fairness_violation_hud_ready",
+  fvReady ~= nil and fvReady.kind == "cut" and fvReady.count == 2 and fvReady.limit == 3
+    and fvReady.penalty_sec == 10 and fvReady.mode == "penalty",
+  tostring(fvReady and fvReady.kind))
+
+M.ke_fairness_violation("drag|1|0|20|disq")
+local fvDrag = fairnessViolations[#fairnessViolations]
+report("fairness_violation_hud_drag_disq",
+  fvDrag ~= nil and fvDrag.kind == "drag" and fvDrag.count == 1 and fvDrag.limit == 0
+    and fvDrag.penalty_sec == 20 and fvDrag.mode == "disq",
+  tostring(fvDrag and fvDrag.kind) .. "/" .. tostring(fvDrag and fvDrag.mode))
+
+sent = {}
+M._requestFairnessConfig()
+report("fairness_config_request_sent",
+  sent[1] ~= nil and sent[1].name == "ke_fairness_req",
+  tostring(sent[1] and sent[1].name))
+
+fairnessViolations = {}
+local prepCfgOk = prepareFairnessRace()
+report("fairness_prepare_requests_config_and_resets_hud",
+  prepCfgOk and countSent("ke_fairness_req") == 1
+    and fairnessViolations[#fairnessViolations] ~= nil
+    and fairnessViolations[#fairnessViolations].kind == "",
+  "req=" .. tostring(countSent("ke_fairness_req"))
+    .. " last=" .. tostring(fairnessViolations[#fairnessViolations]
+      and fairnessViolations[#fairnessViolations].kind))
+
+-- Nodegrab guard is disabled in drag_mode=off, and works in disq mode.
+local prepOff = prepareFairnessRace()
+if prepOff then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  M.ke_fairness_config("penalty|10|3|off|20|3")
+  sent = {}
+  be.nodeGrabber.released = 0
+  extensions.core_nodegrabberGamepad.state = { active = true, mouseActive = true, grabbing = true, vehId = 0 }
+  M.onUpdate(0.5)
+  report("nodegrab_off_mode_no_report_no_release",
+    countSent("ke_nodegrab") == 0 and be.nodeGrabber.released == 0,
+    "sent=" .. countSent("ke_nodegrab") .. " released=" .. tostring(be.nodeGrabber.released))
+  M.onUpdate(0.5)
+  report("nodegrab_off_mode_holds_ignored",
+    countSent("ke_nodegrab") == 0 and be.nodeGrabber.released == 0,
+    "released=" .. tostring(be.nodeGrabber.released))
+  M.ke_fairness_config("penalty|10|3|disq|20|3")
+  M.onUpdate(0.05)
+  M.onUpdate(0.25)
+  report("nodegrab_disq_mode_reports_and_releases",
+    countSent("ke_nodegrab") == 1 and be.nodeGrabber.released == 1,
+    "sent=" .. countSent("ke_nodegrab") .. " released=" .. tostring(be.nodeGrabber.released))
+  M.ke_fairness_config("penalty|10|3|penalty|20|3")
+  M.ke_stop("")
+end
+
+-- Off-route monitoring: 40m corridor, 3s warning, +120m progress report once.
+-- A route planner mock gives prepareFairnessRace a real 1000 m route.
+_G.core_groundMarkers = {
+  routePlanner = {
+    setRouteParams = function() end,
+    setupPathMulti = function(self, points)
+      local finish = points[2]
+      local path = {}
+      for i = 0, 20 do
+        path[#path + 1] = { pos = vec(0, (finish and finish.y or 1000) * i / 20, 0) }
+      end
+      self.path = path
+    end,
+  },
+}
+local prepRoute = prepareFairnessRace()
+if prepRoute then
+  M.ke_fairness_config("penalty|10|3|penalty|20|3")
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  sent = {}
+  M._clearOffRoute()
+  vehicle = makeFairVehicle(0, 10, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_on_route_no_report",
+    countSent("ke_offroute") == 0 and M._offRouteSince == nil
+      and (M._routeOffset or 999) < 40,
+    "off=" .. tostring(M._offRouteSince) .. " offset=" .. tostring(M._routeOffset))
+  vehicle = makeFairVehicle(60, 10, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_starts_state",
+    M._offRouteSince ~= nil and M._offRouteReported == false and countSent("ke_offroute") == 0,
+    "since=" .. tostring(M._offRouteSince) .. " reported=" .. tostring(M._offRouteReported))
+  vehicle = makeFairVehicle(60, 90, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_under_120_no_report",
+    countSent("ke_offroute") == 0 and M._offRouteReported == false,
+    "sent=" .. countSent("ke_offroute"))
+  M._offRouteSince = os.clock() - 4
+  vehicle = makeFairVehicle(60, 120, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_warns_after_3s", M._offRouteWarned == true,
+    "warned=" .. tostring(M._offRouteWarned))
+  vehicle = makeFairVehicle(60, 200, 0, 0, 1)
+  M.onUpdate(0.5)
+  local offMsg = nil
+  for _, item in ipairs(sent) do
+    if item.name == "ke_offroute" then offMsg = item end
+  end
+  local offAdv, offDist = nil, nil
+  if offMsg then offAdv, offDist = tostring(offMsg.data):match("^(%d+)|(%d+)$") end
+  report("offroute_reports_after_120",
+    countSent("ke_offroute") == 1 and M._offRouteReported == true
+      and offAdv ~= nil and tonumber(offAdv) >= 120 and tonumber(offDist) >= 40,
+    "sent=" .. countSent("ke_offroute") .. " data=" .. tostring(offMsg and offMsg.data))
+  vehicle = makeFairVehicle(60, 250, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_reports_once", countSent("ke_offroute") == 1,
+    "sent=" .. countSent("ke_offroute"))
+  vehicle = makeFairVehicle(0, 250, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_resets_on_return",
+    M._offRouteSince == nil and M._offRouteReported == nil and M._offRouteWarned == nil,
+    "since=" .. tostring(M._offRouteSince) .. " reported=" .. tostring(M._offRouteReported))
+  M.ke_fairness_config("off|10|3|penalty|20|3")
+  local beforeOff = countSent("ke_offroute")
+  vehicle = makeFairVehicle(60, 250, 0, 0, 1)
+  M.onUpdate(0.5)
+  vehicle = makeFairVehicle(60, 450, 0, 0, 1)
+  M.onUpdate(0.5)
+  report("offroute_not_reported_when_cut_off",
+    countSent("ke_offroute") == beforeOff and M._offRouteReported == false,
+    "sent=" .. countSent("ke_offroute") .. " reported=" .. tostring(M._offRouteReported))
+  M.ke_stop("")
+  report("offroute_reset_on_stop",
+    M._offRouteSince == nil and M._offRouteReported == nil and M._offRouteWarned == nil,
+    "since=" .. tostring(M._offRouteSince))
+  M.ke_fairness_config("penalty|10|3|penalty|20|3")
+end
+_G.core_groundMarkers = nil
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

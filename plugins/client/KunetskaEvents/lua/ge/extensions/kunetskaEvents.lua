@@ -5253,6 +5253,9 @@ local function onPrepare(rawData)
     -- recovery re-send) closes the vote window instead of leaving it on screen.
     if M._hideReadyCheck then M._hideReadyCheck() end
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
+    if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
+    if M._clearOffRoute then M._clearOffRoute() end
+    if M._requestFairnessConfig then M._requestFairnessConfig() end
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzhFilter)
     -- Fresh race: reset accumulated boost charges and drop stale balance state.
     M._balance = nil
@@ -5497,6 +5500,8 @@ local function onStop(reason)
     hideRaceIntro()
     pushRaceCountdown(nil, false)
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
+    if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
+    if M._clearOffRoute then M._clearOffRoute() end
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
     -- ke_stop ends any phase that could still own a ready-check panel.
@@ -5517,6 +5522,8 @@ local function onDisq(reason)
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
+    if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
+    if M._clearOffRoute then M._clearOffRoute() end
     if not localFinished then
         pushRaceResult(false)
     end
@@ -6213,6 +6220,13 @@ end
 -- Ctrl nodegrabber guard: during an active race, grabbing a node and holding
 -- or pulling the car is reported once per grab and the node is released.
 M._nodegrabTick = function(dt)
+    if M._fairnessCfg and M._fairnessCfg.drag_mode == "off" then
+        M._nodegrabActive = nil
+        M._nodegrabOrigin = nil
+        M._nodegrabReported = nil
+        M._nodegrabHeld = nil
+        return
+    end
     local eligible = raceActive and raceGoTime > 0 and not localFinished and not M._localDisq
     if not eligible then
         M._nodegrabActive = nil
@@ -6495,6 +6509,7 @@ function M.onUpdate(dt)
     elseif pos:distance(finishPos) <= finishRadius then
         clearMarkers()
         localFinished = true
+        if M._clearOffRoute then M._clearOffRoute() end
         finishFreeze = true
         M._finishFreezeUntil = os.clock() + 20
         setVehicleFreeze(true)
@@ -6519,6 +6534,7 @@ function M.onUpdate(dt)
     -- Report distance along the planned route, not straight-line. The server
     -- uses this for standings/leader order, so cutting corners no longer wins.
     local routeDist = nil
+    M._routeOffset = nil
     if racePath.route and #racePath.route >= 2 and racePath.len > 0 then
         local route = racePath.route
         local prevIdx = M._routeIdx or 2
@@ -6552,6 +6568,33 @@ function M.onUpdate(dt)
         end
         M._routeIdx = bestIdx
         routeDist = math.max(0, racePath.len - bestAt)
+        M._routeOffset = bestD
+        if freezeActive or pendingTeleport or localFinished or M._localDisq then
+            if M._clearOffRoute then M._clearOffRoute() end
+        elseif bestD > 40 then
+            if not M._offRouteSince then
+                M._offRouteSince = os.clock()
+                M._offRouteStartDist = routeDist
+                M._offRouteWarned = false
+                M._offRouteReported = false
+            end
+            if not M._offRouteWarned and os.clock() - M._offRouteSince >= 3 then
+                M._offRouteWarned = true
+                showToast(L("ВНЕ МАРШРУТА! Вернись на трассу.", "OFF ROUTE! Get back on the track."), L("Ты срезал или ушёл с трассы.", "You left the route."), "warning", 3)
+            end
+            local advanced = (M._offRouteStartDist or routeDist) - routeDist
+            if not M._offRouteReported and advanced >= 120
+                and (M._fairnessCfg.cut_mode or "penalty") ~= "off" then
+                M._offRouteReported = true
+                if TriggerServerEvent then
+                    TriggerServerEvent("ke_offroute", string.format("%.0f|%.0f", advanced, bestD))
+                end
+            end
+        elseif bestD <= 25 then
+            if M._clearOffRoute then M._clearOffRoute() end
+        end
+    else
+        if M._clearOffRoute then M._clearOffRoute() end
     end
     if routeDist == nil then routeDist = pos:distance(finishPos) end
 
@@ -6935,6 +6978,7 @@ function M.onClientStartMission()
         M._barrierPtsCache = nil
         M._blockedGraphCache = nil
         M._zCache = nil
+        if M._requestFairnessConfig then M._requestFairnessConfig() end
         local st = M._timeState
         if not st then return end
         st.synced, st.retries, st.retryAt = false, 0, 0
@@ -6967,6 +7011,8 @@ function M.onClientEndMission()
         pushRaceResult(false)
         if M._hideReadyCheck then M._hideReadyCheck() end
         if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
+        if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
+        if M._clearOffRoute then M._clearOffRoute() end
         if M._emitRaceProposal then M._emitRaceProposal(false) end
         stopRaceMusic()
         if M._stopMysterySound then M._stopMysterySound() end
@@ -7085,6 +7131,105 @@ function ke_fairnessResetHudReady()
     M._emitFairnessReset(state.resets, state.limit, state.action)
 end
 M.ke_fairnessResetHudReady = ke_fairnessResetHudReady
+
+-- ================= FAIRNESS CUT / DRAG SETTINGS =================
+-- ke_fairness_config payload is cut_mode|cut_penalty_sec|cut_limit|drag_mode|drag_penalty_sec|drag_limit.
+-- Defaults match the server when the event has not arrived yet.
+M._fairnessCfg = {
+    cut_mode = "penalty",
+    cut_penalty_sec = 10,
+    cut_limit = 3,
+    drag_mode = "penalty",
+    drag_penalty_sec = 20,
+    drag_limit = 3,
+}
+
+M._requestFairnessConfig = function()
+    if TriggerServerEvent then TriggerServerEvent("ke_fairness_req", "") end
+end
+
+M.ke_fairness_config = function(raw)
+    local cfg = {
+        cut_mode = "penalty",
+        cut_penalty_sec = 10,
+        cut_limit = 3,
+        drag_mode = "penalty",
+        drag_penalty_sec = 20,
+        drag_limit = 3,
+    }
+    if type(raw) == "string" and raw ~= "" then
+        local parts = {}
+        for token in (raw .. "|"):gmatch("([^|]*)|") do
+            parts[#parts + 1] = token:gsub("^%s+", ""):gsub("%s+$", "")
+        end
+        local cm = tostring(parts[1] or ""):lower()
+        if cm == "off" or cm == "penalty" or cm == "disq" then cfg.cut_mode = cm end
+        local n = tonumber(parts[2])
+        if n then cfg.cut_penalty_sec = math.max(5, math.min(60, math.floor(n))) end
+        n = tonumber(parts[3])
+        if n then cfg.cut_limit = math.max(0, math.min(10, math.floor(n))) end
+        local dm = tostring(parts[4] or ""):lower()
+        if dm == "off" or dm == "penalty" or dm == "disq" then cfg.drag_mode = dm end
+        n = tonumber(parts[5])
+        if n then cfg.drag_penalty_sec = math.max(5, math.min(120, math.floor(n))) end
+        n = tonumber(parts[6])
+        if n then cfg.drag_limit = math.max(0, math.min(10, math.floor(n))) end
+    end
+    M._fairnessCfg = cfg
+end
+
+-- ================= FAIRNESS VIOLATION HUD =================
+-- ke_fairness_violation payload is kind|count|limit|penalty_sec|mode.
+M._fairnessViolationHud = { kind = "", count = 0, limit = 0, penalty_sec = 0, mode = "" }
+
+M._emitFairnessViolation = function(kind, count, limit, penaltySec, mode)
+    local data = {
+        kind = tostring(kind or ""),
+        count = tonumber(count) or 0,
+        limit = tonumber(limit) or 0,
+        penalty_sec = tonumber(penaltySec) or 0,
+        mode = tostring(mode or ""),
+    }
+    M._fairnessViolationHud = data
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaFairnessViolation", data)
+        end
+    end)
+end
+
+M._clearFairnessViolationHud = function()
+    M._emitFairnessViolation("", 0, 0, 0, "")
+end
+
+M.ke_fairness_violation = function(raw)
+    if type(raw) ~= "string" then return end
+    local parts = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token:gsub("^%s+", ""):gsub("%s+$", "")
+    end
+    local kind = tostring(parts[1] or ""):lower()
+    if kind ~= "cut" and kind ~= "drag" then return end
+    local count = math.max(0, math.floor(tonumber(parts[2]) or 0))
+    local limit = math.max(0, math.min(10, math.floor(tonumber(parts[3]) or 0)))
+    local penalty = math.max(0, math.floor(tonumber(parts[4]) or 0))
+    local mode = tostring(parts[5] or "penalty"):lower()
+    if mode ~= "disq" then mode = "penalty" end
+    M._emitFairnessViolation(kind, count, limit, penalty, mode)
+end
+
+function ke_fairnessViolationHudReady()
+    local state = M._fairnessViolationHud
+    M._emitFairnessViolation(state.kind, state.count, state.limit, state.penalty_sec, state.mode)
+end
+M.ke_fairnessViolationHudReady = ke_fairnessViolationHudReady
+
+M._clearOffRoute = function()
+    M._offRouteSince = nil
+    M._offRouteStartDist = nil
+    M._offRouteWarned = nil
+    M._offRouteReported = nil
+end
 
 -- ================= READY-CHECK HUD =================
 -- ke_ready_check payload is race_id|deadline_epoch|ready_count|total|required.
@@ -7234,6 +7379,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
+        addSafeHandler("ke_fairness_config", M.ke_fairness_config)
+        addSafeHandler("ke_fairness_violation", M.ke_fairness_violation)
         addSafeHandler("ke_ready_check", M.ke_ready_check)
         addSafeHandler("ke_bots", M.ke_bots)
         addSafeHandler("ke_bot_state", M.ke_bot_state)
@@ -7244,6 +7391,7 @@ function M.onExtensionLoaded()
     end
     -- Request immediately; onUpdate retries until the server sync arrives.
     M._timeSyncTick(true)
+    M._requestFairnessConfig()
     -- A HUD mounted before this extension finished loading may still hold the
     -- no-op stubs; let it re-send the local language now.
     M._emitUiSync()

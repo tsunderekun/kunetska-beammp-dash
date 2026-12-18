@@ -38,11 +38,13 @@ current|total
 
 - `ke_cp_total`: принять в `countdown`/`racing`, только от участника; хранить `p.cp_total`.
 - `ke_cp`: принять только во время `racing`, только от участника; хранить `p.cp_progress`.
-  - `index == cp_progress + 1` — обновить прогресс.
-  - `index > cp_progress + 1` — пропущено `skipped = index - progress - 1`; записать `incident kind="cut"` с деталями `checkpoint <progress>/<total>`, начислить `+10 сек` за пропущенный чекпоинт (не больше `+60 сек` за событие), `ke_penalty` игроку и broadcast; обновить прогресс до `index`.
+  - `index == cp_progress + 1` — проверить сектор от предыдущего CP: если `moved / dt > 150 м/с` (и не grace/ignore), это `cut`-нарушение `sector too fast`; обновить прогресс и `cp_last_at`/`cp_last_dist`.
+  - `index > cp_progress + 1` — пропущено `skipped = index - progress - 1`; записать `incident kind="cut"` с деталями `checkpoint <progress>/<total>`, начислить штраф по настройкам; обновить прогресс до `index`.
   - `index <= cp_progress` — игнорировать дубль.
-- `ke_cut`: принять во время `racing` от участника, не finished/disq; `missing = total - (current - 1)`; throttle 2 сек (`allowAt(playerID, "ke_cut", 2)`); `incident cut`, штраф `min(60, missing * 10)` сек, `ke_penalty`, broadcast.
-- `ke_arrived`: если `state.checkpoints_enabled` и `cp_total > 0` и `cp_progress < cp_total` — отклонить финиш (не ставить `finished`, не запускать `finish_deadline`), начислить штраф за `missing` с тем же кулдауном 2 сек, отправить игроку сообщение «Финиш отклонён: не пройдены чекпоинты (X/Y)», записать `incident cut` (если кулдаун позволил), `writeStateJson`.
+- `ke_cut`: принять во время `racing` от участника, не finished/disq; `missing = total - (current - 1)`; throttle 2 сек (`allowAt(playerID, "ke_cut", 2)`); `incident cut`, штраф по настройкам.
+- `ke_offroute`: принять во время `racing` от участника, throttle 3 сек; `incident cut` detail `offroute shortcut <payload>`; штраф как за один пропущенный CP (или только инцидент при `cut_mode=off`).
+- `ke_arrived`: если `state.checkpoints_enabled` и `cp_total > 0` и `cp_progress < cp_total` — при `cut_mode != off` отклонить финиш (не ставить `finished`, не запускать `finish_deadline`), начислить штраф за `missing` с тем же кулдауном 2 сек, отправить игроку сообщение «Финиш отклонён: не пройдены чекпоинты (X/Y)», записать `incident cut` (если кулдаун позволил), `writeStateJson`. При `cut_mode=off` финиш не отклоняется, пишется только инцидент.
+- Настройки правил (`settings.txt`): `cut_mode=off|penalty|disq`, `cut_penalty_sec=5..60`, `cut_limit=0..10`. В `penalty` штраф `min(6, missing) * cut_penalty_sec` за событие; при `cut_limit > 0` DQ на `cut_count >= cut_limit`. В `disq` — DQ на первом подтверждённом нарушении. `cut_count` считает события нарушений, `cut_penalties` — накопленные секунды.
 - Штрафы за срез не применяются в `derby` и `drag` и при `checkpoints_enabled != true`; в этих случаях `cut` остаётся только записью инцидента.
 - Старые клиенты без `ke_cp_total`: при `cp_total = 0/nil` финиш не отклоняется, `ke_cp`/`ke_cut` работают как раньше.
 - Сброс прогресса на новый заезд.
@@ -54,8 +56,14 @@ current|total
 - Не отправлять, если `TriggerServerEvent` недоступен.
 - Не менять существующие тосты, GPS и финиш.
 
+## События правил
+
+- Сервер → клиент `ke_fairness_config`: `cut_mode|cut_penalty_sec|cut_limit|drag_mode|drag_penalty_sec|drag_limit`. Отправляется по `ke_fairness_req` и при изменении команд `SET_CUT_*`/`SET_DRAG_*`.
+- Сервер → игроку `ke_fairness_violation`: `kind|count|limit|penalty_sec|mode` (`kind=cut|drag`, `mode=penalty|disq`). Используется HUD для счётчика и причины.
+- Команды `SET_CUT_MODE|off|penalty|disq`, `SET_CUT_PENALTY|N`, `SET_CUT_LIMIT|N`, `SET_DRAG_MODE|...`, `SET_DRAG_PENALTY|N`, `SET_DRAG_LIMIT|N` обновляют правила на лету и рассылают `ke_fairness_config`.
+
 ## Границы
 
-- Сервер не хранит геометрию чекпоинтов и не проверяет позицию.
+- Сервер не хранит геометрию чекпоинтов и не проверяет позицию; `ke_offroute` и `ke_cp` — клиентские наблюдения, сервер применяет к ним throttle и правила, но не может доказать их при подменённом клиенте.
 - Если клиент не отправил `ke_cp_total`, сервер не может отклонить финиш по числу CP, но штрафы по `ke_cp`/`ke_cut` работают.
 - `ke_cut` остаётся отдельным сигналом попытки финиша без чекпоинтов.

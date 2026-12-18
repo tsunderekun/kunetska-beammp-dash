@@ -34,7 +34,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
 4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
-5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`. Аудио туда не входит. Отдельный `KunetskaMusic.zip` собирает панель, когда в неё загружают треки.
+5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`. Аудио туда не входит. Отдельный `KunetskaMusic.zip` собирает панель, когда в неё загружают треки. Если в `plugins/client/winter/` лежат собранные `KunetskaWinter*.zip`, установщик копирует их в `Resources/Client/` и убирает устаревший `KunetskaWinterMods.zip` и лишние `KunetskaWinterMod_*.zip`; в git эти паки не хранятся, их собирают скриптом `scripts/build_winter_packs.py` (см. `plugins/client/winter/README.md`).
 6. Добавляет sudoers-правило на `systemctl start`, `stop` и `restart` для сервиса BeamMP.
 7. Создаёт и запускает `beammp-dashboard.service`.
 
@@ -69,6 +69,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | баны и whitelist, управляет панель |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | собранный музыкальный клиентский мод, пересобирается из манифеста |
+| `BEAMMP_DIR/Resources/Client/KunetskaWinter*.zip` | зимние конфиг-паки, собираются локально и не коммитятся в git |
 
 `modules.runtime` — простая проекция `modules.json` для Lua. Если файла нет, сервер считает все модули включёнными. Править его вручную не нужно: toggle в панели перезаписывает файл вместе с манифестом.
 
@@ -139,7 +140,7 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.1.59
+git checkout v1.1.60
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
