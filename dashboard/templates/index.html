@@ -3585,10 +3585,16 @@
                 <span>Название</span>
                 <input type="text" id="p0-calendar-title" class="input-field" maxlength="120" required placeholder="Вечерний спринт">
               </label>
-              <label class="p0-field" for="p0-calendar-starts">
-                <span>Дата и время</span>
-                <input type="datetime-local" id="p0-calendar-starts" class="input-field" required>
-              </label>
+              <div class="p0-calendar-time-row">
+                <label class="p0-field" for="p0-calendar-starts">
+                  <span>Дата и время</span>
+                  <input type="datetime-local" id="p0-calendar-starts" class="input-field" required>
+                </label>
+                <label class="p0-field" for="p0-calendar-ends">
+                  <span>Окончание (необязательно)</span>
+                  <input type="datetime-local" id="p0-calendar-ends" class="input-field" placeholder="Необязательно" title="Когда событие автоматически завершится">
+                </label>
+              </div>
               <div id="p0-calendar-race-fields" class="p0-calendar-race-fields">
                 <label class="p0-field" for="p0-calendar-preset">
                   <span>Сценарий</span>

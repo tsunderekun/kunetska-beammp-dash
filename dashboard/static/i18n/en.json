@@ -1004,5 +1004,18 @@
   "отменить": "cancel",
   "удалить": "delete",
   "Подтвердить: {v}": "Confirm: {v}",
-  "Событие «{name}» будет {v}.": "Event “{name}” will be {v}."
+  "Событие «{name}» будет {v}.": "Event “{name}” will be {v}.",
+  "Окончание (необязательно)": "End (optional)",
+  "Необязательно": "Optional",
+  "Когда событие автоматически завершится": "When the event ends automatically",
+  "Окончание должно быть позже начала": "End time must be after the start time",
+  "Завершено": "Completed",
+  "Завершить": "Finish",
+  "Завершить событие?": "Finish event?",
+  "Событие «{name}» будет отмечено завершённым.": "Event “{name}” will be marked as completed.",
+  "Запустить ещё заезд": "Start another race",
+  "Событие завершено.": "Event completed.",
+  "До: {v}": "Until: {v}",
+  "до {v}": "until {v}",
+  "завершить": "finish"
 }

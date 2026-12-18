@@ -44,12 +44,15 @@ class CalendarMarkupTests(unittest.TestCase):
         for marker in (
                 'id="p0-calendar-form"', 'id="p0-calendar-kind"',
                 'id="p0-calendar-title"', 'id="p0-calendar-starts"',
+                'id="p0-calendar-ends"', 'p0-calendar-time-row',
+                'Окончание (необязательно)',
                 'id="p0-calendar-preset"', 'id="p0-calendar-format"',
                 'id="p0-calendar-race-fields"', 'id="p0-calendar-description"',
                 'id="p0-calendar-announce"', 'id="p0-calendar-note"',
                 'id="p0-calendar-refresh"', 'id="p0-calendar-list"',
                 'maxlength="500"', 'onchange="p0CalendarKindChanged()"'):
             self.assertIn(marker, pane)
+        self.assertEqual(1, pane.count('<input type="datetime-local" id="p0-calendar-ends" class="input-field"'))
         for kind in ('race', 'free_roam', 'custom'):
             self.assertIn('<option value="%s">' % kind, pane)
         for event_format in ('sprint', 'drag', 'rally', 'derby', 'heat_final'):
@@ -118,6 +121,7 @@ class CalendarScriptTests(unittest.TestCase):
                        'p0-calendar-kind-badge', 'p0-calendar-date',
                        'data-p0-action="calendar-run"',
                        'data-p0-action="calendar-cancel"',
+                       'data-p0-action="calendar-finish"',
                        'data-p0-action="calendar-delete"'):
             self.assertIn(marker, self.script)
 
@@ -139,11 +143,16 @@ class CalendarScriptTests(unittest.TestCase):
         body = self.script[start:end]
         for marker in ('kind: kind', 'description:', 'announce_min:',
                        'preset_id: presetId', 'format: eventFormat',
+                       'ends_at:', 'p0-calendar-ends',
+                       'Окончание должно быть позже начала',
+                       'endsDate.getTime() <= startsDate.getTime()',
                        'p0-calendar-announce', "announce.value = '10'",
                        'p0CalendarKindChanged()', 'p0LoadCalendar()'):
             self.assertIn(marker, body)
         self.assertIn("presetId = kind === 'race' && preset && preset.value ? Number(preset.value) : null", body)
         self.assertIn("eventFormat = kind === 'race' && !presetId", body)
+        self.assertIn("ends_at: endsIso", body)
+        self.assertIn("if (ends) ends.value = ''", body)
 
     def test_calendar_kind_toggle_hides_race_fields(self):
         start = self.script.index('function p0CalendarKindChanged()')
@@ -171,11 +180,42 @@ class CalendarScriptTests(unittest.TestCase):
         self.assertIn('p0LoadRacePresets().then(p0LoadCalendar)', calendar_hook)
 
     def test_calendar_status_and_kind_labels(self):
-        for marker in ('Запланировано', 'Запущено', 'Отменено', 'Пропущено',
+        for marker in ('Запланировано', 'Запущено', 'Завершено', 'Отменено', 'Пропущено',
                        'Ошибка', 'Свободная езда', 'Своё событие',
                        'p0FormatLabel'):
             self.assertIn(marker, self.script)
         self.assertIn("'Заезд'", self.script)
+        start = self.script.index('var P0_CALENDAR_STATUS_LABELS = {')
+        end = self.script.index('};', start)
+        self.assertIn("ended: 'Завершено'", self.script[start:end])
+
+    def test_calendar_card_shows_end_and_started_actions(self):
+        start = self.script.index('function p0CalendarEndParts(item)')
+        end = self.script.index('function p0CalendarSortMs(', start)
+        body = self.script[start:end]
+        for marker in ('item.ends_at', 'sameDay', 'p0-calendar-end-time',
+                       "p0PresetT('До: {v}'", "p0PresetT('до {v}'",
+                       "status === 'started'", "kind === 'race'",
+                       'Запустить ещё заезд', 'calendar-run',
+                       'calendar-finish', "p0T('Завершить')",
+                       'endedByTime', 'Date.now() >= endParts.ms'):
+            self.assertIn(marker, body)
+        self.assertIn("if (status === 'pending')", body)
+        self.assertIn("} else if (status === 'started') {", body)
+
+    def test_calendar_finish_action_is_wired(self):
+        self.assertIn("action === 'calendar-finish'", self.script)
+        self.assertIn("p0CalendarAction('finish', el.getAttribute('data-id'), el)", self.script)
+        start = self.script.index('function p0CalendarAction(action, id, button)')
+        end = self.script.index('function p0FillTimelineRaceFilter()', start)
+        body = self.script[start:end]
+        for marker in ("action === 'finish'", 'Завершить событие?',
+                       'Событие «{name}» будет отмечено завершённым.',
+                       'Событие завершено.', "finish: 'завершить'",
+                       'p0Confirm'):
+            self.assertIn(marker, body)
+        self.assertIn("action === 'delete' && (!state.roleKnown || state.role !== 'admin')", body)
+        self.assertIn("action !== 'delete' && !p0Can('operator')", body)
 
     def test_calendar_action_note_depends_on_kind(self):
         start = self.script.index('function p0CalendarAction(action, id, button)')
@@ -206,7 +246,10 @@ class CalendarStyleTests(unittest.TestCase):
                 '.p0-calendar-time', '.p0-calendar-kind-badge',
                 '.p0-calendar-desc', '.p0-calendar-meta',
                 '.p0-calendar-actions', '.p0-calendar-empty',
+                '.p0-calendar-time-row', '.p0-calendar-end-time',
                 '.p0-calendar-status[data-status="pending"]',
+                '.p0-calendar-status[data-status="ended"]',
+                '.p0-calendar-card[data-status="ended"]',
                 'grid-template-columns: minmax(300px, 380px) minmax(0, 1fr)',
                 'var(--rc-surface-inset)', 'var(--rc-ok-soft)'):
             self.assertIn(fragment, css)
@@ -239,6 +282,13 @@ class CalendarI18nTests(unittest.TestCase):
             'Столкновения: {v}', 'Пресет: {v}',
             'Сохранённых сценариев пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий сценарий“.',
             'Пока ничего не запланировано. Создайте заезд, свободную езду или своё событие.',
+            'Окончание (необязательно)', 'Необязательно',
+            'Когда событие автоматически завершится',
+            'Окончание должно быть позже начала',
+            'Завершено', 'Завершить', 'Завершить событие?',
+            'Событие «{name}» будет отмечено завершённым.',
+            'Запустить ещё заезд', 'Событие завершено.',
+            'До: {v}', 'до {v}', 'завершить',
         )
         for key in keys:
             with self.subTest(key=key):

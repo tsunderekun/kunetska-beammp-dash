@@ -18,7 +18,7 @@ The dashboard has ready-made race config cards: "Standard", "Friendly", "Hardcor
 
 A rule set together with the selected car pool, classes, power and transmissions can be saved as a scenario under "My scenarios". A scenario card shows the pool and rule summary and lets you apply it, start it right away or delete it. Ready-made config cards above change only rules, while a scenario also switches the car pool.
 
-The event calendar is a separate dashboard tab. It can schedule races (by scenario or format), free roam and custom events with a description; each event has an announcement lead time. A race starts the race at the scheduled time, while free roam and custom events are only marked started and announced in chat, regardless of the server phase.
+The event calendar is a separate dashboard tab. It can schedule races (by scenario or format), free roam and custom events with a description, a start time and an optional end time; each event has an announcement lead time. A race starts the race at the scheduled time, while free roam and custom events are only marked started and announced in chat, regardless of the server phase. While a race event has not ended, it can be launched again with "Launch another race"; any started event can be finished manually with "Finish", and events finish automatically at their end time.
 
 ## Race formats
 

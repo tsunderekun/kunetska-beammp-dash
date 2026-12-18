@@ -453,7 +453,7 @@ def _init_db(db_path):
               kind TEXT NOT NULL DEFAULT 'race', description TEXT NOT NULL DEFAULT '',
               status TEXT NOT NULL DEFAULT 'pending', announce_min INTEGER NOT NULL DEFAULT 0,
               created_at INTEGER NOT NULL, created_by TEXT NOT NULL,
-              started_at INTEGER, error TEXT
+              started_at INTEGER, ends_at INTEGER, error TEXT
             );
             CREATE INDEX IF NOT EXISTS race_events_schedule_idx ON race_events(status,starts_at);
             CREATE TABLE IF NOT EXISTS crash_events (
@@ -482,6 +482,8 @@ def _init_db(db_path):
             conn.execute("ALTER TABLE race_events ADD COLUMN kind TEXT NOT NULL DEFAULT 'race'")
         if 'description' not in event_cols:
             conn.execute("ALTER TABLE race_events ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+        if 'ends_at' not in event_cols:
+            conn.execute("ALTER TABLE race_events ADD COLUMN ends_at INTEGER")
 
 
 def _setting(conn, key, default=None):
@@ -2444,7 +2446,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         result, status = calendar_apply_and_start(config, event.get('preset_id'))
         with _DB_LOCK, _connect(db_path) as conn:
             if status < 400:
-                conn.execute("UPDATE race_events SET status='started',started_at=?,error=NULL WHERE id=?",
+                conn.execute("UPDATE race_events SET status='started',started_at=COALESCE(started_at,?),error=NULL WHERE id=?",
                              (int(time.time()), event['id']))
             else:
                 conn.execute("UPDATE race_events SET status='error',error=? WHERE id=?",
@@ -2614,6 +2616,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         item['kind'] = item.get('kind') or 'race'
         description = item.get('description')
         item['description'] = description if isinstance(description, str) else ''
+        item['ends_at'] = int(item['ends_at']) if item.get('ends_at') is not None else None
         return item
 
     def _calendar_time(value):
@@ -2642,6 +2645,12 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         data = _json_body()
         title = _name(data.get('title'))
         starts_at = _calendar_time(data.get('starts_at'))
+        raw_ends_at = data.get('ends_at')
+        ends_at = None
+        if raw_ends_at is not None:
+            ends_at = _calendar_time(raw_ends_at)
+            if ends_at is None or ends_at <= 0:
+                raise ValueError('ends_at must be a valid timestamp or ISO date/time')
         kind = data.get('kind')
         if kind is None:
             kind = 'race'
@@ -2659,6 +2668,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             raise ValueError('title must be 1–120 characters')
         if starts_at is None or starts_at <= 0:
             raise ValueError('starts_at must be a valid timestamp or ISO date/time')
+        if ends_at is not None and ends_at <= starts_at:
+            raise ValueError('ends_at must be after starts_at')
         if announce_min is None or announce_min < 0 or announce_min > 10080:
             raise ValueError('announce_min must be between 0 and 10080')
         if len(description) > 500:
@@ -2693,15 +2704,15 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         now = int(time.time())
         with _DB_LOCK, _connect(db_path) as conn:
             cursor = conn.execute('''INSERT INTO race_events
-                (title,starts_at,preset_id,format,kind,description,status,announce_min,created_at,created_by)
-                VALUES(?,?,?,?,?,?,'pending',?,?,?)''',
-                (title, starts_at, preset_id, event_format, kind, description,
+                (title,starts_at,ends_at,preset_id,format,kind,description,status,announce_min,created_at,created_by)
+                VALUES(?,?,?,?,?,?,?,'pending',?,?,?)''',
+                (title, starts_at, ends_at, preset_id, event_format, kind, description,
                  announce_min, now, session['user']))
             event_id = cursor.lastrowid
             row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
             _audit(conn, session['user'], 'calendar.create', {'id': event_id, 'preset_id': preset_id,
                 'format': event_format, 'kind': kind, 'description': description,
-                'starts_at': starts_at})
+                'starts_at': starts_at, 'ends_at': ends_at})
         return jsonify({'success': True, 'event': calendar_record(row)}), 201
 
     @app.delete('/api/p0/calendar/<int:event_id>')
@@ -2730,6 +2741,20 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             _audit(conn, session['user'], 'calendar.cancel', {'id': event_id})
         return jsonify({'success': True, 'id': event_id, 'status': 'cancelled'})
 
+    @app.post('/api/p0/calendar/<int:event_id>/finish')
+    @p0_endpoint(mutate=True)
+    def p0_calendar_finish(event_id):
+        with _DB_LOCK, _connect(db_path) as conn:
+            row = conn.execute('SELECT status,kind FROM race_events WHERE id=?', (event_id,)).fetchone()
+            if not row:
+                return _response_error('Calendar event not found', 404)
+            if row['status'] != 'started':
+                return _response_error('Only started calendar events can be ended', 409)
+            conn.execute("UPDATE race_events SET status='ended',error=NULL WHERE id=?", (event_id,))
+            _audit(conn, session['user'], 'calendar.finish',
+                   {'id': event_id, 'kind': row['kind'] or 'race'})
+        return jsonify({'success': True, 'id': event_id, 'status': 'ended'})
+
     @app.post('/api/p0/calendar/<int:event_id>/run')
     @p0_endpoint(mutate=True)
     def p0_calendar_run_event(event_id):
@@ -2751,8 +2776,15 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
             if not row:
                 return _response_error('Calendar event not found', 404)
-            if row['status'] != 'pending':
-                return _response_error('Only pending calendar events can be started', 409)
+            if row['status'] == 'started' and row['ends_at'] is not None and int(time.time()) >= int(row['ends_at']):
+                with _DB_LOCK, _connect(db_path) as conn:
+                    conn.execute("UPDATE race_events SET status='ended',error=NULL WHERE id=? AND status='started'",
+                                 (event_id,))
+                    _audit(conn, session['user'], 'calendar.end',
+                           {'id': event_id, 'kind': row['kind'] or 'race'})
+                return _response_error('Event has ended', 409)
+            if row['status'] not in ('pending', 'started'):
+                return _response_error('Only pending or active calendar events can be started', 409)
             result, status = calendar_start_event(calendar_record(row), session['user'], 'manual')
             return jsonify(result), status
         finally:
@@ -2763,6 +2795,16 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             return
         try:
             with _DB_LOCK, _connect(db_path) as conn:
+                expired = [dict(row) for row in conn.execute(
+                    "SELECT id,kind FROM race_events WHERE status='started' "
+                    "AND ends_at IS NOT NULL AND ends_at<=? ORDER BY id", (int(now),))]
+                for event in expired:
+                    updated = conn.execute(
+                        "UPDATE race_events SET status='ended',error=NULL WHERE id=? AND status='started'",
+                        (event['id'],)).rowcount
+                    if updated:
+                        _audit(conn, 'scheduler', 'calendar.end',
+                               {'id': event['id'], 'kind': event['kind'] or 'race'})
                 pending = [calendar_record(row) for row in conn.execute(
                     "SELECT * FROM race_events WHERE status='pending' ORDER BY starts_at,id")]
             # Advance announcements for every pending event, regardless of kind.

@@ -1278,6 +1278,12 @@
   line-height: var(--rc-lh-normal);
 }
 .p0-calendar-kind-row { margin: 0; }
+.p0-calendar-time-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
 .p0-calendar-race-fields { display: grid; gap: 12px; min-width: 0; }
 .p0-calendar-race-fields[hidden] { display: none; }
 .p0-calendar-field-hint {
@@ -1327,7 +1333,8 @@
   background: var(--surface-hover);
 }
 .p0-calendar-card[data-status="started"] { border-left: 3px solid var(--rc-ok); }
-.p0-calendar-card[data-status="cancelled"], .p0-calendar-card[data-status="missed"] { opacity: 0.78; }
+.p0-calendar-card[data-status="cancelled"], .p0-calendar-card[data-status="missed"],
+.p0-calendar-card[data-status="ended"] { opacity: 0.78; }
 .p0-calendar-card[data-status="error"] { border-left: 3px solid var(--rc-danger); }
 .p0-calendar-date {
   display: flex;
@@ -1363,6 +1370,14 @@
   font-family: var(--rc-font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.p0-calendar-end-time {
+  margin-top: 1px;
+  color: var(--rc-text-muted);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .p0-calendar-card-main {
   display: flex;
@@ -1447,6 +1462,11 @@
   background: var(--rc-ok-soft);
   color: var(--rc-ok);
 }
+.p0-calendar-status[data-status="ended"] {
+  border-color: var(--rc-border-strong);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-muted);
+}
 .p0-calendar-status[data-status="cancelled"] {
   border-color: var(--rc-border-strong);
   color: var(--rc-text-muted);
@@ -1481,7 +1501,8 @@
 .p0-calendar-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 6px 8px;
   margin-top: 2px;
 }
 .p0-calendar-actions .btn { min-height: 30px; }
@@ -1524,5 +1545,7 @@
   }
   .p0-calendar-day { font-size: var(--rc-fs-17); }
   .p0-calendar-time { margin-top: 0; margin-left: auto; }
+  .p0-calendar-end-time { margin-top: 0; }
+  .p0-calendar-time-row { grid-template-columns: 1fr; }
   .p0-calendar-actions .btn { flex: 1 1 auto; }
 }

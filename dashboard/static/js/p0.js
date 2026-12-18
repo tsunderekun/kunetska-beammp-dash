@@ -1545,6 +1545,7 @@
   var P0_CALENDAR_STATUS_LABELS = {
     pending: 'Запланировано',
     started: 'Запущено',
+    ended: 'Завершено',
     cancelled: 'Отменено',
     missed: 'Пропущено',
     error: 'Ошибка'
@@ -1816,21 +1817,49 @@
     };
   }
 
+  function p0CalendarEndParts(item) {
+    var startMs = p0TsMs(item && item.starts_at);
+    var endMs = p0TsMs(item && item.ends_at);
+    if (isNaN(endMs)) return null;
+    var startDate = isNaN(startMs) ? null : new Date(startMs);
+    var endDate = new Date(endMs);
+    var sameDay = !!(startDate &&
+      startDate.getFullYear() === endDate.getFullYear() &&
+      startDate.getMonth() === endDate.getMonth() &&
+      startDate.getDate() === endDate.getDate());
+    return {
+      ms: endMs,
+      time: p0Pad2(endDate.getHours()) + ':' + p0Pad2(endDate.getMinutes()),
+      full: p0DateFormat(endMs),
+      sameDay: sameDay
+    };
+  }
+
   function p0RenderCalendarCard(item) {
     item = item || {};
     var status = String(item.status || 'pending');
     var kind = p0CalendarEventKind(item);
     var id = p0Esc(item.id);
     var parts = p0CalendarDateParts(item.starts_at);
+    var endParts = p0CalendarEndParts(item);
+    var endTimeHtml = '';
+    if (parts && endParts && endParts.sameDay) {
+      endTimeHtml = '<span class="p0-calendar-end-time" title="' + p0Esc(p0PresetT('До: {v}', { v: endParts.full })) + '">' +
+        p0Esc(p0PresetT('до {v}', { v: endParts.time })) + '</span>';
+    }
     var dateHtml = parts
       ? '<div class="p0-calendar-date" title="' + p0Esc(parts.full) + '">' +
           '<span class="p0-calendar-day">' + p0Esc(parts.day) + '</span>' +
           '<span class="p0-calendar-month">' + p0Esc(parts.month) + '</span>' +
           '<span class="p0-calendar-time">' + p0Esc(parts.time) + '</span>' +
+          endTimeHtml +
         '</div>'
       : '<div class="p0-calendar-date p0-calendar-date--text">' + p0Esc(p0Date(item.starts_at)) + '</div>';
     var preset = item.preset_id ? state.racePresets.find(function (row) { return String(row.id) === String(item.preset_id); }) : null;
     var metaParts = [];
+    if (endParts && (!parts || !endParts.sameDay)) {
+      metaParts.push(p0PresetT('До: {v}', { v: endParts.full }));
+    }
     if (kind === 'race' && item.preset_id) {
       metaParts.push(p0PresetT('Пресет: {v}', { v: preset ? preset.name : p0T('Пресет удалён') }));
     } else if (kind === 'race') {
@@ -1838,13 +1867,22 @@
     }
     var operator = p0Can('operator');
     var admin = state.roleKnown && state.role === 'admin';
+    var opTitle = p0T('Нужна роль operator');
     var actions = '';
     if (status === 'pending') {
       var runLabel = kind === 'race' ? p0T('Запустить') : p0T('Начать');
       actions += '<button type="button" class="btn btn-sm btn-primary" data-p0-action="calendar-run" data-id="' + id + '"' +
-        (operator ? '' : ' disabled title="' + p0Esc(p0T('Нужна роль operator')) + '"') + '>' + p0Esc(runLabel) + '</button>';
+        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(runLabel) + '</button>';
       actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-cancel" data-id="' + id + '"' +
-        (operator ? '' : ' disabled title="' + p0Esc(p0T('Нужна роль operator')) + '"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
+        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
+    } else if (status === 'started') {
+      var endedByTime = !!(endParts && Date.now() >= endParts.ms);
+      if (kind === 'race' && !endedByTime) {
+        actions += '<button type="button" class="btn btn-sm btn-primary" data-p0-action="calendar-run" data-id="' + id + '"' +
+          (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Запустить ещё заезд')) + '</button>';
+      }
+      actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-finish" data-id="' + id + '"' +
+        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Завершить')) + '</button>';
     }
     if (admin) {
       actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="calendar-delete" data-id="' + id + '">' + p0Esc(p0T('Удалить')) + '</button>';
@@ -1917,6 +1955,7 @@
     if (!p0Can('operator')) return;
     var kind = p0CalendarKindValue();
     var starts = $('p0-calendar-starts');
+    var ends = $('p0-calendar-ends');
     var preset = $('p0-calendar-preset');
     var format = $('p0-calendar-format');
     var titleEl = $('p0-calendar-title');
@@ -1925,10 +1964,15 @@
     var presetId = kind === 'race' && preset && preset.value ? Number(preset.value) : null;
     var eventFormat = kind === 'race' && !presetId ? ((format && format.value) || 'sprint') : null;
     var startsDate = starts && starts.value ? new Date(starts.value) : null;
+    var endsDate = ends && ends.value ? new Date(ends.value) : null;
+    var startsValid = !!(startsDate && !isNaN(startsDate.getTime()));
+    var endsValid = !!(endsDate && !isNaN(endsDate.getTime()));
+    var endsIso = endsValid ? endsDate.toISOString() : null;
     var payload = {
       kind: kind,
       title: (titleEl && titleEl.value ? titleEl.value : '').trim(),
-      starts_at: startsDate && !isNaN(startsDate.getTime()) ? startsDate.toISOString() : '',
+      starts_at: startsValid ? startsDate.toISOString() : '',
+      ends_at: endsIso,
       description: (descriptionEl && descriptionEl.value ? descriptionEl.value : '').trim(),
       announce_min: p0Num(announceEl && announceEl.value, 0),
       preset_id: presetId,
@@ -1936,10 +1980,15 @@
     };
     if (!payload.title) { p0SetNote('p0-calendar-note', p0T('Укажите название события'), 'warn'); return; }
     if (!payload.starts_at) { p0SetNote('p0-calendar-note', p0T('Укажите дату и время события'), 'warn'); return; }
+    if (endsValid && startsValid && endsDate.getTime() <= startsDate.getTime()) {
+      p0SetNote('p0-calendar-note', p0T('Окончание должно быть позже начала'), 'warn');
+      return;
+    }
     var submit = form ? form.querySelector('button[type="submit"]') : null;
     p0Busy(submit, function () {
       return p0Api('/api/p0/calendar', p0JsonBody(payload)).then(function () {
         if (form) form.reset();
+        if (ends) ends.value = '';
         var announce = $('p0-calendar-announce');
         if (announce) announce.value = '10';
         p0CalendarKindChanged();
@@ -1951,18 +2000,25 @@
   }
 
   function p0CalendarAction(action, id, button) {
-    var labels = { run: 'запустить сейчас', cancel: 'отменить', delete: 'удалить' };
+    var labels = { run: 'запустить сейчас', cancel: 'отменить', delete: 'удалить', finish: 'завершить' };
     if (action === 'delete' && (!state.roleKnown || state.role !== 'admin')) return;
     if (action !== 'delete' && !p0Can('operator')) return;
     var item = state.calendar.find(function (row) { return String(row.id) === String(id); });
     var kind = p0CalendarEventKind(item);
     var name = item && item.title ? item.title : ('#' + id);
     var verb = p0T(labels[action] || action);
-    p0Confirm({
-      title: p0PresetT('Подтвердить: {v}', { v: verb }),
-      text: p0PresetT('Событие «{name}» будет {v}.', { name: name, v: verb }),
-      okLabel: verb
-    }).then(function (ok) {
+    var confirmOptions = action === 'finish'
+      ? {
+          title: p0T('Завершить событие?'),
+          text: p0PresetT('Событие «{name}» будет отмечено завершённым.', { name: name }),
+          okLabel: p0T('Завершить')
+        }
+      : {
+          title: p0PresetT('Подтвердить: {v}', { v: verb }),
+          text: p0PresetT('Событие «{name}» будет {v}.', { name: name, v: verb }),
+          okLabel: verb
+        };
+    p0Confirm(confirmOptions).then(function (ok) {
       if (!ok) return;
       var path = '/api/p0/calendar/' + encodeURIComponent(id);
       var options;
@@ -1972,6 +2028,7 @@
         return p0Api(path, options).then(function () {
           var note = action === 'delete' ? 'Событие удалено.'
             : action === 'cancel' ? 'Событие отменено.'
+            : action === 'finish' ? 'Событие завершено.'
             : kind === 'race' ? 'Команда старта поставлена в очередь.' : 'Событие отмечено запущенным.';
           p0Toast(p0T(note), 'success');
           p0SetNote('p0-calendar-note', p0T(note), 'ok');
@@ -4139,6 +4196,8 @@
         p0CalendarAction('run', el.getAttribute('data-id'), el);
       } else if (action === 'calendar-cancel') {
         p0CalendarAction('cancel', el.getAttribute('data-id'), el);
+      } else if (action === 'calendar-finish') {
+        p0CalendarAction('finish', el.getAttribute('data-id'), el);
       } else if (action === 'calendar-delete') {
         p0CalendarAction('delete', el.getAttribute('data-id'), el);
       } else if (action === 'preset-apply') {
