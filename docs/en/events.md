@@ -16,7 +16,9 @@ You can select participants with checkboxes in the dashboard. The checked player
 
 The dashboard has ready-made race config cards: "Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final" and "Custom rules". A card applies a bundle of parameters at once (format, spheres, repair, resets, cuts, Ctrl-drag, collisions, checkpoints, DNF, readiness, countdown and finish) without changing the car pool, language or winter settings. "Custom rules" reveals the fine tuning of every parameter.
 
-A rule set can be saved as a custom preset: format, checkpoints, repair, collisions, DNF, balance, spheres, timeout, countdown, finish radius and car filter. A preset is applied or started immediately from the dashboard.
+A rule set together with the selected car pool, classes, power and transmissions can be saved as a scenario under "My scenarios". A scenario card shows the pool and rule summary and lets you apply it, start it right away or delete it. Ready-made config cards above change only rules, while a scenario also switches the car pool.
+
+The event calendar is a separate dashboard tab. It can schedule races (by scenario or format), free roam and custom events with a description; each event has an announcement lead time. A race starts the race at the scheduled time, while free roam and custom events are only marked started and announced in chat, regardless of the server phase.
 
 ## Race formats
 

@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.64` — tarjetas de configuraciones de carrera, idioma de la interfaz en ajustes, cabecera del HUD más ligera. Cambios y actualización: [docs/en/releases/v1.1.64.md](docs/en/releases/v1.1.64.md).
+Versión actual: `v1.1.65` — «Mis escenarios» en tarjetas y una pestaña de calendario aparte con conducción libre y eventos propios. Cambios y actualización: [docs/en/releases/v1.1.65.md](docs/en/releases/v1.1.65.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.64](docs/en/releases/v1.1.64.md) | Tarjetas de carrera, idioma en ajustes, HUD |
+| [Release v1.1.65](docs/en/releases/v1.1.65.md) | Mis escenarios y calendario de eventos aparte |
 
 ## Importante
 

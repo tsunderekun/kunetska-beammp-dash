@@ -43,6 +43,7 @@ _BUNDLE_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[a-f0-9]{8}$')
 _CALENDAR_RUN_LOCK = threading.Lock()
 _CALENDAR_START_PENDING_UNTIL = 0
 _CALENDAR_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
+_CALENDAR_KINDS = ('race', 'free_roam', 'custom')
 _BUNDLE_FILES = {
     'server_main': 'Resources/Server/KunetskaEvents/main.lua',
     'server_modules': 'Resources/Server/KunetskaEvents/modules.json',
@@ -448,6 +449,7 @@ def _init_db(db_path):
             CREATE TABLE IF NOT EXISTS race_events (
               id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
               starts_at INTEGER NOT NULL, preset_id INTEGER, format TEXT NOT NULL,
+              kind TEXT NOT NULL DEFAULT 'race', description TEXT NOT NULL DEFAULT '',
               status TEXT NOT NULL DEFAULT 'pending', announce_min INTEGER NOT NULL DEFAULT 0,
               created_at INTEGER NOT NULL, created_by TEXT NOT NULL,
               started_at INTEGER, error TEXT
@@ -474,6 +476,11 @@ def _init_db(db_path):
             conn.execute('ALTER TABLE races ADD COLUMN suspicious INTEGER DEFAULT 0')
         if 'suspicion' not in cols:
             conn.execute("ALTER TABLE races ADD COLUMN suspicion TEXT DEFAULT ''")
+        event_cols = {row['name'] for row in conn.execute('PRAGMA table_info(race_events)')}
+        if 'kind' not in event_cols:
+            conn.execute("ALTER TABLE race_events ADD COLUMN kind TEXT NOT NULL DEFAULT 'race'")
+        if 'description' not in event_cols:
+            conn.execute("ALTER TABLE race_events ADD COLUMN description TEXT NOT NULL DEFAULT ''")
 
 
 def _setting(conn, key, default=None):
@@ -2353,6 +2360,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 'preset_id': preset_id, 'config': applied_config}, start_status
 
     def calendar_config_for_event(event):
+        if (event.get('kind') or 'race') != 'race':
+            raise ValueError('Only race calendar events have a race config')
         if event.get('preset_id') is not None:
             with _connect(db_path) as conn:
                 preset = conn.execute('SELECT config FROM race_presets WHERE id=?',
@@ -2374,6 +2383,36 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return config
 
     def calendar_start_event(event, username, source):
+        kind = event.get('kind') or 'race'
+        action_name = 'calendar.' + ('run' if source == 'manual' else 'start')
+        if kind != 'race':
+            # Informational events never touch the race pipeline or its phase
+            # checks; they only flip to started and optionally announce.
+            with _DB_LOCK, _connect(db_path) as conn:
+                conn.execute("UPDATE race_events SET status='started',started_at=?,error=NULL WHERE id=?",
+                             (int(time.time()), event['id']))
+            announce_min = _number(event.get('announce_min'), 0, True) or 0
+            should_announce = (source == 'manual' or
+                               (source == 'scheduler' and announce_min == 0))
+            announced = False
+            announce_error = None
+            if should_announce and announce_event:
+                try:
+                    announce_event(event)
+                    announced = True
+                except Exception as exc:
+                    announce_error = str(exc)[:200]
+            with _DB_LOCK, _connect(db_path) as conn:
+                if announce_error:
+                    _audit(conn, username, 'calendar.announce_error',
+                           {'id': event['id'], 'error': announce_error})
+                detail = {'id': event['id'], 'result': 'started', 'kind': kind,
+                          'announced': announced}
+                if announce_error:
+                    detail['error'] = announce_error
+                _audit(conn, username, action_name, detail)
+            return {'success': True, 'kind': kind, 'started': True,
+                    'announced': announced}, 200
         if calendar_start_is_pending():
             message = 'A race start is already queued'
             with _DB_LOCK, _connect(db_path) as conn:
@@ -2571,6 +2610,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     def calendar_record(row):
         item = dict(row)
         item['preset_id'] = int(item['preset_id']) if item.get('preset_id') is not None else None
+        item['kind'] = item.get('kind') or 'race'
+        description = item.get('description')
+        item['description'] = description if isinstance(description, str) else ''
         return item
 
     def _calendar_time(value):
@@ -2599,44 +2641,66 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         data = _json_body()
         title = _name(data.get('title'))
         starts_at = _calendar_time(data.get('starts_at'))
-        preset_id = _number(data.get('preset_id'), None, True)
-        event_format = data.get('format')
+        kind = data.get('kind')
+        if kind is None:
+            kind = 'race'
+        raw_description = data.get('description')
+        if raw_description is None:
+            description = ''
+        elif not isinstance(raw_description, str):
+            raise ValueError('description must be a string')
+        else:
+            description = re.sub(r'\s+', ' ', raw_description).strip()
         announce_min = _number(data.get('announce_min', 0), None, True)
+        if not isinstance(kind, str) or kind not in _CALENDAR_KINDS:
+            raise ValueError('kind must be one of: ' + ', '.join(_CALENDAR_KINDS))
         if not title or len(title) > 120:
             raise ValueError('title must be 1–120 characters')
         if starts_at is None or starts_at <= 0:
             raise ValueError('starts_at must be a valid timestamp or ISO date/time')
-        if preset_id is not None and preset_id < 1:
-            raise ValueError('preset_id must be a positive integer')
         if announce_min is None or announce_min < 0 or announce_min > 10080:
             raise ValueError('announce_min must be between 0 and 10080')
-        if preset_id is not None:
-            with _connect(db_path) as conn:
-                preset = conn.execute('SELECT config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
-            if not preset:
-                raise ValueError('Preset not found')
+        if len(description) > 500:
+            raise ValueError('description must be 500 characters or fewer')
+        if kind == 'race':
+            preset_id = _number(data.get('preset_id'), None, True)
+            event_format = data.get('format')
+            if preset_id is not None and preset_id < 1:
+                raise ValueError('preset_id must be a positive integer')
+            if preset_id is not None:
+                with _connect(db_path) as conn:
+                    preset = conn.execute('SELECT config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+                if not preset:
+                    raise ValueError('Preset not found')
+                if event_format is None:
+                    try:
+                        event_format = json.loads(preset['config']).get('race_format', 'sprint')
+                    except (TypeError, json.JSONDecodeError, AttributeError):
+                        raise ValueError('Preset config is invalid')
+            elif event_format is None:
+                raise ValueError('format is required when no preset is selected')
             if event_format is None:
-                try:
-                    event_format = json.loads(preset['config']).get('race_format', 'sprint')
-                except (TypeError, json.JSONDecodeError, AttributeError):
-                    raise ValueError('Preset config is invalid')
-        elif event_format is None:
-            raise ValueError('format is required when no preset is selected')
-        if event_format is None:
-            event_format = 'sprint'
-        if event_format not in _CALENDAR_FORMATS:
-            raise ValueError('format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
+                event_format = 'sprint'
+            if event_format not in _CALENDAR_FORMATS:
+                raise ValueError('format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
+        else:
+            # Free roam and custom events are informational: preset/format
+            # inputs are ignored and the format mirrors the kind.
+            preset_id = None
+            event_format = kind
 
         now = int(time.time())
         with _DB_LOCK, _connect(db_path) as conn:
             cursor = conn.execute('''INSERT INTO race_events
-                (title,starts_at,preset_id,format,status,announce_min,created_at,created_by)
-                VALUES(?,?,?,?,'pending',?,?,?)''',
-                (title, starts_at, preset_id, event_format, announce_min, now, session['user']))
+                (title,starts_at,preset_id,format,kind,description,status,announce_min,created_at,created_by)
+                VALUES(?,?,?,?,?,?,'pending',?,?,?)''',
+                (title, starts_at, preset_id, event_format, kind, description,
+                 announce_min, now, session['user']))
             event_id = cursor.lastrowid
             row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
             _audit(conn, session['user'], 'calendar.create', {'id': event_id, 'preset_id': preset_id,
-                'format': event_format, 'starts_at': starts_at})
+                'format': event_format, 'kind': kind, 'description': description,
+                'starts_at': starts_at})
         return jsonify({'success': True, 'event': calendar_record(row)}), 201
 
     @app.delete('/api/p0/calendar/<int:event_id>')
@@ -2668,6 +2732,17 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     @app.post('/api/p0/calendar/<int:event_id>/run')
     @p0_endpoint(mutate=True)
     def p0_calendar_run_event(event_id):
+        # Informational events do not need the race start lock: they must be
+        # startable even while a race is being queued or is active.
+        with _connect(db_path) as conn:
+            probe = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
+        if probe is not None:
+            probe_event = calendar_record(probe)
+            if probe_event['kind'] != 'race':
+                if probe_event['status'] != 'pending':
+                    return _response_error('Only pending calendar events can be started', 409)
+                result, status = calendar_start_event(probe_event, session['user'], 'manual')
+                return jsonify(result), status
         if not _CALENDAR_RUN_LOCK.acquire(blocking=False):
             return _response_error('Another calendar event is being started', 409)
         try:
@@ -2689,6 +2764,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             with _DB_LOCK, _connect(db_path) as conn:
                 pending = [calendar_record(row) for row in conn.execute(
                     "SELECT * FROM race_events WHERE status='pending' ORDER BY starts_at,id")]
+            # Advance announcements for every pending event, regardless of kind.
             for event in pending:
                 event_id = event['id']
                 announce_at = event['starts_at'] - event['announce_min'] * 60
@@ -2706,8 +2782,17 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                             with _DB_LOCK, _connect(db_path) as conn:
                                 _audit(conn, 'scheduler', 'calendar.announce_error',
                                        {'id': event_id, 'error': str(exc)[:200]})
-                if event['starts_at'] > now:
+            # Informational events start independently of race phase/pending
+            # start, and several may start in the same tick.
+            for event in pending:
+                if event['starts_at'] > now or event['kind'] == 'race':
                     continue
+                calendar_start_event(event, 'scheduler', 'scheduler')
+            # Race events keep the original single-start-per-tick semantics.
+            for event in pending:
+                if event['starts_at'] > now or event['kind'] != 'race':
+                    continue
+                event_id = event['id']
                 phase = calendar_phase()
                 if phase not in ('idle', 'finished'):
                     with _DB_LOCK, _connect(db_path) as conn:
@@ -2718,7 +2803,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 if calendar_start_is_pending(now):
                     break
                 calendar_start_event(event, 'scheduler', 'scheduler')
-                # At most one due start is queued per scheduler tick.
+                # At most one due race start is queued per scheduler tick.
                 break
         finally:
             _CALENDAR_RUN_LOCK.release()

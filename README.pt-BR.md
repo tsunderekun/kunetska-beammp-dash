@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.64` — cartões de configurações de corrida, idioma da interface nas configurações, cabeçalho do HUD mais leve. Mudanças e atualização: [docs/en/releases/v1.1.64.md](docs/en/releases/v1.1.64.md).
+Versão atual: `v1.1.65` — «Meus cenários» em cartões e uma aba de calendário separada com direção livre e eventos próprios. Mudanças e atualização: [docs/en/releases/v1.1.65.md](docs/en/releases/v1.1.65.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +39,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.64](docs/en/releases/v1.1.64.md) | Cartões de corrida, idioma nas configurações, HUD |
+| [Release v1.1.65](docs/en/releases/v1.1.65.md) | Meus cenários e calendário de eventos separado |
 
 ## Importante
 

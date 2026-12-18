@@ -62,7 +62,9 @@ The chat tab collects `[CHAT]` lines from `Server.log`, splits them into author,
 
 ## Events
 
-The "Events" tab starts races and derbies, selects participants, and configures the car pool, format and rules. Status and start are on top, followed by ready-made race config cards ("Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final") and a "Custom rules" card that reveals fine tuning; saved presets and the calendar are below. A config card applies a bundle of rules in one click and shows "Now: ...". Before the start the server checks online players, the pool and the finish. A separate button stops the race.
+The "Events" tab starts races and derbies, selects participants, and configures the car pool, format and rules. Status and start are on top, followed by ready-made race config cards ("Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final") and a "Custom rules" card that reveals fine tuning. A config card applies a bundle of rules in one click and shows "Now: ...". Below is "My scenarios": saved scenarios store not only rules but also the selected car pool and class/power/transmission filters; cards show the pool and rule summary and let you apply, start or delete a scenario. Before the start the server checks online players, the pool and the finish. A separate button stops the race.
+
+The event calendar lives in its own "Calendar" tab. There you can schedule a race by scenario or format, free roam, or a custom event with a description and announcement time. Events are shown as cards under "Upcoming" and "Past"; a race starts the race, while free roam and custom events are just marked started and announced in chat without interrupting an active race.
 
 Presets save the current rule set and let you apply it or start it right away. Presets live in SQLite and go through the same checks as a normal pool save.
 
