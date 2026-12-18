@@ -903,5 +903,22 @@
   "Штраф за нарушение": "Penalty per violation",
   "Лимит нарушений Ctrl-драга до DQ": "Ctrl drag violations before DQ",
   "Срез: штраф за каждый пропущенный чекпоинт (не больше 6 за раз).": "Cut: penalty for each missed checkpoint (max 6 at once).",
-  "Ctrl-драг: +N сек; на лимите — дисквалификация.": "Ctrl drag: +N sec; at the limit — disqualification."
+  "Ctrl-драг: +N сек; на лимите — дисквалификация.": "Ctrl drag: +N sec; at the limit — disqualification.",
+  "Интерфейс": "Interface",
+  "Готовые конфиги заезда": "Race config presets",
+  "Сейчас: Стандартный": "Now: Standard",
+  "Стандартный": "Standard",
+  "Обычный спринт: сферы-аркада, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.": "Regular sprint: arcade power-ups, 2 resets, repairs banned, cuts +10 sec and Ctrl-drag +20 sec with DQ on the 3rd violation.",
+  "Дружеский": "Friendly",
+  "Спокойный заезд без жёстких наказаний: ремонт разрешён, 5 ресетов, столкновения выкл, срезы +5 сек без DQ, Ctrl-драг +10 сек без DQ, поломки не выбивают.": "Relaxed race without harsh penalties: repairs allowed, 5 resets, collisions off, cuts +5 sec with no DQ, Ctrl-drag +10 sec with no DQ, breakdowns don't eliminate.",
+  "Хардкор": "Hardcore",
+  "Строгий заезд по чекпоинтам: ремонт запрещён, 1 ресет, столкновения +10 сек, срезы +15 сек с DQ на 2-м, Ctrl-драг +20 сек с DQ на 2-м, поломки выбивают.": "Strict checkpoint race: repairs banned, 1 reset, collisions +10 sec, cuts +15 sec with DQ on the 2nd, Ctrl-drag +20 sec with DQ on the 2nd, breakdowns eliminate.",
+  "Раллийный заезд по чекпоинтам: ремонт возвращает на последний чекпоинт, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек.": "Rally checkpoint race: repairs send you back to the last checkpoint, 2 resets, collisions off, cuts +10 sec, Ctrl-drag +20 sec.",
+  "Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы и Ctrl-драг +20 сек с DQ на 3-м.": "Quarter-mile drag: no power-ups or boosts, no checkpoints, repairs banned, 1 reset, collisions off, cuts and Ctrl-drag +20 sec with DQ on the 3rd.",
+  "Хит + финал": "Heat + Final",
+  "Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, готовность перед стартом.": "Qualifying heat and final for the top drivers: checkpoints, repair +15 sec, 2 resets, collisions off, cuts +10 sec, Ctrl-drag +20 sec, ready-check before start.",
+  "Кастомные правила": "Custom rules",
+  "Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, финиш и готовность.": "Your own settings: format, checkpoints, repairs, resets, cuts, Ctrl-drag, collisions, power-ups, finish and ready-check.",
+  "Тонкая настройка правил": "Fine-tune rules",
+  "Изменение любого параметра переключает карточку на «Кастомные правила».": "Changing any setting switches the card to «Custom rules»."
 }

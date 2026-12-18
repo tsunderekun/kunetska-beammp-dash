@@ -132,53 +132,6 @@
     .sidebar.collapsed .nav-item { justify-content: center; padding: 12px 0; }
     .sidebar.collapsed .nav-item .icon { width: 18px; height: 18px; }
 
-    /* Language switch: EN is partial, so it lives with the navigation chrome. */
-    .sidebar-lang {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 6px;
-      padding: 10px 18px;
-      border-bottom: 1px solid var(--card-border);
-      background: #121419;
-    }
-    .lang-switch {
-      display: inline-flex;
-      border: 1px solid var(--card-border);
-    }
-    .lang-btn {
-      appearance: none;
-      min-width: 36px;
-      padding: 4px 8px;
-      background: transparent;
-      border: 0;
-      color: var(--text-muted);
-      font-family: var(--mono);
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      cursor: pointer;
-    }
-    .lang-btn + .lang-btn { border-left: 1px solid var(--card-border); }
-    .lang-btn:hover { color: #ffffff; background: var(--surface-hover); }
-    .lang-btn[aria-pressed="true"] {
-      color: #ffffff;
-      background: #1c1f28;
-      box-shadow: inset 0 -2px 0 var(--accent);
-    }
-    .lang-note {
-      margin: 0;
-      color: var(--text-dim);
-      font-size: 10px;
-      line-height: 1.35;
-    }
-    .lang-note[hidden] { display: none; }
-    .sidebar.collapsed .sidebar-lang { align-items: center; padding: 10px 8px; }
-    .sidebar.collapsed .lang-switch { flex-direction: column; width: 40px; }
-    .sidebar.collapsed .lang-btn { min-width: 0; width: 100%; padding: 4px 0; font-size: 9px; }
-    .sidebar.collapsed .lang-btn + .lang-btn { border-left: 0; border-top: 1px solid var(--card-border); }
-    .sidebar.collapsed .lang-note { display: none; }
-
     /* SIDEBAR */
     .sidebar {
       width: 280px;
@@ -2392,13 +2345,6 @@
         </button>
       </div>
 
-      <!-- Interface language -->
-      <div class="sidebar-lang">
-        <select class="lang-switch lang-btn" id="dashboard-language" aria-label="Язык интерфейса">
-          <option value="en">EN</option><option value="ru">RU</option><option value="de">DE</option><option value="es">ES</option><option value="pt-br">PT-BR</option><option value="fr">FR</option><option value="pl">PL</option>
-        </select>
-      </div>
-
       <!-- Navigation Links -->
       <nav class="sidebar-nav" role="tablist" aria-orientation="vertical" aria-label="Разделы панели управления" data-i18n-aria="nav.label">
         <div class="nav-section-title" role="presentation">Основное</div>
@@ -3201,7 +3147,54 @@
             <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
           </div>
 
-          <div class="ev-rules-title">Правила заезда</div>
+          <div class="ev-preset-panel">
+            <div class="ev-preset-head">
+              <div class="ev-rules-title">Готовые конфиги заезда</div>
+              <div class="ev-preset-status"><span class="ev-preset-dot" aria-hidden="true"></span><span id="ev-preset-current">Сейчас: Стандартный</span></div>
+            </div>
+            <div class="ev-preset-cards" role="group" aria-label="Готовые конфиги заезда">
+              <button type="button" class="ev-preset-card is-active" data-preset="standard" aria-pressed="true" onclick="selectRacePreset('standard')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Стандартный</span>
+                <span class="ev-preset-desc">Обычный спринт: сферы-аркада, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.</span>
+              </button>
+              <button type="button" class="ev-preset-card" data-preset="friendly" aria-pressed="false" onclick="selectRacePreset('friendly')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Дружеский</span>
+                <span class="ev-preset-desc">Спокойный заезд без жёстких наказаний: ремонт разрешён, 5 ресетов, столкновения выкл, срезы +5 сек без DQ, Ctrl-драг +10 сек без DQ, поломки не выбивают.</span>
+              </button>
+              <button type="button" class="ev-preset-card" data-preset="hardcore" aria-pressed="false" onclick="selectRacePreset('hardcore')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Хардкор</span>
+                <span class="ev-preset-desc">Строгий заезд по чекпоинтам: ремонт запрещён, 1 ресет, столкновения +10 сек, срезы +15 сек с DQ на 2-м, Ctrl-драг +20 сек с DQ на 2-м, поломки выбивают.</span>
+              </button>
+              <button type="button" class="ev-preset-card" data-preset="rally" aria-pressed="false" onclick="selectRacePreset('rally')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Ралли</span>
+                <span class="ev-preset-desc">Раллийный заезд по чекпоинтам: ремонт возвращает на последний чекпоинт, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек.</span>
+              </button>
+              <button type="button" class="ev-preset-card" data-preset="drag" aria-pressed="false" onclick="selectRacePreset('drag')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Драг</span>
+                <span class="ev-preset-desc">Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы и Ctrl-драг +20 сек с DQ на 3-м.</span>
+              </button>
+              <button type="button" class="ev-preset-card" data-preset="heat_final" aria-pressed="false" onclick="selectRacePreset('heat_final')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Хит + финал</span>
+                <span class="ev-preset-desc">Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, готовность перед стартом.</span>
+              </button>
+              <button type="button" class="ev-preset-card" data-preset="custom" aria-pressed="false" onclick="selectRacePreset('custom')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Кастомные правила</span>
+                <span class="ev-preset-desc">Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, финиш и готовность.</span>
+              </button>
+            </div>
+          </div>
+          <div id="ev-custom-rules" class="ev-custom-rules" hidden>
+            <div class="ev-custom-rules-head">
+              <div class="ev-rules-title">Тонкая настройка правил</div>
+              <p class="ev-custom-rules-note">Изменение любого параметра переключает карточку на «Кастомные правила».</p>
+            </div>
           <div class="ev-rules">
             <details class="ev-rule">
               <summary>Сферы <span>Режим и цель порчи</span></summary>
@@ -3223,7 +3216,7 @@
                 <span class="ev-field-label">Цель порчи</span>
                 <select id="ev-sabotage-target" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
                   <option value="random">Случайный игрок</option>
-                  <option value="top_self">1–2 место или сам игрок</option>
+                  <option value="top_self" selected>1–2 место или сам игрок</option>
                 </select>
               </label>
               <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
@@ -3304,7 +3297,7 @@
                 <span>Выбытие при поломке (двигатель / кардан / полуоси)</span>
               </label>
               <label class="ev-check">
-                <input type="checkbox" id="ev-ready-check" class="custom-check" checked onchange="saveEventsPool(true)">
+                <input type="checkbox" id="ev-ready-check" class="custom-check" onchange="saveEventsPool(true)">
                 <span>Ready-check перед стартом (30 сек)</span>
               </label>
               <label class="ev-field">
@@ -3432,6 +3425,7 @@
               </div>
               </div>
             </details>
+          </div>
           </div>
 
           <div id="ev-participants-box" style="margin-top:12px; display:none;">
@@ -3963,6 +3957,15 @@
       <!-- ================= TAB: SYSTEM / MODS / BACKUPS / RBAC ================= -->
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
         <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm" id="p0-system-refresh">Обновить всё</button></div>
+        <div class="card p0-system-interface" id="p0-interface-card">
+          <div class="card-title"><span>Интерфейс</span></div>
+          <label class="p0-field p0-interface-field" for="dashboard-language">
+            <span>Язык интерфейса</span>
+            <select id="dashboard-language" class="input-field" aria-label="Язык интерфейса">
+              <option value="en">EN</option><option value="ru">RU</option><option value="de">DE</option><option value="es">ES</option><option value="pt-br">PT-BR</option><option value="fr">FR</option><option value="pl">PL</option>
+            </select>
+          </label>
+        </div>
         <h2 class="p0-system-group p0-group-state">Состояние</h2>
         <h2 class="p0-system-group p0-group-files">Релизы и файлы</h2>
         <h2 class="p0-system-group p0-group-access">Доступ</h2>
@@ -7270,6 +7273,307 @@
       }
     }
 
+    var EV_RACE_PRESETS = [
+      {
+        id: 'standard',
+        title: 'Стандартный',
+        fields: {
+          race_format: 'sprint',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: true,
+          checkpoints_enabled: false,
+          ready_check_enabled: false,
+          dnf_broken: true,
+          powerup_mode: 'arcade',
+          sabotage_target: 'top_self',
+          repair_mode: 'disq',
+          reset_limit: 2,
+          collision_mode: 'off',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 10,
+          cut_limit: 3,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 20,
+          drag_limit: 3,
+          countdown_sec: 10,
+          finish_timeout_sec: 45,
+          finish_radius: 15
+        }
+      },
+      {
+        id: 'friendly',
+        title: 'Дружеский',
+        fields: {
+          race_format: 'sprint',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: true,
+          checkpoints_enabled: false,
+          ready_check_enabled: true,
+          dnf_broken: false,
+          powerup_mode: 'arcade',
+          sabotage_target: 'top_self',
+          repair_mode: 'allow',
+          reset_limit: 5,
+          collision_mode: 'off',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 5,
+          cut_limit: 0,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 10,
+          drag_limit: 0,
+          countdown_sec: 10,
+          finish_timeout_sec: 60,
+          finish_radius: 15
+        }
+      },
+      {
+        id: 'hardcore',
+        title: 'Хардкор',
+        fields: {
+          race_format: 'sprint',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: false,
+          checkpoints_enabled: true,
+          ready_check_enabled: true,
+          dnf_broken: true,
+          powerup_mode: 'off',
+          sabotage_target: 'top_self',
+          repair_mode: 'disq',
+          reset_limit: 1,
+          collision_mode: 'penalty',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 15,
+          cut_limit: 2,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 20,
+          drag_limit: 2,
+          countdown_sec: 5,
+          finish_timeout_sec: 45,
+          finish_radius: 15
+        }
+      },
+      {
+        id: 'rally',
+        title: 'Ралли',
+        fields: {
+          race_format: 'rally',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: true,
+          checkpoints_enabled: true,
+          ready_check_enabled: true,
+          dnf_broken: true,
+          powerup_mode: 'arcade',
+          sabotage_target: 'top_self',
+          repair_mode: 'checkpoint',
+          reset_limit: 2,
+          collision_mode: 'off',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 10,
+          cut_limit: 3,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 20,
+          drag_limit: 3,
+          countdown_sec: 10,
+          finish_timeout_sec: 60,
+          finish_radius: 15
+        }
+      },
+      {
+        id: 'drag',
+        title: 'Драг',
+        fields: {
+          race_format: 'drag',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: false,
+          checkpoints_enabled: false,
+          ready_check_enabled: true,
+          dnf_broken: true,
+          powerup_mode: 'off',
+          sabotage_target: 'top_self',
+          repair_mode: 'disq',
+          reset_limit: 1,
+          collision_mode: 'off',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 10,
+          cut_limit: 3,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 20,
+          drag_limit: 3,
+          countdown_sec: 10,
+          finish_timeout_sec: 60,
+          finish_radius: 15
+        }
+      },
+      {
+        id: 'heat_final',
+        title: 'Хит + финал',
+        fields: {
+          race_format: 'heat_final',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: true,
+          checkpoints_enabled: true,
+          ready_check_enabled: true,
+          dnf_broken: true,
+          powerup_mode: 'arcade',
+          sabotage_target: 'top_self',
+          repair_mode: 'penalty',
+          reset_limit: 2,
+          collision_mode: 'off',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 10,
+          cut_limit: 3,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 20,
+          drag_limit: 3,
+          countdown_sec: 10,
+          finish_timeout_sec: 60,
+          finish_radius: 15
+        }
+      },
+      { id: 'custom', title: 'Кастомные правила' }
+    ];
+
+    var EV_RACE_PRESET_CONTROLS = {
+      race_format: { id: 'ev-race-format', type: 'value' },
+      random_start: { id: 'ev-random-start', type: 'checked' },
+      bomzh_filter: { id: 'ev-bomzh-filter', type: 'checked' },
+      balance_enabled: { id: 'ev-balance', type: 'checked' },
+      checkpoints_enabled: { id: 'ev-checkpoints', type: 'checked' },
+      ready_check_enabled: { id: 'ev-ready-check', type: 'checked' },
+      dnf_broken: { id: 'ev-dnf-broken', type: 'checked' },
+      powerup_mode: { id: 'ev-powerup-mode', type: 'value' },
+      sabotage_target: { id: 'ev-sabotage-target', type: 'value' },
+      repair_mode: { id: 'ev-repair-mode', type: 'value' },
+      reset_limit: { id: 'ev-reset-limit', type: 'value' },
+      collision_mode: { id: 'ev-collision-mode', type: 'value' },
+      collision_both: { id: 'ev-collision-both', type: 'checked' },
+      cut_mode: { id: 'ev-cut-mode', type: 'value' },
+      cut_penalty_sec: { id: 'ev-cut-penalty', type: 'value' },
+      cut_limit: { id: 'ev-cut-limit', type: 'value' },
+      drag_mode: { id: 'ev-drag-mode', type: 'value' },
+      drag_penalty_sec: { id: 'ev-drag-penalty', type: 'value' },
+      drag_limit: { id: 'ev-drag-limit', type: 'value' },
+      countdown_sec: { id: 'ev-countdown-sec', type: 'value' },
+      finish_timeout_sec: { id: 'ev-finish-timeout', type: 'value' },
+      finish_radius: { id: 'ev-finish-radius', type: 'value' }
+    };
+
+    var evActiveRacePresetId = 'standard';
+
+    function racePresetById(id) {
+      for (var i = 0; i < EV_RACE_PRESETS.length; i++) {
+        if (EV_RACE_PRESETS[i].id === id) return EV_RACE_PRESETS[i];
+      }
+      return null;
+    }
+
+    function readRacePresetControlState() {
+      var state = {};
+      Object.keys(EV_RACE_PRESET_CONTROLS).forEach(function (field) {
+        var spec = EV_RACE_PRESET_CONTROLS[field];
+        var el = document.getElementById(spec.id);
+        if (!el) {
+          state[field] = null;
+        } else if (spec.type === 'checked') {
+          state[field] = !!el.checked;
+        } else {
+          state[field] = String(el.value);
+        }
+      });
+      return state;
+    }
+
+    function racePresetMatchesControlState(preset, state) {
+      if (!preset || !preset.fields) return false;
+      var fields = preset.fields;
+      var keys = Object.keys(fields);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        var spec = EV_RACE_PRESET_CONTROLS[key];
+        if (!spec) return false;
+        var expected = spec.type === 'checked' ? !!fields[key] : String(fields[key]);
+        if (state[key] !== expected) return false;
+      }
+      return true;
+    }
+
+    function findMatchingRacePreset(state) {
+      for (var i = 0; i < EV_RACE_PRESETS.length; i++) {
+        var preset = EV_RACE_PRESETS[i];
+        if (!preset.fields) continue;
+        if (racePresetMatchesControlState(preset, state)) return preset;
+      }
+      return null;
+    }
+
+    function applyActiveRacePresetCard(presetId, showCustomRules) {
+      var cards = document.querySelectorAll('.ev-preset-card');
+      for (var i = 0; i < cards.length; i++) {
+        var active = cards[i].getAttribute('data-preset') === presetId;
+        cards[i].classList.toggle('is-active', active);
+        cards[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      var customBox = document.getElementById('ev-custom-rules');
+      if (customBox) customBox.hidden = !showCustomRules;
+      var currentEl = document.getElementById('ev-preset-current');
+      if (currentEl) {
+        var preset = racePresetById(presetId);
+        var title = preset ? preset.title : 'Кастомные правила';
+        var translate = (window.ki18n && typeof window.ki18n.t === 'function')
+          ? function (text) { return window.ki18n.t(text); }
+          : function (text) { return text; };
+        currentEl.textContent = translate('Сейчас:') + ' ' + translate(title);
+      }
+      evActiveRacePresetId = presetId;
+    }
+
+    function syncRacePresetCardFromControls() {
+      var state = readRacePresetControlState();
+      var matched = findMatchingRacePreset(state);
+      var presetId = matched ? matched.id : 'custom';
+      applyActiveRacePresetCard(presetId, presetId === 'custom');
+      return presetId;
+    }
+
+    function selectRacePreset(id) {
+      var preset = racePresetById(id);
+      if (!preset) return;
+      if (!preset.fields) {
+        applyActiveRacePresetCard('custom', true);
+        return;
+      }
+      var fields = preset.fields;
+      Object.keys(fields).forEach(function (key) {
+        var spec = EV_RACE_PRESET_CONTROLS[key];
+        if (!spec) return;
+        var el = document.getElementById(spec.id);
+        if (!el) return;
+        if (spec.type === 'checked') el.checked = !!fields[key];
+        else el.value = String(fields[key]);
+      });
+      updateRaceFormatNote();
+      applyRepairModeDependentControls();
+      onFairnessModeChange();
+      applyActiveRacePresetCard(preset.id, false);
+      saveEventsPool(true);
+    }
+
+    document.addEventListener('ki18n:change', function () {
+      applyActiveRacePresetCard(evActiveRacePresetId, evActiveRacePresetId === 'custom');
+    });
+
     function applyRepairModeDependentControls() {
       const modeEl = document.getElementById('ev-repair-mode');
       const cp = document.getElementById('ev-checkpoints');
@@ -7475,6 +7779,7 @@
       onFairnessModeChange();
       onWinterModeChange();
       applyRepairModeDependentControls();
+      syncRacePresetCardFromControls();
     }
 
     function applyRacePresetFormConfig(cfg) {
@@ -7881,6 +8186,7 @@
       // Keep dependent controls (repair mode -> checkpoints) in sync before
       // reading the form.
       applyRepairModeDependentControls();
+      syncRacePresetCardFromControls();
 
       // A queued debounce must not fire a second save on top of this one.
       if (evFilterSaveTimer) {

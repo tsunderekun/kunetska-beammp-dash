@@ -14,7 +14,9 @@ Optionally you can enable ready-check: after the lineup is chosen and the start 
 
 You can select participants with checkboxes in the dashboard. The checked players get a car and count in the standings. The rest stay in free roam, and their spheres do not disappear.
 
-A rule set can be saved as a preset: format, checkpoints, repair, collisions, DNF, balance, spheres, timeout, countdown, finish radius and car filter. A preset is applied or started immediately from the dashboard.
+The dashboard has ready-made race config cards: "Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final" and "Custom rules". A card applies a bundle of parameters at once (format, spheres, repair, resets, cuts, Ctrl-drag, collisions, checkpoints, DNF, readiness, countdown and finish) without changing the car pool, language or winter settings. "Custom rules" reveals the fine tuning of every parameter.
+
+A rule set can be saved as a custom preset: format, checkpoints, repair, collisions, DNF, balance, spheres, timeout, countdown, finish radius and car filter. A preset is applied or started immediately from the dashboard.
 
 ## Race formats
 

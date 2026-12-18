@@ -34,6 +34,8 @@ Power restart, map change with restart and config save use a 30-second countdown
 
 Race rules include the mod language: English by default, Russian can be switched and is stored in `settings.txt`. This is the KE chat and client message language, not the dashboard UI or Discord/Telegram notifications.
 
+The dashboard interface language is chosen on the "System and access" tab in the "Interface" card (EN/RU/DE/ES/PT-BR/FR/PL); the sidebar no longer has a switcher.
+
 ### Players and moderation
 
 The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason and mute for a number of minutes or permanently; `admin` can ban, add to the whitelist and unban. The IP is returned only to `admin`.
@@ -60,7 +62,7 @@ The chat tab collects `[CHAT]` lines from `Server.log`, splits them into author,
 
 ## Events
 
-The "Events" tab starts races and derbies, selects participants, and configures the car pool, format and rules. Status and start are on top, collapsible rules, presets and the calendar below. Before the start the server checks online players, the pool and the finish. A separate button stops the race.
+The "Events" tab starts races and derbies, selects participants, and configures the car pool, format and rules. Status and start are on top, followed by ready-made race config cards ("Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final") and a "Custom rules" card that reveals fine tuning; saved presets and the calendar are below. A config card applies a bundle of rules in one click and shows "Now: ...". Before the start the server checks online players, the pool and the finish. A separate button stops the race.
 
 Presets save the current rule set and let you apply it or start it right away. Presets live in SQLite and go through the same checks as a normal pool save.
 

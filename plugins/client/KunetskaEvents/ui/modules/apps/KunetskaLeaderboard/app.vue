@@ -9,29 +9,47 @@
     ]"
   >
     <header class="kl-header">
-      <div class="kl-head-left">
-        <span class="kl-mode">{{ modeLabel }}</span>
-        <span class="kl-phase">{{ phaseLabel }}</span>
-        <span
-          v-if="formatLabel && formatLabel !== modeLabel"
-          class="kl-format"
-          :title="t(`Формат заезда: ${formatLabel}`, `Race format: ${formatLabel}`)"
-        >{{ formatLabel }}</span>
-        <span
-          v-if="fairnessLimit > 0"
-          class="kl-resets"
-          :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }"
-          :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)"
-        >{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>
-        <span
-          v-if="fairnessViolationText"
-          class="kl-resets"
-          :class="{ 'kl-resets-hot': fairnessViolation && fairnessViolation.mode === 'disq' }"
-          :title="fairnessViolationTitle"
-        >{{ fairnessViolationText }}</span>
+      <div class="kl-head-main">
+        <div class="kl-head-left">
+          <span class="kl-mode">{{ modeLabel }}</span>
+          <span class="kl-phase">{{ phaseLabel }}</span>
+        </div>
+        <div class="kl-head-right">
+          <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
+          <button
+            type="button"
+            class="kl-gear"
+            :class="{ 'kl-gear-on': settingsOpen }"
+            :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'"
+            :aria-label="t('Настройки HUD', 'HUD settings')"
+            :aria-expanded="settingsOpen"
+            @click="toggleSettings"
+          >⚙</button>
+        </div>
       </div>
-      <div class="kl-head-right">
-        <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
+      <div
+        v-if="(!isCompact && ((formatLabel && formatLabel !== modeLabel) || fairnessLimit > 0 || fairnessViolationText)) || phase === 'racing'"
+        class="kl-head-extra"
+      >
+        <div class="kl-chips">
+          <span
+            v-if="formatLabel && formatLabel !== modeLabel"
+            class="kl-format"
+            :title="t(`Формат заезда: ${formatLabel}`, `Race format: ${formatLabel}`)"
+          >{{ formatLabel }}</span>
+          <span
+            v-if="fairnessLimit > 0"
+            class="kl-resets"
+            :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }"
+            :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)"
+          >{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>
+          <span
+            v-if="fairnessViolationText"
+            class="kl-resets"
+            :class="{ 'kl-resets-hot': fairnessViolation && fairnessViolation.mode === 'disq' }"
+            :title="fairnessViolationTitle"
+          >{{ fairnessViolationText }}</span>
+        </div>
         <button
           v-if="phase === 'racing'"
           type="button"
@@ -41,15 +59,6 @@
           :aria-label="t('Восстановить машину', 'Recover car')"
           @click="useRecover"
         >{{ recoverCooldown > 0 ? t('Восстановление ' + recoverCooldown + 'с', 'Recover ' + recoverCooldown + 's') : t('Восстановить', 'Recover') }}</button>
-        <button
-          type="button"
-          class="kl-gear"
-          :class="{ 'kl-gear-on': settingsOpen }"
-          :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'"
-          :aria-label="t('Настройки HUD', 'HUD settings')"
-          :aria-expanded="settingsOpen"
-          @click="toggleSettings"
-        >⚙</button>
       </div>
     </header>
 
@@ -2434,7 +2443,7 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  padding: 0.35rem;
+  padding: 0.45rem;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.09);
   background: rgba(10, 12, 16, 0.78);
@@ -2448,25 +2457,36 @@ onUnmounted(() => {
 
 .kl-header {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  padding: 0.1rem 0.2rem 0.4rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.kl-head-main {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.15rem 0.25rem 0.4rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  min-width: 0;
 }
 
 .kl-head-left {
   display: flex;
   align-items: baseline;
-  gap: 0.45rem;
+  gap: 0.4rem;
   min-width: 0;
+  overflow: hidden;
 }
 
 .kl-mode {
+  flex: 0 0 auto;
   font-weight: 700;
   font-size: 0.9rem;
   letter-spacing: 0.06em;
   color: #ff9b3d;
+  white-space: nowrap;
 }
 
 .kl-mode-derby .kl-mode {
@@ -2474,9 +2494,14 @@ onUnmounted(() => {
 }
 
 .kl-phase {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.66rem;
   letter-spacing: 0.08em;
   color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
 }
 
 .kl-format {
@@ -2499,7 +2524,7 @@ onUnmounted(() => {
   color: #ff8c8c;
 }
 
-/* Fairness reset counter: compact chip next to the format label. */
+/* Fairness reset counter: compact chip in the header chips row. */
 .kl-resets {
   flex: 0 0 auto;
   padding: 0.02rem 0.28rem;
@@ -2556,10 +2581,12 @@ onUnmounted(() => {
 }
 
 .kl-elapsed {
+  flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
   font-size: 1.05rem;
   font-weight: 700;
   color: #ffffff;
+  white-space: nowrap;
 }
 
 .kl-table {
@@ -2567,7 +2594,7 @@ onUnmounted(() => {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  margin-top: 0.15rem;
+  margin-top: 0.3rem;
 }
 
 .kl-table::-webkit-scrollbar {
@@ -2583,7 +2610,7 @@ onUnmounted(() => {
   display: grid;
   align-items: center;
   column-gap: 0.35rem;
-  padding: 0.2rem 0.3rem;
+  padding: 0.24rem 0.32rem;
   border-left: 2px solid transparent;
 }
 
@@ -3896,12 +3923,38 @@ onUnmounted(() => {
   transform: translateY(-8px);
 }
 
-/* ===== Compact header controls ===== */
+/* ===== Header controls ===== */
 .kl-head-right {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   flex: 0 0 auto;
+}
+
+/* Second header row: format/fairness chips + recovery button. Wraps on
+   narrow panels so recover drops below the chips instead of overlapping. */
+.kl-head-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 0.3rem;
+  row-gap: 0.3rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  min-width: 0;
+}
+
+.kl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.kl-chips:empty {
+  display: none;
 }
 
 .kl-gear {
@@ -3938,6 +3991,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
+  margin-left: auto;
   padding: 0.18rem 0.42rem;
   border: 1px solid rgba(255, 155, 61, 0.55);
   border-radius: 4px;
@@ -3947,7 +4002,7 @@ onUnmounted(() => {
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  line-height: 1;
+  line-height: 1.1;
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
@@ -3975,7 +4030,13 @@ onUnmounted(() => {
 }
 
 .kl-compact .kl-header {
+  gap: 0.2rem;
   padding: 0.05rem 0.15rem 0.2rem;
+}
+
+.kl-compact .kl-head-extra {
+  row-gap: 0.2rem;
+  padding-top: 0.15rem;
 }
 
 .kl-compact .kl-mode {
@@ -4000,7 +4061,7 @@ onUnmounted(() => {
 }
 
 .kl-compact .kl-row {
-  padding: 0.09rem 0.18rem;
+  padding: 0.11rem 0.2rem;
 }
 
 .kl-compact .kl-row.race {
