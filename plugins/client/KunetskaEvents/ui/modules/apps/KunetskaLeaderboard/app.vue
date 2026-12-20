@@ -425,18 +425,29 @@
           <div v-if="mapCurrentPath || mapCurrentName" class="krm-current">
             {{ t('Сейчас', 'Now') }}: {{ mapCurrentName || mapCurrentPath }}
           </div>
-          <select
-            v-model="mapPickerSelection"
-            class="krm-select"
-            :disabled="!mapOptions.length"
+          <div
+            v-if="mapOptions.length"
+            class="krm-list"
+            role="listbox"
             :aria-label="t('Выбор карты', 'Map selection')"
           >
-            <option
+            <button
               v-for="item in mapOptions"
               :key="item.path"
-              :value="item.path"
-            >{{ mapOptionLabel(item) }}</option>
-          </select>
+              type="button"
+              class="krm-option"
+              :class="{
+                'krm-option-active': item.path === mapPickerSelection,
+                'krm-option-current': item.path === mapCurrentPath,
+              }"
+              role="option"
+              :aria-selected="item.path === mapPickerSelection"
+              @click="selectMapOption(item.path)"
+            >
+              <span class="krm-option-name">{{ item.name || item.path }}</span>
+              <span class="krm-option-meta">{{ mapOptionMeta(item) }}</span>
+            </button>
+          </div>
           <div v-if="!mapOptions.length" class="krm-empty">{{ t('Список карт недоступен', 'Map list is unavailable') }}</div>
           <div class="krp-actions krm-actions">
             <button
@@ -2402,14 +2413,17 @@ function voteRace(vote) {
 }
 
 /* ===== Player-proposed map change ===== */
-function mapOptionLabel(item) {
-  const name = String((item && item.name) || '')
+function mapOptionMeta(item) {
   const type = String((item && item.type) || '')
   const path = String((item && item.path) || '')
-  let label = name || path
-  if (type) label += ` · ${type}`
-  if (path && path === mapCurrentPath.value) label += ` · ${t('текущая', 'current')}`
-  return label
+  const parts = []
+  if (type) parts.push(type)
+  if (path && path === mapCurrentPath.value) parts.push(t('текущая', 'current'))
+  return parts.join(' · ')
+}
+
+function selectMapOption(path) {
+  mapPickerSelection.value = String(path || '')
 }
 
 function ensureMapSelection() {
@@ -4054,28 +4068,67 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.krm-select {
+.krm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
   box-sizing: border-box;
   width: 100%;
-  padding: 0.42rem 0.45rem;
+  max-height: 11rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.22rem;
   border: 1px solid rgba(255, 155, 61, 0.45);
   border-radius: 7px;
   background: rgba(9, 11, 15, 0.92);
+  pointer-events: auto;
+}
+
+.krm-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.32rem 0.42rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
   color: #e9edf3;
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  text-align: left;
   cursor: pointer;
   pointer-events: auto;
 }
 
-.krm-select:disabled {
-  opacity: 0.5;
-  cursor: default;
+.krm-option:hover {
+  background: rgba(255, 155, 61, 0.12);
 }
 
-.krm-select option {
-  background: #11151c;
-  color: #e9edf3;
+.krm-option-active {
+  border-color: rgba(255, 155, 61, 0.75);
+  background: rgba(255, 155, 61, 0.18);
+  color: #ffd46a;
+}
+
+.krm-option-current .krm-option-meta {
+  color: rgba(255, 212, 106, 0.85);
+}
+
+.krm-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.krm-option-meta {
+  flex: 0 0 auto;
+  font-size: 0.58rem;
+  color: rgba(233, 237, 243, 0.5);
+  white-space: nowrap;
 }
 
 .krm-empty {
