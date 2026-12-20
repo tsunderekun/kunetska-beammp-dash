@@ -204,6 +204,8 @@ local state = {
     finish_warned = {},     -- countdown thresholds already announced
     finish_warn_steps = {}, -- thresholds selected for the current deadline
     proposal = nil,         -- player-proposed random race: { active, votes, ... }
+    map_vote = nil,         -- server map vote for the HUD: { active, votes, target_path, ... }
+    map_propose_at = {},    -- [pid] = os.time() of the last map proposal attempt
     powerups_enabled = moduleFlags.powerups,
     powerup_mode = moduleFlags.powerups and "arcade" or "off",
     repair_mode = "disq",
@@ -1584,6 +1586,8 @@ function ke_onPlayerJoin(playerID)
     if state.proposal and state.proposal.active and proposalPayload then
         MP.TriggerClientEvent(playerID, "ke_race_proposal", proposalPayload(state.proposal, os.time()))
     end
+    -- Send the map voting options and the current map vote state (if any).
+    mapVoteOnJoin(playerID)
     if broadcastFreeRoam then broadcastFreeRoam(playerID) end
     writePlayersJson()
 end
@@ -3007,6 +3011,10 @@ function ke_propose_race(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт другой ивент — предложение недоступно.", "[Kunetska] Another event is running — proposals are unavailable."))
         return
     end
+    if state.map_vote and state.map_vote.active then
+        MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за смену карты — голосуй в HUD.", "[Kunetska] A map vote is already running — vote in the HUD."))
+        return
+    end
     local pr = state.proposal
     if pr and pr.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за заезд — голосуй в HUD.", "[Kunetska] A race vote is already running — vote in the HUD."))
@@ -3070,6 +3078,386 @@ function ke_vote_race(playerID, data)
     else
         pr.last_show_sec = nil
         broadcastProposalShow()
+    end
+end
+
+-- ================= PLAYER-PROPOSED MAP CHANGE =================
+-- Any player may propose changing the map to one from runtime/map_options.txt
+-- (written by the dashboard). The vote passes only with 100% Yes among all
+-- online players. On success the server writes runtime/map_request.json and
+-- the dashboard watcher performs the actual map change and restart.
+mapVoteConfig = { duration = 30, cooldown = 60, rate_limit = 10 }
+
+function mapVoteSanitize(value)
+    local s = tostring(value or "")
+    s = s:gsub("[%c|~]", " ")
+    return s
+end
+
+function mapVoteValidPath(path)
+    if type(path) ~= "string" then return false end
+    if #path > 200 then return false end
+    if path:find("..", 1, true) then return false end
+    return path:match("^/levels/[%w_%.%-]+/info%.json$") ~= nil
+end
+
+function mapVoteReadOptions()
+    local currentPath, currentName = "", ""
+    local maps = {}
+    local ok = pcall(function()
+        local path = runtimePath("map_options.txt", "map_options.txt")
+        local f = io.open(path, "r")
+        if not f then return end
+        local first = true
+        for raw in f:lines() do
+            local line = tostring(raw or ""):gsub("\r", "")
+            if first then
+                line = line:gsub("^\239\187\191", "")
+                first = false
+            end
+            line = line:gsub("^%s+", ""):gsub("%s+$", "")
+            if line ~= "" then
+                if line:sub(1, 8) == "CURRENT|" then
+                    local p, n = line:sub(9):match("^([^|]*)|([^|]*)$")
+                    if p and mapVoteValidPath(p) then
+                        currentPath = p
+                        currentName = mapVoteSanitize(n or "")
+                    end
+                elseif line:sub(1, 4) == "MAP|" then
+                    local p, n, kind = line:sub(5):match("^([^|]+)|([^|]*)|([^|]*)$")
+                    if p and mapVoteValidPath(p) then
+                        maps[#maps + 1] = {
+                            path = p,
+                            name = mapVoteSanitize(n or ""),
+                            type = mapVoteSanitize(kind or ""),
+                        }
+                    end
+                end
+            end
+        end
+        f:close()
+    end)
+    if not ok then return currentPath, currentName, maps end
+    return currentPath, currentName, maps
+end
+
+function mapVoteOptionsPayload()
+    local currentPath, currentName, maps = mapVoteReadOptions()
+    local parts = { "current|" .. mapVoteSanitize(currentPath) .. "|" .. mapVoteSanitize(currentName) }
+    for _, item in ipairs(maps) do
+        parts[#parts + 1] = "~" .. mapVoteSanitize(item.path) .. "|"
+            .. mapVoteSanitize(item.name) .. "|" .. mapVoteSanitize(item.type or "")
+    end
+    return table.concat(parts)
+end
+
+function mapVoteState()
+    local mv = state.map_vote
+    if type(mv) ~= "table" then
+        mv = {
+            active = false,
+            votes = {},
+            yes = 0,
+            no = 0,
+            cooldown_until = 0,
+            proposer_pid = nil,
+            proposer_name = "",
+            target_path = "",
+            target_name = "",
+            expires_at = 0,
+            last_show_sec = nil,
+        }
+        state.map_vote = mv
+    end
+    if type(mv.votes) ~= "table" then mv.votes = {} end
+    return mv
+end
+
+function mapVoteCanStart()
+    return (state.phase == "idle" or state.phase == "finished")
+        and not duelState.active and not potatoState.active
+        and not state.pending_start_race and not state.pending_random_race
+        and not (state.proposal and state.proposal.active)
+end
+
+function mapVotePayload(mv, now, online)
+    local left = math.max(0, math.ceil((mv.expires_at or 0) - (now or os.time())))
+    if online == nil then online = proposalPlayerCount() end
+    return string.format("show|%s|%d|%d|%d|%d|%s|%s",
+        mapVoteSanitize(mv.proposer_name), left, mv.yes or 0, mv.no or 0,
+        tonumber(online) or 0, mapVoteSanitize(mv.target_path), mapVoteSanitize(mv.target_name))
+end
+
+function mapVoteRecount(mv)
+    local players = MP.GetPlayers() or {}
+    local yes, no = 0, 0
+    for pid, vote in pairs(mv.votes or {}) do
+        if players[pid] then
+            if vote then yes = yes + 1 else no = no + 1 end
+        else
+            mv.votes[pid] = nil
+        end
+    end
+    mv.yes, mv.no = yes, no
+end
+
+function mapVoteBroadcastShow()
+    local mv = state.map_vote
+    if type(mv) ~= "table" or not mv.active then return end
+    local now = os.time()
+    mv.last_show_sec = math.max(0, math.ceil((mv.expires_at or 0) - now))
+    MP.TriggerClientEvent(-1, "ke_map_proposal", mapVotePayload(mv, now, proposalPlayerCount()))
+end
+
+function mapVoteWriteRequest(mv, total, yes, now)
+    local written = false
+    local targetPath = runtimePath("map_request.json", "map_request.json")
+    local id = tostring(now) .. "-" .. tostring(math.random(100000, 999999))
+    local payload = string.format(
+        '{"id":"%s","map":"%s","name":"%s","proposer":"%s","yes":%d,"total":%d,"created":%d}',
+        jsonEscape(id), jsonEscape(mapVoteSanitize(mv.target_path)),
+        jsonEscape(mapVoteSanitize(mv.target_name)), jsonEscape(mapVoteSanitize(mv.proposer_name)),
+        tonumber(yes) or 0, tonumber(total) or 0, tonumber(now) or os.time())
+    pcall(function()
+        local tmp = tmpPathFor(targetPath)
+        if not tmp then return end
+        local f = io.open(tmp, "w")
+        if not f then return end
+        local okWrite = f:write(payload)
+        f:close()
+        if not okWrite then os.remove(tmp); return end
+        if not os.rename(tmp, targetPath) then os.remove(tmp); return end
+        written = true
+    end)
+    return written, id
+end
+
+function mapVoteClose(reason, silent)
+    local mv = state.map_vote
+    if type(mv) ~= "table" then return end
+    local wasActive = mv.active
+    mv.active = false
+    mv.proposer_pid = nil
+    mv.proposer_name = ""
+    mv.expires_at = 0
+    mv.votes = {}
+    mv.yes = 0
+    mv.no = 0
+    mv.last_show_sec = nil
+    if wasActive then
+        mv.cooldown_until = os.time() + (mapVoteConfig.cooldown or 60)
+    end
+    MP.TriggerClientEvent(-1, "ke_map_proposal", "hide")
+    if wasActive and reason and not silent then
+        broadcast(reason)
+    end
+    if wasActive and not silent then
+        logEvent("map_vote", string.format('{"action":"closed","map":"%s","name":"%s"}',
+            jsonEscape(mapVoteSanitize(mv.target_path)), jsonEscape(mapVoteSanitize(mv.target_name))))
+    end
+end
+
+function mapVoteSucceed(online)
+    local mv = state.map_vote
+    if type(mv) ~= "table" or not mv.active then return false end
+    local now = os.time()
+    local total = tonumber(online) or proposalPlayerCount()
+    local yes = mv.yes or 0
+    local targetName = mv.target_name or ""
+    local targetPath = mv.target_path or ""
+    local proposer = mv.proposer_name or ""
+    local written = mapVoteWriteRequest(mv, total, yes, now)
+    logEvent("map_vote", string.format(
+        '{"action":"success","map":"%s","name":"%s","proposer":"%s","yes":%d,"total":%d,"written":%s}',
+        jsonEscape(mapVoteSanitize(targetPath)), jsonEscape(mapVoteSanitize(targetName)),
+        jsonEscape(mapVoteSanitize(proposer)), yes, total, tostring(written)))
+    mapVoteClose(nil, true)
+    if written then
+        broadcast(string.format(T("Все согласились! Карта меняется на %s.", "Everyone agreed! Changing map to %s."), targetName))
+    else
+        broadcast(T("Все согласились, но не удалось записать запрос на смену карты.", "Everyone agreed, but the map change request could not be written."))
+    end
+    return written
+end
+
+function mapVoteTick()
+    local mv = state.map_vote
+    if type(mv) ~= "table" or not mv.active then return end
+    local now = os.time()
+    if not mapVoteCanStart() then
+        mapVoteClose(T("Голосование за смену карты отменено: уже идёт другой ивент.", "Map vote cancelled: another event is running."))
+        return
+    end
+    mapVoteRecount(mv)
+    local online = proposalPlayerCount()
+    if online == 0 then
+        mapVoteClose(T("Голосование за смену карты отменено: нет игроков.", "Map vote cancelled: no players."))
+        return
+    end
+    if mv.yes == online and (mv.no or 0) == 0 then
+        mapVoteSucceed(online)
+        return
+    end
+    if now >= (mv.expires_at or 0) then
+        mapVoteClose(string.format(
+            T("Голосование за смену карты не прошло (Да: %d, Нет: %d).", "Map vote failed (Yes: %d, No: %d)."),
+            mv.yes or 0, mv.no or 0))
+        return
+    end
+    local left = math.max(0, math.ceil((mv.expires_at or 0) - now))
+    if left ~= mv.last_show_sec then
+        mv.last_show_sec = left
+        mapVoteBroadcastShow()
+    end
+end
+
+function mapVoteOnJoin(playerID)
+    local payload = mapVoteOptionsPayload()
+    MP.TriggerClientEvent(playerID, "ke_map_options", payload)
+    local mv = state.map_vote
+    if type(mv) == "table" and mv.active then
+        mapVoteRecount(mv)
+        mapVoteBroadcastShow()
+    else
+        MP.TriggerClientEvent(playerID, "ke_map_proposal", "hide")
+    end
+end
+
+function mapVoteOnDisconnect(playerID)
+    if type(state.map_propose_at) == "table" then state.map_propose_at[playerID] = nil end
+    local mv = state.map_vote
+    if type(mv) ~= "table" or not mv.active then return end
+    mv.votes[playerID] = nil
+    mapVoteRecount(mv)
+    local online = proposalPlayerCount()
+    if online == 0 then
+        mapVoteClose(T("Голосование за смену карты отменено: нет игроков.", "Map vote cancelled: no players."))
+    elseif mv.yes == online and (mv.no or 0) == 0 then
+        mapVoteSucceed(online)
+    else
+        mapVoteBroadcastShow()
+    end
+end
+
+function ke_onMapOptionsReq(playerID, data)
+    MP.TriggerClientEvent(playerID, "ke_map_options", mapVoteOptionsPayload())
+end
+
+function ke_onMapVoteStateReq(playerID, data)
+    local mv = state.map_vote
+    if type(mv) == "table" and mv.active then
+        MP.TriggerClientEvent(playerID, "ke_map_proposal", mapVotePayload(mv, os.time(), proposalPlayerCount()))
+    else
+        MP.TriggerClientEvent(playerID, "ke_map_proposal", "hide")
+    end
+end
+
+function ke_propose_map(playerID, data)
+    local now = os.time()
+    if type(playerID) ~= "number" and type(playerID) ~= "string" then return end
+    local _, players = proposalPlayerCount()
+    if not players[playerID] then return end
+    if type(state.map_propose_at) ~= "table" then state.map_propose_at = {} end
+    local proposeAt = state.map_propose_at
+    if now - (proposeAt[playerID] or 0) < (mapVoteConfig.rate_limit or 10) then
+        MP.SendChatMessage(playerID, T("[Кунецка] Не так часто — предложение смены карты можно отправить раз в 10 сек.", "[Kunetska] Not so fast — one map proposal per 10 sec."))
+        return
+    end
+    proposeAt[playerID] = now
+    local mv = mapVoteState()
+    if mv.active then
+        MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за смену карты — голосуй в HUD.", "[Kunetska] A map vote is already running — vote in the HUD."))
+        return
+    end
+    if state.phase ~= "idle" and state.phase ~= "finished" then
+        MP.SendChatMessage(playerID, T("[Кунецка] Предложить смену карты можно только между заездами.", "[Kunetska] You can propose a map change only between races."))
+        return
+    end
+    if duelState.active or potatoState.active then
+        MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт другой ивент — смена карты недоступна.", "[Kunetska] Another event is running — map change is unavailable."))
+        return
+    end
+    if state.proposal and state.proposal.active then
+        MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за заезд — смена карты недоступна.", "[Kunetska] A race vote is already running — map change is unavailable."))
+        return
+    end
+    if now < (mv.cooldown_until or 0) then
+        MP.SendChatMessage(playerID, string.format(
+            T("[Кунецка] Новое предложение смены карты будет доступно через %d сек.", "[Kunetska] A new map proposal will be available in %d sec."),
+            math.max(1, mv.cooldown_until - now)))
+        return
+    end
+    if state.pending_start_race or state.pending_random_race then
+        MP.SendChatMessage(playerID, T("[Кунецка] Сейчас уже выбирается финиш/старт — попробуй через пару секунд.", "[Kunetska] A finish/start is being picked — try again in a couple of seconds."))
+        return
+    end
+    local targetPath = tostring(data or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if not mapVoteValidPath(targetPath) then
+        MP.SendChatMessage(playerID, T("[Кунецка] Эта карта недоступна для голосования.", "[Kunetska] This map is not available for voting."))
+        return
+    end
+    local currentPath, _, maps = mapVoteReadOptions()
+    if currentPath ~= "" and targetPath == currentPath then
+        MP.SendChatMessage(playerID, T("[Кунецка] Эта карта уже загружена.", "[Kunetska] This map is already loaded."))
+        return
+    end
+    local targetName = nil
+    for _, item in ipairs(maps) do
+        if item.path == targetPath then
+            targetName = item.name or ""
+            break
+        end
+    end
+    if targetName == nil then
+        MP.SendChatMessage(playerID, T("[Кунецка] Эта карта недоступна для голосования.", "[Kunetska] This map is not available for voting."))
+        return
+    end
+    local pname = mapVoteSanitize(MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID)))
+    mv.active = true
+    mv.proposer_pid = playerID
+    mv.proposer_name = pname
+    mv.target_path = targetPath
+    mv.target_name = targetName
+    mv.expires_at = now + (mapVoteConfig.duration or 30)
+    mv.votes = {}
+    mv.yes = 0
+    mv.no = 0
+    mv.last_show_sec = nil
+    logEvent("map_vote", string.format(
+        '{"action":"propose","pid":%d,"proposer":"%s","map":"%s","name":"%s"}',
+        tonumber(playerID) or 0, jsonEscape(pname), jsonEscape(targetPath), jsonEscape(targetName)))
+    broadcast(string.format(
+        T("%s предлагает сменить карту на %s! Голосуйте в HUD: Да/Нет (30с).", "%s proposes changing the map to %s! Vote in the HUD: Yes/No (30s)."),
+        pname, targetName))
+    mapVoteBroadcastShow()
+end
+
+function ke_vote_map(playerID, data)
+    local mv = state.map_vote
+    if type(mv) ~= "table" or not mv.active then return end
+    if not mapVoteCanStart() then
+        mapVoteClose(T("Голосование за смену карты отменено: уже идёт другой ивент.", "Map vote cancelled: another event is running."))
+        return
+    end
+    local raw = tostring(data or ""):lower()
+    local vote
+    if raw == "1" or raw == "yes" or raw == "true" then
+        vote = true
+    elseif raw == "0" or raw == "no" or raw == "false" then
+        vote = false
+    else
+        return
+    end
+    local _, players = proposalPlayerCount()
+    if not players[playerID] then return end
+    mv.votes[playerID] = vote
+    mapVoteRecount(mv)
+    local online = proposalPlayerCount()
+    if online >= 1 and mv.yes == online and (mv.no or 0) == 0 then
+        mapVoteSucceed(online)
+    else
+        mv.last_show_sec = nil
+        mapVoteBroadcastShow()
     end
 end
 
@@ -4764,6 +5152,7 @@ function ke_onPlayerDisconnect(playerID)
             broadcastProposalShow()
         end
     end
+    mapVoteOnDisconnect(playerID)
     state.prepare_payloads[playerID] = nil
     -- Drop per-player recovery/claim timers even if the participant record is
     -- inspected again before the removal below.
@@ -5964,6 +6353,8 @@ function ke_onTick(playerID)
         end
     end
 
+    mapVoteTick()
+
     if state.phase == "ready" then
         finishReadyTimeout()
     end
@@ -6142,6 +6533,10 @@ function ke_onInit()
     MP.RegisterEvent("ke_recover_req", "ke_onRecoverReq")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")
+    MP.RegisterEvent("ke_map_options_req", "ke_onMapOptionsReq")
+    MP.RegisterEvent("ke_map_vote_state_req", "ke_onMapVoteStateReq")
+    MP.RegisterEvent("ke_propose_map", "ke_propose_map")
+    MP.RegisterEvent("ke_vote_map", "ke_vote_map")
     MP.RegisterEvent("ke_tick", "ke_onTick")
 MP.RegisterEvent("ke_bot_start", "ke_onBotStart")
 MP.RegisterEvent("ke_bot_stop", "ke_onBotStop")

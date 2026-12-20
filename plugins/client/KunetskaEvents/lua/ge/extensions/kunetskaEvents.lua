@@ -3780,6 +3780,7 @@ clearMarkers = function()
     -- Always tear the mystery wheel down: the sound may still be looping and
     -- the HUD overlay may still be visible after a stop/DNF.
     if M._stopMysterySound then M._stopMysterySound() end
+    if M._emitMapVote then M._emitMapVote(false) end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaMystery", { show = false })
@@ -5524,6 +5525,7 @@ local function onStop(reason)
     M._recoverUntil = nil
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
+    if M._emitMapVote then M._emitMapVote(false) end
     -- ke_stop ends any phase that could still own a ready-check panel.
     if M._hideReadyCheck then M._hideReadyCheck() end
     -- Keep the final standings on screen if the local player had finished;
@@ -6891,6 +6893,194 @@ function ke_vote_race(vote)
 end
 M.ke_vote_race = ke_vote_race
 
+-- ================= PLAYER-PROPOSED MAP VOTE =================
+-- Protocol: client -> ke_map_options_req (empty), ke_map_vote_state_req
+-- (empty), ke_propose_map|<path>, ke_vote_map|1 / ke_vote_map|0.
+-- Inbound ke_map_options:
+--   "current|<path>|<name>~<path>|<name>|<type>~..."
+-- Inbound ke_map_proposal:
+--   "show|<proposer>|<seconds>|<yes>|<no>|<online>|<target_path>|<target_name>"
+--   or "hide".
+M._MAP_VOTE_MAX_OPTIONS = 200
+
+function M._mapVoteNum(value, limit)
+    local n = tonumber(value) or 0
+    if n ~= n or n == math.huge or n == -math.huge then n = 0 end
+    n = math.floor(n)
+    if n < 0 then n = 0 elseif n > limit then n = limit end
+    return n
+end
+
+M._emitMapOptions = function(maps, currentPath, currentName)
+    local out = {}
+    if type(maps) == "table" then
+        for i = 1, #maps do
+            if #out >= M._MAP_VOTE_MAX_OPTIONS then break end
+            local item = maps[i]
+            if type(item) == "table" then
+                local path = tostring(item.path or "")
+                if path ~= "" then
+                    out[#out + 1] = {
+                        path = path:sub(1, 160),
+                        name = tostring(item.name or ""):sub(1, 80),
+                        type = tostring(item.type or ""):sub(1, 40),
+                    }
+                end
+            end
+        end
+    end
+    local payload = {
+        current = tostring(currentPath or ""):sub(1, 160),
+        currentName = tostring(currentName or ""):sub(1, 80),
+        maps = out,
+    }
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMapOptions", payload)
+        end
+    end)
+end
+
+function M.onMapOptions(raw)
+    local text = tostring(raw or "")
+    local currentPath, currentName = "", ""
+    local maps = {}
+    local first = true
+    local ok = pcall(function()
+        if text == "" then return end
+        for record in (text .. "~"):gmatch("([^~]*)~") do
+            if first then
+                first = false
+                local fields = {}
+                for token in (record .. "|"):gmatch("([^|]*)|") do
+                    fields[#fields + 1] = token
+                end
+                if fields[1] == "current" then
+                    currentPath = tostring(fields[2] or "")
+                    currentName = tostring(fields[3] or "")
+                end
+            else
+                if #maps >= M._MAP_VOTE_MAX_OPTIONS then break end
+                if record ~= "" then
+                    local fields = {}
+                    for token in (record .. "|"):gmatch("([^|]*)|") do
+                        fields[#fields + 1] = token
+                    end
+                    local path = tostring(fields[1] or "")
+                    if path ~= "" then
+                        local name = tostring(fields[2] or "")
+                        maps[#maps + 1] = {
+                            path = path,
+                            name = name ~= "" and name or path,
+                            type = tostring(fields[3] or ""),
+                        }
+                    end
+                end
+            end
+        end
+    end)
+    if not ok then
+        currentPath, currentName = "", ""
+        maps = {}
+    end
+    if M._emitMapOptions then
+        M._emitMapOptions(maps, currentPath, currentName)
+    end
+end
+
+M._emitMapVote = function(show, proposer, seconds, yes, no, online, targetPath, targetName)
+    local payload = {
+        show = show and true or false,
+        proposer = tostring(proposer or ""):sub(1, 80),
+        seconds = M._mapVoteNum(seconds, 600),
+        yes = M._mapVoteNum(yes, 10000),
+        no = M._mapVoteNum(no, 10000),
+        online = M._mapVoteNum(online, 10000),
+        targetPath = tostring(targetPath or ""):sub(1, 160),
+        targetName = tostring(targetName or ""):sub(1, 80),
+    }
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMapVote", payload)
+        end
+    end)
+end
+
+function M.onMapVote(raw)
+    local text = tostring(raw or "")
+    local show, proposer, seconds, yes, no, online, targetPath, targetName =
+        false, "", 0, 0, 0, 0, "", ""
+    local ok = pcall(function()
+        local parts = {}
+        for token in (text .. "|"):gmatch("([^|]*)|") do
+            parts[#parts + 1] = token
+        end
+        if (parts[1] or "") == "show" and parts[2] ~= nil then
+            local path = tostring(parts[7] or "")
+            if path ~= "" then
+                show = true
+                proposer = tostring(parts[2] or "")
+                seconds = tonumber(parts[3]) or 0
+                yes = tonumber(parts[4]) or 0
+                no = tonumber(parts[5]) or 0
+                online = tonumber(parts[6]) or 0
+                targetPath = path
+                targetName = tostring(parts[8] or "")
+            end
+        end
+    end)
+    if not ok then
+        show, proposer, seconds, yes, no, online, targetPath, targetName =
+            false, "", 0, 0, 0, 0, "", ""
+    end
+    if M._emitMapVote then
+        M._emitMapVote(show, proposer, seconds, yes, no, online, targetPath, targetName)
+    end
+end
+
+function M.requestMapVote()
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_map_options_req", "")
+        TriggerServerEvent("ke_map_vote_state_req", "")
+    end
+    return true
+end
+
+function M.proposeMapVote(mapPath)
+    if type(mapPath) ~= "string" then return false end
+    local path = mapPath
+    if #path == 0 or #path >= 120 then return false end
+    if path:sub(1, 8) ~= "/levels/" then return false end
+    if not path:match("^[%w_%.%-/]+$") then return false end
+    if path:find("..", 1, true) then return false end
+    if TriggerServerEvent then TriggerServerEvent("ke_propose_map", path) end
+    return true
+end
+
+function M.voteMapVote(vote)
+    local isYes = (vote == 1 or vote == "1" or vote == true)
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_vote_map", isYes and "1" or "0")
+    end
+    return true
+end
+
+-- Global bridges for engineLua.
+function ke_map_vote_request()
+    return M.requestMapVote()
+end
+M.ke_map_vote_request = ke_map_vote_request
+
+function ke_map_vote_propose(path)
+    return M.proposeMapVote(path)
+end
+M.ke_map_vote_propose = ke_map_vote_propose
+
+function ke_map_vote_vote(vote)
+    return M.voteMapVote(vote)
+end
+M.ke_map_vote_vote = ke_map_vote_vote
+
 function M.ke_repair_checkpoint()
     -- onVehicleEdited + onVehicleReset can both report the same repair. Ignore
     -- a duplicate within ~2 s so one repair never burns both start chances.
@@ -7246,6 +7436,7 @@ function M.onClientEndMission()
         M._recoverReqAt = nil
         M._recoverUntil = nil
         if M._emitRaceProposal then M._emitRaceProposal(false) end
+        if M._emitMapVote then M._emitMapVote(false) end
         stopRaceMusic()
         if M._stopMysterySound then M._stopMysterySound() end
         radars = {}
@@ -7622,6 +7813,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
+        addSafeHandler("ke_map_options", M.onMapOptions)
+        addSafeHandler("ke_map_proposal", M.onMapVote)
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
@@ -7676,6 +7869,8 @@ M.ke_dynasty_track = M.onDynastyTrack
 M.ke_froam = freeRoam.onConfig
 M.ke_fun_action = freeRoam.onAction
 M.ke_race_proposal = M.onRaceProposal
+M.ke_map_options = M.onMapOptions
+M.ke_map_proposal = M.onMapVote
 
 function M.onExtensionUnloaded()
     -- Remove every wrapper addSafeHandler installed so reloading the extension

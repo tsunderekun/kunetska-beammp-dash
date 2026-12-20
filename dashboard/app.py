@@ -1074,6 +1074,129 @@ def scan_mod_maps():
         })
     return mod_maps
 
+
+def _map_option_field(value, limit=160):
+    """One single-line field for map_options.txt: no delimiters or controls."""
+    if value is None:
+        text = ''
+    else:
+        text = str(value)
+    text = re.sub(r'[|\r\n\x00-\x1f\x7f]+', ' ', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:limit]
+
+
+def _collect_map_options(mod_maps=None):
+    """Ordered, de-duplicated list of loadable maps: stock first, then mod maps."""
+    options = []
+    seen = set()
+    for item in STOCK_MAPS:
+        path = item.get('path')
+        if not _is_safe_map_path(path) or path in seen:
+            continue
+        seen.add(path)
+        options.append({
+            'path': path,
+            'name': _map_option_field(item.get('name') or path),
+            'type': _map_option_field(item.get('type') or 'stock', 32),
+        })
+    if mod_maps is None:
+        try:
+            mod_maps = scan_mod_maps()
+        except Exception:
+            app.logger.warning('map options: mod map scan failed', exc_info=True)
+            mod_maps = []
+    enabled_mods = []
+    for entry in mod_maps or []:
+        if not isinstance(entry, dict) or not entry.get('enabled'):
+            continue
+        path = entry.get('path')
+        if not _is_safe_map_path(path) or path in seen:
+            continue
+        seen.add(path)
+        enabled_mods.append({
+            'path': path,
+            'name': _map_option_field(entry.get('name') or path),
+            'type': _map_option_field(entry.get('type') or 'mod', 32),
+        })
+    enabled_mods.sort(key=lambda item: (item['name'].casefold(), item['path']))
+    options.extend(enabled_mods)
+    return options
+
+
+def write_map_options(current_map=None, mod_maps=None):
+    """Publish the map list for the client HUD (atomic map_options.txt)."""
+    try:
+        if current_map is None:
+            try:
+                current_map = get_server_config().get('Map', '')
+            except Exception:
+                current_map = ''
+        current_path = _map_option_field(current_map, 256)
+        options = _collect_map_options(mod_maps)
+        names = {item['path']: item['name'] for item in options}
+        current_name = names.get(current_path)
+        if not current_name:
+            if current_path.endswith('/info.json') and current_path.count('/') >= 2:
+                fallback = current_path.rsplit('/', 2)[-2]
+            else:
+                fallback = os.path.basename(current_path)
+            current_name = _map_option_field(fallback or current_path)
+        lines = [f'CURRENT|{current_path}|{current_name}']
+        for item in options:
+            lines.append(f"MAP|{item['path']}|{item['name']}|{item['type']}")
+        path = _events_runtime_path('map_options.txt', 'map_options.txt')
+        _atomic_write_text(path, '\n'.join(lines) + '\n')
+        return True
+    except Exception:
+        try:
+            app.logger.warning('map options write failed', exc_info=True)
+        except Exception:
+            pass
+        return False
+
+
+def apply_map_change(map_path, restart=True, reason='map'):
+    """Write a map to ServerConfig.toml and run all map-change side effects.
+
+    Shared by ``POST /api/maps/set`` and the in-game vote watcher.  Returns a
+    dict with ``ok`` plus either the API response payload (``current_map``,
+    ``restart``, ``finish_cleared``) or a failure ``stage``:
+    ``conflict`` (with the HTTP conflict response) or ``write``.
+    """
+    previous_map = str(get_server_config().get('Map', '') or '').strip()
+    scheduled = None
+    if restart:
+        scheduled, conflict = _begin_interactive_restart(reason)
+        if conflict:
+            return {'ok': False, 'stage': 'conflict', 'conflict': conflict,
+                    'previous_map': previous_map}
+    if not set_toml_key(CONFIG_PATH, 'Map', map_path):
+        if scheduled:
+            cancel_server_restart(scheduled.get('token'))
+        return {'ok': False, 'stage': 'write',
+                'error': 'Не удалось записать карту в ServerConfig.toml',
+                'previous_map': previous_map}
+    try:
+        _sync_events_winter_settings()
+    except Exception:
+        app.logger.exception('Failed to sync winter_tires after map change')
+    # A finish picked on map A is meaningless on map B: the coordinates point
+    # somewhere hundreds of metres in the air there and the race cannot be
+    # finished. Dropping the saved point with the map change keeps maps apart.
+    finish_cleared = False
+    if map_path != previous_map:
+        finish_cleared = clear_events_finish()
+    write_map_options(map_path)
+    return {
+        'ok': True,
+        'current_map': map_path,
+        'restart': scheduled,
+        'finish_cleared': finish_cleared,
+        'previous_map': previous_map,
+    }
+
+
 def get_disk_info():
     usage = shutil.disk_usage(BEAMMP_DIR)
     total = usage.total
@@ -1935,10 +2058,19 @@ def api_server_restart_cancel():
 @app.route('/api/maps')
 def api_maps():
     config = parse_toml_simple(CONFIG_PATH)
+    try:
+        mod_maps = scan_mod_maps()
+    except Exception:
+        app.logger.warning('mod map scan failed', exc_info=True)
+        mod_maps = []
+    try:
+        write_map_options(config.get('Map', ''), mod_maps)
+    except Exception:
+        app.logger.warning('map options refresh failed', exc_info=True)
     return jsonify({
         'current_map': config.get('Map', ''),
         'stock_maps': [_stock_map_item(item) for item in STOCK_MAPS],
-        'mod_maps': scan_mod_maps()
+        'mod_maps': mod_maps
     })
 
 
@@ -2030,28 +2162,15 @@ def api_maps_set():
                       'Включите мод или укажите существующий путь.')
         }), 400
     restart = _as_bool(data.get('restart', True), True)
-    previous_map = str(get_server_config().get('Map', '') or '').strip()
-    scheduled = None
-    if restart:
-        scheduled, conflict = _begin_interactive_restart('map')
-        if conflict:
-            return conflict
-    if not set_toml_key(CONFIG_PATH, 'Map', map_path):
-        if scheduled:
-            cancel_server_restart(scheduled.get('token'))
-        return jsonify({'error': 'Не удалось записать карту в ServerConfig.toml'}), 500
-    try:
-        _sync_events_winter_settings()
-    except Exception:
-        app.logger.exception('Failed to sync winter_tires after map change')
-    # A finish picked on map A is meaningless on map B: the coordinates point
-    # somewhere hundreds of metres in the air there and the race cannot be
-    # finished. Dropping the saved point with the map change keeps maps apart.
-    finish_cleared = False
-    if map_path != previous_map:
-        finish_cleared = clear_events_finish()
-    return jsonify({'success': True, 'current_map': map_path, 'restart': scheduled,
-                    'finish_cleared': finish_cleared})
+    result = apply_map_change(map_path, restart=restart, reason='map')
+    if not result.get('ok'):
+        if result.get('stage') == 'conflict':
+            return result['conflict']
+        return jsonify({'error': result.get('error') or
+                        'Не удалось записать карту в ServerConfig.toml'}), 500
+    return jsonify({'success': True, 'current_map': result['current_map'],
+                    'restart': result['restart'],
+                    'finish_cleared': result['finish_cleared']})
 
 @app.route('/api/time', methods=['POST'])
 def api_time():
@@ -6103,6 +6222,228 @@ except ImportError:
 register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
                            lambda: _read_players_file(include_identifiers=True), lambda: user_role(session.get('user')),
                            lambda line: send_events_cmd(line), audit_action, emit=notifier.emit)
+
+
+# ----------------- IN-GAME MAP VOTE (KunetskaEvents -> dashboard) ----------------- #
+# The server plugin writes map_request.json after a unanimous map vote.  The
+# dashboard consumes it atomically, re-validates everything and reuses the
+# regular map-change path (TOML, 30s countdown, finish reset, winter sync).
+def _map_vote_request_path():
+    return _events_runtime_path('map_request.json', 'map_request.json')
+
+
+def _map_vote_text(value, limit=80):
+    if value is None:
+        text = ''
+    else:
+        text = str(value)
+    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:limit]
+
+
+def _map_vote_audit(action, detail):
+    try:
+        audit_action('map_vote', action, detail)
+    except Exception:
+        try:
+            app.logger.warning('map vote audit failed: %s', action, exc_info=True)
+        except Exception:
+            pass
+
+
+def _consume_map_vote_request(request_path):
+    """Atomically take map_request.json; returns parsed dict or an error code."""
+    processing = request_path + '.processing'
+    try:
+        os.replace(request_path, processing)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        try:
+            app.logger.warning('map vote request could not be consumed: %s', exc)
+        except Exception:
+            pass
+        return None
+    raw = None
+    try:
+        try:
+            with open(processing, 'r', encoding='utf-8', errors='replace') as handle:
+                raw = handle.read(65536)
+        except OSError as exc:
+            try:
+                app.logger.warning('map vote request unreadable: %s', exc)
+            except Exception:
+                pass
+            return {'error': 'unreadable'}
+    finally:
+        try:
+            os.remove(processing)
+        except OSError:
+            pass
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return {'error': 'invalid_json'}
+    if not isinstance(data, dict):
+        return {'error': 'invalid_json'}
+    return {'data': data}
+
+
+def process_map_vote_request(request_path=None):
+    """Process at most one pending map_request.json.  Safe to call in tests.
+
+    Returns ``None`` when there is no request, otherwise a small status dict:
+    ``changed``, ``skipped`` or ``rejected`` (with a ``reason``).
+    """
+    if request_path is None:
+        request_path = _map_vote_request_path()
+    consumed = _consume_map_vote_request(request_path)
+    if consumed is None:
+        return None
+    if 'error' in consumed:
+        reason = consumed['error']
+        try:
+            app.logger.warning('map vote request rejected: %s', reason)
+        except Exception:
+            pass
+        _map_vote_audit('map.vote_rejected', {'reason': reason})
+        return {'status': 'rejected', 'reason': reason}
+
+    data = consumed['data']
+    request_id = _map_vote_text(data.get('id'), 64)
+    proposer = _map_vote_text(data.get('proposer'), 80)
+    vote_name = _map_vote_text(data.get('name'), 120)
+    yes = _safe_int(data.get('yes'), 0, 0, 10000)
+    total = _safe_int(data.get('total'), 0, 0, 10000)
+    created = _safe_int(data.get('created'), 0, 0, 4102444800)
+    audit_base = {
+        'id': request_id,
+        'proposer': proposer,
+        'name': vote_name,
+        'yes': yes,
+        'total': total,
+        'created': created,
+    }
+
+    def reject(reason, message=None):
+        try:
+            app.logger.warning('map vote request rejected (%s): %s', reason, message or '')
+        except Exception:
+            pass
+        detail = dict(audit_base, reason=reason)
+        _map_vote_audit('map.vote_rejected', detail)
+        return {'status': 'rejected', 'reason': reason}
+
+    raw_map = data.get('map')
+    if not isinstance(raw_map, str) or not _is_safe_map_path(raw_map):
+        return reject('invalid_map_path', 'unsafe map path')
+    map_path = raw_map.strip()
+    try:
+        known = _known_enabled_map_paths()
+    except Exception:
+        known = set()
+    if map_path not in known:
+        return reject('unknown_map', map_path)
+    try:
+        current_map = str(get_server_config().get('Map', '') or '').strip()
+    except Exception:
+        current_map = ''
+    if map_path == current_map:
+        try:
+            app.logger.info('map vote request skipped: map is already active (%s)', map_path)
+        except Exception:
+            pass
+        detail = dict(audit_base, map=map_path, reason='same_map')
+        _map_vote_audit('map.vote_skipped', detail)
+        return {'status': 'skipped', 'reason': 'same_map'}
+
+    try:
+        with app.app_context():
+            result = apply_map_change(map_path, restart=True, reason='map')
+    except Exception:
+        try:
+            app.logger.exception('map vote request failed while applying map change')
+        except Exception:
+            pass
+        _map_vote_audit('map.vote_rejected',
+                        dict(audit_base, map=map_path, reason='apply_failed'))
+        return {'status': 'rejected', 'reason': 'apply_failed'}
+
+    if result.get('ok'):
+        scheduled = result.get('restart') or {}
+        detail = dict(
+            audit_base,
+            map=map_path,
+            previous_map=result.get('previous_map') or '',
+            finish_cleared=bool(result.get('finish_cleared')),
+            restart_token=scheduled.get('token') if isinstance(scheduled, dict) else None,
+        )
+        _map_vote_audit('map.vote_change', detail)
+        try:
+            app.logger.info('map vote changed map to %s (id=%s)', map_path, request_id)
+        except Exception:
+            pass
+        return {
+            'status': 'changed',
+            'map': map_path,
+            'finish_cleared': bool(result.get('finish_cleared')),
+            'restart': result.get('restart'),
+        }
+    if result.get('stage') == 'conflict':
+        return reject('restart_scheduled', 'another restart is already scheduled')
+    return reject('toml_write_failed', result.get('error') or '')
+
+
+def _map_vote_watch():
+    try:
+        write_map_options()
+    except Exception:
+        try:
+            app.logger.warning('initial map options write failed', exc_info=True)
+        except Exception:
+            pass
+    while True:
+        try:
+            process_map_vote_request()
+        except Exception:
+            try:
+                app.logger.exception('map vote watcher iteration failed')
+            except Exception:
+                pass
+        time.sleep(1)
+
+
+_map_vote_watch_lock = threading.Lock()
+_map_vote_watch_thread = None
+
+
+def _start_map_vote_watcher():
+    global _map_vote_watch_thread
+    with _map_vote_watch_lock:
+        if _map_vote_watch_thread is not None and _map_vote_watch_thread.is_alive():
+            return False
+        try:
+            existing_threads = list(threading.enumerate() or [])
+        except Exception:
+            existing_threads = []
+        for existing in existing_threads:
+            try:
+                if (getattr(existing, 'name', '') == 'map-vote-watcher'
+                        and existing.is_alive()):
+                    _map_vote_watch_thread = existing
+                    return False
+            except Exception:
+                continue
+        thread = threading.Thread(
+            target=_map_vote_watch, daemon=True, name='map-vote-watcher')
+        _map_vote_watch_thread = thread
+        thread.start()
+        return True
+
+
+_start_map_vote_watcher()
+
 
 try:
     from . import game_admins

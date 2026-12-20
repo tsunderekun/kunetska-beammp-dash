@@ -119,14 +119,22 @@
 
     <div v-else-if="hudPrefs.showLeaderboard" class="kl-empty">{{ emptyLabel }}</div>
 
-    <button
-      v-if="proposeVisible"
-      type="button"
-      class="kl-propose"
-      :disabled="proposalOpen"
-      :title="proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Предложить случайный заезд всем игрокам', 'Propose a random race to every player')"
-      @click="proposeRace"
-    >{{ t('Предложить заезд', 'Propose race') }}</button>
+    <div v-if="proposeVisible" class="kl-lobby-actions">
+      <button
+        type="button"
+        class="kl-propose"
+        :disabled="proposalOpen || mapVoteOpen"
+        :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Предложить случайный заезд всем игрокам', 'Propose a random race to every player')"
+        @click="proposeRace"
+      >{{ t('Предложить заезд', 'Propose race') }}</button>
+      <button
+        type="button"
+        class="kl-propose kl-propose-map"
+        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen"
+        :title="mapVoteOpen ? t('Голосование за карту уже идёт', 'A map vote is already running') : (proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Сменить карту голосованием', 'Vote to change the map'))"
+        @click="openMapPicker"
+      >🗺 {{ t('Карта', 'Map') }}</button>
+    </div>
 
     <div v-if="isDerby && players.length && !isCompact" class="kl-footnote">
       {{ t('Очки = урон + время − ремонт', 'Score = damage + time − repair') }}
@@ -394,6 +402,109 @@
               @click="voteRace(0)"
             >{{ t('Нет', 'No') }}</button>
           </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- Player-proposed map change: pick a map, then the server opens a 100%
+       vote. Only the panel takes pointer events, so game input stays free. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="mapPickerOpen" class="krp-overlay">
+        <div
+          class="krp-panel krm-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Смена карты', 'Change map')"
+        >
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('СМЕНА КАРТЫ', 'CHANGE MAP') }}</span>
+          </div>
+          <div v-if="mapCurrentPath || mapCurrentName" class="krm-current">
+            {{ t('Сейчас', 'Now') }}: {{ mapCurrentName || mapCurrentPath }}
+          </div>
+          <select
+            v-model="mapPickerSelection"
+            class="krm-select"
+            :disabled="!mapOptions.length"
+            :aria-label="t('Выбор карты', 'Map selection')"
+          >
+            <option
+              v-for="item in mapOptions"
+              :key="item.path"
+              :value="item.path"
+            >{{ mapOptionLabel(item) }}</option>
+          </select>
+          <div v-if="!mapOptions.length" class="krm-empty">{{ t('Список карт недоступен', 'Map list is unavailable') }}</div>
+          <div class="krp-actions krm-actions">
+            <button
+              type="button"
+              class="krp-btn krm-btn-cancel"
+              @click="closeMapPicker"
+            >{{ t('Отмена', 'Cancel') }}</button>
+            <button
+              type="button"
+              class="krp-btn krm-btn-go"
+              :disabled="!mapPickerSelection"
+              @click="proposeMapChange"
+            >{{ t('Предложить смену карты', 'Propose map change') }}</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- Map vote: 100% agreement of all online players. Reuses the krp panel
+       look; the overlay stays pointer-transparent outside the panel. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="mapVoteOpen" class="krp-overlay krmv-overlay">
+        <div
+          class="krp-panel krmv-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Голосование за карту', 'Map vote')"
+        >
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('ГОЛОСОВАНИЕ ЗА КАРТУ', 'MAP VOTE') }}</span>
+          </div>
+          <div class="krp-from">
+            <span class="krp-name">{{ mapVoteProposer || t('Пилот', 'Driver') }}</span>
+            {{ t('предлагает сменить карту на', 'proposes changing the map to') }}
+          </div>
+          <div class="krmv-target">{{ mapVoteTargetName || mapVoteTargetPath || '—' }}</div>
+          <div class="krp-timer">
+            <span class="krp-secs">{{ mapVoteSeconds }}</span>
+            <span class="krp-unit">{{ t('сек', 'sec') }}</span>
+          </div>
+          <div class="krp-counts krmv-counts">
+            <span class="krp-yes-count">{{ t('Да', 'Yes') }} {{ mapVoteYes }}</span>
+            <span class="krp-no-count">{{ t('Нет', 'No') }} {{ mapVoteNo }}</span>
+            <span class="krmv-online">{{ t('Онлайн', 'Online') }} {{ mapVoteOnline }}</span>
+          </div>
+          <div class="krmv-rule">
+            {{ t(`Нужно 100%: ${mapVoteYes} из ${mapVoteOnline}`, `All players: ${mapVoteYes}/${mapVoteOnline}`) }}
+          </div>
+          <div class="krp-actions">
+            <button
+              type="button"
+              class="krp-btn krp-btn-yes"
+              :class="{ 'krp-btn-on': mapVoteChoice === 1 }"
+              :aria-pressed="mapVoteChoice === 1"
+              @click="voteMap(1)"
+            >{{ t('Да', 'Yes') }}</button>
+            <button
+              type="button"
+              class="krp-btn krp-btn-no"
+              :class="{ 'krp-btn-on': mapVoteChoice === 0 }"
+              :aria-pressed="mapVoteChoice === 0"
+              @click="voteMap(0)"
+            >{{ t('Нет', 'No') }}</button>
+          </div>
+          <div class="krmv-hint">{{ t('Можно передумать до конца голосования', 'You can change your vote until it closes') }}</div>
         </div>
       </div>
     </Transition>
@@ -866,6 +977,24 @@ const proposalYes = ref(0)
 const proposalNo = ref(0)
 const proposalVoted = ref(false)
 
+// Player-proposed map change. Lua pushes the map list via KunetskaMapOptions
+// and the vote state { show, proposer, seconds, yes, no, online, targetPath,
+// targetName } via KunetskaMapVote. The server owns the 100% agreement check.
+const mapOptions = ref([])
+const mapCurrentPath = ref('')
+const mapCurrentName = ref('')
+const mapPickerOpen = ref(false)
+const mapPickerSelection = ref('')
+const mapVoteOpen = ref(false)
+const mapVoteProposer = ref('')
+const mapVoteSeconds = ref(0)
+const mapVoteYes = ref(0)
+const mapVoteNo = ref(0)
+const mapVoteOnline = ref(0)
+const mapVoteTargetPath = ref('')
+const mapVoteTargetName = ref('')
+const mapVoteChoice = ref(null)
+
 // Current race format, pushed by Lua through KunetskaRaceFormat. Empty means
 // no format arrived or the payload was unknown: the header chip stays hidden.
 const raceFormat = ref('')
@@ -920,6 +1049,8 @@ let resultActive = false
 let musicRetry = 0
 let musicRetryTimer = null
 let proposalTimer = null
+let mapVoteTimer = null
+let mapVoteKey = ''
 let fairnessTimer = null
 let readyTimer = null
 let recoverTimer = null
@@ -1046,6 +1177,10 @@ function applyStandings(data) {
   // A proposal vote is lobby-only; drop it the moment start/race begins.
   if ((phase.value === 'countdown' || phase.value === 'racing') && proposalOpen.value) {
     hideProposal()
+  }
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    if (mapPickerOpen.value) closeMapPicker()
+    if (mapVoteOpen.value) hideMapVote()
   }
 
   // Ready-check lives in its own pre-start phase: a countdown/racing packet
@@ -2245,6 +2380,8 @@ function applyProposal(payload) {
     hideProposal()
     return
   }
+  // A vote overlay owns the screen; close any open map picker.
+  mapPickerOpen.value = false
   if (!proposalOpen.value) proposalVoted.value = false
   proposalProposer.value = String(payload.proposer || '')
   proposalSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
@@ -2262,6 +2399,131 @@ function proposeRace() {
 function voteRace(vote) {
   proposalVoted.value = true
   engineLua(vote === 1 ? 'ke_vote_race(1)' : 'ke_vote_race(0)')
+}
+
+/* ===== Player-proposed map change ===== */
+function mapOptionLabel(item) {
+  const name = String((item && item.name) || '')
+  const type = String((item && item.type) || '')
+  const path = String((item && item.path) || '')
+  let label = name || path
+  if (type) label += ` · ${type}`
+  if (path && path === mapCurrentPath.value) label += ` · ${t('текущая', 'current')}`
+  return label
+}
+
+function ensureMapSelection() {
+  const list = mapOptions.value
+  if (!list.length) {
+    mapPickerSelection.value = ''
+    return
+  }
+  if (mapPickerSelection.value && list.some(item => item.path === mapPickerSelection.value)) return
+  const other = list.find(item => item.path !== mapCurrentPath.value)
+  mapPickerSelection.value = other ? other.path : list[0].path
+}
+
+function applyMapOptions(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const list = Array.isArray(payload.maps) ? payload.maps : []
+  const cleaned = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const path = String(item.path || '').trim()
+    if (!path) continue
+    cleaned.push({
+      path,
+      name: String(item.name || '') || path,
+      type: String(item.type || ''),
+    })
+    if (cleaned.length >= 200) break
+  }
+  mapOptions.value = cleaned
+  mapCurrentPath.value = String(payload.current || '')
+  mapCurrentName.value = String(payload.currentName || '')
+  ensureMapSelection()
+}
+
+function openMapPicker() {
+  if (mapVoteOpen.value) return
+  mapPickerOpen.value = true
+  ensureMapSelection()
+  // Ask Lua for a fresh map list every time the panel opens.
+  engineLua('ke_map_vote_request()')
+}
+
+function closeMapPicker() {
+  mapPickerOpen.value = false
+}
+
+function proposeMapChange() {
+  const path = String(mapPickerSelection.value || '')
+  if (!/^\/levels\/[A-Za-z0-9_.\-\/]{1,110}$/.test(path) || path.includes('..')) return
+  // The charset is already safe; escape quotes/backslashes defensively so the
+  // engineLua call stays a single parseable Lua statement.
+  const escaped = path.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+  engineLua(`ke_map_vote_propose('${escaped}')`)
+  mapPickerOpen.value = false
+}
+
+function clearMapVoteTimer() {
+  if (!mapVoteTimer) return
+  clearInterval(mapVoteTimer)
+  mapVoteTimer = null
+}
+
+function hideMapVote() {
+  clearMapVoteTimer()
+  mapVoteOpen.value = false
+  mapVoteChoice.value = null
+  mapVoteKey = ''
+}
+
+function startMapVoteTimer() {
+  clearMapVoteTimer()
+  // Local countdown only; the server owns the deadline and sends "hide".
+  mapVoteTimer = setInterval(() => {
+    if (mapVoteSeconds.value > 0) mapVoteSeconds.value -= 1
+  }, 1000)
+}
+
+function applyMapVote(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideMapVote()
+    return
+  }
+  // Never show a map vote while the start sequence / race is live.
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    hideMapVote()
+    return
+  }
+  const proposer = String(payload.proposer || '')
+  const targetPath = String(payload.targetPath || '')
+  const targetName = String(payload.targetName || '')
+  const key = `${proposer}|${targetPath}`
+  if (key !== mapVoteKey) {
+    // A genuinely new proposal: drop the previous local choice.
+    mapVoteKey = key
+    mapVoteChoice.value = null
+  }
+  mapVoteProposer.value = proposer
+  mapVoteTargetPath.value = targetPath
+  mapVoteTargetName.value = targetName || targetPath
+  mapVoteSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
+  mapVoteYes.value = Math.max(0, Math.round(toNumber(payload.yes, 0)))
+  mapVoteNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
+  mapVoteOnline.value = Math.max(0, Math.round(toNumber(payload.online, 0)))
+  mapVoteOpen.value = true
+  // A live vote owns the screen: hide the map picker.
+  mapPickerOpen.value = false
+  startMapVoteTimer()
+}
+
+function voteMap(vote) {
+  const value = vote === 1 ? 1 : 0
+  mapVoteChoice.value = value
+  // The player may change their vote; the server replaces the previous one.
+  engineLua(value === 1 ? 'ke_map_vote_vote(1)' : 'ke_map_vote_vote(0)')
 }
 
 function initRaceMusic() {
@@ -2332,6 +2594,8 @@ onMounted(() => {
   events.on('KunetskaMusic', applyMusicEvent)
   events.on('KunetskaBoost', applyBoost)
   events.on('KunetskaRaceProposal', applyProposal)
+  events.on('KunetskaMapOptions', applyMapOptions)
+  events.on('KunetskaMapVote', applyMapVote)
   events.on('KunetskaRaceFormat', applyRaceFormat)
   events.on('KunetskaFairnessReset', applyFairnessReset)
   events.on('KunetskaFairnessViolation', applyFairnessViolation)
@@ -2368,6 +2632,9 @@ onMounted(() => {
   // A HUD mounted during the ready phase must show the active vote window
   // without waiting for the next counter packet.
   engineLua('ke_readyCheckHudReady()')
+  // A HUD mounted into an active lobby map vote gets the list and current
+  // proposal without waiting for the next click.
+  engineLua('ke_map_vote_request()')
   // Restore the local language override and announce this HUD to Lua. The
   // language event is the default (server) language until a local choice wins.
   pushLanguageToLua('init')
@@ -2377,8 +2644,9 @@ onMounted(() => {
   engineLua('ke_uiHudReady()')
   // Esc closes the settings popover; it never touches game input otherwise.
   hudKeydownHandler = (event) => {
-    if (event.key === 'Escape' && settingsOpen.value) {
-      closeSettings()
+    if (event.key === 'Escape') {
+      if (settingsOpen.value) closeSettings()
+      else if (mapPickerOpen.value) closeMapPicker()
     }
   }
   document.addEventListener('keydown', hudKeydownHandler, true)
@@ -2394,6 +2662,8 @@ onUnmounted(() => {
   events.off('KunetskaMusic', applyMusicEvent)
   events.off('KunetskaBoost', applyBoost)
   events.off('KunetskaRaceProposal', applyProposal)
+  events.off('KunetskaMapOptions', applyMapOptions)
+  events.off('KunetskaMapVote', applyMapVote)
   events.off('KunetskaRaceFormat', applyRaceFormat)
   events.off('KunetskaFairnessReset', applyFairnessReset)
   events.off('KunetskaFairnessViolation', applyFairnessViolation)
@@ -2422,6 +2692,9 @@ onUnmounted(() => {
   // Invalidates and clears the mystery reel interval/hide/schedule timers.
   clearMysteryTimers()
   clearProposalTimer()
+  // The map vote overlay and picker go with the HUD instance.
+  hideMapVote()
+  mapPickerOpen.value = false
   clearRecoverTimer()
   if (tickTimer) {
     clearInterval(tickTimer)
@@ -2769,6 +3042,29 @@ onUnmounted(() => {
   color: rgba(255, 255, 255, 0.42);
   font-size: 0.78rem;
   letter-spacing: 0.04em;
+}
+
+.kl-lobby-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.3rem;
+  margin: 0 0.15rem 0.35rem;
+  min-width: 0;
+}
+
+.kl-lobby-actions .kl-propose {
+  flex: 1 1 6.5rem;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kl-lobby-actions .kl-propose-map {
+  flex: 0 1 auto;
 }
 
 .kl-propose {
@@ -3744,6 +4040,137 @@ onUnmounted(() => {
   transform: translateY(-8px);
 }
 
+/* ===== Player-proposed map change ===== */
+.krm-panel {
+  width: min(18rem, 86vw);
+  border-color: rgba(255, 155, 61, 0.5);
+}
+
+.krm-current {
+  font-size: 0.64rem;
+  color: rgba(233, 237, 243, 0.58);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.krm-select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.42rem 0.45rem;
+  border: 1px solid rgba(255, 155, 61, 0.45);
+  border-radius: 7px;
+  background: rgba(9, 11, 15, 0.92);
+  color: #e9edf3;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.krm-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.krm-select option {
+  background: #11151c;
+  color: #e9edf3;
+}
+
+.krm-empty {
+  padding: 0.2rem 0;
+  text-align: center;
+  font-size: 0.68rem;
+  color: rgba(233, 237, 243, 0.55);
+}
+
+.krm-actions {
+  flex-wrap: wrap;
+}
+
+.krm-actions .krp-btn {
+  margin: 0;
+  padding: 0.38rem 0.45rem;
+  font-size: 0.72rem;
+}
+
+.krm-btn-cancel {
+  flex: 1 1 4.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(233, 237, 243, 0.82);
+}
+
+.krm-btn-cancel:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.krm-btn-go {
+  flex: 2 1 8rem;
+  border: 1px solid rgba(255, 155, 61, 0.55);
+  background: rgba(255, 155, 61, 0.16);
+  color: #ffd46a;
+}
+
+.krm-btn-go:hover:not(:disabled) {
+  background: rgba(255, 155, 61, 0.28);
+  box-shadow: 0 0 12px rgba(255, 155, 61, 0.28);
+}
+
+/* ===== Map vote (100% agreement) ===== */
+.krmv-panel {
+  width: min(19rem, 86vw);
+  border-color: rgba(255, 155, 61, 0.55);
+}
+
+.krmv-target {
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #ffd46a;
+  overflow-wrap: anywhere;
+}
+
+.krmv-counts {
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+}
+
+.krmv-online {
+  color: rgba(233, 237, 243, 0.78);
+}
+
+.krmv-rule {
+  text-align: center;
+  padding: 0.28rem 0.35rem;
+  border: 1px solid rgba(255, 155, 61, 0.28);
+  border-radius: 6px;
+  background: rgba(255, 155, 61, 0.08);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #ffd46a;
+  font-variant-numeric: tabular-nums;
+}
+
+.krmv-hint {
+  text-align: center;
+  font-size: 0.6rem;
+  color: rgba(233, 237, 243, 0.45);
+}
+
+.krp-btn-yes.krp-btn-on {
+  background: rgba(87, 217, 138, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(87, 217, 138, 0.8), 0 0 12px rgba(87, 217, 138, 0.3);
+  color: #d9ffe8;
+}
+
+.krp-btn-no.krp-btn-on {
+  background: rgba(255, 122, 122, 0.32);
+  box-shadow: inset 0 0 0 1px rgba(255, 122, 122, 0.8), 0 0 12px rgba(255, 122, 122, 0.28);
+  color: #ffe0e0;
+}
+
 /* ===== Ready-check before the start ===== */
 /* The overlay is click-through; only the panel accepts pointer events. It
    sits below intro/result so a phase change never gets covered. */
@@ -4080,6 +4507,15 @@ onUnmounted(() => {
   margin: 0 0.1rem 0.2rem;
   padding: 0.3rem 0.35rem;
   font-size: 0.62rem;
+}
+
+.kl-compact .kl-lobby-actions {
+  margin: 0 0.1rem 0.2rem;
+  gap: 0.2rem;
+}
+
+.kl-compact .kl-lobby-actions .kl-propose {
+  margin: 0;
 }
 
 .kl-compact .kl-empty {

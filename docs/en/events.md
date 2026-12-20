@@ -210,6 +210,12 @@ The vote runs 20 seconds. The threshold is a majority of online players, but not
 
 No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race, duel or potato the proposal is rejected.
 
+### Map change vote
+
+In the lobby, next to "Propose race", the "Map" button opens the list of available maps (stock plus enabled mod maps, current one marked) and sends `ke_propose_map` to the server. The server reads the list from `runtime/map_options.txt`, which the dashboard keeps up to date.
+
+The vote runs 30 seconds and passes only with 100% agreement of all online players: everyone must press "Yes"; any "No" or missing vote is not enough. A vote can be changed, and the proposer votes like everyone else. On success the server writes `runtime/map_request.json`, the dashboard schedules the map change with a 30-second restart (clearing the saved finish), and players get a chat message. Cooldown is 60 seconds and the per-player attempt limit is 10 seconds; during a race, duel, potato or another vote the proposal is rejected.
+
 ## See also
 
 - [Client mod and HUD](client-mod.md)

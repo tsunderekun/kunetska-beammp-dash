@@ -89,6 +89,12 @@ In the waiting state or after the finish the HUD has a "Propose race" button. It
 
 The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
 
+## Map change vote
+
+In the lobby the HUD has a "Map" button. It requests the available maps from the server (`ke_map_options_req`, response `ke_map_options` → HUD event `KunetskaMapOptions`) and shows a picker with the current map and a `<select>`. The "Propose map change" button sends `ke_map_vote_propose(path)` → `ke_propose_map`.
+
+While the vote is active, the HUD shows a `KunetskaMapVote` window (event `ke_map_proposal`): proposer, target map, timer, "Yes"/"No"/"Online" counters and the 100% agreement rule. The "Yes"/"No" buttons send `ke_vote_map`; the vote can be changed until the window closes. On mount the HUD requests the state via `ke_map_vote_request()` (`ke_map_options_req` + `ke_map_vote_state_req`), so late joiners see an active vote. On success the server writes the map change request and the dashboard restarts the server after 30 seconds.
+
 ## Sounds and notifications
 
 The `ke_*.wav` sounds live in `art/sound/`. If a file is missing, the mod falls back to a built-in sound. On-screen messages and markers are drawn in the HUD.
