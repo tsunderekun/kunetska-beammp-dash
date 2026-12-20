@@ -2,9 +2,9 @@
 
 # Roadmap
 
-Updated: 2026-12-15.
+Updated: 2026-12-20.
 
-Release `v1.1.75`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.1.75.md](releases/v1.1.75.md).
+Release `v1.1.76`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.1.76.md](releases/v1.1.76.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 

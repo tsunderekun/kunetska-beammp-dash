@@ -15,7 +15,7 @@ ACTIONS = CLIENT / 'lua' / 'ge' / 'extensions' / 'core' / 'input' / 'actions' / 
 KEYMAP = CLIENT / 'settings' / 'inputmaps' / 'keyboard_kunetska.diff'
 HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'ability_client_harness.lua'
 
-ABILITY_IDS = ('nitro', 'shield', 'freeze_rival', 'misfire', 'fuel_leak', 'flat_tire')
+ABILITY_IDS = ('nitro', 'shield', 'freeze_rival', 'misfire', 'fuel_leak', 'flat_tire', 'trampoline')
 
 
 def _runtime():
@@ -71,6 +71,7 @@ class AbilityLuaStaticTests(unittest.TestCase):
             'misfire = 40',
             'fuel_leak = 50',
             'flat_tire = 55',
+            'trampoline = 90',
             'M.ABILITY_MAX_SLOTS = 5',
             'M.abilityState = { show = false, className = "", abilities = {} }',
             'KunetskaAbilities',
@@ -114,25 +115,42 @@ class AbilityLuaStaticTests(unittest.TestCase):
         for marker in markers:
             self.assertIn(marker, self.lua)
 
-    def test_race_powerup_spheres_are_not_generated_or_updated(self):
-        # Only the definition remains; no call site survives.
-        self.assertEqual(1, self.lua.count('generatePowerupsAlongRoute('))
+    def test_track_mode_switches_between_spheres_and_abilities(self):
+        self.assertEqual(2, self.lua.count('generatePowerupsAlongRoute('))
         self.assertIn('local function generatePowerupsAlongRoute(', self.lua)
+        self.assertIn('elseif rawPu == "abilities" then powerupMode = "abilities"', self.lua)
         prep_start = self.lua.index('local function onPrepare(rawData)')
         prep_end = self.lua.index('local function onCountdown(val)', prep_start)
         prepare = self.lua[prep_start:prep_end]
-        self.assertNotIn('generatePowerupsAlongRoute', prepare)
+        self.assertIn('powerupMode ~= "off" and powerupMode ~= "abilities"', prepare)
+        self.assertIn(
+            'generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)',
+            prepare)
         self.assertIn('clearPowerups()', prepare)
         update_start = self.lua.index('function M.onUpdate(dt)')
         update_end = self.lua.index('function M.onPreframe(', update_start) \
             if 'function M.onPreframe(' in self.lua else self.lua.index(
                 'function M.onClientEndMission()', update_start)
         update = self.lua[update_start:update_end]
-        self.assertNotIn('updatePowerups(dt)', update)
-        self.assertNotIn('maybeApplyDistanceDebuff()', update)
+        self.assertIn('updatePowerups(dt)', update)
+        self.assertIn('maybeApplyDistanceDebuff()', update)
         # Free-roam "fun" orbs stay as they are.
         self.assertIn('function freeRoam.update(dt)', self.lua)
         self.assertIn('applyPowerup({ type = s.type, froam = true })', self.lua)
+
+    def test_pickups_draw_pictograms_not_spheres(self):
+        self.assertNotIn('debugDrawer:drawSphere(pu.pos', self.lua)
+        self.assertIn('M._drawPickupGlyph = function(pu, meta, vp, colors)', self.lua)
+        self.assertIn('M._pickupGlyphMap = {', self.lua)
+        self.assertIn('M._pickupGlyphs = {', self.lua)
+        for glyph in ('bolt', 'shield', 'clock', 'snow', 'plus', 'swap', 'check',
+                      'warn', 'tire', 'drop', 'flame', 'gear', 'star', 'moon',
+                      'question', 'up'):
+            with self.subTest(glyph=glyph):
+                self.assertIn(f'    {glyph} = {{', self.lua)
+        self.assertEqual(2, self.lua.count('M._drawPickupGlyph(pu, meta, vp, colors)'))
+        self.assertIn('pickupPlaque = ColorF(', self.lua)
+        self.assertIn('debugDrawer:drawCylinder(', self.lua)
 
     def test_no_new_top_level_locals(self):
         count = sum(1 for line in self.lua.splitlines() if re.match(r'^local\s', line))
@@ -197,6 +215,7 @@ class AbilityVueTests(unittest.TestCase):
             "item.id === 'freeze_rival'",
             "item.id === 'misfire'",
             "item.id === 'fuel_leak'",
+            "item.id === 'trampoline'",
         ):
             self.assertIn(marker, self.vue)
         for ability_id in ABILITY_IDS:
@@ -215,6 +234,8 @@ class AbilityVueTests(unittest.TestCase):
             'У соперника утекает топливо 15 с', 'Rival leaks fuel for 15 s',
             'Прокол колеса', 'Flat Tire',
             'Пробивает сопернику колесо', 'Flattens a rival tire',
+            'Трамплин', 'Trampoline',
+            'Подбрасывает машину трамплином на 25°', 'Launches the car off a 25° ramp',
         ):
             self.assertIn(marker, self.vue)
 
@@ -291,8 +312,9 @@ class AbilityLuaHarnessTests(unittest.TestCase):
                 'PASS use_ability_outside_race_rejected',
                 'PASS prepare_race_ok',
                 'PASS go_requests_abilities',
-                'PASS prepare_arcade_draws_no_spheres',
+                'PASS prepare_abilities_draws_no_spheres',
                 'PASS use_ability_in_race_valid_slots',
+                'PASS prepare_arcade_draws_pictograms',
                 'PASS use_ability_invalid_and_string_slots',
                 'PASS stop_hides_abilities',
                 'PASS end_mission_hides_abilities',

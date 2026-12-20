@@ -797,7 +797,7 @@ local activeDebuffs = {} -- name -> seconds remaining (never permanent)
 local pendingRepairVel = nil
 local pendingRepairTimer = 0
 local debuffTimer = 0
-local powerupMode = "arcade" -- off | arcade | hardcore
+local powerupMode = "arcade" -- off | arcade | hardcore | mixed | mystery | abilities
 local raceDistance = 0
 local nextDebuffDistance = 0
 local lastDistancePos = nil
@@ -1052,6 +1052,122 @@ local POWERUP_META = {
     dynasty         = { label = "ДИНАСТИЯ",        labelEn = "DYNASTY",        color = ColorF(0.9, 0.65, 0.2, 0.7) },
     mystery         = { label = "???",             labelEn = "???",             color = ColorF(0.75, 0.4, 1.0, 0.7) },
 }
+
+-- Pickup pictograms: a floating round sign with a neon glyph instead of the
+-- old translucent spheres. Every glyph is a list of 2D strokes in [-0.5, 0.5]
+-- icon units, drawn as short 3D tubes that face the local driver.
+M._pickupGlyphMap = {
+    boost = "bolt", derby_rage = "bolt", troll_boost = "bolt",
+    shield = "shield", derby_armor = "shield",
+    time_bonus = "clock", derby_time = "clock",
+    freeze_leader = "snow", target_freeze = "snow",
+    field_repair = "plus", derby_repair = "plus",
+    clear_penalties = "check",
+    swap_car = "swap", derby_steal = "swap",
+    jump = "up", trampoline = "up", target_jump = "up", target_trampoline = "up",
+    night = "moon", mystery = "question",
+    flat_tire = "tire", target_flat_tire = "tire",
+    fire = "flame", target_fire = "flame", overheat = "flame", target_overheat = "flame",
+    fuel_leak = "drop", target_fuel_leak = "drop", oil_burn = "drop", high_fuel = "drop",
+    misfire = "gear", target_misfire = "gear",
+    break_panels = "warn", target_break_panels = "warn",
+    cigarette = "star", disco = "star", confetti = "star", honk = "star", dynasty = "star",
+}
+
+M._pickupGlyphs = {
+    bolt = { {0.18,0.55,-0.26,0.05}, {-0.26,0.05,0.2,0.05}, {0.2,0.05,-0.18,-0.55} },
+    shield = {
+        {-0.4,0.45,0.4,0.45}, {0.4,0.45,0.4,0.02}, {0.4,0.02,0.28,-0.28},
+        {0.28,-0.28,0,-0.52}, {0,-0.52,-0.28,-0.28}, {-0.28,-0.28,-0.4,0.02},
+        {-0.4,0.02,-0.4,0.45},
+    },
+    clock = {
+        {0.46,0,0.325,0.325}, {0.325,0.325,0,0.46}, {0,0.46,-0.325,0.325},
+        {-0.325,0.325,-0.46,0}, {-0.46,0,-0.325,-0.325}, {-0.325,-0.325,0,-0.46},
+        {0,-0.46,0.325,-0.325}, {0.325,-0.325,0.46,0},
+        {0,0,0,0.27}, {0,0,0.24,-0.05},
+    },
+    snow = {
+        {-0.5,0,0.5,0}, {-0.25,0.43,0.25,-0.43}, {-0.25,-0.43,0.25,0.43},
+        {-0.32,0, -0.22,0.1}, {0.32,0,0.22,-0.1},
+    },
+    plus = { {-0.46,0,0.46,0}, {0,-0.46,0,0.46} },
+    swap = {
+        {-0.45,0.18,0.4,0.18}, {0.2,0.38,0.4,0.18}, {0.2,-0.02,0.4,0.18},
+        {-0.4,-0.18,0.45,-0.18}, {-0.2,-0.38,-0.4,-0.18}, {-0.2,0.02,-0.4,-0.18},
+    },
+    check = { {-0.45,0,-0.12,-0.35}, {-0.12,-0.35,0.48,0.4} },
+    warn = {
+        {-0.46,-0.38,0,0.46}, {0,0.46,0.46,-0.38}, {0.46,-0.38,-0.46,-0.38},
+        {0,0.2,0,-0.06}, {0,-0.25,0,-0.31},
+    },
+    tire = {
+        {0.44,0,0.311,0.311}, {0.311,0.311,0,0.44}, {0,0.44,-0.311,0.311},
+        {-0.311,0.311,-0.44,0}, {-0.44,0,-0.311,-0.311}, {-0.311,-0.311,0,-0.44},
+        {0,-0.44,0.311,-0.311}, {0.311,-0.311,0.44,0}, {-0.06,0,0.06,0},
+    },
+    drop = {
+        {0,0.52,0.25,0.12}, {0.25,0.12,0.36,-0.12}, {0.36,-0.12,0.24,-0.4},
+        {0.24,-0.4,0,-0.5}, {0,-0.5,-0.24,-0.4}, {-0.24,-0.4,-0.36,-0.12},
+        {-0.36,-0.12,-0.25,0.12}, {-0.25,0.12,0,0.52},
+    },
+    flame = {
+        {0,0.5,0.16,0.2}, {0.16,0.2,0.32,0}, {0.32,0,0.28,-0.28},
+        {0.28,-0.28,0.1,-0.46}, {0.1,-0.46,-0.15,-0.48}, {-0.15,-0.48,-0.32,-0.3},
+        {-0.32,-0.3,-0.34,-0.04}, {-0.34,-0.04,-0.18,0.14}, {-0.18,0.14,0,0.5},
+    },
+    gear = {
+        {0.34,0,0.311,0.129}, {0.311,0.129,0.24,0.24}, {0.24,0.24,0.129,0.311},
+        {0.129,0.311,0,0.34}, {0,0.34,-0.129,0.311}, {-0.129,0.311,-0.24,0.24},
+        {-0.24,0.24,-0.311,0.129}, {-0.311,0.129,-0.34,0},
+        {-0.34,0,-0.311,-0.129}, {-0.311,-0.129,-0.24,-0.24},
+        {-0.24,-0.24,-0.129,-0.311}, {-0.129,-0.311,0,-0.34},
+        {0,-0.34,0.129,-0.311}, {0.129,-0.311,0.24,-0.24},
+        {0.24,-0.24,0.311,-0.129}, {0.311,-0.129,0.34,0},
+        {0.34,0,0.52,0}, {-0.34,0,-0.52,0}, {0,0.34,0,0.52}, {0,-0.34,0,-0.52},
+    },
+    star = {
+        {0,0.5,0,-0.5}, {-0.5,0,0.5,0}, {-0.28,-0.28,0.28,0.28}, {-0.28,0.28,0.28,-0.28},
+    },
+    moon = {
+        {-0.18,0.48,-0.42,0.3}, {-0.42,0.3,-0.5,0}, {-0.5,0,-0.38,-0.32},
+        {-0.38,-0.32,-0.12,-0.48}, {-0.12,-0.48,0.08,-0.36}, {0.08,-0.36,0.18,-0.1},
+        {0.18,-0.1,0.14,0.18}, {0.14,0.18,-0.02,0.38}, {-0.02,0.38,-0.18,0.48},
+    },
+    question = {
+        {-0.22,0.25,-0.12,0.42}, {-0.12,0.42,0.08,0.48}, {0.08,0.48,0.28,0.36},
+        {0.28,0.36,0.3,0.14}, {0.3,0.14,0.12,-0.02}, {0.12,-0.02,0,-0.12},
+        {0,-0.12,0,-0.24}, {0,-0.4,0,-0.46},
+    },
+    up = { {0,-0.46,0,0.46}, {-0.28,0.16,0,0.46}, {0.28,0.16,0,0.46} },
+}
+
+M._drawPickupGlyph = function(pu, meta, vp, colors)
+    local pos = pu and pu.pos
+    if not pos or not debugDrawer then return end
+    local color = pu.color or meta.color
+    local to = vp and vec3(vp.x - pos.x, vp.y - pos.y, 0) or vec3(0, 1, 0)
+    if to:length() < 0.01 then to = vec3(0, 1, 0) else to:normalize() end
+    local rx, ry = to.y, -to.x
+    local cx, cy, cz = pos.x, pos.y, pos.z + 0.75
+    -- Ground pad and a thin dark plaque facing the local driver.
+    debugDrawer:drawCylinder(vec3(pos.x, pos.y, pos.z - 0.95),
+        vec3(pos.x, pos.y, pos.z - 0.88), 1.2, color)
+    debugDrawer:drawCylinder(vec3(cx - to.x * 0.04, cy - to.y * 0.04, cz),
+        vec3(cx + to.x * 0.04, cy + to.y * 0.04, cz), 1.06, colors.pickupPlaque)
+    local key = M._pickupGlyphMap[pu.type]
+    if not key then
+        key = (tostring(pu.type or ""):sub(1, 7) == "target_") and "warn" or "star"
+    end
+    local strokes = M._pickupGlyphs[key] or M._pickupGlyphs.star
+    local scale = 0.98
+    for _, s in ipairs(strokes) do
+        local ax, ay = cx + rx * s[1] * scale, cy + ry * s[1] * scale
+        local bx, by = cx + rx * s[3] * scale, cy + ry * s[3] * scale
+        debugDrawer:drawCylinder(vec3(ax, ay, cz + s[2] * scale),
+            vec3(bx, by, cz + s[4] * scale), 0.105, color)
+    end
+end
 
 -- Mystery sphere: the colour is random per orb and never reveals the effect.
 M._mysteryColor = function()
@@ -2300,6 +2416,7 @@ M.ABILITY_COOLDOWNS = {
     misfire = 40,
     fuel_leak = 50,
     flat_tire = 55,
+    trampoline = 90,
 }
 M.ABILITY_MAX_SLOTS = 5
 M.abilityState = { show = false, className = "", abilities = {} }
@@ -2398,6 +2515,9 @@ function M.onAbilityEffect(raw)
         showToast(L("Щит активен!", "SHIELD ACTIVE!"),
             L("10 с: блокирует саботаж и первый таран.", "10 s: blocks sabotage and the first ram."),
             "info", 4)
+    elseif kind == "trampoline" then
+        -- Local 25-degree launch; the server only owns the long cooldown.
+        pcall(function() applyPowerup({ type = "trampoline" }) end)
     end
 end
 
@@ -5404,6 +5524,7 @@ local function onPrepare(rawData)
     elseif rawPu == "hardcore" then powerupMode = "hardcore"
     elseif rawPu == "mixed" then powerupMode = "mixed"
     elseif rawPu == "mystery" then powerupMode = "mystery"
+    elseif rawPu == "abilities" then powerupMode = "abilities"
     else powerupMode = "arcade" end
 
     lastPreparedMode = mode
@@ -5600,11 +5721,17 @@ local function onPrepare(rawData)
         preStartFreeze = true
         setVehicleFreeze(true)
         -- Drop leftover free-roam state (fire, jokes, shield, night track).
-        -- Track powerup spheres are gone: race classes use active abilities
-        -- from the HUD panel instead, so never generate orbs here.
         clearPowerups()
         stopNightTrack()
         pendingSwap = nil
+        -- Dashboard "Track mode": sphere modes keep the classic pickups,
+        -- "abilities" gives class abilities in the HUD with no spheres, and
+        -- "off" disables both.
+        if powerupMode ~= "off" and powerupMode ~= "abilities" then
+            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
+        else
+            clearPowerups()
+        end
         playEventSound("prepare")
         local repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
         showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
@@ -6241,6 +6368,7 @@ function M.onPreRender(dt)
             textBackground = ColorI(0, 0, 0, 190),
             powerupText = ColorF(1, 1, 1, 1),
             powerupBackground = ColorI(0, 0, 0, 180),
+            pickupPlaque = ColorF(0.03, 0.05, 0.08, 0.78),
         }
         local colors = M._drawColors
         local veh = be and be:getPlayerVehicle(0)
@@ -6261,9 +6389,9 @@ function M.onPreRender(dt)
 
         if raceActive then
             for _, pu in ipairs(powerups) do
-                if pu.active then
+                if pu.active and (not vp or vp:distance(pu.pos) <= 600) then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                    debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
+                    M._drawPickupGlyph(pu, meta, vp, colors)
                     -- Show the name only when the driver is approaching it;
                     -- otherwise labels are readable across the whole map.
                     if not vp or vp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
@@ -6275,9 +6403,9 @@ function M.onPreRender(dt)
 
         if freeRoam.enabled and not raceActive then
             for _, pu in ipairs(freeRoam.spheres) do
-                if pu.active then
+                if pu.active and (not vp or vp:distance(pu.pos) <= 240) then
                     local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                    debugDrawer:drawSphere(pu.pos, 1.1, pu.color or meta.color)
+                    M._drawPickupGlyph(pu, meta, vp, colors)
                     if not vp or vp:distance(pu.pos) <= 90 then
                         debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0),
                             L(meta.label, meta.labelEn or meta.label), colors.powerupText, true, false, colors.powerupBackground)
@@ -6655,11 +6783,11 @@ function M.onUpdate(dt)
             end
         end
         lastDistancePos = vec3(pos.x, pos.y, pos.z)
+        maybeApplyDistanceDebuff()
     end
 
     checkPowertrainBroken(veh, dt)
-    -- Race powerup spheres and distance debuffs are disabled: classes use
-    -- active abilities from the HUD instead (free-roam orbs stay separate).
+    updatePowerups(dt)
     if shieldTimer > 0 then
         shieldTimer = math.max(0, shieldTimer - dt)
     end

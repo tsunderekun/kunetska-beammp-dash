@@ -164,7 +164,7 @@ local function write_settings(opts)
     .. "finish_timeout=30\n"
     .. "checkpoints_enabled=0\n"
     .. "dnf_broken=0\n"
-    .. "powerup_mode=" .. (opts.powerup_mode or "arcade") .. "\n"
+    .. "powerup_mode=" .. (opts.powerup_mode or "abilities") .. "\n"
     .. "balance_enabled=0\n"
     .. "finish_radius=15\n"
     .. "sabotage_target=" .. (opts.sabotage_target or "top_self") .. "\n")
@@ -273,7 +273,7 @@ report("use_unavailable_countdown",
   hasEvent("ke_ability_denied", 0, "unavailable") and eventCount("ke_ability_effect") == 0,
   tostring(lastEventData("ke_ability_denied", 0)))
 
-local PASSENGER_ROSTER = "passenger|nitro:25:0|shield:45:0|freeze_rival:55:0|misfire:40:0|fuel_leak:50:0"
+local PASSENGER_ROSTER = "passenger|nitro:25:0|shield:45:0|freeze_rival:55:0|misfire:40:0|trampoline:90:0"
 reset()
 run_ticks(8)
 report("race_reaches_racing", state_phase() == "racing", state_phase())
@@ -386,7 +386,7 @@ local freezeTarget = lastEvent("ke_freeze_temp")
 report("leader_targets_second_place_freeze",
   freezeTarget ~= nil and freezeTarget.pid == 1 and tostring(freezeTarget.data) == "2"
     and eventCount("ke_freeze_temp", 2) == 0
-    and hasEvent("ke_ability_roster", 0, "passenger|nitro:25:14|shield:45:35|freeze_rival:55:55|misfire:40:0|fuel_leak:50:0")
+    and hasEvent("ke_ability_roster", 0, "passenger|nitro:25:14|shield:45:35|freeze_rival:55:55|misfire:40:0|trampoline:90:0")
     and chatAny("[Способности] Player0 применил «Стоп-соперник» против Player1!"),
   string.format("pid=%s data=%s roster=%s", tostring(freezeTarget and freezeTarget.pid),
     tostring(freezeTarget and freezeTarget.data), tostring(lastEventData("ke_ability_roster", 0))))
@@ -403,15 +403,15 @@ report("nonleader_targets_leader_misfire",
   string.format("pid=%s data=%s roster=%s", tostring(misfireTarget and misfireTarget.pid),
     tostring(misfireTarget and misfireTarget.data), tostring(lastEventData("ke_ability_roster", 1))))
 
+-- Trampoline is a self ability with a long 90 s cooldown.
 reset()
 ke_onUseAbility(2, "5")
-local leakTarget = lastEvent("ke_target_debuff")
-report("third_targets_leader_fuel_leak",
-  leakTarget ~= nil and leakTarget.pid == 0 and tostring(leakTarget.data) == "fuel_leak|15"
-    and roster_contains(lastEventData("ke_ability_roster", 2), "fuel_leak:50:50")
-    and chatAny("[Способности] Player2 применил «Течь топлива» против Player0!"),
-  string.format("pid=%s data=%s roster=%s", tostring(leakTarget and leakTarget.pid),
-    tostring(leakTarget and leakTarget.data), tostring(lastEventData("ke_ability_roster", 2))))
+report("passenger_trampoline_self_effect",
+  hasEvent("ke_ability_effect", 2, "trampoline")
+    and roster_contains(lastEventData("ke_ability_roster", 2), "trampoline:90:90")
+    and not chatAny("Способности"),
+  string.format("effect=%d roster=%s", eventCount("ke_ability_effect", 2, "trampoline"),
+    tostring(lastEventData("ke_ability_roster", 2))))
 
 -- Paired ability cooldowns are independent on the same caster.
 reset()
@@ -441,17 +441,17 @@ report("target_cooldown_remaining_after_denial",
 -- 5. Rosters for every vehicle class, case-insensitive lookup, fallbacks -----
 local class_cases = {
   { model = "COVET", class = "passenger", count = 5,
-    payload = "passenger|nitro:25:0|shield:45:0|freeze_rival:55:0|misfire:40:0|fuel_leak:50:0" },
-  { model = "pickup", class = "pickup_van", count = 4,
-    payload = "pickup_van|nitro:25:0|shield:45:0|misfire:40:0|fuel_leak:50:0" },
-  { model = "truck", class = "truck", count = 3,
-    payload = "truck|nitro:25:0|shield:45:0|freeze_rival:55:0" },
-  { model = "bus", class = "bus", count = 3,
-    payload = "bus|shield:45:0|freeze_rival:55:0|misfire:40:0" },
-  { model = "offroad", class = "offroad", count = 4,
-    payload = "offroad|nitro:25:0|shield:45:0|freeze_rival:55:0|flat_tire:55:0" },
-  { model = "othercar", class = "other", count = 3,
-    payload = "other|nitro:25:0|shield:45:0|freeze_rival:55:0" },
+    payload = "passenger|nitro:25:0|shield:45:0|freeze_rival:55:0|misfire:40:0|trampoline:90:0" },
+  { model = "pickup", class = "pickup_van", count = 5,
+    payload = "pickup_van|nitro:25:0|shield:45:0|misfire:40:0|fuel_leak:50:0|trampoline:90:0" },
+  { model = "truck", class = "truck", count = 4,
+    payload = "truck|nitro:25:0|shield:45:0|freeze_rival:55:0|trampoline:90:0" },
+  { model = "bus", class = "bus", count = 4,
+    payload = "bus|shield:45:0|freeze_rival:55:0|misfire:40:0|trampoline:90:0" },
+  { model = "offroad", class = "offroad", count = 5,
+    payload = "offroad|nitro:25:0|shield:45:0|freeze_rival:55:0|flat_tire:55:0|trampoline:90:0" },
+  { model = "othercar", class = "other", count = 4,
+    payload = "other|nitro:25:0|shield:45:0|freeze_rival:55:0|trampoline:90:0" },
 }
 set_world({ 0 })
 for _, case in ipairs(class_cases) do
@@ -470,13 +470,29 @@ for _, case in ipairs(class_cases) do
   end
 end
 
+-- Pickup/van has fuel_leak on slot 4 and can target the leader.
+set_world({ 0, 1 })
+local pickupLeakStarted = start_race("pickup", "pickup|pickup_van\n")
+ke_onPosUpdate(0, "500")
+ke_onPosUpdate(1, "1000")
+reset()
+ke_onUseAbility(1, "4")
+local pickupLeak = lastEvent("ke_target_debuff")
+report("pickup_fuel_leak_targets_leader",
+  pickupLeakStarted and pickupLeak ~= nil and pickupLeak.pid == 0
+    and tostring(pickupLeak.data) == "fuel_leak|15"
+    and roster_contains(lastEventData("ke_ability_roster", 1), "fuel_leak:50:50")
+    and chatAny("[Способности] Player1 применил «Течь топлива» против Player0!"),
+  string.format("pid=%s data=%s roster=%s", tostring(pickupLeak and pickupLeak.pid),
+    tostring(pickupLeak and pickupLeak.data), tostring(lastEventData("ke_ability_roster", 1))))
+
 -- Lookup is case-insensitive on both sides (KOVET above used lowercase file).
 local startedMissing = start_race("covet", false)
 reset()
 ke_onAbilityStateReq(0, "")
 report("vehicle_classes_missing_fallback_other",
   startedMissing
-    and lastEventData("ke_ability_roster", 0) == "other|nitro:25:0|shield:45:0|freeze_rival:55:0",
+    and lastEventData("ke_ability_roster", 0) == "other|nitro:25:0|shield:45:0|freeze_rival:55:0|trampoline:90:0",
   tostring(lastEventData("ke_ability_roster", 0)))
 
 local startedUnknown = start_race("covet", "covet|spaceship\n")
@@ -484,7 +500,7 @@ reset()
 ke_onAbilityStateReq(0, "")
 report("vehicle_classes_unknown_fallback_other",
   startedUnknown
-    and lastEventData("ke_ability_roster", 0) == "other|nitro:25:0|shield:45:0|freeze_rival:55:0",
+    and lastEventData("ke_ability_roster", 0) == "other|nitro:25:0|shield:45:0|freeze_rival:55:0|trampoline:90:0",
   tostring(lastEventData("ke_ability_roster", 0)))
 
 -- 6. flat_tire payload on offroad -------------------------------------------
@@ -602,7 +618,11 @@ report("random_target_can_pick_other_active",
 -- 10. Derby: abilities allowed, derby armor blocks, cooldown untouched ------
 set_world({ 0, 1 })
 local derbyStarted = start_derby("covet", "covet|passenger\n")
+-- Derby armor comes from derby spheres; grant it in a sphere mode, then switch
+-- back to abilities to check that armor blocks targeted class abilities.
+send_cmd("SET_POWERUP_MODE|arcade")
 ke_onPowerup(1, "derby_armor")
+send_cmd("SET_POWERUP_MODE|abilities")
 reset()
 ke_onUseAbility(0, "3")
 report("derby_armor_blocks_target_ability",
@@ -652,14 +672,26 @@ report("powerup_mode_off_disables_abilities",
     and eventCount("ke_ability_effect") == 0,
   string.format("roster=%s denied=%s", tostring(offRoster), tostring(lastEventData("ke_ability_denied", 0))))
 
+-- Sphere modes must keep the old pickups and must not expose class abilities.
 send_cmd("SET_POWERUP_MODE|arcade")
 reset()
 ke_onAbilityStateReq(0, "")
-report("powerup_mode_arcade_reenables",
+local sphereRoster = lastEventData("ke_ability_roster", 0)
+reset()
+ke_onUseAbility(0, "1")
+report("powerup_mode_spheres_disables_abilities",
+  sphereRoster == "off" and hasEvent("ke_ability_denied", 0, "unavailable")
+    and eventCount("ke_ability_effect") == 0,
+  string.format("roster=%s denied=%s", tostring(sphereRoster), tostring(lastEventData("ke_ability_denied", 0))))
+
+send_cmd("SET_POWERUP_MODE|abilities")
+reset()
+ke_onAbilityStateReq(0, "")
+report("powerup_mode_abilities_enables",
   lastEventData("ke_ability_roster", 0) == PASSENGER_ROSTER,
   tostring(lastEventData("ke_ability_roster", 0)))
 
--- A brand-new mode name in settings.txt counts as enabled (anything != off).
+-- The abilities mode from settings.txt enables class abilities.
 set_world({ 0 })
 local newModeStarted = start_race("covet", "covet|passenger\n", { powerup_mode = "abilities" })
 reset()

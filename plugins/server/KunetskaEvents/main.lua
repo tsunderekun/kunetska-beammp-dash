@@ -253,12 +253,12 @@ KE_ABILITY_CLASSES = {
 }
 
 KE_ABILITY_ROSTERS = {
-    passenger = { "nitro", "shield", "freeze_rival", "misfire", "fuel_leak" },
-    pickup_van = { "nitro", "shield", "misfire", "fuel_leak" },
-    truck = { "nitro", "shield", "freeze_rival" },
-    bus = { "shield", "freeze_rival", "misfire" },
-    offroad = { "nitro", "shield", "freeze_rival", "flat_tire" },
-    other = { "nitro", "shield", "freeze_rival" },
+    passenger = { "nitro", "shield", "freeze_rival", "misfire", "trampoline" },
+    pickup_van = { "nitro", "shield", "misfire", "fuel_leak", "trampoline" },
+    truck = { "nitro", "shield", "freeze_rival", "trampoline" },
+    bus = { "shield", "freeze_rival", "misfire", "trampoline" },
+    offroad = { "nitro", "shield", "freeze_rival", "flat_tire", "trampoline" },
+    other = { "nitro", "shield", "freeze_rival", "trampoline" },
 }
 
 KE_ABILITY_META = {
@@ -268,6 +268,7 @@ KE_ABILITY_META = {
     misfire = { cooldown = 40, name_ru = "Троит двигатель", name_en = "Engine Misfire", target_event = "ke_target_debuff", target_payload = "misfire|10" },
     fuel_leak = { cooldown = 50, name_ru = "Течь топлива", name_en = "Fuel Leak", target_event = "ke_target_debuff", target_payload = "fuel_leak|15" },
     flat_tire = { cooldown = 55, name_ru = "Прокол колеса", name_en = "Flat Tire", target_event = "ke_target_debuff", target_payload = "flat_tire|1" },
+    trampoline = { cooldown = 90, name_ru = "Трамплин", name_en = "Trampoline", self_effect = "trampoline" },
 }
 
 KE_VEHICLE_CLASSES_FILE = runtimePath("vehicle_classes.txt", "vehicle_classes.txt")
@@ -2183,6 +2184,7 @@ startPendingReadyRace = function()
         broadcast(T("Драг: 1/4 мили, без сфер и бустов.", "Drag: 1/4 mile, no spheres or boosts."))
     elseif moduleFlags.powerups and state.powerup_mode == "hardcore" then broadcast(T("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)", "Track mode: HARDCORE (trap debuffs on the road!)"))
     elseif moduleFlags.powerups and state.powerup_mode == "arcade" then broadcast(T("Режим трассы: АРКАДА (собирай баффы по пути!)", "Track mode: ARCADE (collect buffs on the way!)"))
+    elseif moduleFlags.powerups and state.powerup_mode == "abilities" then broadcast(T("Режим трассы: СПОСОБНОСТИ (классовые способности в HUD!)", "Track mode: ABILITIES (class abilities in the HUD!)"))
     elseif moduleFlags.powerups and state.powerup_mode == "mixed" then broadcast(T("Режим трассы: СМЕШАННЫЙ (баффы и дебаффы вперемешку!)", "Track mode: MIXED (buffs and debuffs mixed!)"))
     elseif moduleFlags.powerups and state.powerup_mode == "mystery" then broadcast(T("Режим трассы: ??? (на трассе случайные эффекты — бафф, дебафф или прикол!)", "Track mode: ??? (random effects on the track — buff, debuff or prank!)")) end
     if state.mode == "derby" then broadcast(T("РЕЖИМ ДЕРБИ: тарань соперников! Очки = урон + время - ремонт.", "DERBY MODE: ram your rivals! Score = damage + time - repairs.")) end
@@ -3756,7 +3758,7 @@ end
 -- ================= VEHICLE ABILITIES (LOGIC) =================
 function abilitiesAllowed()
     if not moduleFlags.powerups then return false end
-    if state.powerup_mode == "off" then return false end
+    if state.powerup_mode ~= "abilities" then return false end
     if state.race_format == "drag" then return false end
     return state.phase == "racing"
 end
@@ -3904,6 +3906,8 @@ function ke_onUseAbility(playerID, data)
     elseif meta.self_effect == "shield" then
         p.shield_until = math.max(p.shield_until or 0, now + 10)
         MP.TriggerClientEvent(playerID, "ke_ability_effect", "shield")
+    elseif meta.self_effect == "trampoline" then
+        MP.TriggerClientEvent(playerID, "ke_ability_effect", "trampoline")
     else
         MP.TriggerClientEvent(targetPid, meta.target_event, meta.target_payload)
         local casterName = p.name or MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -4763,6 +4767,7 @@ end
 
 function ke_onPowerup(playerID, data)
     if not moduleFlags.powerups then return end
+    if state.powerup_mode == "abilities" then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -5011,6 +5016,7 @@ end
 
 function ke_onPowerupClaim(playerID, data)
     if not moduleFlags.powerups then return end
+    if state.powerup_mode == "abilities" then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -6107,7 +6113,7 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_POWERUP_MODE|(%a+)") then
         local pm = line:match("^SET_POWERUP_MODE|(%a+)")
-        if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" or pm == "mystery" then
+        if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" or pm == "mystery" or pm == "abilities" then
             state.powerup_mode = moduleFlags.powerups and pm or "off"
             state.powerups_enabled = moduleFlags.powerups and (pm ~= "off") or false
         end

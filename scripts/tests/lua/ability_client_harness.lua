@@ -53,6 +53,7 @@ end
 _G.vec3 = vec
 _G.quatFromDir = function() return vec(0, 0, 0) end
 _G.ColorF = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+_G.ColorI = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 _G.print = function() end
 
 local sent = {}
@@ -200,7 +201,7 @@ report("roster_off_hides",
 
 -- 2. A 5-slot passenger roster is parsed in order with server cooldowns.
 abilityEvents = {}
-M.onAbilityRoster("passenger|nitro:25:0|shield:45:12|freeze_rival:55:55|misfire:40:5|fuel_leak:50:0")
+M.onAbilityRoster("passenger|nitro:25:0|shield:45:12|freeze_rival:55:55|misfire:40:5|trampoline:90:0")
 ev = lastAbilities()
 local orderOk = ev ~= nil and ev.show == true and ev.className == "passenger"
   and type(ev.abilities) == "table" and #ev.abilities == 5
@@ -210,7 +211,7 @@ if orderOk then
     { "shield", 45, 12 },
     { "freeze_rival", 55, 55 },
     { "misfire", 40, 5 },
-    { "fuel_leak", 50, 0 },
+    { "trampoline", 90, 0 },
   }
   for i, item in ipairs(expected) do
     local got = ev.abilities[i]
@@ -312,7 +313,7 @@ sent = {}
 local outsideOk = M.useAbility(1) == false and ke_use_ability(2) == false and #sent == 0
 report("use_ability_outside_race_rejected", outsideOk, "sent=" .. tostring(#sent))
 
--- 9. ke_prepare with powerup mode "arcade" no longer creates race spheres:
+-- 9. ke_prepare with powerup mode "abilities" creates no race spheres:
 -- onPreRender must not draw any powerup sphere during the race, and the HUD
 -- is asked for a fresh roster on GO.
 mapData.nodes = {}
@@ -322,7 +323,7 @@ vehicle = makeVehicle(0, 0, 0, 0, 1)
 sent = {}
 abilityEvents = {}
 local prepOk, prepErr = pcall(M.ke_prepare,
-  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|arcade|0|1")
+  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|abilities|0|1")
 report("prepare_race_ok", prepOk == true, tostring(prepErr))
 
 sent = {}
@@ -331,14 +332,14 @@ report("go_requests_abilities",
   countSent("ke_ability_state_req") == 1 and sent[1].data == "",
   "sent=" .. tostring(#sent))
 
-local sphereDraws = 0
+local sphereDraws, cylinderDraws = 0, 0
 _G.debugDrawer = {
   drawSphere = function() sphereDraws = sphereDraws + 1 end,
-  drawCylinder = function() end,
+  drawCylinder = function() cylinderDraws = cylinderDraws + 1 end,
   drawTextAdvanced = function() end,
 }
 M.onPreRender(0.016)
-report("prepare_arcade_draws_no_spheres", sphereDraws == 0,
+report("prepare_abilities_draws_no_spheres", sphereDraws == 0,
   "spheres=" .. tostring(sphereDraws))
 
 -- 10. In-race slot validation and dispatch (direct and via global bridge).
@@ -360,6 +361,21 @@ local invalidOk = M.useAbility(0) == false
 report("use_ability_invalid_and_string_slots",
   invalidOk and #sent == 1 and sent[1].data == "2",
   "sent=" .. tostring(#sent) .. " invalidOk=" .. tostring(invalidOk))
+
+-- 10b. Switching the dashboard track mode back to spheres restores pickups.
+M.ke_stop("")
+abilityEvents = {}
+local prepArcadeOk, prepArcadeErr = pcall(M.ke_prepare,
+  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|arcade|0|1")
+sent = {}
+if prepArcadeOk then M.ke_countdown("GO") end
+sphereDraws, cylinderDraws = 0, 0
+M.onPreRender(0.016)
+report("prepare_arcade_draws_pictograms",
+  prepArcadeOk and sphereDraws == 0 and cylinderDraws > 0,
+  tostring(prepArcadeErr) .. " spheres=" .. tostring(sphereDraws)
+    .. " cylinders=" .. tostring(cylinderDraws))
+M.ke_stop("")
 
 -- 11. Hiding on clearMarkers/onStop, onDisq and onClientEndMission.
 local function showRoster()

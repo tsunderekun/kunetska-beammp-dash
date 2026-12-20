@@ -326,6 +326,12 @@ class AbilityClassesPoolApiTests(unittest.TestCase):
         self.assertIn('mymod|truck', lines)
         self.assertIn('pickup|pickup_van', lines)
 
+    def test_pool_accepts_abilities_track_mode(self):
+        response = self.client.post('/api/events/pool', json=self.body(powerup_mode='abilities'))
+        self.assertEqual(200, response.status_code, response.get_json())
+        data = response.get_json()
+        self.assertEqual('abilities', data.get('config', {}).get('powerup_mode'))
+
 
 class AbilityUiTests(unittest.TestCase):
     def read_index(self):
@@ -336,39 +342,47 @@ class AbilityUiTests(unittest.TestCase):
         with open(os.path.join(I18N_DIR, name), encoding='utf-8') as handle:
             return json.load(handle)
 
-    def test_powerup_mode_is_abilities_toggle_and_normalizes_legacy(self):
+    def test_powerup_mode_switches_spheres_and_abilities(self):
         html = self.read_index()
         start = html.index('id="ev-powerup-mode"')
         select_block = html[start:html.index('</select>', start)]
-        self.assertIn('<option value="arcade">Включены</option>', select_block)
-        self.assertIn('<option value="off">Выключены</option>', select_block)
-        for legacy in ('hardcore', 'mixed', 'mystery'):
-            self.assertNotIn('value="%s"' % legacy, select_block)
-        self.assertNotIn('Сферы на трассе', html)
-        self.assertIn('Способности машин на трассе', html)
-        self.assertIn("powerupRaw === 'off' ? 'off' : 'arcade'", html)
+        for value in ('arcade', 'hardcore', 'mixed', 'mystery', 'abilities', 'off'):
+            self.assertIn('value="%s"' % value, select_block)
+        self.assertIn('<option value="abilities">Способности машин (классовые)</option>',
+                      select_block)
+        self.assertIn('<option value="arcade">Сферы: аркада (баффы)</option>',
+                      select_block)
+        self.assertIn('<option value="off">Выключено</option>', select_block)
+        self.assertIn('Сферы и способности', html)
+        self.assertIn('Режим трассы', html)
+        self.assertIn("['off', 'arcade', 'hardcore', 'mixed', 'mystery', 'abilities'].includes(powerupRaw)",
+                      html)
         self.assertIn('<option value="top_self" selected>', html)
         self.assertIn('Случайный соперник', html)
         self.assertIn('Лучший соперник (лидер)', html)
-        self.assertIn('Куда бьют вражеские способности.', html)
+        self.assertIn('Куда бьют вражеские способности и сферы «Порча».', html)
 
     def test_new_strings_have_en_and_ru_entries(self):
         en = self.load_i18n('en.json')
         ru = self.load_i18n('ru.json')
         self.assertEqual(set(en), set(ru))
         keys = (
-            'Способности',
-            'Включение и цель атак',
-            'Способности машин на трассе',
-            'Включены',
-            'Выключены',
-            'Включены — у каждой машины 3–5 классовых способностей с кулдауном '
-            '(атака/защита/рывок), активация в HUD или Alt+1…Alt+5; '
-            'Выключены — способности отключены.',
-            'Цель вражеских способностей',
+            'Сферы и способности',
+            'Режим трассы и цель атак',
+            'Режим трассы',
+            'Сферы: аркада (баффы)',
+            'Сферы: хардкор (дебаффы)',
+            'Сферы: смешанный (баффы + дебаффы)',
+            'Сферы: ??? (случайный эффект)',
+            'Способности машин (классовые)',
+            'Выключено',
+            'Сферы — классические баффы и дебаффы на трассе (в дерби свой набор); '
+            'Способности машин — 3–5 классовых способностей с кулдауном, активация '
+            'в HUD или Alt+1…Alt+5; Выключено — без сфер и способностей.',
+            'Цель атак и порчи',
             'Случайный соперник',
             'Лучший соперник (лидер)',
-            'Куда бьют вражеские способности.',
+            'Куда бьют вражеские способности и сферы «Порча».',
         )
         for key in keys:
             with self.subTest(key=key):

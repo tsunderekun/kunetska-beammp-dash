@@ -411,6 +411,12 @@
             <svg v-else-if="item.id === 'fuel_leak'" viewBox="0 0 24 24" class="kl-ability-svg">
               <path d="M12 2.5s6.5 7.4 6.5 12.2a6.5 6.5 0 0 1-13 0C5.5 9.9 12 2.5 12 2.5z" fill="currentColor" />
             </svg>
+            <svg v-else-if="item.id === 'trampoline'" viewBox="0 0 24 24" class="kl-ability-svg">
+              <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 19h13L3 8v11z" />
+                <path d="M16 16l3-7m0 0h-3m3 0v3" />
+              </g>
+            </svg>
             <svg v-else viewBox="0 0 24 24" class="kl-ability-svg">
               <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
                 <circle cx="12" cy="12" r="7.5" />
@@ -1069,6 +1075,10 @@ const ABILITY_INFO = {
   flat_tire: {
     name: ['Прокол колеса', 'Flat Tire'],
     desc: ['Пробивает сопернику колесо', 'Flattens a rival tire'],
+  },
+  trampoline: {
+    name: ['Трамплин', 'Trampoline'],
+    desc: ['Подбрасывает машину трамплином на 25°', 'Launches the car off a 25° ramp'],
   },
 }
 const abilityShow = ref(false)
@@ -2310,7 +2320,7 @@ function abilityDesc(id) {
 }
 
 function abilityTone(id) {
-  return (id === 'nitro' || id === 'shield') ? 'buff' : 'attack'
+  return (id === 'nitro' || id === 'shield' || id === 'trampoline') ? 'buff' : 'attack'
 }
 
 function abilityTitle(item) {

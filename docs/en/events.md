@@ -64,9 +64,13 @@ Winter maps use a stock config pack `KunetskaWinterStock.zip` (protected system 
 
 ### Vehicle abilities
 
-Track powerup spheres are replaced by active class-based abilities: passenger cars have 5 abilities, pickups/vans and offroad have 4, trucks, buses and other have 3. The set: `Nitro` (forward burst +55 km/h, 25 s cooldown), `Shield` (10 s protection from sabotage and the first ram, 45 s), `Freeze Rival` (freezes a rival for 2 s, 55 s), `Engine Misfire` (10 s misfire, 40 s), `Fuel Leak` (15 s leak, 50 s), `Flat Tire` (55 s). Offensive abilities hit the best rival (or a random rival — dashboard setting); if the target is shielded the ability fails and its cooldown is not spent.
+The dashboard "Races" section has a "Track mode" selector. It chooses what runs on the track: spheres (`Spheres: arcade`, `Spheres: hardcore`, `Spheres: mixed`, `Spheres: ???`), class abilities (`Vehicle abilities (class-based)`) or `Disabled`. Spheres and abilities are never on together; in derby the sphere modes use the separate derby sphere set, while the abilities mode uses class abilities.
 
-Abilities are available only during a race/derby (not drag) when the `powerups` module is on and the dashboard mode is `Enabled`; the server validates class, slot, phase, cooldowns and target shield, tracks per-player cooldowns and sends the roster/state to the HUD. Activate by clicking the HUD icon or with `Alt+1…Alt+5` (`Kunetska Ability 1..5` actions, rebindable in controls). The panel sits at the bottom between chat and the speedometer and shows the icon, hotkey and remaining cooldown seconds. Free-roam "Pranks" remain a separate mechanic.
+In abilities mode each car has 3–5 active abilities with their own server-checked cooldowns. Passenger cars: `Nitro` (forward burst +55 km/h, 25 s), `Shield` (10 s protection from sabotage and the first ram, 45 s), `Freeze Rival` (freezes a rival for 2 s, 55 s), `Engine Misfire` (10 s misfire, 40 s), `Trampoline` (launches the car at 25° upward, 90 s). Pickups/vans: `Nitro`, `Shield`, `Engine Misfire`, `Fuel Leak` (15 s leak, 50 s), `Trampoline`. Trucks: `Nitro`, `Shield`, `Freeze Rival`, `Trampoline`. Buses: `Shield`, `Freeze Rival`, `Engine Misfire`, `Trampoline`. Offroad: `Nitro`, `Shield`, `Freeze Rival`, `Flat Tire` (55 s), `Trampoline`. Other: `Nitro`, `Shield`, `Freeze Rival`, `Trampoline`. Offensive abilities hit the best rival (or a random rival — dashboard setting); if the target is shielded the ability fails and its cooldown is not spent.
+
+Abilities are available only during a race/derby (not drag) when the `powerups` module is on and "Vehicle abilities (class-based)" is selected; the server validates class, slot, phase, cooldowns and target shield, tracks per-player cooldowns and sends the roster/state to the HUD. Activate by clicking the HUD icon or with `Alt+1…Alt+5` (`Kunetska Ability 1..5` actions, rebindable in controls). The panel sits at the bottom between chat and the speedometer and shows the icon, hotkey and remaining cooldown seconds.
+
+Pickups on the road (race modes and free roam) are drawn as pictograms: a round dark plaque with a coloured neon symbol of the effect and a ground pad. The old translucent spheres are no longer drawn. Free-roam "Pranks" remain a separate mechanic.
 
 Dashboard filters:
 
@@ -178,7 +182,8 @@ When BeamMP reports a vehicle position, the server checks the claimed sphere is 
 - Hardcore: sabotage against a rival. Overheat, fuel leak, misfire, stop, jump, ramp, panel loss, arson, puncture. Plus track traps and distance-based debuffs. Self-debuff spheres are removed.
 - Mixed: each row has a buff and a debuff, so there is a choice.
 - ???: random-color spheres with a "???" label. On pickup a wheel-of-fortune sound plays, a mini-roulette spins in the corner, and only after the sound ends does the effect drop: buff, debuff, joke or sabotage. Effects are drawn from a shuffled bag without repeats.
-- Off: no spheres appear.
+- Abilities: track spheres are off; class vehicle abilities work in the HUD.
+- Off: neither spheres nor abilities appear.
 
 ### Sabotage target
 
