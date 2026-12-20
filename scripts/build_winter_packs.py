@@ -34,7 +34,9 @@ beginning (see ``choose_preview_fallback``).  Drawing the badge requires
 Pillow (``pip install Pillow``).
 
 Winter tyre parts are built by copying the original jbeam part under the new
-name ``ke_winter_<original>`` and replacing the grip coefficients listed in
+name ``ke_winter_<original>``, prefixing its ``information.name`` with
+``[Зима] `` so the parts selector distinguishes it from the stock tire, and
+replacing the grip coefficients listed in
 ``WINTER_TIRE_COEFS`` below.  Missing old tyre parts listed in
 ``MISSING_TIRE_DONORS`` are cloned from a stock donor part with the config's
 slotType.  Use ``--tire-overrides`` (inline JSON or a path
@@ -83,6 +85,9 @@ WINTER_TIRE_COEFS = {
 }
 
 WINTER_PREFIX = "ke_winter_"
+# Shown in the vehicle configurator's tire part selector; stock and winter
+# parts otherwise copy the same information.name from the source jbeam.
+WINTER_TIRE_NAME_TAG = "[Зима] "
 STOCK_PACK_NAME = "KunetskaWinterStock.zip"
 LEGACY_MODS_PACK_NAME = "KunetskaWinterMods.zip"
 MOD_PACK_PREFIX = "KunetskaWinterMod_"
@@ -810,6 +815,64 @@ def extract_nested_tire_slots(block):
 
 def _format_number(value):
     return "%.10g" % float(value)
+
+
+def mark_winter_tire_name(block, tag=WINTER_TIRE_NAME_TAG):
+    """Prefix the top-level ``information.name`` of a jbeam part with ``tag``.
+
+    The in-game parts selector shows ``information.name``; copied winter parts
+    kept the stock label, so players could not tell stock and winter tires
+    apart.  Only the first ``name`` inside the part's ``information`` object is
+    touched; comments and formatting stay intact.  Already-tagged blocks are
+    returned unchanged.
+    """
+    masked = mask_comments(block)
+    try:
+        open_idx, close_idx = _root_object_span(masked, "tire part")
+    except BuildError:
+        return block
+    info_open = info_close = None
+    for key, value_start, value_end in iterate_object_members(
+            masked, open_idx, close_idx):
+        if key == "information" and value_start < len(masked) and masked[value_start] == "{":
+            info_open = value_start
+            info_close = _find_matching(masked, value_start, "{", "}")
+            break
+    if info_open is None:
+        return block
+    for key, value_start, value_end in iterate_object_members(
+            masked, info_open, info_close):
+        if key != "name" or value_start >= len(masked):
+            continue
+        raw_name = block[value_start:value_end]
+        if tag in raw_name:
+            return block
+        if masked[value_start] == '"':
+            try:
+                old_name, _after = _decode_string(
+                    masked, value_start, value_end)
+            except BuildError:
+                return block
+            replacement = json.dumps(tag + str(old_name), ensure_ascii=False)
+        elif masked[value_start] == "{":
+            # BeamNG 0.41 stores localized part names as {"txt": key, "ctx": {...}}.
+            # Wrap the original object in the generic tire name template
+            # ("{{ size }} {{ type }}") and put the tag into the untranslated
+            # size slot, so the original localized name is still rendered after it.
+            try:
+                old_name = _clean_tolerant_json(raw_name, "tire name")
+            except BuildError:
+                return block
+            if not isinstance(old_name, dict):
+                return block
+            replacement = json.dumps({
+                "txt": "ui.vehicleconfig.generic.tireName",
+                "ctx": {"size": tag, "type": old_name},
+            }, ensure_ascii=False)
+        else:
+            return block
+        return block[:value_start] + replacement + block[value_end:]
+    return block
 
 
 def replace_tire_coefficients(block, coefficients):
@@ -1938,6 +2001,7 @@ def build_winter_packs(game_dir, out_dir, client_dir=None, stock_models=None,
         new_block, replaced = replace_tire_coefficients(
             definition.block, coefficients
         )
+        new_block = mark_winter_tire_name(new_block)
         if not replaced:
             parts_without_coef.append(part_name)
         target_path = winter_jbeam_pack_path(definition.source_path)

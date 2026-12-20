@@ -30,6 +30,7 @@ from scripts.build_winter_packs import (
     is_tire_part_block,
     load_default_stock_models,
     main,
+    mark_winter_tire_name,
     mod_pack_name,
     transform_pc,
 )
@@ -742,6 +743,53 @@ class WinterPackBuildTests(unittest.TestCase):
         self.assertIn('"slotType": "tire_F_15"', mod_block)
         self.assertIn('"tire_mesh_mod"', mod_block)
         self.assertIn('"frictionCoef": 1.45', mod_block)
+
+    def test_winter_tire_names_have_winter_tag(self):
+        self.fixture.build()
+        stock = self.fixture.stock()
+        common_name = (
+            "vehicles/common/tires/tires_13/tires_F_13x5/"
+            "ke_winter_tires_F_13x5_standard.jbeam"
+        )
+        common = dict(extract_jbeam_parts(stock[common_name].decode("utf-8")))
+        front = common["ke_winter_tire_F_165_70_13_standard"]
+        self.assertIn('"name": "[Зима] front"', front)
+        # The second part in COMMON_JBEAM has no information block at all.
+        rear = common["ke_winter_tire_R_165_70_13_standard"]
+        self.assertNotIn('"name"', rear)
+
+        extra_jbeams = [
+            name for name in stock
+            if name.startswith("vehicles/common/ke_winter_tires/")
+        ]
+        all_extra = {}
+        for name in extra_jbeams:
+            all_extra.update(
+                dict(extract_jbeam_parts(stock[name].decode("utf-8")))
+            )
+        self.assertIn('"name": "[Зима] ATV front tire"',
+                      all_extra["ke_winter_custom_atv_tire_part"])
+        self.assertIn('"name": "[Зима] mod front"',
+                      all_extra["ke_winter_tire_F_mod_standard"])
+        # Marking is idempotent and leaves parts without information untouched.
+        tagged = ('{\n  "information": {"name": "[Зима] front"},\n'
+                  '  "slotType": "tire_F_13x5"\n}')
+        self.assertEqual(mark_winter_tire_name(tagged), tagged)
+        no_info = '{\n  "slotType": "tire_F_13x5"\n}'
+        self.assertEqual(mark_winter_tire_name(no_info), no_info)
+        localized = (
+            '{\n  "information": {\n'
+            '    "name": {"txt": "ui.vehicleconfig.generic.tireName", '
+            '"ctx": {"size": "145/80R10", '
+            '"type": "ui.vehicleconfig.information.type.Front Tires"}}\n'
+            '  },\n  "slotType": "tire_F_13x5"\n}'
+        )
+        marked = mark_winter_tire_name(localized)
+        name = json.loads(marked)["information"]["name"]
+        self.assertEqual(name["txt"], "ui.vehicleconfig.generic.tireName")
+        self.assertEqual(name["ctx"]["size"], "[Зима] ")
+        self.assertEqual(name["ctx"]["type"]["ctx"]["size"], "145/80R10")
+        self.assertEqual(mark_winter_tire_name(marked), marked)
 
     def test_tire_overrides_global_and_per_part(self):
         summary = self.fixture.build(
