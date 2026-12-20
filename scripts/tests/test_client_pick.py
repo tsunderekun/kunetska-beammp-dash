@@ -148,6 +148,7 @@ class ClientPickLuaTests(unittest.TestCase):
                 'PASS offroute_not_reported_when_cut_off',
                 'PASS offroute_reset_on_stop',
                 'PASS offroute_returning_not_reported',
+                'PASS route_progress_stays_on_current_leg_when_route_overlaps',
                 'PASS offroute_moving_away_still_reported',
                 'PASS recover_handlers_registered',
                 'PASS recover_not_outside_race',

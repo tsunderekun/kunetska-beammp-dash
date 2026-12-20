@@ -1143,6 +1143,41 @@ if prepRoute then
 end
 _G.core_groundMarkers = nil
 
+-- A looping route: the outbound and return legs run 20 m apart. On the way out
+-- the return leg is spatially closer, but progress must stay on the current leg
+-- instead of jumping hundreds of metres ahead (the server treats such a drop in
+-- remaining distance as a route-jump cut).
+_G.core_groundMarkers = {
+  routePlanner = {
+    setRouteParams = function() end,
+    setupPathMulti = function(self, points)
+      local path = {}
+      for i = 0, 20 do path[#path + 1] = { pos = vec(0, i * 20, 0) } end
+      for i = 0, 20 do path[#path + 1] = { pos = vec(20, 400 - i * 20, 0) } end
+      self.path = path
+    end,
+  },
+}
+local prepLoop = prepareFairnessRace()
+if prepLoop then
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  vehicle = makeFairVehicle(0, 10, 0, 0, 1)
+  M.onUpdate(0.5)
+  sent = {}
+  vehicle = makeFairVehicle(14, 30, 0, 0, 1)
+  M.onUpdate(0.5)
+  local loopRemain = nil
+  for _, item in ipairs(sent) do
+    if item.name == "ke_pos_update" then loopRemain = tonumber(item.data) end
+  end
+  report("route_progress_stays_on_current_leg_when_route_overlaps",
+    loopRemain ~= nil and loopRemain > 500,
+    "remaining=" .. tostring(loopRemain))
+  M.ke_stop("")
+end
+_G.core_groundMarkers = nil
+
 -- ---------------------------------------------------------------------------
 -- Stuck recovery: server-mediated request, cooldown, denied replies and
 -- target selection that never moves ahead of the current route segment.

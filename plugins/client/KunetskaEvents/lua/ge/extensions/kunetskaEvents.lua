@@ -136,7 +136,7 @@ M._boostLevel = 0
 local finishPos = nil
 local finishRadius = 15
 local raceActive = false
-local racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0 }
+local racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0, lastAt = nil, lastPos = nil }
 local updateTimer = 0
 local lastPreparedMode = "roll"
 local derbyMode = false
@@ -3740,6 +3740,8 @@ clearMarkers = function()
     racePath.len = 0
     racePath.startPos = nil
     racePath.finishLockedAt = 0
+    racePath.lastAt = nil
+    racePath.lastPos = nil
     pendingTeleport = nil
     pendingPotatoTp = nil
     potatoOutCooldown = 0
@@ -5400,6 +5402,8 @@ local function onPrepare(rawData)
         end
         racePath.route = route
         racePath.len = routeLen or 0
+        racePath.lastAt = nil
+        racePath.lastPos = nil
         M._routeIdx = 2
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
         if hasStart then
@@ -6572,7 +6576,12 @@ function M.onUpdate(dt)
     if racePath.route and #racePath.route >= 2 and racePath.len > 0 then
         local route = racePath.route
         local prevIdx = M._routeIdx or 2
-        local bestD, bestAt, bestIdx = 1e9, 0, prevIdx
+        local lastAt = racePath.lastAt
+        local lastPos = racePath.lastPos
+        local moved = lastPos and pos:distance(lastPos) or nil
+        local maxAdvance = nil
+        if lastAt and moved then maxAdvance = moved * 1.5 + 50 end
+        local bestD, bestAt, bestIdx, bestScore = 1e9, 0, prevIdx, 1e9
         local function scanRange(i0, i1)
             for i = i0, i1 do
                 local a, b = route[i - 1], route[i]
@@ -6585,9 +6594,20 @@ function M.onUpdate(dt)
                 end
                 local closest = a.pos + ab * t
                 local d = pos:distance(closest)
-                if d < bestD then
+                local candAt = a.dist + (b.dist - a.dist) * t
+                -- A route can loop back onto a nearby road. Without a
+                -- penalty a future overlapping segment looks closer and the
+                -- remaining distance drops by hundreds of meters in one tick,
+                -- which the server rightly treats as a route jump. Prefer the
+                -- current part of the route unless the car is actually far off it.
+                local score = d
+                if maxAdvance and candAt > lastAt + maxAdvance then
+                    score = d + 60
+                end
+                if score < bestScore then
+                    bestScore = score
                     bestD = d
-                    bestAt = a.dist + (b.dist - a.dist) * t
+                    bestAt = candAt
                     bestIdx = i
                 end
             end
@@ -6597,10 +6617,12 @@ function M.onUpdate(dt)
         -- near-finish position. Fall back to a full scan only if far off-route.
         scanRange(math.max(2, prevIdx - 8), math.min(#route, prevIdx + 60))
         if bestD > 120 then
-            bestD, bestAt, bestIdx = 1e9, 0, prevIdx
+            bestD, bestAt, bestIdx, bestScore = 1e9, 0, prevIdx, 1e9
             scanRange(2, #route)
         end
         M._routeIdx = bestIdx
+        racePath.lastAt = bestAt
+        racePath.lastPos = vec3(pos.x, pos.y, pos.z)
         routeDist = math.max(0, racePath.len - bestAt)
         M._routeOffset = bestD
         if freezeActive or pendingTeleport or localFinished or M._localDisq or recovering then
