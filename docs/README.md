@@ -27,7 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.1.76](en/releases/v1.1.76.md) | Spheres or class abilities, trampoline, pictogram pickups |
+| [Release v1.1.77](en/releases/v1.1.77.md) | Removed broken auto-generated tuning config packs |
 
 ## Russian
 
@@ -42,7 +42,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.1.76](releases/v1.1.76.md) | Сферы или классовые способности, трамплин, пиктограммы |
+| [Релиз v1.1.77](releases/v1.1.77.md) | Удалены сломанные автоматические тюнинг-конфиги |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
