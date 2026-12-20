@@ -3201,30 +3201,27 @@
             </div>
           <div class="ev-rules">
             <details class="ev-rule">
-              <summary>Сферы <span>Режим и цель порчи</span></summary>
+              <summary>Способности <span>Включение и цель атак</span></summary>
               <div class="ev-rule-body">
               <label class="ev-field">
-                <span class="ev-field-label">Сферы на трассе</span>
+                <span class="ev-field-label">Способности машин на трассе</span>
                 <select id="ev-powerup-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
-                  <option value="arcade">Аркада (баффы)</option>
-                  <option value="hardcore">Хардкор (дебаффы)</option>
-                  <option value="mixed">Смешанный (баффы + дебаффы)</option>
-                  <option value="mystery">??? (случайный эффект)</option>
-                  <option value="off">Выкл</option>
+                  <option value="arcade">Включены</option>
+                  <option value="off">Выключены</option>
                 </select>
               </label>
               <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
-                В дерби автоматически включается отдельный дерби-набор сфер; «Выкл» отключает сферы полностью.
+                Включены — у каждой машины 3–5 классовых способностей с кулдауном (атака/защита/рывок), активация в HUD или Alt+1…Alt+5; Выключены — способности отключены.
               </div>
               <label class="ev-field">
-                <span class="ev-field-label">Цель порчи</span>
+                <span class="ev-field-label">Цель вражеских способностей</span>
                 <select id="ev-sabotage-target" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
-                  <option value="random">Случайный игрок</option>
-                  <option value="top_self" selected>1–2 место или сам игрок</option>
+                  <option value="random">Случайный соперник</option>
+                  <option value="top_self" selected>Лучший соперник (лидер)</option>
                 </select>
               </label>
               <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
-                Куда попадёт эффект сфер «Порча».
+                Куда бьют вражеские способности.
               </div>
               </div>
             </details>
@@ -7807,7 +7804,8 @@
       const resetLimit = [0, 1, 2, 3, 5].includes(Number(d.reset_limit)) ? Number(d.reset_limit) : 2;
       setValue('ev-reset-limit', resetLimit);
       setValue('ev-repair-mode', repairMode);
-      setValue('ev-powerup-mode', d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade'));
+      const powerupRaw = d.powerup_mode || (d.powerups_enabled === false ? 'off' : 'arcade');
+      setValue('ev-powerup-mode', powerupRaw === 'off' ? 'off' : 'arcade');
       const sabotageEl = document.getElementById('ev-sabotage-target');
       if (sabotageEl) sabotageEl.value = (d.sabotage_target === 'random') ? 'random' : 'top_self';
       setChecked('ev-random-start', d.random_start !== false);
@@ -8279,7 +8277,8 @@
         const repair_mode = document.getElementById('ev-repair-mode').value;
         const allow_repair = (repair_mode === 'allow');
         const race_format = (document.getElementById('ev-race-format') || {}).value || 'sprint';
-        const powerup_mode = document.getElementById('ev-powerup-mode').value;
+        const powerupRaw = document.getElementById('ev-powerup-mode').value;
+        const powerup_mode = powerupRaw === 'off' ? 'off' : 'arcade';
         const sabotage_target = (document.getElementById('ev-sabotage-target') || {}).value || 'top_self';
         const powerups_enabled = (powerup_mode !== 'off');
         const random_start = document.getElementById('ev-random-start').checked;

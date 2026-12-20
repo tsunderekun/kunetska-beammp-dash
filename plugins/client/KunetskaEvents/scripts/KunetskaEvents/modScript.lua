@@ -14,6 +14,8 @@ if not ke_vote_race then function ke_vote_race() end end
 if not ke_map_vote_request then function ke_map_vote_request() end end
 if not ke_map_vote_propose then function ke_map_vote_propose() end end
 if not ke_map_vote_vote then function ke_map_vote_vote() end end
+if not ke_use_ability then function ke_use_ability() return false end end
+if not ke_ability_request then function ke_ability_request() return false end end
 if not ke_raceFormatHudReady then function ke_raceFormatHudReady() end end
 if not ke_fairnessResetHudReady then function ke_fairnessResetHudReady() end end
 if not ke_fairnessViolationHudReady then function ke_fairnessViolationHudReady() end end

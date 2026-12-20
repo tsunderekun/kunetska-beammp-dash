@@ -240,6 +240,38 @@ local function languageCode()
     return state.language == "ru" and "ru" or "en"
 end
 
+-- ================= VEHICLE ABILITIES =================
+-- Active class-based abilities replace track powerup spheres. Tables and
+-- functions stay global because the LuaJIT top-level local budget is full.
+KE_ABILITY_CLASSES = {
+    passenger = true,
+    pickup_van = true,
+    truck = true,
+    bus = true,
+    offroad = true,
+    other = true,
+}
+
+KE_ABILITY_ROSTERS = {
+    passenger = { "nitro", "shield", "freeze_rival", "misfire", "fuel_leak" },
+    pickup_van = { "nitro", "shield", "misfire", "fuel_leak" },
+    truck = { "nitro", "shield", "freeze_rival" },
+    bus = { "shield", "freeze_rival", "misfire" },
+    offroad = { "nitro", "shield", "freeze_rival", "flat_tire" },
+    other = { "nitro", "shield", "freeze_rival" },
+}
+
+KE_ABILITY_META = {
+    nitro = { cooldown = 25, name_ru = "Форсаж", name_en = "Nitro", self_effect = "nitro" },
+    shield = { cooldown = 45, name_ru = "Щит", name_en = "Shield", self_effect = "shield" },
+    freeze_rival = { cooldown = 55, name_ru = "Стоп-соперник", name_en = "Freeze Rival", target_event = "ke_freeze_temp", target_payload = "2" },
+    misfire = { cooldown = 40, name_ru = "Троит двигатель", name_en = "Engine Misfire", target_event = "ke_target_debuff", target_payload = "misfire|10" },
+    fuel_leak = { cooldown = 50, name_ru = "Течь топлива", name_en = "Fuel Leak", target_event = "ke_target_debuff", target_payload = "fuel_leak|15" },
+    flat_tire = { cooldown = 55, name_ru = "Прокол колеса", name_en = "Flat Tire", target_event = "ke_target_debuff", target_payload = "flat_tire|1" },
+}
+
+KE_VEHICLE_CLASSES_FILE = runtimePath("vehicle_classes.txt", "vehicle_classes.txt")
+
 local function clearFinishDeadline()
     state.finish_deadline = nil
     state.finish_warned = {}
@@ -1876,6 +1908,7 @@ local function newRaceParticipant(pname)
         recoveries = 0,
         cp_progress = 0,
         cp_total = 0,
+        ability_ready = {},
     }
     if moduleFlags.powerups then
         participant.shield_until = 0
@@ -1927,6 +1960,7 @@ addCountdownParticipant = function(playerID)
     local slot = tonumber(state.race_next_slot) or 0
     state.race_next_slot = slot + 1
     state.participants[playerID] = newRaceParticipant(pname)
+    throttleAt[tostring(playerID) .. "|ke_use_ability"] = nil
     local payload = racePreparePayload(slot, state.start_info)
     -- Short spin so the spawn is not delayed far past GO.
     local cdLeft = math.max(1, math.ceil((state.countdown_left or 2) / 2))
@@ -2327,6 +2361,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
             state.participants[pid] = newRaceParticipant(pname)
+            throttleAt[tostring(pid) .. "|ke_use_ability"] = nil
         end
     end
     -- heat_final bookkeeping is per event: a normal race must not inherit a
@@ -2524,6 +2559,7 @@ local function finishHeatFinalEvent(reason, message)
     state.phase = "finished"
     clearFinishDeadline()
     heatFinalBalanceOff()
+    abilityOffToParticipants()
     MP.TriggerClientEvent(-1, "ke_stop", message or T("Гонка завершена!", "The race is over!"))
     broadcast(message or T("Гонка завершена!", "The race is over!"))
     announceHeatFinalWinner()
@@ -2539,6 +2575,7 @@ local function abortHeatFinal(reason)
     state.phase = "finished"
     clearFinishDeadline()
     heatFinalBalanceOff()
+    abilityOffToParticipants()
     announceHeatFinalWinner()
     state.heat_final = nil
     MP.TriggerClientEvent(-1, "ke_stop", reason or T("Финал отменён.", "The final is cancelled."))
@@ -2587,6 +2624,7 @@ local function finishHeatStage(reason)
     state.phase = "intermission"
     clearFinishDeadline()
     heatFinalBalanceOff()
+    abilityOffToParticipants()
     MP.TriggerClientEvent(-1, "ke_stop", T("Отборочный заезд завершён.", "The qualifying race is over."))
     if #qualifiers < 2 then
         broadcast(T("Финал отменён: меньше двух финишировавших. Итог по отборочному заезду.", "Final cancelled: fewer than two finishers. The heat result stands."))
@@ -2697,6 +2735,7 @@ local function stopRace(reason, reasonCode)
         end
     end
     state.phase = "idle"
+    abilityOffToParticipants()
     state.countdown_left = 0
     state.countdown_announced = {}
     state.pending_start_race = nil
@@ -2757,6 +2796,7 @@ local function checkAllFinished()
                 MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
             end
         end
+        abilityOffToParticipants()
         MP.TriggerClientEvent(-1, "ke_stop", T("Все финишировали!", "Everyone finished!"))
         broadcast(T("Все участники завершили заезд!", "All participants finished the race!"))
         if broadcastFreeRoam then broadcastFreeRoam(-1) end
@@ -3711,6 +3751,167 @@ local function pickLeaderPid(excludePid)
         end
     end
     return nil
+end
+
+-- ================= VEHICLE ABILITIES (LOGIC) =================
+function abilitiesAllowed()
+    if not moduleFlags.powerups then return false end
+    if state.powerup_mode == "off" then return false end
+    if state.race_format == "drag" then return false end
+    return state.phase == "racing"
+end
+
+function abilityVehicleClass(model)
+    local wanted = tostring(model or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+    if wanted == "" then return "other" end
+    local f = io.open(KE_VEHICLE_CLASSES_FILE, "r")
+    if not f then return "other" end
+    local found = nil
+    for line in f:lines() do
+        line = line:gsub("\r", "")
+        local key, cls = line:match("^([^|]+)|([^|]+)")
+        if key and cls then
+            key = key:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+            cls = cls:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+            if key == wanted and KE_ABILITY_CLASSES[cls] then
+                found = cls
+                break
+            end
+        end
+    end
+    f:close()
+    return found or "other"
+end
+
+function abilityRosterForClass(class)
+    return KE_ABILITY_ROSTERS[class] or KE_ABILITY_ROSTERS.other
+end
+
+function abilityRosterPayload(playerID)
+    if not abilitiesAllowed() then return "off" end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return "off" end
+    local class = abilityVehicleClass(state.car_model)
+    local roster = abilityRosterForClass(class)
+    local now = os.time()
+    local ready = p.ability_ready or {}
+    local parts = {}
+    for _, id in ipairs(roster) do
+        local meta = KE_ABILITY_META[id]
+        local cd = meta and meta.cooldown or 0
+        local remaining = math.max(0, math.floor((tonumber(ready[id]) or 0) - now))
+        parts[#parts + 1] = id .. ":" .. tostring(cd) .. ":" .. tostring(remaining)
+    end
+    return class .. "|" .. table.concat(parts, "|")
+end
+
+function sendAbilityRoster(playerID)
+    if playerID == nil then return end
+    MP.TriggerClientEvent(playerID, "ke_ability_roster", abilityRosterPayload(playerID))
+end
+
+function abilityOffToParticipants()
+    for pid in pairs(state.participants) do
+        MP.TriggerClientEvent(pid, "ke_ability_roster", "off")
+    end
+end
+
+function abilityDeny(playerID, reason)
+    MP.TriggerClientEvent(playerID, "ke_ability_denied", reason)
+end
+
+-- Other active participants ordered by standings, plus a deterministic
+-- participant-table fallback for anything buildStandings() did not cover.
+function abilityActiveTargets(casterPid)
+    local targets, seen = {}, {}
+    for _, item in ipairs(buildStandings()) do
+        if item.pid ~= casterPid and not item.p.finished and not item.p.disq then
+            targets[#targets + 1] = { pid = item.pid, p = item.p }
+            seen[item.pid] = true
+        end
+    end
+    local extra = {}
+    for pid, tp in pairs(state.participants) do
+        if pid ~= casterPid and not seen[pid] and not tp.finished and not tp.disq then
+            extra[#extra + 1] = { pid = pid, p = tp }
+        end
+    end
+    table.sort(extra, function(a, b)
+        local na, nb = tonumber(a.pid), tonumber(b.pid)
+        if na and nb then return na < nb end
+        return tostring(a.pid) < tostring(b.pid)
+    end)
+    for _, item in ipairs(extra) do targets[#targets + 1] = item end
+    return targets
+end
+
+function ke_onAbilityStateReq(playerID, data)
+    sendAbilityRoster(playerID)
+end
+
+function ke_onUseAbility(playerID, data)
+    if not abilitiesAllowed() then
+        if state.participants[playerID] then abilityDeny(playerID, "unavailable") end
+        return
+    end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then
+        if p then abilityDeny(playerID, "unavailable") end
+        return
+    end
+    local slot = tonumber(data)
+    if not slot or slot ~= math.floor(slot) then return end
+    slot = math.floor(slot)
+    local class = abilityVehicleClass(state.car_model)
+    local roster = abilityRosterForClass(class)
+    if slot < 1 or slot > #roster then return end
+    local id = roster[slot]
+    local meta = KE_ABILITY_META[id]
+    if not meta then return end
+    if not allowAt(playerID, "ke_use_ability", 1) then
+        abilityDeny(playerID, "cooldown")
+        return
+    end
+    local now = os.time()
+    p.ability_ready = p.ability_ready or {}
+    if now < (tonumber(p.ability_ready[id]) or 0) then
+        abilityDeny(playerID, "cooldown")
+        return
+    end
+    local targetPid, targetP = nil, nil
+    if not meta.self_effect then
+        local targets = abilityActiveTargets(playerID)
+        if #targets == 0 then
+            abilityDeny(playerID, "no_target")
+            return
+        end
+        local chosen
+        if state.sabotage_target == "random" then
+            chosen = targets[math.random(1, #targets)]
+        else
+            chosen = targets[1]
+        end
+        targetPid, targetP = chosen.pid, chosen.p
+        if now < (tonumber(targetP.shield_until) or 0)
+            or (state.mode == "derby" and now < (tonumber(targetP.derby_armor_until) or 0)) then
+            abilityDeny(playerID, "target_shielded")
+            return
+        end
+    end
+    p.ability_ready[id] = now + (meta.cooldown or 0)
+    if meta.self_effect == "nitro" then
+        MP.TriggerClientEvent(playerID, "ke_ability_effect", "nitro")
+    elseif meta.self_effect == "shield" then
+        p.shield_until = math.max(p.shield_until or 0, now + 10)
+        MP.TriggerClientEvent(playerID, "ke_ability_effect", "shield")
+    else
+        MP.TriggerClientEvent(targetPid, meta.target_event, meta.target_payload)
+        local casterName = p.name or MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+        local targetName = targetP.name or ("ID " .. tostring(targetPid))
+        broadcast(string.format(T("[Способности] %s применил «%s» против %s!", "[Abilities] %s used %s on %s!"),
+            casterName, T(meta.name_ru, meta.name_en), targetName))
+    end
+    sendAbilityRoster(playerID)
 end
 
 -- Race balance: trailing players get a catch-up boost, the leader of a pack
@@ -6386,6 +6587,7 @@ function ke_onTick(playerID)
                     state.race_start_time = os.time()
                     state.grace_until = os.time() + 12
                     MP.TriggerClientEvent(-1, "ke_countdown", "GO")
+                    for pid in pairs(state.participants) do sendAbilityRoster(pid) end
                     broadcast(T("ПОГНАЛИ! Едем до финиша!", "GO! Race to the finish!"))
                 end
             end
@@ -6425,6 +6627,7 @@ function ke_onTick(playerID)
             if p.recovery_go_at and now >= p.recovery_go_at then
                 p.recovery_go_at = nil
                 MP.TriggerClientEvent(pid, "ke_countdown", "GO")
+                sendAbilityRoster(pid)
             end
         end
 
@@ -6501,6 +6704,8 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_send_drag", "ke_onSendDrag")
     MP.RegisterEvent("ke_mystery_used", "ke_onMysteryUsed")
+    MP.RegisterEvent("ke_ability_state_req", "ke_onAbilityStateReq")
+    MP.RegisterEvent("ke_use_ability", "ke_onUseAbility")
     MP.RegisterEvent("ke_ready", "ke_onReady")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     if moduleFlags.powerups then

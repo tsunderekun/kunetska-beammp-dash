@@ -3911,6 +3911,69 @@ def scan_modded_vehicles():
         return data
 
 
+def _vehicle_classes_safe_model(value):
+    """Strip control chars and the '|' delimiter from a model key."""
+    text = re.sub(r'[\x00-\x1f\x7f|]+', '', str(value or ''))
+    return text.strip()
+
+
+def write_vehicle_classes():
+    """Publish ``model|class`` lines for the server plugin (atomic).
+
+    The stock catalog goes first in its curated order; mod vehicles follow
+    sorted by model.  Duplicate models keep the first entry, and a stock model
+    always wins over a same-named mod model.
+    """
+    try:
+        stock = []
+        seen = set()
+        for car in ROULETTE_VANILLA_CARS:
+            model = _vehicle_classes_safe_model(car.get('model'))
+            if not model:
+                continue
+            key = model.lower()
+            if key in seen:
+                continue
+            cls = car.get('vehicle_class')
+            if not isinstance(cls, str) or cls not in EVENTS_CLASS_KEYS:
+                cls = 'other'
+            seen.add(key)
+            stock.append((model, cls))
+        try:
+            mod_vehicles = scan_modded_vehicles() or []
+        except Exception:
+            app.logger.warning('vehicle classes: mod vehicle scan failed', exc_info=True)
+            mod_vehicles = []
+        mods = {}
+        for mv in mod_vehicles:
+            if not isinstance(mv, dict):
+                continue
+            model = _vehicle_classes_safe_model(mv.get('model'))
+            if not model:
+                continue
+            key = model.lower()
+            if key in seen or key in mods:
+                continue
+            cls = mv.get('vehicle_class')
+            if not isinstance(cls, str) or cls not in EVENTS_CLASS_KEYS:
+                cls = 'other'
+            mods[key] = (model, cls)
+        entries = stock + sorted(mods.values(),
+                                key=lambda item: (item[0].lower(), item[0]))
+        lines = [f'{model}|{cls}' for model, cls in entries]
+        text = '\n'.join(lines) + ('\n' if lines else '')
+        _atomic_write_text(
+            _events_runtime_path('vehicle_classes.txt', 'vehicle_classes.txt'),
+            text)
+        return True
+    except Exception:
+        try:
+            app.logger.warning('vehicle classes write failed', exc_info=True)
+        except Exception:
+            pass
+        return False
+
+
 def _vanilla_config_overlay():
     """model_lower -> merged config pack data from stock-named mod folders.
 
@@ -5131,6 +5194,7 @@ def write_active_pool_file(cfg, mod_vehicles):
     lines, stats = build_active_pool_entries(cfg, mod_vehicles)
     write_active_pool_lines(lines)
     write_events_settings_file(cfg)
+    write_vehicle_classes()
     return stats
 
 _EVENTS_CMD_LOCK = threading.Lock()
@@ -5342,6 +5406,10 @@ def _vanilla_pool_item(car, vanilla_power, vanilla_transmission, overlay, enable
 def api_events_pool():
     if request.method == 'GET':
         cfg, mod_vehicles = load_events_pool_config()
+        try:
+            write_vehicle_classes()
+        except Exception:
+            app.logger.warning('vehicle classes refresh failed', exc_info=True)
         # Read-only: report a missing/stale active_pool.txt instead of writing.
         try:
             _pool_lines, pool_stats = build_active_pool_entries(cfg, mod_vehicles)
@@ -5663,6 +5731,7 @@ def api_events_pool():
                 # settings.txt is authoritative and is written before the mod
                 # command below, so it survives a lost SET_LANGUAGE.
                 write_events_settings_file(cfg)
+                write_vehicle_classes()
             except Exception:
                 app.logger.exception('Failed to persist events pool config')
                 return jsonify({
@@ -6401,6 +6470,13 @@ def _map_vote_watch():
     except Exception:
         try:
             app.logger.warning('initial map options write failed', exc_info=True)
+        except Exception:
+            pass
+    try:
+        write_vehicle_classes()
+    except Exception:
+        try:
+            app.logger.warning('initial vehicle classes write failed', exc_info=True)
         except Exception:
             pass
     while True:

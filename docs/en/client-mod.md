@@ -95,6 +95,10 @@ In the lobby the HUD has a "Map" button. It requests the available maps from the
 
 While the vote is active, the HUD shows a `KunetskaMapVote` window (event `ke_map_proposal`): proposer, target map, timer, "Yes"/"No"/"Online" counters and the 100% agreement rule. The "Yes"/"No" buttons send `ke_vote_map`; the vote can be changed until the window closes. On mount the HUD requests the state via `ke_map_vote_request()` (`ke_map_options_req` + `ke_map_vote_state_req`), so late joiners see an active vote. On success the server writes the map change request and the dashboard restarts the server after 30 seconds.
 
+## Vehicle abilities
+
+During a race the HUD shows a class ability bar (3–5 square slots) at the bottom between chat and the speedometer: an SVG icon, the `Alt+1…Alt+5` hotkey, a remaining-cooldown overlay and a tooltip with name/description. Clicking a slot calls `ke_use_ability(slot)`; `Alt+1…Alt+5` are bound to the `Kunetska Ability 1..5` actions in `keyboard_kunetska.diff`/`kunetska.json` (rebindable in controls). The server sends `ke_ability_roster` (`class|id:cooldown:remaining|...` or `off`) on `GO`, on `ke_ability_state_req` and after use; the client sends `ke_ability_state_req` when the HUD mounts and the race phase begins. `ke_ability_effect` (`nitro`/`shield`) applies the local effect to the caster, `ke_ability_denied` shows the denial reason, and `ke_target_debuff`/`ke_freeze_temp` apply effects to the target. Track spheres and hardcore distance debuffs are disabled; free-roam "Pranks" remain separate.
+
 ## Sounds and notifications
 
 The `ke_*.wav` sounds live in `art/sound/`. If a file is missing, the mod falls back to a built-in sound. On-screen messages and markers are drawn in the HUD.

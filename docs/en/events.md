@@ -62,6 +62,12 @@ Winter maps use a stock config pack `KunetskaWinterStock.zip` (protected system 
 
 `scripts/build_tuning_packs.py` builds two config packs with two tuning configs per server pool model: `KunetskaTuningStock.zip` (stock models) and `KunetskaTuningMods.zip` (mod models). Each pack has `ke_config_pack.json`, and under `vehicles/<model>/` — `ke_tune_gt.pc` and `ke_tune_race.pc`, their `info_*.json` and previews with GT/RACE badges. Safe chassis, brake, wheel, aero and cooling slots are copied from the model's best donor config; engine, transmission, turbo and body stay from the base so power and compatibility match `info_*.json`. The packs are not committed (zips in `plugins/client/tuning/` are ignored), built with `--game-dir` and `--client-dir`, and deployed to `Resources/Client/` on the server.
 
+### Vehicle abilities
+
+Track powerup spheres are replaced by active class-based abilities: passenger cars have 5 abilities, pickups/vans and offroad have 4, trucks, buses and other have 3. The set: `Nitro` (forward burst +55 km/h, 25 s cooldown), `Shield` (10 s protection from sabotage and the first ram, 45 s), `Freeze Rival` (freezes a rival for 2 s, 55 s), `Engine Misfire` (10 s misfire, 40 s), `Fuel Leak` (15 s leak, 50 s), `Flat Tire` (55 s). Offensive abilities hit the best rival (or a random rival — dashboard setting); if the target is shielded the ability fails and its cooldown is not spent.
+
+Abilities are available only during a race/derby (not drag) when the `powerups` module is on and the dashboard mode is `Enabled`; the server validates class, slot, phase, cooldowns and target shield, tracks per-player cooldowns and sends the roster/state to the HUD. Activate by clicking the HUD icon or with `Alt+1…Alt+5` (`Kunetska Ability 1..5` actions, rebindable in controls). The panel sits at the bottom between chat and the speedometer and shows the icon, hotkey and remaining cooldown seconds. Free-roam "Pranks" remain a separate mechanic.
+
 Dashboard filters:
 
 - class: passenger cars, pickups and vans, trucks, buses, SUVs, other;

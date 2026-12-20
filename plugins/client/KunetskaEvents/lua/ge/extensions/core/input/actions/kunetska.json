@@ -14,5 +14,45 @@
     "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.recoverVehicle then extensions.kunetskaEvents.recoverVehicle() end",
     "title": "Kunetska Recover",
     "desc": "Return the car to the nearest checkpoint or road section"
+  },
+  "kunetska_ability_1": {
+    "cat": "gameplay",
+    "order": 502,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useAbility then extensions.kunetskaEvents.useAbility(1) end",
+    "title": "Kunetska Ability 1",
+    "desc": "Use class ability slot 1"
+  },
+  "kunetska_ability_2": {
+    "cat": "gameplay",
+    "order": 503,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useAbility then extensions.kunetskaEvents.useAbility(2) end",
+    "title": "Kunetska Ability 2",
+    "desc": "Use class ability slot 2"
+  },
+  "kunetska_ability_3": {
+    "cat": "gameplay",
+    "order": 504,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useAbility then extensions.kunetskaEvents.useAbility(3) end",
+    "title": "Kunetska Ability 3",
+    "desc": "Use class ability slot 3"
+  },
+  "kunetska_ability_4": {
+    "cat": "gameplay",
+    "order": 505,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useAbility then extensions.kunetskaEvents.useAbility(4) end",
+    "title": "Kunetska Ability 4",
+    "desc": "Use class ability slot 4"
+  },
+  "kunetska_ability_5": {
+    "cat": "gameplay",
+    "order": 506,
+    "ctx": "tlua",
+    "onDown": "if extensions.kunetskaEvents and extensions.kunetskaEvents.useAbility then extensions.kunetskaEvents.useAbility(5) end",
+    "title": "Kunetska Ability 5",
+    "desc": "Use class ability slot 5"
   }
 }

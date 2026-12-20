@@ -366,6 +366,68 @@
     </Transition>
   </Teleport>
 
+  <!-- Class abilities: 3-5 square slots during a race, between chat and the
+       speedometer. The overlay stays pointer-transparent; only the slot
+       buttons take clicks. Alt+1..Alt+5 are bound through input actions. -->
+  <Teleport to="body">
+    <Transition name="kab-fade">
+      <div
+        v-if="abilitiesVisible"
+        class="kab-panel"
+        :class="`kl-zoom-${hudPrefs.scale}`"
+        role="group"
+        :aria-label="t('Способности машины', 'Car abilities')"
+      >
+        <button
+          v-for="item in abilityList"
+          :key="`${item.slot}-${item.id}`"
+          type="button"
+          class="kl-ability"
+          :class="[`kl-ability-${abilityTone(item.id)}`, { 'kl-ability-cooling': item.remaining > 0 }]"
+          :disabled="item.remaining > 0"
+          :title="abilityTitle(item)"
+          :aria-label="abilityTitle(item)"
+          @click="useAbility(item)"
+        >
+          <span class="kl-ability-icon" aria-hidden="true">
+            <svg v-if="item.id === 'nitro'" viewBox="0 0 24 24" class="kl-ability-svg">
+              <path d="M13 2 4.5 13.5H10l-1 8.5 9.5-13H13l0-7z" fill="currentColor" />
+            </svg>
+            <svg v-else-if="item.id === 'shield'" viewBox="0 0 24 24" class="kl-ability-svg">
+              <path d="M12 2.5 4.5 5.4v5.8c0 4.8 3.1 8.6 7.5 10.3 4.4-1.7 7.5-5.5 7.5-10.3V5.4L12 2.5z" fill="currentColor" />
+            </svg>
+            <svg v-else-if="item.id === 'freeze_rival'" viewBox="0 0 24 24" class="kl-ability-svg">
+              <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+                <path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17" />
+                <path d="M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5" />
+              </g>
+            </svg>
+            <svg v-else-if="item.id === 'misfire'" viewBox="0 0 24 24" class="kl-ability-svg">
+              <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3.2" />
+                <path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8" />
+              </g>
+            </svg>
+            <svg v-else-if="item.id === 'fuel_leak'" viewBox="0 0 24 24" class="kl-ability-svg">
+              <path d="M12 2.5s6.5 7.4 6.5 12.2a6.5 6.5 0 0 1-13 0C5.5 9.9 12 2.5 12 2.5z" fill="currentColor" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" class="kl-ability-svg">
+              <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+                <circle cx="12" cy="12" r="7.5" />
+                <circle cx="12" cy="12" r="2.2" />
+                <path d="M4.5 19.5 19.5 4.5" stroke-width="2.4" />
+              </g>
+            </svg>
+          </span>
+          <span class="kl-ability-key">Alt+{{ item.slot }}</span>
+          <span v-if="item.remaining > 0" class="kl-ability-cool" aria-hidden="true">
+            <span class="kl-ability-secs">{{ item.remaining }}</span>
+          </span>
+        </button>
+      </div>
+    </Transition>
+  </Teleport>
+
   <!-- Player-proposed random race: Yes/No vote dialog. Only the panel takes
        pointer events, so the rest of the screen never blocks game input. -->
   <Teleport to="body">
@@ -979,6 +1041,40 @@ const boostProgress = ref(0)
 const boostLevel = ref(0)
 const boostBarPct = computed(() => `${Math.round(Math.max(0, Math.min(1, boostProgress.value)) * 100)}%`)
 
+// Class abilities: roster and cooldowns pushed by Lua through KunetskaAbilities.
+// The server roster is the source of truth; the HUD only ticks the displayed
+// seconds down between roster packets. Slots are also bound to Alt+1..Alt+5
+// input actions in Lua, so the panel only needs clicks.
+const ABILITY_INFO = {
+  nitro: {
+    name: ['Форсаж', 'Nitro'],
+    desc: ['Рывок вперёд (+55 км/ч)', 'Forward burst (+55 km/h)'],
+  },
+  shield: {
+    name: ['Щит', 'Shield'],
+    desc: ['10 с: блокирует саботаж и первый таран', '10 s: blocks sabotage and the first ram'],
+  },
+  freeze_rival: {
+    name: ['Стоп-соперник', 'Freeze Rival'],
+    desc: ['Замораживает лучшего соперника на 2 с', 'Freezes the top rival for 2 s'],
+  },
+  misfire: {
+    name: ['Троит двигатель', 'Engine Misfire'],
+    desc: ['Двигатель соперника троит 10 с', 'Rival engine misfires for 10 s'],
+  },
+  fuel_leak: {
+    name: ['Течь топлива', 'Fuel Leak'],
+    desc: ['У соперника утекает топливо 15 с', 'Rival leaks fuel for 15 s'],
+  },
+  flat_tire: {
+    name: ['Прокол колеса', 'Flat Tire'],
+    desc: ['Пробивает сопернику колесо', 'Flattens a rival tire'],
+  },
+}
+const abilityShow = ref(false)
+const abilityList = ref([])
+const abilitiesVisible = computed(() => abilityShow.value && phase.value === 'racing' && abilityList.value.length > 0)
+
 // Player-proposed random race. Lua pushes { show, proposer, seconds, yes, no }
 // via KunetskaRaceProposal; the HUD only mirrors it and sends votes back.
 const proposalOpen = ref(false)
@@ -1065,6 +1161,7 @@ let mapVoteKey = ''
 let fairnessTimer = null
 let readyTimer = null
 let recoverTimer = null
+let abilityTimer = null
 let hudKeydownHandler = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
@@ -1232,6 +1329,14 @@ function applyStandings(data) {
     if (boostVisible.value || boostCharges.value > 0) resetBoostPanel()
   }
   if (phase.value !== 'racing') clearRecoverCooldown()
+  if (phase.value !== 'racing') {
+    // Ability slots belong to a live race only.
+    if (abilityShow.value || abilityList.value.length || abilityTimer) hideAbilities()
+  } else if (previousPhase !== 'racing') {
+    // A roster packet can race ahead of the standings phase flip; ask again now
+    // that the HUD is really in the racing phase.
+    engineLua('ke_ability_request()')
+  }
   if (phase.value === 'finished') {
     // Let the player read the final table, then give the screen back. If the
     // local player finished earlier, the table was held during "racing"; make
@@ -2189,6 +2294,104 @@ function useRecover() {
   startRecoverCooldown()
 }
 
+/* ===== Class abilities ===== */
+function abilityInfo(id) {
+  return Object.prototype.hasOwnProperty.call(ABILITY_INFO, id) ? ABILITY_INFO[id] : null
+}
+
+function abilityName(id) {
+  const info = abilityInfo(id)
+  return info ? t(info.name[0], info.name[1]) : String(id || '')
+}
+
+function abilityDesc(id) {
+  const info = abilityInfo(id)
+  return info ? t(info.desc[0], info.desc[1]) : ''
+}
+
+function abilityTone(id) {
+  return (id === 'nitro' || id === 'shield') ? 'buff' : 'attack'
+}
+
+function abilityTitle(item) {
+  if (!item) return ''
+  const parts = []
+  const name = abilityName(item.id)
+  if (name) parts.push(name)
+  const desc = abilityDesc(item.id)
+  if (desc) parts.push(desc)
+  const cooldown = Math.max(0, Math.round(toNumber(item.cooldown, 0)))
+  parts.push(`${t('Кулдаун', 'Cooldown')} ${cooldown} ${t('с', 's')}`)
+  parts.push(`Alt+${item.slot}`)
+  if (item.remaining > 0) {
+    parts.push(t(`перезарядка ${item.remaining} с`, `cooldown ${item.remaining} s`))
+  }
+  return parts.join(' · ')
+}
+
+function clearAbilityTimer() {
+  if (!abilityTimer) return
+  clearInterval(abilityTimer)
+  abilityTimer = null
+}
+
+function hideAbilities() {
+  clearAbilityTimer()
+  abilityShow.value = false
+  abilityList.value = []
+}
+
+function startAbilityTimer() {
+  if (abilityTimer) return
+  abilityTimer = setInterval(() => {
+    let any = false
+    for (const item of abilityList.value) {
+      if (item.remaining > 0) {
+        item.remaining = Math.max(0, item.remaining - 1)
+        if (item.remaining > 0) any = true
+      }
+    }
+    if (!any) clearAbilityTimer()
+  }, 1000)
+}
+
+function applyAbilities(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideAbilities()
+    return
+  }
+  const raw = Array.isArray(payload.abilities) ? payload.abilities : []
+  const list = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const id = String(entry.id || '')
+    if (!abilityInfo(id)) continue
+    const slot = Math.max(1, Math.min(5, Math.round(toNumber(entry.slot, list.length + 1))))
+    const cooldown = Math.max(0, Math.min(3600, Math.round(toNumber(entry.cooldown, 0))))
+    const limit = cooldown > 0 ? cooldown : 3600
+    const remaining = Math.max(0, Math.min(limit, Math.round(toNumber(entry.remaining, 0))))
+    list.push({ id, slot, cooldown, remaining })
+    if (list.length >= 5) break
+  }
+  if (!list.length) {
+    hideAbilities()
+    return
+  }
+  abilityShow.value = true
+  abilityList.value = list
+  if (list.some(item => item.remaining > 0)) startAbilityTimer()
+  else clearAbilityTimer()
+}
+
+function useAbility(item) {
+  if (!item || item.remaining > 0) return
+  if (phase.value !== 'racing') return
+  const slot = Math.round(toNumber(item.slot, 0))
+  if (slot < 1 || slot > 5) return
+  // modScript keeps a no-op stub, so an early click is never fatal.
+  engineLua(`ke_use_ability(${slot})`)
+}
+
 /* ===== Race format label ===== */
 // Payload from Lua: { format, label }. format is one of sprint|heat_final|drag|
 // rally|derby|figure8; an unknown value clears the chip instead of showing it.
@@ -2610,6 +2813,7 @@ onMounted(() => {
   events.on('KunetskaRaceProposal', applyProposal)
   events.on('KunetskaMapOptions', applyMapOptions)
   events.on('KunetskaMapVote', applyMapVote)
+  events.on('KunetskaAbilities', applyAbilities)
   events.on('KunetskaRaceFormat', applyRaceFormat)
   events.on('KunetskaFairnessReset', applyFairnessReset)
   events.on('KunetskaFairnessViolation', applyFairnessViolation)
@@ -2649,6 +2853,8 @@ onMounted(() => {
   // A HUD mounted into an active lobby map vote gets the list and current
   // proposal without waiting for the next click.
   engineLua('ke_map_vote_request()')
+  // A HUD mounted mid-race asks Lua for the current class ability roster.
+  engineLua('ke_ability_request()')
   // Restore the local language override and announce this HUD to Lua. The
   // language event is the default (server) language until a local choice wins.
   pushLanguageToLua('init')
@@ -2678,6 +2884,7 @@ onUnmounted(() => {
   events.off('KunetskaRaceProposal', applyProposal)
   events.off('KunetskaMapOptions', applyMapOptions)
   events.off('KunetskaMapVote', applyMapVote)
+  events.off('KunetskaAbilities', applyAbilities)
   events.off('KunetskaRaceFormat', applyRaceFormat)
   events.off('KunetskaFairnessReset', applyFairnessReset)
   events.off('KunetskaFairnessViolation', applyFairnessViolation)
@@ -2710,6 +2917,8 @@ onUnmounted(() => {
   hideMapVote()
   mapPickerOpen.value = false
   clearRecoverTimer()
+  // Ability slots and their cooldown interval go with the HUD instance.
+  hideAbilities()
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -4582,7 +4791,8 @@ onUnmounted(() => {
 .kmz-panel.kl-zoom-80,
 .krp-panel.kl-zoom-80,
 .krc-panel.kl-zoom-80,
-.kst-panel.kl-zoom-80 {
+.kst-panel.kl-zoom-80,
+.kab-panel.kl-zoom-80 {
   zoom: 0.8;
 }
 
@@ -4591,8 +4801,151 @@ onUnmounted(() => {
 .kmz-panel.kl-zoom-120,
 .krp-panel.kl-zoom-120,
 .krc-panel.kl-zoom-120,
-.kst-panel.kl-zoom-120 {
+.kst-panel.kl-zoom-120,
+.kab-panel.kl-zoom-120 {
   zoom: 1.2;
+}
+
+/* ===== Class abilities: square slots between chat and the speedometer ===== */
+.kab-panel {
+  position: fixed;
+  bottom: clamp(0.6rem, 2vh, 1.4rem);
+  left: 55%;
+  z-index: 8600;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  pointer-events: none;
+  user-select: none;
+}
+
+.kl-ability {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.8rem;
+  height: 3.8rem;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: linear-gradient(180deg, rgba(18, 22, 30, 0.86), rgba(8, 10, 14, 0.9));
+  color: #eef2f8;
+  font: inherit;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.kl-ability-buff {
+  border-color: rgba(92, 196, 255, 0.72);
+  background: linear-gradient(180deg, rgba(24, 58, 84, 0.88), rgba(9, 18, 28, 0.92));
+}
+
+.kl-ability-attack {
+  border-color: rgba(255, 106, 94, 0.72);
+  background: linear-gradient(180deg, rgba(84, 30, 28, 0.88), rgba(28, 10, 10, 0.92));
+}
+
+.kl-ability:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), 0 0 12px rgba(255, 255, 255, 0.16);
+}
+
+.kl-ability:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.kl-ability:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.kl-ability-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  color: #f2f6fb;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+}
+
+.kl-ability-buff .kl-ability-icon {
+  color: #9fe0ff;
+}
+
+.kl-ability-attack .kl-ability-icon {
+  color: #ffb1a6;
+}
+
+.kl-ability-svg {
+  width: 2.1rem;
+  height: 2.1rem;
+  display: block;
+}
+
+.kl-ability-key {
+  position: absolute;
+  right: 0.22rem;
+  bottom: 0.14rem;
+  font-size: 0.5rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+}
+
+.kl-ability-cool {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  background: rgba(4, 6, 10, 0.72);
+}
+
+.kl-ability-secs {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.kab-fade-enter-active,
+.kab-fade-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.kab-fade-enter-from,
+.kab-fade-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (max-width: 1400px) {
+  .kab-panel {
+    left: 50%;
+    gap: 0.35rem;
+  }
+
+  .kl-ability {
+    width: 3.3rem;
+    height: 3.3rem;
+  }
+
+  .kl-ability-icon,
+  .kl-ability-svg {
+    width: 1.8rem;
+    height: 1.8rem;
+  }
 }
 
 /* ===== Settings popover (/ke) ===== */

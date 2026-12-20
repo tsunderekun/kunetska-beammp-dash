@@ -2287,6 +2287,166 @@ local function applyPowerup(pu)
     end
 end
 
+-- ================= CLASS ABILITIES (race) =================
+-- Protocol: client -> ke_ability_state_req (empty), ke_use_ability|<slot> (1..5).
+-- Inbound ke_ability_roster: "off" or
+--   "<class>|<id>:<cooldown>:<remaining>|<id>:<cooldown>:<remaining>|..."
+-- Inbound ke_ability_effect: "nitro" | "shield" (self effects only).
+-- Inbound ke_ability_denied: cooldown | no_target | target_shielded | unavailable.
+M.ABILITY_COOLDOWNS = {
+    nitro = 25,
+    shield = 45,
+    freeze_rival = 55,
+    misfire = 40,
+    fuel_leak = 50,
+    flat_tire = 55,
+}
+M.ABILITY_MAX_SLOTS = 5
+M.abilityState = { show = false, className = "", abilities = {} }
+
+function M._emitAbilities()
+    local st = M.abilityState or { show = false, className = "", abilities = {} }
+    local out = {}
+    if st.show then
+        for i = 1, #(st.abilities or {}) do
+            local a = st.abilities[i]
+            if type(a) == "table" and a.id then
+                out[#out + 1] = {
+                    id = tostring(a.id),
+                    cooldown = tonumber(a.cooldown) or 0,
+                    remaining = tonumber(a.remaining) or 0,
+                    slot = tonumber(a.slot) or i,
+                }
+            end
+        end
+    end
+    local payload = {
+        show = st.show == true and #out > 0,
+        className = tostring(st.className or ""),
+        abilities = out,
+    }
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaAbilities", payload)
+        end
+    end)
+end
+
+function M.hideAbilities()
+    M.abilityState = { show = false, className = "", abilities = {} }
+    M._emitAbilities()
+end
+
+function M.onAbilityRoster(raw)
+    local text = tostring(raw or "")
+    local abilities = {}
+    local className = ""
+    if text ~= "" and text ~= "off" and text ~= "0" then
+        local ok = pcall(function()
+            local parts = {}
+            for token in (text .. "|"):gmatch("([^|]*)|") do
+                parts[#parts + 1] = token
+            end
+            local cls = tostring(parts[1] or ""):lower()
+            if cls:match("^[a-z_]+$") and #cls <= 32 then className = cls end
+            for i = 2, #parts do
+                if #abilities >= M.ABILITY_MAX_SLOTS then break end
+                local id, cdRaw, remRaw = tostring(parts[i]):match("^([a-z_]+):([^:]*):?([^:]*)$")
+                if id and M.ABILITY_COOLDOWNS[id] then
+                    local defCd = M.ABILITY_COOLDOWNS[id]
+                    local cd = tonumber(cdRaw) or defCd
+                    if cd ~= cd or cd == math.huge or cd == -math.huge then cd = defCd end
+                    cd = math.floor(cd)
+                    if cd <= 0 then cd = defCd end
+                    if cd > 3600 then cd = 3600 end
+                    local rem = tonumber(remRaw) or 0
+                    if rem ~= rem or rem == math.huge or rem == -math.huge then rem = 0 end
+                    rem = math.floor(rem)
+                    if rem < 0 then rem = 0 elseif rem > cd then rem = cd end
+                    abilities[#abilities + 1] = {
+                        id = id,
+                        cooldown = cd,
+                        remaining = rem,
+                        slot = #abilities + 1,
+                    }
+                end
+            end
+        end)
+        if not ok then abilities = {} end
+    end
+    if #abilities == 0 then
+        M.abilityState = { show = false, className = "", abilities = {} }
+    else
+        M.abilityState = {
+            show = true,
+            className = className ~= "" and className or "other",
+            abilities = abilities,
+        }
+    end
+    M._emitAbilities()
+end
+
+function M.onAbilityEffect(raw)
+    local kind = tostring(raw or "")
+    if kind == "nitro" then
+        -- applyPowerup("boost") is a local-only impulse: the boost branch never
+        -- sends ke_powerup to the server.
+        pcall(function() applyPowerup({ type = "boost" }) end)
+    elseif kind == "shield" then
+        shieldTimer = 10.0
+        playEventSound("powerup")
+        showToast(L("Щит активен!", "SHIELD ACTIVE!"),
+            L("10 с: блокирует саботаж и первый таран.", "10 s: blocks sabotage and the first ram."),
+            "info", 4)
+    end
+end
+
+function M.onAbilityDenied(raw)
+    local code = tostring(raw or "")
+    if code == "cooldown" then
+        playEventSound("penalty")
+        showToast(L("Способность перезаряжается", "Ability is on cooldown"),
+            L("Подожди, пока кулдаун закончится.", "Wait until the cooldown finishes."), "warning", 3)
+    elseif code == "no_target" then
+        showToast(L("Нет подходящей цели", "No valid target"),
+            L("Сейчас некому применить способность.", "There is nobody to use it on right now."), "info", 3)
+    elseif code == "target_shielded" then
+        showToast(L("Цель под щитом", "Target is shielded"),
+            L("Щит соперника выдержал атаку.", "The rival's shield blocked the attack."), "warning", 3)
+    else
+        showToast(L("Способность недоступна", "Ability unavailable"),
+            L("Сейчас её нельзя использовать.", "It cannot be used right now."), "info", 3)
+    end
+end
+
+function M.useAbility(slot)
+    local n = tonumber(slot)
+    if not n then return false end
+    if n ~= math.floor(n) or n < 1 or n > (M.ABILITY_MAX_SLOTS or 5) then return false end
+    if not raceActive then return false end
+    if not TriggerServerEvent then return false end
+    TriggerServerEvent("ke_use_ability", tostring(n))
+    return true
+end
+
+function M.requestAbilities()
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_ability_state_req", "")
+    end
+    return true
+end
+
+-- Global bridges for engineLua / HUD.
+function ke_use_ability(slot)
+    return M.useAbility(slot)
+end
+M.ke_use_ability = ke_use_ability
+
+function ke_ability_request()
+    return M.requestAbilities()
+end
+M.ke_ability_request = ke_ability_request
+
 function freeRoam.update(dt)
     if not freeRoam.enabled then return end
     freeRoam.elapsed = freeRoam.elapsed + dt
@@ -3781,6 +3941,7 @@ clearMarkers = function()
     -- the HUD overlay may still be visible after a stop/DNF.
     if M._stopMysterySound then M._stopMysterySound() end
     if M._emitMapVote then M._emitMapVote(false) end
+    if M.hideAbilities then M.hideAbilities() end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaMystery", { show = false })
@@ -5183,6 +5344,7 @@ local function resetRaceTransientState()
     debuffTimer = 0
     activeDebuffs = {}
     shieldTimer = 0
+    if M.hideAbilities then M.hideAbilities() end
     pendingRepairVel = nil
     pendingRepairTimer = 0
     pendingPotatoTp = nil
@@ -5438,14 +5600,11 @@ local function onPrepare(rawData)
         preStartFreeze = true
         setVehicleFreeze(true)
         -- Drop leftover free-roam state (fire, jokes, shield, night track).
+        -- Track powerup spheres are gone: race classes use active abilities
+        -- from the HUD panel instead, so never generate orbs here.
         clearPowerups()
         stopNightTrack()
         pendingSwap = nil
-        if powerupMode ~= "off" then
-            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
-        else
-            clearPowerups()
-        end
         playEventSound("prepare")
         local repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
         showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
@@ -5473,6 +5632,7 @@ local function onCountdown(val)
         playEventSound("go")
         raceActive = true
         raceGoTime = 0
+        if M.requestAbilities then M.requestAbilities() end
         -- Roulette HUD has done its job once the race is live.
         M._rouletteHud = nil
         M._rouletteHudSentAt = nil
@@ -5526,6 +5686,7 @@ local function onStop(reason)
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
     if M._emitMapVote then M._emitMapVote(false) end
+    if M.hideAbilities then M.hideAbilities() end
     -- ke_stop ends any phase that could still own a ready-check panel.
     if M._hideReadyCheck then M._hideReadyCheck() end
     -- Keep the final standings on screen if the local player had finished;
@@ -6494,11 +6655,11 @@ function M.onUpdate(dt)
             end
         end
         lastDistancePos = vec3(pos.x, pos.y, pos.z)
-        maybeApplyDistanceDebuff()
     end
 
     checkPowertrainBroken(veh, dt)
-    updatePowerups(dt)
+    -- Race powerup spheres and distance debuffs are disabled: classes use
+    -- active abilities from the HUD instead (free-roam orbs stay separate).
     if shieldTimer > 0 then
         shieldTimer = math.max(0, shieldTimer - dt)
     end
@@ -7437,6 +7598,7 @@ function M.onClientEndMission()
         M._recoverUntil = nil
         if M._emitRaceProposal then M._emitRaceProposal(false) end
         if M._emitMapVote then M._emitMapVote(false) end
+        if M.hideAbilities then M.hideAbilities() end
         stopRaceMusic()
         if M._stopMysterySound then M._stopMysterySound() end
         radars = {}
@@ -7815,6 +7977,9 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
         addSafeHandler("ke_map_options", M.onMapOptions)
         addSafeHandler("ke_map_proposal", M.onMapVote)
+        addSafeHandler("ke_ability_roster", M.onAbilityRoster)
+        addSafeHandler("ke_ability_effect", M.onAbilityEffect)
+        addSafeHandler("ke_ability_denied", M.onAbilityDenied)
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
@@ -7871,6 +8036,9 @@ M.ke_fun_action = freeRoam.onAction
 M.ke_race_proposal = M.onRaceProposal
 M.ke_map_options = M.onMapOptions
 M.ke_map_proposal = M.onMapVote
+M.ke_ability_roster = M.onAbilityRoster
+M.ke_ability_effect = M.onAbilityEffect
+M.ke_ability_denied = M.onAbilityDenied
 
 function M.onExtensionUnloaded()
     -- Remove every wrapper addSafeHandler installed so reloading the extension

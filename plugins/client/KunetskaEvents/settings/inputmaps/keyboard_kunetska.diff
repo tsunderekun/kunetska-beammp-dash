@@ -9,6 +9,31 @@
       "action":"kunetska_recover",
       "actionMap":"Normal",
       "control":"y"
+    },
+    {
+      "action":"kunetska_ability_1",
+      "actionMap":"Normal",
+      "control":"alt 1"
+    },
+    {
+      "action":"kunetska_ability_2",
+      "actionMap":"Normal",
+      "control":"alt 2"
+    },
+    {
+      "action":"kunetska_ability_3",
+      "actionMap":"Normal",
+      "control":"alt 3"
+    },
+    {
+      "action":"kunetska_ability_4",
+      "actionMap":"Normal",
+      "control":"alt 4"
+    },
+    {
+      "action":"kunetska_ability_5",
+      "actionMap":"Normal",
+      "control":"alt 5"
     }
   ]
 }

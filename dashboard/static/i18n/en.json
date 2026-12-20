@@ -1017,5 +1017,14 @@
   "Событие завершено.": "Event completed.",
   "До: {v}": "Until: {v}",
   "до {v}": "until {v}",
-  "завершить": "finish"
+  "завершить": "finish",
+  "Способности": "Abilities",
+  "Включение и цель атак": "Toggle and attack target",
+  "Способности машин на трассе": "Vehicle abilities on track",
+  "Включены": "Enabled",
+  "Включены — у каждой машины 3–5 классовых способностей с кулдауном (атака/защита/рывок), активация в HUD или Alt+1…Alt+5; Выключены — способности отключены.": "Enabled — every vehicle gets 3–5 class abilities with cooldowns (attack/defense/dash), activated from the HUD or Alt+1…Alt+5; Disabled — abilities are turned off.",
+  "Цель вражеских способностей": "Enemy ability target",
+  "Случайный соперник": "Random rival",
+  "Лучший соперник (лидер)": "Best rival (leader)",
+  "Куда бьют вражеские способности.": "Who enemy abilities hit."
 }
