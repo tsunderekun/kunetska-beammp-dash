@@ -104,7 +104,7 @@ The "System and access" tab is split into three groups: "State", "Releases and f
 
 Under Access → Game permissions, a dashboard admin can enter a BeamMP ID or select an online player. The list is stored in `Resources/Server/KunetskaEvents/admins.txt`, one ID per line; changes apply without restarting the server. An empty list leaves the command cooldown in place instead of denying commands.
 
-Crash-loop events and pre-crash snapshots are shown separately: config, KunetskaEvents settings, mod manifest and log tail. There is a mod integrity baseline: `ok`, `changed`, `missing`, `unknown`.
+Crash-loop events and pre-crash snapshots are shown separately: config, KunetskaEvents settings, mod manifest and log tail. There is a mod integrity baseline: `ok`, `changed`, `missing`, `unknown`. Archive SHA-256 hashes and versions are cached in `dashboard/data/mod_manifest_cache.json` by size and mtime, so repeated checks and dashboard restarts do not rehash every zip; the first scan waits up to 60 seconds.
 
 Bundle versions are managed there too: the current version and hashes of `main.lua`, `modules.json`, `settings.txt` and the client zip. You can take a manual snapshot, roll back to it and delete an old snapshot. There are no automatic update downloads.
 

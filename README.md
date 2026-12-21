@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.82`: ring race format with laps and lap HUD, temporary 5-second ghosting, opt-in calendar auto-start, HUD opacity and ability panel position, operator/admin split and a mobile panel for status, races and logs. What changed and how to update: [docs/en/releases/v1.1.82.md](docs/en/releases/v1.1.82.md).
+The current version is `v1.1.83`: the mod integrity check caches archive hashes and no longer times out. What changed and how to update: [docs/en/releases/v1.1.83.md](docs/en/releases/v1.1.83.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -46,7 +46,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.82](docs/en/releases/v1.1.82.md) | Ring format, ghosting, calendar auto-start, mobile panel |
+| [Release v1.1.83](docs/en/releases/v1.1.83.md) | Mod integrity hash cache, longer scan timeouts |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

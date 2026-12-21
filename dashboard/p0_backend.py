@@ -47,6 +47,11 @@ SUSPICION_RESETS = 10
 _DB_LOCK = threading.RLock()
 _MANIFEST_LOCK = threading.Lock()
 _MANIFEST_CACHE = {'built_at': None, 'items': [], 'total_bytes': 0}
+_MANIFEST_HASH_LOCK = threading.RLock()
+_MANIFEST_HASH_CACHE = {}
+_MANIFEST_HASH_CACHE_PATH = None
+_MANIFEST_HASH_CACHE_LOADED = None
+_MANIFEST_WARM_STARTED = False
 _SCHEDULER_STARTED = False
 _SCHEDULER_LOCK = threading.Lock()
 _RBAC_DB_PATH = None
@@ -894,32 +899,100 @@ def _version_from_zip(path):
     return None
 
 
+def _zip_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as source:
+        for chunk in iter(lambda: source.read(262144), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _manifest_hash_cache_path():
+    return os.environ.get('KUNETSKA_MANIFEST_CACHE') or _MANIFEST_HASH_CACHE_PATH
+
+
+def _load_hash_cache(path):
+    if not path:
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8') as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    files = data.get('files') if isinstance(data, dict) else None
+    return files if isinstance(files, dict) else {}
+
+
+def _save_hash_cache(path, files):
+    if not path:
+        return
+    try:
+        directory = os.path.dirname(path)
+        if directory and not os.path.isdir(directory):
+            return
+        temporary = path + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            json.dump({'version': 1, 'files': files}, handle, ensure_ascii=False,
+                      separators=(',', ':'))
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
 def _scan_manifest(beammp_dir):
-    items = []
-    for dirname, status in (('Client', 'active'), ('Client_Disabled', 'disabled')):
-        directory = os.path.join(beammp_dir, 'Resources', dirname)
-        try:
-            names = sorted(os.listdir(directory))
-        except OSError:
-            continue
-        for name in names:
-            if not name.lower().endswith('.zip'):
-                continue
-            path = os.path.join(directory, name)
-            if not os.path.isfile(path):
-                continue
+    # Hashing every mod archive is slow (2+ GB of zips can take longer than
+    # the HTTP timeout), so SHA-256 and zip metadata are cached by size and
+    # mtime. The cache persists across dashboard restarts next to the DB.
+    cache_path = _manifest_hash_cache_path()
+    with _MANIFEST_HASH_LOCK:
+        global _MANIFEST_HASH_CACHE, _MANIFEST_HASH_CACHE_LOADED
+        if _MANIFEST_HASH_CACHE_LOADED != cache_path:
+            _MANIFEST_HASH_CACHE = _load_hash_cache(cache_path)
+            _MANIFEST_HASH_CACHE_LOADED = cache_path
+        cache = _MANIFEST_HASH_CACHE
+        items = []
+        seen = set()
+        dirty = False
+        for dirname, status in (('Client', 'active'), ('Client_Disabled', 'disabled')):
+            directory = os.path.join(beammp_dir, 'Resources', dirname)
             try:
-                stat = os.stat(path)
-                digest = hashlib.sha256()
-                with open(path, 'rb') as source:
-                    for chunk in iter(lambda: source.read(262144), b''):
-                        digest.update(chunk)
-                items.append({'name': name, 'path': os.path.relpath(path, beammp_dir).replace('\\', '/'),
-                              'size': stat.st_size, 'mtime': stat.st_mtime,
-                              'sha256': digest.hexdigest(), 'status': status,
-                              'version': _version_from_zip(path)})
+                names = sorted(os.listdir(directory))
             except OSError:
                 continue
+            for name in names:
+                if not name.lower().endswith('.zip'):
+                    continue
+                path = os.path.join(directory, name)
+                if not os.path.isfile(path):
+                    continue
+                rel_path = 'Resources/%s/%s' % (dirname, name)
+                try:
+                    stat = os.stat(path)
+                    mtime_ns = getattr(stat, 'st_mtime_ns', int(stat.st_mtime * 1000000000))
+                    cached = cache.get(rel_path)
+                    if (isinstance(cached, dict) and cached.get('size') == stat.st_size
+                            and cached.get('mtime_ns') == mtime_ns and cached.get('sha256')):
+                        sha256 = cached['sha256']
+                        version = cached.get('version')
+                    else:
+                        sha256 = _zip_sha256(path)
+                        version = _version_from_zip(path)
+                        cache[rel_path] = {'size': stat.st_size, 'mtime_ns': mtime_ns,
+                                           'sha256': sha256, 'version': version}
+                        dirty = True
+                    seen.add(rel_path)
+                    items.append({'name': name, 'path': os.path.relpath(path, beammp_dir).replace('\\', '/'),
+                                  'size': stat.st_size, 'mtime': stat.st_mtime,
+                                  'sha256': sha256, 'status': status, 'version': version})
+                except OSError:
+                    continue
+        stale = [key for key in cache if key not in seen]
+        if stale:
+            for key in stale:
+                cache.pop(key, None)
+            dirty = True
+        if dirty and cache_path:
+            _save_hash_cache(cache_path, cache)
     return items, sum(item['size'] for item in items)
 
 
@@ -1287,10 +1360,11 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                        start_event_action=None, send_events_cmd=None, events_state_path=None,
                        announce_event=None, notify_emit=None, events_path=None,
                        restart_scheduler=None, online_count=None):
-    global _RBAC_DB_PATH
+    global _RBAC_DB_PATH, _MANIFEST_HASH_CACHE_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
     _RBAC_DB_PATH = db_path
+    _MANIFEST_HASH_CACHE_PATH = os.path.join(os.path.dirname(db_path), 'mod_manifest_cache.json')
     module_manifest_path = os.environ.get(
         'KUNETSKA_MODULES_MANIFEST',
         os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'modules.json'))
@@ -3375,9 +3449,21 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 app.logger.exception('P0 scheduler loop failed')
             time.sleep(30)
 
-    global _SCHEDULER_STARTED, _DIAGNOSTICS_STARTED
+    global _SCHEDULER_STARTED, _DIAGNOSTICS_STARTED, _MANIFEST_WARM_STARTED
     if start_background:
         with _SCHEDULER_LOCK:
+            if not _MANIFEST_WARM_STARTED:
+                def manifest_warmup():
+                    try:
+                        items, total = _scan_manifest(beammp_dir)
+                        with _MANIFEST_LOCK:
+                            _MANIFEST_CACHE.update(built_at=int(time.time()), items=items,
+                                                   total_bytes=total)
+                    except Exception:
+                        app.logger.exception('Mod manifest warm-up failed')
+                threading.Thread(target=manifest_warmup, name='kunetska-mod-manifest',
+                                 daemon=True).start()
+                _MANIFEST_WARM_STARTED = True
             if not _SCHEDULER_STARTED:
                 threading.Thread(target=scheduler_loop, name='kunetska-p0-scheduler', daemon=True).start()
                 _SCHEDULER_STARTED = True

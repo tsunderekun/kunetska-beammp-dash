@@ -6,7 +6,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.1.82` — format ring z okrążeniami i HUD okrążenia, tymczasowy 5-sekundowy ghosting, opcjonalny auto-start kalendarza, przezroczystość HUD i pozycja paska umiejętności, podział operator/admin i mobilny panel statusu, wyścigów i logów. Zmiany i aktualizacja: [docs/en/releases/v1.1.82.md](docs/en/releases/v1.1.82.md).
+Bieżąca wersja: `v1.1.83` — kontrola integralności modów zapisuje skróty archiwów w pamięci podręcznej i nie przekracza już 8-sekundowego limitu czasu. Zmiany i aktualizacja: [docs/en/releases/v1.1.83.md](docs/en/releases/v1.1.83.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -39,7 +39,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów, radarów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.1.82](docs/en/releases/v1.1.82.md) | Format ring, ghosting, auto-start kalendarza, panel mobilny |
+| [Release v1.1.83](docs/en/releases/v1.1.83.md) | Pamięć podręczna skrótów integralności, dłuższe limity skanowania |
 
 ## Ważne
 

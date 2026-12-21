@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.82` — formato anillo con vueltas y HUD de vuelta, ghosting temporal de 5 segundos, autoinicio opcional del calendario, opacidad del HUD y posición de la barra de habilidades, separación operador/admin y panel móvil para estado, carreras y logs. Cambios y actualización: [docs/en/releases/v1.1.82.md](docs/en/releases/v1.1.82.md).
+Versión actual: `v1.1.83` — la comprobación de integridad de mods guarda en caché los hashes de los archivos y ya no agota el tiempo de espera de 8 segundos. Cambios y actualización: [docs/en/releases/v1.1.83.md](docs/en/releases/v1.1.83.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.82](docs/en/releases/v1.1.82.md) | Formato anillo, ghosting, autoinicio del calendario, panel móvil |
+| [Release v1.1.83](docs/en/releases/v1.1.83.md) | Caché de hashes de integridad, tiempos de escaneo mayores |
 
 ## Importante
 

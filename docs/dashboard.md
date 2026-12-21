@@ -104,7 +104,7 @@ Toggle пишет `modules.json` и `modules.runtime`. `powerups`, `time` и `hu
 
 В «Доступ» → «Права в игре» администратор панели добавляет BeamMP ID вручную или выбирает игрока онлайн. Список хранится в `Resources/Server/KunetskaEvents/admins.txt`, по одному ID на строку; изменения применяются без перезапуска сервера. При пустом списке действует кулдаун, а не запрет команд.
 
-Отдельно показываются crash-loop события и pre-crash snapshots: конфиг, настройки KunetskaEvents, манифест модов и хвост лога. Есть baseline целостности модов: `ok`, `changed`, `missing`, `unknown`.
+Отдельно показываются crash-loop события и pre-crash snapshots: конфиг, настройки KunetskaEvents, манифест модов и хвост лога. Есть baseline целостности модов: `ok`, `changed`, `missing`, `unknown`. SHA-256 и версии архивов кэшируются в `dashboard/data/mod_manifest_cache.json` по размеру и mtime, поэтому повторная проверка и рестарт панели не пересчитывают все zip заново; первый скан идёт до 60 секунд.
 
 Там же ведутся версии bundle: текущая версия и хеши `main.lua`, `modules.json`, `settings.txt` и клиентского zip. Можно сделать ручной snapshot, откатиться к нему и удалить старый снимок. Авто-скачивания обновлений нет.
 

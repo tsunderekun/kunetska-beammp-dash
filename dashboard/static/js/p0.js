@@ -2675,7 +2675,7 @@
     return p0Guard('mods', function () {
       var body = p0ModsRevealTable();
       if (body && !state.manifest) body.innerHTML = p0EmptyRow(5, p0T('Загрузка…'));
-      return p0Api('/api/p0/mods').then(function (data) {
+      return p0Api('/api/p0/mods', { timeout: 60000 }).then(function (data) {
         state.manifest = data;
         p0RenderMods(data);
         p0SetNote('p0-mods-note', '', '');
@@ -2817,7 +2817,7 @@
   function p0ScanCrashDiagnostics(button) {
     if (!p0Can('operator')) return;
     p0Busy(button, function () {
-      return p0Api('/api/p0/crash/scan', p0JsonBody({})).then(function (data) {
+      return p0Api('/api/p0/crash/scan', Object.assign(p0JsonBody({}), { timeout: 60000 })).then(function (data) {
         p0SetNote('p0-crash-note', data.snapshot ? 'Снимок создан: ' + data.snapshot : 'Сканирование завершено.', 'ok');
         return p0LoadCrashDiagnostics();
       }).catch(function (err) { p0Fail('p0-crash-note', err, 'Сканирование', true); });
@@ -2848,7 +2848,7 @@
 
   function p0LoadIntegrity() {
     return p0Guard('mod-integrity', function () {
-      return p0Api('/api/p0/mods/integrity').then(function (data) {
+      return p0Api('/api/p0/mods/integrity', { timeout: 60000 }).then(function (data) {
         p0RenderIntegrity(data);
         p0SetNote('p0-integrity-note', '', '');
       }).catch(function (err) {
@@ -2863,7 +2863,7 @@
   function p0SetIntegrityBaseline(button) {
     if (!state.roleKnown || state.role !== 'admin') return;
     p0Busy(button, function () {
-      return p0Api('/api/p0/mods/integrity/baseline', p0JsonBody({})).then(function (data) {
+      return p0Api('/api/p0/mods/integrity/baseline', Object.assign(p0JsonBody({}), { timeout: 60000 })).then(function (data) {
         p0RenderIntegrity(data);
         p0SetNote('p0-integrity-note', 'Baseline обновлён для ' + p0Num(data.total, 0) + ' архивов.', 'ok');
       }).catch(function (err) { p0Fail('p0-integrity-note', err, 'Обновление baseline', true); });
@@ -3831,7 +3831,7 @@
   function p0RefreshMods(button) {
     if (!p0Can('operator')) { p0Toast('Недостаточно прав: нужна роль operator', 'error'); return Promise.resolve(); }
     return p0Busy(button, function () {
-      return p0Api('/api/p0/mods/refresh', Object.assign(p0JsonBody({}), { timeout: 30000 }))
+      return p0Api('/api/p0/mods/refresh', Object.assign(p0JsonBody({}), { timeout: 60000 }))
         .then(function (data) {
           var count = p0Array(data, ['mods', 'manifest', 'files']).length;
           p0Toast('Манифест пересчитан' + (count ? ': ' + count + ' модов' : ''), 'success');
