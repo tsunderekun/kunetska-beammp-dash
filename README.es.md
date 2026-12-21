@@ -6,7 +6,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.1.99` — correcciones de maquetación de la barra de carreras y las insignias de estado, resaltado de presets acorde al tema, capturas de README actualizadas y las novedades de `v1.1.84`: temas, logo propio y caché de integridad. Cambios y actualización: [docs/en/releases/v1.1.99.md](docs/en/releases/v1.1.99.md).
+Versión actual: `v1.2.0` — correcciones de maquetación de la barra de carreras y las insignias de estado, resaltado de presets acorde al tema, capturas de README actualizadas y las novedades de `v1.1.84`: temas, logo propio y caché de integridad. Cambios y actualización: [docs/en/releases/v1.2.0.md](docs/en/releases/v1.2.0.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +39,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras, radares y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.1.99](docs/en/releases/v1.1.99.md) | Correcciones de maquetación, presets con el acento del tema, capturas nuevas |
+| [Release v1.2.0](docs/en/releases/v1.2.0.md) | Correcciones de maquetación, presets con el acento del tema, capturas nuevas |
 
 ## Importante
 

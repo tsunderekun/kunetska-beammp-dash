@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.99`: manual finish/start controls are removed, launches always pick the finish and start automatically, and derby is a race format again, on top of the v1.1.98 straight-road finish picker, the v1.1.97 race-type proposal picker, the v1.1.95 route-builder overhaul and the v1.1.94 dashboard themes. What changed and how to update: [docs/en/releases/v1.1.99.md](docs/en/releases/v1.1.99.md).
+The current version is `v1.2.0`: a per-map track library caches generated routes in SQLite, deduplicates close variants and serves ready tracks to clients via `ke_track` with local fallback, on top of the v1.1.99 automatic finish/start and derby format, the v1.1.98 straight-road finish picker and the v1.1.95 route-builder overhaul. What changed and how to update: [docs/en/releases/v1.2.0.md](docs/en/releases/v1.2.0.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -50,7 +50,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.99](docs/en/releases/v1.1.99.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
+| [Release v1.2.0](docs/en/releases/v1.2.0.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

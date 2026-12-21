@@ -1,0 +1,193 @@
+"""Track cache Lua protocol: server selection/submit and client apply/fallback."""
+
+import importlib
+import os
+import shutil
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVER_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'track_cache_server_harness.lua'
+CLIENT_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'track_cache_client_harness.lua'
+PLUGIN = ROOT / 'plugins' / 'server' / 'KunetskaEvents'
+
+
+def _runtime():
+    for name in ('lua53', 'lua54'):
+        try:
+            module = importlib.import_module('lupa.' + name)
+            return module.LuaRuntime(unpack_returned_tuples=True)
+        except Exception:
+            continue
+    return None
+
+
+class TrackCacheServerHarnessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        runtime = _runtime()
+        if runtime is None:
+            raise unittest.SkipTest('lupa with Lua 5.3 or 5.4 is required')
+        temp = tempfile.mkdtemp(prefix='ke-track-cache-server-')
+        plugin = Path(temp) / 'Resources' / 'Server' / 'KunetskaEvents'
+        runtime_dir = plugin / 'runtime'
+        (runtime_dir / 'tracks').mkdir(parents=True)
+        (runtime_dir / 'track_pending').mkdir(parents=True)
+        shutil.copy(PLUGIN / 'main.lua', plugin / 'main.lua')
+        (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
+        (plugin / 'finish_point.txt').write_text(
+            '0.00|0.00|0.00|15.0|Test Finish\n', encoding='utf-8')
+        (plugin / 'settings.txt').write_text(
+            'language=ru\nallow_repair=0\nrepair_mode=disq\nrace_format=sprint\n'
+            'ring_laps=3\nrandom_start=1\nready_check_enabled=0\n'
+            'countdown_sec=3\nfinish_timeout=30\ncheckpoints_enabled=0\n'
+            'dnf_broken=0\npowerup_mode=off\nbalance_enabled=0\nfinish_radius=15\n',
+            encoding='utf-8')
+        previous = os.getcwd()
+        try:
+            os.chdir(temp)
+            if os.name == 'nt':
+                runtime.execute('os.execute = function() return true end')
+            runtime.execute(SERVER_HARNESS.read_text(encoding='utf-8'))
+            cls.text = str(runtime.globals().results_text)
+            cls.failures = int(runtime.globals().results_fail)
+            cls.prints = str(runtime.globals().prints_text)
+            cls.crc_value = str(runtime.globals().crc_standard_value)
+            cls.pending_text = str(runtime.globals().server_pending_text)
+        finally:
+            os.chdir(previous)
+            shutil.rmtree(temp, ignore_errors=True)
+
+    def test_server_track_cache(self):
+        for name in (
+            'prefer_library_no_pickers',
+            'prefer_library_track_before_prepare_all',
+            'prefer_library_prepare_finish_start',
+            'prefer_library_track_used',
+            'prefer_library_finish_point_saved',
+            'prefer_library_lru_picks_unused',
+            'random_mode_selects_enabled',
+            'rally_library_adopts_surface',
+            'rally_library_surface_state',
+            'ring_library_start_finish_equals_finish',
+            'drag_library_skips_picker',
+            'broken_library_falls_back_to_picker',
+            'index_header_mismatch_falls_back',
+            'collect_sends_context_header_only',
+            'submit_foreign_player_ignored',
+            'submit_wrong_race_ignored',
+            'submit_writes_pending_with_context',
+            'submit_duplicate_ignored',
+            'submit_race_still_running',
+            'submit_bad_crc_ignored',
+            'off_mode_no_ke_track',
+            'off_mode_ignores_library',
+            'late_join_track_before_prepare',
+            'recovery_track_before_prepare',
+            'heat_uses_library_track',
+            'heat_final_reuses_heat_track',
+            'heat_final_not_prepared_for_eliminated',
+            'heat_final_track_used_reported',
+        ):
+            self.assertIn('PASS ' + name, self.text)
+        self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
+        self.assertNotIn('FAIL', self.text)
+
+    def test_crc_matches_zlib(self):
+        expected = '%08x' % (zlib.crc32(b'123456789') & 0xffffffff)
+        self.assertEqual(expected, self.crc_value)
+
+    def test_pending_text_ingests_with_dashboard_parser(self):
+        from dashboard import track_library
+        parsed = track_library.parse_trk_text(self.pending_text)
+        normalized = track_library.normalize_track(parsed)
+        self.assertEqual('sprint', normalized['format'])
+        self.assertEqual('utah' in normalized['map_path'], True)
+        self.assertEqual(normalized['map_fp'], '7f3a1b2c4d5e6f70')
+        self.assertAlmostEqual(400.0, normalized['length'], delta=5.0)
+        self.assertEqual(1, len(normalized['checkpoints']))
+
+
+class TrackCacheClientHarnessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        runtime = _runtime()
+        if runtime is None:
+            raise unittest.SkipTest('lupa with Lua 5.3 or 5.4 is required')
+        previous = os.getcwd()
+        try:
+            os.chdir(ROOT)
+            runtime.execute(CLIENT_HARNESS.read_text(encoding='utf-8'))
+            cls.text = str(runtime.globals().results_text)
+            cls.failures = int(runtime.globals().results_fail)
+            cls.prints = str(runtime.globals().prints_text)
+            cls.crc_value = str(runtime.globals().client_crc_value)
+            cls.submitted_text = str(runtime.globals().submitted_sprint_text)
+        finally:
+            os.chdir(previous)
+
+    def test_client_track_cache(self):
+        for name in (
+            'crc_matches_standard',
+            'chunks_assembled_multi',
+            'track_bad_crc_rejected',
+            'track_wrong_parts_rejected',
+            'track_incomplete_chunks_pending',
+            'track_late_chunk_completes',
+            'track_duplicate_and_foreign_chunks_ignored',
+            'track_oversize_chunk_ignored',
+            'context_header_parts_zero',
+            'cached_sprint_no_route_builders',
+            'cached_sprint_route_and_cp_meta',
+            'cached_sprint_finish_plane',
+            'cached_sprint_grid_and_bot_hooks',
+            'cached_sprint_bot_go_and_cp_trigger',
+            'cached_sprint_cp_hit_sends_event',
+            'cached_sprint_offroute_tracks_route',
+            'cached_sprint_recover_on_route',
+            'cached_ring_no_builders_and_bounds',
+            'cached_ring_finish_plane',
+            'cached_ring_lap_and_cp_reset',
+            'cached_rally_surface_and_cp_radius',
+            'cached_drag_applies_without_builder',
+            'cached_heat_final_maps_format',
+            'fallback_map_mismatch',
+            'fallback_algo_mismatch',
+            'fallback_format_mismatch',
+            'fallback_surface_mismatch',
+            'fallback_finish_mismatch',
+            'fallback_start_mismatch',
+            'fallback_bad_crc',
+            'fallback_submits_valid_trk_once',
+            'fallback_recovery_no_duplicate_submit',
+            'fallback_new_race_submits_again',
+            'old_server_without_ke_track_no_submit',
+            'cancelled_route_no_submit',
+            'stale_cache_not_reused_in_new_race',
+            'submit_multi_chunk_limits',
+            'ke_track_handler_available',
+        ):
+            self.assertIn('PASS ' + name, self.text)
+        self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
+        self.assertNotIn('FAIL', self.text)
+
+    def test_client_crc_matches_zlib(self):
+        expected = '%08x' % (zlib.crc32(b'123456789') & 0xffffffff)
+        self.assertEqual(expected, self.crc_value)
+
+    def test_client_submit_text_ingests_with_dashboard_parser(self):
+        from dashboard import track_library
+        parsed = track_library.parse_trk_text(self.submitted_text)
+        normalized = track_library.normalize_track(parsed)
+        self.assertEqual('sprint', normalized['format'])
+        self.assertEqual('asphalt', normalized['surface'])
+        self.assertEqual('race-fallback', normalized['race_id'])
+        self.assertGreater(len(normalized['route']), 100)
+        self.assertGreater(len(normalized['checkpoints']), 0)
+        self.assertAlmostEqual(1000.0, normalized['length'], delta=5.0)
+
+
+if __name__ == '__main__':
+    unittest.main()

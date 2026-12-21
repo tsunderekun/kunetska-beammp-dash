@@ -138,6 +138,16 @@ local finishRadius = 15
 local raceActive = false
 local racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0, lastAt = nil, lastPos = nil }
 M._racePath = racePath
+-- Track cache state: ke_track chunks, the validated .trk used by the current
+-- race and the one-submit-per-race guard. All fields live on M (local budget).
+M._track = {
+    race_id = nil,
+    incoming = nil,
+    ready = nil,
+    active = nil,
+    submitDoneRaceId = nil,
+    crcTable = nil,
+}
 local updateTimer = 0
 local lastPreparedMode = "roll"
 local derbyMode = false
@@ -5065,6 +5075,7 @@ clearMarkers = function()
     -- the HUD overlay may still be visible after a stop/DNF.
     if M._stopMysterySound then M._stopMysterySound() end
     if M._clearGhost then M._clearGhost() end
+    if M._trackReset then M._trackReset() end
     if M._emitMapVote then M._emitMapVote(false) end
     if M.hideAbilities then M.hideAbilities() end
     pcall(function()
@@ -7133,6 +7144,607 @@ local function resetRaceTransientState()
     if M._cancelMysteryWheel then M._cancelMysteryWheel() end
 end
 
+-- ================= TRACK CACHE (CLIENT) =================
+-- ke_track carries a .trk v1 file in H/C chunks (`~`-joined lines, IEEE
+-- CRC-32). The server sends it before ke_prepare; a header with parts=0 only
+-- announces race_id/format/surface so a locally built track can be submitted.
+M._trackSplit = function(text, sep)
+    local parts, start = {}, 1
+    sep = sep or "|"
+    while true do
+        local at = text:find(sep, start, true)
+        if not at then
+            parts[#parts + 1] = text:sub(start)
+            break
+        end
+        parts[#parts + 1] = text:sub(start, at - 1)
+        start = at + #sep
+    end
+    return parts
+end
+
+M._trackClean = function(value, limit)
+    local s = tostring(value or "")
+    s = s:gsub("[%c|~]+", " ")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    limit = limit or 80
+    if #s > limit then s = s:sub(1, limit) end
+    return s
+end
+
+M._trackNum = function(value, maxAbs)
+    if type(value) ~= "string" then return nil end
+    if not value:match("^[%-%+]?%d+%.?%d*$") and not value:match("^[%-%+]?%.%d+$") then
+        return nil
+    end
+    local n = tonumber(value)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+    if math.abs(n) > (maxAbs or 1000000) then return nil end
+    return n
+end
+
+M._crc32 = function(text)
+    local bitlib = rawget(_G, "bit") or rawget(_G, "bit32")
+    local function norm(x) return math.floor(x) % 4294967296 end
+    local bxor, rshift
+    if bitlib then
+        bxor = function(a, b) return norm(bitlib.bxor(a, b)) end
+        rshift = function(a, n) return norm(bitlib.rshift(a, n)) end
+    else
+        local nib = {}
+        for a = 0, 15 do
+            for b = 0, 15 do
+                local aa, bb, res, p = a, b, 0, 1
+                for _ = 1, 4 do
+                    local x, y = aa % 2, bb % 2
+                    if x ~= y then res = res + p end
+                    aa = math.floor((aa - x) / 2)
+                    bb = math.floor((bb - y) / 2)
+                    p = p * 2
+                end
+                nib[a * 16 + b] = res
+            end
+        end
+        local function arxor(a, b)
+            a, b = math.floor(a), math.floor(b)
+            local res, mul = 0, 1
+            for _ = 1, 8 do
+                local an, bn = a % 16, b % 16
+                res = res + nib[math.floor(an) * 16 + math.floor(bn)] * mul
+                a = math.floor((a - an) / 16)
+                b = math.floor((b - bn) / 16)
+                mul = mul * 16
+            end
+            return res
+        end
+        bxor = arxor
+        rshift = function(a, n) return math.floor(math.floor(a) / (2 ^ n)) % 4294967296 end
+    end
+    local tbl = M._track.crcTable
+    if not tbl then
+        tbl = {}
+        for i = 0, 255 do
+            local c = i
+            for _ = 1, 8 do
+                if c % 2 == 1 then
+                    c = bxor(rshift(c, 1), 3988292384)
+                else
+                    c = rshift(c, 1)
+                end
+            end
+            tbl[i] = c
+        end
+        M._track.crcTable = tbl
+    end
+    local crc = 4294967295
+    for i = 1, #text do
+        local b = string.byte(text, i)
+        crc = bxor(crc, b)
+        local idx = crc % 256
+        crc = bxor(rshift(crc, 8), tbl[math.floor(idx)])
+    end
+    return bxor(crc, 4294967295)
+end
+
+M._trackMapPath = function()
+    local raw = nil
+    pcall(function()
+        if getMissionFilename then raw = getMissionFilename() end
+    end)
+    if (not raw or raw == "") and map and map.getMap then
+        pcall(function()
+            local md = map.getMap()
+            if md then raw = md.path or md.name or md.levelName end
+        end)
+    end
+    local s = tostring(raw or ""):lower():gsub("\\", "/")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" then return nil end
+    local level = s:match("^/?levels/([%w_%.%-]+)") or s:match("^([%w_%.%-]+)$")
+    if not level then return nil end
+    return "/levels/" .. level .. "/info.json"
+end
+
+M._trackParse = function(text)
+    if type(text) ~= "string" or #text == 0 or #text > 524288 then return nil end
+    local d = {
+        id = 0, race_id = "", map_path = "", map_fp = "", map_sig = "", algo = "",
+        format = "", surface = "asphalt", name = "", client_build = "",
+        radius = 15, length = nil, finish = nil, start = nil,
+        route = {}, checkpoints = {},
+    }
+    local seenHeader, seenEnd = false, false
+    local bad = false
+    local body = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if body:sub(-1) == "\n" then body = body:sub(1, -2) end
+    for raw in (body .. "\n"):gmatch("(.-)\n") do
+        local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        if not bad and line ~= "" and line:sub(1, 1) ~= "#" then
+            if not seenHeader then
+                if line ~= "KETRK|1" then bad = true else seenHeader = true end
+            elseif seenEnd then
+                bad = true
+            elseif line == "END" then
+                seenEnd = true
+            elseif line:sub(1, 2) == "P|" then
+                local p = M._trackSplit(line, "|")
+                if #p ~= 4 then bad = true else
+                    local x = M._trackNum(p[2], 1000000)
+                    local y = M._trackNum(p[3], 1000000)
+                    local z = M._trackNum(p[4], 1000000)
+                    if not x or not y or not z then bad = true
+                    else d.route[#d.route + 1] = { x = x, y = y, z = z } end
+                end
+            elseif line:sub(1, 3) == "CP|" then
+                local p = M._trackSplit(line, "|")
+                if #p ~= 5 then bad = true else
+                    local idx = tonumber(p[2])
+                    local x = M._trackNum(p[3], 1000000)
+                    local y = M._trackNum(p[4], 1000000)
+                    local z = M._trackNum(p[5], 1000000)
+                    if not idx or idx < 0 or idx > 1000000 or idx ~= math.floor(idx)
+                        or not x or not y or not z then bad = true
+                    else d.checkpoints[#d.checkpoints + 1] = { index = idx, x = x, y = y, z = z } end
+                end
+            elseif line:sub(1, 7) == "FINISH|" then
+                local p = M._trackSplit(line, "|")
+                if #p ~= 4 then bad = true else
+                    local x = M._trackNum(p[2], 1000000)
+                    local y = M._trackNum(p[3], 1000000)
+                    local z = M._trackNum(p[4], 1000000)
+                    if not x or not y or not z then bad = true
+                    else d.finish = { x = x, y = y, z = z } end
+                end
+            elseif line:sub(1, 6) == "START|" then
+                local p = M._trackSplit(line, "|")
+                if #p ~= 4 then bad = true else
+                    local x = M._trackNum(p[2], 1000000)
+                    local y = M._trackNum(p[3], 1000000)
+                    local z = M._trackNum(p[4], 1000000)
+                    if not x or not y or not z then bad = true
+                    else d.start = { x = x, y = y, z = z } end
+                end
+            elseif line:find("|", 1, true) then
+                local key, value = line:match("^([^|]*)|(.*)$")
+                value = value or ""
+                if key == "ID" then
+                    local n = tonumber(value:match("^%s*(.-)%s*$"))
+                    if not n or n < 0 or n ~= math.floor(n) then bad = true else d.id = n end
+                elseif key == "RACE_ID" then d.race_id = value:gsub("^%s+", ""):gsub("%s+$", "")
+                elseif key == "MAP_PATH" then d.map_path = value:gsub("^%s+", ""):gsub("%s+$", "")
+                elseif key == "MAP_FP" then d.map_fp = value:lower():gsub("%s+", "")
+                elseif key == "MAP_SIG" then d.map_sig = value:lower():gsub("%s+", "")
+                elseif key == "ALGO" then d.algo = value:gsub("^%s+", ""):gsub("%s+$", "")
+                elseif key == "FORMAT" then d.format = value:lower():gsub("%s+", "")
+                elseif key == "SURFACE" then d.surface = value:lower():gsub("%s+", "")
+                elseif key == "NAME" then d.name = M._trackClean(value, 80)
+                elseif key == "RADIUS" then
+                    local n = M._trackNum(value:gsub("^%s+", ""):gsub("%s+$", ""), 150)
+                    if not n then bad = true else d.radius = n end
+                elseif key == "LENGTH" then
+                    local n = M._trackNum(value:gsub("^%s+", ""):gsub("%s+$", ""), 1000000)
+                    if not n then bad = true else d.length = n end
+                elseif key == "CLIENT_BUILD" then d.client_build = M._trackClean(value, 80)
+                end
+            else
+                bad = true
+            end
+        end
+    end
+    if bad or not seenHeader or not seenEnd then return nil end
+    if #d.route < 2 or #d.route > 2000 or #d.checkpoints > 64 then return nil end
+    if not d.finish or not d.start or not d.length then return nil end
+    if d.map_path == "" or not d.map_path:match("^/levels/[%w_%.%-]+/info%.json$") then return nil end
+    if d.algo ~= "ke-route-v1" then return nil end
+    if not d.map_fp:match("^%x+$") or #d.map_fp < 8 or #d.map_fp > 64 then return nil end
+    if not d.map_sig:match("^%x+$") or #d.map_sig < 8 or #d.map_sig > 64 then return nil end
+    if d.race_id ~= "" and not d.race_id:match("^[%w_%.%-]+$") then return nil end
+    local bounds = ({
+        sprint = { 50, 30000 }, heat_final = { 50, 30000 },
+        rally = { 100, 50000 }, ring = { 100, 20000 }, drag = { 50, 2000 },
+    })[d.format]
+    if not bounds then return nil end
+    local surfaces = { asphalt = true, gravel = true, mixed = true, dirt = true, snow = true }
+    if not surfaces[d.surface] then return nil end
+    if d.radius < 2 or d.radius > 150 then return nil end
+    if d.length <= 0 then return nil end
+    local closed = d.format == "ring"
+    local total = 0
+    for i = 2, #d.route do
+        local a, b = d.route[i - 1], d.route[i]
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        total = total + math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if closed then
+        local a, b = d.route[#d.route], d.route[1]
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        total = total + math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if total <= 0 or total < bounds[1] - 0.01 or total > bounds[2] + 0.01 then return nil end
+    if math.abs(d.length - total) > math.max(50, 0.15 * total) then return nil end
+    if closed then
+        local dx = d.start.x - d.finish.x
+        local dy = d.start.y - d.finish.y
+        local dz = d.start.z - d.finish.z
+        if math.sqrt(dx * dx + dy * dy + dz * dz) > 2.0 then return nil end
+    end
+    d.total_length = total
+    return d
+end
+
+M._trackReset = function()
+    if not M._track then return end
+    M._track.race_id = nil
+    M._track.incoming = nil
+    M._track.ready = nil
+    M._track.active = nil
+    M._track.submitDoneRaceId = nil
+end
+
+function M.ke_track(raw)
+    if type(raw) ~= "string" or raw == "" then return end
+    local head = raw:sub(1, 2)
+    if head == "H|" then
+        local p = M._trackSplit(raw, "|")
+        local raceId = p[2] or ""
+        if not raceId:match("^[%w_%.%-]+$") or #raceId > 64 then return end
+        -- A header for a new race invalidates the old cache even if the rest
+        -- of this header is malformed; never apply the previous race track.
+        local newRace = (M._track.race_id ~= raceId)
+        if newRace then
+            M._track.race_id = raceId
+            M._track.ready = nil
+            M._track.active = nil
+            M._track.incoming = nil
+            M._track.submitDoneRaceId = nil
+        end
+        if #p ~= 9 then return end
+        local trackId = tonumber(p[3])
+        local fmt = (p[4] or ""):lower()
+        local surface = (p[5] or ""):lower()
+        local algo = p[6] or ""
+        local nParts = tonumber(p[7])
+        local crc = (p[8] or ""):lower()
+        local bytes = tonumber(p[9])
+        if not trackId or trackId < 0 or trackId ~= math.floor(trackId) then return end
+        local fmts = { sprint = true, rally = true, drag = true, ring = true, heat_final = true }
+        local surfs = { asphalt = true, gravel = true, mixed = true, dirt = true, snow = true }
+        if not fmts[fmt] or not surfs[surface] then return end
+        if not nParts or nParts < 0 or nParts > 64 or nParts ~= math.floor(nParts) then return end
+        if algo ~= "ke-route-v1" then return end
+        if nParts == 0 then
+            if trackId ~= 0 or bytes ~= 0 then return end
+        else
+            if not crc:match("^%x%x%x%x%x%x%x%x$") then return end
+            if not bytes or bytes < 1 or bytes > 524288 or bytes ~= math.floor(bytes) then return end
+        end
+        if not newRace then
+            M._track.ready = nil
+            M._track.incoming = nil
+        end
+        if nParts == 0 then return end
+        M._track.incoming = {
+            race_id = raceId, parts = nParts, crc = crc, bytes = bytes,
+            chunks = {}, received = 0, fmt = fmt, surface = surface,
+            track_id = trackId, started = os.clock(),
+        }
+        return
+    end
+    if head == "C|" then
+        local rid, rawIdx, lines = raw:match("^C|([^|]*)|([^|]*)|(.*)$")
+        if not rid or type(lines) ~= "string" then return end
+        local incoming = M._track.incoming
+        if not incoming or incoming.race_id ~= rid or M._track.race_id ~= rid then return end
+        local idx = tonumber(rawIdx)
+        if not idx or idx < 0 or idx >= incoming.parts or idx ~= math.floor(idx) then return end
+        if incoming.chunks[idx + 1] ~= nil then return end
+        if #lines > 16384 then return end
+        incoming.chunks[idx + 1] = lines
+        incoming.received = incoming.received + 1
+        if incoming.received < incoming.parts then return end
+        M._track.incoming = nil
+        local joined = table.concat(incoming.chunks, "~")
+        local tokens = M._trackSplit(joined, "~")
+        local canonical = table.concat(tokens, "\n") .. "\n"
+        if #canonical ~= incoming.bytes then return end
+        if string.format("%08x", M._crc32(canonical)) ~= incoming.crc then return end
+        local parsed = M._trackParse(canonical)
+        if not parsed then return end
+        if parsed.format ~= incoming.fmt or parsed.surface ~= incoming.surface then return end
+        parsed.race_id = rid
+        parsed.track_id = incoming.track_id
+        parsed.canonical = canonical
+        M._track.ready = parsed
+        return
+    end
+end
+
+M._trackValidateForPrepare = function(track, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius)
+    if not track then return false end
+    if track.algo ~= "ke-route-v1" then return false end
+    local mapped = (track.format == "heat_final") and "heatfinal" or track.format
+    if fmtKey == "" or fmtKey ~= mapped then return false end
+    if track.format == "rally" and (M._rallySurface == nil or track.surface ~= M._rallySurface) then
+        return false
+    end
+    local curMap = M._trackMapPath()
+    if not curMap or curMap ~= track.map_path then return false end
+    local dx, dy, dz = track.finish.x - fx, track.finish.y - fy, track.finish.z - fz
+    if math.sqrt(dx * dx + dy * dy + dz * dz) > 2.0 then return false end
+    if math.abs((tonumber(radius) or 15) - track.radius) > 1.0 then return false end
+    if not hasStart then return false end
+    local ex, ey, ez = track.start.x - sx, track.start.y - sy, track.start.z - sz
+    if math.sqrt(ex * ex + ey * ey + ez * ez) > 2.0 then return false end
+    return true
+end
+
+M._trackTakeForPrepare = function(fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius)
+    if not M._track or not M._track.race_id then return nil end
+    if not M._track.ready and M._track.incoming then
+        -- Chunks still incomplete at prepare time are a timeout: drop them.
+        M._track.incoming = nil
+    end
+    local ready = M._track.ready
+    if ready then
+        M._track.ready = nil
+        if ready.race_id == M._track.race_id
+            and M._trackValidateForPrepare(ready, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius) then
+            M._track.active = ready
+            return ready
+        end
+        M._track.active = nil
+        return nil
+    end
+    local active = M._track.active
+    if active and active.race_id == M._track.race_id then
+        if M._trackValidateForPrepare(active, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius) then
+            return active
+        end
+        M._track.active = nil
+    end
+    return nil
+end
+
+M._trackApply = function(track)
+    if not track or not track.route or #track.route < 2 then return nil end
+    local closed = track.format == "ring"
+    local points, route = {}, {}
+    local total = 0
+    for i = 1, #track.route do
+        local p = track.route[i]
+        local v = vec3(p.x, p.y, p.z)
+        points[i] = v
+        if i > 1 then total = total + v:distance(points[i - 1]) end
+        route[i] = { pos = v, dist = total }
+    end
+    if closed then
+        local closeD = points[#points]:distance(points[1])
+        if closeD > 0.000001 then
+            total = total + closeD
+            local p1 = points[1]
+            route[#route + 1] = { pos = vec3(p1.x, p1.y, p1.z), dist = total }
+        end
+    end
+    if total <= 0 then return nil end
+    clearCheckpoints()
+    local cpRadius = (track.format == "rally") and 20 or 18
+    for i = 1, math.min(#track.checkpoints, 64) do
+        local cp = track.checkpoints[i]
+        local pos = vec3(cp.x, cp.y, cp.z)
+        local idx = math.max(1, math.min(#route, (tonumber(cp.index) or 0) + 1))
+        local d = route[idx].dist or 0
+        local a = pointAtDistance(route, math.max(0, d - 8)) or pos
+        local b = pointAtDistance(route, math.min(total, d + 8)) or pos
+        local vx, vy = b.x - a.x, b.y - a.y
+        local l = math.sqrt(vx * vx + vy * vy)
+        local dir = vec3(0, 1, 0)
+        if l >= 0.01 then dir = vec3(vx / l, vy / l, 0) end
+        checkpoints[#checkpoints + 1] = pos
+        M._cpMeta[#checkpoints] = { pos = pos, dir = dir, routeDist = d, radius = cpRadius }
+    end
+    currentCpIdx = 1
+    return route, total
+end
+
+M._trackMakeSubmit = function(raceId, fmtKey, route, routeLen, sp, finishPos, finishRadius)
+    if type(raceId) ~= "string" or not raceId:match("^[%w_%.%-]+$") or #raceId > 64 then return nil end
+    local fmt = (fmtKey == "heatfinal") and "heat_final" or fmtKey
+    local fmts = { sprint = true, rally = true, drag = true, ring = true, heat_final = true }
+    if not fmts[fmt] then return nil end
+    if not route or #route < 2 or not routeLen or routeLen <= 0 then return nil end
+    if not sp or not finishPos then return nil end
+    local closed = fmt == "ring"
+    local surface = "asphalt"
+    if fmt == "rally" then surface = (M._rallySurface == "asphalt") and "asphalt" or "gravel" end
+    local function r2(v)
+        if v >= 0 then return math.floor(v * 100 + 0.5) / 100 end
+        return -math.floor(-v * 100 + 0.5) / 100
+    end
+    local pts = {}
+    local function addPt(x, y, z)
+        if x ~= x or y ~= y or z ~= z then return false end
+        if math.abs(x) > 1000000 or math.abs(y) > 1000000 or math.abs(z) > 1000000 then return false end
+        local last = pts[#pts]
+        if last and math.abs(last.x - x) < 0.000001 and math.abs(last.y - y) < 0.000001
+            and math.abs(last.z - z) < 0.000001 then return true end
+        pts[#pts + 1] = { x = x, y = y, z = z }
+        return true
+    end
+    for i = 1, #route do
+        local p = route[i].pos
+        if not p or not addPt(p.x, p.y, p.z) then return nil end
+    end
+    if closed and #pts > 1 then
+        local a, b = pts[1], pts[#pts]
+        if math.abs(a.x - b.x) < 0.000001 and math.abs(a.y - b.y) < 0.000001
+            and math.abs(a.z - b.z) < 0.000001 then
+            pts[#pts] = nil
+        end
+    end
+    if #pts < 2 then return nil end
+    local segs = {}
+    local total = 0
+    local function addSeg(a, b)
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        local l = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if l > 0 then
+            segs[#segs + 1] = { a = a, b = b, len = l }
+            total = total + l
+        end
+    end
+    for i = 2, #pts do addSeg(pts[i - 1], pts[i]) end
+    if closed then addSeg(pts[#pts], pts[1]) end
+    if total <= 0 or #segs == 0 then return nil end
+    local step, maxPoints = 8.0, 2000
+    local intervals = math.max(1, math.ceil(total / step))
+    local count
+    if closed then
+        intervals = math.max(3, math.min(intervals, maxPoints))
+        count = intervals
+    else
+        count = math.min(intervals + 1, maxPoints)
+    end
+    if count < 2 then return nil end
+    local samples = {}
+    local segIndex, walked = 1, 0
+    for k = 0, count - 1 do
+        local target
+        if closed then target = total * k / count else target = total * k / (count - 1) end
+        while segIndex < #segs do
+            local nextEnd = walked + segs[segIndex].len
+            if target <= nextEnd + 1e-9 then break end
+            walked = nextEnd
+            segIndex = segIndex + 1
+        end
+        local seg = segs[segIndex]
+        local localD = math.min(math.max(target - walked, 0), seg.len)
+        local ratio = (seg.len > 0) and (localD / seg.len) or 0
+        local x = seg.a.x + (seg.b.x - seg.a.x) * ratio
+        local y = seg.a.y + (seg.b.y - seg.a.y) * ratio
+        local z = seg.a.z + (seg.b.z - seg.a.z) * ratio
+        if not closed and k == 0 then x, y, z = pts[1].x, pts[1].y, pts[1].z end
+        if not closed and k == count - 1 then x, y, z = pts[#pts].x, pts[#pts].y, pts[#pts].z end
+        samples[#samples + 1] = { x = r2(x), y = r2(y), z = r2(z) }
+    end
+    local sampledLen = 0
+    for i = 2, #samples do
+        local a, b = samples[i - 1], samples[i]
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        sampledLen = sampledLen + math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if closed and #samples > 1 then
+        local a, b = samples[#samples], samples[1]
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        sampledLen = sampledLen + math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if sampledLen <= 0 then return nil end
+    local bounds = ({
+        sprint = { 50, 30000 }, heat_final = { 50, 30000 },
+        rally = { 100, 50000 }, ring = { 100, 20000 }, drag = { 50, 2000 },
+    })[fmt]
+    if not bounds or sampledLen < bounds[1] or sampledLen > bounds[2] then return nil end
+    local lines = {
+        "KETRK|1",
+        "ID|0",
+        "RACE_ID|" .. raceId,
+        "MAP_PATH|" .. (M._trackMapPath() or ""),
+        "MAP_FP|00000000",
+        "MAP_SIG|00000000",
+        "ALGO|ke-route-v1",
+        "FORMAT|" .. fmt,
+        "SURFACE|" .. surface,
+        "NAME|",
+        string.format("FINISH|%.2f|%.2f|%.2f", finishPos.x, finishPos.y, finishPos.z),
+        string.format("START|%.2f|%.2f|%.2f", sp.x, sp.y, sp.z),
+        string.format("RADIUS|%.2f", tonumber(finishRadius) or 15),
+        string.format("LENGTH|%.2f", sampledLen),
+        "CLIENT_BUILD|",
+    }
+    for _, p in ipairs(samples) do
+        lines[#lines + 1] = string.format("P|%.2f|%.2f|%.2f", p.x, p.y, p.z)
+    end
+    for i = 1, math.min(#checkpoints, 64) do
+        local cp = checkpoints[i]
+        if cp then
+            local bestIdx, bestD2 = 1, nil
+            for k = 1, #samples do
+                local s = samples[k]
+                local dx, dy, dz = s.x - cp.x, s.y - cp.y, s.z - cp.z
+                local d2 = dx * dx + dy * dy + dz * dz
+                if not bestD2 or d2 < bestD2 then bestD2, bestIdx = d2, k end
+            end
+            lines[#lines + 1] = string.format("CP|%d|%.2f|%.2f|%.2f",
+                bestIdx - 1, cp.x, cp.y, cp.z)
+        end
+    end
+    lines[#lines + 1] = "END"
+    return table.concat(lines, "\n") .. "\n", lines
+end
+
+M._trackSendSubmit = function(raceId, text, lines)
+    if not TriggerServerEvent or type(text) ~= "string" or type(lines) ~= "table" then return false end
+    if #text == 0 or #text > 524288 then return false end
+    local chunks, cur = {}, ""
+    for _, line in ipairs(lines) do
+        if #line > 16384 or line:find("~", 1, true) then return false end
+        local candidate = (cur == "") and line or (cur .. "~" .. line)
+        if #candidate > 16384 then
+            if cur == "" then return false end
+            chunks[#chunks + 1] = cur
+            if #chunks >= 64 then return false end
+            cur = line
+        else
+            cur = candidate
+        end
+    end
+    if cur ~= "" then chunks[#chunks + 1] = cur end
+    if #chunks == 0 or #chunks > 64 then return false end
+    local crc = string.format("%08x", M._crc32(text))
+    local ok = pcall(function()
+        TriggerServerEvent("ke_track_submit",
+            string.format("H|%s|%d|%s|%d", raceId, #chunks, crc, #text))
+        for i = 1, #chunks do
+            TriggerServerEvent("ke_track_submit",
+                "C|" .. raceId .. "|" .. tostring(i - 1) .. "|" .. chunks[i])
+        end
+    end)
+    return ok
+end
+
+M._trackMaybeSubmit = function(fmtKey, route, routeLen, sp, finishPos, finishRadius)
+    if not M._track then return end
+    local raceId = M._track.race_id
+    if type(raceId) ~= "string" or not raceId:match("^[%w_%.%-]+$") then return end
+    if M._track.submitDoneRaceId == raceId then return end
+    if not fmtKey or fmtKey == "" or fmtKey == "derby" or fmtKey == "figure8" then return end
+    local text, lines = M._trackMakeSubmit(raceId, fmtKey, route, routeLen, sp, finishPos, finishRadius)
+    if not text then return end
+    if M._trackSendSubmit(raceId, text, lines) then
+        M._track.submitDoneRaceId = raceId
+    end
+end
+
 local function onPrepare(rawData)
     if type(rawData) ~= "string" then return end
     local parts = {}
@@ -7340,30 +7952,58 @@ local function onPrepare(rawData)
     end
 
     if mode == "race" or mode == "derby" then
-        finishPos = vec3(fx, fy, fz)
-        finishRadius = radius
-        -- Repair a finish left over from another map (or a floating spawn POI)
-        -- before the route and the checkpoints are derived from it.
+        local cachedTrack = nil
+        if mode == "race" then
+            cachedTrack = M._trackTakeForPrepare(M._raceFormatKey, fx, fy, fz, sx, sy, sz, hasStart, radius)
+        end
+        local cachedOk = false
+        local cachedRoute, cachedLen = nil, 0
+        if cachedTrack then
+            local okApply, r, l = pcall(M._trackApply, cachedTrack)
+            if okApply and r and l and #r >= 2 and l > 0 then
+                cachedRoute, cachedLen = r, l
+                cachedOk = true
+            else
+                M._track.active = nil
+            end
+        end
+        finishPos = cachedOk and vec3(cachedTrack.finish.x, cachedTrack.finish.y, cachedTrack.finish.z)
+            or vec3(fx, fy, fz)
+        finishRadius = cachedOk and cachedTrack.radius or radius
         local roadGrid, roadCell = M._buildRoadGrid(64)
-        local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, finishPos, 100, 15)
-        if finishMoved then
-            finishPos = snappedFinish
-            M._pickDiag("finish", "snapped to road", 0, string.format(
-                "old=%.1f,%.1f,%.1f new=%.1f,%.1f,%.1f",
-                fx, fy, fz, finishPos.x, finishPos.y, finishPos.z))
-            showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
-                "The finish was airborne — moved it to the nearest road."),
-                L("Похоже, точка осталась от другой карты.", "The point was probably left over from another map."),
-                "warning", 6)
+        if not cachedOk then
+            -- Repair a finish left over from another map (or a floating spawn POI)
+            -- before the route and the checkpoints are derived from it.
+            local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, finishPos, 100, 15)
+            if finishMoved then
+                finishPos = snappedFinish
+                M._pickDiag("finish", "snapped to road", 0, string.format(
+                    "old=%.1f,%.1f,%.1f new=%.1f,%.1f,%.1f",
+                    fx, fy, fz, finishPos.x, finishPos.y, finishPos.z))
+                showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
+                    "The finish was airborne — moved it to the nearest road."),
+                    L("Похоже, точка осталась от другой карты.", "The point was probably left over from another map."),
+                    "warning", 6)
+            end
         end
         raceActive = false
         raceGoTime = 0
-        local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
-        if ringMode then
-            -- Ring: start and finish share one point; the route is a closed
-            -- loop built from the road graph around the finish.
-            sp = finishPos
-            checkpointsEnabled = true
+        local sp
+        if cachedOk then
+            if ringMode then
+                sp = finishPos
+                checkpointsEnabled = true
+            else
+                sp = vec3(cachedTrack.start.x, cachedTrack.start.y, cachedTrack.start.z)
+            end
+        else
+            sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+            if ringMode then
+                -- Ring: start and finish share one point; the route is a closed
+                -- loop built from the road graph around the finish.
+                sp = finishPos
+                checkpointsEnabled = true
+            end
         end
         racePath.startPos = sp
         racePath.finishLockedAt = 0
@@ -7374,7 +8014,13 @@ local function onPrepare(rawData)
         -- needs it: the first segment is the authoritative start heading.
         local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off" or mode == "race"
         local route, routeLen = nil, 0
-        if ringMode then
+        if cachedOk then
+            route, routeLen = cachedRoute, cachedLen
+            if ringMode then
+                route.finishPos = finishPos
+                route.shifted = false
+            end
+        elseif ringMode then
             local ringRoute, ringLen = M._buildRingRoute(finishPos)
             if not ringRoute then
                 -- No simple closed loop: never fake a ring with an out-and-back
@@ -7406,7 +8052,7 @@ local function onPrepare(rawData)
             route, routeLen = buildRoutePath(sp, finishPos)
         end
         local fmtKey = M._raceFormatKey
-        if fmtKey == "sprint" or fmtKey == "heatfinal" then
+        if not cachedOk and (fmtKey == "sprint" or fmtKey == "heatfinal") then
             local straight = sp:distance(finishPos)
             local effective = (route and #route >= 2 and routeLen > 0) and routeLen or straight
             local minLen = ((configPowerHp(model, chosenCfg) or 0) >= 500) and 500 or 400
@@ -7422,7 +8068,7 @@ local function onPrepare(rawData)
                 clearMarkers()
                 return
             end
-        elseif fmtKey == "rally" then
+        elseif not cachedOk and fmtKey == "rally" then
             local why = nil
             local straight = sp:distance(finishPos)
             if not route or #route < 2 or routeLen <= 0 then
@@ -7496,7 +8142,9 @@ local function onPrepare(rawData)
             pendingTeleport = nil
         end
         if checkpointsEnabled then
-            if ringMode then
+            if cachedOk then
+                -- M._trackApply already restored checkpoints and M._cpMeta.
+            elseif ringMode then
                 M._generateRingCheckpoints(route, routeLen)
             else
                 -- Checkpoints come from the route polyline or road nodes, so they
@@ -7511,6 +8159,9 @@ local function onPrepare(rawData)
         -- the checkpoints; 0 also tells it that this race has none.
         if TriggerServerEvent then
             TriggerServerEvent("ke_cp_total", tostring(checkpointsEnabled and #checkpoints or 0))
+        end
+        if not cachedOk then
+            M._trackMaybeSubmit(fmtKey, route, routeLen, sp, finishPos, finishRadius)
         end
         updateActiveGpsTarget()
         if M._botToGrid then M._botToGrid() end
@@ -10298,6 +10949,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
+        addSafeHandler("ke_track", M.ke_track)
         addSafeHandler("ke_lap", M.ke_lap)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
         addSafeHandler("ke_fairness_config", M.ke_fairness_config)

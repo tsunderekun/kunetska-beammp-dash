@@ -24,6 +24,12 @@ The event calendar is a separate dashboard tab. It can schedule races (by scenar
 
 A race event has an opt-in "Auto-start with 2+ players" flag (`auto_start`, off by default). With it the scheduler starts the race at the scheduled time when the server phase is `idle` or `finished` and the fresh `players.json` snapshot has at least two players. While fewer than two players are online or the snapshot is stale, the event stays `pending` and waits, writing `calendar.wait_players` to the audit once; later it starts without a manual run. If the server is busy in another phase at the scheduled time, the event becomes `missed` as before. The flag is toggled on a pending event from its card (`POST /api/p0/calendar/<id>/auto-start`); free roam and custom events ignore auto-start.
 
+## Track cache
+
+The dashboard keeps a library of generated tracks in SQLite and publishes a projection into `runtime/` (`current_map.txt`, `tracks_index.txt`, `tracks/<id>.trk`). `tracks_mode` in settings.txt: `prefer_library` (default — the server takes a suitable enabled track for the current map/format/surface and sends it to clients with `ke_track` before `ke_prepare`, substituting finish and start), `random` (a random suitable track), `collect` (the server does not use the library; the client always builds the route itself and submits it via `ke_track_submit` into `runtime/track_pending/`), `off` (the cache is off, no `ke_track`, submissions are ignored). `tracks_max` and `tracks_dedupe` control the projection limit and duplicate merging in the dashboard. When a library track is chosen the server writes `runtime/track_used.txt` so the dashboard updates `last_used_at`/`times_used`.
+
+`heat_final` reuses the heat track in the final, `derby` is not cached, and `drag`/`rally`/`ring` use the same format and surface buckets. If no suitable track exists or the file is broken, the server sends a context-only header, the client builds the route locally as before and sends `ke_track_submit`; broken, repeated or foreign submissions never break the race. The `.trk` v1 protocol and modes are in [contracts/track-cache.md](../contracts/track-cache.md).
+
 ## Race formats
 
 The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.

@@ -236,6 +236,13 @@ local state = {
     -- Russian is opt-in with language=ru in settings.txt. The panel is the only
     -- writer of that file: SET_LANGUAGE here changes runtime state only.
     language = "en",
+    tracks_mode = "prefer_library",
+    tracks_max = 100,
+    tracks_dedupe = true,
+    current_track = nil,        -- cached track record used by the current race
+    pending_library_track = nil, -- selected library track waiting for launch
+    track_assemblies = {},      -- [race_id] = incoming ke_track_submit chunks
+    track_submit_done = {},     -- [race_id] = one submission attempt accepted
 }
 
 -- Player-facing text is English unless settings.txt says language=ru. Code,
@@ -1000,6 +1007,9 @@ local function loadSettings()
     state.drag_penalty_sec = 20
     state.drag_limit = 3
     state.ring_laps = 3
+    state.tracks_mode = "prefer_library"
+    state.tracks_max = 100
+    state.tracks_dedupe = true
     if not powerupModeLocked() then
         state.powerup_mode = moduleFlags.powerups and "arcade" or "off"
         state.powerups_enabled = moduleFlags.powerups
@@ -1082,6 +1092,16 @@ local function loadSettings()
                     -- top_self is the combined pool; old single-target values fold into it.
                     state.sabotage_target = "top_self"
                 end
+            elseif k == "tracks_mode" then
+                if v == "off" or v == "prefer_library" or v == "collect" or v == "random" then
+                    state.tracks_mode = v
+                end
+            elseif k == "tracks_max" then
+                local n = tonumber(v)
+                if n then state.tracks_max = math.max(10, math.min(500, math.floor(n))) end
+            elseif k == "tracks_dedupe" then
+                if v == "1" or v == "true" then state.tracks_dedupe = true
+                elseif v == "0" or v == "false" then state.tracks_dedupe = false end
             end
         end
     end
@@ -1705,6 +1725,734 @@ local function sendModuleFlags(playerID)
     sendLanguage(playerID)
 end
 
+-- ================= TRACK CACHE =================
+-- The panel owns the SQLite track library and publishes a small projection in
+-- runtime/: current_map.txt, tracks_index.txt and tracks/<id>.trk.  The server
+-- picks a compatible track, ships it to clients as ke_track before ke_prepare
+-- and accepts a client-built track through ke_track_submit.  State stays on the
+-- state table (and this global table) to preserve the LuaJIT local budget.
+KE_TRACK = {}
+
+function KE_TRACK.split(text, sep)
+    local parts, start = {}, 1
+    local needle = sep or "|"
+    while true do
+        local at = text:find(needle, start, true)
+        if not at then
+            parts[#parts + 1] = text:sub(start)
+            break
+        end
+        parts[#parts + 1] = text:sub(start, at - 1)
+        start = at + #needle
+    end
+    return parts
+end
+
+function KE_TRACK.clean(value, limit)
+    local s = tostring(value or "")
+    s = s:gsub("[%c|~]+", " ")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    limit = limit or 80
+    if #s > limit then s = s:sub(1, limit) end
+    return s
+end
+
+function KE_TRACK.num(value, maxAbs)
+    if type(value) ~= "string" then return nil end
+    if not value:match("^[%-%+]?%d+%.?%d*$") and not value:match("^[%-%+]?%.%d+$") then
+        return nil
+    end
+    local n = tonumber(value)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+    if math.abs(n) > (maxAbs or 1000000) then return nil end
+    return n
+end
+
+function KE_TRACK.crc32(text)
+    local bitlib = rawget(_G, "bit") or rawget(_G, "bit32")
+    local function norm(x) return math.floor(x) % 4294967296 end
+    local bxor, rshift
+    if bitlib then
+        bxor = function(a, b) return norm(bitlib.bxor(a, b)) end
+        rshift = function(a, n) return norm(bitlib.rshift(a, n)) end
+    else
+        local nib = {}
+        for a = 0, 15 do
+            for b = 0, 15 do
+                local aa, bb, res, p = a, b, 0, 1
+                for _ = 1, 4 do
+                    local x, y = aa % 2, bb % 2
+                    if x ~= y then res = res + p end
+                    aa = math.floor((aa - x) / 2)
+                    bb = math.floor((bb - y) / 2)
+                    p = p * 2
+                end
+                nib[a * 16 + b] = res
+            end
+        end
+        local function arxor(a, b)
+            a, b = math.floor(a), math.floor(b)
+            local res, mul = 0, 1
+            for _ = 1, 8 do
+                local an, bn = a % 16, b % 16
+                res = res + nib[math.floor(an) * 16 + math.floor(bn)] * mul
+                a = math.floor((a - an) / 16)
+                b = math.floor((b - bn) / 16)
+                mul = mul * 16
+            end
+            return res
+        end
+        bxor = arxor
+        rshift = function(a, n) return math.floor(math.floor(a) / (2 ^ n)) % 4294967296 end
+    end
+    local tbl = KE_TRACK.crcTable
+    if not tbl then
+        tbl = {}
+        for i = 0, 255 do
+            local c = i
+            for _ = 1, 8 do
+                if c % 2 == 1 then
+                    c = bxor(rshift(c, 1), 3988292384)
+                else
+                    c = rshift(c, 1)
+                end
+            end
+            tbl[i] = c
+        end
+        KE_TRACK.crcTable = tbl
+    end
+    local crc = 4294967295
+    for i = 1, #text do
+        local b = string.byte(text, i)
+        crc = bxor(crc, b)
+        local idx = crc % 256
+        crc = bxor(rshift(crc, 8), tbl[math.floor(idx)])
+    end
+    return bxor(crc, 4294967295)
+end
+
+function KE_TRACK.crcHex(text)
+    return string.format("%08x", KE_TRACK.crc32(text))
+end
+
+function KE_TRACK.readText(path, maxBytes)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local size = f:seek("end")
+    if not size or size > (maxBytes or 524288) then f:close(); return nil end
+    f:seek("set", 0)
+    local text = f:read("*a")
+    f:close()
+    if type(text) ~= "string" then return nil end
+    return text
+end
+
+function KE_TRACK.currentMap()
+    local text = KE_TRACK.readText(runtimePath("current_map.txt", "current_map.txt"), 8192)
+    if not text then return nil end
+    local line = text:gsub("\r", ""):match("^([^\n]*)")
+    if not line or line == "" then return nil end
+    local parts = KE_TRACK.split(line, "|")
+    local mapPath = (parts[1] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if not mapPath:match("^/levels/[%w_%.%-]+/info%.json$") then return nil end
+    local fp = ((parts[2] or ""):lower():gsub("%s+", ""))
+    local sig = ((parts[3] or ""):lower():gsub("%s+", ""))
+    local algo = ((parts[4] or ""):lower():gsub("%s+", ""))
+    if not fp:match("^%x%x%x%x%x%x%x%x%x*$") or #fp > 64 or #fp < 8 then return nil end
+    if not sig:match("^%x%x%x%x%x%x%x%x%x*$") or #sig > 64 or #sig < 8 then return nil end
+    if algo == "" then return nil end
+    local nameParts = {}
+    for i = 5, #parts do nameParts[#nameParts + 1] = parts[i] end
+    return {
+        map_path = mapPath,
+        map_fp = fp,
+        map_sig = sig,
+        algo = algo,
+        name = table.concat(nameParts, "|"),
+    }
+end
+
+function KE_TRACK.parseIndex(ctx)
+    local rows = {}
+    if not ctx then return rows end
+    local text = KE_TRACK.readText(runtimePath("tracks_index.txt", "tracks_index.txt"), 2097152)
+    if not text then return rows end
+    local headerOk = false
+    local body = text:gsub("\r", "")
+    if body:sub(-1) == "\n" then body = body:sub(1, -2) end
+    for raw in (body .. "\n"):gmatch("(.-)\n") do
+        local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        if line ~= "" and line:sub(1, 1) ~= "#" then
+            local parts = KE_TRACK.split(line, "|")
+            if not headerOk then
+                if parts[1] ~= "INDEX" or parts[2] ~= "1"
+                    or parts[3] ~= ctx.algo or parts[4] ~= ctx.map_fp or parts[5] ~= ctx.map_sig then
+                    return rows
+                end
+                headerOk = true
+            elseif parts[1] == "T" then
+                local id = tonumber(parts[2])
+                if id and id > 0 and id == math.floor(id) then
+                    local nameParts = {}
+                    for i = 10, #parts do nameParts[#nameParts + 1] = parts[i] end
+                    rows[#rows + 1] = {
+                        id = id,
+                        format = (parts[3] or ""):lower(),
+                        surface = (parts[4] or ""):lower(),
+                        length = tonumber(parts[5]) or 0,
+                        favorite = tonumber(parts[6]) == 1,
+                        enabled = parts[7] == "1",
+                        times_used = tonumber(parts[8]) or 0,
+                        last_used = tonumber(parts[9]) or 0,
+                        name = table.concat(nameParts, "|"),
+                    }
+                end
+            end
+        end
+    end
+    return rows
+end
+
+function KE_TRACK.parse(text, opts)
+    opts = opts or {}
+    if type(text) ~= "string" or #text == 0 or #text > 524288 then return nil, "size" end
+    local d = {
+        id = 0, race_id = "", map_path = "", map_fp = "", map_sig = "", algo = "",
+        format = "", surface = "asphalt", name = "", client_build = "",
+        radius = 15, length = nil, finish = nil, start = nil,
+        route = {}, checkpoints = {},
+    }
+    local seenHeader, seenEnd = false, false
+    local unknown = nil
+    local function parseCoord(parts, offset, label)
+        if #parts ~= offset + 3 then unknown = "bad " .. label; return nil end
+        local x = KE_TRACK.num(parts[offset + 1], 1000000)
+        local y = KE_TRACK.num(parts[offset + 2], 1000000)
+        local z = KE_TRACK.num(parts[offset + 3], 1000000)
+        if not x or not y or not z then unknown = "bad " .. label; return nil end
+        return { x = x, y = y, z = z }
+    end
+    local body = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if body:sub(-1) == "\n" then body = body:sub(1, -2) end
+    for raw in (body .. "\n"):gmatch("(.-)\n") do
+        local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        if line ~= "" and line:sub(1, 1) ~= "#" then
+            if not seenHeader then
+                if line ~= "KETRK|1" then return nil, "header" end
+                seenHeader = true
+            elseif seenEnd then
+                return nil, "after-end"
+            elseif line == "END" then
+                seenEnd = true
+            elseif line:sub(1, 2) == "P|" then
+                local parts = KE_TRACK.split(line, "|")
+                if #parts ~= 4 then return nil, "bad P" end
+                local x = KE_TRACK.num(parts[2], 1000000)
+                local y = KE_TRACK.num(parts[3], 1000000)
+                local z = KE_TRACK.num(parts[4], 1000000)
+                if not x or not y or not z then return nil, "bad P" end
+                d.route[#d.route + 1] = { x = x, y = y, z = z }
+            elseif line:sub(1, 3) == "CP|" then
+                local parts = KE_TRACK.split(line, "|")
+                if #parts ~= 5 then return nil, "bad CP" end
+                local idx = tonumber(parts[2])
+                if not idx or idx < 0 or idx > 1000000 or idx ~= math.floor(idx) then
+                    return nil, "bad CP"
+                end
+                local x = KE_TRACK.num(parts[3], 1000000)
+                local y = KE_TRACK.num(parts[4], 1000000)
+                local z = KE_TRACK.num(parts[5], 1000000)
+                if not x or not y or not z then return nil, "bad CP" end
+                d.checkpoints[#d.checkpoints + 1] = { index = idx, x = x, y = y, z = z }
+            elseif line:sub(1, 7) == "FINISH|" then
+                local parts = KE_TRACK.split(line, "|")
+                d.finish = parseCoord(parts, 1, "FINISH")
+                if unknown then return nil, unknown end
+            elseif line:sub(1, 6) == "START|" then
+                local parts = KE_TRACK.split(line, "|")
+                d.start = parseCoord(parts, 1, "START")
+                if unknown then return nil, unknown end
+            elseif line:find("|", 1, true) then
+                local key, value = line:match("^([^|]*)|(.*)$")
+                if key == "ID" then
+                    local n = tonumber((value or ""):match("^%s*(.-)%s*$"))
+                    if not n or n < 0 or n ~= math.floor(n) then return nil, "bad ID" end
+                    d.id = n
+                elseif key == "RACE_ID" then d.race_id = (value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                elseif key == "MAP_PATH" then d.map_path = (value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                elseif key == "MAP_FP" then d.map_fp = (value or ""):lower():gsub("%s+", "")
+                elseif key == "MAP_SIG" then d.map_sig = (value or ""):lower():gsub("%s+", "")
+                elseif key == "ALGO" then d.algo = (value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                elseif key == "FORMAT" then d.format = (value or ""):lower():gsub("%s+", "")
+                elseif key == "SURFACE" then d.surface = (value or ""):lower():gsub("%s+", "")
+                elseif key == "NAME" then d.name = KE_TRACK.clean(value, 80)
+                elseif key == "RADIUS" then
+                    local n = KE_TRACK.num((value or ""):gsub("^%s+", ""):gsub("%s+$", ""), 150)
+                    if not n then return nil, "bad RADIUS" end
+                    d.radius = n
+                elseif key == "LENGTH" then
+                    local n = KE_TRACK.num((value or ""):gsub("^%s+", ""):gsub("%s+$", ""), 1000000)
+                    if not n then return nil, "bad LENGTH" end
+                    d.length = n
+                elseif key == "CLIENT_BUILD" then d.client_build = KE_TRACK.clean(value, 80)
+                end
+            else
+                return nil, "unknown line"
+            end
+        end
+    end
+    if not seenHeader or not seenEnd then return nil, "envelope" end
+    if #d.route < 2 or #d.route > 2000 then return nil, "route count" end
+    if #d.checkpoints > 64 then return nil, "cp count" end
+    if not d.finish or not d.start or not d.length then return nil, "mandatory" end
+    local fmtBounds = {
+        sprint = { 50, 30000 }, heat_final = { 50, 30000 },
+        rally = { 100, 50000 }, ring = { 100, 20000 }, drag = { 50, 2000 },
+    }
+    local bounds = fmtBounds[d.format]
+    if not bounds then return nil, "format" end
+    local surfaces = { asphalt = true, gravel = true, mixed = true, dirt = true, snow = true }
+    if not surfaces[d.surface] then return nil, "surface" end
+    if d.radius < 2 or d.radius > 150 then return nil, "radius" end
+    if d.length <= 0 then return nil, "length" end
+    local closed = d.format == "ring"
+    local total = 0
+    for i = 2, #d.route do
+        local a, b = d.route[i - 1], d.route[i]
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        total = total + math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if closed and #d.route > 1 then
+        local a, b = d.route[#d.route], d.route[1]
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        total = total + math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    if total <= 0 or total < bounds[1] - 0.01 or total > bounds[2] + 0.01 then
+        return nil, "route length"
+    end
+    if math.abs(d.length - total) > math.max(50, 0.15 * total) then
+        return nil, "length mismatch"
+    end
+    if d.format == "ring" then
+        local dx, dy, dz = d.start.x - d.finish.x, d.start.y - d.finish.y, d.start.z - d.finish.z
+        if math.sqrt(dx * dx + dy * dy + dz * dz) > 2.0 then
+            return nil, "ring start/finish"
+        end
+    end
+    if opts.allowBlankContext then
+        if d.map_path ~= "" and not d.map_path:match("^/levels/[%w_%.%-]+/info%.json$") then
+            return nil, "map path"
+        end
+    else
+        if not d.map_path:match("^/levels/[%w_%.%-]+/info%.json$") then return nil, "map path" end
+        if d.algo ~= "ke-route-v1" then return nil, "algo" end
+        if not d.map_fp:match("^%x+$") or #d.map_fp < 8 or #d.map_fp > 64 then return nil, "map_fp" end
+        if not d.map_sig:match("^%x+$") or #d.map_sig < 8 or #d.map_sig > 64 then return nil, "map_sig" end
+    end
+    if d.race_id ~= "" and not d.race_id:match("^[%w_%.%-]+$") then return nil, "race_id" end
+    d.total_length = total
+    return d
+end
+
+function KE_TRACK.chunk(text)
+    if type(text) ~= "string" or #text == 0 or #text > 524288 then return nil end
+    local chunks = {}
+    local body = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if body:sub(-1) == "\n" then body = body:sub(1, -2) end
+    local tokens = KE_TRACK.split(body, "\n")
+    local cur, hasCur = "", false
+    for _, raw in ipairs(tokens) do
+        if raw:find("~", 1, true) or raw:find("\r", 1, true) then return nil end
+        if #raw > 16384 then return nil end
+        local candidate = hasCur and (cur .. "~" .. raw) or raw
+        if hasCur and #candidate > 16384 then
+            chunks[#chunks + 1] = cur
+            if #chunks >= 64 then return nil end
+            cur, hasCur = raw, true
+        else
+            cur, hasCur = candidate, true
+        end
+    end
+    if hasCur then chunks[#chunks + 1] = cur end
+    if #chunks == 0 or #chunks > 64 then return nil end
+    return {
+        chunks = chunks,
+        parts = #chunks,
+        crc = KE_TRACK.crcHex(text),
+        bytes = #text,
+    }
+end
+
+function KE_TRACK.makeRecord(parsed, text, id, source, raceId)
+    local info = KE_TRACK.chunk(text)
+    if not info then return nil end
+    return {
+        id = tonumber(id) or tonumber(parsed.id) or 0,
+        source = source or "library",
+        race_id = raceId or "",
+        format = parsed.format,
+        surface = parsed.surface,
+        algo = parsed.algo or "ke-route-v1",
+        chunks = info.chunks,
+        parts = info.parts,
+        crc = info.crc,
+        bytes = info.bytes,
+        start = parsed.start,
+        finish = parsed.finish,
+        radius = parsed.radius,
+        length = parsed.length,
+        name = parsed.name,
+        client_build = parsed.client_build,
+    }
+end
+
+function KE_TRACK.atomicWrite(path, text)
+    local tmp = tmpPathFor(path)
+    if not tmp then return false end
+    local f = io.open(tmp, "wb")
+    if not f then return false end
+    local okW = f:write(text)
+    local okC = f:close()
+    if not okW or not okC then os.remove(tmp); return false end
+    local ok = os.rename(tmp, path)
+    if not ok then
+        os.remove(path)
+        ok = os.rename(tmp, path)
+    end
+    if not ok then os.remove(tmp); return false end
+    return true
+end
+
+function KE_TRACK.loadLibraryTrack(ctx, row)
+    local path = runtimePath("tracks/" .. tostring(row.id) .. ".trk",
+        "tracks_" .. tostring(row.id) .. ".trk")
+    local text = KE_TRACK.readText(path, 524288)
+    if not text then return nil end
+    text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if text:sub(-1) ~= "\n" then text = text .. "\n" end
+    if #text > 524288 then return nil end
+    local parsed = KE_TRACK.parse(text, {})
+    if not parsed then return nil end
+    if parsed.id ~= row.id then return nil end
+    if parsed.format ~= row.format then return nil end
+    if parsed.surface ~= row.surface then return nil end
+    if parsed.map_path ~= ctx.map_path or parsed.algo ~= ctx.algo then return nil end
+    if parsed.map_fp ~= ctx.map_fp or parsed.map_sig ~= ctx.map_sig then return nil end
+    if row.format == "rally" and parsed.surface ~= "gravel" and parsed.surface ~= "asphalt" then
+        return nil
+    end
+    local record = KE_TRACK.makeRecord(parsed, text, row.id, "library", "")
+    if not record then return nil end
+    return { record = record, parsed = parsed }
+end
+
+function KE_TRACK.selectForRace(format)
+    local mode = state.tracks_mode or "prefer_library"
+    if mode ~= "prefer_library" and mode ~= "random" then return nil end
+    if not format or format == "derby" or format == "figure8" then return nil end
+    local ctx = KE_TRACK.currentMap()
+    if not ctx or ctx.algo ~= "ke-route-v1" then return nil end
+    local rows = KE_TRACK.parseIndex(ctx)
+    local candidates = {}
+    for _, row in ipairs(rows) do
+        if row.enabled and row.format == format then
+            if format == "rally" then
+                if row.surface == "gravel" or row.surface == "asphalt" then
+                    candidates[#candidates + 1] = row
+                end
+            else
+                candidates[#candidates + 1] = row
+            end
+        end
+    end
+    if #candidates == 0 then return nil end
+    if mode == "random" then
+        for _, row in ipairs(candidates) do
+            local u = math.random(1, 1000000) / 1000000
+            local weight = row.favorite and 2 or 1
+            row._rkey = -math.log(u) / weight
+        end
+        table.sort(candidates, function(a, b)
+            if a._rkey ~= b._rkey then return a._rkey < b._rkey end
+            return a.id < b.id
+        end)
+    else
+        for _, row in ipairs(candidates) do row._rkey = math.random(1, 1000000) end
+        table.sort(candidates, function(a, b)
+            if a.favorite ~= b.favorite then return a.favorite end
+            if a.last_used ~= b.last_used then return a.last_used < b.last_used end
+            if a.times_used ~= b.times_used then return a.times_used < b.times_used end
+            if a._rkey ~= b._rkey then return a._rkey < b._rkey end
+            return a.id < b.id
+        end)
+    end
+    for _, row in ipairs(candidates) do
+        local selection = KE_TRACK.loadLibraryTrack(ctx, row)
+        if selection then return selection end
+    end
+    return nil
+end
+
+function KE_TRACK.startInfo(selection)
+    local parsed = selection.parsed
+    if not parsed or not parsed.start then return nil end
+    local start = parsed.start
+    local dx, dy = 0, 1
+    if parsed.format ~= "ring" then
+        for i = 2, #parsed.route do
+            local a, b = parsed.route[i - 1], parsed.route[i]
+            local vx, vy = b.x - a.x, b.y - a.y
+            local l = math.sqrt(vx * vx + vy * vy)
+            if l >= 1 then dx, dy = vx / l, vy / l; break end
+        end
+    end
+    return { x = start.x, y = start.y, z = start.z, dx = dx, dy = dy }
+end
+
+function KE_TRACK.applySelection(selection, format)
+    local parsed = selection.parsed
+    local record = selection.record
+    local label = KE_TRACK.clean(parsed.name ~= "" and parsed.name or ("track #" .. tostring(record.id)), 80)
+    state.finish = {
+        x = parsed.finish.x, y = parsed.finish.y, z = parsed.finish.z,
+        radius = parsed.radius, label = label,
+    }
+    state.finish_radius = parsed.radius
+    if format == "rally" then state.rally_surface = parsed.surface end
+    state.pending_library_track = record
+    saveFinishPoint()
+    writeStateJson()
+    return KE_TRACK.startInfo(selection)
+end
+
+function KE_TRACK.writeUsed(record, raceId)
+    if not record or not record.id or record.id <= 0 then return end
+    local path = runtimePath("track_used.txt", "track_used.txt")
+    KE_TRACK.atomicWrite(path, tostring(record.id) .. "|" .. tostring(raceId) ..
+        "|" .. tostring(os.time()) .. "\n")
+end
+
+function KE_TRACK.beginRace(opts)
+    opts = opts or {}
+    local raceId = tostring(state.race_id or "")
+    state.track_assemblies = {}
+    state.track_submit_done = {}
+    if opts.stage == "final" then
+        local rec = state.current_track
+        state.pending_library_track = nil
+        if rec and rec.format == "heat_final" then
+            rec.race_id = raceId
+            if rec.source == "library" then KE_TRACK.writeUsed(rec, raceId) end
+        else
+            state.current_track = nil
+        end
+    else
+        local rec = state.pending_library_track
+        state.pending_library_track = nil
+        if rec then
+            rec.race_id = raceId
+            rec.source = "library"
+            state.current_track = rec
+            KE_TRACK.writeUsed(rec, raceId)
+        else
+            state.current_track = nil
+        end
+    end
+end
+
+function KE_TRACK.clearRace()
+    state.current_track = nil
+    state.pending_library_track = nil
+    state.track_assemblies = {}
+    state.track_submit_done = {}
+end
+
+function KE_TRACK.sendRecord(playerID, record, raceId)
+    if not record or not record.chunks then return end
+    local rid = raceId or record.race_id or ""
+    local header = string.format("H|%s|%d|%s|%s|%s|%d|%s|%d",
+        tostring(rid), tonumber(record.id) or 0, tostring(record.format),
+        tostring(record.surface), tostring(record.algo or "ke-route-v1"),
+        #record.chunks, tostring(record.crc), tonumber(record.bytes) or 0)
+    MP.TriggerClientEvent(playerID, "ke_track", header)
+    for i = 1, #record.chunks do
+        MP.TriggerClientEvent(playerID, "ke_track",
+            "C|" .. tostring(rid) .. "|" .. tostring(i - 1) .. "|" .. record.chunks[i])
+    end
+end
+
+function KE_TRACK.sendNone(playerID, raceId)
+    local fmt = state.race_format or "sprint"
+    local surface = "asphalt"
+    if fmt == "rally" then surface = state.rally_surface or "gravel" end
+    MP.TriggerClientEvent(playerID, "ke_track",
+        "H|" .. tostring(raceId or state.race_id or "") .. "|0|" .. tostring(fmt) ..
+        "|" .. surface .. "|ke-route-v1|0|00000000|0")
+end
+
+function KE_TRACK.sendPrepareTrack(playerID, raceId)
+    local mode = state.tracks_mode or "prefer_library"
+    if mode == "off" then return end
+    local fmt = state.race_format or "sprint"
+    if state.mode == "roll" or state.mode == "derby" or fmt == "derby" or fmt == "figure8" then
+        return
+    end
+    local rec = state.current_track
+    if mode ~= "collect" and rec and rec.race_id == tostring(raceId or "")
+        and rec.format == fmt then
+        KE_TRACK.sendRecord(playerID, rec, raceId)
+    else
+        KE_TRACK.sendNone(playerID, raceId)
+    end
+end
+
+function KE_TRACK.ensurePendingDir()
+    local dir = runtimePath("track_pending", "track_pending")
+    if lfsLib and lfsLib.attributes then
+        local attrs = lfsLib.attributes(dir)
+        if attrs and attrs.mode == "directory" then return dir end
+        pcall(lfsLib.mkdir, dir)
+        attrs = lfsLib.attributes(dir)
+        if attrs and attrs.mode == "directory" then return dir end
+    end
+    local quoted = "'" .. dir:gsub("'", "'\\''") .. "'"
+    pcall(os.execute, "mkdir -p " .. quoted .. " && chmod 700 " .. quoted)
+    return dir
+end
+
+function KE_TRACK.formatCanonical(parsed, raceId, ctx)
+    local out = {
+        "KETRK|1",
+        "ID|0",
+        "RACE_ID|" .. tostring(raceId),
+        "MAP_PATH|" .. ctx.map_path,
+        "MAP_FP|" .. ctx.map_fp,
+        "MAP_SIG|" .. ctx.map_sig,
+        "ALGO|" .. ctx.algo,
+        "FORMAT|" .. parsed.format,
+        "SURFACE|" .. parsed.surface,
+        "NAME|" .. (parsed.name or ""),
+        string.format("FINISH|%.2f|%.2f|%.2f", parsed.finish.x, parsed.finish.y, parsed.finish.z),
+        string.format("START|%.2f|%.2f|%.2f", parsed.start.x, parsed.start.y, parsed.start.z),
+        string.format("RADIUS|%.2f", parsed.radius),
+        string.format("LENGTH|%.2f", parsed.length),
+        "CLIENT_BUILD|" .. (parsed.client_build or ""),
+    }
+    for _, p in ipairs(parsed.route) do
+        out[#out + 1] = string.format("P|%.2f|%.2f|%.2f", p.x, p.y, p.z)
+    end
+    for _, cp in ipairs(parsed.checkpoints) do
+        out[#out + 1] = string.format("CP|%d|%.2f|%.2f|%.2f", cp.index, cp.x, cp.y, cp.z)
+    end
+    out[#out + 1] = "END"
+    return table.concat(out, "\n") .. "\n"
+end
+
+function KE_TRACK.onSubmit(playerID, data)
+    if state.tracks_mode == "off" then return end
+    if type(data) ~= "string" or #data > 18000 then return end
+    if not state.participants or not state.participants[playerID] then return end
+    if state.phase ~= "countdown" and state.phase ~= "racing" then return end
+    local fmt = state.race_format or "sprint"
+    if state.mode == "roll" or state.mode == "derby" or fmt == "derby" or fmt == "figure8" then
+        return
+    end
+    local raceId = tostring(state.race_id or "")
+    if raceId == "" then return end
+    if data:find("[\r\n]") then return end
+    local head = data:sub(1, 2)
+    if head == "H|" then
+        local parts = KE_TRACK.split(data, "|")
+        if #parts ~= 5 then return end
+        if parts[2] ~= raceId or not raceId:match("^[%w_%.%-]+$") or #raceId > 64 then return end
+        if state.track_submit_done[raceId] then return end
+        local nParts = tonumber(parts[3])
+        local bytes = tonumber(parts[5])
+        local crc = (parts[4] or ""):lower()
+        if not nParts or nParts < 1 or nParts > 64 or nParts ~= math.floor(nParts) then return end
+        if not bytes or bytes < 1 or bytes > 524288 or bytes ~= math.floor(bytes) then return end
+        if not crc:match("^%x%x%x%x%x%x%x%x$") then return end
+        state.track_submit_done[raceId] = true
+        state.track_assemblies = state.track_assemblies or {}
+        state.track_assemblies[raceId] = {
+            pid = playerID, parts = nParts, crc = crc, bytes = bytes,
+            chunks = {}, received = 0, textBytes = 0, deadline = os.time() + 10,
+        }
+        return
+    end
+    if head == "C|" then
+        local rid, rawIdx, lines = data:match("^C|([^|]*)|([^|]*)|(.*)$")
+        if not rid or rid ~= raceId then return end
+        local entry = state.track_assemblies and state.track_assemblies[raceId]
+        if not entry or entry.pid ~= playerID then return end
+        if os.time() > (entry.deadline or 0) then
+            state.track_assemblies[raceId] = nil
+            return
+        end
+        local idx = tonumber(rawIdx)
+        if not idx or idx < 0 or idx >= entry.parts or idx ~= math.floor(idx) then return end
+        if entry.chunks[idx + 1] ~= nil then return end
+        if type(lines) ~= "string" or #lines > 16384 then return end
+        entry.textBytes = entry.textBytes + #lines
+        if entry.textBytes > 600000 then
+            state.track_assemblies[raceId] = nil
+            return
+        end
+        entry.chunks[idx + 1] = lines
+        entry.received = entry.received + 1
+        if entry.received < entry.parts then return end
+        state.track_assemblies[raceId] = nil
+        local joined = table.concat(entry.chunks, "~")
+        local tokens = KE_TRACK.split(joined, "~")
+        local canonical = table.concat(tokens, "\n") .. "\n"
+        if #canonical ~= entry.bytes then return end
+        if KE_TRACK.crcHex(canonical) ~= entry.crc then return end
+        local parsed = KE_TRACK.parse(canonical, { allowBlankContext = true })
+        if not parsed then return end
+        if parsed.format ~= fmt then return end
+        if fmt == "rally" and state.rally_surface and parsed.surface ~= state.rally_surface then
+            return
+        end
+        local ctx = KE_TRACK.currentMap()
+        if not ctx or ctx.algo ~= "ke-route-v1" then return end
+        local outText = KE_TRACK.formatCanonical(parsed, raceId, ctx)
+        local dir = KE_TRACK.ensurePendingDir()
+        local path = dir .. "/" .. raceId .. ".trk"
+        if not KE_TRACK.atomicWrite(path, outText) then return end
+        local recordParsed = {
+            id = 0, format = parsed.format, surface = parsed.surface, algo = ctx.algo,
+            start = parsed.start, finish = parsed.finish, radius = parsed.radius,
+            length = parsed.length, name = parsed.name, client_build = parsed.client_build,
+        }
+        local record = KE_TRACK.makeRecord(recordParsed, outText, 0, "submit", raceId)
+        if record then
+            local cur = state.current_track
+            if cur and cur.race_id == raceId and cur.source == "library" then
+                -- Library track stays the shared geometry for late joiners/final.
+            else
+                state.current_track = record
+            end
+        end
+        return
+    end
+end
+
+function KE_TRACK.tick()
+    if not state.track_assemblies then return end
+    local now = os.time()
+    for raceId, entry in pairs(state.track_assemblies) do
+        if now > (entry.deadline or 0) then state.track_assemblies[raceId] = nil end
+    end
+end
+
+function ke_onTrackSubmit(playerID, data)
+    local ok, err = pcall(KE_TRACK.onSubmit, playerID, data)
+    if not ok then
+        print("[KunetskaEvents] track submit ignored: " .. tostring(err))
+    end
+end
+
 function ke_onPlayerJoin(playerID)
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     logEvent("player_join", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(joinName)))
@@ -2147,6 +2895,7 @@ addCountdownParticipant = function(playerID)
     sendModuleFlags(playerID)
     sendRallySurface(playerID)
     MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
+    if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(playerID, state.race_id) end
     MP.TriggerClientEvent(playerID, "ke_prepare", payload)
     state.prepare_payloads[playerID] = payload
     writeStateJson()
@@ -2340,6 +3089,7 @@ startPendingReadyRace = function()
         MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(state.car_model, state.car_config, pending.cdSec))
         sendLanguage(pid)
         MP.TriggerClientEvent(pid, "ke_race_format", state.race_format or "sprint")
+        if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         state.prepare_payloads[pid] = payload
         slotIdx = slotIdx + 1
@@ -2542,6 +3292,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     if state.race_format == "rally" or state.race_format == "ring" then state.checkpoints_enabled = true
     elseif state.race_format == "drag" then state.checkpoints_enabled = false end
     newRaceId()
+    if KE_TRACK and KE_TRACK.beginRace then KE_TRACK.beginRace(opts) end
     state.car_model = model
     state.car_name = name
     state.car_config = cfg
@@ -2594,6 +3345,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
 end
 
 local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride)
+    loadSettings()
     if duelState.active then
         broadcast(T("Сейчас идёт дуэль 1x1 — дождитесь её окончания.", "A 1x1 duel is running — wait for it to end."))
         return false
@@ -2614,6 +3366,16 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     local configuredFormat = formatOverride or state.configured_format or state.race_format or "sprint"
     local wantDerby = (derby == true) or (derby == nil and configuredFormat == "derby")
     state.race_format = configuredFormat
+    if not wantDerby and not skipFormatPick and KE_TRACK and KE_TRACK.selectForRace then
+        local selection = KE_TRACK.selectForRace(configuredFormat)
+        if selection then
+            local startInfo = KE_TRACK.applySelection(selection, configuredFormat)
+            local started = launchRaceWithStart(allowRepair, nil, startInfo, false,
+                { raceFormat = configuredFormat })
+            if not started then state.pending_library_track = nil end
+            return started
+        end
+    end
     if not wantDerby and not skipFormatPick then
         local order = pickOrder(players, state.race_selection)
         local pid = order[1]
@@ -3148,6 +3910,7 @@ local function stopRace(reason, reasonCode)
     state.map_vote_pending = nil
     if closeProposal then closeProposal(nil, true) end
     state.heat_final = nil
+    if KE_TRACK and KE_TRACK.clearRace then KE_TRACK.clearRace() end
     state.participants = {}
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.prepare_payloads = {}
@@ -7406,6 +8169,7 @@ function ke_onTick(playerID)
     local callerPid = tonumber(playerID)
     if callerPid and callerPid > 0 then return end
     tickCounter = tickCounter + 1
+    if KE_TRACK and KE_TRACK.tick then KE_TRACK.tick() end
     if state.pending_powerup_mode and not powerupModeLocked() then
         local pendingMode = state.pending_powerup_mode
         state.pending_powerup_mode = nil
@@ -7696,6 +8460,7 @@ function ke_onTick(playerID)
                         -- Empty roulette data forces an immediate car spawn.
                         sendModuleFlags(pid)
                         MP.TriggerClientEvent(pid, "ke_roulette", "||0")
+                        if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
                         MP.TriggerClientEvent(pid, "ke_prepare", payload)
                         MP.SendChatMessage(pid, T("[Кунецка] Поздний старт: машина выдана, поехали через 2 сек!", "[Kunetska] Late start: car granted, go in 2 sec!"))
                     end
@@ -7760,6 +8525,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_ability_state_req", "ke_onAbilityStateReq")
     MP.RegisterEvent("ke_use_ability", "ke_onUseAbility")
     MP.RegisterEvent("ke_ready", "ke_onReady")
+    MP.RegisterEvent("ke_track_submit", "ke_onTrackSubmit")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     if moduleFlags.powerups then
         MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")

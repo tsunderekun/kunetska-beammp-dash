@@ -117,6 +117,14 @@ While the vote is active, the HUD shows a `KunetskaMapVote` window (event `ke_ma
 
 During a race the HUD shows a class ability bar (3–5 square slots) at the bottom between chat and the speedometer: an SVG icon, the `Alt+1…Alt+5` hotkey, a remaining-cooldown overlay and a tooltip with name/description. Clicking a slot calls `ke_use_ability(slot)`; `Alt+1…Alt+5` are bound to the `Kunetska Ability 1..5` actions in `keyboard_kunetska.diff`/`kunetska.json` (rebindable in controls). The server sends `ke_ability_roster` (`class|id:cooldown:remaining|...` or `off`) on `GO`, on `ke_ability_state_req` and after use; the client sends `ke_ability_state_req` when the HUD mounts and the race phase begins. `ke_ability_effect` (`nitro`/`shield`/`trampoline`) applies the local effect to the caster (`trampoline` launches the car at 25°), `ke_ability_denied` shows the denial reason, and `ke_target_debuff`/`ke_freeze_temp` apply effects to the target. The dashboard track mode switches between spheres and abilities: sphere modes restore client pickup generation/collection and hardcore distance debuffs, while abilities mode has no spheres. Pickups on the road and in free roam are drawn as pictograms — a round dark plaque with a coloured neon glyph of the effect and a ground pad — instead of the old translucent spheres. Free-roam "Pranks" remain separate.
 
+## Track cache
+
+The server can send a ready race track with the `ke_track` event before `ke_prepare`: an `H` header and `C` chunks with `.trk` v1 lines joined by `~`, CRC32 and a limit of 64×16 KiB. The client assembles chunks by `race_id`, checks CRC, size and format, and applies `P`, `CP`, `START`, `FINISH`, `RADIUS`, `LENGTH` without `routePlanner` (route, checkpoints, grid, spheres, bot, recovery, off-route and ring laps keep working as usual). For `ring`, start and finish come from the record and are not shifted.
+
+Before applying, the client checks the map (`getMissionFilename`), format, rally surface, radius and start/finish coordinates from `ke_prepare`. On a mismatch, bad CRC, incomplete chunks or an unknown algorithm the cache is silently dropped and the route is built locally as before.
+
+In `collect` and after a local fallback in `prefer_library`/`random`, the client sends `ke_track_submit` once per race (an `H|race_id|parts|crc32|bytes` header and `C` chunks) with `P` resampled to ~8 m and `CP` checkpoints. The server substitutes the map and `ALGO`; in `off` mode no `ke_track` arrives and nothing is submitted. Old servers and clients keep working: without `ke_track` the route is built locally. The `.trk` format and modes are in [contracts/track-cache.md](../contracts/track-cache.md).
+
 ## Sounds and notifications
 
 The `ke_*.wav` sounds live in `art/sound/`. If a file is missing, the mod falls back to a built-in sound. On-screen messages and markers are drawn in the HUD.
