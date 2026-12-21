@@ -1594,3 +1594,68 @@
   .p0-calendar-time-row { grid-template-columns: 1fr; }
   .p0-calendar-actions .btn { flex: 1 1 auto; }
 }
+
+/* Mobile operator screens: touch targets and single-column controls --------- */
+@media (max-width: 900px) {
+  .p0-field .input-field,
+  .p0-field--sm .input-field,
+  .p0-users .input-field,
+  .p0-toolbar .input-field,
+  .p0-toolbar .p0-select { min-height: 44px; }
+
+  .p0-inline-form .btn,
+  .p0-toolbar .btn,
+  .p0-actions .btn,
+  .p0-live-players .btn,
+  .p0-ban-presets .btn,
+  .race-preset-save .btn,
+  .race-preset-actions .btn,
+  .p0-calendar-actions .btn,
+  .p0-calendar-submit { min-height: 44px; }
+
+  .ev-mods-language { align-items: stretch; }
+  .ev-mods-language .ev-field { flex: 1 1 100%; width: 100%; max-width: 100%; }
+  .ev-mods-language select { width: 100%; min-height: 44px; }
+
+  #pane-events .ev-preset-card { min-height: 44px; }
+  #pane-events .ev-rule > summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 0;
+    min-height: 44px;
+  }
+  #pane-events .ev-check { min-height: 32px; }
+  #pane-events .card-title > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+
+  .p0-live-players .p0-user-actions { margin-left: 0; }
+  .status-log-panel .panel-sub { overflow-wrap: anywhere; }
+  .restart-countdown {
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--mobile-quicknav-height, 56px) + env(safe-area-inset-bottom, 0px) + 8px);
+    min-width: 0;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  #pane-events .ev-preset-cards { grid-template-columns: 1fr; }
+  #pane-events .ev-inline-row { align-items: stretch; }
+  #pane-events .race-preset-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  #pane-events .race-preset-actions .btn { width: 100%; }
+  #pane-events .ev-action-buttons { flex-direction: column; align-items: stretch; }
+  #pane-events .ev-action-buttons .btn { width: 100%; }
+  #pane-events .ev-mini-actions { flex-direction: column; align-items: stretch; }
+  #pane-events .ev-mini-actions .btn { width: 100%; }
+  #pane-events .ev-mods-language { flex-direction: column; }
+  #pane-status .p0-ban-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #pane-status .p0-ban-presets .btn { width: 100%; }
+}

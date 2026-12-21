@@ -1083,5 +1083,10 @@
   "Авто-старт: вкл": "Inicio automático: sí",
   "Авто-старт: выкл": "Inicio automático: no",
   "Авто-старт включён.": "Inicio automático activado.",
-  "Авто-старт выключен.": "Inicio automático desactivado."
+  "Авто-старт выключен.": "Inicio automático desactivado.",
+  "Логи": "Registros",
+  "Ещё": "Más",
+  "Закрыть меню": "Cerrar menú",
+  "Быстрая навигация": "Navegación rápida",
+  "Ещё — все разделы": "Más — todas las secciones"
 }

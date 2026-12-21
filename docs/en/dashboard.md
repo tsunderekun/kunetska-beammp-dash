@@ -150,7 +150,9 @@ The radar tab stores speed cameras and records. A crash kill-feed and statistics
 
 ## Mobile version
 
-On a narrow screen the sidebar moves off the edge and a top bar appears. Tables and forms reflow for the phone.
+At 900px and below the sidebar moves off-screen and opens from the top menu button or the bottom “More” button. A fixed top bar shows the section name and server status, and a bottom quick nav offers Status, Races, Logs and More; the active tab stays highlighted when a section is picked from the drawer too. The bottom nav respects `env(safe-area-inset-bottom)`, content gets bottom padding, and toasts and the restart banner sit above it.
+
+Status collapses to one column: the status rail, metrics and player list wrap, and long addresses and names break inside their cards. Races stack settings and rules in one column, preset cards and the vehicle pool go one per row, and action buttons stay at least 44px. Logs fill the height between the top bar and the bottom nav, long lines wrap inside the terminal, and the command field and send button stay reachable. Inputs and selects use 16px text so iOS does not zoom the page, modals are constrained to the viewport and scroll inside. Tables turn into cards or scroll inside their own container on narrow screens.
 
 The sidebar has a RU/EN switch. It translates only the navigation and the page title, and the choice is saved in the browser. Forms, tables, HUD and server messages still stay in Russian.
 

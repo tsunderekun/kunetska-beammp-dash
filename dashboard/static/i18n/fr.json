@@ -1083,5 +1083,10 @@
   "Авто-старт: вкл": "Démarrage auto : oui",
   "Авто-старт: выкл": "Démarrage auto : non",
   "Авто-старт включён.": "Démarrage auto activé.",
-  "Авто-старт выключен.": "Démarrage auto désactivé."
+  "Авто-старт выключен.": "Démarrage auto désactivé.",
+  "Логи": "Journaux",
+  "Ещё": "Plus",
+  "Закрыть меню": "Fermer le menu",
+  "Быстрая навигация": "Navigation rapide",
+  "Ещё — все разделы": "Plus — toutes les sections"
 }

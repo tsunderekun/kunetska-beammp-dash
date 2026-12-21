@@ -1083,5 +1083,10 @@
   "Авто-старт: вкл": "Auto-Start: an",
   "Авто-старт: выкл": "Auto-Start: aus",
   "Авто-старт включён.": "Auto-Start aktiviert.",
-  "Авто-старт выключен.": "Auto-Start deaktiviert."
+  "Авто-старт выключен.": "Auto-Start deaktiviert.",
+  "Логи": "Logs",
+  "Ещё": "Mehr",
+  "Закрыть меню": "Menü schließen",
+  "Быстрая навигация": "Schnellnavigation",
+  "Ещё — все разделы": "Mehr — alle Bereiche"
 }

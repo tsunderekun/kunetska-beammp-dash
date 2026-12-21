@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>BeamMP Server Control Panel</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/p0.css') }}">
@@ -26,6 +26,8 @@
       --warning: #f59e0b;
       --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       --mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+      --mobile-quicknav-height: 56px;
+      --mobile-topbar-height: 61px;
     }
 
     /* STRICT GRAPHITE NO-ROUNDING RULES */
@@ -1926,6 +1928,7 @@
 
     /* ===== Mobile shell ===== */
     .mobile-topbar { display: none; }
+    .mobile-quicknav { display: none; }
 
     .sidebar-scrim {
       position: fixed;
@@ -1946,6 +1949,7 @@
       body {
         display: block;
         overflow-x: hidden;
+        overflow-x: clip;
       }
       .app-layout {
         display: block;
@@ -1962,7 +1966,7 @@
         top: 0;
         z-index: 90;
         margin: -12px -12px 12px;
-        padding: 8px 12px;
+        padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
         background: rgba(17, 19, 23, 0.96);
         border-bottom: 1px solid var(--card-border);
         backdrop-filter: blur(6px);
@@ -2003,6 +2007,8 @@
         width: min(86vw, 320px);
         height: 100vh;
         height: 100dvh;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
         transform: translateX(-100%);
         transition: transform 0.22s ease;
         z-index: 1200;
@@ -2056,6 +2062,7 @@
         min-height: 100dvh;
         overflow: visible;
         padding: 12px;
+        padding-bottom: calc(var(--mobile-quicknav-height) + env(safe-area-inset-bottom, 0px) + 24px);
         width: 100%;
       }
 
@@ -2065,35 +2072,58 @@
       .hero-stats-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 
       .status-rail { grid-template-columns: 1fr; }
+      #pane-status { min-width: 0; }
+      #pane-status > * { min-width: 0; }
       .status-hero { padding: 18px; }
-      .status-hero-state { font-size: 28px; }
-      .status-hero .btn { width: 100%; margin-top: 6px; }
+      .status-hero-state { font-size: 28px; overflow-wrap: anywhere; }
+      .status-hero-note { overflow-wrap: anywhere; }
+      .status-hero .btn { width: 100%; margin-top: 6px; min-height: 44px; }
+      .status-power-actions .btn { flex: 1 1 100%; }
       .status-tower { padding: 6px 0; }
       .tower-row {
         grid-template-columns: 70px minmax(0, 1fr);
         padding: 10px 18px;
       }
       .tower-note { grid-column: 2; text-align: left; }
+      .status-log-panel { min-width: 0; }
+      .status-log-panel .panel-head { align-items: flex-start; }
+      .status-log-panel .log-tools { width: 100%; }
+      #statusLogPreview.terminal.compact { height: 200px; max-width: 100%; overflow-x: hidden; }
 
-      #pane-logs.active { height: auto; }
-      .logs-layout { height: auto; }
-      .terminal.fill { flex: none; height: 56vh; min-height: 260px; }
-      .logs-composer {
-        position: sticky;
-        bottom: 0;
-        background: var(--bg);
-        padding: 10px 0 4px;
+      /* Logs fill the viewport between the top bar and the quick nav. */
+      #pane-logs.active {
+        height: calc(100dvh - var(--mobile-topbar-height) - var(--mobile-quicknav-height) - 36px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        min-height: 360px;
       }
+      .logs-layout { height: 100%; min-height: 0; }
+      .logs-head { gap: 8px 12px; padding-bottom: 8px; }
+      .terminal.fill { flex: 1 1 auto; height: auto; min-height: 160px; overflow-x: hidden; }
+      .logs-composer {
+        position: static;
+        background: transparent;
+        padding: 10px 0 0;
+      }
+      .logs-composer .input-field { flex: 1 1 auto; min-width: 0; min-height: 44px; }
+      .logs-composer .btn { flex: 0 0 auto; min-height: 44px; }
+      .log-tools { flex-wrap: wrap; align-items: center; gap: 8px; }
+      .log-tools .btn { min-height: 44px; }
+      .log-check { min-height: 44px; }
       .log-search-wrap { flex: 1 1 100%; width: 100%; }
-      .log-search { width: 100%; font-size: 16px; }
+      .log-search { width: 100%; font-size: 16px; min-height: 44px; }
+      .log-search-reset { min-height: 44px; padding: 0 10px; }
       #chatInput,
-      #consoleCmdInput { font-size: 16px; }
+      #consoleCmdInput { font-size: 16px; min-height: 44px; }
       .log-search-status { font-size: 11px; }
       .logs-title-row .panel-title { font-size: 15px; }
       .terminal { font-size: 12px; line-height: 1.55; }
+      .log-line { overflow-wrap: anywhere; }
       .log-state { font-size: 13px; }
 
-      .chat-feed { height: 52vh; min-height: 240px; }
+      .chat-feed { height: 52vh; min-height: 240px; overflow-x: hidden; }
+      .chat-compose-row { align-items: stretch; }
+      .chat-compose-row .input-field { min-width: 0; min-height: 44px; }
+      .chat-compose-row .btn { min-height: 44px; }
+      .chat-presets .btn { min-height: 44px; }
 
       .time-hero {
         padding: 16px;
@@ -2115,8 +2145,9 @@
       #modSearch { width: 100% !important; max-width: 100%; }
 
       .table-container {
-        -webkit-overflow-scrolling: touch;
+        width: 100%;
         max-width: 100%;
+        -webkit-overflow-scrolling: touch;
         overscroll-behavior-x: contain;
       }
       .table-container table { min-width: 560px; }
@@ -2124,8 +2155,15 @@
       #pane-mods .table-container table { min-width: 900px; }
       #pane-server-mods .table-container table { min-width: 820px; }
 
+      #pane-events { min-width: 0; }
+      #pane-events > * { min-width: 0; }
       .ev-settings-grid { grid-template-columns: 1fr; }
-      .ev-action-group--stop {
+      #pane-events .ev-rule-body { max-width: none; }
+      #pane-events .ev-class-chip { min-height: 44px; padding: 8px 12px; }
+      #pane-events .ev-action-bar .btn,
+      #pane-events .ev-mini-actions .btn { min-height: 44px; }
+      #pane-events .ev-power-select { width: 100%; min-height: 44px; }
+      #pane-events .ev-action-group--stop {
         margin-left: 0;
         padding-left: 0;
         padding-top: 12px;
@@ -2134,12 +2172,69 @@
         width: 100%;
       }
 
+      /* Bottom quick navigation: Status / Races / Logs / More. */
+      .mobile-quicknav {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        align-items: stretch;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 95;
+        height: calc(var(--mobile-quicknav-height) + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: rgba(17, 19, 23, 0.98);
+        border-top: 1px solid var(--card-border);
+        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+      }
+      .mobile-quicknav-btn {
+        -webkit-appearance: none;
+        appearance: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        min-width: 0;
+        min-height: 56px;
+        padding: 6px 4px;
+        border: 0;
+        border-top: 2px solid transparent;
+        background: transparent;
+        color: var(--text-muted);
+        font-family: var(--font);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.1;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .mobile-quicknav-btn .icon { width: 20px; height: 20px; }
+      .mobile-quicknav-btn:hover { color: #ffffff; background: var(--surface-hover); }
+      .mobile-quicknav-btn.active {
+        color: #ffffff;
+        background: #1c1f28;
+        border-top-color: var(--accent);
+        font-weight: 700;
+      }
+      .mobile-quicknav-btn:focus-visible {
+        outline: 2px solid #60a5fa;
+        outline-offset: -3px;
+      }
+      .mobile-quicknav-btn[aria-current] { color: #ffffff; }
+      body.drawer-open .mobile-quicknav { visibility: hidden; }
+
       /* Comfortable touch targets. */
-      .btn { min-height: 40px; }
-      .btn-sm { min-height: 36px; }
+      .btn,
+      .btn.btn-primary,
+      .btn.btn-secondary,
+      .btn.btn-ghost,
+      .btn.btn-danger-ghost,
+      .btn-sm { min-height: 44px; }
       .nav-item { min-height: 44px; }
-      .filter-btn { min-height: 40px; }
-      .input-field { min-height: 40px; }
+      .filter-btn { min-height: 44px; }
+      .input-field { min-height: 44px; }
       .custom-check { width: 18px; height: 18px; }
       .sidebar-toggle-btn,
       .sidebar.collapsed .sidebar-toggle-btn {
@@ -2158,12 +2253,33 @@
       .tower-note { font-size: 11px; }
       .chat-compose-row { flex-direction: column; }
       .chat-compose-row .btn { width: 100%; }
+      .logs-composer { flex-direction: column; align-items: stretch; }
+      .logs-composer .btn { width: 100%; }
       .ev-phase { padding: 14px; gap: 12px; }
       .ev-phase-timer-wrap { align-items: flex-start; min-width: 0; }
       .ev-phase-timer { font-size: 24px; }
       .ev-info-grid { grid-template-columns: 1fr; }
       .ev-field { flex-direction: column; align-items: stretch; gap: 6px; }
       .ev-field .input-field { width: 100%; max-width: none; }
+      /* Inline width/size styles on rule fields must not keep controls tiny. */
+      #pane-events .ev-field .input-field,
+      #pane-events .ev-field select,
+      #pane-events .ev-field textarea,
+      #pane-events .ev-inline-row .input-field {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0;
+        box-sizing: border-box;
+      }
+      #pane-events .ev-inline-row > .ev-field,
+      #pane-events .ev-inline-row > .btn,
+      #pane-events .ev-inline-row > .input-field {
+        flex: 1 1 100%;
+        width: 100% !important;
+      }
+      #pane-events .ev-mods-language .ev-field { width: 100%; }
+      #pane-events .ev-pool-filters { flex-direction: column; align-items: stretch; }
+      #pane-events .ev-pool-card { min-height: 44px; }
       .time-step-btn-group { flex-wrap: wrap; justify-content: flex-end; }
       .card-title > div { width: 100%; }
       .log-tools { width: 100%; justify-content: flex-start; }
@@ -2199,7 +2315,7 @@
       }
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 900px) {
       /* iOS zooms the page when a focused control is below 16px. */
       .input-field,
       select,
@@ -2296,6 +2412,46 @@
     .toast-error { border-left: 4px solid var(--danger); }
     .toast-info { border-left: 4px solid var(--accent); }
     .toast-warning { border-left: 4px solid #fbbf24; }
+
+    @media (max-width: 900px) {
+      /* Dialogs stay inside the phone viewport and scroll internally. */
+      .modal-overlay { padding: 12px; }
+      .modal-card {
+        max-width: calc(100vw - 24px);
+        max-height: calc(100dvh - 24px);
+      }
+      .modal-header {
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 12px 14px;
+      }
+      .modal-body {
+        padding: 14px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .modal-footer {
+        flex-wrap: wrap;
+        padding: 10px 14px;
+      }
+      .modal-footer .btn { flex: 1 1 auto; min-height: 44px; }
+      #destructiveConfirmModal .modal-card { max-width: calc(100vw - 24px) !important; }
+      #pluginEditorModal .modal-body > div { flex-wrap: wrap; gap: 8px; }
+      #pluginEditorModal #modalFileSelect { width: 100% !important; }
+      #pluginEditorModal #modalEditorContent {
+        height: 46dvh !important;
+        min-height: 200px;
+        font-size: 16px !important;
+      }
+
+      /* Toasts and the restart banner sit above the quick nav. */
+      #toast-container {
+        left: 12px;
+        right: 12px;
+        bottom: calc(var(--mobile-quicknav-height) + env(safe-area-inset-bottom, 0px) + 12px);
+        align-items: stretch;
+      }
+      .toast { max-width: none; width: 100%; }
+    }
 
     @media (prefers-reduced-motion: reduce) {
       .sidebar,
@@ -3573,25 +3729,25 @@
           </div>
 
           <div style="margin-bottom:18px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 8px; margin-bottom:8px;">
               <strong style="font-size:13px;">Модовые машины с сервера</strong>
-              <div style="display:flex; gap:6px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button class="btn btn-sm" onclick="toggleAllModsPool(true, true)">Только легковые моды</button>
                 <button class="btn btn-sm" onclick="toggleAllModsPool(false, false)">Снять все моды</button>
               </div>
             </div>
-            <div id="ev-mods-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap:8px;"></div>
+            <div id="ev-mods-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap:8px;"></div>
           </div>
 
           <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 8px; margin-bottom:8px;">
               <strong style="font-size:13px;">Стоковые машины BeamNG (курируемый список)</strong>
-              <div style="display:flex; gap:6px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button class="btn btn-sm" onclick="toggleAllVanillaPool(true)">Выбрать все стоковые</button>
                 <button class="btn btn-sm" onclick="toggleAllVanillaPool(false)">Снять все стоковые</button>
               </div>
             </div>
-            <div id="ev-vanilla-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:8px;"></div>
+            <div id="ev-vanilla-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap:8px;"></div>
           </div>
         </div>
       </section>
@@ -4358,6 +4514,26 @@
           <div class="p0-note" id="p0-audit-note" hidden></div>
         </div>
       </section>
+
+      <!-- Quick navigation: primary operator screens on a phone. -->
+      <nav class="mobile-quicknav" id="mobileQuickNav" aria-label="Быстрая навигация">
+        <button type="button" class="mobile-quicknav-btn active" data-quick-tab="status" aria-label="Статус сервера" aria-current="page" onclick="switchNavTab('status')">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9"></rect><rect x="14" y="3" width="7" height="5"></rect><rect x="14" y="12" width="7" height="9"></rect><rect x="3" y="16" width="7" height="5"></rect></svg>
+          <span>Статус</span>
+        </button>
+        <button type="button" class="mobile-quicknav-btn" data-quick-tab="events" aria-label="Заезды" onclick="switchNavTab('events')">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>
+          <span>Заезды</span>
+        </button>
+        <button type="button" class="mobile-quicknav-btn" data-quick-tab="logs" aria-label="Консоль и логи" onclick="switchNavTab('logs')">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+          <span>Логи</span>
+        </button>
+        <button type="button" class="mobile-quicknav-btn mobile-quicknav-more" id="mobileQuicknavMore" aria-label="Ещё — все разделы" aria-controls="mainSidebar" aria-expanded="false" onclick="toggleMobileSidebar()">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>
+          <span>Ещё</span>
+        </button>
+      </nav>
     </main>
   </div>
 
@@ -4704,6 +4880,7 @@
        if (tabId === 'modules' && window.P0) { window.P0.onShowModules(); }
 
       updateMobileTopbarTitle(tabId);
+      updateMobileQuickNav(tabId);
 
       // On a phone the drawer should get out of the way after choosing a tab.
       closeMobileSidebar();
@@ -4717,6 +4894,28 @@
       const nav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
       const label = nav ? nav.querySelector('span[data-i18n]') : null;
       el.textContent = label ? label.textContent.trim() : 'BeamMP Control';
+    }
+
+    // Keep the bottom quick nav in step with the active tab, whichever tab was
+    // chosen (quick nav, drawer or a button inside a screen). "More" is marked
+    // when the current screen lives only in the drawer.
+    function updateMobileQuickNav(tabId) {
+      const nav = document.getElementById('mobileQuickNav');
+      if (!nav) return;
+      const quickTabs = Array.from(nav.querySelectorAll('.mobile-quicknav-btn[data-quick-tab]'));
+      quickTabs.forEach(el => {
+        const isActive = el.dataset.quickTab === tabId;
+        el.classList.toggle('active', isActive);
+        if (isActive) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      });
+      const more = document.getElementById('mobileQuicknavMore');
+      if (more) {
+        const isOther = !quickTabs.some(el => el.dataset.quickTab === tabId);
+        more.classList.toggle('active', isOther);
+        if (isOther) more.setAttribute('aria-current', 'true');
+        else more.removeAttribute('aria-current');
+      }
     }
 
     // Roving tabindex + arrow-key navigation for the sidebar tablist.
@@ -9172,10 +9371,34 @@
 
     let drawerLastFocus = null;
 
+    // Translate JS-written labels without waiting for the DOM observer, which
+    // does not watch attribute changes.
+    function mobileLabel(text) {
+      return (window.ki18n && typeof window.ki18n.t === 'function') ? window.ki18n.t(text) : text;
+    }
+
+    function refreshMobileChrome() {
+      updateMobileQuickNav(activeTab);
+      updateMobileTopbarTitle(activeTab);
+      const sb = document.getElementById('mainSidebar');
+      const open = !!(sb && sb.classList.contains('mobile-open'));
+      const closeLabel = mobileLabel(open ? 'Закрыть меню' : 'Открыть меню');
+      const menuBtn = document.getElementById('mobileMenuBtn');
+      if (menuBtn) menuBtn.setAttribute('aria-label', closeLabel);
+      const moreBtn = document.getElementById('mobileQuicknavMore');
+      if (moreBtn) {
+        moreBtn.setAttribute('aria-label', open ? mobileLabel('Закрыть меню') : mobileLabel('Ещё — все разделы'));
+        moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+      const quickNav = document.getElementById('mobileQuickNav');
+      if (quickNav) quickNav.setAttribute('aria-label', mobileLabel('Быстрая навигация'));
+    }
+
     function setMobileSidebar(open) {
       const sb = document.getElementById('mainSidebar');
       const scrim = document.getElementById('sidebarScrim');
       const btn = document.getElementById('mobileMenuBtn');
+      const moreBtn = document.getElementById('mobileQuicknavMore');
       const content = document.querySelector('.content-area');
       if (!sb) return;
       const shouldOpen = !!open && isMobileViewport();
@@ -9186,7 +9409,11 @@
       document.body.classList.toggle('drawer-open', shouldOpen);
       if (btn) {
         btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
-        btn.setAttribute('aria-label', shouldOpen ? 'Закрыть меню' : 'Открыть меню');
+        btn.setAttribute('aria-label', mobileLabel(shouldOpen ? 'Закрыть меню' : 'Открыть меню'));
+      }
+      if (moreBtn) {
+        moreBtn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+        moreBtn.setAttribute('aria-label', mobileLabel(shouldOpen ? 'Закрыть меню' : 'Ещё — все разделы'));
       }
       if (isMobileViewport()) {
         // A closed drawer must leave the tab order; an open one owns focus.
@@ -9245,6 +9472,7 @@
       }
       // Apply the closed-drawer inert state before the first Tab press.
       setMobileSidebar(false);
+      updateMobileQuickNav(activeTab);
     })();
 
     let mobileLayoutActive = isMobileViewport();
@@ -9467,6 +9695,7 @@
       if (lastSyncDiff) renderSyncDiff(lastSyncDiff);
       if (window.applyTranslations) window.applyTranslations(document.body);
       updateMobileTopbarTitle(activeTab);
+      refreshMobileChrome();
     });
 
     // Initial load
