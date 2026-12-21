@@ -795,6 +795,14 @@ report("fallback_submits_valid_trk_once",
     tostring(okFb), tostring(hCount), tostring(submitHeader and submitHeader[3]),
     tostring(submitText and #submitText), tostring(parsedSubmit ~= nil), pCount, cpLines, tostring(pOk)))
 
+-- The server repeats the parts=0 context header before a recovery prepare;
+-- the same race must still submit only once.
+send_none("race-fallback", "sprint", "asphalt")
+doPrepare("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
+report("fallback_recovery_header_no_duplicate_submit",
+  countSent("ke_track_submit") == 0,
+  "submit events=" .. tostring(countSent("ke_track_submit")))
+
 -- Recovery prepare in the same race must not re-submit the same race id.
 doPrepare("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
 report("fallback_recovery_no_duplicate_submit",
@@ -847,6 +855,36 @@ report("stale_cache_not_reused_in_new_race",
     and staleHeader ~= nil and staleHeader[2] == "race-new-context",
   string.format("cached=%s planner=%d header=%s", tostring(cachedUsed), routePlannerCalls,
     tostring(staleHeader and staleHeader[2])))
+
+-- ---------------------------------------------------------------------------
+-- 7b. A prepare without a fresh ke_track header (generate mode / lost stop)
+--     drops the old context: no stale cache and no ke_track_submit.
+-- ---------------------------------------------------------------------------
+resetAll()
+lineRoad(0, -100, 0, 1100, 25)
+send_track("race-old-cached", 5, "sprint", "asphalt", sprintText)
+local okOldCached = doPrepare("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
+local oldCachedUsed = okOldCached and routePlannerCalls == 0
+clearCounts()
+sent = {}
+local okNoHeader, errNoHeader = doPrepare("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
+report("prepare_without_header_clears_context_no_submit",
+  oldCachedUsed and okNoHeader and routePlannerCalls > 0 and builderCalls.cp > 0
+    and countSent("ke_track_submit") == 0 and M._track.race_id == nil,
+  string.format("cached=%s err=%s planner=%d submit=%d race=%s", tostring(oldCachedUsed),
+    tostring(errNoHeader), routePlannerCalls, countSent("ke_track_submit"),
+    tostring(M._track.race_id)))
+
+-- A malformed header never creates a submit context either.
+resetAll()
+lineRoad(0, -100, 0, 1100, 25)
+M.ke_track("H|race-bad-header|0|sprint|asphalt|ke-route-v1|0|00000000")
+local okBadHeader = doPrepare("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
+report("malformed_context_header_no_submit",
+  okBadHeader and routePlannerCalls > 0 and countSent("ke_track_submit") == 0
+    and M._track.race_id == nil,
+  string.format("ok=%s planner=%d submit=%d race=%s", tostring(okBadHeader),
+    routePlannerCalls, countSent("ke_track_submit"), tostring(M._track.race_id)))
 
 -- ---------------------------------------------------------------------------
 -- 8. Multi-chunk submit for a long route; every chunk <= 16 KiB.

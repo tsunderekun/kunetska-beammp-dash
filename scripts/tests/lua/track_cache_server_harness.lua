@@ -359,7 +359,7 @@ write_index({
 })
 
 set_world({ 0, 1 })
-set_format("sprint", { random_start = true }) -- no tracks_mode => default prefer_library
+set_format("sprint", { random_start = true }) -- no tracks_mode => default library, tracks_max=25
 events = {}
 sent = {}
 os.remove(runtime .. "track_used.txt")
@@ -369,25 +369,26 @@ local libPrep1 = last_prepare_index(1)
 local t0, h0 = track_before_prepare(0, libPrep0, state_race_id(), 10, "sprint", "asphalt")
 local t1, h1 = track_before_prepare(1, libPrep1, state_race_id(), 10, "sprint", "asphalt")
 local libParts0 = prepare_parts(0)
-report("prefer_library_no_pickers",
+report("library_no_pickers",
   count_events("ke_pick_random_finish") == 0 and count_events("ke_pick_random_start") == 0,
   "finish=" .. count_events("ke_pick_random_finish") .. " start=" .. count_events("ke_pick_random_start"))
-report("prefer_library_track_before_prepare_all",
+report("library_track_before_prepare_all",
   libPrep0 ~= nil and libPrep1 ~= nil and t0 == sprintText and t1 == sprintText
     and h0 and h1 and h0[2] == h1[2] and h0[2] == state_race_id(),
   "prep=" .. tostring(libPrep0) .. "/" .. tostring(libPrep1) .. " h0=" .. tostring(h0 and h0[3]) .. " h1=" .. tostring(h1 and h1[3]))
-report("prefer_library_prepare_finish_start",
+report("library_prepare_finish_start",
   libParts0 ~= nil and tonumber(libParts0[5]) == 0 and tonumber(libParts0[6]) == 400
     and tonumber(libParts0[8]) == 15
     and libParts0[11] == "1" and tonumber(libParts0[12]) == 0
     and tonumber(libParts0[13]) == 0 and tonumber(libParts0[14]) == 0,
   libParts0 and table.concat({ libParts0[5], libParts0[6], libParts0[8], libParts0[11], libParts0[12], libParts0[13], libParts0[14] }, "|") or "nil")
-report("prefer_library_track_used",
+report("library_track_used",
   read_used() == "10|" .. state_race_id() .. "|" .. tostring(fake_now) .. "\n",
   read_used() .. " expected=" .. "10|" .. state_race_id() .. "|" .. tostring(fake_now))
-report("prefer_library_finish_point_saved",
+report("library_finish_point_saved",
   read_file("Resources/Server/KunetskaEvents/finish_point.txt"):find("0.00|400.00|0.00|15.0|Favorite sprint", 1, true) ~= nil,
   read_file("Resources/Server/KunetskaEvents/finish_point.txt"))
+report("default_tracks_max_25", KE_TRACK.maxTracks() == 25, tostring(KE_TRACK.maxTracks()))
 
 -- LRU rotation: with no favourites, an unused track (last_used=0) beats a
 -- recently used one.
@@ -402,7 +403,7 @@ os.remove(runtime .. "track_used.txt")
 start_race()
 local lruPrep = last_prepare_index(0)
 local lruText, lruHeader = track_before_prepare(0, lruPrep, state_race_id(), 11, "sprint", "asphalt")
-report("prefer_library_lru_picks_unused",
+report("library_lru_picks_unused",
   lruPrep ~= nil and lruHeader and tonumber(lruHeader[3]) == 11
     and lruText == read_file(runtime .. "tracks/11.trk")
     and read_used() == "11|" .. state_race_id() .. "|" .. tostring(fake_now) .. "\n",
@@ -423,10 +424,23 @@ os.remove(runtime .. "track_used.txt")
 start_race()
 local randPrep = last_prepare_index(0)
 local randText, randHeader = track_before_prepare(0, randPrep, state_race_id(), 20, "sprint", "asphalt")
-report("random_mode_selects_enabled",
+report("legacy_random_selects_enabled_library",
   randPrep ~= nil and randHeader and tonumber(randHeader[3]) == 20 and randText == read_file(runtime .. "tracks/20.trk")
     and count_events("ke_pick_random_start") == 0 and read_used():find("^20|", 1) ~= nil,
   tostring(randHeader and randHeader[3]) .. " used=" .. read_used())
+stop_race()
+
+-- tracks_max clamps to 10..100 (old >100 settings clamp to 100).
+local limText = make_track_text({ id = 21, name = "Limit probe" })
+write_track_file(21, limText)
+write_index({ { id = 21, format = "sprint", surface = "asphalt", favorite = true } })
+set_format("sprint", { random_start = false, mode = "library", max = 500 })
+start_race()
+report("tracks_max_clamps_to_100", KE_TRACK.maxTracks() == 100, tostring(KE_TRACK.maxTracks()))
+stop_race()
+set_format("sprint", { random_start = false, mode = "library", max = 3 })
+start_race()
+report("tracks_max_clamps_to_10", KE_TRACK.maxTracks() == 10, tostring(KE_TRACK.maxTracks()))
 stop_race()
 
 local rallyText = make_track_text({
@@ -440,7 +454,7 @@ write_index({
   { id = 30, format = "rally", surface = "gravel", favorite = true, last = 0, times = 0, name = "Rally gravel" },
   { id = 31, format = "rally", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Rally asphalt" },
 })
-set_format("rally", { random_start = true, mode = "prefer_library" })
+set_format("rally", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
@@ -467,7 +481,7 @@ stop_race()
 write_index({
   { id = 14, format = "ring", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Ring track" },
 })
-set_format("ring", { random_start = true, mode = "prefer_library" })
+set_format("ring", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
@@ -492,7 +506,7 @@ write_track_file(50, dragText)
 write_index({
   { id = 50, format = "drag", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Drag straight" },
 })
-set_format("drag", { random_start = true, mode = "prefer_library" })
+set_format("drag", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
@@ -516,7 +530,7 @@ write_index({
   { id = 61, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Broken" },
   { id = 62, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Wrong map fp" },
 })
-set_format("sprint", { random_start = true, mode = "prefer_library" })
+set_format("sprint", { random_start = true, mode = "library" })
 events = {}
 start_race()
 local fallbackPick = last_event("ke_pick_random_start")
@@ -540,7 +554,7 @@ stop_race()
 
 write_index({ { id = 10, format = "sprint", surface = "asphalt", favorite = true } },
   "bbbbbbbbbbbbbbbb")
-set_format("sprint", { random_start = true, mode = "prefer_library" })
+set_format("sprint", { random_start = true, mode = "library" })
 events = {}
 start_race()
 local indexMismatchPick = last_event("ke_pick_random_start")
@@ -550,15 +564,29 @@ report("index_header_mismatch_falls_back",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 5. collect: library ignored, H parts=0 signal before prepare, submit writes
---    track_pending/<race_id>.trk with context headers; bad/foreign/duplicate
---    submits are ignored.
+-- 5. legacy collect maps to library: an enabled fresh track is used.  When
+--    the bucket has room and nothing usable exists, the server sends the
+--    context header (parts=0) before prepare and accepts a submit.
 -- ---------------------------------------------------------------------------
 write_index({
-  { id = 70, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Collect ignored" },
+  { id = 70, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Legacy library track" },
 })
-write_track_file(70, make_track_text({ id = 70 }))
+local legacyText = make_track_text({ id = 70, name = "Legacy library track" })
+write_track_file(70, legacyText)
 set_format("sprint", { random_start = true, mode = "collect" })
+events = {}
+os.remove(runtime .. "track_used.txt")
+start_race()
+local legacyPrep = last_prepare_index(0)
+local legacyChosen, legacyHeader = track_before_prepare(0, legacyPrep, state_race_id(), 70, "sprint", "asphalt")
+report("legacy_collect_maps_to_library",
+  legacyPrep ~= nil and legacyHeader and tonumber(legacyHeader[3]) == 70
+    and legacyChosen == legacyText and count_events("ke_pick_random_start") == 0,
+  "track=" .. tostring(legacyHeader and legacyHeader[3]) .. " prep=" .. tostring(legacyPrep ~= nil))
+stop_race()
+
+write_index({})
+set_format("sprint", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
@@ -574,7 +602,7 @@ for i = collectPrep and (collectPrep - 1) or 1, 1, -1 do
   if events[i].event == "ke_prepare" and events[i].pid == 0 then break end
 end
 local collectParts = prepare_parts(0)
-report("collect_sends_context_header_only",
+report("library_generation_context_header_only",
   collectPick ~= nil and collectPrep ~= nil and collectHeader ~= nil
     and tonumber(collectHeader[7]) == 0 and collectHeader[2] == state_race_id()
     and not collectHasChunk and collectParts and tonumber(collectParts[12]) == 10
@@ -635,8 +663,36 @@ report("submit_bad_crc_ignored",
   "pending=" .. read_file(pending_path(badRaceId)) .. " phase=" .. state_phase())
 stop_race()
 
+-- Full bucket with no enabled tracks: local fallback, no context header and
+-- any submit is rejected by the limit (no pending file).
+local fullRows = {}
+for i = 1, 10 do
+  fullRows[#fullRows + 1] = {
+    id = 710 + i, format = "sprint", surface = "asphalt",
+    enabled = false, name = "Hidden sprint " .. i,
+  }
+end
+write_index(fullRows)
+set_format("sprint", { random_start = true, mode = "library", max = 10 })
+events = {}
+os.remove(runtime .. "track_used.txt")
+start_race()
+local fullPick = last_event("ke_pick_random_start")
+if fullPick then
+  ke_onSendStart(fullPick.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
+end
+local fullRaceId = state_race_id()
+os.remove(pending_path(fullRaceId))
+submit_text(0, fullRaceId, submitTrack)
+report("library_full_limit_no_enabled_no_context_no_pending",
+  fullPick ~= nil and count_events("ke_prepare") >= 1 and count_events("ke_track") == 0
+    and read_file(pending_path(fullRaceId)) == "",
+  "prepare=" .. count_events("ke_prepare") .. " track=" .. count_events("ke_track")
+    .. " pending=" .. read_file(pending_path(fullRaceId)))
+stop_race()
+
 -- ---------------------------------------------------------------------------
--- 6. off: no ke_track at all, submit ignored (no pending file).
+-- 6. legacy off => generate: no ke_track at all, submit ignored (no pending).
 -- ---------------------------------------------------------------------------
 set_format("sprint", { random_start = true, mode = "off" })
 events = {}
@@ -653,11 +709,11 @@ local offSubmitText = make_track_text({
 })
 os.remove(pending_path(offRaceId))
 submit_text(0, offRaceId, offSubmitText)
-report("off_mode_no_ke_track",
+report("legacy_off_generate_no_ke_track",
   offPick ~= nil and count_events("ke_track") == 0 and count_events("ke_prepare") >= 1
     and read_file(pending_path(offRaceId)) == "",
   "track=" .. count_events("ke_track") .. " pending=" .. read_file(pending_path(offRaceId)))
-report("off_mode_ignores_library",
+report("legacy_off_generate_ignores_library",
   not read_used():find("^10|", 1) and not read_used():find("^70|", 1),
   read_used())
 stop_race()
@@ -671,7 +727,7 @@ write_index({
 })
 local lateText = make_track_text({ id = 80, name = "Late join sprint" })
 write_track_file(80, lateText)
-set_format("sprint", { random_start = true, mode = "prefer_library" })
+set_format("sprint", { random_start = true, mode = "library" })
 set_world({ 0, 1 })
 events = {}
 start_race()
@@ -727,7 +783,7 @@ write_track_file(91, make_track_text({
   route = { { 900, 900, 0 }, { 900, 1100, 0 }, { 900, 1300, 0 } },
 }))
 set_world({ 0, 1, 2, 3 })
-set_format("heat_final", { random_start = true, mode = "prefer_library" })
+set_format("heat_final", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
@@ -782,9 +838,10 @@ report("heat_final_track_used_reported",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 9. Rotation: recent ids are excluded when alternatives exist (favorite only
---    breaks ties among non-recent tracks), and two tracks alternate even when
---    the panel has not refreshed last_used in tracks_index.txt.
+-- 9. Rotation and the per-bucket limit.  Fresh tracks are picked first; when
+--    all candidates are recent and the bucket still has room, no library
+--    track is chosen and the context header parts=0 requests a new one.  With
+--    a full bucket the oldest recent enabled track is rotated.
 -- ---------------------------------------------------------------------------
 write_current_map()
 local rotTextA = make_track_text({
@@ -801,51 +858,113 @@ write_index({
   { id = 110, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Rotate A" },
   { id = 111, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Rotate B" },
 })
-set_format("sprint", { random_start = false, mode = "prefer_library" })
+set_format("sprint", { random_start = false, mode = "library" })
 set_world({ 0, 1 })
-local preferPicks = {}
-for i = 1, 4 do
+local freshPicks = {}
+for i = 1, 2 do
   events = {}
   start_race()
-  local usedId = tonumber((read_used():match("^(%d+)|") or "0"))
-  preferPicks[#preferPicks + 1] = usedId
+  freshPicks[#freshPicks + 1] = tonumber((read_used():match("^(%d+)|") or "0"))
   stop_race()
 end
-report("prefer_library_rotates_recent_tracks",
-  preferPicks[1] == 110 and preferPicks[2] == 111
-    and preferPicks[3] == 110 and preferPicks[4] == 111,
-  table.concat(preferPicks, ","))
+report("library_rotates_fresh_tracks",
+  freshPicks[1] == 110 and freshPicks[2] == 111,
+  table.concat(freshPicks, ","))
 
-local randTextC = make_track_text({
-  id = 120, name = "Random rotate A", finish = { 0, 500, 0 }, start = { 0, 0, 0 },
-  route = { { 0, 0, 0 }, { 0, 250, 0 }, { 0, 500, 0 } },
-})
-local randTextD = make_track_text({
-  id = 121, name = "Random rotate B", finish = { 700, 900, 0 }, start = { 700, 400, 0 },
-  route = { { 700, 400, 0 }, { 700, 650, 0 }, { 700, 900, 0 } },
-})
-write_track_file(120, randTextC)
-write_track_file(121, randTextD)
-write_index({
-  { id = 120, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Random rotate A" },
-  { id = 121, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Random rotate B" },
-})
-set_format("sprint", { random_start = false, mode = "random" })
-local randomPicks = {}
+events = {}
+local usedBefore = read_used()
+start_race()
+local underPrep = last_prepare_index(0)
+local underText, underHeader = track_before_prepare(0, underPrep, state_race_id(), 0, "sprint", "asphalt")
+local underHasChunk = false
+for i = underPrep and (underPrep - 1) or 1, 1, -1 do
+  if events[i].event == "ke_track" and events[i].pid == 0 and tostring(events[i].data or ""):sub(1, 2) == "C|" then underHasChunk = true end
+  if events[i].event == "ke_prepare" and events[i].pid == 0 then break end
+end
+report("library_all_recent_under_limit_requests_generation",
+  underPrep ~= nil and underHeader ~= nil and tonumber(underHeader[7]) == 0
+    and not underHasChunk and read_used() == usedBefore,
+  "prep=" .. tostring(underPrep ~= nil) .. " parts=" .. tostring(underHeader and underHeader[7])
+    .. " used=" .. read_used())
+stop_race()
+
+local fullRotRows = {
+  { id = 110, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Rotate A" },
+  { id = 111, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Rotate B" },
+}
+for i = 1, 8 do
+  fullRotRows[#fullRotRows + 1] = {
+    id = 1120 + i, format = "sprint", surface = "asphalt", enabled = false,
+    name = "Hidden rotate " .. i,
+  }
+end
+write_index(fullRotRows)
+set_format("sprint", { random_start = false, mode = "library", max = 10 })
+local fullPicks = {}
 for i = 1, 4 do
   events = {}
   start_race()
-  local usedId = tonumber((read_used():match("^(%d+)|") or "0"))
-  randomPicks[#randomPicks + 1] = usedId
+  local txt, hdr = track_before_prepare(0, last_prepare_index(0), state_race_id(),
+    nil, "sprint", "asphalt")
+  fullPicks[#fullPicks + 1] = hdr and tonumber(hdr[3]) or 0
   stop_race()
 end
-report("random_rotates_recent_tracks",
-  randomPicks[1] ~= randomPicks[2] and randomPicks[1] ~= 0
-    and randomPicks[3] == randomPicks[1] and randomPicks[4] == randomPicks[2],
-  table.concat(randomPicks, ","))
+report("library_full_limit_rotates_recent_tracks",
+  fullPicks[1] == 110 and fullPicks[2] == 111
+    and fullPicks[3] == 110 and fullPicks[4] == 111,
+  table.concat(fullPicks, ","))
+
+-- Rally limits are per surface bucket (gravel and asphalt independently).
+local rallyRows = {}
+for i = 0, 3 do
+  local id = 200 + i
+  write_track_file(id, make_track_text({
+    id = id, format = "rally", surface = "gravel", name = "Gravel bucket " .. id,
+    route = { { 0, 0, 0 }, { 0, 500, 0 }, { 0, 1000, 0 }, { 0, 1500, 0 } },
+    finish = { 0, 1500, 0 }, start = { 0, 0, 0 },
+  }))
+  rallyRows[#rallyRows + 1] = {
+    id = id, format = "rally", surface = "gravel", favorite = (i == 0),
+    last = 0, times = 0, name = "Gravel bucket " .. id,
+  }
+end
+for i = 4, 9 do
+  rallyRows[#rallyRows + 1] = {
+    id = 200 + i, format = "rally", surface = "gravel", enabled = false,
+    name = "Hidden gravel " .. i,
+  }
+end
+write_track_file(210, make_track_text({
+  id = 210, format = "rally", surface = "asphalt", name = "Asphalt bucket",
+  route = { { 0, 0, 0 }, { 0, 500, 0 }, { 0, 1000, 0 }, { 0, 1500, 0 } },
+  finish = { 0, 1500, 0 }, start = { 0, 0, 0 },
+}))
+rallyRows[#rallyRows + 1] = {
+  id = 210, format = "rally", surface = "asphalt", favorite = false,
+  last = 0, times = 0, name = "Asphalt bucket",
+}
+write_index(rallyRows)
+set_format("rally", { random_start = false, mode = "library", max = 10 })
+-- Load settings through a start/stop, then probe the bucket helpers directly.
+events = {}
+start_race()
+stop_race()
+for i = 0, 3 do KE_TRACK.noteUsedId(200 + i) end
+local rallyCtx = KE_TRACK.currentMap()
+local gravelFull = KE_TRACK.bucketFull(rallyCtx, "rally", "gravel")
+local asphaltFull = KE_TRACK.bucketFull(rallyCtx, "rally", "asphalt")
+local gravelPick = KE_TRACK.selectForRace("rally", "gravel")
+local asphaltPick = KE_TRACK.selectForRace("rally", "asphalt")
+local gravelId = gravelPick and gravelPick.record and gravelPick.record.id or 0
+local asphaltId = asphaltPick and asphaltPick.record and asphaltPick.record.id or 0
+report("rally_limit_buckets_separate",
+  gravelFull == true and asphaltFull == false
+    and gravelId == 200 and asphaltId == 210,
+  "gravelFull=" .. tostring(gravelFull) .. " asphaltFull=" .. tostring(asphaltFull)
+    .. " gravel=" .. tostring(gravelId) .. " asphalt=" .. tostring(asphaltId))
 
 -- ---------------------------------------------------------------------------
--- 10. collect generation avoid: finish/start picker payloads carry existing
+-- 10. library generation avoid: finish/start picker payloads carry existing
 --     library points, retries reuse the same avoid list, accepted submits add
 --     their finish/start points before panel ingest, context change clears them.
 -- ---------------------------------------------------------------------------
@@ -864,8 +983,13 @@ write_index({
   { id = 140, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Avoid A" },
   { id = 141, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Avoid B" },
 })
-set_format("sprint", { random_start = true, mode = "collect" })
+set_format("sprint", { random_start = true, mode = "library" })
 set_world({ 0, 1 })
+-- Mark both enabled tracks recent: with the bucket below its limit the server
+-- asks for a new track (context parts=0) and still uses the library points in
+-- the picker avoid list.
+KE_TRACK.noteUsedId(140)
+KE_TRACK.noteUsedId(141)
 write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
 advance(1)
 ke_onTick()
@@ -874,7 +998,7 @@ start_race()
 local avoidFinishEv = last_event("ke_pick_random_finish")
 local avoidFinishData = avoidFinishEv and tostring(avoidFinishEv.data or "") or ""
 local avoidFinishParts = split(avoidFinishData)
-report("collect_finish_payload_has_avoid",
+report("library_finish_payload_has_avoid",
   avoidFinishEv ~= nil and #avoidFinishParts == 4
     and avoidFinishData:find("|avoid=", 1, true) ~= nil
     and avoidFinishData:find("1200.0:3400.0", 1, true) ~= nil
@@ -883,7 +1007,7 @@ report("collect_finish_payload_has_avoid",
 advance(5)
 ke_onTick()
 local avoidFinishRetryEv = last_event("ke_pick_random_finish")
-report("collect_finish_retry_keeps_avoid",
+report("library_finish_retry_keeps_avoid",
   avoidFinishRetryEv ~= nil and tostring(avoidFinishRetryEv.data or "") == avoidFinishData,
   tostring(avoidFinishRetryEv and avoidFinishRetryEv.data))
 
@@ -891,7 +1015,7 @@ ke_onSendPos(avoidFinishRetryEv.pid, "1200.00|3400.00|0.00|test|asphalt")
 local avoidStartEv = last_event("ke_pick_random_start")
 local avoidStartData = avoidStartEv and tostring(avoidStartEv.data or "") or ""
 local avoidStartParts = split(avoidStartData)
-report("collect_start_payload_has_avoid",
+report("library_start_payload_has_avoid",
   avoidStartEv ~= nil and #avoidStartParts >= 6
     and avoidStartData:find("|avoid=", 1, true) ~= nil
     and avoidStartData:find("1100.0:3300.0", 1, true) ~= nil
@@ -905,7 +1029,7 @@ local avoidSubmitText = make_track_text({
   route = { { 3200, 3600, 0 }, { 3150, 3550, 0 }, { 3100, 3500, 0 } },
 })
 submit_text(0, avoidRaceId, avoidSubmitText)
-report("collect_submit_accepted_for_recent",
+report("library_submit_accepted_for_recent",
   read_file(pending_path(avoidRaceId)) ~= "", "pending empty")
 stop_race()
 
@@ -916,13 +1040,13 @@ events = {}
 start_race()
 local recentFinishEv = last_event("ke_pick_random_finish")
 local recentFinishData = recentFinishEv and tostring(recentFinishEv.data or "") or ""
-report("collect_submit_finish_enters_avoid",
+report("library_submit_finish_enters_avoid",
   recentFinishEv ~= nil and recentFinishData:find("3100.0:3500.0", 1, true) ~= nil,
   recentFinishData)
 ke_onSendPos(recentFinishEv.pid, "3100.00|3500.00|0.00|test|asphalt")
 local recentStartEv = last_event("ke_pick_random_start")
 local recentStartData = recentStartEv and tostring(recentStartEv.data or "") or ""
-report("collect_submit_start_enters_avoid",
+report("library_submit_start_enters_avoid",
   recentStartEv ~= nil and recentStartData:find("3200.0:3600.0", 1, true) ~= nil,
   recentStartData)
 ke_onSendStart(recentStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
@@ -938,13 +1062,13 @@ events = {}
 start_race()
 local ctxFinishEv = last_event("ke_pick_random_finish")
 local ctxFinishData = ctxFinishEv and tostring(ctxFinishEv.data or "") or ""
-report("collect_context_change_clears_recent_avoid",
+report("library_context_change_clears_recent_avoid",
   ctxFinishEv ~= nil and ctxFinishData == "auto|700|3200",
   ctxFinishData)
 ke_onSendPos(ctxFinishEv.pid, "3100.00|3500.00|0.00|test|asphalt")
 local ctxStartEv = last_event("ke_pick_random_start")
 local ctxStartData = ctxStartEv and tostring(ctxStartEv.data or "") or ""
-report("collect_context_change_start_old_payload",
+report("library_context_change_start_old_payload",
   ctxStartEv ~= nil and ctxStartData:find("avoid=", 1, true) == nil
     and #split(ctxStartData) == 5,
   ctxStartData)
@@ -952,32 +1076,130 @@ ke_onSendStart(ctxStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 11. off mode: picker payloads stay in the old format (no avoid) and work.
+-- 11. generate: library is ignored, no ke_track and no pending, while the
+--     picker avoid list uses recent generated finish/start points in memory
+--     (never library rows) and resets on a map context change.
 -- ---------------------------------------------------------------------------
 write_current_map()
 write_track_file(140, avoidTextA)
 write_index({
   { id = 140, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Avoid A" },
 })
-set_format("sprint", { random_start = true, mode = "off" })
+set_format("sprint", { random_start = true, mode = "generate" })
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+os.remove(runtime .. "track_used.txt")
+events = {}
+start_race()
+local genFinishEv = last_event("ke_pick_random_finish")
+local genFinishData = genFinishEv and tostring(genFinishEv.data or "") or ""
+report("generate_finish_payload_no_avoid_initially",
+  genFinishEv ~= nil and genFinishData == "auto|700|3200",
+  genFinishData)
+ke_onSendPos(genFinishEv.pid, "5100.00|6100.00|0.00|test|asphalt")
+local genStartEv = last_event("ke_pick_random_start")
+local genStartData = genStartEv and tostring(genStartEv.data or "") or ""
+report("generate_start_payload_old_format",
+  genStartEv ~= nil and #split(genStartData) == 5
+    and genStartData:find("avoid=", 1, true) == nil,
+  genStartData)
+ke_onSendStart(genStartEv.pid, "5200.00|6200.00|0.00|0.000|1.000|400.00")
+local genRaceId = state_race_id()
+local genPending = pending_path(genRaceId)
+os.remove(genPending)
+submit_text(0, genRaceId, submitTrack)
+report("generate_no_ke_track_submit_ignored",
+  genRaceId ~= "" and count_events("ke_track") == 0 and count_events("ke_prepare") >= 1
+    and read_file(genPending) == "" and read_file(runtime .. "track_used.txt") == "",
+  "track=" .. count_events("ke_track") .. " pending=" .. read_file(genPending)
+    .. " used=" .. read_file(runtime .. "track_used.txt"))
+stop_race()
+
 write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
 advance(1)
 ke_onTick()
 events = {}
 start_race()
-local offFinishEv = last_event("ke_pick_random_finish")
-local offFinishData = offFinishEv and tostring(offFinishEv.data or "") or ""
-report("off_finish_payload_old_format",
-  offFinishEv ~= nil and offFinishData == "auto|700|3200",
-  offFinishData)
-ke_onSendPos(offFinishEv.pid, "1200.00|3400.00|0.00|test|asphalt")
-local offStartEv = last_event("ke_pick_random_start")
-local offStartData = offStartEv and tostring(offStartEv.data or "") or ""
-report("off_start_payload_old_format",
-  offStartEv ~= nil and #split(offStartData) == 5
-    and offStartData:find("avoid=", 1, true) == nil,
-  offStartData)
-ke_onSendStart(offStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
+local genFinishEv2 = last_event("ke_pick_random_finish")
+local genFinishData2 = genFinishEv2 and tostring(genFinishEv2.data or "") or ""
+report("generate_avoid_uses_recent_generated_not_library",
+  genFinishEv2 ~= nil and genFinishData2:find("5100.0:6100.0", 1, true) ~= nil
+    and genFinishData2:find("1200.0:3400.0", 1, true) == nil,
+  genFinishData2)
+ke_onSendPos(genFinishEv2.pid, "5300.00|6300.00|0.00|test|asphalt")
+local genStartEv2 = last_event("ke_pick_random_start")
+local genStartData2 = genStartEv2 and tostring(genStartEv2.data or "") or ""
+report("generate_start_avoid_uses_recent_generated_not_library",
+  genStartEv2 ~= nil and genStartData2:find("5200.0:6200.0", 1, true) ~= nil
+    and genStartData2:find("1100.0:3300.0", 1, true) == nil,
+  genStartData2)
+ke_onSendStart(genStartEv2.pid, "5400.00|6400.00|0.00|0.000|1.000|400.00")
+stop_race()
+
+write_current_map(MAP_PATH, "aaaaaaaaaaaaaaaa", MAP_SIG, "ke-route-v1")
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+events = {}
+start_race()
+local genCtxFinishEv = last_event("ke_pick_random_finish")
+local genCtxFinishData = genCtxFinishEv and tostring(genCtxFinishEv.data or "") or ""
+report("generate_context_change_clears_recent_generated",
+  genCtxFinishEv ~= nil and genCtxFinishData == "auto|700|3200",
+  genCtxFinishData)
+ke_onSendPos(genCtxFinishEv.pid, "5500.00|6500.00|0.00|test|asphalt")
+local genCtxStartEv = last_event("ke_pick_random_start")
+local genCtxStartData = genCtxStartEv and tostring(genCtxStartEv.data or "") or ""
+report("generate_context_change_start_old_payload",
+  genCtxStartEv ~= nil and genCtxStartData:find("avoid=", 1, true) == nil
+    and #split(genCtxStartData) == 5,
+  genCtxStartData)
+ke_onSendStart(genCtxStartEv.pid, "5600.00|6600.00|0.00|0.000|1.000|400.00")
+stop_race()
+
+-- heat_final in generate: the heat and the final both run without any cache.
+write_current_map()
+write_track_file(160, make_track_text({
+  id = 160, format = "heat_final", surface = "asphalt", name = "Cached heat ignored",
+}))
+write_index({
+  { id = 160, format = "heat_final", surface = "asphalt", favorite = true, name = "Cached heat ignored" },
+})
+set_world({ 0, 1, 2, 3 })
+set_format("heat_final", { random_start = true, mode = "generate" })
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+events = {}
+start_race()
+local heatGenFinish = last_event("ke_pick_random_finish")
+if heatGenFinish then
+  ke_onSendPos(heatGenFinish.pid, "7000.00|8000.00|0.00|test|asphalt")
+end
+local heatGenStart = last_event("ke_pick_random_start")
+if heatGenStart then
+  ke_onSendStart(heatGenStart.pid, "7100.00|8100.00|0.00|0.000|1.000|400.00")
+end
+local heatGenRaceId = state_race_id()
+local heatGenTrackEvents = count_events("ke_track")
+run_ticks(8)
+arrive(0, 6)
+arrive(1, 1)
+arrive(2, 1)
+arrive(3, 1)
+advance(10)
+events = {}
+ke_onTick()
+local finalGenRaceId = state_race_id()
+report("generate_heat_final_no_cache",
+  heatGenFinish ~= nil and state_phase() == "countdown"
+    and finalGenRaceId ~= heatGenRaceId
+    and heatGenTrackEvents == 0 and count_events("ke_track") == 0
+    and count_events("ke_prepare") == 2,
+  "phase=" .. state_phase() .. " heatTrack=" .. tostring(heatGenTrackEvents)
+    .. " finalTrack=" .. count_events("ke_track") .. " prep=" .. count_events("ke_prepare")
+    .. " ids=" .. tostring(heatGenRaceId) .. "->" .. tostring(finalGenRaceId))
 stop_race()
 
 results_text = table.concat(lines, "\n")

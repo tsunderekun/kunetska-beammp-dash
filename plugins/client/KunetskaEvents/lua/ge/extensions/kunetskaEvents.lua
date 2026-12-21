@@ -145,6 +145,7 @@ M._track = {
     incoming = nil,
     ready = nil,
     active = nil,
+    announced = false,
     submitDoneRaceId = nil,
     crcTable = nil,
 }
@@ -7476,6 +7477,7 @@ M._trackReset = function()
     M._track.incoming = nil
     M._track.ready = nil
     M._track.active = nil
+    M._track.announced = false
     M._track.submitDoneRaceId = nil
 end
 
@@ -7494,6 +7496,7 @@ function M.ke_track(raw)
             M._track.ready = nil
             M._track.active = nil
             M._track.incoming = nil
+            M._track.announced = false
             M._track.submitDoneRaceId = nil
         end
         if #p ~= 9 then return end
@@ -7520,6 +7523,9 @@ function M.ke_track(raw)
             M._track.ready = nil
             M._track.incoming = nil
         end
+        -- A valid server header is a fresh submit context for this prepare.
+        -- In `generate` the server never sends ke_track, so no context exists.
+        M._track.announced = true
         if nParts == 0 then return end
         M._track.incoming = {
             race_id = raceId, parts = nParts, crc = crc, bytes = bytes,
@@ -7830,6 +7836,12 @@ local function onPrepare(rawData)
     end
     local model = parts[1]
     if not model or model == "" or #parts < 10 then return end
+    -- Without a fresh server ke_track header for this prepare there is no
+    -- submit context: drop the previous race's track (generate / no cache).
+    if M._track then
+        if not M._track.announced then M._trackReset() end
+        M._track.announced = false
+    end
     -- New prepare or recovery re-send: never carry a temporary ghost window
     -- from the previous race attempt into the grid.
     if M._clearGhost then M._clearGhost() end

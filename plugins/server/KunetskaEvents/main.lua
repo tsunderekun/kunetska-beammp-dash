@@ -236,8 +236,8 @@ local state = {
     -- Russian is opt-in with language=ru in settings.txt. The panel is the only
     -- writer of that file: SET_LANGUAGE here changes runtime state only.
     language = "en",
-    tracks_mode = "prefer_library",
-    tracks_max = 100,
+    tracks_mode = "library",
+    tracks_max = 25,
     tracks_dedupe = true,
     current_track = nil,        -- cached track record used by the current race
     pending_library_track = nil, -- selected library track waiting for launch
@@ -1007,8 +1007,8 @@ local function loadSettings()
     state.drag_penalty_sec = 20
     state.drag_limit = 3
     state.ring_laps = 3
-    state.tracks_mode = "prefer_library"
-    state.tracks_max = 100
+    state.tracks_mode = "library"
+    state.tracks_max = 25
     state.tracks_dedupe = true
     if not powerupModeLocked() then
         state.powerup_mode = moduleFlags.powerups and "arcade" or "off"
@@ -1093,15 +1093,18 @@ local function loadSettings()
                     state.sabotage_target = "top_self"
                 end
             elseif k == "tracks_mode" then
-                if v == "off" or v == "prefer_library" or v == "collect" or v == "random" then
-                    state.tracks_mode = v
+                local mode = v:lower()
+                if mode == "generate" or mode == "off" then
+                    state.tracks_mode = "generate"
+                else
+                    state.tracks_mode = "library"
                 end
             elseif k == "tracks_max" then
                 local n = tonumber(v)
-                if n then state.tracks_max = math.max(10, math.min(500, math.floor(n))) end
+                if n then state.tracks_max = math.max(10, math.min(100, math.floor(n))) end
             elseif k == "tracks_dedupe" then
-                if v == "1" or v == "true" then state.tracks_dedupe = true
-                elseif v == "0" or v == "false" then state.tracks_dedupe = false end
+                -- Deduplication is always on; the key stays for old configs.
+                state.tracks_dedupe = true
             end
         end
     end
@@ -1864,6 +1867,13 @@ function KE_TRACK.currentMap()
     if algo == "" then return nil end
     local nameParts = {}
     for i = 5, #parts do nameParts[#nameParts + 1] = parts[i] end
+    local key = table.concat({ mapPath, fp, sig, algo }, "|")
+    if KE_TRACK.lastContextKey ~= key then
+        -- Map/mod context changed: drop session-memory submit/generated lists.
+        KE_TRACK.lastContextKey = key
+        KE_TRACK.recent = nil
+        KE_TRACK.generatedRecent = nil
+    end
     return {
         map_path = mapPath,
         map_fp = fp,
@@ -1912,6 +1922,37 @@ function KE_TRACK.parseIndex(ctx)
         end
     end
     return rows
+end
+
+-- Per-bucket limit: format, and for rally separately gravel/asphalt.  The
+-- index only contains active rows (within the limit plus favourites/manual),
+-- so counting its T-lines for the bucket tells whether new tracks are allowed.
+function KE_TRACK.bucketCount(rows, format, surface)
+    local count = 0
+    for _, row in ipairs(rows or {}) do
+        if row.format == format then
+            if format == "rally" then
+                if row.surface == surface then count = count + 1 end
+            else
+                count = count + 1
+            end
+        end
+    end
+    return count
+end
+
+function KE_TRACK.maxTracks()
+    local n = tonumber(state.tracks_max) or 25
+    return math.max(10, math.min(100, math.floor(n)))
+end
+
+function KE_TRACK.bucketFull(ctx, format, surface)
+    if not ctx or ctx.algo ~= "ke-route-v1" then return true end
+    if format == "rally" and surface ~= "gravel" and surface ~= "asphalt" then
+        return false
+    end
+    local rows = KE_TRACK.parseIndex(ctx)
+    return KE_TRACK.bucketCount(rows, format, surface) >= KE_TRACK.maxTracks()
 end
 
 function KE_TRACK.parse(text, opts)
@@ -2191,6 +2232,52 @@ function KE_TRACK.rememberRecent(ctx, parsed)
     while #items > 12 do table.remove(items, 1) end
 end
 
+-- In `generate` mode the server keeps recent generated finish/start points in
+-- session memory (no SQLite, no pending files) so pickers avoid repeats.  The
+-- list is scoped to the current map context and reset when it changes.
+function KE_TRACK.generatedItemsFor(ctx)
+    local key = KE_TRACK.contextKey(ctx)
+    local recent = KE_TRACK.generatedRecent
+    if not recent or recent.key ~= key then
+        recent = { key = key, items = {} }
+        KE_TRACK.generatedRecent = recent
+        return recent.items
+    end
+    return recent.items
+end
+
+function KE_TRACK.rememberGenerated(ctx, format, surface, finish, start)
+    if not ctx or not format then return end
+    if not finish and not start then return end
+    local items = KE_TRACK.generatedItemsFor(ctx)
+    local item = { format = format, surface = surface, at = os.time() }
+    if finish and tonumber(finish.x) and tonumber(finish.y) then
+        item.finish = { x = tonumber(finish.x), y = tonumber(finish.y) }
+    end
+    if start and tonumber(start.x) and tonumber(start.y) then
+        item.start = { x = tonumber(start.x), y = tonumber(start.y) }
+    end
+    if not item.finish and not item.start then return end
+    items[#items + 1] = item
+    while #items > 12 do table.remove(items, 1) end
+end
+
+function KE_TRACK.noteGeneratedRace(opts)
+    if state.tracks_mode ~= "generate" then return end
+    if state.mode ~= "race" then return end
+    if opts and opts.stage == "final" then return end
+    local fmt = state.race_format or state.configured_format or "sprint"
+    if fmt == "derby" or fmt == "figure8" or fmt == "drag" then return end
+    local ctx = KE_TRACK.currentMap()
+    if not ctx or ctx.algo ~= "ke-route-v1" then return end
+    local surface = "asphalt"
+    if fmt == "rally" then
+        surface = state.rally_surface
+        if surface ~= "gravel" and surface ~= "asphalt" then return end
+    end
+    KE_TRACK.rememberGenerated(ctx, fmt, surface, state.finish, state.start_info)
+end
+
 function KE_TRACK.addAvoidPoint(points, x, y)
     for i = 1, #points do
         local dx = points[i].x - x
@@ -2223,10 +2310,12 @@ function KE_TRACK.readTrackPoint(ctx, row, kind)
     return parsed.finish
 end
 
--- Build the `avoid=x:y;...` field from enabled library tracks of the current
--- map/format(/surface) plus tracks recently accepted via ke_track_submit.
+-- Build the `avoid=x:y;...` field.  In `generate` it uses only recent generated
+-- finish/start points from session memory.  In `library` it uses enabled
+-- library tracks of the current map/format(/surface) plus tracks recently
+-- accepted via ke_track_submit.
 function KE_TRACK.buildAvoid(kind, format, surface)
-    if state.tracks_mode == "off" then return nil end
+    local mode = state.tracks_mode or "library"
     if not format or format == "derby" or format == "figure8" or format == "drag" then
         return nil
     end
@@ -2247,22 +2336,34 @@ function KE_TRACK.buildAvoid(kind, format, surface)
         if not x or not y or x ~= x or y ~= y then return end
         KE_TRACK.addAvoidPoint(points, x, y)
     end
-    local recent = KE_TRACK.recentItemsFor(ctx)
-    for i = #recent, 1, -1 do
-        if #points >= limit then break end
-        local item = recent[i]
-        if item and item.format == format
-            and (format ~= "rally" or item.surface == surface) then
-            add(item[kind])
-        end
-    end
-    if #points < limit then
-        local rows = KE_TRACK.parseIndex(ctx)
-        for _, row in ipairs(rows) do
+    if mode == "generate" then
+        local generated = KE_TRACK.generatedItemsFor(ctx)
+        for i = #generated, 1, -1 do
             if #points >= limit then break end
-            if row.enabled and row.format == format
-                and (format ~= "rally" or row.surface == surface) then
-                add(KE_TRACK.readTrackPoint(ctx, row, kind))
+            local item = generated[i]
+            if item and item.format == format
+                and (format ~= "rally" or item.surface == surface) then
+                add(item[kind])
+            end
+        end
+    else
+        local recent = KE_TRACK.recentItemsFor(ctx)
+        for i = #recent, 1, -1 do
+            if #points >= limit then break end
+            local item = recent[i]
+            if item and item.format == format
+                and (format ~= "rally" or item.surface == surface) then
+                add(item[kind])
+            end
+        end
+        if #points < limit then
+            local rows = KE_TRACK.parseIndex(ctx)
+            for _, row in ipairs(rows) do
+                if #points >= limit then break end
+                if row.enabled and row.format == format
+                    and (format ~= "rally" or row.surface == surface) then
+                    add(KE_TRACK.readTrackPoint(ctx, row, kind))
+                end
             end
         end
     end
@@ -2274,10 +2375,10 @@ function KE_TRACK.buildAvoid(kind, format, surface)
     return "avoid=" .. table.concat(parts, ";")
 end
 
--- Avoid field for a race picker request. Disabled in off mode, for derby/drag
--- and for finish-only picks without a pending race.
+-- Avoid field for a race picker request. Disabled for derby/drag/roll and for
+-- finish-only picks without a pending race.
 function KE_TRACK.avoidForRace(kind, pending, mode)
-    if state.tracks_mode == "off" or not pending then return nil end
+    if not pending then return nil end
     if pending.derby or state.mode == "derby" or state.mode == "roll" then return nil end
     local fmt = pending.race_format
     if not fmt or fmt == "" then fmt = state.configured_format or state.race_format or "sprint" end
@@ -2310,26 +2411,32 @@ function KE_TRACK.startPickPayload(finish, avoid)
     return out
 end
 
-function KE_TRACK.selectForRace(format)
-    local mode = state.tracks_mode or "prefer_library"
-    if mode ~= "prefer_library" and mode ~= "random" then return nil end
+-- Library selection for a race:
+--   fresh enabled track -> pick it (favourites only break ties among fresh);
+--   otherwise, while the bucket still has room below tracks_max -> return nil
+--   so the server asks the client for a new track (context header parts=0);
+--   once the bucket is full -> rotate the enabled tracks (oldest recent first)
+--   and return nil only if none can be loaded (local fallback, no submit).
+-- `surface` optionally narrows rally to one gravel/asphalt bucket.
+function KE_TRACK.selectForRace(format, surface)
+    if (state.tracks_mode or "library") ~= "library" then return nil end
     if not format or format == "derby" or format == "figure8" then return nil end
     local ctx = KE_TRACK.currentMap()
     if not ctx or ctx.algo ~= "ke-route-v1" then return nil end
     local rows = KE_TRACK.parseIndex(ctx)
+    local wantSurface = nil
+    if format == "rally" and (surface == "gravel" or surface == "asphalt") then
+        wantSurface = surface
+    end
     local candidates = {}
     for _, row in ipairs(rows) do
         if row.enabled and row.format == format then
-            if format == "rally" then
-                if row.surface == "gravel" or row.surface == "asphalt" then
-                    candidates[#candidates + 1] = row
-                end
-            else
+            if format ~= "rally" or (wantSurface and row.surface == wantSurface)
+                or ((not wantSurface) and (row.surface == "gravel" or row.surface == "asphalt")) then
                 candidates[#candidates + 1] = row
             end
         end
     end
-    if #candidates == 0 then return nil end
     local recentRank = {}
     for i, rid in ipairs(KE_TRACK.recentIds or {}) do recentRank[rid] = i end
     local fresh, used = {}, {}
@@ -2342,42 +2449,38 @@ function KE_TRACK.selectForRace(format)
             fresh[#fresh + 1] = row
         end
     end
-    local function order(list)
-        if mode == "random" then
-            for _, row in ipairs(list) do
-                local u = math.random(1, 1000000) / 1000000
-                local weight = row.favorite and 2 or 1
-                row._rkey = -math.log(u) / weight
-            end
-            table.sort(list, function(a, b)
-                if a._rkey ~= b._rkey then return a._rkey < b._rkey end
-                return a.id < b.id
-            end)
-        else
-            for _, row in ipairs(list) do row._rkey = math.random(1, 1000000) end
-            table.sort(list, function(a, b)
-                if a.favorite ~= b.favorite then return a.favorite end
-                if a.last_used ~= b.last_used then return a.last_used < b.last_used end
-                if a.times_used ~= b.times_used then return a.times_used < b.times_used end
-                if a._rkey ~= b._rkey then return a._rkey < b._rkey end
-                return a.id < b.id
-            end)
-        end
-    end
-    local ordered = {}
     if #fresh > 0 then
-        order(fresh)
-        for _, row in ipairs(fresh) do ordered[#ordered + 1] = row end
-    end
-    if #used > 0 then
-        table.sort(used, function(a, b)
-            local ar, br = a._recentRank or 0, b._recentRank or 0
-            if ar ~= br then return ar < br end
+        table.sort(fresh, function(a, b)
+            if a.favorite ~= b.favorite then return a.favorite end
+            if a.last_used ~= b.last_used then return a.last_used < b.last_used end
+            if a.times_used ~= b.times_used then return a.times_used < b.times_used end
             return a.id < b.id
         end)
-        for _, row in ipairs(used) do ordered[#ordered + 1] = row end
+        for _, row in ipairs(fresh) do
+            local selection = KE_TRACK.loadLibraryTrack(ctx, row)
+            if selection then return selection end
+        end
     end
-    for _, row in ipairs(ordered) do
+    local maxTracks = KE_TRACK.maxTracks()
+    local full
+    if format == "rally" then
+        if wantSurface then
+            full = KE_TRACK.bucketCount(rows, format, wantSurface) >= maxTracks
+        else
+            full = KE_TRACK.bucketCount(rows, format, "gravel") >= maxTracks
+                and KE_TRACK.bucketCount(rows, format, "asphalt") >= maxTracks
+        end
+    else
+        full = KE_TRACK.bucketCount(rows, format, nil) >= maxTracks
+    end
+    if not full then return nil end
+    -- Full bucket: rotate recent enabled tracks, oldest touched first.
+    table.sort(used, function(a, b)
+        local ar, br = a._recentRank or 0, b._recentRank or 0
+        if ar ~= br then return ar < br end
+        return a.id < b.id
+    end)
+    for _, row in ipairs(used) do
         local selection = KE_TRACK.loadLibraryTrack(ctx, row)
         if selection then return selection end
     end
@@ -2483,19 +2586,29 @@ function KE_TRACK.sendNone(playerID, raceId)
 end
 
 function KE_TRACK.sendPrepareTrack(playerID, raceId)
-    local mode = state.tracks_mode or "prefer_library"
-    if mode == "off" then return end
+    -- `generate` mode never sends ke_track (no cached track, no submit context).
+    if (state.tracks_mode or "library") ~= "library" then return end
     local fmt = state.race_format or "sprint"
     if state.mode == "roll" or state.mode == "derby" or fmt == "derby" or fmt == "figure8" then
         return
     end
     local rec = state.current_track
-    if mode ~= "collect" and rec and rec.race_id == tostring(raceId or "")
-        and rec.format == fmt then
+    if rec and rec.race_id == tostring(raceId or "") and rec.format == fmt then
         KE_TRACK.sendRecord(playerID, rec, raceId)
-    else
-        KE_TRACK.sendNone(playerID, raceId)
+        return
     end
+    -- No chosen track: only announce the submit context when the bucket can
+    -- still accept a new track.  When the bucket is full and nothing enabled
+    -- can be used the client builds locally without submitting anything.
+    local ctx = KE_TRACK.currentMap()
+    if not ctx or ctx.algo ~= "ke-route-v1" then return end
+    local surface = nil
+    if fmt == "rally" then
+        surface = state.rally_surface
+        if surface ~= "gravel" and surface ~= "asphalt" then surface = "gravel" end
+    end
+    if KE_TRACK.bucketFull(ctx, fmt, surface) then return end
+    KE_TRACK.sendNone(playerID, raceId)
 end
 
 function KE_TRACK.ensurePendingDir()
@@ -2541,7 +2654,9 @@ function KE_TRACK.formatCanonical(parsed, raceId, ctx)
 end
 
 function KE_TRACK.onSubmit(playerID, data)
-    if state.tracks_mode == "off" then return end
+    -- Submissions are accepted only in library mode; `generate` ignores them
+    -- without writing track_pending or remembering anything.
+    if (state.tracks_mode or "library") ~= "library" then return end
     if type(data) ~= "string" or #data > 18000 then return end
     if not state.participants or not state.participants[playerID] then return end
     if state.phase ~= "countdown" and state.phase ~= "racing" then return end
@@ -2552,6 +2667,14 @@ function KE_TRACK.onSubmit(playerID, data)
     local raceId = tostring(state.race_id or "")
     if raceId == "" then return end
     if data:find("[\r\n]") then return end
+    local submitCtx = KE_TRACK.currentMap()
+    if not submitCtx or submitCtx.algo ~= "ke-route-v1" then return end
+    local submitSurface = nil
+    if fmt == "rally" then
+        submitSurface = state.rally_surface
+        if submitSurface ~= "gravel" and submitSurface ~= "asphalt" then return end
+    end
+    if KE_TRACK.bucketFull(submitCtx, fmt, submitSurface) then return end
     local head = data:sub(1, 2)
     if head == "H|" then
         local parts = KE_TRACK.split(data, "|")
@@ -2607,6 +2730,7 @@ function KE_TRACK.onSubmit(playerID, data)
         end
         local ctx = KE_TRACK.currentMap()
         if not ctx or ctx.algo ~= "ke-route-v1" then return end
+        if KE_TRACK.bucketFull(ctx, fmt, submitSurface) then return end
         local outText = KE_TRACK.formatCanonical(parsed, raceId, ctx)
         local dir = KE_TRACK.ensurePendingDir()
         local path = dir .. "/" .. raceId .. ".trk"
@@ -3490,6 +3614,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.car_config = cfg
     state.car_seed = seed
     state.start_info = startInfo or nil
+    if KE_TRACK and KE_TRACK.noteGeneratedRace then KE_TRACK.noteGeneratedRace(opts) end
     -- The bot must race the same car as the players: a bot added in the lobby
     -- still holds the previous race's model.
     if botRacerRefresh then botRacerRefresh(model, cfg) end
@@ -3598,6 +3723,19 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             -- which is too late for a proposal that overrides the panel format.
             MP.TriggerClientEvent(-1, "ke_race_format", configuredFormat)
             sendRallySurface(-1)
+            if (state.tracks_mode or "library") == "library" and KE_TRACK
+                and KE_TRACK.selectForRace then
+                -- Fresh picks were already tried above; with the chosen surface
+                -- this rotates a full bucket or returns nil for generation.
+                local selection = KE_TRACK.selectForRace(configuredFormat, surface)
+                if selection then
+                    local startInfo = KE_TRACK.applySelection(selection, configuredFormat)
+                    local started = launchRaceWithStart(allowRepair, nil, startInfo, false,
+                        { raceFormat = configuredFormat })
+                    if not started then state.pending_library_track = nil end
+                    return started
+                end
+            end
             state.pending_random_race = {
                 allow_repair = allowRepair,
                 radius = radiusOverride,
