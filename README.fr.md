@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.81` — réparation gratuite en cas de panne totale du moteur, de la boîte, des arbres et des roues (pas les pneus), avec DNF automatique retardé. Changements et mise à jour : [docs/en/releases/v1.1.81.md](docs/en/releases/v1.1.81.md).
+Version actuelle : `v1.1.82` — format anneau avec tours et HUD de tour, ghosting temporaire de 5 secondes, démarrage automatique optionnel du calendrier, opacité du HUD et position de la barre de capacités, séparation opérateur/admin et panneau mobile pour état, courses et logs. Changements et mise à jour : [docs/en/releases/v1.1.82.md](docs/en/releases/v1.1.82.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.81](docs/en/releases/v1.1.81.md) | Réparation gratuite en cas de panne mécanique, DNF retardé |
+| [Release v1.1.82](docs/en/releases/v1.1.82.md) | Format anneau, ghosting, démarrage auto du calendrier, panneau mobile |
 
 ## Important
 
