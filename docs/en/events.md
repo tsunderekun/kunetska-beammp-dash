@@ -140,7 +140,7 @@ In the "to checkpoint" mode there is no disqualification at the start. Before th
 
 There is also a reset limit: `0` disables the rule, `1-5` sets the allowed count, the default is `2`. After exceeding it comes a disqualification. Only server resets during a race count, without the start grace and sphere time windows.
 
-When a mechanical part breaks completely — engine, gearbox, driveshaft or half-shaft, wheel or rim — repair and reset are free: no time penalty, no reset limit, no return to the checkpoint, no freeze, no disqualification and no derby score deduction. Partial wear and a flat or punctured tire do not count as a breakdown. After a free repair, the next ordinary repair follows the selected mode again.
+When a mechanical part breaks completely — engine, gearbox, driveshaft or half-shaft, wheel or rim — repair and reset are free: no time penalty, no reset limit, no return to the checkpoint, no freeze, no disqualification and no derby score deduction. Partial wear and a flat or punctured tire do not count as a breakdown. After a free repair, the next ordinary repair follows the selected mode again. The "Free repair after a mechanical breakdown" toggle controls this (enabled by default): when it is off, a repair after a breakdown follows the selected mode, reset limit and derby points.
 
 ### Car recovery
 
@@ -156,7 +156,7 @@ Ghosting, blue flags and auto-DQ for contact are not done. BeamMP does not provi
 
 ### Breakdowns
 
-When the engine, driveshaft or half-shafts break completely, the player is eliminated automatically after about 10 seconds. That leaves time to press repair and fix the car for free; if the player does not, the DNF applies as before. Manual elimination is the `/dnf` command.
+When the engine, driveshaft or half-shafts break completely, the player is eliminated automatically after the delay selected in the dashboard: 0, 5, 10 or 15 seconds, 10 seconds by default. That leaves time to press repair and fix the car for free; if the player does not, the DNF applies as before. With a 0-second delay the DNF fires on the first tick after the breakdown is detected, and the "Off" option disables auto-DNF entirely (manual elimination with `/dnf` remains). The "Eliminate on damage" toggle disables auto-DNF regardless of the selected delay.
 
 ## Race points
 

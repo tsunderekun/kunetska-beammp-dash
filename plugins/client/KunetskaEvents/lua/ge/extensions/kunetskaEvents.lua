@@ -2993,6 +2993,8 @@ M._mechKind = nil
 M._mechCheckTimer = 0
 M._mechLastSentAt = 0
 M._mechLastSentKind = nil
+M._autoDnfDelay = "10"
+M._freeMechRepair = true
 
 M._resetMechState = function()
     M._mechBroken = false
@@ -3042,7 +3044,9 @@ function M.onTotalled(code, detail)
 end
 
 local function checkPowertrainBroken(veh, dt)
-    if not dnfOnBroken or not raceActive or raceGoTime < 10.0 or pendingSwap or pendingRepairVel or pendingTeleport then
+    if not dnfOnBroken or (M._autoDnfDelay or "10") == "off"
+        or not raceActive or raceGoTime < 10.0
+        or pendingSwap or pendingRepairVel or pendingTeleport then
         brokenStrikes = 0
         return
     end
@@ -3102,12 +3106,23 @@ end
 
 function M.reportBrokenTick(isBroken, reason, detail)
     if not raceActive then return end
+    local delay = M._autoDnfDelay or "10"
     if isBroken then
+        if delay == "off" then
+            brokenStrikes = 0
+            return
+        end
         brokenStrikes = brokenStrikes + 1
         print("[KunetskaEvents] broken tick " .. tostring(brokenStrikes) .. ": " .. tostring(reason) .. " / " .. tostring(detail))
-        -- ~10.4 s (13 x 0.8 s): the player has time to press repair and get a
-        -- free mechanical repair before auto-DNF kicks in.
-        if brokenStrikes >= 13 then
+        -- Delay choices: 0 -> first broken tick, 5/10/15 s -> 7/13/19
+        -- ticks of 0.8 s (~5.6/10.4/15.2 s); off never auto-DNFs.
+        local need = 13
+        if delay == "0" then
+            need = 1
+        elseif delay == "5" or delay == "10" or delay == "15" then
+            need = math.max(1, math.ceil(tonumber(delay) / 0.8))
+        end
+        if brokenStrikes >= need then
             brokenStrikes = 0
             local r = tostring(reason or "")
             local code = "unknown"
@@ -5650,6 +5665,16 @@ local function onPrepare(rawData)
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
     checkpointsEnabled = (parts[22] == "1")
+    -- Optional parts[24]/[25] carry the auto-DNF delay and whether a complete
+    -- mechanical breakdown makes the next repair free. Older payloads omit
+    -- them and keep the defaults: 10 s delay, free repair enabled.
+    local rawAutoDnf = tostring(parts[24] or ""):lower()
+    if rawAutoDnf ~= "0" and rawAutoDnf ~= "5" and rawAutoDnf ~= "10"
+        and rawAutoDnf ~= "15" and rawAutoDnf ~= "off" then
+        rawAutoDnf = "10"
+    end
+    M._autoDnfDelay = rawAutoDnf
+    M._freeMechRepair = (parts[25] ~= "0")
     -- A re-sent ke_prepare during an active race/recovery must not hand out a
     -- fresh reset: only the initial prepare clears transient race state
     -- (repair start chances, debuffs, shield, crash counters).

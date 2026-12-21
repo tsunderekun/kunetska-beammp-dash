@@ -2242,6 +2242,8 @@
       drag_limit: Number(value('ev-drag-limit')),
       reset_limit: Number(value('ev-reset-limit')),
       dnf_broken: checked('ev-dnf-broken'),
+      free_mech_repair: checked('ev-free-mech-repair'),
+      auto_dnf_delay: value('ev-auto-dnf-delay') || '10',
       balance_enabled: checked('ev-balance'),
       powerup_mode: value('ev-powerup-mode'),
       finish_timeout_sec: Number(value('ev-finish-timeout')),

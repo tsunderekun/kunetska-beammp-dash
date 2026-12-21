@@ -51,7 +51,7 @@ The server sends `ke_fairness_reset` with the payload `resets|limit|action`. The
 
 Only server resets during a race count. The start grace, sphere windows and checkpoint repair do not count toward the limit. After exceeding it the server disqualifies the player once and sends `dq`.
 
-Every 0.5 seconds the client checks for a complete failure of the engine, gearbox, driveshaft/half-shaft or wheel (never tires) and sends `ke_mech_broken` with the payload `1|engine`, `1|gearbox`, `1|shafts` or `1|wheels`, repeating a heartbeat about once a second. The server lets the next repair or reset through without a penalty or reset-limit charge; a `0` event and stale timestamps do not make the repair free.
+Every 0.5 seconds the client checks for a complete failure of the engine, gearbox, driveshaft/half-shaft or wheel (never tires) and sends `ke_mech_broken` with the payload `1|engine`, `1|gearbox`, `1|shafts` or `1|wheels`, repeating a heartbeat about once a second. The server lets the next repair or reset through without a penalty or reset-limit charge only when the `free_mech_repair` toggle is on (field 25 of `ke_prepare`: `1`/`0`; when off the server ignores `ke_mech_broken` and the repair follows the selected mode); a `0` event and stale timestamps do not make the repair free. Field 24 of `ke_prepare` sets the auto-DNF delay: `0`, `5`, `10`, `15` or `off` (older payloads without the field default to `10`). The client retires via `ke_dnf` after 1, 7, 13 or 19 ticks of 0.8 seconds (0, 5, 10, 15 seconds); with `off` no auto-DNF is sent, and the `dnf_broken=0` toggle still disables auto-DNF completely.
 
 ## Checkpoint evidence
 

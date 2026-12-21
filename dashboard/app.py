@@ -3621,6 +3621,8 @@ EVENTS_POWER_LIMITS = (0, 100, 200, 300, 500, 700, 900)
 
 # Enumerations persisted in pool_config.json / settings.txt.
 EVENTS_REPAIR_MODES = ('allow', 'penalty', 'freeze5', 'checkpoint', 'disq')
+EVENTS_AUTO_DNF_DELAYS = ('0', '5', '10', '15', 'off')
+EVENTS_AUTO_DNF_DELAY_DEFAULT = '10'
 EVENTS_COLLISION_MODES = ('off', 'penalty', 'freeze', 'disq')
 EVENTS_FAIRNESS_MODES = ('off', 'penalty', 'disq')
 EVENTS_CUT_PENALTY_DEFAULT = 10
@@ -4512,6 +4514,8 @@ def _build_events_pool_config(mod_vehicles):
         'repair_mode': 'disq',
         'race_format': 'sprint',
         'dnf_broken': True,
+        'free_mech_repair': True,
+        'auto_dnf_delay': EVENTS_AUTO_DNF_DELAY_DEFAULT,
         'checkpoints_enabled': False,
         'ready_check_enabled': False,
         'balance_enabled': True,
@@ -4568,6 +4572,12 @@ def _build_events_pool_config(mod_vehicles):
                     'checkpoints_enabled', 'ready_check_enabled', 'balance_enabled'):
             if key in saved:
                 cfg[key] = _as_bool(saved.get(key), cfg[key])
+        if 'free_mech_repair' in saved:
+            cfg['free_mech_repair'] = _sanitize_free_mech_repair(
+                saved.get('free_mech_repair'))
+        if 'auto_dnf_delay' in saved:
+            cfg['auto_dnf_delay'] = _sanitize_auto_dnf_delay(
+                saved.get('auto_dnf_delay'))
         if 'collision_mode' in saved:
             cfg['collision_mode'] = _safe_choice(
                 saved.get('collision_mode'), cfg['collision_mode'], EVENTS_COLLISION_MODES)
@@ -4874,6 +4884,42 @@ def _sanitize_drag_limit(value):
     return _safe_int(value, EVENTS_DRAG_LIMIT_DEFAULT, *EVENTS_DRAG_LIMIT_RANGE)
 
 
+def _sanitize_free_mech_repair(value):
+    """Boolean toggle with a true default for missing or unknown values."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return True
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ('1', 'true', 'on', 'yes'):
+            return True
+        if text in ('0', 'false', 'off', 'no'):
+            return False
+    return True
+
+
+def _sanitize_auto_dnf_delay(value):
+    """Auto-DNF delay choices: 0/5/10/15 seconds or off; unknown -> 10."""
+    if isinstance(value, bool):
+        return EVENTS_AUTO_DNF_DELAY_DEFAULT
+    if isinstance(value, int):
+        value = str(value)
+    elif isinstance(value, float):
+        if not value.is_integer():
+            return EVENTS_AUTO_DNF_DELAY_DEFAULT
+        value = str(int(value))
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in EVENTS_AUTO_DNF_DELAYS:
+            return text
+    return EVENTS_AUTO_DNF_DELAY_DEFAULT
+
+
 def write_events_settings_file(cfg):
     # repair_mode is authoritative; allow_repair is derived from it here too so
     # settings.txt can never disagree with pool_config.json.
@@ -4889,6 +4935,8 @@ def write_events_settings_file(cfg):
         f"race_format={race_format}",
         f"reset_limit={_sanitize_reset_limit(cfg.get('reset_limit', 2))}",
         f"dnf_broken={'1' if _as_bool(cfg.get('dnf_broken'), True) else '0'}",
+        f"free_mech_repair={'1' if _sanitize_free_mech_repair(cfg.get('free_mech_repair')) else '0'}",
+        f"auto_dnf_delay={_sanitize_auto_dnf_delay(cfg.get('auto_dnf_delay'))}",
         f"checkpoints_enabled={'1' if _as_bool(cfg.get('checkpoints_enabled'), False) else '0'}",
         f"ready_check_enabled={'1' if _as_bool(cfg.get('ready_check_enabled'), False) else '0'}",
         f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
@@ -5695,6 +5743,8 @@ def api_events_pool():
             'race_format': cfg['race_format'],
             'reset_limit': cfg['reset_limit'],
             'dnf_broken': cfg['dnf_broken'],
+            'free_mech_repair': cfg['free_mech_repair'],
+            'auto_dnf_delay': cfg['auto_dnf_delay'],
             'checkpoints_enabled': cfg['checkpoints_enabled'],
             'ready_check_enabled': cfg['ready_check_enabled'],
             'balance_enabled': cfg['balance_enabled'],
@@ -5854,6 +5904,10 @@ def api_events_pool():
                 'powerup_mode': powerup_mode,
                 'dnf_broken': _as_bool(
                     data.get('dnf_broken'), current_cfg.get('dnf_broken', True)),
+                'free_mech_repair': _sanitize_free_mech_repair(
+                    current('free_mech_repair', True)),
+                'auto_dnf_delay': _sanitize_auto_dnf_delay(
+                    current('auto_dnf_delay', EVENTS_AUTO_DNF_DELAY_DEFAULT)),
                 'checkpoints_enabled': _as_bool(
                     data.get('checkpoints_enabled'),
                     current_cfg.get('checkpoints_enabled', False)),
@@ -5927,6 +5981,8 @@ def api_events_pool():
             send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
             send_events_cmd(f"SET_RACE_FORMAT|{cfg['race_format']}")
             send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
+            send_events_cmd(f"SET_FREE_MECH_REPAIR|{'1' if cfg['free_mech_repair'] else '0'}")
+            send_events_cmd(f"SET_AUTO_DNF_DELAY|{cfg['auto_dnf_delay']}")
             send_events_cmd(f"SET_CHECKPOINTS|{'1' if cfg['checkpoints_enabled'] else '0'}")
             send_events_cmd(f"SET_READY_CHECK|{'1' if cfg['ready_check_enabled'] else '0'}")
             send_events_cmd(f"SET_BALANCE|{'1' if cfg['balance_enabled'] else '0'}")

@@ -1065,5 +1065,12 @@
   "Проверка готовности перед стартом": "Sprawdzenie gotowości przed startem",
   "как в текущих правилах": "jak w bieżących zasadach",
   "авто": "auto",
-  "Автобэкап перед перезапуском": "Automatyczna kopia przed restartem"
+  "Автобэкап перед перезапуском": "Automatyczna kopia przed restartem",
+  "Бесплатный ремонт при механической поломке": "Darmowa naprawa po awarii mechanicznej",
+  "Задержка авто-DNF": "Opóźnienie auto-DNF",
+  "0 с": "0 s",
+  "5 с": "5 s",
+  "10 с": "10 s",
+  "15 с": "15 s",
+  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — natychmiastowe DNF; Wyłączone — tylko ręczne /dnf."
 }

@@ -118,6 +118,28 @@ local function event_count(name, pid)
   return n
 end
 
+local function last_event_data(name, pid)
+  local last = nil
+  for _, ev in ipairs(events) do
+    if ev.event == name and (pid == nil or ev.pid == pid) then
+      last = tostring(ev.data or "")
+    end
+  end
+  return last
+end
+
+local function prepare_parts(pid)
+  local data = last_event_data("ke_prepare", pid)
+  if not data then return {} end
+  local parts = {}
+  for token in (data .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = token end
+  return parts
+end
+
+local function state_has(needle)
+  return state_text():find(needle, 1, true) ~= nil
+end
+
 local function incident_count(kind)
   local n = 0
   for line in read_file(runtime .. "events.ndjson"):gmatch("[^\n]+") do
@@ -163,6 +185,13 @@ local function write_settings(opts)
     .. "finish_radius=15\n"
     .. "sabotage_target=top_self\n"
   )
+  if opts.free_mech_repair ~= nil then
+    f:write("free_mech_repair=" .. (opts.free_mech_repair and "1" or "0") .. "\n")
+  end
+  if opts.auto_dnf_delay ~= nil then
+    f:write("auto_dnf_delay=" .. tostring(opts.auto_dnf_delay) .. "\n")
+  end
+  if opts.raw_settings then f:write(opts.raw_settings) end
   f:close()
 end
 
@@ -450,6 +479,142 @@ report("mech_helper_window_and_expiry",
   string.format("first=%s second=%s after=%s at=%s kind=%s", tostring(firstFree),
     tostring(secondFree), tostring(afterFree), tostring(fakeP.mech_broken_at),
     tostring(fakeP.mech_broken_kind)))
+
+-- ---------------------------------------------------------------------------
+-- 9. Repair settings: prepare fields, loadSettings validation and commands.
+-- ---------------------------------------------------------------------------
+local cfgStarted = start_race({ 0 }, { repair_mode = "penalty",
+  free_mech_repair = false, auto_dnf_delay = "5" })
+snapshot()
+local cfgParts = prepare_parts(0)
+report("mech_prepare_settings_fields",
+  cfgStarted and #cfgParts >= 25 and cfgParts[23] == "penalty"
+    and cfgParts[24] == "5" and cfgParts[25] == "0"
+    and state_has('"free_mech_repair":false')
+    and state_has('"auto_dnf_delay":"5"'),
+  string.format("started=%s n=%d p23=%s p24=%s p25=%s state=%s",
+    tostring(cfgStarted), #cfgParts, tostring(cfgParts[23]),
+    tostring(cfgParts[24]), tostring(cfgParts[25]), state_text()))
+stop_race()
+
+local bogusStarted = start_race({ 0 }, { repair_mode = "penalty",
+  raw_settings = "auto_dnf_delay=99\nfree_mech_repair=oops\n" })
+snapshot()
+local bogusParts = prepare_parts(0)
+report("mech_settings_validation_defaults",
+  bogusStarted and #bogusParts >= 25 and bogusParts[24] == "10"
+    and bogusParts[25] == "1"
+    and state_has('"free_mech_repair":true')
+    and state_has('"auto_dnf_delay":"10"'),
+  string.format("n=%d p24=%s p25=%s state=%s", #bogusParts,
+    tostring(bogusParts[24]), tostring(bogusParts[25]), state_text()))
+stop_race()
+
+local offPenStarted = start_race({ 0 }, { repair_mode = "penalty",
+  reset_limit = 2, language = "en", free_mech_repair = false })
+advance(13)
+reset_logs()
+ke_onMechBroken(0, "1|engine")
+ke_onVehicleReset(0, "0-0", "")
+snapshot()
+report("mech_free_repair_off_penalty_charged",
+  offPenStarted and part_num(0, "penalty_sec") == 15
+    and part_num(0, "resets") == 1
+    and event_count("ke_penalty", 0) == 1
+    and event_count("ke_fairness_reset", 0) == 1
+    and incident_count("reset") == 1
+    and chat_count("repair is free") == 0,
+  string.format("pen=%s resets=%s penEv=%d fairEv=%d inc=%d freeChat=%d",
+    tostring(part_num(0, "penalty_sec")), tostring(part_num(0, "resets")),
+    event_count("ke_penalty"), event_count("ke_fairness_reset"),
+    incident_count("reset"), chat_count("repair is free")))
+stop_race()
+
+local offDisqStarted = start_race({ 0 }, { repair_mode = "disq",
+  language = "en", free_mech_repair = false })
+advance(13)
+reset_logs()
+ke_onMechBroken(0, "1|engine")
+ke_onVehicleReset(0, "0-0", "")
+snapshot()
+report("mech_free_repair_off_disq_charged",
+  offDisqStarted and part_bool(0, "disq")
+    and event_count("ke_disq", 0) == 1
+    and incident_count("dq") == 1
+    and chat_count("repair is free") == 0,
+  string.format("disq=%s dqEv=%d inc=%d freeChat=%d",
+    tostring(part_bool(0, "disq")), event_count("ke_disq"),
+    incident_count("dq"), chat_count("repair is free")))
+stop_race()
+
+local offDerbyStarted = start_race({ 0, 1 }, { format = "derby",
+  language = "en", free_mech_repair = false }, "/derby")
+advance(13)
+reset_logs()
+ke_onMechBroken(0, "1|engine")
+ke_onVehicleReset(0, "0-0", "")
+snapshot()
+report("mech_free_repair_off_derby_points_charged",
+  offDerbyStarted and part_num(0, "repair_points") == 25
+    and part_num(0, "resets") == 1
+    and incident_count("reset") == 1
+    and chat_count("repair is free") == 0,
+  string.format("repairPts=%s resets=%s inc=%d freeChat=%d",
+    tostring(part_num(0, "repair_points")), tostring(part_num(0, "resets")),
+    incident_count("reset"), chat_count("repair is free")))
+stop_race()
+
+local cmdStarted = start_race({ 0 }, { repair_mode = "penalty",
+  reset_limit = 2, language = "en" })
+advance(13)
+reset_logs()
+ke_onMechBroken(0, "1|engine")
+send_cmd("SET_FREE_MECH_REPAIR|0")
+ke_onVehicleReset(0, "0-0", "")
+snapshot()
+local cmdOffOk = part_num(0, "penalty_sec") == 15
+  and part_num(0, "resets") == 1
+  and event_count("ke_penalty", 0) == 1
+  and state_has('"free_mech_repair":false')
+reset_logs()
+send_cmd("SET_FREE_MECH_REPAIR|1")
+ke_onMechBroken(0, "1|engine")
+ke_onVehicleReset(0, "0-0", "")
+snapshot()
+report("mech_free_repair_command_off_clears_window",
+  cmdStarted and cmdOffOk,
+  string.format("offOk=%s pen=%s resets=%s penEv=%d state=%s",
+    tostring(cmdOffOk), tostring(part_num(0, "penalty_sec")),
+    tostring(part_num(0, "resets")), event_count("ke_penalty"), state_text()))
+report("mech_free_repair_command_on_restores_free",
+  cmdStarted and part_num(0, "penalty_sec") == 15
+    and part_num(0, "resets") == 1
+    and event_count("ke_penalty", 0) == 0
+    and state_has('"free_mech_repair":true'),
+  string.format("pen=%s resets=%s penEv=%d state=%s",
+    tostring(part_num(0, "penalty_sec")), tostring(part_num(0, "resets")),
+    event_count("ke_penalty"), state_text()))
+stop_race()
+
+local delayCmdStarted = start_race({ 0 }, { repair_mode = "penalty" })
+send_cmd("SET_AUTO_DNF_DELAY|5")
+snapshot()
+local delay5 = state_has('"auto_dnf_delay":"5"')
+send_cmd("SET_AUTO_DNF_DELAY|off")
+snapshot()
+local delayOff = state_has('"auto_dnf_delay":"off"')
+send_cmd("SET_AUTO_DNF_DELAY|999")
+snapshot()
+local delayInvalidKept = state_has('"auto_dnf_delay":"off"')
+send_cmd("SET_AUTO_DNF_DELAY|0")
+snapshot()
+local delay0 = state_has('"auto_dnf_delay":"0"')
+report("mech_auto_dnf_delay_commands_validate",
+  delayCmdStarted and delay5 and delayOff and delayInvalidKept and delay0,
+  string.format("5=%s off=%s invalidKept=%s 0=%s",
+    tostring(delay5), tostring(delayOff), tostring(delayInvalidKept),
+    tostring(delay0)))
+stop_race()
 
 _G.results_text = table.concat(lines, "\n")
 _G.results_fail = failures

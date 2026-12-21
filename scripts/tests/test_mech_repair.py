@@ -30,6 +30,14 @@ SERVER_PASSES = (
     'mech_weird_kind_still_free',
     'mech_new_race_no_inherited_free',
     'mech_helper_window_and_expiry',
+    'mech_prepare_settings_fields',
+    'mech_settings_validation_defaults',
+    'mech_free_repair_off_penalty_charged',
+    'mech_free_repair_off_disq_charged',
+    'mech_free_repair_off_derby_points_charged',
+    'mech_free_repair_command_off_clears_window',
+    'mech_free_repair_command_on_restores_free',
+    'mech_auto_dnf_delay_commands_validate',
 )
 
 CLIENT_PASSES = (
@@ -40,6 +48,12 @@ CLIENT_PASSES = (
     'mech_detection_command_contract',
     'mech_auto_dnf_13_ticks',
     'mech_auto_dnf_healthy_resets_strikes',
+    'mech_auto_dnf_delay_0_immediate',
+    'mech_auto_dnf_delay_5_ticks',
+    'mech_auto_dnf_delay_15_ticks',
+    'mech_auto_dnf_delay_off_never',
+    'mech_old_payload_defaults_10_true',
+    'mech_free_repair_off_keeps_reporting',
 )
 
 
@@ -151,7 +165,10 @@ class MechRepairStaticTests(unittest.TestCase):
 
     def test_client_contracts(self):
         client = CLIENT.read_text(encoding='utf-8')
-        self.assertIn('brokenStrikes >= 13', client)
+        self.assertIn('M._autoDnfDelay', client)
+        self.assertIn('M._freeMechRepair', client)
+        self.assertIn('need = math.max(1, math.ceil(tonumber(delay) / 0.8))', client)
+        self.assertIn('if delay == "off" then', client)
         self.assertIn('TriggerServerEvent("ke_mech_broken", "1|" .. kind)', client)
         start = client.index('M._checkMechBroken = function(veh, dt)')
         end = client.index('function M.reportMechBroken', start)

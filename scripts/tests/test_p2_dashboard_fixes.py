@@ -119,6 +119,8 @@ class PresetFairnessTests(unittest.TestCase):
         'drag_mode': 'off',
         'drag_penalty_sec': 45,
         'drag_limit': 4,
+        'free_mech_repair': False,
+        'auto_dnf_delay': '15',
     }
 
     def setUp(self):
@@ -194,6 +196,10 @@ class PresetFairnessTests(unittest.TestCase):
             {'drag_penalty_sec': 121},
             {'drag_limit': 11},
             {'drag_limit': 2.5},
+            {'free_mech_repair': 'yes'},
+            {'free_mech_repair': 1},
+            {'auto_dnf_delay': '12'},
+            {'auto_dnf_delay': 10},
         ]
         for extra in bad_configs:
             with self.subTest(extra=extra):
@@ -228,7 +234,9 @@ class PresetFairnessTests(unittest.TestCase):
                 ('cut_limit', "Number(value('ev-cut-limit'))"),
                 ('drag_mode', "value('ev-drag-mode')"),
                 ('drag_penalty_sec', "Number(value('ev-drag-penalty'))"),
-                ('drag_limit', "Number(value('ev-drag-limit'))")):
+                ('drag_limit', "Number(value('ev-drag-limit'))"),
+                ('free_mech_repair', "checked('ev-free-mech-repair')"),
+                ('auto_dnf_delay', "value('ev-auto-dnf-delay') || '10'")):
             with self.subTest(field=key):
                 self.assertIn("%s: %s" % (key, control), body)
         self.assertIn("return p0T('как в текущих правилах');", js)

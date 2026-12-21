@@ -17,7 +17,8 @@ PRESET_IDS = (
 RULE_IDS = (
     'ev-race-format', 'ev-random-start', 'ev-bomzh-filter', 'ev-balance',
     'ev-checkpoints', 'ev-winter-tires-mode', 'ev-winter-maps',
-    'ev-reset-limit', 'ev-repair-mode', 'ev-dnf-broken', 'ev-ready-check',
+    'ev-reset-limit', 'ev-repair-mode', 'ev-dnf-broken',
+    'ev-free-mech-repair', 'ev-auto-dnf-delay', 'ev-ready-check',
     'ev-collision-mode', 'ev-collision-both', 'ev-cut-mode', 'ev-cut-penalty',
     'ev-cut-limit', 'ev-drag-mode', 'ev-drag-penalty', 'ev-drag-limit',
     'ev-finish-timeout', 'ev-countdown-sec', 'ev-finish-radius',
@@ -31,6 +32,7 @@ EXPECTED_PRESETS = {
         'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
         'balance_enabled': True, 'checkpoints_enabled': False,
         'ready_check_enabled': False, 'dnf_broken': True,
+        'free_mech_repair': True, 'auto_dnf_delay': '10',
         'powerup_mode': 'arcade', 'sabotage_target': 'top_self',
         'repair_mode': 'disq', 'reset_limit': 2, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
@@ -42,6 +44,7 @@ EXPECTED_PRESETS = {
         'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
         'balance_enabled': True, 'checkpoints_enabled': False,
         'ready_check_enabled': True, 'dnf_broken': False,
+        'free_mech_repair': True, 'auto_dnf_delay': '10',
         'powerup_mode': 'arcade', 'sabotage_target': 'top_self',
         'repair_mode': 'allow', 'reset_limit': 5, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 5,
@@ -53,6 +56,7 @@ EXPECTED_PRESETS = {
         'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
         'balance_enabled': False, 'checkpoints_enabled': True,
         'ready_check_enabled': True, 'dnf_broken': True,
+        'free_mech_repair': True, 'auto_dnf_delay': '10',
         'powerup_mode': 'off', 'sabotage_target': 'top_self',
         'repair_mode': 'disq', 'reset_limit': 1, 'collision_mode': 'penalty',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 15,
@@ -64,6 +68,7 @@ EXPECTED_PRESETS = {
         'race_format': 'rally', 'random_start': True, 'bomzh_filter': True,
         'balance_enabled': True, 'checkpoints_enabled': True,
         'ready_check_enabled': True, 'dnf_broken': True,
+        'free_mech_repair': True, 'auto_dnf_delay': '10',
         'powerup_mode': 'arcade', 'sabotage_target': 'top_self',
         'repair_mode': 'checkpoint', 'reset_limit': 2, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
@@ -75,6 +80,7 @@ EXPECTED_PRESETS = {
         'race_format': 'drag', 'random_start': True, 'bomzh_filter': True,
         'balance_enabled': False, 'checkpoints_enabled': False,
         'ready_check_enabled': True, 'dnf_broken': True,
+        'free_mech_repair': True, 'auto_dnf_delay': '10',
         'powerup_mode': 'off', 'sabotage_target': 'top_self',
         'repair_mode': 'disq', 'reset_limit': 1, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
@@ -86,7 +92,8 @@ EXPECTED_PRESETS = {
         'race_format': 'heat_final', 'random_start': True,
         'bomzh_filter': True, 'balance_enabled': True,
         'checkpoints_enabled': True, 'ready_check_enabled': True,
-        'dnf_broken': True, 'powerup_mode': 'arcade',
+        'dnf_broken': True, 'free_mech_repair': True, 'auto_dnf_delay': '10',
+        'powerup_mode': 'arcade',
         'sabotage_target': 'top_self', 'repair_mode': 'penalty',
         'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
         'cut_mode': 'penalty', 'cut_penalty_sec': 10, 'cut_limit': 3,
@@ -268,6 +275,8 @@ class RacePresetScriptTests(unittest.TestCase):
         self.assertFalse(standard['ready_check_enabled'])
         self.assertFalse(standard['checkpoints_enabled'])
         self.assertEqual('off', standard['collision_mode'])
+        self.assertTrue(standard['free_mech_repair'])
+        self.assertEqual('10', standard['auto_dnf_delay'])
 
     def test_initial_controls_match_standard_preset(self):
         self.assertIn(

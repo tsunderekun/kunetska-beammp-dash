@@ -2416,7 +2416,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
 
     race_preset_fields = frozenset({
         'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
-        'collision_both', 'dnf_broken', 'balance_enabled', 'powerup_mode',
+        'collision_both', 'dnf_broken', 'free_mech_repair', 'auto_dnf_delay',
+        'balance_enabled', 'powerup_mode',
         'ready_check_enabled',
         'cut_mode', 'cut_penalty_sec', 'cut_limit',
         'drag_mode', 'drag_penalty_sec', 'drag_limit',
@@ -2641,9 +2642,14 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                                   or any(not isinstance(item, str) for item in config[key])):
                 raise ValueError(f'{key} must be a list of strings')
         for key in ('checkpoints_enabled', 'collision_both', 'dnf_broken', 'balance_enabled',
-                    'random_start', 'bomzh_filter', 'ready_check_enabled'):
+                    'random_start', 'bomzh_filter', 'ready_check_enabled',
+                    'free_mech_repair'):
             if key in config and not isinstance(config[key], bool):
                 raise ValueError(f'{key} must be boolean')
+        if 'auto_dnf_delay' in config:
+            delay = config['auto_dnf_delay']
+            if not isinstance(delay, str) or delay not in ('0', '5', '10', '15', 'off'):
+                raise ValueError('auto_dnf_delay must be one of: 0, 5, 10, 15, off')
         for key in ('finish_timeout_sec', 'countdown_sec', 'finish_radius',
                     'min_power_hp', 'max_power_hp'):
             if key in config and (isinstance(config[key], bool) or not isinstance(config[key], int)):

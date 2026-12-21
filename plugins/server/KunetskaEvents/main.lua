@@ -216,6 +216,8 @@ local state = {
     powerup_mode = moduleFlags.powerups and "arcade" or "off",
     repair_mode = "disq",
     dnf_broken = true,
+    free_mech_repair = true,
+    auto_dnf_delay = "10",
     checkpoints_enabled = false,
     checkpoints_default = false,
     balance_enabled = moduleFlags.powerups,
@@ -849,7 +851,7 @@ writeStateJson = function()
     end
     local payload = string.format(
         '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
-            '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
+            '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","free_mech_repair":%s,"auto_dnf_delay":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
             '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
@@ -877,6 +879,8 @@ writeStateJson = function()
         jsonEscape(state.collision_mode or "off"),
         tostring(state.collision_both),
         jsonEscape(state.repair_mode or "disq"),
+        tostring(state.free_mech_repair == true),
+        jsonEscape(state.auto_dnf_delay or "10"),
         tonumber(state.reset_limit) or 2,
         tonumber(state.finish_radius) or 15,
         proposalJson,
@@ -985,6 +989,8 @@ end
 local function loadSettings()
     state.reset_limit = 2
     state.winter_tires = false
+    state.free_mech_repair = true
+    state.auto_dnf_delay = "10"
     state.cut_mode = "penalty"
     state.cut_penalty_sec = 10
     state.cut_limit = 3
@@ -1041,6 +1047,13 @@ local function loadSettings()
             elseif (k == "ready_check_enabled" or k == "ready_check") and state.ready_check_override == nil then
                 state.ready_check_enabled = (v == "1")
             elseif k == "dnf_broken" then state.dnf_broken = (v == "1")
+            elseif k == "free_mech_repair" then
+                if v == "1" then state.free_mech_repair = true
+                elseif v == "0" then state.free_mech_repair = false end
+            elseif k == "auto_dnf_delay" then
+                if v == "0" or v == "5" or v == "10" or v == "15" or v == "off" then
+                    state.auto_dnf_delay = v
+                end
             elseif k == "checkpoints_enabled" then
                 state.checkpoints_default = (v == "1")
                 state.checkpoints_enabled = state.checkpoints_default
@@ -2073,12 +2086,21 @@ local function racePreparePayload(slotIdx, startInfo)
         and repairMode ~= "checkpoint" and repairMode ~= "disq" then
         repairMode = state.allow_repair and "allow" or "disq"
     end
-    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s",
+    -- Optional 24th/25th fields: auto-DNF delay and the free mechanical
+    -- breakdown repair switch. Older clients ignore them.
+    local autoDnfDelay = state.auto_dnf_delay or "10"
+    if autoDnfDelay ~= "0" and autoDnfDelay ~= "5" and autoDnfDelay ~= "10"
+        and autoDnfDelay ~= "15" and autoDnfDelay ~= "off" then
+        autoDnfDelay = "10"
+    end
+    local freeMechFlag = state.free_mech_repair and "1" or "0"
+    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s|%s|%s",
         state.car_model, state.car_config, state.car_seed or 0, state.car_name,
         finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
         finiteNum(state.finish.radius) or 0, repairFlag,
         state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag,
-        state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode)
+        state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode,
+        autoDnfDelay, freeMechFlag)
 end
 
 -- Add a player who joined during the countdown to the grid with the next
@@ -5705,6 +5727,12 @@ function ke_onMechBroken(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    if not state.free_mech_repair then
+        p.mech_broken_at = nil
+        p.mech_broken_kind = nil
+        p.mech_free_until = nil
+        return
+    end
     local flag, kind = tostring(data or ""):match("^([^|]*)|?(.*)$")
     if flag ~= "1" then return end
     local now = os.time()
@@ -5724,6 +5752,12 @@ end
 -- the paired edit/reset callback; the next ordinary repair is charged again.
 function mechanicalBreakRepairFree(playerID, p)
     if not p then return false end
+    if not state.free_mech_repair then
+        p.mech_broken_at = nil
+        p.mech_broken_kind = nil
+        p.mech_free_until = nil
+        return false
+    end
     local now = os.time()
     local brokenAt = tonumber(p.mech_broken_at)
     local fresh = brokenAt ~= nil and (now - brokenAt) >= 0 and (now - brokenAt) <= 4
@@ -6695,6 +6729,20 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_DNF_BROKEN|([01])") then
         state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
+    elseif line:match("^SET_FREE_MECH_REPAIR|([01])") then
+        state.free_mech_repair = (line:match("^SET_FREE_MECH_REPAIR|([01])") == "1")
+        if not state.free_mech_repair then
+            for _, p in pairs(state.participants or {}) do
+                p.mech_broken_at = nil
+                p.mech_broken_kind = nil
+                p.mech_free_until = nil
+            end
+        end
+    elseif line:match("^SET_AUTO_DNF_DELAY|([%w]+)") then
+        local dd = line:match("^SET_AUTO_DNF_DELAY|([%w]+)")
+        if dd == "0" or dd == "5" or dd == "10" or dd == "15" or dd == "off" then
+            state.auto_dnf_delay = dd
+        end
     elseif line:match("^SET_CHECKPOINTS|([01])") then
         local cp = line:match("^SET_CHECKPOINTS|([01])")
         -- Checkpoint repair mode requires checkpoints; ignore a stale "off".

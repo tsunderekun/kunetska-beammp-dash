@@ -138,7 +138,7 @@ local function tick(dt)
   M.onUpdate(dt or 0.1)
 end
 
-local function prepareRace()
+local function prepareRace(suffix)
   pcall(M.ke_stop, "")
   mapData.nodes = {}
   for i = 0, 20 do
@@ -168,7 +168,7 @@ local function prepareRace()
   vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
   -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints
   local ok, err = pcall(M.ke_prepare,
-    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|1|0")
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|1|0" .. (suffix or ""))
   return ok, err
 end
 
@@ -285,6 +285,79 @@ end
 report("mech_auto_dnf_healthy_resets_strikes",
   prepOk5 and countSent("ke_dnf") == 0,
   "dnf=" .. tostring(countSent("ke_dnf")))
+M.ke_stop("")
+
+local function checkDelayTicks(name, delay, freeFlag, before, total)
+  local ok = prepareRace("|disq|" .. delay .. "|" .. freeFlag)
+  if not ok then
+    report(name, false, "prepare failed")
+    return
+  end
+  M.ke_countdown("GO")
+  sent = {}
+  for _ = 1, before do
+    M.reportBrokenTick(true, "двигатель", "engine")
+  end
+  local beforeDnf = countSent("ke_dnf")
+  for _ = before + 1, total do
+    M.reportBrokenTick(true, "двигатель", "engine")
+  end
+  local afterDnf = countSent("ke_dnf")
+  local data = lastSentData("ke_dnf") or ""
+  report(name,
+    beforeDnf == 0 and afterDnf == 1 and tostring(data):sub(1, 6) == "engine",
+    string.format("before=%s after=%s data=%s flags=%s/%s",
+      tostring(beforeDnf), tostring(afterDnf), tostring(data),
+      tostring(M._autoDnfDelay), tostring(M._freeMechRepair)))
+  M.ke_stop("")
+end
+
+-- 5. Delayed auto-DNF choices from ke_prepare parts[24]/[25].
+checkDelayTicks("mech_auto_dnf_delay_0_immediate", "0", "1", 0, 1)
+checkDelayTicks("mech_auto_dnf_delay_5_ticks", "5", "1", 6, 7)
+checkDelayTicks("mech_auto_dnf_delay_15_ticks", "15", "1", 18, 19)
+
+local prepOff = prepareRace("|disq|off|1")
+M.ke_countdown("GO")
+sent = {}
+for _ = 1, 50 do
+  M.reportBrokenTick(true, "двигатель", "engine")
+end
+report("mech_auto_dnf_delay_off_never",
+  prepOff and countSent("ke_dnf") == 0 and M._autoDnfDelay == "off",
+  "dnf=" .. tostring(countSent("ke_dnf")) .. " delay=" .. tostring(M._autoDnfDelay))
+M.ke_stop("")
+
+-- 6. Old payload without parts 24/25 keeps the 10 s / free-repair defaults.
+local prepOld = prepareRace()
+M.ke_countdown("GO")
+sent = {}
+M.reportMechBroken(true, "shafts")
+report("mech_old_payload_defaults_10_true",
+  prepOld and M._autoDnfDelay == "10" and M._freeMechRepair == true
+    and lastSentData("ke_mech_broken") == "1|shafts",
+  string.format("prep=%s delay=%s free=%s mech=%s", tostring(prepOld),
+    tostring(M._autoDnfDelay), tostring(M._freeMechRepair),
+    tostring(lastSentData("ke_mech_broken"))))
+M.ke_stop("")
+
+-- 7. free_mech_repair=0 still parses, reports ke_mech_broken and auto-DNFs;
+-- an empty delay field falls back to 10 s.
+local prepNoFree = prepareRace("|disq||0")
+M.ke_countdown("GO")
+sent = {}
+M.reportMechBroken(true, "engine")
+local mechReported = countSent("ke_mech_broken") == 1
+  and lastSentData("ke_mech_broken") == "1|engine"
+for _ = 1, 13 do
+  M.reportBrokenTick(true, "двигатель", "engine")
+end
+report("mech_free_repair_off_keeps_reporting",
+  prepNoFree and M._autoDnfDelay == "10" and M._freeMechRepair == false
+    and mechReported and countSent("ke_dnf") == 1,
+  string.format("prep=%s delay=%s free=%s mech=%s dnf=%d", tostring(prepNoFree),
+    tostring(M._autoDnfDelay), tostring(M._freeMechRepair),
+    tostring(mechReported), countSent("ke_dnf")))
 M.ke_stop("")
 
 _G.results_text = table.concat(results, "\n")
