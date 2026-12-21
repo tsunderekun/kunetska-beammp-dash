@@ -572,12 +572,16 @@
 .ev-mods-language {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px 14px;
   margin: 0 0 14px;
   padding: 10px 12px;
   border: 1px solid var(--rc-border-subtle);
   background: var(--rc-surface-inset);
+}
+
+.ev-mods-language .ev-field {
+  margin-bottom: 0;
 }
 
 .ev-mods-language .ev-mini-note {
