@@ -51,6 +51,8 @@ The server sends `ke_fairness_reset` with the payload `resets|limit|action`. The
 
 Only server resets during a race count. The start grace, sphere windows and checkpoint repair do not count toward the limit. After exceeding it the server disqualifies the player once and sends `dq`.
 
+Every 0.5 seconds the client checks for a complete failure of the engine, gearbox, driveshaft/half-shaft or wheel (never tires) and sends `ke_mech_broken` with the payload `1|engine`, `1|gearbox`, `1|shafts` or `1|wheels`, repeating a heartbeat about once a second. The server lets the next repair or reset through without a penalty or reset-limit charge; a `0` event and stale timestamps do not make the repair free.
+
 ## Checkpoint evidence
 
 When checkpoints are enabled, after generating them the client sends `ke_cp_total` (`#checkpoints`, or `0`), and after every actual pass it sends `ke_cp` with the payload `index|total`. The server stores progress: a gap writes a `cut` incident and gives a `+10 sec` penalty per missed checkpoint (capped at `+60 sec` per event). Passing a checkpoint resets the client's duplicate `ke_cut` guard.

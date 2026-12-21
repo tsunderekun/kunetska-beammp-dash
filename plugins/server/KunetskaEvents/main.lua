@@ -5672,6 +5672,53 @@ function recordFairnessReset(playerID, p)
     return false
 end
 
+-- Client reports a complete mechanical breakdown (engine, gearbox, shafts or
+-- wheels; never tires). The flag is honored only during an active race for an
+-- active participant; a heartbeat refreshes mech_broken_at about once a second.
+function ke_onMechBroken(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local flag, kind = tostring(data or ""):match("^([^|]*)|?(.*)$")
+    if flag ~= "1" then return end
+    local now = os.time()
+    -- Ignore late heartbeats while the paired free-repair window is active so
+    -- they cannot re-arm mech_broken_at after the car was already fixed.
+    if (p.mech_free_until or 0) >= now then return end
+    kind = tostring(kind or ""):lower():gsub("[^%w_]", ""):sub(1, 24)
+    if kind ~= "engine" and kind ~= "gearbox" and kind ~= "shafts" and kind ~= "wheels" then
+        kind = "unknown"
+    end
+    p.mech_broken_at = now
+    p.mech_broken_kind = kind
+end
+
+-- Returns true when a repair/reset is a free mechanical breakdown repair.
+-- The first callback consumes the fresh breakdown and opens a 2 s window for
+-- the paired edit/reset callback; the next ordinary repair is charged again.
+function mechanicalBreakRepairFree(playerID, p)
+    if not p then return false end
+    local now = os.time()
+    local brokenAt = tonumber(p.mech_broken_at)
+    local fresh = brokenAt ~= nil and (now - brokenAt) >= 0 and (now - brokenAt) <= 4
+    if fresh then
+        p.mech_broken_at = nil
+        p.mech_broken_kind = nil
+        p.mech_free_until = now + 2
+        if playerID ~= nil then
+            MP.SendChatMessage(playerID, T(
+                "[Кунецка] Механическая поломка — ремонт бесплатный, машина починена на месте.",
+                "[Kunetska] Mechanical breakdown — repair is free, the car is fixed in place."))
+        end
+        return true
+    end
+    local freeUntil = tonumber(p.mech_free_until) or 0
+    if freeUntil > 0 and now <= freeUntil then
+        return true
+    end
+    return false
+end
+
 function ke_onVehicleEdited(playerID, vehID, data)
     -- A bot teleport arrives here as the owner's own edit; the client pings us
     -- right before it so the player is not sent to the last checkpoint.
@@ -5688,6 +5735,10 @@ function ke_onVehicleEdited(playerID, vehID, data)
             return
         end
         p.repair_checkpoint_pending_until = 0
+    end
+    if mechanicalBreakRepairFree(playerID, p) then
+        writeStateJson()
+        return
     end
     if state.mode == "derby" then
         if now < (p.ignore_reset_until or 0) then return end
@@ -5760,6 +5811,10 @@ function ke_onVehicleReset(playerID, vehID, data)
             return
         end
         p.repair_checkpoint_pending_until = 0
+    end
+    if mechanicalBreakRepairFree(playerID, p) then
+        writeStateJson()
+        return
     end
     if now < (state.grace_until or 0) then return end
     if now < (p.ignore_reset_until or 0) then return end
@@ -7282,6 +7337,7 @@ function ke_onInit()
     MP.RegisterEvent("onVehicleReset", "ke_onVehicleReset")
     MP.RegisterEvent("onVehicleEdited", "ke_onVehicleEdited")
     MP.RegisterEvent("ke_repair_no_checkpoint", "ke_repair_no_checkpoint")
+    MP.RegisterEvent("ke_mech_broken", "ke_onMechBroken")
     MP.RegisterEvent("onPlayerDisconnect", "ke_onPlayerDisconnect")
     MP.RegisterEvent("ke_send_pos", "ke_onSendPos")
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")

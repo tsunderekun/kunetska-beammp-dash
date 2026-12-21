@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.80` — sphères nuit/dynastie de retour, jetons à usage unique, messages de réparation, confirmation de changement de carte, correctifs HUD. Changements et mise à jour : [docs/en/releases/v1.1.80.md](docs/en/releases/v1.1.80.md).
+Version actuelle : `v1.1.81` — réparation gratuite en cas de panne totale du moteur, de la boîte, des arbres et des roues (pas les pneus), avec DNF automatique retardé. Changements et mise à jour : [docs/en/releases/v1.1.81.md](docs/en/releases/v1.1.81.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.80](docs/en/releases/v1.1.80.md) | Nuit/dynastie de retour, jetons, confirmation carte, HUD |
+| [Release v1.1.81](docs/en/releases/v1.1.81.md) | Réparation gratuite en cas de panne mécanique, DNF retardé |
 
 ## Important
 

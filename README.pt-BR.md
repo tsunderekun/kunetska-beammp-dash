@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.80` — esferas noite/dinastia de volta, tokens de uso único, avisos de reparo, confirmação de troca de mapa, ajustes do HUD. Mudanças e atualização: [docs/en/releases/v1.1.80.md](docs/en/releases/v1.1.80.md).
+Versão atual: `v1.1.81` — reparo grátis em quebra total do motor, câmbio, semi-eixos e rodas (não pneus), com DNF automático adiado. Mudanças e atualização: [docs/en/releases/v1.1.81.md](docs/en/releases/v1.1.81.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +39,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.80](docs/en/releases/v1.1.80.md) | Noite/dinastia de volta, tokens, confirmação de mapa, HUD |
+| [Release v1.1.81](docs/en/releases/v1.1.81.md) | Reparo grátis em quebras mecânicas, DNF adiado |
 
 ## Importante
 

@@ -2985,6 +2985,23 @@ local brokenCheckTimer = 0
 local brokenStrikes = 0
 local preStartFreeze = false
 
+-- Mechanical breakdown state lives on M (no new top-level locals): a complete
+-- failure of engine/gearbox/shafts/wheels makes the next repair free on the
+-- server. Tires are deliberately not part of this check.
+M._mechBroken = false
+M._mechKind = nil
+M._mechCheckTimer = 0
+M._mechLastSentAt = 0
+M._mechLastSentKind = nil
+
+M._resetMechState = function()
+    M._mechBroken = false
+    M._mechKind = nil
+    M._mechCheckTimer = 0
+    M._mechLastSentAt = 0
+    M._mechLastSentKind = nil
+end
+
 -- Forward declaration: M.onTotalled is defined before the real function.
 local clearMarkers
 
@@ -3088,7 +3105,9 @@ function M.reportBrokenTick(isBroken, reason, detail)
     if isBroken then
         brokenStrikes = brokenStrikes + 1
         print("[KunetskaEvents] broken tick " .. tostring(brokenStrikes) .. ": " .. tostring(reason) .. " / " .. tostring(detail))
-        if brokenStrikes >= 3 then
+        -- ~10.4 s (13 x 0.8 s): the player has time to press repair and get a
+        -- free mechanical repair before auto-DNF kicks in.
+        if brokenStrikes >= 13 then
             brokenStrikes = 0
             local r = tostring(reason or "")
             local code = "unknown"
@@ -3105,6 +3124,90 @@ function M.reportBrokenTick(isBroken, reason, detail)
         end
     else
         brokenStrikes = 0
+    end
+end
+
+-- Full mechanical breakdown check, polled every ~0.5 s during a race.
+-- Returns the broken part kind (engine|gearbox|shafts|wheels) via
+-- M.reportMechBroken; tires are not checked on purpose.
+M._checkMechBroken = function(veh, dt)
+    if not raceActive or not veh or not veh.queueLuaCommand then
+        M._mechCheckTimer = 0
+        return
+    end
+    M._mechCheckTimer = (M._mechCheckTimer or 0) + (dt or 0)
+    if M._mechCheckTimer < 0.5 then return end
+    M._mechCheckTimer = 0
+    veh:queueLuaCommand([[
+        if powertrain and powertrain.getDevicesByCategory and obj then
+            local kind = nil
+            for _, d in pairs(powertrain.getDevicesByCategory('engine') or {}) do
+                if d.isBroken == true then kind = 'engine'; break end
+            end
+            if not kind then
+                for _, d in pairs(powertrain.getDevicesByCategory('gearbox') or {}) do
+                    if d.isBroken == true or d.mode == 'disconnected' then kind = 'gearbox'; break end
+                end
+            end
+            if not kind then
+                for _, d in pairs(powertrain.getDevicesByCategory('shaft') or {}) do
+                    if d.isBroken == true or d.mode == 'disconnected' then
+                        local nm = tostring(d.name or ''):lower()
+                        local isDummy = (nm == 'rangebox') or (nm:find('dummy', 1, true) ~= nil)
+                        local isDiff = d.deviceCategories and d.deviceCategories.differential
+                        if not isDummy and not isDiff then kind = 'shafts'; break end
+                    end
+                end
+            end
+            if not kind and wheels then
+                local wlist = wheels.wheels or wheels
+                if type(wlist) == 'table' then
+                    for _, w in pairs(wlist) do
+                        if type(w) == 'table' then
+                            local wd = w.wd
+                            if (wd and wd.isBroken == true) or w.isBroken == true then
+                                kind = 'wheels'
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+            obj:queueGameEngineLua(string.format(
+                "local ke = (extensions and extensions.kunetskaEvents) or kunetskaEvents; " ..
+                "if ke and ke.reportMechBroken then ke.reportMechBroken(%s, %q) end",
+                tostring(kind ~= nil), kind or ""))
+        end
+    ]])
+end
+
+function M.reportMechBroken(isBroken, kind)
+    if not raceActive then return end
+    kind = tostring(kind or ""):lower():gsub("[^%w_]", ""):sub(1, 24)
+    if kind ~= "engine" and kind ~= "gearbox" and kind ~= "shafts" and kind ~= "wheels" then
+        kind = "unknown"
+    end
+    local now = os.clock()
+    if isBroken then
+        local changed = (not M._mechBroken) or (M._mechKind ~= kind)
+        M._mechBroken = true
+        M._mechKind = kind
+        if changed or M._mechLastSentKind ~= kind
+            or (now - (M._mechLastSentAt or 0)) >= 1.0 then
+            M._mechLastSentAt = now
+            M._mechLastSentKind = kind
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_mech_broken", "1|" .. kind)
+            end
+        end
+    elseif M._mechBroken then
+        M._mechBroken = false
+        M._mechKind = nil
+        M._mechLastSentAt = now
+        M._mechLastSentKind = nil
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_mech_broken", "0")
+        end
     end
 end
 
@@ -4087,6 +4190,7 @@ clearMarkers = function()
     M._repairChancesSeed = nil
     M._fieldRepairAt = nil
     M._fieldRepairVel = nil
+    if M._resetMechState then M._resetMechState() end
     -- Always tear the mystery wheel down: the sound may still be looping and
     -- the HUD overlay may still be visible after a stop/DNF.
     if M._stopMysterySound then M._stopMysterySound() end
@@ -5487,6 +5591,7 @@ end
 local function resetRaceTransientState()
     brokenStrikes = 0
     brokenCheckTimer = 0
+    if M._resetMechState then M._resetMechState() end
     colSampleTimer = 0
     lastVel = nil
     hitCooldown = 0
@@ -6854,6 +6959,7 @@ function M.onUpdate(dt)
     end
 
     checkPowertrainBroken(veh, dt)
+    M._checkMechBroken(veh, dt)
     updatePowerups(dt)
     if shieldTimer > 0 then
         shieldTimer = math.max(0, shieldTimer - dt)
