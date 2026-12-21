@@ -70,6 +70,19 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('overflow-wrap: break-word;', self.index)
         self.assertIn('@media (max-width: 1100px) { .p0-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }', self.p0)
 
+    def test_metric_charts_use_smooth_curves_and_theme_area_fill(self):
+        js = read(os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js'))
+        self.assertIn('function p0MetricCurve(points)', js)
+        self.assertIn("d += ' C '", js)
+        self.assertIn("class=\"p0-metric-area\"", js)
+        self.assertIn("class=\"p0-metric-line\"", js)
+        self.assertNotIn('<polyline points="' + "' + points.join", js)
+        self.assertIn('.p0-metric-line { fill: none;', self.p0)
+        self.assertIn('stroke-linecap: round', self.p0)
+        self.assertIn('html[data-theme="material"] .p0-metric-area,', self.p0)
+        self.assertIn('html[data-theme="liquid-glass"] .p0-metric-area { opacity: 1; }', self.p0)
+        self.assertIn('html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px currentColor); }', self.p0)
+
     def test_notifications_form_has_compact_wide_grid(self):
         media = self.p0[self.p0.index('@media (min-width: 1360px)'):]
         media = media[:media.index('#p0-notify-status')]

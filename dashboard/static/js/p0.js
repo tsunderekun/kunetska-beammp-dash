@@ -389,6 +389,42 @@
     return !!pane && pane.classList.contains('active') && !document.hidden;
   }
 
+  // Monotone cubic Hermite path through [x, y] points: gives the metric
+  // sparklines smooth curves without overshooting the real samples.
+  function p0MetricCurve(points) {
+    var n = points.length;
+    if (!n) return '';
+    function r(v) { return (Math.round(v * 100) / 100).toFixed(2); }
+    if (n === 1) return 'M ' + r(points[0][0]) + ' ' + r(points[0][1]);
+    var xs = points.map(function (p) { return p[0]; });
+    var ys = points.map(function (p) { return p[1]; });
+    var h = [], s = [], m = [];
+    var i;
+    for (i = 0; i < n - 1; i++) {
+      h[i] = Math.max(0.0001, xs[i + 1] - xs[i]);
+      s[i] = (ys[i + 1] - ys[i]) / h[i];
+    }
+    m[0] = s[0];
+    m[n - 1] = s[n - 2];
+    for (i = 1; i < n - 1; i++) {
+      if (s[i - 1] * s[i] <= 0) {
+        m[i] = 0;
+      } else {
+        var w1 = 2 * h[i] + h[i - 1];
+        var w2 = h[i] + 2 * h[i - 1];
+        m[i] = (w1 + w2) / (w1 / s[i - 1] + w2 / s[i]);
+      }
+    }
+    var d = 'M ' + r(xs[0]) + ' ' + r(ys[0]);
+    for (i = 0; i < n - 1; i++) {
+      var step = h[i] / 3;
+      d += ' C ' + r(xs[i] + step) + ' ' + r(ys[i] + m[i] * step) + ' ' +
+        r(xs[i + 1] - step) + ' ' + r(ys[i + 1] - m[i + 1] * step) + ' ' +
+        r(xs[i + 1]) + ' ' + r(ys[i + 1]);
+    }
+    return d;
+  }
+
   function p0MetricsRender() {
     var root = $('p0-metrics-content');
     if (!root) return;
@@ -412,21 +448,31 @@
         var end = Number((data.latest || {}).ts) || Number(samples[samples.length - 1].ts);
         var duration = end > 1e12 ? 1800000 : 1800;
         var points = values.map(function (v, i) {
-          if (!isFinite(v)) return '';
+          if (!isFinite(v)) return null;
           var ts = Number(samples[i].ts);
           var x = isFinite(ts) && isFinite(end) ? Math.max(0, Math.min(100, 100 - (end - ts) / duration * 100)) : (samples.length === 1 ? 100 : i * 100 / (samples.length - 1));
-          return x.toFixed(2) + ',' + (46 - Math.max(0, v) / scale * 42).toFixed(2);
+          return [x, 46 - Math.max(0, v) / scale * 42];
         }).filter(Boolean);
-        if (points.length === 1) points.unshift(points[0]);
+        if (!points.length) points.push([100, 46]);
+        if (points.length === 1) points.unshift([points[0][0], points[0][1]]);
+        var linePath = p0MetricCurve(points);
+        var first = points[0], last = points[points.length - 1];
+        var areaPath = linePath + ' L ' + last[0].toFixed(2) + ' 48 L ' + first[0].toFixed(2) + ' 48 Z';
         function value(v, raw) {
           if (v === null || v === undefined || !isFinite(Number(v))) return '—';
           if (key === 'cpu' && !raw) return Number(v) + ' % · ' + (Number(v) / cores).toFixed(1) + (ru ? ' из ' + cores + ' ' + (cores === 1 ? 'ядра' : 'ядер') : ' of ' + cores + ' ' + coreWord);
           return String(v) + (unit ? ' ' + unit : '');
         }
+        var fillId = 'p0-metric-fill-' + chart[3];
         return '<div class="p0-metric p0-metric--' + chart[3] + '"><div class="p0-metric-caption">' + p0Esc(caption) + '</div>' +
           '<div class="p0-metric-head"><span>' + p0Esc(p0T('Сейчас')) + ': <strong class="p0-metric-value" data-i18n-skip>' + p0Esc(value(latest[key])) + '</strong></span>' +
           '<span class="p0-metric-max">' + p0Esc(p0T('Максимум')) + ': <span data-i18n-skip>' + p0Esc(value(max[key], true)) + '</span></span></div>' +
-          '<svg viewBox="0 0 100 48" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + points.join(' ') + '"></polyline></svg>' +
+          '<svg viewBox="0 0 100 48" preserveAspectRatio="none" aria-hidden="true">' +
+          '<defs><linearGradient id="' + fillId + '" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="currentColor" stop-opacity="0.3"></stop>' +
+          '<stop offset="100%" stop-color="currentColor" stop-opacity="0"></stop></linearGradient></defs>' +
+          '<path class="p0-metric-area" d="' + areaPath + '" fill="url(#' + fillId + ')"></path>' +
+          '<path class="p0-metric-line" d="' + linePath + '"></path></svg>' +
           '<div class="p0-metric-axis"><span>' + p0Esc(p0T('30 минут назад')) + '</span><span>' + p0Esc(p0T('Сейчас (ось времени)')) + '</span></div></div>';
       }).join('') + '</div>';
     }
