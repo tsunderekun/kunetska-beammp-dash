@@ -1801,7 +1801,7 @@ html[data-theme="liquid-glass"] .p0-kind {
   border-radius: var(--radius-card);
 }
 :where(.sidebar-toggle-btn, .mobile-menu-btn, .ev-class-chip, .chat-item, .toast-close,
-  .p0-notify-switch input, .custom-check, .brand-icon) {
+  .p0-notify-switch input, .custom-check, .brand-icon, .ev-pool-card) {
   border-radius: var(--radius-small);
 }
 :where(.modal-card, .login-card) {

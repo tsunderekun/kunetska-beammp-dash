@@ -64,6 +64,11 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIsNotNone(block)
         self.assertIn('white-space: nowrap', block.group(1))
 
+    def test_pool_cards_join_radius_layer(self):
+        layer = self.tokens[self.tokens.index('Radius layer'):]
+        self.assertIn('.ev-pool-card)', layer)
+        self.assertIn('border-radius: var(--radius-small);', layer)
+
     def test_sidebar_hides_native_scrollbar_and_fits_collapsed_rail(self):
         self.assertIn('.sidebar,\n    .sidebar-nav {\n      scrollbar-width: none;', self.index)
         self.assertIn('.sidebar::-webkit-scrollbar,\n    .sidebar-nav::-webkit-scrollbar {', self.index)
