@@ -83,6 +83,12 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('html[data-theme="liquid-glass"] .p0-metric-area { opacity: 1; }', self.p0)
         self.assertIn('html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px currentColor); }', self.p0)
 
+    def test_metric_charts_share_one_baseline_when_headers_wrap(self):
+        self.assertIn('.p0-metric { min-width: 0; display: flex; flex-direction: column; }', self.p0)
+        self.assertIn('margin-bottom: 6px;', self.p0[self.p0.index('.p0-metric-head {'):self.p0.index('.p0-metric-value {')])
+        self.assertIn('.p0-metric svg { display: block; width: 100%; height: 48px; margin: auto 0 2px;', self.p0)
+        self.assertIn('html[data-theme="liquid-glass"] .p0-metric svg { height: 56px; margin: auto 0 4px; }', self.p0)
+
     def test_notifications_form_has_compact_wide_grid(self):
         media = self.p0[self.p0.index('@media (min-width: 1360px)'):]
         media = media[:media.index('#p0-notify-status')]
