@@ -2739,9 +2739,22 @@ local function finalizeRaceResults(reason)
     if state.results_finalized then return end
     state.results_finalized = true
     local isDerby = (state.mode == "derby") or (state.race_format == "derby")
+    local hf = state.heat_final
+    -- Non-derby races award season points by place plus one finish bonus for
+    -- every classified finisher (10/8/6/4/2/1 -> 11/9/7/5/3/2, 7th+ -> 1).
+    -- DNF/DQ score 0. The intermediate heat of heat_final is not scored; points
+    -- belong to the final or single race, or to the heat only when it stands
+    -- as the final result (fewer than two finishers, final cancelled).
+    local awardPoints = not isDerby and not (hf ~= nil and hf.stage == "heat" and not hf.heat_counts)
+    local placePoints = { 10, 8, 6, 4, 2, 1 }
     local finished = {}
     for pid, p in pairs(state.participants) do
         p.place = nil
+        if not isDerby then
+            -- Drop any live derby-style score snapshot; only classified
+            -- finishers receive points below.
+            p.score = 0
+        end
         if p.finished and not p.disq then
             finished[#finished + 1] = { pid = pid, p = p }
         end
@@ -2780,6 +2793,13 @@ local function finalizeRaceResults(reason)
     for idx, item in ipairs(finished) do
         local p = item.p
         p.place = idx
+        if not isDerby then
+            if awardPoints and p.dnf ~= true and not p.disq then
+                p.score = (placePoints[idx] or 0) + 1
+            else
+                p.score = 0
+            end
+        end
         local row = {
             place = idx,
             name = p.name,
@@ -2798,7 +2818,6 @@ local function finalizeRaceResults(reason)
     end
     state.finish_order = order
     for _, bot in pairs(state.bots or {}) do bot.place = nil end
-    local hf = state.heat_final
     local skipLeaderboard = isDerby or (hf ~= nil and hf.stage == "heat")
     if not skipLeaderboard then
         for idx, item in ipairs(finished) do
@@ -2868,6 +2887,13 @@ end
 local function finishHeatStage(reason)
     local hf = state.heat_final
     if not hf or hf.stage ~= "heat" then return false end
+    -- If fewer than two drivers finished, the final cannot run and the heat
+    -- stands as the event result: score it like a final before finalizing.
+    local heatFinishers = 0
+    for _, p in pairs(state.participants) do
+        if p.finished and not p.disq then heatFinishers = heatFinishers + 1 end
+    end
+    if heatFinishers < 2 then hf.heat_counts = true end
     finalizeRaceResults(reason or "all_finished")
     logRaceEnd(reason or "all_finished")
     local rows = {}

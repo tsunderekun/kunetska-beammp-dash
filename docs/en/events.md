@@ -46,6 +46,8 @@ The heat and the final (when it happens) are stored as two separate `heat_final`
 
 The final reuses the heat car. With a shared random start, finalists start from the same point. Without it, the server remembers the participants' pre-heat positions and puts the finalists back there. If the server cannot provide positions and there is no shared start, the final is cancelled with a message and the heat result stands. Changing the format in the dashboard mid-event does not affect the running heat+final.
 
+Season points are awarded for the final result or for a single race; the intermediate heat scores nothing. If fewer than two drivers finish and the heat stands as the result, points are awarded from the heat.
+
 ## Car pool
 
 The server picks one random car for everyone and fixes a concrete config. Each player gets a unique body color. So the model and config match, while the paint does not.
@@ -155,6 +157,10 @@ Ghosting, blue flags and auto-DQ for contact are not done. BeamMP does not provi
 ### Breakdowns
 
 When the engine, driveshaft or half-shafts break completely, the player is eliminated automatically after about 10 seconds. That leaves time to press repair and fix the car for free; if the player does not, the DNF applies as before. Manual elimination is the `/dnf` command.
+
+## Race points
+
+In a non-derby race, finishers receive season points by place: 1st — 10, 2nd — 8, 3rd — 6, 4th — 4, 5th — 2, 6th — 1, plus 1 finish point each. From 7th place on only the 1 finish point is awarded. DNF and disqualification score 0, bots are not classified. The points go into race history and are summed in the season table.
 
 ## Derby
 
