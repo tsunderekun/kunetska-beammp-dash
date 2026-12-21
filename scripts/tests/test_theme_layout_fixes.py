@@ -1,0 +1,64 @@
+"""Regression checks for theme-matched preset highlights and badge padding."""
+
+import io
+import os
+import re
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+INDEX = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
+P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
+TOKENS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'tokens.css')
+
+
+def read(path):
+    with io.open(path, encoding='utf-8') as handle:
+        return handle.read()
+
+
+class ThemeLayoutFixTests(unittest.TestCase):
+    def setUp(self):
+        self.index = read(INDEX)
+        self.p0 = read(P0_CSS)
+        self.tokens = read(TOKENS)
+
+    def test_events_action_bar_aligns_groups_and_wraps_right_side(self):
+        self.assertIn('class="ev-action-side"', self.index)
+        block = re.search(r'\.ev-action-bar\s*\{([^}]*)\}', self.index)
+        self.assertIsNotNone(block)
+        body = block.group(1)
+        self.assertIn('align-items: flex-start', body)
+        self.assertIn('margin-bottom: 14px', body)
+        side = re.search(r'\.ev-action-side\s*\{([^}]*)\}', self.index)
+        self.assertIsNotNone(side)
+        self.assertIn('border-left: 1px solid var(--card-border)', side.group(1))
+        # Mobile layout must stack the whole right-hand side instead of leaving
+        # the stop group with its own border-left.
+        self.assertRegex(self.index, r'\.ev-action-side\s*\{[^}]*flex-direction:\s*column')
+
+    def test_preset_highlight_uses_theme_tokens(self):
+        self.assertIn('--preset-active-accent', self.p0)
+        self.assertIn('background: var(--preset-active-accent)', self.p0)
+        self.assertIn('box-shadow: inset 3px 0 0 var(--preset-active-accent)', self.p0)
+        self.assertIn('.ev-preset-card.is-active .ev-preset-title { color: var(--preset-active-text); }', self.p0)
+        self.assertNotIn('var(--rc-ok)', self.p0[self.p0.index('.ev-preset-dot'):self.p0.index('.ev-preset-cards')])
+        for theme in ('ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass'):
+            block = re.search(r'html\[data-theme="%s"\]\s*\{(.*?)\n\}' % theme, self.tokens, re.S)
+            self.assertIsNotNone(block, theme)
+            self.assertIn('--preset-active-accent: var(--rc-accent)', block.group(1), theme)
+        material = re.search(r'html\[data-theme="material"\]\s*\{(.*?)\n\}', self.tokens, re.S)
+        self.assertIn('--preset-active-accent: var(--md-primary)', material.group(1))
+        self.assertIn('--preset-active-bg: var(--md-primary-container)', material.group(1))
+
+    def test_status_badge_padding_is_not_stripped_by_reset(self):
+        # tokens.css primitives use :where() (zero specificity); the page-wide
+        # `* { padding: 0 }` reset needs a real class rule to win.
+        self.assertRegex(self.p0, r'\.status-badge\s*\{\s*padding:\s*2px var\(--rc-space-2\);')
+        material = re.search(r'html\[data-theme="material"\] \.status-badge,\s*html\[data-theme="liquid-glass"\] \.status-badge\s*\{(.*?)\}', self.tokens, re.S)
+        self.assertIsNotNone(material)
+        self.assertIn('padding: 3px 11px', material.group(1))
+        self.assertIn('min-height: 24px', material.group(1))
+
+
+if __name__ == '__main__':
+    unittest.main()

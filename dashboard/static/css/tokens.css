@@ -103,6 +103,12 @@
   --rc-ok-soft: rgba(var(--rc-ok-rgb), 0.12);
   --rc-ok-border: rgba(var(--rc-ok-rgb), 0.42);
 
+  /* Current preset highlight — green in Graphite, accent-matched in themes. */
+  --preset-active-accent: var(--rc-ok);
+  --preset-active-border: var(--rc-ok-border);
+  --preset-active-bg: var(--rc-ok-soft);
+  --preset-active-text: var(--rc-ok-strong);
+
   --rc-warn-rgb: 245, 197, 66;
   --rc-warn: #f5c542;
   --rc-warn-strong: #ffd76a;
@@ -521,6 +527,10 @@ html[data-theme="ocean"] {
   --rc-danger-rgb: 253, 164, 175;
   --rc-danger: #fda4af;
   --rc-danger-strong: #fecdd3;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
 }
 
 html[data-theme="emerald"] {
@@ -650,6 +660,10 @@ html[data-theme="emerald"] {
   --rc-danger-rgb: 253, 164, 175;
   --rc-danger: #fda4af;
   --rc-danger-strong: #fecdd3;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
 }
 
 html[data-theme="motorsport"] {
@@ -779,6 +793,10 @@ html[data-theme="motorsport"] {
   --rc-danger-rgb: 252, 165, 165;
   --rc-danger: #fca5a5;
   --rc-danger-strong: #fecaca;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
 }
 
 html[data-theme="violet"] {
@@ -908,6 +926,10 @@ html[data-theme="violet"] {
   --rc-danger-rgb: 253, 164, 175;
   --rc-danger: #fda4af;
   --rc-danger-strong: #fecdd3;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
 }
 
 /* ==========================================================================
@@ -1082,6 +1104,10 @@ html[data-theme="liquid-glass"] {
   --rc-danger-rgb: 253, 164, 175;
   --rc-danger: #fda4af;
   --rc-danger-strong: #fecdd3;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
   --rc-shadow-panel: 0 24px 60px rgba(0, 0, 0, 0.5);
   --rc-shadow-sticky: 0 -8px 24px rgba(0, 0, 0, 0.4);
   --map-preview-bg: rgba(8, 12, 20, 0.55);
@@ -1358,6 +1384,12 @@ html[data-theme="material"] {
   --md-inverse-on-surface: #313033;
   --md-inverse-primary: #6750a4;
   --md-scrim: #000000;
+
+  /* Current preset highlight uses M3 primary/container, not success green. */
+  --preset-active-accent: var(--md-primary);
+  --preset-active-border: var(--md-primary);
+  --preset-active-bg: var(--md-primary-container);
+  --preset-active-text: var(--md-on-primary-container);
 
   /* M3 state layers and elevation */
   --md-state-hover: rgba(230, 224, 233, 0.08);
@@ -1698,6 +1730,21 @@ html[data-theme="material"] .ev-preset-card.is-active .ev-preset-check { color: 
 html[data-theme="material"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
   outline: 3px solid var(--md-primary);
   outline-offset: 2px;
+}
+
+/* Rounded badges need horizontal breathing room so text never touches the
+   curved border (especially in Material and pill-shaped Liquid Glass). */
+html[data-theme="material"] .status-badge,
+html[data-theme="liquid-glass"] .status-badge {
+  min-height: 24px;
+  padding: 3px 11px;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+}
+html[data-theme="material"] .p0-kind,
+html[data-theme="liquid-glass"] .p0-kind {
+  padding: 3px 10px;
+  letter-spacing: 0.05em;
 }
 
 @media (prefers-reduced-motion: reduce) {

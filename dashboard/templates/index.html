@@ -1597,10 +1597,11 @@
 
     .ev-action-bar {
       display: flex;
-      align-items: flex-end;
+      align-items: flex-start;
       gap: 16px;
       flex-wrap: wrap;
       padding-top: 14px;
+      margin-bottom: 14px;
       border-top: 1px solid var(--card-border);
     }
     .ev-action-group {
@@ -1608,6 +1609,14 @@
       flex-direction: column;
       gap: 6px;
       min-width: 0;
+    }
+    .ev-action-side {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      margin-left: auto;
+      padding-left: 16px;
+      border-left: 1px solid var(--card-border);
     }
     .ev-action-label {
       font-size: 10px;
@@ -1654,9 +1663,9 @@
       flex-wrap: wrap;
     }
     .ev-action-group--stop {
-      margin-left: auto;
-      padding-left: 16px;
-      border-left: 1px solid var(--card-border);
+      margin-left: 0;
+      padding-left: 0;
+      border-left: 0;
     }
 
     .ev-settings-grid {
@@ -2174,11 +2183,22 @@
       #pane-events .ev-action-bar .btn,
       #pane-events .ev-mini-actions .btn { min-height: 44px; }
       #pane-events .ev-power-select { width: 100%; min-height: 44px; }
+      #pane-events .ev-action-bar > .ev-action-group,
+      #pane-events .ev-action-side {
+        width: 100%;
+      }
+      #pane-events .ev-action-side {
+        margin-left: 0;
+        padding-left: 0;
+        border-left: 0;
+        flex-direction: column;
+        gap: 12px;
+      }
       #pane-events .ev-action-group--stop {
         margin-left: 0;
         padding-left: 0;
         padding-top: 12px;
-        border-left: none;
+        border-left: 0;
         border-top: 1px solid var(--card-border);
         width: 100%;
       }
@@ -2296,8 +2316,12 @@
       .log-tools { width: 100%; justify-content: flex-start; }
 
       /* Events: one primary action column, secondary buttons side by side. */
-      .ev-action-bar > .ev-action-group {
+      .ev-action-bar > .ev-action-group,
+      .ev-action-side {
         width: 100%;
+      }
+      .ev-action-side {
+        flex-direction: column;
       }
       .ev-start-controls {
         display: grid;
@@ -2320,6 +2344,7 @@
         border-left: 0;
         width: 100%;
       }
+      .ev-action-group--bot { width: 100%; }
       .ev-action-group--stop .ev-action-buttons,
       .ev-action-group--stop .ev-stop-btn {
         width: 100%;
@@ -3287,19 +3312,21 @@
               </div>
               <p class="ev-action-hint" id="ev-start-hint" aria-live="polite"></p>
             </div>
-            <div class="ev-action-group ev-action-group--stop">
-              <div class="ev-action-label">Остановка</div>
-              <div class="ev-action-buttons">
-                <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
+            <div class="ev-action-side">
+              <div class="ev-action-group ev-action-group--stop">
+                <div class="ev-action-label">Остановка</div>
+                <div class="ev-action-buttons">
+                  <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
+                </div>
               </div>
-            </div>
-            <div class="ev-action-group">
-              <div class="ev-action-label">Бот-соперник</div>
-              <div class="ev-action-buttons">
-                <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника — ему нужен поставленный финиш.">Добавить бота</button>
-                <button class="btn" id="ev-bot-stop-btn" data-ev-action onclick="triggerEventAction('bot_stop', this)" title="Убрать бота у всех игроков">Убрать бота</button>
+              <div class="ev-action-group ev-action-group--bot">
+                <div class="ev-action-label">Бот-соперник</div>
+                <div class="ev-action-buttons">
+                  <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника — ему нужен поставленный финиш.">Добавить бота</button>
+                  <button class="btn" id="ev-bot-stop-btn" data-ev-action onclick="triggerEventAction('bot_stop', this)" title="Убрать бота у всех игроков">Убрать бота</button>
+                </div>
+                <p class="ev-action-hint" id="ev-bot-hint" aria-live="polite">Ботов нет</p>
               </div>
-              <p class="ev-action-hint" id="ev-bot-hint" aria-live="polite">Ботов нет</p>
             </div>
           </div>
 
