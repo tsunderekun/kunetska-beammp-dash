@@ -234,9 +234,11 @@ A 1×1 duel is started with `/duel Nick`, including after a completed race. A ra
 
 ### Race proposal
 
-Any player in the waiting state or after the finish can press "Propose race" in the HUD. Everyone gets a "Yes / No" vote with a timer and counters.
+Any player in the waiting state or after the finish can press "Propose race" in the HUD, pick a type and send the proposal to everyone. The types are random race, sprint, derby, rally, ring, heat + final and drag. The server validates the type against an allowlist and rejects an unknown one. The vote window shows which format was proposed.
 
-The vote runs 20 seconds. The threshold is a majority of online players, but not fewer than two votes. A vote can be changed. If the threshold is reached, a random race starts immediately. If time runs out and there are more "yes" than "no" votes, the race also starts; otherwise the proposal is cancelled.
+The vote runs 20 seconds. The threshold is a majority of online players, but not fewer than two votes. A vote can be changed. If the threshold is reached, a race of the chosen type starts immediately (for random — as before, with a random finish and start). If time runs out and there are more "yes" than "no" votes, the race also starts; otherwise the proposal is cancelled.
+
+Drag and rally pick their own road: drag finds a straight with runoff, rally picks the surface and a stage. For sprint, derby, ring and heat the server requests a random finish; a ring starts at the finish line. If no suitable road is found, the race is cancelled with a chat message.
 
 No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race, duel or potato the proposal is rejected.
 

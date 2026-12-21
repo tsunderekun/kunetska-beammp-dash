@@ -2593,7 +2593,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     return beginReadyCheck(startInfo, cdSec, opts.skipReady, opts.startByPid)
 end
 
-local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick)
+local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride)
     if duelState.active then
         broadcast(T("Сейчас идёт дуэль 1x1 — дождитесь её окончания.", "A 1x1 duel is running — wait for it to end."))
         return false
@@ -2611,7 +2611,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         return false
     end
 
-    local configuredFormat = state.configured_format or state.race_format or "sprint"
+    local configuredFormat = formatOverride or state.configured_format or state.race_format or "sprint"
     local wantDerby = (derby == true) or (derby == nil and configuredFormat == "derby")
     state.race_format = configuredFormat
     if not wantDerby and not skipFormatPick then
@@ -2624,6 +2624,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             state.pending_drag = {
                 allow_repair = allowRepair,
                 radius = radiusOverride,
+                race_format = configuredFormat,
                 asked_pid = pid,
                 candidates = order,
                 candidate_index = 1,
@@ -2638,10 +2639,15 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             math.randomseed(os.time() + tickCounter * 17 + (state.race_id_counter or 0))
             local surface = (math.random(1, 2) == 2) and "asphalt" or "gravel"
             state.rally_surface = surface
+            -- The client picker needs the rally format and surface before the
+            -- finish/start selection; the normal broadcast happens at launch,
+            -- which is too late for a proposal that overrides the panel format.
+            MP.TriggerClientEvent(-1, "ke_race_format", configuredFormat)
             sendRallySurface(-1)
             state.pending_random_race = {
                 allow_repair = allowRepair,
                 radius = radiusOverride,
+                race_format = configuredFormat,
                 derby = false,
                 random_start = useRandomStart,
                 skip_format_pick = true,
@@ -2680,6 +2686,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         state.pending_start_race = {
             allow_repair = allowRepair,
             radius = radiusOverride,
+            race_format = configuredFormat,
             derby = wantDerby,
             asked_pid = pid,
             candidates = order,
@@ -2690,7 +2697,8 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
         return true
     else
-        return launchRaceWithStart(allowRepair, radiusOverride, nil, wantDerby)
+        return launchRaceWithStart(allowRepair, radiusOverride, nil, wantDerby,
+            formatOverride and { raceFormat = formatOverride } or nil)
     end
 end
 
@@ -2707,8 +2715,9 @@ function ke_onSendStart(playerID, data)
     state.pending_start_race = nil
 
     local raw = tostring(data or "")
+    local launchOpts = pr.race_format and { raceFormat = pr.race_format } or nil
     if raw == "NONE" or raw == "" then
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby, launchOpts)
         return
     end
     local parts = {}
@@ -2729,9 +2738,9 @@ function ke_onSendStart(playerID, data)
     end
     if dx == 0 and dy == 0 then dx = nil end
     if x and y and z and dx and dy and dist then
-        launchRaceWithStart(pr.allow_repair, pr.radius, { x = x, y = y, z = z, dx = dx, dy = dy, dist = dist }, pr.derby)
+        launchRaceWithStart(pr.allow_repair, pr.radius, { x = x, y = y, z = z, dx = dx, dy = dy, dist = dist }, pr.derby, launchOpts)
     else
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby, launchOpts)
     end
 end
 
@@ -2786,7 +2795,8 @@ function ke_onSendDrag(playerID, data)
             "Drag: found a 1/4 mile straight road (%.1f, %.1f, %.1f)."), fxN, fyN, fzN))
     end
     launchRaceWithStart(pr.allow_repair, pr.radius, { x = sxN, y = syN, z = szN, dx = dx, dy = dy,
-        dist = math.floor(dragDist + 0.5) }, false)
+        dist = math.floor(dragDist + 0.5) }, false,
+        pr.race_format and { raceFormat = pr.race_format } or nil)
 end
 
 local function heatFinalBalanceOff()
@@ -3393,14 +3403,51 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
     return true
 end
 
--- ================= PLAYER-PROPOSED RANDOM RACE =================
--- Any player may propose a random race when nothing else is running. The
--- proposal is accepted by a simple majority vote in the HUD; no admin needed.
+-- ================= PLAYER-PROPOSED RACE =================
+-- Any player may propose a race when nothing else is running and choose its
+-- type (random, sprint, derby, rally, ring, heat_final, drag). The proposal
+-- is accepted by a simple majority vote in the HUD; no admin needed.
 local PROPOSAL_DURATION = 20
 local PROPOSAL_COOLDOWN = 60
 local PROPOSE_RATE_LIMIT = 10
 
 local proposalProposeAt = {} -- [pid] = os.time() of the last proposal attempt
+
+-- Format allowlist for player proposals: the client sends a key, the server
+-- validates it instead of trusting arbitrary text.
+KE_PROPOSAL_FORMATS = {
+    random = true,
+    sprint = true,
+    derby = true,
+    rally = true,
+    ring = true,
+    heat_final = true,
+    drag = true,
+}
+KE_PROPOSAL_FORMAT_LABELS = {
+    random = { "случайный заезд", "random race" },
+    sprint = { "спринт", "sprint" },
+    derby = { "дерби", "derby" },
+    rally = { "ралли", "rally" },
+    ring = { "кольцо", "ring" },
+    heat_final = { "хит + финал", "heat + final" },
+    drag = { "драг", "drag" },
+}
+
+function keProposalFormatKey(raw)
+    local key = tostring(raw or ""):lower()
+    key = key:gsub("^%s+", ""):gsub("%s+$", "")
+    key = key:gsub("[^%w_]", "")
+    if key == "" or key == "auto" or key == "random" then return "random" end
+    if key == "heat" or key == "heatfinal" then key = "heat_final" end
+    if KE_PROPOSAL_FORMATS[key] then return key end
+    return nil
+end
+
+function keProposalFormatLabel(key)
+    local item = KE_PROPOSAL_FORMAT_LABELS[key] or KE_PROPOSAL_FORMAT_LABELS.random
+    return T(item[1], item[2])
+end
 
 local function proposalPlayerCount()
     local players = MP.GetPlayers() or {}
@@ -3420,8 +3467,9 @@ end
 
 proposalPayload = function(pr, now)
     local left = math.max(0, math.ceil((pr.expires_at or 0) - (now or os.time())))
-    return string.format("show|%s|%d|%d|%d",
-        proposalSanitizeName(pr.proposer_name), left, pr.yes or 0, pr.no or 0)
+    local format = KE_PROPOSAL_FORMATS[pr.format or ""] and pr.format or "random"
+    return string.format("show|%s|%d|%d|%d|%s",
+        proposalSanitizeName(pr.proposer_name), left, pr.yes or 0, pr.no or 0, format)
 end
 
 local function proposalRecount(pr)
@@ -3461,6 +3509,7 @@ closeProposal = function(reason, silent)
     pr.votes = {}
     pr.yes = 0
     pr.no = 0
+    pr.format = nil
     pr.last_show_sec = nil
     if wasActive then
         pr.cooldown_until = os.time() + PROPOSAL_COOLDOWN
@@ -3477,6 +3526,8 @@ local function startProposalRace()
     local name = pr.proposer_name
     local proposerPid = pr.proposer_pid
     local yes, no = pr.yes or 0, pr.no or 0
+    local format = keProposalFormatKey(pr.format) or "random"
+    local formatName = keProposalFormatLabel(format)
     -- Close before launching so the HUD is clear and a second start cannot
     -- reuse the same vote.
     closeProposal(nil, true)
@@ -3494,28 +3545,51 @@ local function startProposalRace()
         return false
     end
     state.pending_finish_pick = nil
+    local allowRepair = state.allow_repair
+    local radius = state.finish_radius or 15
+    -- Drag and rally pick their own road (straight / surface stage) instead of
+    -- using the generic random finish picker.
+    if format == "drag" or format == "rally" then
+        local started = startRace(allowRepair, radius, true, false, false, format)
+        if started then
+            broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
+                "Vote passed (Yes: %d, No: %d)! %s starts a race: %s..."), yes, no, name, formatName))
+            return true
+        end
+        broadcast(T("Голосование прошло, но запустить заезд не удалось: нет игроков/точки финиша.",
+            "The vote passed but the race did not start: no players/finish point."))
+        return false
+    end
     state.pending_random_race = {
-        allow_repair = state.allow_repair,
-        radius = state.finish_radius,
+        allow_repair = allowRepair,
+        radius = radius,
         random_start = true,
-        derby = false,
+        derby = format == "derby",
         proposal = true,
+        race_format = format ~= "random" and format or nil,
     }
     if requestRandomFinish(proposerPid, "auto", 700, 3200) then
-        broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает случайный заезд...", "Vote passed (Yes: %d, No: %d)! %s starts a random race..."),
-            yes, no, name))
+        broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
+            "Vote passed (Yes: %d, No: %d)! %s starts a race: %s..."), yes, no, name, formatName))
         return true
     end
     state.pending_random_race = nil
     if state.finish then
         broadcast(T("Не удалось запросить случайный финиш — стартуем с текущей точкой.", "Could not request a random finish — starting from the current point."))
-        return startRace(false, nil, true, false)
+        return startRace(allowRepair, radius, true, format == "derby", false,
+            format ~= "random" and format or nil)
     end
     broadcast(T("Голосование прошло, но запустить заезд не удалось: нет игроков/точки финиша.", "The vote passed but the race did not start: no players/finish point."))
     return false
 end
 
 function ke_propose_race(playerID, data)
+    local format = keProposalFormatKey(data)
+    if not format then
+        MP.SendChatMessage(playerID, T("[Кунецка] Неизвестный формат заезда. Доступны: спринт, дерби, ралли, кольцо, хит + финал, драг.",
+            "[Kunetska] Unknown race format. Available: sprint, derby, rally, ring, heat + final, drag."))
+        return
+    end
     local now = os.time()
     -- Per-player attempt limit, on top of the global cooldown.
     if now - (proposalProposeAt[playerID] or 0) < PROPOSE_RATE_LIMIT then
@@ -3565,6 +3639,7 @@ function ke_propose_race(playerID, data)
         active = true,
         proposer_pid = playerID,
         proposer_name = pname,
+        format = format,
         expires_at = now + PROPOSAL_DURATION,
         votes = {},
         yes = 0,
@@ -3572,7 +3647,8 @@ function ke_propose_race(playerID, data)
         cooldown_until = (pr and pr.cooldown_until) or 0,
         last_show_sec = nil,
     }
-    broadcast(string.format(T("%s предлагает заезд! Голосуйте в HUD: Да/Нет (20с).", "%s proposes a race! Vote in the HUD: Yes/No (20s)."), pname))
+    broadcast(string.format(T("%s предлагает заезд: %s! Голосуйте в HUD: Да/Нет (20с).", "%s proposes a race: %s! Vote in the HUD: Yes/No (20s)."),
+        pname, keProposalFormatLabel(format)))
     broadcastProposalShow()
 end
 
@@ -4149,9 +4225,12 @@ function ke_onSendPos(playerID, data)
         state.pending_random_race = nil
         state.pending_finish_pick = nil
         if pending and state.finish then
-            broadcast(T("Случайный финиш не выбран — стартуем с текущей точкой.", "No random finish picked — starting from the current point."))
+            broadcast(T("Случайный финиш не выбран — стартуем с текущей точки.", "No random finish picked — starting from the current point."))
+            local raceFormat = pending.race_format
             startRace(pending.allow_repair, pending.radius, pending.random_start, pending.derby,
-                pending.skip_format_pick or (state.configured_format or state.race_format) == "rally")
+                pending.skip_format_pick or raceFormat == "rally"
+                    or (state.configured_format or state.race_format) == "rally",
+                raceFormat)
         elseif finishPending then
             MP.SendChatMessage(playerID, T("[Кунецка] Случайный финиш не выбран — финиш не изменён.", "[Kunetska] No random finish picked — finish unchanged."))
         else
@@ -4169,7 +4248,10 @@ function ke_onSendPos(playerID, data)
     if surface == "asphalt" or surface == "gravel" then
         state.rally_surface = surface
         if state.pending_random_race then state.pending_random_race.surface = surface end
-        if (state.configured_format or state.race_format) == "rally" then sendRallySurface(-1) end
+        if (state.pending_random_race and state.pending_random_race.race_format == "rally")
+            or (state.configured_format or state.race_format) == "rally" then
+            sendRallySurface(-1)
+        end
     end
     if not x or not y or not z then
         MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
@@ -4197,8 +4279,11 @@ function ke_onSendPos(playerID, data)
     state.pending_random_race = nil
     state.pending_finish_pick = nil
     if racePending then
+        local raceFormat = racePending.race_format
         startRace(racePending.allow_repair, racePending.radius, racePending.random_start, racePending.derby,
-            racePending.skip_format_pick or (state.configured_format or state.race_format) == "rally")
+            racePending.skip_format_pick or raceFormat == "rally"
+                or (state.configured_format or state.race_format) == "rally",
+            raceFormat)
     end
 end
 
@@ -6152,7 +6237,8 @@ function ke_onPlayerDisconnect(playerID)
     if state.pending_start_race and state.pending_start_race.asked_pid == playerID then
         local pr = state.pending_start_race
         state.pending_start_race = nil
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
+        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
+            pr.race_format and { raceFormat = pr.race_format } or nil)
     end
     if state.pending_random_race and state.pending_random_race.asked_pid == playerID then
         state.pending_random_race = nil
@@ -7379,7 +7465,8 @@ function ke_onTick(playerID)
                 string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
         else
             state.pending_start_race = nil
-            if launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby) then
+            if launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
+                pr.race_format and { raceFormat = pr.race_format } or nil) then
                 MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор старта — стартовали с текущих позиций.", "[Kunetska] The client did not answer the start pick — starting from current positions."))
             end
         end
@@ -7401,8 +7488,11 @@ function ke_onTick(playerID)
             state.pending_random_race = nil
             if state.finish then
                 broadcast(T("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.", "The client did not answer the random finish pick — starting from the current point."))
+                local raceFormat = pr.race_format
                 startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
-                    pr.skip_format_pick or (state.configured_format or state.race_format) == "rally")
+                    pr.skip_format_pick or raceFormat == "rally"
+                        or (state.configured_format or state.race_format) == "rally",
+                    raceFormat)
             else
                 MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
             end

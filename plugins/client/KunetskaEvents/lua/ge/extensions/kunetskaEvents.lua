@@ -8909,9 +8909,30 @@ end
 M.ke_use_boost = ke_use_boost
 
 -- ================= PLAYER-PROPOSED RACE =================
--- Protocol: client -> ke_propose_race (empty), ke_vote_race|1 / ke_vote_race|0.
--- Inbound ke_race_proposal: "show|proposer|seconds|yes|no" or "hide"/"0".
-M._emitRaceProposal = function(show, proposer, seconds, yes, no)
+-- Protocol: client -> ke_propose_race|format (or empty for random),
+-- ke_vote_race|1 / ke_vote_race|0.
+-- Inbound ke_race_proposal: "show|proposer|seconds|yes|no|format" or "hide"/"0".
+M._PROPOSAL_FORMATS = {
+    random = true,
+    sprint = true,
+    derby = true,
+    rally = true,
+    ring = true,
+    heat_final = true,
+    drag = true,
+}
+
+M._normalizeProposalFormat = function(raw)
+    local key = tostring(raw or ""):lower()
+    key = key:gsub("^%s+", ""):gsub("%s+$", "")
+    key = key:gsub("[^%w_]", "")
+    if key == "" or key == "auto" or key == "random" then return "random" end
+    if key == "heat" or key == "heatfinal" then key = "heat_final" end
+    if M._PROPOSAL_FORMATS[key] then return key end
+    return nil
+end
+
+M._emitRaceProposal = function(show, proposer, seconds, yes, no, format)
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceProposal", {
@@ -8920,6 +8941,7 @@ M._emitRaceProposal = function(show, proposer, seconds, yes, no)
                 seconds = tonumber(seconds) or 0,
                 yes = tonumber(yes) or 0,
                 no = tonumber(no) or 0,
+                format = M._normalizeProposalFormat(format) or "random",
             })
         end
     end)
@@ -8927,7 +8949,7 @@ end
 
 function M.onRaceProposal(raw)
     local text = tostring(raw or "")
-    local show, proposer, seconds, yes, no = false, "", 0, 0, 0
+    local show, proposer, seconds, yes, no, format = false, "", 0, 0, 0, "random"
     local ok = pcall(function()
         local parts = {}
         for token in (text .. "|"):gmatch("([^|]*)|") do
@@ -8939,16 +8961,24 @@ function M.onRaceProposal(raw)
             seconds = tonumber(parts[3]) or 0
             yes = tonumber(parts[4]) or 0
             no = tonumber(parts[5]) or 0
+            format = M._normalizeProposalFormat(parts[6]) or "random"
         end
     end)
     if not ok then show = false end
     if M._emitRaceProposal then
-        M._emitRaceProposal(show, proposer, seconds, yes, no)
+        M._emitRaceProposal(show, proposer, seconds, yes, no, format)
     end
 end
 
-function M.proposeRace()
-    if TriggerServerEvent then TriggerServerEvent("ke_propose_race", "") end
+function M.proposeRace(format)
+    local key
+    if format == nil or format == "" then
+        key = "random"
+    else
+        key = M._normalizeProposalFormat(format)
+        if not key then return false end
+    end
+    if TriggerServerEvent then TriggerServerEvent("ke_propose_race", key) end
     return true
 end
 
@@ -8961,8 +8991,8 @@ function M.voteRace(vote)
 end
 
 -- Global bridges for engineLua. modScript owns no-op stubs for early clicks.
-function ke_propose_race()
-    return M.proposeRace()
+function ke_propose_race(format)
+    return M.proposeRace(format)
 end
 M.ke_propose_race = ke_propose_race
 

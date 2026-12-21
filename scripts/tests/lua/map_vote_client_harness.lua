@@ -93,12 +93,15 @@ _G.log = nil
 
 local mapOptionsEvents = {}
 local mapVoteEvents = {}
+local raceProposalEvents = {}
 _G.guihooks = {
   trigger = function(name, payload)
     if name == "KunetskaMapOptions" then
       mapOptionsEvents[#mapOptionsEvents + 1] = payload
     elseif name == "KunetskaMapVote" then
       mapVoteEvents[#mapVoteEvents + 1] = payload
+    elseif name == "KunetskaRaceProposal" then
+      raceProposalEvents[#raceProposalEvents + 1] = payload
     end
   end,
 }
@@ -295,6 +298,61 @@ report("global_bridges_dispatch",
 report("handlers_registered_after_load",
   M.ke_map_options == M.onMapOptions and M.ke_map_proposal == M.onMapVote,
   tostring(M.ke_map_options) .. "/" .. tostring(M.ke_map_proposal))
+
+-- 12. Race proposal format protocol (plain players choose the race type).
+raceProposalEvents = {}
+M.ke_race_proposal("show|Bob|20|1|0|ring")
+local racePayload = raceProposalEvents[#raceProposalEvents]
+report("race_proposal_format_ring",
+  racePayload ~= nil and racePayload.show == true and racePayload.proposer == "Bob"
+    and racePayload.seconds == 20 and racePayload.yes == 1 and racePayload.no == 0
+    and racePayload.format == "ring",
+  racePayload and tostring(racePayload.format))
+
+raceProposalEvents = {}
+M.ke_race_proposal("show|Ann|15|0|1")
+racePayload = raceProposalEvents[#raceProposalEvents]
+report("race_proposal_legacy_without_format_is_random",
+  racePayload ~= nil and racePayload.show == true and racePayload.format == "random",
+  racePayload and tostring(racePayload.format))
+
+raceProposalEvents = {}
+M.ke_race_proposal("show|Ann|15|0|1|heat")
+local heatPayload = raceProposalEvents[#raceProposalEvents]
+M.ke_race_proposal("show|Ann|15|0|1|garbage")
+local badPayload = raceProposalEvents[#raceProposalEvents]
+report("race_proposal_format_alias_and_fallback",
+  heatPayload ~= nil and heatPayload.format == "heat_final"
+    and badPayload ~= nil and badPayload.format == "random",
+  tostring(heatPayload and heatPayload.format) .. "/" .. tostring(badPayload and badPayload.format))
+
+sent = {}
+local proposeDerby = M.proposeRace("derby")
+local proposeRandom = M.proposeRace("random")
+local proposeHeat = M.proposeRace("heat")
+report("propose_sends_format",
+  proposeDerby == true and proposeRandom == true and proposeHeat == true and #sent == 3
+    and sent[1].name == "ke_propose_race" and sent[1].data == "derby"
+    and sent[2].name == "ke_propose_race" and sent[2].data == "random"
+    and sent[3].name == "ke_propose_race" and sent[3].data == "heat_final",
+  "sent=" .. tostring(#sent)
+    .. " " .. tostring(sent[1] and sent[1].data)
+    .. "/" .. tostring(sent[2] and sent[2].data)
+    .. "/" .. tostring(sent[3] and sent[3].data))
+
+sent = {}
+local proposeEmpty = M.proposeRace()
+local proposeBad = M.proposeRace("figure8")
+report("propose_empty_random_and_reject_unknown",
+  proposeEmpty == true and proposeBad == false and #sent == 1
+    and sent[1].name == "ke_propose_race" and sent[1].data == "random",
+  "ok=" .. tostring(proposeEmpty) .. "/" .. tostring(proposeBad) .. " sent=" .. tostring(#sent))
+
+sent = {}
+ke_propose_race("drag")
+report("propose_global_bridge_passes_format",
+  #sent == 1 and sent[1].name == "ke_propose_race" and sent[1].data == "drag",
+  "sent=" .. tostring(#sent) .. " data=" .. tostring(sent[1] and sent[1].data))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

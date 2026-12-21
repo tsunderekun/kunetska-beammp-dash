@@ -145,9 +145,9 @@
       <button
         type="button"
         class="kl-propose"
-        :disabled="proposalOpen || mapVoteOpen"
-        :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Предложить случайный заезд всем игрокам', 'Propose a random race to every player')"
-        @click="proposeRace"
+        :disabled="proposalOpen || mapVoteOpen || proposalPickerOpen"
+        :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Выбрать тип заезда и предложить его игрокам', 'Pick a race type and propose it to players')"
+        @click="openProposalPicker"
       >{{ t('Предложить заезд', 'Propose race') }}</button>
       <button
         type="button"
@@ -478,8 +478,9 @@
           </div>
           <div class="krp-from">
             <span class="krp-name">{{ proposalProposer || t('Пилот', 'Driver') }}</span>
-            {{ t('предлагает случайный заезд', 'proposes a random race') }}
+            {{ t('предлагает заезд', 'proposes a race') }}
           </div>
+          <div class="krp-format">{{ proposalFormatLabel }}</div>
           <div class="krp-timer">
             <span class="krp-secs">{{ proposalSeconds }}</span>
             <span class="krp-unit">{{ t('сек', 'sec') }}</span>
@@ -501,6 +502,54 @@
               :disabled="proposalVoted"
               @click="voteRace(0)"
             >{{ t('Нет', 'No') }}</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- Player-proposed race type picker: choose random/sprint/derby/rally/
+       ring/heat-final/drag, then the server opens the Yes/No vote. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="proposalPickerOpen" class="krp-overlay krmf-overlay">
+        <div
+          class="krp-panel krmf-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Тип заезда', 'Race type')"
+        >
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('ТИП ЗАЕЗДА', 'RACE TYPE') }}</span>
+          </div>
+          <div class="krmf-list" role="listbox" :aria-label="t('Выбор типа заезда', 'Race type selection')">
+            <button
+              v-for="item in proposalFormatOptions"
+              :key="item.key"
+              type="button"
+              class="krmf-option"
+              :class="{ 'krmf-option-active': item.key === proposalPickerSelection }"
+              role="option"
+              :aria-selected="item.key === proposalPickerSelection"
+              @click="selectProposalFormat(item.key)"
+            >
+              <span class="krmf-option-name">{{ item.name }}</span>
+              <span class="krmf-option-desc">{{ item.desc }}</span>
+            </button>
+          </div>
+          <div class="krp-actions krmf-actions">
+            <button
+              type="button"
+              class="krp-btn krm-btn-cancel"
+              @click="closeProposalPicker"
+            >{{ t('Отмена', 'Cancel') }}</button>
+            <button
+              type="button"
+              class="krp-btn krm-btn-go"
+              :disabled="!proposalPickerSelection"
+              @click="proposeRace(proposalPickerSelection)"
+            >{{ t('Предложить', 'Propose') }}</button>
           </div>
         </div>
       </div>
@@ -1256,14 +1305,45 @@ const abilityShow = ref(false)
 const abilityList = ref([])
 const abilitiesVisible = computed(() => abilityShow.value && phase.value === 'racing' && abilityList.value.length > 0)
 
-// Player-proposed random race. Lua pushes { show, proposer, seconds, yes, no }
-// via KunetskaRaceProposal; the HUD only mirrors it and sends votes back.
+// Player-proposed race. Lua pushes { show, proposer, seconds, yes, no,
+// format } via KunetskaRaceProposal; the HUD only mirrors it and sends votes
+// back. The same format allowlist is enforced by the server.
+const PROPOSAL_FORMAT_OPTIONS = [
+  { key: 'random', name: ['Случайный заезд', 'Random race'], desc: ['Случайные финиш и старт', 'Random finish and start'] },
+  { key: 'sprint', name: ['Спринт', 'Sprint'], desc: ['Гонка от старта до финиша', 'Point-to-point race'] },
+  { key: 'derby', name: ['Дерби', 'Derby'], desc: ['Таран соперников, очки за урон', 'Ram rivals, score for damage'] },
+  { key: 'rally', name: ['Ралли', 'Rally'], desc: ['Гравий или асфальт, длинная трасса', 'Gravel or asphalt stage'] },
+  { key: 'ring', name: ['Кольцо', 'Ring'], desc: ['Замкнутая петля, 2–5 кругов', 'Closed loop, 2–5 laps'] },
+  { key: 'heat_final', name: ['Хит + финал', 'Heat + final'], desc: ['Отбор, пауза и финал для лучших', 'Qualifying heat, then final'] },
+  { key: 'drag', name: ['Драг', 'Drag'], desc: ['Прямая 1/4 или 1/8 мили', '1/4 or 1/8 mile straight'] },
+]
+const PROPOSAL_FORMAT_MAP = {
+  random: PROPOSAL_FORMAT_OPTIONS[0],
+  sprint: PROPOSAL_FORMAT_OPTIONS[1],
+  derby: PROPOSAL_FORMAT_OPTIONS[2],
+  rally: PROPOSAL_FORMAT_OPTIONS[3],
+  ring: PROPOSAL_FORMAT_OPTIONS[4],
+  heat_final: PROPOSAL_FORMAT_OPTIONS[5],
+  drag: PROPOSAL_FORMAT_OPTIONS[6],
+}
 const proposalOpen = ref(false)
 const proposalProposer = ref('')
+const proposalFormat = ref('random')
 const proposalSeconds = ref(0)
 const proposalYes = ref(0)
 const proposalNo = ref(0)
 const proposalVoted = ref(false)
+const proposalPickerOpen = ref(false)
+const proposalPickerSelection = ref('random')
+const proposalFormatOptions = computed(() => PROPOSAL_FORMAT_OPTIONS.map(item => ({
+  key: item.key,
+  name: t(item.name[0], item.name[1]),
+  desc: t(item.desc[0], item.desc[1]),
+})))
+const proposalFormatLabel = computed(() => {
+  const item = PROPOSAL_FORMAT_MAP[proposalFormat.value] || PROPOSAL_FORMAT_MAP.random
+  return t(item.name[0], item.name[1])
+})
 
 // Player-proposed map change. Lua pushes the map list via KunetskaMapOptions
 // and the vote state { show, proposer, seconds, yes, no, online, targetPath,
@@ -1490,6 +1570,7 @@ function applyStandings(data) {
   }
   if (phase.value === 'countdown' || phase.value === 'racing') {
     if (mapPickerOpen.value) closeMapPicker()
+    if (proposalPickerOpen.value) closeProposalPicker()
     if (mapVoteOpen.value) hideMapVote()
   }
 
@@ -2864,8 +2945,15 @@ function applyReadyCheck(payload) {
   readyOpen.value = true
 }
 
-/* ===== Player-proposed random race ===== */
-// Payload from Lua: { show, proposer, seconds, yes, no }. show=false closes.
+/* ===== Player-proposed race ===== */
+// Payload from Lua: { show, proposer, seconds, yes, no, format }. show=false
+// closes the vote.
+function normalizeProposalFormat(value) {
+  const key = String(value || '').toLowerCase().replace(/[^a-z0-9_]/g, '')
+  if (key === 'heat' || key === 'heatfinal') return 'heat_final'
+  return Object.prototype.hasOwnProperty.call(PROPOSAL_FORMAT_MAP, key) ? key : 'random'
+}
+
 function clearProposalTimer() {
   if (!proposalTimer) return
   clearInterval(proposalTimer)
@@ -2886,6 +2974,21 @@ function startProposalTimer() {
   }, 1000)
 }
 
+function openProposalPicker() {
+  if (proposalOpen.value || mapVoteOpen.value) return
+  mapPickerOpen.value = false
+  proposalPickerSelection.value = 'random'
+  proposalPickerOpen.value = true
+}
+
+function closeProposalPicker() {
+  proposalPickerOpen.value = false
+}
+
+function selectProposalFormat(key) {
+  if (PROPOSAL_FORMAT_MAP[key]) proposalPickerSelection.value = key
+}
+
 function applyProposal(payload) {
   if (!payload || typeof payload !== 'object' || payload.show === false) {
     hideProposal()
@@ -2896,10 +2999,12 @@ function applyProposal(payload) {
     hideProposal()
     return
   }
-  // A vote overlay owns the screen; close any open map picker.
+  // A vote overlay owns the screen; close any open picker.
   mapPickerOpen.value = false
+  proposalPickerOpen.value = false
   if (!proposalOpen.value) proposalVoted.value = false
   proposalProposer.value = String(payload.proposer || '')
+  proposalFormat.value = normalizeProposalFormat(payload.format)
   proposalSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
   proposalYes.value = Math.max(0, Math.round(toNumber(payload.yes, 0)))
   proposalNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
@@ -2907,9 +3012,12 @@ function applyProposal(payload) {
   startProposalTimer()
 }
 
-function proposeRace() {
+function proposeRace(format) {
+  const raw = typeof format === 'string' ? format : proposalPickerSelection.value
+  const key = normalizeProposalFormat(raw)
+  proposalPickerOpen.value = false
   // modScript defines a no-op stub, so early clicks cannot fatal.
-  engineLua('ke_propose_race()')
+  engineLua(`ke_propose_race('${key}')`)
 }
 
 function voteRace(vote) {
@@ -2965,6 +3073,7 @@ function applyMapOptions(payload) {
 
 function openMapPicker() {
   if (mapVoteOpen.value) return
+  proposalPickerOpen.value = false
   mapPickerOpen.value = true
   ensureMapSelection()
   // Ask Lua for a fresh map list every time the panel opens.
@@ -3033,8 +3142,9 @@ function applyMapVote(payload) {
   mapVoteNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
   mapVoteOnline.value = Math.max(0, Math.round(toNumber(payload.online, 0)))
   mapVoteOpen.value = true
-  // A live vote owns the screen: hide the map picker.
+  // A live vote owns the screen: hide the pickers.
   mapPickerOpen.value = false
+  proposalPickerOpen.value = false
   startMapVoteTimer()
 }
 
@@ -3176,6 +3286,7 @@ onMounted(() => {
   hudKeydownHandler = (event) => {
     if (event.key !== 'Escape') return
     if (settingsOpen.value) closeSettings()
+    else if (proposalPickerOpen.value) closeProposalPicker()
     else if (mapPickerOpen.value) closeMapPicker()
     else if (resultVisible.value) dismissResult()
   }
@@ -4582,6 +4693,20 @@ onUnmounted(() => {
   color: #ffd46a;
 }
 
+.krp-format {
+  align-self: center;
+  padding: 0.24rem 0.45rem;
+  border: 1px solid rgba(255, 155, 61, 0.38);
+  border-radius: 6px;
+  background: rgba(255, 155, 61, 0.1);
+  color: #ffd46a;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
 .krp-timer {
   display: flex;
   align-items: baseline;
@@ -4790,6 +4915,79 @@ onUnmounted(() => {
 .krm-btn-go:hover:not(:disabled) {
   background: rgba(255, 155, 61, 0.28);
   box-shadow: 0 0 12px rgba(255, 155, 61, 0.28);
+}
+
+/* ===== Race proposal type picker ===== */
+.krmf-panel {
+  width: min(20rem, 88vw);
+  border-color: rgba(255, 155, 61, 0.5);
+}
+
+.krmf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 15rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.22rem;
+  border: 1px solid rgba(255, 155, 61, 0.45);
+  border-radius: 7px;
+  background: rgba(9, 11, 15, 0.92);
+  pointer-events: auto;
+}
+
+.krmf-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.12rem;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.34rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #e9edf3;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.krmf-option:hover {
+  background: rgba(255, 155, 61, 0.12);
+}
+
+.krmf-option-active {
+  border-color: rgba(255, 155, 61, 0.75);
+  background: rgba(255, 155, 61, 0.18);
+  color: #ffd46a;
+}
+
+.krmf-option-name {
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.krmf-option-desc {
+  font-size: 0.62rem;
+  color: rgba(233, 237, 243, 0.55);
+}
+
+.krmf-option-active .krmf-option-desc {
+  color: rgba(255, 212, 106, 0.85);
+}
+
+.krmf-actions {
+  flex-wrap: wrap;
+}
+
+.krmf-actions .krp-btn {
+  margin: 0;
 }
 
 /* ===== Map vote (100% agreement) ===== */
@@ -5670,6 +5868,7 @@ onUnmounted(() => {
 .kl-ability:focus-visible,
 .krp-btn:focus-visible,
 .krm-option:focus-visible,
+.krmf-option:focus-visible,
 .krc-btn:focus-visible,
 .kst-close:focus-visible,
 .kst-toggle:focus-visible,
@@ -5716,6 +5915,7 @@ onUnmounted(() => {
   .krc-bar-fill,
   .krc-btn,
   .krp-btn,
+  .krmf-option,
   .kl-propose,
   .kl-gear,
   .kl-recover,

@@ -101,9 +101,9 @@ By default boost is bound to `T`. It is a separate `keyboard_kunetska.diff` and 
 
 ## Race proposal
 
-In the waiting state or after the finish the HUD has a "Propose race" button. It sends `ke_propose_race` to the server, and every player gets a voting window with the author's name, a timer and counters.
+In the waiting state or after the finish the HUD has a "Propose race" button. It opens a type picker: random race, sprint, derby, rally, ring, heat + final, drag. After a choice the HUD sends `ke_propose_race|type` (empty or `random` means a random race), and every player gets a voting window with the author's name, race type, a timer and counters.
 
-The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
+The server sends `ke_race_proposal` as `show|author|seconds|yes|no|type`; the old five-field payload without a type is treated as a random race. The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
 
 ## Map change vote
 
