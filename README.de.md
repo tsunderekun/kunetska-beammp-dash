@@ -6,7 +6,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.1.79` — Low-Priority-Review-Rest: Löschen von Benachrichtigungsgeheimnissen, Polling im Hintergrund-Tab, Offline-Schriften, Waitress, Locale-Parität, Lua-Chat-Politur. Änderungen und Update: [docs/en/releases/v1.1.79.md](docs/en/releases/v1.1.79.md).
+Aktuelle Version: `v1.1.80` — Nacht-/Dynastie-Sphären zurück, Einmal-Token für Powerups, Reparaturhinweise, bestätigte Kartenwechsel, HUD-Fixes. Änderungen und Update: [docs/en/releases/v1.1.80.md](docs/en/releases/v1.1.80.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -39,7 +39,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
-| [Release v1.1.79](docs/en/releases/v1.1.79.md) | Low-Priority-Rest: Benachrichtigungen, Polling, Locales, Chat |
+| [Release v1.1.80](docs/en/releases/v1.1.80.md) | Nacht/Dynastie zurück, Powerup-Token, Kartenwechsel, HUD |
 
 ## Wichtig
 

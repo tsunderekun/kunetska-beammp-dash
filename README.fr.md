@@ -6,7 +6,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.1.79` — reste de basse priorité de la revue : effacement des secrets de notification, polling en onglet masqué, polices hors ligne, Waitress, parité des locales, finitions du chat Lua. Changements et mise à jour : [docs/en/releases/v1.1.79.md](docs/en/releases/v1.1.79.md).
+Version actuelle : `v1.1.80` — sphères nuit/dynastie de retour, jetons à usage unique, messages de réparation, confirmation de changement de carte, correctifs HUD. Changements et mise à jour : [docs/en/releases/v1.1.80.md](docs/en/releases/v1.1.80.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +39,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses, radars et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.1.79](docs/en/releases/v1.1.79.md) | Reste basse priorité : notifications, polling, locales, chat |
+| [Release v1.1.80](docs/en/releases/v1.1.80.md) | Nuit/dynastie de retour, jetons, confirmation carte, HUD |
 
 ## Important
 
