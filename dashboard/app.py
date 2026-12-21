@@ -3999,10 +3999,16 @@ EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery', 'abilit
 EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'ring', 'derby', 'heat_final')
 EVENTS_LANGUAGES = ('ru', 'en')
 EVENTS_LANGUAGE_DEFAULT = 'en'
-EVENTS_TRACKS_MODES = ('off', 'prefer_library', 'collect', 'random')
-EVENTS_TRACKS_MODE_DEFAULT = 'prefer_library'
-EVENTS_TRACKS_MAX_DEFAULT = 100
-EVENTS_TRACKS_MAX_RANGE = (10, 500)
+EVENTS_TRACKS_MODES = ('library', 'generate')
+EVENTS_TRACKS_MODE_DEFAULT = 'library'
+EVENTS_TRACKS_LEGACY_MODES = {
+    'prefer_library': 'library',
+    'collect': 'library',
+    'random': 'library',
+    'off': 'generate',
+}
+EVENTS_TRACKS_MAX_DEFAULT = 25
+EVENTS_TRACKS_MAX_RANGE = (10, 100)
 EVENTS_TRACKS_DEDUPE_DEFAULT = True
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
@@ -5019,6 +5025,8 @@ def _build_events_pool_config(mod_vehicles):
     # every launch uses the shared 1-4 km random start where the format allows.
     # Keep the key in pool_config.json/settings.txt for old servers and tests.
     cfg['random_start'] = True
+    # Library dedupe is always on; the key stays for old servers/tests.
+    cfg['tracks_dedupe'] = True
     # settings.txt is the single source of truth for the KE language.  A stale
     # language in pool_config.json must never override the in-game setting.
     cfg['language'] = _events_language_from_settings()
@@ -5080,34 +5088,24 @@ def _sanitize_winter_tires_mode(value):
 
 
 def _sanitize_tracks_mode(value):
-    """Track library mode: off, prefer_library, collect or random."""
+    """Track mode: ``library`` or ``generate``; legacy names map on read."""
     if isinstance(value, str):
         mode = value.strip().lower()
         if mode in EVENTS_TRACKS_MODES:
             return mode
+        if mode in EVENTS_TRACKS_LEGACY_MODES:
+            return EVENTS_TRACKS_LEGACY_MODES[mode]
     return EVENTS_TRACKS_MODE_DEFAULT
 
 
 def _sanitize_tracks_max(value):
+    """Per-bucket limit: 10..100; old values above 100 clamp to 100."""
     return _safe_int(value, EVENTS_TRACKS_MAX_DEFAULT, *EVENTS_TRACKS_MAX_RANGE)
 
 
 def _sanitize_tracks_dedupe(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        if value == 1:
-            return True
-        if value == 0:
-            return False
-        return EVENTS_TRACKS_DEDUPE_DEFAULT
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in ('1', 'true', 'on', 'yes'):
-            return True
-        if text in ('0', 'false', 'off', 'no'):
-            return False
-    return EVENTS_TRACKS_DEDUPE_DEFAULT
+    """Deduplication is always enabled; keep the key for compatibility."""
+    return True
 
 
 def _sanitize_winter_maps(value, default=None):
@@ -5583,22 +5581,28 @@ def _track_publish_context(force=False, context=None, runtime_dir=None,
     if not (ctx.get('map_path') or '').strip():
         ctx = {'map_path': '', 'map_fp': '', 'map_sig': '', 'algo': '',
                'name': ''}
-    signature = (
-        os.path.abspath(runtime),
-        ctx.get('map_path') or '',
-        ctx.get('map_fp') or '',
-        ctx.get('map_sig') or '',
-        ctx.get('algo') or '',
-    )
     global _TRACK_PUBLISH_SIGNATURE
     with _TRACK_PUBLISH_LOCK:
-        if not force and _TRACK_PUBLISH_SIGNATURE == signature:
-            current_map_file = os.path.join(runtime, 'current_map.txt')
-            index_file = os.path.join(runtime, 'tracks_index.txt')
-            if os.path.isfile(current_map_file) and os.path.isfile(index_file):
-                return False
         try:
             cfg = settings if isinstance(settings, dict) else _track_settings()
+            tracks_max = _sanitize_tracks_max(
+                cfg.get('tracks_max', EVENTS_TRACKS_MAX_DEFAULT))
+            tracks_mode = _sanitize_tracks_mode(
+                cfg.get('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT))
+            signature = (
+                os.path.abspath(runtime),
+                ctx.get('map_path') or '',
+                ctx.get('map_fp') or '',
+                ctx.get('map_sig') or '',
+                ctx.get('algo') or '',
+                tracks_max,
+                tracks_mode,
+            )
+            if not force and _TRACK_PUBLISH_SIGNATURE == signature:
+                current_map_file = os.path.join(runtime, 'current_map.txt')
+                index_file = os.path.join(runtime, 'tracks_index.txt')
+                if os.path.isfile(current_map_file) and os.path.isfile(index_file):
+                    return False
             algo = ctx.get('algo') or ''
             track_library.write_current_map(
                 runtime, ctx.get('map_path') or '', ctx.get('map_fp') or '',
@@ -5609,8 +5613,8 @@ def _track_publish_context(force=False, context=None, runtime_dir=None,
                 map_fp=ctx.get('map_fp') or '',
                 map_sig=ctx.get('map_sig') or '',
                 algo=algo,
-                tracks_max=cfg.get('tracks_max', EVENTS_TRACKS_MAX_DEFAULT),
-                tracks_mode=cfg.get('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT))
+                tracks_max=tracks_max,
+                tracks_mode=tracks_mode)
             _TRACK_PUBLISH_SIGNATURE = signature
             return True
         except Exception:
@@ -5639,7 +5643,8 @@ def _track_watch_tick(runtime_dir=None, db_path=None):
     db_path = db_path or _track_db_path()
     cfg = _track_settings()
     summary = track_library.ingest_pending_tracks(
-        db_path, runtime, dedupe=cfg.get('tracks_dedupe', True))
+        db_path, runtime, dedupe=True,
+        mode=cfg.get('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT))
     used = track_library.consume_track_used(db_path, runtime)
     summary['used'] = used
     published = False
@@ -7286,6 +7291,16 @@ def api_events_tracks():
     limit = _safe_int(request.args.get('limit'), 500, 1, 2000)
     tracks = track_library.list_tracks(db_path, limit=limit, **filters)
     cfg = _track_settings()
+    tracks_max = _sanitize_tracks_max(cfg['tracks_max'])
+    selected = track_library.select_projection_rows(tracks, tracks_max)
+    active_ids = {int(track['id']) for track in selected}
+    groups = track_library.group_tracks(tracks, active_ids, tracks_max)
+    for track in tracks:
+        track_id = int(track.get('id') or 0)
+        track['active'] = track_id in active_ids
+        track['hidden_by_limit'] = track_id not in active_ids
+        track['bucket'] = track_library.track_bucket_key(
+            track.get('format'), track.get('surface'))
     pending = 0
     try:
         pending_dir = os.path.join(_track_runtime_dir(), 'track_pending')
@@ -7296,6 +7311,8 @@ def api_events_tracks():
         pending = 0
     stats = {
         'total': len(tracks),
+        'active': len(active_ids),
+        'hidden': max(0, len(tracks) - len(active_ids)),
         'enabled': sum(1 for track in tracks if track.get('enabled')),
         'disabled': sum(1 for track in tracks if not track.get('enabled')),
         'favorite': sum(1 for track in tracks if track.get('favorite')),
@@ -7310,9 +7327,10 @@ def api_events_tracks():
         'algo': current['algo'],
         'selected_map': selected_map,
         'mode': cfg['tracks_mode'],
-        'max': cfg['tracks_max'],
-        'dedupe': cfg['tracks_dedupe'],
+        'max': tracks_max,
+        'dedupe': True,
         'tracks': tracks,
+        'groups': groups,
         'stats': stats,
         'pending': pending,
     })
@@ -7418,6 +7436,7 @@ def api_events_tracks_ingest():
         'added': summary.get('added', 0),
         'duplicates': summary.get('duplicates', 0),
         'rejected': summary.get('rejected', 0),
+        'ignored': summary.get('ignored', 0),
         'used': summary.get('used', 0),
     })
     return jsonify({'success': True, **summary})

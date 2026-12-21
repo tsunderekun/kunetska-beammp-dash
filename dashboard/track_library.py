@@ -35,12 +35,20 @@ TRACK_ALGO_VERSION = 'ke-route-v1'
 TRACK_FORMATS = ('sprint', 'rally', 'drag', 'ring', 'heat_final')
 RING_FORMATS = frozenset({'ring'})
 TRACK_SURFACES = ('asphalt', 'gravel', 'mixed', 'dirt', 'snow')
-TRACK_MODES = ('off', 'prefer_library', 'collect', 'random')
-TRACK_MODE_DEFAULT = 'prefer_library'
-TRACK_MAX_DEFAULT = 100
+TRACK_MODES = ('library', 'generate')
+TRACK_MODE_DEFAULT = 'library'
+# Legacy names written by v1.2.1 and older panels/settings files.
+TRACK_MODE_LEGACY = {
+    'prefer_library': 'library',
+    'collect': 'library',
+    'random': 'library',
+    'off': 'generate',
+}
+TRACK_MAX_DEFAULT = 25
 TRACK_MAX_MIN = 10
-TRACK_MAX_MAX = 500
+TRACK_MAX_MAX = 100
 TRACK_DEDUPE_DEFAULT = True
+RALLY_BUCKET_SURFACES = ('gravel', 'asphalt')
 
 MAX_TRK_BYTES = 512 * 1024
 MAX_ROUTE_POINTS = 2000
@@ -135,6 +143,46 @@ TRACK_SCHEMA_SQL = '''
 
 class TrackFormatError(ValueError):
     """Raised when a ``.trk`` file or track payload is malformed."""
+
+
+def normalize_track_mode(value, default=TRACK_MODE_DEFAULT):
+    """Return ``library`` or ``generate``; map legacy mode names on read."""
+    if isinstance(value, str):
+        mode = value.strip().lower()
+        if mode in TRACK_MODES:
+            return mode
+        if mode in TRACK_MODE_LEGACY:
+            return TRACK_MODE_LEGACY[mode]
+    return default
+
+
+def sanitize_tracks_max(value, default=TRACK_MAX_DEFAULT):
+    """Clamp a per-bucket track limit to 10..100; missing/invalid -> 25."""
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if number < TRACK_MAX_MIN:
+        return TRACK_MAX_MIN
+    if number > TRACK_MAX_MAX:
+        return TRACK_MAX_MAX
+    return number
+
+
+def track_bucket(format_name, surface=''):
+    """Limit bucket: ``rally`` splits by surface, other formats use one bucket."""
+    fmt = str(format_name or '').strip().lower()
+    if fmt == 'rally':
+        surf = str(surface or '').strip().lower() or 'asphalt'
+        return (fmt, surf)
+    return (fmt, '')
+
+
+def track_bucket_key(format_name, surface=''):
+    fmt, surf = track_bucket(format_name, surface)
+    return '%s:%s' % (fmt, surf) if surf else fmt
 
 
 def init_track_tables(conn):
@@ -1164,10 +1212,17 @@ def consume_track_used(db_path, runtime_dir):
     return count
 
 
-def ingest_pending_tracks(db_path, runtime_dir, dedupe=True):
-    """Ingest ``runtime/track_pending/*.trk``; never raises per-file errors."""
+def ingest_pending_tracks(db_path, runtime_dir, dedupe=True,
+                          mode=TRACK_MODE_DEFAULT):
+    """Ingest ``runtime/track_pending/*.trk``; never raises per-file errors.
+
+    In ``generate`` mode pending files are consumed without touching the
+    library: the panel removes them and reports them in ``ignored``.
+    """
+    mode = normalize_track_mode(mode)
     pending_dir = os.path.join(runtime_dir, 'track_pending')
-    summary = {'added': 0, 'duplicates': 0, 'rejected': 0, 'errors': []}
+    summary = {'added': 0, 'duplicates': 0, 'rejected': 0, 'ignored': 0,
+               'errors': [], 'mode': mode}
     if not os.path.isdir(pending_dir):
         return summary
     try:
@@ -1184,6 +1239,13 @@ def ingest_pending_tracks(db_path, runtime_dir, dedupe=True):
         try:
             os.replace(path, processing)
         except OSError:
+            continue
+        if mode == 'generate':
+            try:
+                os.remove(processing)
+            except OSError:
+                pass
+            summary['ignored'] += 1
             continue
         try:
             if os.path.getsize(processing) > MAX_TRK_BYTES:
@@ -1231,29 +1293,35 @@ def write_current_map(runtime_dir, map_path='', map_fp='', map_sig='',
     return path
 
 
-def _select_projection_rows(rows, tracks_max):
-    """Apply the per-format limit, preserving favourites and manual tracks."""
-    limit = max(1, int(tracks_max or TRACK_MAX_DEFAULT))
-    by_format = {}
+def _projection_priority(row):
+    promoted = bool(row['favorite']) or str(row['source'] or '') == 'manual'
+    last_used = row['last_used_at'] if row['last_used_at'] is not None else -1
+    return (
+        0 if promoted else 1,
+        0 if bool(row['favorite']) else 1,
+        0 if bool(row['enabled']) else 1,
+        -int(last_used),
+        -int(row['times_used'] or 0),
+        int(row['id']),
+    )
+
+
+def select_projection_rows(rows, tracks_max):
+    """Apply the per-bucket limit, preserving favourites and manual tracks.
+
+    A bucket is the format (``rally`` is split by surface: gravel/asphalt).
+    Ordinary rows above the limit are not part of the runtime projection but
+    stay in SQLite; raising the limit brings them back.
+    """
+    limit = sanitize_tracks_max(tracks_max)
+    by_bucket = {}
     for row in rows:
-        by_format.setdefault(row['format'], []).append(row)
+        key = track_bucket(row['format'], row['surface'])
+        by_bucket.setdefault(key, []).append(row)
     selected = []
-    for fmt in sorted(by_format):
-        group = by_format[fmt]
-
-        def priority(row):
-            promoted = bool(row['favorite']) or str(row['source'] or '') == 'manual'
-            last_used = row['last_used_at'] if row['last_used_at'] is not None else -1
-            return (
-                0 if promoted else 1,
-                0 if bool(row['favorite']) else 1,
-                0 if bool(row['enabled']) else 1,
-                -int(last_used),
-                -int(row['times_used'] or 0),
-                int(row['id']),
-            )
-
-        ordered = sorted(group, key=priority)
+    for key in sorted(by_bucket):
+        group = by_bucket[key]
+        ordered = sorted(group, key=_projection_priority)
         promoted = [r for r in ordered if bool(r['favorite'])
                     or str(r['source'] or '') == 'manual']
         promoted_ids = {int(r['id']) for r in promoted}
@@ -1270,11 +1338,65 @@ def _select_projection_rows(rows, tracks_max):
     return selected
 
 
+def _select_projection_rows(rows, tracks_max):
+    return select_projection_rows(rows, tracks_max)
+
+
+def group_tracks(tracks, selected_ids, tracks_max):
+    """Summarize tracks per limit bucket for the dashboard API/UI."""
+    limit = sanitize_tracks_max(tracks_max)
+    buckets = {}
+
+    def ensure(key):
+        if key not in buckets:
+            fmt, surf = key
+            buckets[key] = {
+                'key': track_bucket_key(fmt, surf),
+                'format': fmt,
+                'surface': surf,
+                'active': 0,
+                'count': 0,
+                'total': 0,
+                'limit': limit,
+                'hidden': 0,
+            }
+        return buckets[key]
+
+    for track in tracks:
+        key = track_bucket(track.get('format'), track.get('surface'))
+        bucket = ensure(key)
+        bucket['count'] += 1
+        if int(track.get('id') or 0) in selected_ids:
+            bucket['active'] += 1
+    if any(key[0] == 'rally' for key in buckets):
+        for surf in RALLY_BUCKET_SURFACES:
+            ensure(('rally', surf))
+    format_order = {fmt: index for index, fmt in enumerate(TRACK_FORMATS)}
+    surface_order = {surf: index for index, surf in enumerate(RALLY_BUCKET_SURFACES)}
+
+    def order(item):
+        (fmt, surf), _bucket = item
+        return (format_order.get(fmt, len(format_order)), fmt,
+                surface_order.get(surf, len(surface_order)), surf)
+
+    groups = []
+    for _key, bucket in sorted(buckets.items(), key=order):
+        bucket['total'] = bucket['count']
+        bucket['hidden'] = max(0, bucket['count'] - bucket['active'])
+        groups.append(bucket)
+    return groups
+
+
 def build_runtime_projection(db_path, runtime_dir, map_path='', map_fp='',
                              map_sig='', algo=TRACK_ALGO_VERSION,
                              tracks_max=TRACK_MAX_DEFAULT,
                              tracks_mode=TRACK_MODE_DEFAULT):
-    """Atomically write ``tracks_index.txt`` and ``tracks/<id>.trk``."""
+    """Atomically write ``tracks_index.txt`` and ``tracks/<id>.trk``.
+
+    Only active rows (within the per-bucket limit plus promoted rows) reach
+    the index and ``tracks/``; hidden rows remain untouched in SQLite.
+    """
+    tracks_mode = normalize_track_mode(tracks_mode)
     os.makedirs(runtime_dir, exist_ok=True)
     tracks_dir = os.path.join(runtime_dir, 'tracks')
     os.makedirs(tracks_dir, exist_ok=True)
@@ -1286,7 +1408,7 @@ def build_runtime_projection(db_path, runtime_dir, map_path='', map_fp='',
                 'SELECT * FROM tracks WHERE map_path=? AND map_fp=? AND map_sig=? '
                 'AND algo_version=? ORDER BY id ASC',
                 (map_path, map_fp, map_sig, algo)).fetchall()
-    selected = _select_projection_rows(rows, tracks_max)
+    selected = select_projection_rows(rows, tracks_max)
     keep_ids = set()
     for row in selected:
         track = _track_from_row(row)

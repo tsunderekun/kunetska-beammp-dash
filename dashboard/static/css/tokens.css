@@ -2709,7 +2709,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .p0-participant-row, .p0-user-row, .p0-warn, .race-preset-card, .p0-calendar-card,
   .p0-calendar-date, .p0-calendar-error, .filter-tabs, .chat-item, .sidebar-toggle-btn,
   .mobile-menu-btn, .p0-bulk, .p0-modules-presets, .ev-mods-language, .telemetry-stat-row,
-  .ev-track-row) {
+  .ev-track-row, .ev-track-group) {
   border-radius: var(--radius-card);
 }
 :where(.sidebar-toggle-btn, .mobile-menu-btn, .ev-class-chip, .chat-item, .toast-close,

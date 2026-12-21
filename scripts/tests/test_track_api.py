@@ -284,11 +284,20 @@ class TrackIngestAndProjectionTests(TrackApiBase):
         payload = response.get_json()
         self.assertEqual(MAP, payload['map_path'])
         self.assertEqual(FP, payload['map_fp'])
-        self.assertEqual('prefer_library', payload['mode'])
-        self.assertEqual(100, payload['max'])
+        self.assertEqual('library', payload['mode'])
+        self.assertEqual(25, payload['max'])
         self.assertIs(True, payload['dedupe'])
         self.assertEqual([a['id'], b['id']], [t['id'] for t in payload['tracks']])
         self.assertEqual(2, payload['stats']['total'])
+        self.assertEqual(2, payload['stats']['active'])
+        self.assertEqual(0, payload['stats']['hidden'])
+        self.assertIs(True, payload['tracks'][0]['active'])
+        sprint_groups = [g for g in payload['groups'] if g['format'] == 'sprint']
+        self.assertEqual(1, len(sprint_groups))
+        self.assertEqual(2, sprint_groups[0]['active'])
+        self.assertEqual(2, sprint_groups[0]['count'])
+        self.assertEqual(25, sprint_groups[0]['limit'])
+        self.assertEqual(0, sprint_groups[0]['hidden'])
         listed = payload['tracks'][0]
         self.assertNotIn('route', listed)
         self.assertIn('points_count', listed)
@@ -413,6 +422,129 @@ class TrackIngestAndProjectionTests(TrackApiBase):
         # Disabled track still carries enabled=0 in the index.
         row = [line for line in t_lines if line.startswith('T|%d|' % ids[0])][0]
         self.assertEqual('0', row.split('|')[6])
+        # Hidden tracks remain in DB and are flagged in the API.
+        self.assertEqual(12, len(self.db_rows()))
+        payload = self.client.get('/api/events/tracks').get_json()
+        self.assertEqual(12, payload['stats']['total'])
+        self.assertEqual(10, payload['stats']['active'])
+        self.assertEqual(2, payload['stats']['hidden'])
+        by_id = {t['id']: t for t in payload['tracks']}
+        self.assertTrue(by_id[ids[0]]['active'])
+        self.assertFalse(by_id[ids[11]]['active'])
+        self.assertTrue(by_id[ids[11]]['hidden_by_limit'])
+
+    def test_projection_limit_is_per_bucket_and_hidden_restored(self):
+        self.login('operator1')
+        self.set_pool(tracks_mode='library', tracks_max=10, tracks_dedupe=True)
+        sprint_ids = []
+        for index in range(12):
+            result = tl.add_track(self.db, make_track(
+                straight_points(500 + index * 60), fmt='sprint',
+                surface='asphalt', race_id='s%d' % index))
+            sprint_ids.append(result['id'])
+        gravel_ids = []
+        for index in range(3):
+            result = tl.add_track(self.db, make_track(
+                straight_points(400 + index * 80), fmt='rally',
+                surface='gravel', race_id='g%d' % index))
+            gravel_ids.append(result['id'])
+        asphalt_ids = []
+        for index in range(2):
+            result = tl.add_track(self.db, make_track(
+                straight_points(450 + index * 90), fmt='rally',
+                surface='asphalt', race_id='a%d' % index))
+            asphalt_ids.append(result['id'])
+
+        def index_ids():
+            with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                      encoding='utf-8') as handle:
+                lines = handle.read().splitlines()
+            return {int(line.split('|')[1]) for line in lines
+                    if line.startswith('T|')}
+
+        self.assertTrue(dashboard._track_publish_context(force=True))
+        kept = index_ids()
+        hidden_sprint = set(sprint_ids) - kept
+        self.assertEqual(2, len(hidden_sprint))
+        self.assertTrue(set(sprint_ids[:10]).issubset(kept))
+        self.assertTrue(set(gravel_ids).issubset(kept))
+        self.assertTrue(set(asphalt_ids).issubset(kept))
+        self.assertEqual(15, len(kept))
+        # Hidden sprint tracks leave the runtime projection but stay in SQLite.
+        for track_id in hidden_sprint:
+            self.assertFalse(os.path.exists(os.path.join(
+                self.runtime, 'tracks', '%d.trk' % track_id)))
+        self.assertEqual(17, len(self.db_rows()))
+
+        payload = self.client.get('/api/events/tracks').get_json()
+        self.assertEqual('library', payload['mode'])
+        self.assertEqual(10, payload['max'])
+        self.assertEqual(17, payload['stats']['total'])
+        self.assertEqual(15, payload['stats']['active'])
+        self.assertEqual(2, payload['stats']['hidden'])
+        groups = {g['key']: g for g in payload['groups']}
+        self.assertEqual((10, 12, 10, 2), (
+            groups['sprint']['active'], groups['sprint']['count'],
+            groups['sprint']['limit'], groups['sprint']['hidden']))
+        self.assertEqual((3, 3, 10, 0), (
+            groups['rally:gravel']['active'], groups['rally:gravel']['count'],
+            groups['rally:gravel']['limit'], groups['rally:gravel']['hidden']))
+        self.assertEqual((2, 2, 10, 0), (
+            groups['rally:asphalt']['active'], groups['rally:asphalt']['count'],
+            groups['rally:asphalt']['limit'], groups['rally:asphalt']['hidden']))
+
+        # Raising the limit restores hidden tracks without touching SQLite.
+        self.set_pool(tracks_mode='library', tracks_max=25, tracks_dedupe=True)
+        self.assertTrue(dashboard._track_publish_context(force=True))
+        self.assertEqual(17, len(index_ids()))
+        for track_id in hidden_sprint:
+            self.assertTrue(os.path.exists(os.path.join(
+                self.runtime, 'tracks', '%d.trk' % track_id)))
+        self.assertEqual(17, len(self.db_rows()))
+        payload = self.client.get('/api/events/tracks').get_json()
+        self.assertEqual(17, payload['stats']['active'])
+        self.assertEqual(0, payload['stats']['hidden'])
+        self.assertEqual(25, payload['max'])
+
+        # Lowering the limit again hides ordinary rows again, never deletes.
+        self.set_pool(tracks_mode='library', tracks_max=10, tracks_dedupe=True)
+        self.assertTrue(dashboard._track_publish_context(force=True))
+        self.assertEqual(15, len(index_ids()))
+        self.assertEqual(17, len(self.db_rows()))
+
+    def test_generate_mode_ignores_pending_and_library_always_dedupes(self):
+        self.login('operator1')
+        self.set_pool(tracks_mode='off', tracks_max=500, tracks_dedupe=False)
+        payload = self.client.get('/api/events/tracks').get_json()
+        self.assertEqual('generate', payload['mode'])
+        self.assertEqual(100, payload['max'])
+        self.assertIs(True, payload['dedupe'])
+        track = make_track(straight_points(500), race_id='r1', name='Generated')
+        path = self.write_pending('r1.trk', track)
+        response = self.client.post('/api/events/tracks/ingest')
+        self.assertEqual(200, response.status_code, response.get_json())
+        body = response.get_json()
+        self.assertEqual(0, body['added'])
+        self.assertEqual(0, body['duplicates'])
+        self.assertEqual(1, body['ignored'])
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual([], self.db_rows())
+        # Legacy library modes map to library and ingest normally.
+        self.set_pool(tracks_mode='collect', tracks_max=25, tracks_dedupe=False)
+        payload = self.client.get('/api/events/tracks').get_json()
+        self.assertEqual('library', payload['mode'])
+        self.write_pending('r2.trk', make_track(
+            straight_points(500), race_id='r2', name='Collected'))
+        body = self.client.post('/api/events/tracks/ingest').get_json()
+        self.assertEqual(1, body['added'])
+        self.assertEqual(1, len(self.db_rows()))
+        # Dedupe is forced on even though the old config says false.
+        self.write_pending('r3.trk', make_track(
+            straight_points(500), race_id='r3', name='Duplicate'))
+        body = self.client.post('/api/events/tracks/ingest').get_json()
+        self.assertEqual(0, body['added'])
+        self.assertEqual(1, body['duplicates'])
+        self.assertEqual(1, len(self.db_rows()))
 
     def test_purge_with_explicit_map_path(self):
         admin = self.login('admin1')
@@ -551,36 +683,70 @@ class CurrentMapFilesTests(unittest.TestCase):
 class TrackPoolConfigTests(TrackApiBase):
     def test_pool_defaults_sanitizers_and_settings_file(self):
         cfg, _ = dashboard._build_events_pool_config([])
-        self.assertEqual('prefer_library', cfg['tracks_mode'])
-        self.assertEqual(100, cfg['tracks_max'])
+        self.assertEqual('library', cfg['tracks_mode'])
+        self.assertEqual(25, cfg['tracks_max'])
         self.assertIs(True, cfg['tracks_dedupe'])
         # Invalid saved values fall back to defaults.
         self.set_pool(tracks_mode='weird', tracks_max='oops',
                       tracks_dedupe='bogus')
         cfg, _ = dashboard._build_events_pool_config([])
-        self.assertEqual('prefer_library', cfg['tracks_mode'])
-        self.assertEqual(100, cfg['tracks_max'])
+        self.assertEqual('library', cfg['tracks_mode'])
+        self.assertEqual(25, cfg['tracks_max'])
         self.assertIs(True, cfg['tracks_dedupe'])
-        # Valid values are read and clamped.
-        self.set_pool(tracks_mode='collect', tracks_max=9999,
-                      tracks_dedupe=False)
+        # Legacy modes map to the two new values; dedupe is always on.
+        for legacy, expected in (('prefer_library', 'library'),
+                                 ('collect', 'library'),
+                                 ('random', 'library'),
+                                 ('off', 'generate')):
+            with self.subTest(legacy=legacy):
+                self.set_pool(tracks_mode=legacy, tracks_max=25,
+                              tracks_dedupe=False)
+                cfg, _ = dashboard._build_events_pool_config([])
+                self.assertEqual(expected, cfg['tracks_mode'])
+                self.assertEqual(25, cfg['tracks_max'])
+                self.assertIs(True, cfg['tracks_dedupe'])
+        # Old limits > 100 clamp to 100; 25/100 stay; missing uses 25.
+        for saved, expected in ((100, 100), (200, 100), (500, 100),
+                                (25, 25), (5, 10), ('oops', 25)):
+            with self.subTest(saved=saved):
+                self.set_pool(tracks_mode='library', tracks_max=saved)
+                cfg, _ = dashboard._build_events_pool_config([])
+                self.assertEqual(expected, cfg['tracks_max'])
+        self.set_pool(tracks_mode='generate')
         cfg, _ = dashboard._build_events_pool_config([])
-        self.assertEqual('collect', cfg['tracks_mode'])
-        self.assertEqual(dashboard.EVENTS_TRACKS_MAX_RANGE[1], cfg['tracks_max'])
-        self.assertIs(False, cfg['tracks_dedupe'])
+        self.assertEqual('generate', cfg['tracks_mode'])
+        self.assertEqual(25, cfg['tracks_max'])
+        # Settings file writes only the new mode names and dedupe=1.
         dashboard.write_events_settings_file({
             'language': 'en', 'tracks_mode': 'random', 'tracks_max': 50,
             'tracks_dedupe': False,
         })
         with open(self.settings, encoding='utf-8') as handle:
             lines = handle.read().splitlines()
-        self.assertIn('tracks_mode=random', lines)
+        self.assertIn('tracks_mode=library', lines)
         self.assertIn('tracks_max=50', lines)
-        self.assertIn('tracks_dedupe=0', lines)
-        self.assertEqual('off', dashboard._sanitize_tracks_mode(' OFF '))
-        self.assertEqual('prefer_library', dashboard._sanitize_tracks_mode(None))
+        self.assertIn('tracks_dedupe=1', lines)
+        dashboard.write_events_settings_file({
+            'language': 'en', 'tracks_mode': 'off', 'tracks_max': 500,
+            'tracks_dedupe': False,
+        })
+        with open(self.settings, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertIn('tracks_mode=generate', lines)
+        self.assertIn('tracks_max=100', lines)
+        self.assertIn('tracks_dedupe=1', lines)
+        self.assertEqual('generate', dashboard._sanitize_tracks_mode(' OFF '))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode(' collect '))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode('prefer_library'))
+        self.assertEqual('generate', dashboard._sanitize_tracks_mode('generate'))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode('library'))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode(None))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode(''))
         self.assertEqual(10, dashboard._sanitize_tracks_max(-5))
-        self.assertEqual(100, dashboard._sanitize_tracks_max(True))
+        self.assertEqual(25, dashboard._sanitize_tracks_max(True))
+        self.assertEqual(100, dashboard._sanitize_tracks_max(500))
+        self.assertIs(True, dashboard._sanitize_tracks_dedupe(False))
+        self.assertIs(True, dashboard._sanitize_tracks_dedupe('0'))
 
     def test_pool_save_persists_tracks_settings_and_partial_post_keeps_them(self):
         self.commands = []
@@ -605,27 +771,46 @@ class TrackPoolConfigTests(TrackApiBase):
                 'enabled_vanilla': ['pickup'], 'enabled_mods': [],
                 'vehicle_classes': list(dashboard.EVENTS_CLASS_KEYS),
                 'transmissions': list(dashboard.EVENTS_TRANSMISSION_KEYS),
-                'tracks_mode': 'collect', 'tracks_max': 50,
+                'tracks_mode': 'generate', 'tracks_max': 50,
                 'tracks_dedupe': False,
             })
             self.assertEqual(200, response.status_code, response.get_json())
             config = response.get_json()['config']
-            self.assertEqual('collect', config['tracks_mode'])
+            self.assertEqual('generate', config['tracks_mode'])
             self.assertEqual(50, config['tracks_max'])
-            self.assertIs(False, config['tracks_dedupe'])
+            self.assertIs(True, config['tracks_dedupe'])
             with open(self.settings, encoding='utf-8') as handle:
                 settings_text = handle.read()
-            self.assertIn('tracks_mode=collect\n', settings_text)
+            self.assertIn('tracks_mode=generate\n', settings_text)
             self.assertIn('tracks_max=50\n', settings_text)
-            self.assertIn('tracks_dedupe=0\n', settings_text)
+            self.assertIn('tracks_dedupe=1\n', settings_text)
+            with open(self.pool, encoding='utf-8') as handle:
+                persisted = json.load(handle)
+            self.assertEqual('generate', persisted['tracks_mode'])
+            self.assertIs(True, persisted['tracks_dedupe'])
             # Partial save keeps the track settings.
             response = self.client.post('/api/events/pool',
                                         json={'language': 'en'})
             self.assertEqual(200, response.status_code, response.get_json())
             config = self.client.get('/api/events/pool').get_json()
-            self.assertEqual('collect', config['tracks_mode'])
+            self.assertEqual('generate', config['tracks_mode'])
             self.assertEqual(50, config['tracks_max'])
-            self.assertIs(False, config['tracks_dedupe'])
+            self.assertIs(True, config['tracks_dedupe'])
+            # Legacy POST values are mapped to the new mode names.
+            response = self.client.post('/api/events/pool', json={
+                'language': 'en', 'tracks_mode': 'collect', 'tracks_max': 500,
+                'tracks_dedupe': False,
+            })
+            self.assertEqual(200, response.status_code, response.get_json())
+            config = response.get_json()['config']
+            self.assertEqual('library', config['tracks_mode'])
+            self.assertEqual(100, config['tracks_max'])
+            self.assertIs(True, config['tracks_dedupe'])
+            with open(self.settings, encoding='utf-8') as handle:
+                settings_text = handle.read()
+            self.assertIn('tracks_mode=library\n', settings_text)
+            self.assertIn('tracks_max=100\n', settings_text)
+            self.assertIn('tracks_dedupe=1\n', settings_text)
 
 
 if __name__ == '__main__':

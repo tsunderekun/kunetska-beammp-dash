@@ -338,6 +338,78 @@ class DedupeTests(unittest.TestCase):
         self.assertEqual('manual', public['source'])
         self.assertTrue(public['favorite'])
 
+    def test_mode_and_limit_sanitizers(self):
+        self.assertEqual('library', tl.normalize_track_mode(None))
+        self.assertEqual('library', tl.normalize_track_mode(''))
+        self.assertEqual('library', tl.normalize_track_mode('weird'))
+        self.assertEqual('library', tl.normalize_track_mode('library'))
+        self.assertEqual('generate', tl.normalize_track_mode('generate'))
+        for legacy in ('prefer_library', 'collect', 'random', ' COLLECT '):
+            self.assertEqual('library', tl.normalize_track_mode(legacy))
+        self.assertEqual('generate', tl.normalize_track_mode('off'))
+        self.assertEqual('generate', tl.normalize_track_mode(' OFF '))
+        self.assertEqual(25, tl.sanitize_tracks_max(None))
+        self.assertEqual(25, tl.sanitize_tracks_max('oops'))
+        self.assertEqual(25, tl.sanitize_tracks_max(True))
+        self.assertEqual(10, tl.sanitize_tracks_max(-5))
+        self.assertEqual(25, tl.sanitize_tracks_max(25))
+        self.assertEqual(100, tl.sanitize_tracks_max(100))
+        self.assertEqual(100, tl.sanitize_tracks_max(200))
+        self.assertEqual(100, tl.sanitize_tracks_max(500))
+
+    def test_bucket_limits_split_rally_by_surface(self):
+        self.assertEqual(('sprint', ''), tl.track_bucket('sprint', 'gravel'))
+        self.assertEqual(('drag', ''), tl.track_bucket('drag', 'asphalt'))
+        self.assertEqual(('rally', 'gravel'),
+                         tl.track_bucket('rally', 'gravel'))
+        self.assertEqual(('rally', 'asphalt'),
+                         tl.track_bucket('rally', 'asphalt'))
+        self.assertEqual('rally:gravel',
+                         tl.track_bucket_key('rally', 'gravel'))
+        self.assertEqual('sprint', tl.track_bucket_key('sprint', 'gravel'))
+        ids_sprint = []
+        for index in range(12):
+            ids_sprint.append(self.add(normalized(
+                straight_points(500 + index * 60), race_id='s%d' % index))['id'])
+        ids_gravel = [self.add(normalized(
+            straight_points(400 + index * 80), fmt='rally',
+            surface='gravel', race_id='g%d' % index))['id'] for index in range(3)]
+        ids_asphalt = [self.add(normalized(
+            straight_points(450 + index * 90), fmt='rally',
+            surface='asphalt', race_id='a%d' % index))['id'] for index in range(2)]
+        # Promote the newest sprint track as a favourite: it survives the limit
+        # and takes an ordinary slot, while the bucket still holds 10 active.
+        tl.set_track_flags(self.db, ids_sprint[11], favorite=True)
+        rows = self.rows()
+        selected = tl.select_projection_rows(rows, 10)
+        selected_ids = {int(row['id']) for row in selected}
+        self.assertTrue(set(ids_sprint[:9]).issubset(selected_ids))
+        self.assertIn(ids_sprint[11], selected_ids)
+        self.assertNotIn(ids_sprint[10], selected_ids)
+        self.assertTrue(set(ids_gravel).issubset(selected_ids))
+        self.assertTrue(set(ids_asphalt).issubset(selected_ids))
+        self.assertEqual(10, len([i for i in ids_sprint if i in selected_ids]))
+        groups = {g['key']: g for g in tl.group_tracks(
+            [tl.track_to_public(row) for row in rows], selected_ids, 10)}
+        self.assertEqual((10, 12, 2), (
+            groups['sprint']['active'], groups['sprint']['count'],
+            groups['sprint']['hidden']))
+        self.assertEqual((3, 3, 0), (
+            groups['rally:gravel']['active'], groups['rally:gravel']['count'],
+            groups['rally:gravel']['hidden']))
+        self.assertEqual((2, 2, 0), (
+            groups['rally:asphalt']['active'], groups['rally:asphalt']['count'],
+            groups['rally:asphalt']['hidden']))
+        # Group order: format order, rally surfaces gravel then asphalt.
+        self.assertEqual(['sprint', 'rally:gravel', 'rally:asphalt'],
+                         [g['key'] for g in tl.group_tracks(
+                             [tl.track_to_public(row) for row in rows],
+                             selected_ids, 10)])
+        # Raising the limit returns the hidden tracks; DB still has all rows.
+        selected25 = tl.select_projection_rows(rows, 25)
+        self.assertEqual(17, len(selected25))
+        self.assertEqual(17, len(rows))
+
 
 if __name__ == '__main__':
     unittest.main()

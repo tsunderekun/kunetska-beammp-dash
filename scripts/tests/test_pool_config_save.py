@@ -121,6 +121,40 @@ class EventsPoolSaveTests(unittest.TestCase):
         with open(self.pool, encoding='utf-8') as handle:
             self.assertIs(True, json.load(handle)['random_start'])
 
+    def test_track_modes_map_legacy_and_limit_clamps_with_dedupe_on(self):
+        response = self.client.post('/api/events/pool', json=self.body(
+            tracks_mode='random', tracks_max=500, tracks_dedupe=False))
+        self.assertEqual(200, response.status_code, response.get_json())
+        config = response.get_json()['config']
+        self.assertEqual('library', config['tracks_mode'])
+        self.assertEqual(100, config['tracks_max'])
+        self.assertIs(True, config['tracks_dedupe'])
+        with open(self.pool, encoding='utf-8') as handle:
+            saved = json.load(handle)
+        self.assertEqual('library', saved['tracks_mode'])
+        self.assertEqual(100, saved['tracks_max'])
+        self.assertIs(True, saved['tracks_dedupe'])
+        with open(self.settings, encoding='utf-8') as handle:
+            settings_text = handle.read()
+        self.assertIn('tracks_mode=library\n', settings_text)
+        self.assertIn('tracks_max=100\n', settings_text)
+        self.assertIn('tracks_dedupe=1\n', settings_text)
+
+        response = self.client.post('/api/events/pool', json=self.body(
+            tracks_mode='off', tracks_max=25, tracks_dedupe=False))
+        self.assertEqual(200, response.status_code, response.get_json())
+        config = response.get_json()['config']
+        self.assertEqual('generate', config['tracks_mode'])
+        self.assertEqual(25, config['tracks_max'])
+        self.assertIs(True, config['tracks_dedupe'])
+        # Partial POST without track keys keeps the new values.
+        response = self.client.post('/api/events/pool', json={'language': 'en'})
+        self.assertEqual(200, response.status_code, response.get_json())
+        config = self.client.get('/api/events/pool').get_json()
+        self.assertEqual('generate', config['tracks_mode'])
+        self.assertEqual(25, config['tracks_max'])
+        self.assertIs(True, config['tracks_dedupe'])
+
     def test_stale_revision_is_rejected(self):
         first = self.client.post('/api/events/pool', json=self.body(
             powerup_mode='arcade'))

@@ -3676,35 +3676,31 @@
               <button class="btn btn-sm" id="ev-tracks-refresh" type="button" onclick="fetchEventsTracks(true)">Обновить</button>
             </div>
           </div>
-          <p class="ev-mini-note">Готовые маршруты текущей карты: сервер отдаёт их клиенту вместо новой генерации. Похожие трассы склеиваются, любимые и ручные не вытесняются лимитом.</p>
+          <p class="ev-mini-note">Готовые маршруты текущей карты: сервер отдаёт их клиенту вместо новой генерации. Похожие трассы склеиваются, лимит действует на формат (для ралли — на покрытие); любимые и ручные не вытесняются.</p>
           <div class="ev-tracks-controls">
             <label class="ev-field" for="ev-tracks-mode">
               <span class="ev-field-label">Режим трасс</span>
               <select id="ev-tracks-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
-                <option value="prefer_library">Авто из библиотеки</option>
-                <option value="collect">Собирать новые</option>
-                <option value="random">Случайная из библиотеки</option>
-                <option value="off">Выкл</option>
+                <option value="library">Из библиотеки</option>
+                <option value="generate">Рандомные</option>
               </select>
             </label>
             <label class="ev-field" for="ev-tracks-max">
               <span class="ev-field-label">Лимит трасс</span>
               <select id="ev-tracks-max" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
-                <option value="25">25</option>
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
                 <option value="50">50</option>
-                <option value="100" selected>100</option>
-                <option value="200">200</option>
-                <option value="500">500</option>
+                <option value="75">75</option>
+                <option value="100">100</option>
               </select>
-            </label>
-            <label class="ev-check" for="ev-tracks-dedupe">
-              <input type="checkbox" id="ev-tracks-dedupe" class="custom-check" checked onchange="onTrackSettingsChange()">
-              <span>Склеивать похожие трассы</span>
+              <span class="ev-tracks-hint">На формат (ралли — на покрытие)</span>
             </label>
           </div>
           <div class="ev-tracks-summary">
             <span><span class="ev-tracks-label">Карта:</span> <strong id="ev-tracks-map">—</strong></span>
             <span><span class="ev-tracks-label">Трасс:</span> <strong id="ev-tracks-count">0</strong></span>
+            <span id="ev-tracks-hidden-wrap" hidden><span class="ev-tracks-label">Скрыто лимитом:</span> <strong id="ev-tracks-hidden">0</strong></span>
             <span><span class="ev-tracks-label">Ожидает:</span> <strong id="ev-tracks-pending">0</strong></span>
           </div>
           <div id="ev-tracks-list" class="ev-tracks-list">
@@ -7751,11 +7747,12 @@
 
     // ================= KUNETSKA RACE / EVENTS =================
     let evPoolData = { vanilla: [], mods: [], classes: [] };
-    let eventsTracksData = { tracks: [], stats: {} };
+    let eventsTracksData = { tracks: [], stats: {}, groups: [] };
     let eventsTracksLoaded = false;
     let eventsTracksInFlight = false;
     let eventsTracksRefreshQueued = false;
     let eventsTracksSig = '';
+    let eventsTracksCollapsed = new Set();
     const EV_FALLBACK_CLASSES = [
       {id: 'passenger', label: 'Легковые'},
       {id: 'pickup_van', label: 'Пикапы/фургоны'},
@@ -8435,12 +8432,14 @@
       if (d.current_map !== undefined) evPoolData.current_map = d.current_map;
       if (d.winter_tires_active !== undefined) evPoolData.winter_tires_active = !!d.winter_tires_active;
       if (d.tracks_mode !== undefined) {
-        setValue('ev-tracks-mode', ['off', 'prefer_library', 'collect', 'random'].includes(d.tracks_mode) ? d.tracks_mode : 'prefer_library');
+        const trackMode = ['library', 'generate'].includes(d.tracks_mode)
+          ? d.tracks_mode
+          : (d.tracks_mode === 'off' ? 'generate' : 'library');
+        setValue('ev-tracks-mode', trackMode);
       }
       if (d.tracks_max !== undefined) {
-        setFairnessInt('ev-tracks-max', d.tracks_max, ['25', '50', '100', '200', '500'], 100, [10, 500], '');
+        setFairnessInt('ev-tracks-max', d.tracks_max, ['10', '25', '50', '75', '100'], 25, [10, 100], '');
       }
-      if (d.tracks_dedupe !== undefined) setChecked('ev-tracks-dedupe', !!d.tracks_dedupe);
       setFairnessMode('ev-cut-mode', d.cut_mode);
       setFairnessInt('ev-cut-penalty', d.cut_penalty_sec, ['5', '10', '15', '20'], 10, [5, 60], 'сек');
       setFairnessInt('ev-cut-limit', d.cut_limit, ['0', '1', '2', '3', '5'], 3, [0, 10], '');
@@ -8537,14 +8536,24 @@
     function evTrackCanOperate() {
       return typeof hasRole === 'function' && hasRole('operator');
     }
+    function trackBucketKey(t) {
+      const fmt = String((t && t.format) || '').toLowerCase();
+      if (fmt === 'rally') {
+        const surface = String((t && t.surface) || 'asphalt').toLowerCase() || 'asphalt';
+        return 'rally:' + surface;
+      }
+      return fmt;
+    }
     function eventsTracksSignature(d) {
       const data = d || {};
       const tracks = Array.isArray(data.tracks) ? data.tracks : [];
       const stats = data.stats || {};
+      const groups = Array.isArray(data.groups) ? data.groups : [];
       return JSON.stringify({
         map_path: data.map_path || '',
         pending: data.pending !== undefined ? data.pending : (stats.pending || 0),
         stats: stats,
+        groups: groups,
         tracks: tracks
       });
     }
@@ -8575,6 +8584,24 @@
         }
       }
     }
+    function toggleEventTrackGroup(key) {
+      if (!key) return;
+      const collapsed = !eventsTracksCollapsed.has(key);
+      if (collapsed) eventsTracksCollapsed.add(key); else eventsTracksCollapsed.delete(key);
+      const box = document.getElementById('ev-tracks-list');
+      if (!box) return;
+      box.querySelectorAll('[data-group-key]').forEach(el => {
+        if (el.getAttribute('data-group-key') !== key) return;
+        el.classList.toggle('is-collapsed', collapsed);
+        const btn = el.querySelector('.ev-track-group-head');
+        const arrow = el.querySelector('.ev-track-group-arrow');
+        if (btn) {
+          btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+          btn.title = evTrackTr(collapsed ? 'Развернуть группу' : 'Свернуть группу');
+        }
+        if (arrow) arrow.textContent = collapsed ? '▸' : '▾';
+      });
+    }
     function renderEventsTracks() {
       const d = eventsTracksData || {};
       const tracks = Array.isArray(d.tracks) ? d.tracks : [];
@@ -8592,6 +8619,13 @@
       }
       const countEl = document.getElementById('ev-tracks-count');
       if (countEl) countEl.textContent = String(stats.total !== undefined ? stats.total : tracks.length);
+      const hiddenEl = document.getElementById('ev-tracks-hidden');
+      const hiddenWrap = document.getElementById('ev-tracks-hidden-wrap');
+      const hiddenCount = stats.hidden !== undefined
+        ? Number(stats.hidden) || 0
+        : tracks.filter(t => t.active === false || t.hidden_by_limit).length;
+      if (hiddenEl) hiddenEl.textContent = String(hiddenCount);
+      if (hiddenWrap) hiddenWrap.hidden = hiddenCount <= 0;
       const pendingEl = document.getElementById('ev-tracks-pending');
       if (pendingEl) pendingEl.textContent = String(d.pending !== undefined ? d.pending : (stats.pending || 0));
       const box = document.getElementById('ev-tracks-list');
@@ -8602,24 +8636,32 @@
       }
       const canOp = evTrackCanOperate();
       const favTitle = evTrackTr('Избранное');
+      const manualTitle = evTrackTr('Ручная');
       const delTitle = evTrackTr('Удалить');
-      box.innerHTML = tracks.map(t => {
+      const hiddenLabel = evTrackTr('Скрыто лимитом:');
+      const hiddenHint = evTrackTr('Вернутся при увеличении лимита; из базы не удаляются.');
+      const collapseTitle = evTrackTr('Свернуть группу');
+      const expandTitle = evTrackTr('Развернуть группу');
+      const surfaceFor = t => String((t && t.surface) || 'asphalt').toLowerCase() || 'asphalt';
+      const trackRowHtml = t => {
         const fmtKey = EV_TRACK_FORMAT_LABELS[t.format] || t.format || '';
         const fmt = evTrackTr(fmtKey);
-        const surfKey = EV_TRACK_SURFACE_LABELS[t.surface] || t.surface || '';
+        const surfKey = EV_TRACK_SURFACE_LABELS[surfaceFor(t)] || surfaceFor(t);
         const surf = evTrackTr(surfKey);
         const length = Math.round((Number(t.length) || 0) * 10) / 10;
         const name = t.name || (fmt + ' · ' + Math.round(length) + ' м');
+        const isManual = String(t.source || '') === 'manual';
+        const pinned = !!t.favorite || isManual;
         const favButton = canOp
           ? `<button class="ev-track-fav ${t.favorite ? 'is-on' : ''}" type="button" aria-pressed="${t.favorite ? 'true' : 'false'}" title="${escapeHtml(favTitle)}" onclick="setEventTrackFavorite(${Number(t.id)}, ${t.favorite ? 'false' : 'true'})">${t.favorite ? '★' : '☆'}</button>`
           : `<span class="ev-track-fav ${t.favorite ? 'is-on' : ''}" title="${escapeHtml(favTitle)}">${t.favorite ? '★' : '☆'}</span>`;
         const actions = canOp
           ? `<label class="ev-check ev-track-enabled" title="${escapeHtml(evTrackTr('Вкл'))}"><input type="checkbox" class="custom-check" ${t.enabled ? 'checked' : ''} onchange="setEventTrackEnabled(${Number(t.id)}, this.checked)"><span>${escapeHtml(evTrackTr('Вкл'))}</span></label><button class="btn btn-sm btn-danger-ghost" type="button" onclick="deleteEventTrack(${Number(t.id)})">${escapeHtml(delTitle)}</button>`
           : '';
-        return `<div class="ev-track-row ${t.enabled ? '' : 'is-disabled'}" data-track-id="${Number(t.id)}">
+        return `<div class="ev-track-row ${t.enabled ? '' : 'is-disabled'} ${pinned ? 'is-pinned' : ''}" data-track-id="${Number(t.id)}">
           ${favButton}
           <div class="ev-track-main">
-            <div class="ev-track-title"><strong>${escapeHtml(name)}</strong><span class="ev-track-badge">${escapeHtml(fmt)}</span>${t.favorite ? `<span class="ev-track-badge ev-track-badge--fav">${escapeHtml(favTitle)}</span>` : ''}</div>
+            <div class="ev-track-title"><strong>${escapeHtml(name)}</strong><span class="ev-track-badge">${escapeHtml(fmt)}</span>${t.favorite ? `<span class="ev-track-badge ev-track-badge--fav">${escapeHtml(favTitle)}</span>` : ''}${isManual ? `<span class="ev-track-badge ev-track-badge--manual">${escapeHtml(manualTitle)}</span>` : ''}</div>
             <div class="ev-track-meta">
               <span>${escapeHtml(evTrackTr('Формат:'))} ${escapeHtml(fmt)}</span>
               <span>${escapeHtml(evTrackTr('Покрытие:'))} ${escapeHtml(surf)}</span>
@@ -8630,7 +8672,101 @@
           </div>
           <div class="ev-track-actions">${actions}</div>
         </div>`;
-      }).join('');
+      };
+      const hiddenNoteHtml = g => {
+        const hidden = Number(g && g.hidden) || 0;
+        if (hidden <= 0) return '';
+        return `<div class="ev-track-hidden-note">${escapeHtml(hiddenLabel)} <strong>${hidden}</strong>. ${escapeHtml(hiddenHint)}</div>`;
+      };
+      const sortTracks = (a, b) => {
+        const pa = (a.favorite || String(a.source || '') === 'manual') ? 0 : 1;
+        const pb = (b.favorite || String(b.source || '') === 'manual') ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const ea = a.enabled ? 0 : 1;
+        const eb = b.enabled ? 0 : 1;
+        if (ea !== eb) return ea - eb;
+        const la = Number(a.last_used_at) || 0;
+        const lb = Number(b.last_used_at) || 0;
+        if (la !== lb) return lb - la;
+        const ua = Number(a.times_used) || 0;
+        const ub = Number(b.times_used) || 0;
+        if (ua !== ub) return ub - ua;
+        return Number(a.id) - Number(b.id);
+      };
+      let groups = Array.isArray(d.groups) && d.groups.length ? d.groups.slice() : [];
+      if (!groups.length) {
+        const byKey = {};
+        tracks.forEach(t => {
+          const key = trackBucketKey(t);
+          if (!byKey[key]) {
+            byKey[key] = {
+              key: key,
+              format: String(t.format || '').toLowerCase(),
+              surface: String(t.format || '').toLowerCase() === 'rally' ? surfaceFor(t) : '',
+              active: 0, count: 0, limit: Number(d.max) || 25, hidden: 0
+            };
+          }
+          byKey[key].count += 1;
+          if (t.active !== false && !t.hidden_by_limit) byKey[key].active += 1;
+        });
+        groups = Object.keys(byKey).map(k => {
+          const g = byKey[k];
+          g.hidden = Math.max(0, g.count - g.active);
+          return g;
+        });
+      }
+      const groupHtml = (g, isSubgroup) => {
+        const key = g.key || trackBucketKey({format: g.format, surface: g.surface});
+        const collapsed = eventsTracksCollapsed.has(key);
+        const activeRows = tracks
+          .filter(t => trackBucketKey(t) === key && t.active !== false && !t.hidden_by_limit)
+          .sort(sortTracks)
+          .map(trackRowHtml)
+          .join('');
+        const activeCount = g.active !== undefined ? Number(g.active) || 0 : 0;
+        const limit = Number(g.limit) || Number(d.max) || 25;
+        const fmtLabel = evTrackTr(EV_TRACK_FORMAT_LABELS[g.format] || g.format || '');
+        const title = isSubgroup
+          ? evTrackTr(EV_TRACK_SURFACE_LABELS[g.surface] || g.surface || '')
+          : fmtLabel;
+        return `<section class="ev-track-group ${isSubgroup ? 'ev-track-subgroup' : ''} ${collapsed ? 'is-collapsed' : ''}" data-group-key="${escapeHtml(key)}">
+          <button class="ev-track-group-head" type="button" aria-expanded="${collapsed ? 'false' : 'true'}" title="${escapeHtml(collapsed ? expandTitle : collapseTitle)}" onclick="toggleEventTrackGroup(this.closest('[data-group-key]').getAttribute('data-group-key'))">
+            <span class="ev-track-group-arrow" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
+            <span class="ev-track-group-name">${escapeHtml(title)}</span>
+            <span class="ev-track-group-count">${activeCount}/${limit}</span>
+          </button>
+          <div class="ev-track-group-body">
+            <div class="ev-track-group-rows">${activeRows}</div>
+            ${hiddenNoteHtml(g)}
+          </div>
+        </section>`;
+      };
+      const html = [];
+      let rallyDone = false;
+      groups.forEach(g => {
+        if (g.format === 'rally') {
+          if (rallyDone) return;
+          rallyDone = true;
+          const subgroups = groups.filter(x => x.format === 'rally');
+          const collapsed = eventsTracksCollapsed.has('rally');
+          const totalActive = subgroups.reduce((sum, x) => sum + (Number(x.active) || 0), 0);
+          html.push(`<section class="ev-track-group ev-track-group--rally ${collapsed ? 'is-collapsed' : ''}" data-group-key="rally">
+            <button class="ev-track-group-head" type="button" aria-expanded="${collapsed ? 'false' : 'true'}" title="${escapeHtml(collapsed ? expandTitle : collapseTitle)}" onclick="toggleEventTrackGroup('rally')">
+              <span class="ev-track-group-arrow" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
+              <span class="ev-track-group-name">${escapeHtml(evTrackTr(EV_TRACK_FORMAT_LABELS.rally))}</span>
+              <span class="ev-track-group-count">${totalActive}</span>
+            </button>
+            <div class="ev-track-group-body">
+              <div class="ev-track-subgroups">${subgroups.map(x => groupHtml(x, true)).join('')}</div>
+            </div>
+          </section>`);
+          return;
+        }
+        html.push(groupHtml(g, false));
+      });
+      const scrollTop = box.scrollTop;
+      box.innerHTML = html.join('');
+      box.scrollTop = scrollTop;
     }
     async function onTrackSettingsChange() {
       const saved = await saveEventsPool(true);
@@ -9101,12 +9237,11 @@
           .map(s => s.trim())
           .filter(Boolean);
         const tracksModeEl = document.getElementById('ev-tracks-mode');
-        const tracks_mode = (tracksModeEl && ['off', 'prefer_library', 'collect', 'random'].includes(tracksModeEl.value))
-          ? tracksModeEl.value : 'prefer_library';
+        const tracks_mode = (tracksModeEl && ['library', 'generate'].includes(tracksModeEl.value))
+          ? tracksModeEl.value : 'library';
         const tracksMaxRaw = parseInt((document.getElementById('ev-tracks-max') || {}).value, 10);
-        const tracks_max = Number.isFinite(tracksMaxRaw) ? tracksMaxRaw : 100;
-        const tracksDedupeEl = document.getElementById('ev-tracks-dedupe');
-        const tracks_dedupe = tracksDedupeEl ? !!tracksDedupeEl.checked : true;
+        const tracks_max = Number.isFinite(tracksMaxRaw) ? Math.max(10, Math.min(100, tracksMaxRaw)) : 25;
+        const tracks_dedupe = true;
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();
