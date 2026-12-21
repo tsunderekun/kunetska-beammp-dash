@@ -34,6 +34,13 @@ except ImportError:
     import prometheus
 
 try:
+    from . import track_library
+    from . import p0_backend as _p0_backend_module
+except ImportError:
+    import track_library
+    import p0_backend as _p0_backend_module
+
+try:
     import PAM  # Debian/Ubuntu python3-pam (PyPAM)
 except Exception:
     PAM = None
@@ -1192,6 +1199,12 @@ def write_map_options(current_map=None, mod_maps=None):
             except Exception:
                 current_map = ''
         current_path = _map_option_field(current_map, 256)
+        if mod_maps is None:
+            try:
+                mod_maps = scan_mod_maps()
+            except Exception:
+                app.logger.warning('map options: mod map scan failed', exc_info=True)
+                mod_maps = []
         options = _collect_map_options(mod_maps)
         names = {item['path']: item['name'] for item in options}
         current_name = names.get(current_path)
@@ -1206,6 +1219,12 @@ def write_map_options(current_map=None, mod_maps=None):
             lines.append(f"MAP|{item['path']}|{item['name']}|{item['type']}")
         path = _events_runtime_path('map_options.txt', 'map_options.txt')
         _atomic_write_text(path, '\n'.join(lines) + '\n')
+        try:
+            _track_publish_for_map_options(
+                current_path, current_name, options=options, mod_maps=mod_maps)
+        except Exception:
+            app.logger.warning('track context publish after map options failed',
+                               exc_info=True)
         return True
     except Exception:
         try:
@@ -3980,6 +3999,11 @@ EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery', 'abilit
 EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'ring', 'derby', 'heat_final')
 EVENTS_LANGUAGES = ('ru', 'en')
 EVENTS_LANGUAGE_DEFAULT = 'en'
+EVENTS_TRACKS_MODES = ('off', 'prefer_library', 'collect', 'random')
+EVENTS_TRACKS_MODE_DEFAULT = 'prefer_library'
+EVENTS_TRACKS_MAX_DEFAULT = 100
+EVENTS_TRACKS_MAX_RANGE = (10, 500)
+EVENTS_TRACKS_DEDUPE_DEFAULT = True
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -4867,6 +4891,9 @@ def _build_events_pool_config(mod_vehicles):
         'finish_radius': 15,
         'winter_tires_mode': 'auto',
         'winter_maps': list(EVENTS_WINTER_MAP_PATHS_DEFAULT),
+        'tracks_mode': EVENTS_TRACKS_MODE_DEFAULT,
+        'tracks_max': EVENTS_TRACKS_MAX_DEFAULT,
+        'tracks_dedupe': EVENTS_TRACKS_DEDUPE_DEFAULT,
         'language': EVENTS_LANGUAGE_DEFAULT
     }
     warnings = []
@@ -4953,6 +4980,12 @@ def _build_events_pool_config(mod_vehicles):
             cfg['winter_tires_mode'] = _sanitize_winter_tires_mode(saved.get('winter_tires_mode'))
         if 'winter_maps' in saved:
             cfg['winter_maps'] = _sanitize_winter_maps(saved.get('winter_maps'))
+        if 'tracks_mode' in saved:
+            cfg['tracks_mode'] = _sanitize_tracks_mode(saved.get('tracks_mode'))
+        if 'tracks_max' in saved:
+            cfg['tracks_max'] = _sanitize_tracks_max(saved.get('tracks_max'))
+        if 'tracks_dedupe' in saved:
+            cfg['tracks_dedupe'] = _sanitize_tracks_dedupe(saved.get('tracks_dedupe'))
         # repair_mode is the single source of truth; allow_repair is derived.
         # Legacy configs only had allow_repair, so honour it when repair_mode
         # is absent (an old allow_repair=true must not silently become disq).
@@ -5044,6 +5077,37 @@ def _sanitize_winter_tires_mode(value):
         if mode in EVENTS_WINTER_TIRES_MODES:
             return mode
     return 'auto'
+
+
+def _sanitize_tracks_mode(value):
+    """Track library mode: off, prefer_library, collect or random."""
+    if isinstance(value, str):
+        mode = value.strip().lower()
+        if mode in EVENTS_TRACKS_MODES:
+            return mode
+    return EVENTS_TRACKS_MODE_DEFAULT
+
+
+def _sanitize_tracks_max(value):
+    return _safe_int(value, EVENTS_TRACKS_MAX_DEFAULT, *EVENTS_TRACKS_MAX_RANGE)
+
+
+def _sanitize_tracks_dedupe(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return EVENTS_TRACKS_DEDUPE_DEFAULT
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ('1', 'true', 'on', 'yes'):
+            return True
+        if text in ('0', 'false', 'off', 'no'):
+            return False
+    return EVENTS_TRACKS_DEDUPE_DEFAULT
 
 
 def _sanitize_winter_maps(value, default=None):
@@ -5315,6 +5379,9 @@ def write_events_settings_file(cfg):
         f"finish_radius={radius}",
         f"language={_sanitize_language(cfg.get('language'))}",
         _events_winter_tires_line(cfg),
+        f"tracks_mode={_sanitize_tracks_mode(cfg.get('tracks_mode'))}",
+        f"tracks_max={_sanitize_tracks_max(cfg.get('tracks_max'))}",
+        f"tracks_dedupe={'1' if _sanitize_tracks_dedupe(cfg.get('tracks_dedupe')) else '0'}",
     ]
     _atomic_write_text(EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
@@ -5345,6 +5412,244 @@ def _update_events_settings_file_key(key, value):
     except OSError:
         return False
     return True
+
+
+# ----------------- TRACK LIBRARY (CACHE OF GENERATED TRACKS) ----------------- #
+_TRACK_DB_LOCK = threading.RLock()
+_TRACK_PUBLISH_LOCK = threading.RLock()
+_TRACK_PUBLISH_SIGNATURE = None
+_TRACK_MAP_ID_CACHE = {}
+_TRACK_MAP_ID_LOCK = threading.Lock()
+_TRACK_WATCH_ENABLED = True
+
+
+def _track_db_path():
+    try:
+        return _p0_backend_module.database_path()
+    except Exception:
+        dashboard_dir = os.path.dirname(os.path.abspath(__file__))
+        return os.environ.get('KUNETSKA_DB_PATH',
+                              os.path.join(dashboard_dir, 'data', 'kunetska.db'))
+
+
+def _track_runtime_dir():
+    if EVENTS_RUNTIME_DIR:
+        return EVENTS_RUNTIME_DIR
+    path = os.path.join(tempfile.gettempdir(), 'kunetska_events_runtime')
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    except OSError:
+        pass
+    return path
+
+
+def _track_settings():
+    """Track settings from pool_config.json without a full vehicle scan."""
+    mode = EVENTS_TRACKS_MODE_DEFAULT
+    max_tracks = EVENTS_TRACKS_MAX_DEFAULT
+    dedupe = EVENTS_TRACKS_DEDUPE_DEFAULT
+    try:
+        with open(EVENTS_POOL_CFG_PATH, 'r', encoding='utf-8') as handle:
+            raw = json.load(handle)
+    except Exception:
+        raw = None
+    if isinstance(raw, dict):
+        if 'tracks_mode' in raw:
+            mode = _sanitize_tracks_mode(raw.get('tracks_mode'))
+        if 'tracks_max' in raw:
+            max_tracks = _sanitize_tracks_max(raw.get('tracks_max'))
+        if 'tracks_dedupe' in raw:
+            dedupe = _sanitize_tracks_dedupe(raw.get('tracks_dedupe'))
+    return {'tracks_mode': mode, 'tracks_max': max_tracks,
+            'tracks_dedupe': dedupe}
+
+
+def _track_file_sha256(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ''
+    mtime_ns = getattr(st, 'st_mtime_ns', int(st.st_mtime * 1000000000))
+    key = (os.path.abspath(path), st.st_size, mtime_ns)
+    with _TRACK_MAP_ID_LOCK:
+        cached = _TRACK_MAP_ID_CACHE.get(key)
+    if cached:
+        return cached
+    digest = hashlib.sha256()
+    try:
+        with open(path, 'rb') as handle:
+            for chunk in iter(lambda: handle.read(262144), b''):
+                digest.update(chunk)
+    except OSError:
+        return ''
+    value = digest.hexdigest()
+    with _TRACK_MAP_ID_LOCK:
+        if len(_TRACK_MAP_ID_CACHE) > 256:
+            _TRACK_MAP_ID_CACHE.clear()
+        _TRACK_MAP_ID_CACHE[key] = value
+    return value
+
+
+def _track_map_sig():
+    """Fingerprint of active client mods (name, size, mtime)."""
+    entries = []
+    try:
+        names = sorted(os.listdir(MODS_DIR))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.lower().endswith('.zip'):
+            continue
+        path = os.path.join(MODS_DIR, name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        mtime_ns = getattr(st, 'st_mtime_ns', int(st.st_mtime * 1000000000))
+        entries.append('%s:%d:%d' % (name, st.st_size, mtime_ns))
+    if not entries:
+        entries = ['<none>']
+    return hashlib.sha256(
+        ('ke-mods-v1\0' + '\n'.join(entries)).encode('utf-8')).hexdigest()[:16]
+
+
+def _track_map_fp(map_path, mod_maps=None):
+    map_path = str(map_path or '').strip()
+    if not map_path:
+        return ''
+    stock_paths = {item.get('path') for item in STOCK_MAPS}
+    if map_path in stock_paths:
+        source = 'stock\0'
+    else:
+        zip_name = ''
+        candidates = mod_maps
+        if candidates is None:
+            try:
+                candidates = scan_mod_maps()
+            except Exception:
+                candidates = []
+        for entry in candidates or []:
+            if not isinstance(entry, dict) or entry.get('path') != map_path:
+                continue
+            zip_name = entry.get('mod_file') or ''
+            break
+        if zip_name:
+            digest = _track_file_sha256(os.path.join(MODS_DIR, zip_name))
+            source = 'mod\0' + digest
+        else:
+            source = 'unknown\0'
+    return hashlib.sha256(
+        ('ke-map-v1\0' + map_path + '\0' + source).encode('utf-8')).hexdigest()[:16]
+
+
+def _track_map_name(map_path, options=None):
+    map_path = str(map_path or '').strip()
+    if not map_path:
+        return ''
+    for item in options or []:
+        if isinstance(item, dict) and item.get('path') == map_path:
+            return _map_option_field(item.get('name') or map_path)
+    for item in STOCK_MAPS:
+        if item.get('path') == map_path:
+            return _map_option_field(item.get('name') or map_path)
+    if map_path.endswith('/info.json') and map_path.count('/') >= 2:
+        fallback = map_path.rsplit('/', 2)[-2]
+    else:
+        fallback = os.path.basename(map_path)
+    return _map_option_field(fallback or map_path)
+
+
+def _track_current_map_context(map_path=None, map_name=None, mod_maps=None,
+                               options=None):
+    if map_path is None:
+        map_path = _events_current_map_path()
+    map_path = str(map_path or '').strip()
+    name = map_name if map_name is not None else _track_map_name(map_path, options)
+    map_fp = _track_map_fp(map_path, mod_maps) if map_path else ''
+    return {
+        'map_path': map_path,
+        'map_fp': map_fp,
+        'map_sig': _track_map_sig(),
+        'algo': track_library.TRACK_ALGO_VERSION,
+        'name': name,
+    }
+
+
+def _track_publish_context(force=False, context=None, runtime_dir=None,
+                           db_path=None, settings=None):
+    """Publish current_map.txt and rebuild the runtime track projection."""
+    runtime = runtime_dir or _track_runtime_dir()
+    ctx = context or _track_current_map_context()
+    if not (ctx.get('map_path') or '').strip():
+        ctx = {'map_path': '', 'map_fp': '', 'map_sig': '', 'algo': '',
+               'name': ''}
+    signature = (
+        os.path.abspath(runtime),
+        ctx.get('map_path') or '',
+        ctx.get('map_fp') or '',
+        ctx.get('map_sig') or '',
+        ctx.get('algo') or '',
+    )
+    global _TRACK_PUBLISH_SIGNATURE
+    with _TRACK_PUBLISH_LOCK:
+        if not force and _TRACK_PUBLISH_SIGNATURE == signature:
+            current_map_file = os.path.join(runtime, 'current_map.txt')
+            index_file = os.path.join(runtime, 'tracks_index.txt')
+            if os.path.isfile(current_map_file) and os.path.isfile(index_file):
+                return False
+        try:
+            cfg = settings if isinstance(settings, dict) else _track_settings()
+            algo = ctx.get('algo') or ''
+            track_library.write_current_map(
+                runtime, ctx.get('map_path') or '', ctx.get('map_fp') or '',
+                ctx.get('map_sig') or '', algo, ctx.get('name') or '')
+            track_library.build_runtime_projection(
+                db_path or _track_db_path(), runtime,
+                map_path=ctx.get('map_path') or '',
+                map_fp=ctx.get('map_fp') or '',
+                map_sig=ctx.get('map_sig') or '',
+                algo=algo,
+                tracks_max=cfg.get('tracks_max', EVENTS_TRACKS_MAX_DEFAULT),
+                tracks_mode=cfg.get('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT))
+            _TRACK_PUBLISH_SIGNATURE = signature
+            return True
+        except Exception:
+            try:
+                app.logger.warning('track runtime projection failed', exc_info=True)
+            except Exception:
+                pass
+            return False
+
+
+def _track_publish_for_map_options(current_path, current_name, options=None,
+                                   mod_maps=None):
+    if not current_path:
+        return _track_publish_context(
+            context={'map_path': '', 'map_fp': '', 'map_sig': _track_map_sig(),
+                     'algo': track_library.TRACK_ALGO_VERSION, 'name': ''})
+    context = _track_current_map_context(
+        map_path=current_path, map_name=current_name or '',
+        mod_maps=mod_maps, options=options)
+    return _track_publish_context(context=context)
+
+
+def _track_watch_tick(runtime_dir=None, db_path=None):
+    """Ingest pending/used files and refresh the projection if the map moved."""
+    runtime = runtime_dir or _track_runtime_dir()
+    db_path = db_path or _track_db_path()
+    cfg = _track_settings()
+    summary = track_library.ingest_pending_tracks(
+        db_path, runtime, dedupe=cfg.get('tracks_dedupe', True))
+    used = track_library.consume_track_used(db_path, runtime)
+    summary['used'] = used
+    published = False
+    if summary.get('added') or summary.get('duplicates') or used:
+        published = _track_publish_context(
+            force=True, runtime_dir=runtime, db_path=db_path, settings=cfg)
+    if _track_publish_context(runtime_dir=runtime, db_path=db_path, settings=cfg):
+        published = True
+    summary['published'] = published
+    return summary
 
 
 def _sync_events_winter_settings():
@@ -6117,6 +6422,9 @@ def api_events_pool():
             'finish_radius': cfg['finish_radius'],
             'winter_tires_mode': cfg.get('winter_tires_mode', 'auto'),
             'winter_maps': list(cfg.get('winter_maps') or []),
+            'tracks_mode': cfg.get('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT),
+            'tracks_max': cfg.get('tracks_max', EVENTS_TRACKS_MAX_DEFAULT),
+            'tracks_dedupe': cfg.get('tracks_dedupe', EVENTS_TRACKS_DEDUPE_DEFAULT),
             'revision': _events_pool_revision(cfg),
             'current_map': _events_current_map_path(),
             'winter_tires_active': _events_winter_tires_enabled(cfg)
@@ -6295,6 +6603,12 @@ def api_events_pool():
                     current('winter_tires_mode')),
                 'winter_maps': _sanitize_winter_maps(
                     current('winter_maps')),
+                'tracks_mode': _sanitize_tracks_mode(
+                    current('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT)),
+                'tracks_max': _sanitize_tracks_max(
+                    current('tracks_max', EVENTS_TRACKS_MAX_DEFAULT)),
+                'tracks_dedupe': _sanitize_tracks_dedupe(
+                    current('tracks_dedupe', EVENTS_TRACKS_DEDUPE_DEFAULT)),
                 'language': _sanitize_language(current('language')),
             }
             if repair_mode == 'checkpoint':
@@ -6338,6 +6652,11 @@ def api_events_pool():
                 }), 500
 
             invalidate_events_pool_cache()
+            try:
+                _track_publish_context(force=True)
+            except Exception:
+                app.logger.warning('track projection refresh after pool save failed',
+                                   exc_info=True)
             language_cmd = _events_language_command(cfg, previous_language)
             send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
             send_events_cmd("SET_RANDOM_START|1")
@@ -6905,6 +7224,240 @@ register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
                            lambda line: send_events_cmd(line), audit_action, emit=notifier.emit)
 
 
+# ----------------- TRACK LIBRARY API ----------------- #
+def _track_audit(action, detail):
+    try:
+        audit_action(session.get('user', ''), action, detail)
+    except Exception:
+        try:
+            app.logger.warning('track audit failed: %s', action, exc_info=True)
+        except Exception:
+            pass
+
+
+def _track_operator_denied():
+    if role_allows('operator'):
+        return None
+    return jsonify({'success': False, 'error': 'Operator or admin role required'}), 403
+
+
+def _track_admin_denied():
+    if role_allows('admin'):
+        return None
+    return jsonify({'success': False, 'error': 'Admin role required'}), 403
+
+
+@app.route('/api/events/tracks', methods=['GET'])
+def api_events_tracks():
+    db_path = _track_db_path()
+    try:
+        track_library.ensure_schema(db_path)
+    except Exception:
+        app.logger.exception('track schema failed')
+        return jsonify({'success': False, 'error': 'Track library unavailable'}), 500
+    current = _track_current_map_context()
+    map_arg = (request.args.get('map') or 'current').strip()
+    filters = {}
+    selected_map = None
+    if map_arg in ('', 'current'):
+        selected_map = current['map_path']
+        filters.update(
+            map_path=current['map_path'], map_fp=current['map_fp'],
+            map_sig=current['map_sig'], algo_version=current['algo'])
+    elif map_arg != 'all':
+        if not _is_safe_map_path(map_arg):
+            return jsonify({'success': False, 'error': 'Invalid map path'}), 400
+        selected_map = map_arg
+        filters['map_path'] = map_arg
+    format_arg = (request.args.get('format') or '').strip().lower()
+    if format_arg:
+        if format_arg not in track_library.TRACK_FORMATS:
+            return jsonify({'success': False, 'error': 'Invalid format'}), 400
+        filters['formats'] = [format_arg]
+    surface_arg = (request.args.get('surface') or '').strip().lower()
+    if surface_arg:
+        if surface_arg not in track_library.TRACK_SURFACES:
+            return jsonify({'success': False, 'error': 'Invalid surface'}), 400
+        filters['surface'] = surface_arg
+    for key in ('enabled', 'favorite'):
+        raw = request.args.get(key)
+        if raw is not None and raw != '':
+            filters[key] = _as_bool(raw, False)
+    limit = _safe_int(request.args.get('limit'), 500, 1, 2000)
+    tracks = track_library.list_tracks(db_path, limit=limit, **filters)
+    cfg = _track_settings()
+    pending = 0
+    try:
+        pending_dir = os.path.join(_track_runtime_dir(), 'track_pending')
+        if os.path.isdir(pending_dir):
+            pending = sum(1 for name in os.listdir(pending_dir)
+                          if name.endswith('.trk'))
+    except OSError:
+        pending = 0
+    stats = {
+        'total': len(tracks),
+        'enabled': sum(1 for track in tracks if track.get('enabled')),
+        'disabled': sum(1 for track in tracks if not track.get('enabled')),
+        'favorite': sum(1 for track in tracks if track.get('favorite')),
+        'duplicates': sum(int(track.get('dup_count') or 0) for track in tracks),
+        'pending': pending,
+    }
+    return jsonify({
+        'success': True,
+        'map_path': current['map_path'],
+        'map_fp': current['map_fp'],
+        'map_sig': current['map_sig'],
+        'algo': current['algo'],
+        'selected_map': selected_map,
+        'mode': cfg['tracks_mode'],
+        'max': cfg['tracks_max'],
+        'dedupe': cfg['tracks_dedupe'],
+        'tracks': tracks,
+        'stats': stats,
+        'pending': pending,
+    })
+
+
+@app.route('/api/events/tracks/<int:track_id>', methods=['GET'])
+def api_events_track_detail(track_id):
+    try:
+        track = track_library.get_track(_track_db_path(), track_id, full=True)
+    except Exception:
+        app.logger.exception('track lookup failed')
+        return jsonify({'success': False, 'error': 'Track library unavailable'}), 500
+    if not track:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    payload = track_library.track_to_public(track)
+    payload['route'] = [[round(float(v), 2) for v in point]
+                        for point in track.get('route') or []]
+    payload['checkpoints'] = [[int(cp[0])] + [round(float(v), 2) for v in cp[1:]]
+                              for cp in track.get('checkpoints') or []]
+    return jsonify({'success': True, 'track': payload})
+
+
+@app.route('/api/events/tracks/<int:track_id>/favorite', methods=['POST'])
+def api_events_track_favorite(track_id):
+    denied = _track_operator_denied()
+    if denied:
+        return denied
+    data, error = _request_json_dict()
+    if error:
+        return error
+    db_path = _track_db_path()
+    current = track_library.get_track(db_path, track_id)
+    if not current:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    if 'favorite' in data:
+        favorite = _as_bool(data.get('favorite'), not current['favorite'])
+    else:
+        favorite = not current['favorite']
+    updated = track_library.set_track_flags(db_path, track_id, favorite=favorite)
+    if not updated:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    _track_audit('tracks.favorite', {'id': track_id, 'favorite': favorite})
+    _track_publish_context(force=True)
+    return jsonify({'success': True, 'track': updated})
+
+
+@app.route('/api/events/tracks/<int:track_id>/enabled', methods=['POST'])
+def api_events_track_enabled(track_id):
+    denied = _track_operator_denied()
+    if denied:
+        return denied
+    data, error = _request_json_dict()
+    if error:
+        return error
+    db_path = _track_db_path()
+    current = track_library.get_track(db_path, track_id)
+    if not current:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    if 'enabled' in data:
+        enabled = _as_bool(data.get('enabled'), not current['enabled'])
+    else:
+        enabled = not current['enabled']
+    updated = track_library.set_track_flags(db_path, track_id, enabled=enabled)
+    if not updated:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    _track_audit('tracks.enabled', {'id': track_id, 'enabled': enabled})
+    _track_publish_context(force=True)
+    return jsonify({'success': True, 'track': updated})
+
+
+@app.route('/api/events/tracks/<int:track_id>', methods=['DELETE'])
+def api_events_track_delete(track_id):
+    denied = _track_operator_denied()
+    if denied:
+        return denied
+    try:
+        removed = track_library.delete_track(_track_db_path(), track_id)
+    except Exception:
+        app.logger.exception('track delete failed')
+        return jsonify({'success': False, 'error': 'Track library unavailable'}), 500
+    if not removed:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    _track_audit('tracks.delete', {
+        'id': track_id,
+        'map_path': removed.get('map_path') or '',
+        'format': removed.get('format') or '',
+    })
+    _track_publish_context(force=True)
+    return jsonify({'success': True, 'id': track_id})
+
+
+@app.route('/api/events/tracks/ingest', methods=['POST'])
+def api_events_tracks_ingest():
+    denied = _track_operator_denied()
+    if denied:
+        return denied
+    try:
+        summary = _track_watch_tick()
+    except Exception:
+        app.logger.exception('track ingest failed')
+        return jsonify({'success': False, 'error': 'Track ingest failed'}), 500
+    _track_audit('tracks.ingest', {
+        'added': summary.get('added', 0),
+        'duplicates': summary.get('duplicates', 0),
+        'rejected': summary.get('rejected', 0),
+        'used': summary.get('used', 0),
+    })
+    return jsonify({'success': True, **summary})
+
+
+@app.route('/api/events/tracks/purge', methods=['POST'])
+def api_events_tracks_purge():
+    denied = _track_admin_denied()
+    if denied:
+        return denied
+    data, error = _request_json_dict()
+    if error:
+        return error
+    raw_scope = data.get('scope')
+    raw_map = data.get('map')
+    if raw_scope == 'all' or raw_map == 'all':
+        map_path = None
+    else:
+        if isinstance(raw_map, str) and raw_map.strip() and raw_map.strip() != 'current':
+            if not _is_safe_map_path(raw_map):
+                return jsonify({'success': False, 'error': 'Invalid map path'}), 400
+            map_path = raw_map.strip()
+        elif raw_scope in (None, '', 'map', 'current'):
+            map_path = _events_current_map_path()
+        else:
+            return jsonify({'success': False, 'error': 'Invalid scope'}), 400
+    try:
+        deleted = track_library.purge_tracks(_track_db_path(), map_path)
+    except Exception:
+        app.logger.exception('track purge failed')
+        return jsonify({'success': False, 'error': 'Track library unavailable'}), 500
+    _track_audit('tracks.purge', {
+        'scope': 'all' if map_path is None else 'map',
+        'map_path': map_path or '',
+        'deleted': deleted,
+    })
+    _track_publish_context(force=True)
+    return jsonify({'success': True, 'deleted': deleted})
+
+
 # ----------------- IN-GAME MAP VOTE (KunetskaEvents -> dashboard) ----------------- #
 # The server plugin writes map_request.json after a unanimous map vote.  The
 # dashboard consumes it atomically, re-validates everything and reuses the
@@ -7158,6 +7711,14 @@ def _map_vote_watch():
             app.logger.warning('initial vehicle classes write failed', exc_info=True)
         except Exception:
             pass
+    # Capture the production runtime/database once: tests patch the module
+    # globals with temporary directories and must not race the background
+    # watcher.
+    watch_runtime = _track_runtime_dir()
+    try:
+        watch_db = _track_db_path()
+    except Exception:
+        watch_db = ''
     while True:
         try:
             process_map_vote_request()
@@ -7166,6 +7727,14 @@ def _map_vote_watch():
                 app.logger.exception('map vote watcher iteration failed')
             except Exception:
                 pass
+        if _TRACK_WATCH_ENABLED and watch_db:
+            try:
+                _track_watch_tick(runtime_dir=watch_runtime, db_path=watch_db)
+            except Exception:
+                try:
+                    app.logger.exception('track watcher iteration failed')
+                except Exception:
+                    pass
         time.sleep(1)
 
 

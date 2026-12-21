@@ -20,6 +20,11 @@ from datetime import datetime
 from flask import jsonify, request, session
 from werkzeug.security import generate_password_hash, check_password_hash
 
+try:
+    from . import track_library
+except ImportError:
+    import track_library
+
 
 ROLES = ('admin', 'operator', 'viewer')
 ROLE_RANKS = {'viewer': 1, 'operator': 2, 'admin': 3}
@@ -513,6 +518,16 @@ def _init_db(db_path):
             conn.execute("ALTER TABLE race_events ADD COLUMN ends_at INTEGER")
         if 'auto_start' not in event_cols:
             conn.execute("ALTER TABLE race_events ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0")
+        track_library.init_track_tables(conn)
+
+
+def database_path():
+    """Path to the dashboard SQLite database initialized at startup."""
+    if _RBAC_DB_PATH:
+        return _RBAC_DB_PATH
+    dashboard_dir = os.path.dirname(os.path.abspath(__file__))
+    return os.environ.get('KUNETSKA_DB_PATH',
+                          os.path.join(dashboard_dir, 'data', 'kunetska.db'))
 
 
 def _setting(conn, key, default=None):

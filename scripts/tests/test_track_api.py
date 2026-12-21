@@ -1,0 +1,632 @@
+"""Track library dashboard API, migrations, projection and RBAC."""
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from unittest import mock
+
+from dashboard import app as dashboard
+from dashboard import p0_backend, track_library as tl
+
+MAP = '/levels/utah/info.json'
+FP = '0123456789abcdef'
+SIG = 'fedcba9876543210'
+OTHER_MAP = '/levels/italy/info.json'
+
+
+def straight_points(length=500.0, step=25.0, y=0.0):
+    count = int(round(length / step))
+    return [(i * step, y, 0.0) for i in range(count + 1)]
+
+
+def rect_loop(width=200.0, height=200.0, x0=0.0, y0=0.0, per_side=20):
+    corners = [(x0, y0), (x0 + width, y0), (x0 + width, y0 + height),
+               (x0, y0 + height)]
+    points = []
+    for index in range(4):
+        ax, ay = corners[index]
+        bx, by = corners[(index + 1) % 4]
+        for step in range(per_side):
+            t = step / per_side
+            points.append((ax + (bx - ax) * t, ay + (by - ay) * t, 0.0))
+    return points
+
+
+def make_track(points, fmt='sprint', surface='asphalt', start=None, finish=None,
+               map_path=MAP, map_fp=FP, map_sig=SIG, race_id='race-1',
+               name='', checkpoints=None, source='pending'):
+    closed = fmt in tl.RING_FORMATS
+    if start is None:
+        start = points[0]
+    if finish is None:
+        finish = points[0] if closed else points[-1]
+    raw = {
+        'map_path': map_path,
+        'map_fp': map_fp,
+        'map_sig': map_sig,
+        'algo_version': tl.TRACK_ALGO_VERSION,
+        'format': fmt,
+        'surface': surface,
+        'start': tuple(start),
+        'finish': tuple(finish),
+        'radius': 15,
+        'length': tl.polyline_length(points, closed=closed),
+        'route': [tuple(p) for p in points],
+        'checkpoints': checkpoints or [],
+        'race_id': race_id,
+        'name': name,
+        'client_build': 'test',
+        'source': source,
+    }
+    track = tl.normalize_track(raw)
+    track['source'] = source
+    return track
+
+
+def trk_text(track, track_id=0):
+    return tl.format_trk(track, track_id=track_id)
+
+
+class TrackApiBase(unittest.TestCase):
+    ROLES = {'admin1': 'admin', 'operator1': 'operator', 'viewer1': 'viewer'}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+        self.runtime = os.path.join(self.root, 'runtime')
+        self.pending = os.path.join(self.runtime, 'track_pending')
+        os.makedirs(self.pending)
+        self.db = os.path.join(self.root, 'kunetska.db')
+        self.pool = os.path.join(self.root, 'pool_config.json')
+        self.settings = os.path.join(self.root, 'settings.txt')
+        self.mods = os.path.join(self.root, 'mods')
+        os.makedirs(self.mods)
+        self.context = {
+            'map_path': MAP, 'map_fp': FP, 'map_sig': SIG,
+            'algo': tl.TRACK_ALGO_VERSION, 'name': 'Utah',
+        }
+        tl.ensure_schema(self.db)
+        self.audit = mock.Mock()
+        patchers = [
+            mock.patch.object(dashboard, 'EVENTS_RUNTIME_DIR', self.runtime),
+            mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', self.pool),
+            mock.patch.object(dashboard, 'EVENTS_SETTINGS_PATH', self.settings),
+            mock.patch.object(dashboard, 'MODS_DIR', self.mods),
+            mock.patch.object(dashboard, 'get_server_config',
+                              side_effect=lambda: {'Map': MAP}),
+            mock.patch.object(dashboard, '_track_db_path', return_value=self.db),
+            mock.patch.object(
+                dashboard, '_track_current_map_context',
+                side_effect=lambda *args, **kwargs: dict(self.context)),
+            mock.patch.object(dashboard, 'local_user_enabled', return_value=True),
+            mock.patch.object(dashboard, 'local_user_exists', return_value=False),
+            mock.patch.object(
+                dashboard, 'user_role',
+                side_effect=lambda user: self.ROLES.get(user, 'viewer')),
+            mock.patch.object(dashboard, 'audit_action', self.audit),
+            mock.patch.object(dashboard, '_TRACK_WATCH_ENABLED', False),
+        ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = dashboard.app.test_client()
+        self.client.application.config['TESTING'] = True
+
+    def login(self, username):
+        with self.client.session_transaction() as session:
+            session['user'] = username
+            session['auth_type'] = 'local'
+        return self.client
+
+    def write_pending(self, name, track=None, text=None):
+        path = os.path.join(self.pending, name)
+        with open(path, 'w', encoding='utf-8', newline='') as handle:
+            handle.write(trk_text(track) if text is None else text)
+        return path
+
+    def db_rows(self, sql='SELECT * FROM tracks ORDER BY id', params=()):
+        conn = sqlite3.connect(self.db)
+        conn.row_factory = sqlite3.Row
+        try:
+            return [dict(row) for row in conn.execute(sql, params)]
+        finally:
+            conn.close()
+
+    def set_pool(self, **values):
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump(values, handle)
+
+
+class TrackMigrationTests(unittest.TestCase):
+    def test_init_db_creates_track_tables_idempotently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, 'p0.db')
+            conn = sqlite3.connect(db)
+            conn.execute('CREATE TABLE races (id TEXT PRIMARY KEY)')
+            conn.commit()
+            conn.close()
+            p0_backend._init_db(db)
+            p0_backend._init_db(db)
+            conn = sqlite3.connect(db)
+            tables = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            track_cols = {row[1] for row in conn.execute('PRAGMA table_info(tracks)')}
+            seen_cols = {row[1] for row in conn.execute('PRAGMA table_info(track_seen)')}
+            conn.close()
+            self.assertIn('tracks', tables)
+            self.assertIn('track_seen', tables)
+            for column in ('id', 'map_path', 'map_fp', 'map_sig', 'algo_version',
+                           'format', 'surface', 'finish_x', 'start_x', 'radius',
+                           'length', 'route', 'checkpoints', 'route_hash',
+                           'favorite', 'enabled', 'source', 'created_at',
+                           'updated_at', 'last_used_at', 'times_used',
+                           'seen_count', 'race_id', 'client_build', 'name'):
+                self.assertIn(column, track_cols)
+            for column in ('track_id', 'race_id', 'alias_track_id',
+                           'similarity', 'reversed', 'seen_at'):
+                self.assertIn(column, seen_cols)
+            self.assertTrue(p0_backend.database_path())
+
+
+class TrackIngestAndProjectionTests(TrackApiBase):
+    def test_ingest_pending_dedup_and_bad_file(self):
+        self.login('operator1')
+        first = make_track(straight_points(500), race_id='r1', name='First')
+        path = self.write_pending('r1.trk', first)
+        response = self.client.post('/api/events/tracks/ingest')
+        self.assertEqual(200, response.status_code, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(1, payload['added'])
+        self.assertEqual(0, payload['duplicates'])
+        self.assertEqual(0, payload['rejected'])
+        self.assertFalse(os.path.exists(path))
+        rows = self.db_rows()
+        self.assertEqual(1, len(rows))
+        self.assertEqual('First', rows[0]['name'])
+        self.assertEqual('r1', rows[0]['race_id'])
+        # Audit + runtime projection.
+        self.assertTrue(self.audit.called)
+        self.assertEqual('tracks.ingest', self.audit.call_args.args[1])
+        with open(os.path.join(self.runtime, 'current_map.txt'),
+                  encoding='utf-8') as handle:
+            self.assertEqual(
+                '%s|%s|%s|ke-route-v1|Utah' % (MAP, FP, SIG),
+                handle.read().strip())
+        with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                  encoding='utf-8') as handle:
+            index_lines = handle.read().splitlines()
+        self.assertEqual('INDEX|1|ke-route-v1|%s|%s' % (FP, SIG),
+                         index_lines[0])
+        self.assertEqual(2, len(index_lines))
+        parts = index_lines[1].split('|')
+        self.assertEqual('T', parts[0])
+        self.assertEqual(str(rows[0]['id']), parts[1])
+        self.assertEqual('sprint', parts[2])
+        self.assertEqual('asphalt', parts[3])
+        self.assertEqual('0', parts[5])  # favorite
+        self.assertEqual('1', parts[6])  # enabled
+        track_file = os.path.join(self.runtime, 'tracks', '%d.trk' % rows[0]['id'])
+        self.assertTrue(os.path.isfile(track_file))
+        parsed = tl.parse_trk_file(track_file)
+        self.assertEqual(rows[0]['id'], parsed['id'])
+        self.assertEqual('First', parsed['name'])
+
+        # Reversed duplicate updates seen_count and track_seen only.
+        points = straight_points(500)
+        dup = make_track(list(reversed(points)), start=points[-1],
+                         finish=points[0], race_id='r2')
+        self.write_pending('r2.trk', dup)
+        response = self.client.post('/api/events/tracks/ingest')
+        payload = response.get_json()
+        self.assertEqual(0, payload['added'])
+        self.assertEqual(1, payload['duplicates'])
+        rows = self.db_rows()
+        self.assertEqual(1, len(rows))
+        self.assertEqual(2, rows[0]['seen_count'])
+        seen = self.db_rows('SELECT * FROM track_seen ORDER BY id')
+        self.assertEqual(['r1', 'r2'], [row['race_id'] for row in seen])
+        self.assertEqual(1, seen[1]['reversed'])
+        self.assertGreater(seen[1]['similarity'], 0.5)
+
+        # A malformed file is quarantined and does not break the next ingest.
+        bad_path = self.write_pending('bad.trk', text='not a trk\n')
+        response = self.client.post('/api/events/tracks/ingest')
+        self.assertEqual(200, response.status_code)
+        payload = response.get_json()
+        self.assertEqual(1, payload['rejected'])
+        self.assertFalse(os.path.exists(bad_path))
+        self.assertTrue(os.path.exists(bad_path + '.bad'))
+        self.assertFalse(os.path.exists(bad_path + '.processing'))
+        third = make_track(straight_points(600), race_id='r3')
+        self.write_pending('r3.trk', third)
+        payload = self.client.post('/api/events/tracks/ingest').get_json()
+        self.assertEqual(1, payload['added'])
+
+    def test_track_used_updates_usage_and_seen(self):
+        self.login('operator1')
+        track = make_track(straight_points(500), name='Used')
+        result = tl.add_track(self.db, track)
+        with open(os.path.join(self.runtime, 'track_used.txt'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('%d|race-9|1700000000\n' % result['id'])
+        response = self.client.post('/api/events/tracks/ingest')
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(1, response.get_json()['used'])
+        rows = self.db_rows()
+        self.assertEqual(1700000000, rows[0]['last_used_at'])
+        self.assertEqual(1, rows[0]['times_used'])
+        self.assertEqual('race-9', rows[0]['race_id'])
+        self.assertFalse(os.path.exists(
+            os.path.join(self.runtime, 'track_used.txt')))
+        seen = self.db_rows('SELECT * FROM track_seen ORDER BY id')
+        self.assertEqual('used', seen[-1]['source'])
+        # Projection published with the usage fields.
+        with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                  encoding='utf-8') as handle:
+            line = handle.read().splitlines()[1]
+        parts = line.split('|')
+        self.assertEqual('1', parts[7])      # times_used
+        self.assertEqual('1700000000', parts[8])
+
+    def test_list_filters_current_context_and_detail(self):
+        self.login('viewer1')
+        a = tl.add_track(self.db, make_track(straight_points(500)))
+        b = tl.add_track(self.db, make_track(
+            straight_points(500), surface='gravel'))
+        c = tl.add_track(self.db, make_track(
+            straight_points(500), map_fp='1111111111111111'))
+        d = tl.add_track(self.db, make_track(
+            straight_points(500), map_path=OTHER_MAP))
+        response = self.client.get('/api/events/tracks')
+        self.assertEqual(200, response.status_code, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(MAP, payload['map_path'])
+        self.assertEqual(FP, payload['map_fp'])
+        self.assertEqual('prefer_library', payload['mode'])
+        self.assertEqual(100, payload['max'])
+        self.assertIs(True, payload['dedupe'])
+        self.assertEqual([a['id'], b['id']], [t['id'] for t in payload['tracks']])
+        self.assertEqual(2, payload['stats']['total'])
+        listed = payload['tracks'][0]
+        self.assertNotIn('route', listed)
+        self.assertIn('points_count', listed)
+        self.assertEqual(0, listed['dup_count'])
+
+        detail = self.client.get('/api/events/tracks/%d' % a['id']).get_json()
+        self.assertTrue(detail['success'])
+        self.assertGreater(len(detail['track']['route']), 2)
+        self.assertEqual(404, self.client.get('/api/events/tracks/99999').status_code)
+
+        all_payload = self.client.get('/api/events/tracks?map=all').get_json()
+        self.assertEqual(4, len(all_payload['tracks']))
+        self.assertIn(d['id'], [t['id'] for t in all_payload['tracks']])
+        by_map = self.client.get(
+            '/api/events/tracks?map=%s' % MAP).get_json()
+        self.assertEqual({a['id'], b['id'], c['id']},
+                         {t['id'] for t in by_map['tracks']})
+        by_surface = self.client.get(
+            '/api/events/tracks?map=%s&surface=gravel' % MAP).get_json()
+        self.assertEqual([b['id']], [t['id'] for t in by_surface['tracks']])
+        by_format = self.client.get(
+            '/api/events/tracks?map=all&format=rally').get_json()
+        self.assertEqual([], by_format['tracks'])
+        self.assertEqual(400, self.client.get(
+            '/api/events/tracks?format=figure8').status_code)
+        self.assertEqual(400, self.client.get(
+            '/api/events/tracks?surface=lava').status_code)
+        self.assertEqual(400, self.client.get(
+            '/api/events/tracks?map=/etc/passwd').status_code)
+
+    def test_rbac_favorite_enabled_delete_and_purge(self):
+        viewer = self.login('viewer1')
+        a = tl.add_track(self.db, make_track(straight_points(500)))['id']
+        b = tl.add_track(self.db, make_track(straight_points(600)))['id']
+        other = tl.add_track(self.db, make_track(
+            straight_points(500), map_path=OTHER_MAP))['id']
+        self.assertEqual(200, viewer.get('/api/events/tracks').status_code)
+        self.assertEqual(403, viewer.post(
+            '/api/events/tracks/%d/favorite' % a, json={'favorite': True}).status_code)
+        self.assertEqual(403, viewer.delete(
+            '/api/events/tracks/%d' % a).status_code)
+
+        operator = self.login('operator1')
+        response = operator.post(
+            '/api/events/tracks/%d/favorite' % a, json={'favorite': True})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertTrue(response.get_json()['track']['favorite'])
+        self.assertEqual('tracks.favorite', self.audit.call_args.args[1])
+        response = operator.post(
+            '/api/events/tracks/%d/enabled' % a, json={'enabled': False})
+        self.assertTrue(response.get_json()['success'])
+        self.assertFalse(response.get_json()['track']['enabled'])
+        self.assertEqual('tracks.enabled', self.audit.call_args.args[1])
+        # Projection reflects the flags immediately.
+        with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                  encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        row_a = [line for line in lines if line.startswith('T|%d|' % a)][0]
+        parts = row_a.split('|')
+        self.assertEqual('1', parts[5])
+        self.assertEqual('0', parts[6])
+        # Toggle without explicit body flips the flag.
+        toggled = operator.post('/api/events/tracks/%d/favorite' % a, json={}).get_json()
+        self.assertFalse(toggled['track']['favorite'])
+
+        response = operator.delete('/api/events/tracks/%d' % b)
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual('tracks.delete', self.audit.call_args.args[1])
+        self.assertFalse(os.path.exists(os.path.join(
+            self.runtime, 'tracks', '%d.trk' % b)))
+        self.assertEqual(404, operator.delete('/api/events/tracks/%d' % b).status_code)
+
+        # Purge is admin-only.
+        self.audit.reset_mock()
+        self.assertEqual(403, operator.post(
+            '/api/events/tracks/purge', json={'scope': 'map'}).status_code)
+        self.assertFalse(any(call.args[1] == 'tracks.purge'
+                             for call in self.audit.call_args_list))
+        admin = self.login('admin1')
+        response = admin.post('/api/events/tracks/purge', json={'scope': 'map'})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(1, response.get_json()['deleted'])
+        self.assertEqual('tracks.purge', self.audit.call_args.args[1])
+        self.assertEqual([other], [row['id'] for row in self.db_rows()])
+        self.assertEqual(400, admin.post(
+            '/api/events/tracks/purge', json={'scope': 'weird'}).status_code)
+        response = admin.post('/api/events/tracks/purge', json={'scope': 'all'})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(1, response.get_json()['deleted'])
+        self.assertEqual([], self.db_rows())
+        self.assertEqual([], [name for name in os.listdir(
+            os.path.join(self.runtime, 'tracks')) if name.endswith('.trk')])
+
+    def test_projection_limit_keeps_favorites_and_manual(self):
+        self.login('operator1')
+        self.set_pool(tracks_mode='prefer_library', tracks_max=10,
+                      tracks_dedupe=True)
+        ids = []
+        for index in range(12):
+            points = straight_points(500 + index * 60)
+            source = 'manual' if index == 1 else 'pending'
+            result = tl.add_track(self.db, make_track(points, race_id='r%d' % index),
+                                  source=source)
+            ids.append(result['id'])
+        # Oldest tracks become favourites, so they must survive the limit.
+        tl.set_track_flags(self.db, ids[0], favorite=True, enabled=False)
+        tl.set_track_flags(self.db, ids[2], favorite=True)
+        self.assertTrue(dashboard._track_publish_context(force=True))
+        with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                  encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        t_lines = [line for line in lines if line.startswith('T|')]
+        self.assertEqual(10, len(t_lines))
+        kept = {int(line.split('|')[1]) for line in t_lines}
+        self.assertTrue({ids[0], ids[1], ids[2]}.issubset(kept))
+        # Remaining slots keep the oldest enabled tracks; the newest is dropped.
+        self.assertIn(ids[4], kept)
+        self.assertNotIn(ids[11], kept)
+        files = [name for name in os.listdir(os.path.join(self.runtime, 'tracks'))
+                 if name.endswith('.trk')]
+        self.assertEqual(10, len(files))
+        # Disabled track still carries enabled=0 in the index.
+        row = [line for line in t_lines if line.startswith('T|%d|' % ids[0])][0]
+        self.assertEqual('0', row.split('|')[6])
+
+    def test_purge_with_explicit_map_path(self):
+        admin = self.login('admin1')
+        a = tl.add_track(self.db, make_track(straight_points(500)))['id']
+        other = tl.add_track(self.db, make_track(
+            straight_points(500), map_path=OTHER_MAP))['id']
+        response = admin.post('/api/events/tracks/purge',
+                              json={'scope': 'map', 'map': OTHER_MAP})
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(1, response.get_json()['deleted'])
+        self.assertEqual([a], [row['id'] for row in self.db_rows()])
+        self.assertNotIn(other, [row['id'] for row in self.db_rows()])
+        self.assertFalse(os.path.exists(os.path.join(
+            self.runtime, 'tracks', '%d.trk' % other)))
+
+
+class CurrentMapFilesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+        self.runtime = os.path.join(self.root, 'runtime')
+        os.makedirs(self.runtime)
+        self.db = os.path.join(self.root, 'kunetska.db')
+        self.pool = os.path.join(self.root, 'pool_config.json')
+        self.mods = os.path.join(self.root, 'mods')
+        os.makedirs(self.mods)
+        self.state = {'Map': MAP}
+        self.mod_maps = []
+        tl.ensure_schema(self.db)
+        patchers = [
+            mock.patch.object(dashboard, 'EVENTS_RUNTIME_DIR', self.runtime),
+            mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', self.pool),
+            mock.patch.object(dashboard, 'MODS_DIR', self.mods),
+            mock.patch.object(dashboard, '_track_db_path', return_value=self.db),
+            mock.patch.object(dashboard, '_events_current_map_path',
+                              side_effect=lambda: self.state['Map']),
+            mock.patch.object(dashboard, 'scan_mod_maps',
+                              side_effect=lambda: list(self.mod_maps)),
+            mock.patch.object(dashboard, 'get_server_config',
+                              side_effect=lambda: dict(self.state)),
+        ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def current_map_line(self):
+        with open(os.path.join(self.runtime, 'current_map.txt'),
+                  encoding='utf-8') as handle:
+            return handle.read().strip()
+
+    def index_header(self):
+        with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                  encoding='utf-8') as handle:
+            return handle.read().splitlines()[0]
+
+    def test_write_map_options_publishes_current_map_and_index(self):
+        self.assertTrue(dashboard.write_map_options())
+        line = self.current_map_line()
+        parts = line.split('|')
+        self.assertEqual(5, len(parts))
+        self.assertEqual(MAP, parts[0])
+        self.assertRegex(parts[1], r'^[0-9a-f]{16}$')
+        self.assertRegex(parts[2], r'^[0-9a-f]{16}$')
+        self.assertEqual('ke-route-v1', parts[3])
+        self.assertTrue(parts[4])
+        header = self.index_header().split('|')
+        self.assertEqual(['INDEX', '1', 'ke-route-v1', parts[1], parts[2]],
+                         header)
+
+        # Changing the map changes map_path and map_fp.
+        self.state['Map'] = OTHER_MAP
+        self.assertTrue(dashboard.write_map_options())
+        new_parts = self.current_map_line().split('|')
+        self.assertEqual(OTHER_MAP, new_parts[0])
+        self.assertNotEqual(parts[1], new_parts[1])
+        self.assertNotEqual(parts[0:2], new_parts[0:2])
+        self.assertEqual(new_parts[1], self.index_header().split('|')[3])
+
+    def test_map_sig_tracks_mods_and_mod_map_fp_tracks_archive(self):
+        self.assertTrue(dashboard.write_map_options())
+        before = self.current_map_line().split('|')
+        sig1 = before[2]
+        # A new active mod changes map_sig.
+        zip_path = os.path.join(self.mods, 'MapMod.zip')
+        with open(zip_path, 'wb') as handle:
+            handle.write(b'zip-v1')
+        self.assertTrue(dashboard.write_map_options())
+        sig2 = self.current_map_line().split('|')[2]
+        self.assertNotEqual(sig1, sig2)
+        # Changing the archive content/size changes the signature again.
+        with open(zip_path, 'wb') as handle:
+            handle.write(b'zip-version-2')
+        self.assertTrue(dashboard.write_map_options())
+        sig3 = self.current_map_line().split('|')[2]
+        self.assertNotEqual(sig2, sig3)
+
+        # A mod map's fingerprint depends on the map archive hash.
+        self.mod_maps = [{
+            'name': 'Mod Map', 'path': '/levels/mod_map/info.json',
+            'type': 'mod', 'enabled': True, 'mod_file': 'MapMod.zip',
+        }]
+        self.state['Map'] = '/levels/mod_map/info.json'
+        self.assertTrue(dashboard.write_map_options())
+        mod_line = self.current_map_line().split('|')
+        self.assertEqual('/levels/mod_map/info.json', mod_line[0])
+        self.assertNotEqual(before[1], mod_line[1])
+        with open(zip_path, 'wb') as handle:
+            handle.write(b'zip-version-3')
+        self.assertTrue(dashboard.write_map_options())
+        changed = self.current_map_line().split('|')
+        self.assertNotEqual(mod_line[1], changed[1])
+        self.assertEqual(changed[1], self.index_header().split('|')[3])
+
+    def test_watch_tick_publishes_mod_changes_and_map_change(self):
+        self.assertTrue(dashboard.write_map_options())
+        old_sig = self.current_map_line().split('|')[2]
+        with open(os.path.join(self.mods, 'ModA.zip'), 'wb') as handle:
+            handle.write(b'new mod')
+        result = dashboard._track_watch_tick(runtime_dir=self.runtime,
+                                             db_path=self.db)
+        self.assertIn('published', result)
+        new_sig = self.current_map_line().split('|')[2]
+        self.assertNotEqual(old_sig, new_sig)
+        self.state['Map'] = OTHER_MAP
+        dashboard._track_watch_tick(runtime_dir=self.runtime, db_path=self.db)
+        self.assertEqual(OTHER_MAP, self.current_map_line().split('|')[0])
+
+    def test_empty_map_writes_neutral_current_map(self):
+        self.state['Map'] = ''
+        self.assertTrue(dashboard.write_map_options())
+        self.assertEqual('||||', self.current_map_line())
+        self.assertEqual('INDEX|1|||', self.index_header())
+
+
+class TrackPoolConfigTests(TrackApiBase):
+    def test_pool_defaults_sanitizers_and_settings_file(self):
+        cfg, _ = dashboard._build_events_pool_config([])
+        self.assertEqual('prefer_library', cfg['tracks_mode'])
+        self.assertEqual(100, cfg['tracks_max'])
+        self.assertIs(True, cfg['tracks_dedupe'])
+        # Invalid saved values fall back to defaults.
+        self.set_pool(tracks_mode='weird', tracks_max='oops',
+                      tracks_dedupe='bogus')
+        cfg, _ = dashboard._build_events_pool_config([])
+        self.assertEqual('prefer_library', cfg['tracks_mode'])
+        self.assertEqual(100, cfg['tracks_max'])
+        self.assertIs(True, cfg['tracks_dedupe'])
+        # Valid values are read and clamped.
+        self.set_pool(tracks_mode='collect', tracks_max=9999,
+                      tracks_dedupe=False)
+        cfg, _ = dashboard._build_events_pool_config([])
+        self.assertEqual('collect', cfg['tracks_mode'])
+        self.assertEqual(dashboard.EVENTS_TRACKS_MAX_RANGE[1], cfg['tracks_max'])
+        self.assertIs(False, cfg['tracks_dedupe'])
+        dashboard.write_events_settings_file({
+            'language': 'en', 'tracks_mode': 'random', 'tracks_max': 50,
+            'tracks_dedupe': False,
+        })
+        with open(self.settings, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertIn('tracks_mode=random', lines)
+        self.assertIn('tracks_max=50', lines)
+        self.assertIn('tracks_dedupe=0', lines)
+        self.assertEqual('off', dashboard._sanitize_tracks_mode(' OFF '))
+        self.assertEqual('prefer_library', dashboard._sanitize_tracks_mode(None))
+        self.assertEqual(10, dashboard._sanitize_tracks_max(-5))
+        self.assertEqual(100, dashboard._sanitize_tracks_max(True))
+
+    def test_pool_save_persists_tracks_settings_and_partial_post_keeps_them(self):
+        self.commands = []
+        with mock.patch.object(dashboard, 'EVENTS_ACTIVE_POOL_PATH',
+                               os.path.join(self.root, 'active_pool.txt')), \
+             mock.patch.object(dashboard, 'get_server_config',
+                               side_effect=lambda: {'Map': MAP}), \
+             mock.patch.object(dashboard, 'build_active_pool_entries',
+                               return_value=(['pickup|Gavril D-Series|base'],
+                                             {'active_count': 1})), \
+             mock.patch.object(dashboard, 'send_events_cmd',
+                               side_effect=lambda cmd: self.commands.append(cmd) or True), \
+             mock.patch.object(dashboard, 'invalidate_events_pool_cache'), \
+             mock.patch.object(dashboard, '_load_vanilla_power_ps', return_value={}), \
+             mock.patch.object(dashboard, '_load_vanilla_transmission', return_value={}), \
+             mock.patch.object(dashboard, '_vanilla_config_overlay', return_value={}), \
+             mock.patch.object(dashboard, 'load_events_pool_config',
+                               side_effect=lambda: dashboard._build_events_pool_config([])), \
+             mock.patch.object(dashboard, 'clear_events_finish', return_value=True):
+            self.login('admin1')
+            response = self.client.post('/api/events/pool', json={
+                'enabled_vanilla': ['pickup'], 'enabled_mods': [],
+                'vehicle_classes': list(dashboard.EVENTS_CLASS_KEYS),
+                'transmissions': list(dashboard.EVENTS_TRANSMISSION_KEYS),
+                'tracks_mode': 'collect', 'tracks_max': 50,
+                'tracks_dedupe': False,
+            })
+            self.assertEqual(200, response.status_code, response.get_json())
+            config = response.get_json()['config']
+            self.assertEqual('collect', config['tracks_mode'])
+            self.assertEqual(50, config['tracks_max'])
+            self.assertIs(False, config['tracks_dedupe'])
+            with open(self.settings, encoding='utf-8') as handle:
+                settings_text = handle.read()
+            self.assertIn('tracks_mode=collect\n', settings_text)
+            self.assertIn('tracks_max=50\n', settings_text)
+            self.assertIn('tracks_dedupe=0\n', settings_text)
+            # Partial save keeps the track settings.
+            response = self.client.post('/api/events/pool',
+                                        json={'language': 'en'})
+            self.assertEqual(200, response.status_code, response.get_json())
+            config = self.client.get('/api/events/pool').get_json()
+            self.assertEqual('collect', config['tracks_mode'])
+            self.assertEqual(50, config['tracks_max'])
+            self.assertIs(False, config['tracks_dedupe'])
+
+
+if __name__ == '__main__':
+    unittest.main()

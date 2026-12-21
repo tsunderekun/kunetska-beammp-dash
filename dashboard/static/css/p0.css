@@ -1561,6 +1561,34 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   .ev-preset-head { align-items: flex-start; }
 }
 
+/* Track library ------------------------------------------------------------ */
+.ev-tracks-controls { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin: 10px 0 12px; }
+.ev-tracks-controls .ev-field { margin: 0; min-width: 180px; }
+.ev-tracks-controls .ev-check { margin: 0; padding-bottom: 4px; }
+.ev-tracks-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
+.ev-tracks-summary strong { color: var(--text); }
+.ev-tracks-list { display: flex; flex-direction: column; gap: 8px; }
+.ev-tracks-empty { font-size: 12px; color: var(--text-muted); padding: 8px 0; }
+.ev-track-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--card-border); background: var(--card-inner); min-width: 0; }
+.ev-track-row.is-disabled { opacity: 0.55; }
+.ev-track-fav { border: 0; background: transparent; color: var(--text-muted); font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+.ev-track-fav.is-on { color: var(--warning, #f5b942); }
+.ev-track-main { flex: 1; min-width: 0; }
+.ev-track-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.ev-track-title strong { overflow-wrap: anywhere; }
+.ev-track-badge { font-size: 10px; padding: 1px 6px; border: 1px solid var(--card-border); color: var(--text-muted); border-radius: 999px; white-space: nowrap; }
+.ev-track-badge--fav { color: var(--warning, #f5b942); border-color: currentColor; }
+.ev-track-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-size: 11px; color: var(--text-muted); }
+.ev-track-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: flex-end; }
+.ev-track-enabled { margin: 0; white-space: nowrap; }
+.ev-tracks-purge { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+@media (max-width: 640px) {
+  .ev-track-row { flex-wrap: wrap; align-items: flex-start; }
+  .ev-track-main { flex-basis: calc(100% - 44px); }
+  .ev-track-actions { width: 100%; justify-content: flex-start; padding-left: 34px; }
+  .ev-tracks-controls .ev-field { min-width: 0; width: 100%; }
+}
+
 /* Calendar tab ------------------------------------------------------------- */
 .p0-calendar-hero { margin-bottom: 16px; }
 .p0-calendar-hero .card-title { margin-bottom: 6px; }
