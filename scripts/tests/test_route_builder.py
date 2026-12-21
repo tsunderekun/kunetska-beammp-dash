@@ -92,6 +92,19 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'ring_recover_faces_forward_away_from_finish',
             'ring_repair_checkpoint_faces_route_tangent',
             'route_tangent_fallback_without_route',
+            'offroute_suppressed_before_go',
+            'offroute_30m_below_threshold',
+            'offroute_warns_after_3s_above_35',
+            'offroute_reports_after_100m',
+            'offroute_resets_between_20_25m',
+            'offroute_suppressed_in_recovery_grace',
+            'offroute_suppressed_cut_mode_off',
+            'offroute_suppressed_in_drag_and_derby',
+            'recover_corner_rolls_back_before_turn',
+            'recover_hairpin_rolls_back_before_turn',
+            'recover_avoids_junction_10m',
+            'recover_no_safe_point_falls_back_to_cp',
+            'recover_no_safe_point_falls_back_to_start',
         ):
             self.assertIn('PASS ' + name, text)
         self.assertEqual(0, failures, text + '\n--- prints ---\n' + prints)

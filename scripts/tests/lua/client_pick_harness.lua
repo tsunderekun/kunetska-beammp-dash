@@ -1062,7 +1062,7 @@ if prepRoute then
     "since=" .. tostring(M._offRouteSince) .. " reported=" .. tostring(M._offRouteReported))
   vehicle = makeFairVehicle(60, 90, 0, 0, 1)
   M.onUpdate(0.5)
-  report("offroute_under_120_no_report",
+  report("offroute_under_100_no_report",
     countSent("ke_offroute") == 0 and M._offRouteReported == false,
     "sent=" .. countSent("ke_offroute"))
   M._offRouteSince = os.clock() - 4
@@ -1078,9 +1078,9 @@ if prepRoute then
   end
   local offAdv, offDist = nil, nil
   if offMsg then offAdv, offDist = tostring(offMsg.data):match("^(%d+)|(%d+)$") end
-  report("offroute_reports_after_120",
+  report("offroute_reports_after_100",
     countSent("ke_offroute") == 1 and M._offRouteReported == true
-      and offAdv ~= nil and tonumber(offAdv) >= 120 and tonumber(offDist) >= 40,
+      and offAdv ~= nil and tonumber(offAdv) > 100 and tonumber(offDist) >= 35,
     "sent=" .. countSent("ke_offroute") .. " data=" .. tostring(offMsg and offMsg.data))
   vehicle = makeFairVehicle(60, 250, 0, 0, 1)
   M.onUpdate(0.5)
@@ -1098,8 +1098,10 @@ if prepRoute then
   vehicle = makeFairVehicle(60, 450, 0, 0, 1)
   M.onUpdate(0.5)
   report("offroute_not_reported_when_cut_off",
-    countSent("ke_offroute") == beforeOff and M._offRouteReported == false,
-    "sent=" .. countSent("ke_offroute") .. " reported=" .. tostring(M._offRouteReported))
+    countSent("ke_offroute") == beforeOff and M._offRouteReported == nil
+      and M._offRouteSince == nil,
+    "sent=" .. countSent("ke_offroute") .. " reported=" .. tostring(M._offRouteReported)
+      .. " since=" .. tostring(M._offRouteSince))
   M.ke_stop("")
   report("offroute_reset_on_stop",
     M._offRouteSince == nil and M._offRouteReported == nil and M._offRouteWarned == nil,
@@ -1295,7 +1297,7 @@ if routePrep then
   M.ke_recover_ok("")
   local tp = lastSafeTeleport
   report("recover_ok_route_candidate_not_ahead",
-    tp ~= nil and math.abs(tp.pos.x) < 0.01 and math.abs(tp.pos.y - 300) < 0.01
+    tp ~= nil and math.abs(tp.pos.x) < 0.01 and tp.pos.y <= 295 and tp.pos.y >= 280
       and math.abs(tp.pos.z) < 0.01,
     tp and string.format("%.1f,%.1f,%.1f", tp.pos.x, tp.pos.y, tp.pos.z) or "no teleport")
   report("recover_ok_route_direction",

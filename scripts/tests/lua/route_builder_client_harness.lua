@@ -1007,6 +1007,262 @@ report("route_tangent_fallback_without_route",
   math.abs(fallbackDir.x) < 0.01 and math.abs(fallbackDir.y - 1) < 0.01,
   string.format("%.2f,%.2f", fallbackDir.x, fallbackDir.y))
 
+-- ===========================================================================
+-- 8. Off-route: 35 m enter, 25 m exit, >100 m progress, suppression rules
+-- ===========================================================================
+local function extraRules()
+local offRoute = {}
+for i = 0, 50 do offRoute[#offRoute + 1] = vec(0, i * 20, 0) end
+lineRoad(0, 0, 0, 1000, 25, 1.0)
+local offPrepOk, offPrepErr = prepareRace("sprint", 0, 1000, 0, 0, 0, 0,
+  { checkpoints = 0, route = offRoute })
+M.ke_fairness_config("penalty|10|3|penalty|20|3")
+vehicle = makeVehicle(60, 100, 0, 0, 0, 0)
+M.onUpdate(0.5)
+report("offroute_suppressed_before_go",
+  offPrepOk and M._offRouteSince == nil and countSent("ke_offroute") == 0,
+  tostring(offPrepErr) .. " since=" .. tostring(M._offRouteSince)
+    .. " sent=" .. countSent("ke_offroute"))
+
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+sent = {}
+toasts = {}
+M._clearOffRoute()
+vehicle = makeVehicle(30, 100, 0, 0, 0, 0)
+M.onUpdate(0.5)
+report("offroute_30m_below_threshold",
+  M._offRouteSince == nil and countSent("ke_offroute") == 0
+    and not hasToast("ВНЕ МАРШРУТА"),
+  "since=" .. tostring(M._offRouteSince) .. " toast=" .. tostring(hasToast("ВНЕ МАРШРУТА")))
+
+vehicle = makeVehicle(38, 100, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local entered38 = M._offRouteSince ~= nil and M._offRouteWarned == false
+  and countSent("ke_offroute") == 0
+M._offRouteSince = os.clock() - 4
+vehicle = makeVehicle(38, 120, 0, 0, 0, 0)
+M.onUpdate(0.5)
+report("offroute_warns_after_3s_above_35",
+  entered38 and M._offRouteWarned == true and countSent("ke_offroute") == 0
+    and hasToast("ВНЕ МАРШРУТА"),
+  "entered=" .. tostring(entered38) .. " warned=" .. tostring(M._offRouteWarned)
+    .. " sent=" .. countSent("ke_offroute") .. " toast=" .. tostring(hasToast("ВНЕ МАРШРУТА")))
+
+vehicle = makeVehicle(38, 190, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local under100 = countSent("ke_offroute") == 0
+vehicle = makeVehicle(38, 200, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local at100 = countSent("ke_offroute") == 0
+vehicle = makeVehicle(38, 201, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local offMsgItem = nil
+for _, it in ipairs(sent) do
+  if it.name == "ke_offroute" then offMsgItem = it end
+end
+local offAdv, offDist = nil, nil
+if offMsgItem then offAdv, offDist = tostring(offMsgItem.data):match("^(%d+)|(%d+)$") end
+report("offroute_reports_after_100m",
+  under100 and at100 and countSent("ke_offroute") == 1 and M._offRouteReported == true
+    and offAdv ~= nil and tonumber(offAdv) > 100 and tonumber(offDist) >= 35,
+  string.format("under=%s at100=%s sent=%d data=%s", tostring(under100), tostring(at100),
+    countSent("ke_offroute"), tostring(offMsgItem and offMsgItem.data)))
+
+vehicle = makeVehicle(25, 201, 0, 0, 0, 0)
+M.onUpdate(0.5)
+report("offroute_resets_between_20_25m",
+  M._offRouteSince == nil and M._offRouteReported == nil and M._offRouteWarned == nil,
+  "since=" .. tostring(M._offRouteSince) .. " reported=" .. tostring(M._offRouteReported))
+
+M._recoverUntil = os.clock() + 3
+vehicle = makeVehicle(60, 400, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local graceOk = M._offRouteSince == nil and countSent("ke_offroute") == 1
+M._recoverUntil = nil
+report("offroute_suppressed_in_recovery_grace", graceOk,
+  "since=" .. tostring(M._offRouteSince) .. " sent=" .. countSent("ke_offroute"))
+
+M.ke_fairness_config("off|10|3|penalty|20|3")
+toasts = {}
+vehicle = makeVehicle(60, 420, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local cutOffOk = M._offRouteSince == nil and countSent("ke_offroute") == 1
+  and not hasToast("ВНЕ МАРШРУТА")
+M.ke_fairness_config("penalty|10|3|penalty|20|3")
+report("offroute_suppressed_cut_mode_off", cutOffOk,
+  "since=" .. tostring(M._offRouteSince) .. " sent=" .. countSent("ke_offroute")
+    .. " toast=" .. tostring(hasToast("ВНЕ МАРШРУТА")))
+
+-- Drag and derby do not use cut rules: no off-route tracking at all.
+prepareRace("drag", 0, 1000, 0, 0, 0, 0, { checkpoints = 0, route = offRoute })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+sent = {}
+toasts = {}
+vehicle = makeVehicle(60, 100, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local dragOffOk = M._offRouteSince == nil and countSent("ke_offroute") == 0
+  and not hasToast("ВНЕ МАРШРУТА")
+prepareRace("derby", 0, 1000, 0, 0, 0, 0, { checkpoints = 0, route = offRoute })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+sent = {}
+toasts = {}
+vehicle = makeVehicle(60, 100, 0, 0, 0, 0)
+M.onUpdate(0.5)
+local derbyOffOk = M._offRouteSince == nil and countSent("ke_offroute") == 0
+  and not hasToast("ВНЕ МАРШРУТА")
+report("offroute_suppressed_in_drag_and_derby", dragOffOk and derbyOffOk,
+  string.format("drag=%s derby=%s", tostring(dragOffOk), tostring(derbyOffOk)))
+
+-- ===========================================================================
+-- 9. Safe recovery points: straight before corner/junction, fallback to CP/start
+-- ===========================================================================
+do
+reset()
+local routeCorner = {}
+for i = 0, 10 do routeCorner[#routeCorner + 1] = vec(0, i * 20, 0) end
+for i = 1, 10 do routeCorner[#routeCorner + 1] = vec(i * 20, 200, 0) end
+lineRoad(0, 0, 0, 300, 25, 1.0)
+local cornerOk = prepareRace("sprint", 200, 200, 0, 0, 0, 0,
+  { checkpoints = 0, route = routeCorner })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+M._routeIdx = #M._racePath.route
+vehicle = makeVehicle(-30, 230, 0, 0, 0, 0)
+lastSafeTeleport = nil
+lastQuatDir = nil
+M._recoverUntil = nil
+M.ke_recover_ok("")
+local cTp, cDir = lastSafeTeleport, lastQuatDir
+report("recover_corner_rolls_back_before_turn",
+  cornerOk and cTp ~= nil and math.abs(cTp.pos.x) < 0.5
+    and cTp.pos.y < 199 and cTp.pos.y >= 180
+    and flatDot(cDir, vec(0, 1, 0)) > 0.99,
+  string.format("pos=%s,%s dir=%s,%s", cTp and cTp.pos.x or -1, cTp and cTp.pos.y or -1,
+    cDir and cDir.x or -1, cDir and cDir.y or -1))
+end
+
+-- Hairpin (180-degree U-turn at the top): never place the car on the turn.
+do
+reset()
+local routeHairpin = {}
+for i = 0, 15 do routeHairpin[#routeHairpin + 1] = vec(0, i * 20, 0) end
+for i = 1, 15 do routeHairpin[#routeHairpin + 1] = vec(20, 300 - i * 20, 0) end
+lineRoad(0, 0, 0, 320, 20, 1.0)
+local hairpinOk = prepareRace("sprint", 20, 0, 0, 0, 0, 0,
+  { checkpoints = 0, route = routeHairpin })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+M._routeIdx = #M._racePath.route
+vehicle = makeVehicle(-30, 320, 0, 0, 0, 0)
+lastSafeTeleport = nil
+lastQuatDir = nil
+M._recoverUntil = nil
+M.ke_recover_ok("")
+local hTp, hDir = lastSafeTeleport, lastQuatDir
+report("recover_hairpin_rolls_back_before_turn",
+  hairpinOk and hTp ~= nil and math.abs(hTp.pos.x) < 0.5
+    and hTp.pos.y < 298 and hTp.pos.y >= 275
+    and flatDot(hDir, vec(0, 1, 0)) > 0.99,
+  string.format("pos=%s,%s dir=%s,%s", hTp and hTp.pos.x or -1, hTp and hTp.pos.y or -1,
+    hDir and hDir.x or -1, hDir and hDir.y or -1))
+end
+
+-- Junction at (0,200): keep recovery at least 10 m away from it.
+do
+reset()
+lineRoad(0, 0, 0, 400, 20, 1.0)
+addNode(100, 40, 200, 0, 4.0)
+addNode(101, -40, 200, 0, 4.0)
+local junctionId = nil
+for id, node in pairs(mapData.nodes) do
+  if node.pos and math.abs(node.pos.x) < 0.01 and math.abs(node.pos.y - 200) < 0.01 then
+    junctionId = id
+  end
+end
+if junctionId then
+  link(junctionId, 100, 1.0); link(100, junctionId, 1.0)
+  link(junctionId, 101, 1.0); link(101, junctionId, 1.0)
+end
+local routeJunction = {}
+for i = 0, 20 do routeJunction[#routeJunction + 1] = vec(0, i * 20, 0) end
+local junctionOk = prepareRace("sprint", 0, 400, 0, 0, 0, 0,
+  { checkpoints = 0, route = routeJunction })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+M._routeIdx = #M._racePath.route
+vehicle = makeVehicle(-25, 205, 0, 0, 0, 0)
+lastSafeTeleport = nil
+lastQuatDir = nil
+M._recoverUntil = nil
+M.ke_recover_ok("")
+local jTp, jDir = lastSafeTeleport, lastQuatDir
+local junctionDist = jTp and math.sqrt(jTp.pos.x * jTp.pos.x + (jTp.pos.y - 200) ^ 2) or 0
+report("recover_avoids_junction_10m",
+  junctionOk and junctionId ~= nil and jTp ~= nil and junctionDist > 10
+    and math.abs(jTp.pos.x) < 0.5 and flatDot(jDir, vec(0, 1, 0)) > 0.99,
+  string.format("junction=%s pos=%s,%s dist=%.1f", tostring(junctionId),
+    jTp and jTp.pos.x or -1, jTp and jTp.pos.y or -1, junctionDist))
+end
+
+-- Tight circular route (radius 30 m, ~23 deg over +-12 m everywhere): no safe
+-- straight exists, so recovery falls back to the last CP, and without a CP to
+-- the start. The car is never teleported ahead of the driven progress.
+do
+reset()
+local circleRoute = {}
+for i = 0, 340 do
+  local a = (i * 5) / 30
+  circleRoute[#circleRoute + 1] = vec(30 * math.cos(a), 30 * math.sin(a), 0)
+end
+local circleFinish = circleRoute[#circleRoute]
+lineRoad(-100, -100, 100, -100, 25, 1.0)
+local circleOk = prepareRace("sprint", circleFinish.x, circleFinish.y, 0, 30, 0, 0,
+  { checkpoints = 1, route = circleRoute })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+local cpPassed = false
+if #M._cpMeta > 0 then
+  local cp1 = M._cpMeta[1]
+  vehicle = makeVehicle(cp1.pos.x + cp1.dir.x, cp1.pos.y + cp1.dir.y, 0, 0, 0, 0)
+  M.onUpdate(0.05)
+  cpPassed = countSent("ke_cp") >= 1
+  M._routeIdx = 100
+  local mid = circleRoute[100]
+  vehicle = makeVehicle(mid.x * 1.5, mid.y * 1.5, 0, 0, 0, 0)
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M._recoverUntil = nil
+  M.ke_recover_ok("")
+  local fTp, fDir = lastSafeTeleport, lastQuatDir
+  report("recover_no_safe_point_falls_back_to_cp",
+    circleOk and cpPassed and fTp ~= nil
+      and math.abs(fTp.pos.x - cp1.pos.x) < 0.5 and math.abs(fTp.pos.y - cp1.pos.y) < 0.5
+      and flatDot(fDir, cp1.dir) > 0.99,
+    string.format("circle=%s cp=%s pos=%s,%s cp1=%s,%s", tostring(circleOk), tostring(cpPassed),
+      fTp and fTp.pos.x or -1, fTp and fTp.pos.y or -1, cp1.pos.x, cp1.pos.y))
+end
+prepareRace("sprint", circleFinish.x, circleFinish.y, 0, 30, 0, 0,
+  { checkpoints = 0, route = circleRoute })
+M.ke_countdown("GO")
+M.onUpdate(0.05)
+M._routeIdx = 100
+local mid2 = circleRoute[100]
+vehicle = makeVehicle(mid2.x * 1.5, mid2.y * 1.5, 0, 0, 0, 0)
+lastSafeTeleport = nil
+lastQuatDir = nil
+M._recoverUntil = nil
+M.ke_recover_ok("")
+local sTp = lastSafeTeleport
+report("recover_no_safe_point_falls_back_to_start",
+  sTp ~= nil and math.abs(sTp.pos.x - 30) < 0.5 and math.abs(sTp.pos.y) < 0.5,
+  string.format("pos=%s,%s", sTp and sTp.pos.x or -1, sTp and sTp.pos.y or -1))
+end
+end
+extraRules()
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(logs, "\n")

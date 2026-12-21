@@ -5036,6 +5036,10 @@ function ke_onPosUpdate(playerID, data)
     end
 end
 
+-- Client-reported off-route shortcut. The client tracks the episode (>35 m
+-- off the route, 3 s warning, >100 m forward progress, reset within 25 m)
+-- and sends the payload only in cut formats with cut_mode != off; the server
+-- keeps its own 3 s throttle and cut penalty/DQ rules.
 function ke_onOffroute(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]

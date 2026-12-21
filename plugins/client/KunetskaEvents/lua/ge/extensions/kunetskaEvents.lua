@@ -8701,9 +8701,13 @@ function M.onUpdate(dt)
             routeDist = math.max(0, racePath.len - bestAt)
         end
         M._routeOffset = bestD
-        if freezeActive or pendingTeleport or localFinished or M._localDisq or recovering then
+        local cutMode = (M._fairnessCfg and M._fairnessCfg.cut_mode) or "penalty"
+        local offLimits = M._offRouteLimits or { enter = 35, exit = 25, advance = 100, warnSec = 3 }
+        local offAllowed = cutMode ~= "off" and not derbyMode
+            and M._raceFormatKey ~= "derby" and M._raceFormatKey ~= "drag"
+        if freezeActive or pendingTeleport or localFinished or M._localDisq or recovering or not offAllowed then
             if M._clearOffRoute then M._clearOffRoute() end
-        elseif bestD > 40 then
+        elseif bestD > offLimits.enter then
             if not M._offRouteSince then
                 M._offRouteSince = os.clock()
                 M._offRouteStartDist = routeDist
@@ -8712,20 +8716,19 @@ function M.onUpdate(dt)
                 M._offRoutePrevD = nil
             end
             local returning = M._offRoutePrevD ~= nil and bestD < M._offRoutePrevD - 2
-            if not M._offRouteWarned and os.clock() - M._offRouteSince >= 3 then
+            if not M._offRouteWarned and os.clock() - M._offRouteSince >= offLimits.warnSec then
                 M._offRouteWarned = true
                 showToast(L("ВНЕ МАРШРУТА! Вернись на трассу.", "OFF ROUTE! Get back on the track."), L("Ты срезал или ушёл с трассы.", "You left the route."), "warning", 3)
             end
             local advanced = (M._offRouteStartDist or routeDist) - routeDist
-            if not returning and not M._offRouteReported and advanced >= 120
-                and (M._fairnessCfg.cut_mode or "penalty") ~= "off" then
+            if not returning and not M._offRouteReported and advanced > offLimits.advance then
                 M._offRouteReported = true
                 if TriggerServerEvent then
                     TriggerServerEvent("ke_offroute", string.format("%.0f|%.0f", advanced, bestD))
                 end
             end
             M._offRoutePrevD = bestD
-        elseif bestD <= 25 then
+        elseif bestD <= offLimits.exit then
             if M._clearOffRoute then M._clearOffRoute() end
         else
             M._offRoutePrevD = bestD
@@ -9333,6 +9336,108 @@ end
 -- part of the route or the last passed checkpoint. Never moves ahead of the
 -- current route segment, so it cannot be used to cut the course. Damage,
 -- penalties and reset counters are left untouched.
+
+-- A recovery point is safe when the route is locally straight (direction
+-- change over +-12 m <= 15 degrees) and it is not within 10 m of a junction.
+M._recoverPointSafe = function(route, dist, junctionGrid, gridCell)
+    if not route or not dist or dist < 0 then return false, nil end
+    local total = route[#route].dist or 0
+    if dist > total then return false, nil end
+    local p = pointAtDistance(route, dist)
+    if not p then return false, nil end
+    -- Local direction change over +-12 m without the boundary clamp artefact
+    -- (a curved route must not look "straight" just because it starts there).
+    local s = 12
+    local a, b, c
+    if dist < s then
+        a = pointAtDistance(route, dist)
+        b = pointAtDistance(route, math.min(total, dist + s))
+        c = pointAtDistance(route, math.min(total, dist + 2 * s))
+    elseif dist > total - s then
+        a = pointAtDistance(route, math.max(0, dist - 2 * s))
+        b = pointAtDistance(route, math.max(0, dist - s))
+        c = pointAtDistance(route, dist)
+    else
+        a = pointAtDistance(route, dist - s)
+        b = pointAtDistance(route, dist)
+        c = pointAtDistance(route, dist + s)
+    end
+    if a and b and c then
+        local ux, uy = b.x - a.x, b.y - a.y
+        local vx, vy = c.x - b.x, c.y - b.y
+        local ul = math.sqrt(ux * ux + uy * uy)
+        local vl = math.sqrt(vx * vx + vy * vy)
+        if ul > 0.01 and vl > 0.01 then
+            local dot = math.max(-1, math.min(1, (ux * vx + uy * vy) / (ul * vl)))
+            if math.deg(math.acos(dot)) > 15 then return false, nil end
+        end
+    end
+    if junctionGrid and next(junctionGrid) and isNearJunction(p, junctionGrid, gridCell or 32, 10) then
+        return false, nil
+    end
+    return true, p
+end
+
+-- Find the closest safe straight point on the driven part of the route
+-- (segments 2..cur, never ahead of cur). If the closest projection is inside
+-- a turn/junction, roll back along the route in 5 m steps (up to 120 m) to
+-- the first safe straight point before it.
+M._findSafeRecoverPoint = function(route, cur, pos)
+    if not route or #route < 2 or not pos then return nil end
+    cur = math.max(2, math.min(#route, tonumber(cur) or 2))
+    local grid, cs = buildJunctionGrid(32)
+    local nearestD, nearestOff = nil, math.huge
+    local best = nil
+    for i = 2, cur do
+        local a, b = route[i - 1], route[i]
+        local pa, pb = a and a.pos, b and b.pos
+        if pa and pb then
+            local ab = pb - pa
+            local ap = pos - pa
+            local len2 = ab:dot(ab)
+            local t = 0
+            if len2 > 1e-6 then
+                t = math.max(0, math.min(1, ap:dot(ab) / len2))
+            end
+            local d = (a.dist or 0) + ((b.dist or 0) - (a.dist or 0)) * t
+            local closest = pa + ab * t
+            local off = pos:distance(closest)
+            if off < nearestOff then
+                nearestOff, nearestD = off, d
+            end
+            local safe, sp = M._recoverPointSafe(route, d, grid, cs)
+            if safe and sp then
+                local safeOff = pos:distance(sp)
+                if not best or safeOff < best.off then
+                    best = { d = d, off = safeOff }
+                end
+            end
+        end
+    end
+    if nearestD then
+        local safeAtNearest = M._recoverPointSafe(route, nearestD, grid, cs)
+        if not safeAtNearest then
+            for k = 1, 24 do
+                local d = nearestD - k * 5
+                if d < 0 then break end
+                local safe, sp = M._recoverPointSafe(route, d, grid, cs)
+                if safe and sp then
+                    local off = pos:distance(sp)
+                    if not best or off < best.off then
+                        best = { d = d, off = off }
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if not best then return nil end
+    local p = pointAtDistance(route, best.d)
+    if not p then return nil end
+    local dir = M._routeTangentAt(p, best.d)
+    return { pos = p, dir = dir, routeDist = best.d, offset = best.off }
+end
+
 M._performRecover = function()
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return false end
@@ -9363,55 +9468,18 @@ M._performRecover = function()
         aim = finishPos
     end
 
-    local anchorDist = (anchor and pos:distance(anchor)) or 1e9
-    local routePos, routeDir, routeDist = nil, nil, 1e9
-    local routeHintD = nil
+    local routeTarget = nil
     if route and #route >= 2 then
         local cur = math.max(2, math.min(#route, M._routeIdx or 2))
-        local bestD, bestI, bestT = 1e9, nil, 0
-        for i = 2, cur do
-            local a, b = route[i - 1], route[i]
-            local pa, pb = a and a.pos, b and b.pos
-            if pa and pb then
-                local ab = pb - pa
-                local ap = pos - pa
-                local len2 = ab:dot(ab)
-                local t = 0
-                if len2 > 1e-6 then
-                    t = math.max(0, math.min(1, ap:dot(ab) / len2))
-                end
-                local closest = pa + ab * t
-                local d = pos:distance(closest)
-                if d < bestD then
-                    bestD = d
-                    bestI = i
-                    bestT = t
-                    routePos = closest
-                end
-            end
-        end
-        if routePos and bestI then
-            routeDist = bestD
-            local a, b = route[bestI - 1], route[bestI]
-            routeHintD = (a.dist or 0) + ((b.dist or 0) - (a.dist or 0)) * (bestT or 0)
-            local dir = b.pos - a.pos
-            dir.z = 0
-            if dir:length() < 0.01 and route[bestI + 1] and route[bestI + 1].pos then
-                dir = route[bestI + 1].pos - b.pos
-                dir.z = 0
-            end
-            if dir:length() < 0.01 and aim then
-                dir = aim - routePos
-                dir.z = 0
-            end
-            routeDir = M._routeTangentAt(routePos, routeHintD, dir)
-        end
+        routeTarget = M._findSafeRecoverPoint(route, cur, pos)
     end
 
     local targetPos, targetDir = nil, nil
-    if routePos and routeDist < anchorDist then
-        targetPos = routePos
-        targetDir = routeDir
+    if routeTarget then
+        -- Prefer a safe straight point on the already-driven route over the
+        -- last checkpoint/start.
+        targetPos = routeTarget.pos
+        targetDir = routeTarget.dir
     elseif anchor then
         targetPos = anchor
         local fallback = aim and (aim - anchor) or nil
@@ -9885,6 +9953,10 @@ function ke_fairnessViolationHudReady()
     M._emitFairnessViolation(state.kind, state.count, state.limit, state.penalty_sec, state.mode)
 end
 M.ke_fairnessViolationHudReady = ke_fairnessViolationHudReady
+
+-- Off-route limits: leave the route by >35 m, warn after 3 s, report after
+-- 100 m of forward progress while off route, reset on return within 25 m.
+M._offRouteLimits = { enter = 35, exit = 25, advance = 100, warnSec = 3 }
 
 M._clearOffRoute = function()
     M._offRouteSince = nil
