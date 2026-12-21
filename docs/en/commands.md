@@ -4,7 +4,7 @@
 
 Commands are typed into the BeamMP chat.
 
-Modules, presets, the event calendar, time of day and the reset limit are configured in the dashboard, not in chat. The dashboard writes commands to `Resources/Server/KunetskaEvents/runtime/cmd.txt` (falling back to `/tmp/kunetska_events_cmd.txt` only if the runtime directory is unavailable), and the server reads the file every 500 ms. There are no chat commands for these settings.
+Modules, presets, the event calendar, time of day, the reset limit, the race format and ring laps, free repair after a breakdown and the auto-DNF delay are configured in the dashboard, not in chat. The dashboard writes commands to `Resources/Server/KunetskaEvents/runtime/cmd.txt` (falling back to `/tmp/kunetska_events_cmd.txt` only if the runtime directory is unavailable), and the server reads the file every 500 ms; this includes `SET_RACE_FORMAT|...`, `SET_RING_LAPS|N`, `SET_FREE_MECH_REPAIR|1/0` and `SET_AUTO_DNF_DELAY|0|5|10|15|off`. There are no chat commands for these settings.
 
 Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There is no separate chat command for it either.
 

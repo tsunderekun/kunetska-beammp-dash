@@ -12,7 +12,7 @@ The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. 
 
 - [x] **Own time sync instead of ChronosMP.** Server clock with `base_todo/base_epoch/day_length/frozen`, freeze/unfreeze, day length 900/1800/7200/86400, sync on join and map change, persistence. The client sets the time, `play` and `dayLength`. ChronosMP is removed from the core.
 - [x] **SQLite + profiles + seasons + history.** Race history, PB, player profiles, season tables and incidents in the dashboard. There is no separate public site yet.
-- [x] **Race formats.** `sprint`, `rally`, `drag`, `derby` and `heat_final` (heat + final) work. `figure8` is excluded from the backlog.
+- [x] **Race formats.** `sprint`, `rally`, `ring`, `drag`, `derby` and `heat_final` (heat + final) work. `figure8` is excluded from the backlog.
 - [x] **Incident log.** Contact, reset, DQ and cut are written to NDJSON and SQLite. Cut is based on a client signal on a finish attempt without checkpoints, once per race.
 - [x] **Mod manifest.** SHA-256, size, version, status and total volume. No third-party mod manager.
 - [x] **Backups, restore, cron, RBAC, audit.** Backups are verified, restore copies through a temporary directory, restart/backup schedules, roles `admin`/`operator`/`viewer`.
@@ -37,6 +37,7 @@ P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map ro
 ## P1 — after the core
 
 - [x] **Reset limit.** 0–5, default 2; DQ after exceeding it. Only server resets during a race count, without the start grace and powerup windows.
+- [x] **Temporary ghosting.** 5 seconds after `GO`, car recovery and a checkpoint/start return: cars pass through each other, the server ignores contacts with ghosts and sends `ke_ghost`.
 - [x] **Ready-check before the start.** 30 seconds, those not ready are dropped, otherwise cancelled. Off by default, enabled in the dashboard.
 - [x] **Extended incident log.** Contact, reset, cut and DQ with a reason; fields for appeals.
 - [x] **Server-side checkpoint evidence.** The client sends `ke_cp`, the server checks the order and writes `cut` on a gap. The finish is not blocked yet, auto-DQ for cutting is the next step.
@@ -45,7 +46,7 @@ P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map ro
 - [x] **Own mod update/rollback.** Manual snapshot/rollback for `main.lua`, `modules.json`, `settings.txt` and the client zip. No automatic downloads from GitHub: releases have no ready assets.
 - [x] **Player moderation.** Kick with a reason, temporary or permanent ban by BeamMP ID or IP, whitelist, admin-only controls and audit. The server plugin enforces bans and the whitelist in `onPlayerAuth`.
 
-Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for contact. BeamMP does not provide server physics, and client messages are evidence, not proof.
+Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Temporary 5-second ghosting already works. BeamMP does not provide server physics, and client messages are evidence, not proof.
 
 ## P2 — later
 
