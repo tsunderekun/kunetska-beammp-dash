@@ -162,6 +162,15 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'offroute_then_arrived_missing_zero_no_double',
         )
 
+    def test_repair_and_recover_teleport_protection(self):
+        self._passes(
+            'repair_checkpoint_race_ready',
+            'repair_checkpoint_route_jump_ignored',
+            'repair_checkpoint_protection_expires',
+            'repair_checkpoint_sector_fast_ignored',
+            'recover_route_jump_ignored',
+        )
+
     def test_drag_modes_and_custom_limits(self):
         self._passes(
             'drag_off_nodegrab_ignored',

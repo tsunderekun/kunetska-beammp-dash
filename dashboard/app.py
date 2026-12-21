@@ -3396,12 +3396,43 @@ def api_console():
         return jsonify({'error': 'Failed to send command'}), 500
     return jsonify({'success': True})
 
-_CONFIG_AUTHKEY_RE = re.compile(r'(?im)^(\s*AuthKey\s*=\s*).*$')
+_CONFIG_SECRET_MASK = '********'
+_CONFIG_AUTHKEY_RE = re.compile(r'(?im)^([ \t]*AuthKey[ \t]*=[ \t]*)([^\r\n]*)$')
 
 
 def _redact_config_secrets(text):
     """Hide the BeamMP AuthKey from non-admin config viewers."""
-    return _CONFIG_AUTHKEY_RE.sub(lambda m: m.group(1) + '"***"', text)
+    return _CONFIG_AUTHKEY_RE.sub(
+        lambda m: m.group(1) + '"' + _CONFIG_SECRET_MASK + '"', text)
+
+
+def _config_authkey_values(text):
+    return [m.group(2) for m in _CONFIG_AUTHKEY_RE.finditer(text or '')]
+
+
+def _preserve_config_authkey(content, original_text):
+    """Restore the stored AuthKey when a non-admin saves ServerConfig.toml."""
+    original_values = _config_authkey_values(original_text)
+    if not original_values:
+        return content
+    value = original_values[0]
+    replaced = 0
+
+    def restore(match):
+        nonlocal replaced
+        replaced += 1
+        return match.group(1) + value
+
+    restored = _CONFIG_AUTHKEY_RE.sub(restore, content)
+    if replaced:
+        return restored
+    line = 'AuthKey = ' + value
+    newline = '\r\n' if '\r\n' in restored else '\n'
+    header = re.search(r'(?im)^[ \t]*\[General\][ \t]*$', restored)
+    if header:
+        end = header.end()
+        return restored[:end] + newline + line + restored[end:]
+    return line + newline + restored
 
 
 @app.route('/api/config', methods=['GET', 'POST'])
@@ -3426,6 +3457,19 @@ def api_config():
             return jsonify({'error': 'content должен быть строкой'}), 400
         if len(content) > 512 * 1024:
             return jsonify({'error': 'Файл конфигурации слишком большой'}), 400
+        role = user_role(session.get('user'))
+        if role != 'admin':
+            original_content = ''
+            if os.path.exists(CONFIG_PATH):
+                try:
+                    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+                        original_content = f.read()
+                except OSError:
+                    app.logger.exception('Failed to read ServerConfig.toml for AuthKey preservation')
+            if _config_authkey_values(original_content):
+                content = _preserve_config_authkey(content, original_content)
+            elif _config_authkey_values(content):
+                return jsonify({'error': 'AuthKey может изменять только администратор'}), 403
         try:
             tomllib.loads(content)
         except tomllib.TOMLDecodeError as exc:

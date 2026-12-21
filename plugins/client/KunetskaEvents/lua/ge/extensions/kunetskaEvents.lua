@@ -6906,10 +6906,16 @@ function M.onUpdate(dt)
         -- Search around the previous segment first: on hairpins the globally
         -- nearest segment can belong to a later part of the route and fake a
         -- near-finish position. Fall back to a full scan only if far off-route.
-        scanRange(math.max(2, prevIdx - 8), math.min(#route, prevIdx + 60))
-        if bestD > 120 then
-            bestD, bestAt, bestIdx, bestScore = 1e9, 0, prevIdx, 1e9
+        -- With no previous segment (start or post-teleport reset), scan once
+        -- across the whole route so the new position lands on its real leg.
+        if not lastAt then
             scanRange(2, #route)
+        else
+            scanRange(math.max(2, prevIdx - 8), math.min(#route, prevIdx + 60))
+            if bestD > 120 then
+                bestD, bestAt, bestIdx, bestScore = 1e9, 0, prevIdx, 1e9
+                scanRange(2, #route)
+            end
         end
         M._routeIdx = bestIdx
         racePath.lastAt = bestAt
@@ -7370,6 +7376,26 @@ function ke_map_vote_vote(vote)
 end
 M.ke_map_vote_vote = ke_map_vote_vote
 
+-- Shared cleanup after a server-driven repair/recovery teleport. Without it
+-- the route matcher keeps the pre-teleport segment and the crash sampler sees
+-- the teleport as an instant speed drop.
+M._resetAfterTeleport = function(protectSec)
+    racePath.lastAt = nil
+    racePath.lastPos = nil
+    M._routeIdx = 2
+    pendingTeleport = nil
+    updateTimer = 0
+    lastVel = nil
+    hitCooldown = 0
+    prevSampleVel = nil
+    prevSampleSpeed = 0
+    crashSampleTimer = 0
+    crashCooldown = math.max(crashCooldown or 0, 5.0)
+    lastDistancePos = nil
+    if M._clearOffRoute then M._clearOffRoute() end
+    M._recoverUntil = os.clock() + (tonumber(protectSec) or 4)
+end
+
 function M.ke_repair_checkpoint()
     -- onVehicleEdited + onVehicleReset can both report the same repair. Ignore
     -- a duplicate within ~2 s so one repair never burns both start chances.
@@ -7405,6 +7431,7 @@ function M.ke_repair_checkpoint()
                         veh:setPositionRotation(startPos.x, startPos.y, startPos.z + 0.8, rot.x, rot.y, rot.z, rot.w)
                     end)
                 end
+                M._resetAfterTeleport(5)
             end
             playEventSound("penalty")
             showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на старт (" .. M._repairStartChances .. "/2).", "Back to the start (" .. M._repairStartChances .. "/2)."), "warning", 4)
@@ -7431,6 +7458,7 @@ function M.ke_repair_checkpoint()
                 veh:setPositionRotation(cp.x, cp.y, cp.z + 0.8, rot.x, rot.y, rot.z, rot.w)
             end)
         end
+        M._resetAfterTeleport(5)
     end
     playEventSound("penalty")
     showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на последний чекпоинт.", "Back to the last checkpoint."), "warning", 4)
@@ -7551,9 +7579,7 @@ M._performRecover = function()
             veh:applyClusterVelocityScaleAdd(refNode, 0, 0, 0, 0)
         end
     end)
-    M._recoverUntil = os.clock() + 3
-    if M._clearOffRoute then M._clearOffRoute() end
-    lastVel = nil
+    M._resetAfterTeleport(3)
     playEventSound("prepare")
     showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERED"), L("Машина возвращена на маршрут.", "Car returned to the route."), "info", 3)
     return true

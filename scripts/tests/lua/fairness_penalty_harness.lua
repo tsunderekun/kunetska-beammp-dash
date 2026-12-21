@@ -1194,6 +1194,97 @@ report("drag_limit_zero_no_dq",
   "pen=" .. tostring(part_num(0, "penalty_sec")) .. " dq=" .. tostring(incident_count("dq")))
 stop_race()
 
+-- ---------------------------------------------------------------------------
+-- 14. Checkpoint repair and recovery teleports are protected from route jump
+-- and fast-sector penalties, then normal protection expiry applies.
+-- ---------------------------------------------------------------------------
+setup("sprint", true, nil, "repair_mode=checkpoint\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local repairRaceOk = to_racing()
+report("repair_checkpoint_race_ready", repairRaceOk, state_phase())
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+reset_logs()
+ke_onVehicleEdited(0, "0-0", "")
+local repairSent = event_count("ke_repair_checkpoint")
+local repairPenBefore = part_num(0, "penalty_sec")
+local repairCutsBefore = incident_count("cut")
+advance(1)
+ke_onPosUpdate(0, "300.0")
+snapshot()
+report("repair_checkpoint_route_jump_ignored",
+  repairSent == 1 and repairPenBefore == 0 and repairCutsBefore == 0
+    and part_num(0, "dist") == 300 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0
+    and incident_count("cut") == 0 and event_count("ke_penalty") == 0,
+  "sent=" .. tostring(repairSent) .. " dist=" .. tostring(part_num(0, "dist"))
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+-- After the protection window a real forward teleport is penalized again.
+advance(7)
+ke_onPosUpdate(0, "290.0")
+snapshot()
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "10.0")
+snapshot()
+report("repair_checkpoint_protection_expires",
+  part_num(0, "dist") == 10 and part_num(0, "penalty_sec") == 10
+    and part_num(0, "cut_count") == 1
+    and incident_count("cut") == 1 and incident_has("route jump -280m")
+    and event_count("ke_penalty") == 1,
+  "dist=" .. tostring(part_num(0, "dist")) .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+setup("sprint", true, nil, "repair_mode=checkpoint\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local repairSectorOk = to_racing()
+advance(13)
+ke_onCpTotal(0, "5")
+ke_onPosUpdate(0, "1000.0")
+ke_onCheckpoint(0, "1|5")
+reset_logs()
+ke_onVehicleEdited(0, "0-0", "")
+advance(2)
+ke_onPosUpdate(0, "40.0")
+ke_onCheckpoint(0, "2|5")
+report("repair_checkpoint_sector_fast_ignored",
+  repairSectorOk and part_num(0, "cp_progress") == 2 and part_num(0, "dist") == 40
+    and part_num(0, "penalty_sec") == 0 and part_num(0, "cut_count") == 0
+    and incident_count("cut") == 0 and event_count("ke_penalty") == 0,
+  "progress=" .. tostring(part_num(0, "cp_progress"))
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
+start_sprint_race("sprint", true)
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+reset_logs()
+ke_onRecoverReq(0, "")
+local recoverAccepted = event_count("ke_recover_ok") == 1
+advance(1)
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("recover_route_jump_ignored",
+  recoverAccepted and part_num(0, "recoveries") == 1
+    and part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0
+    and incident_count("cut") == 0 and event_count("ke_penalty") == 0,
+  "accepted=" .. tostring(recoverAccepted) .. " dist=" .. tostring(part_num(0, "dist"))
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(incident_count("cut")))
+stop_race()
+
 _G.results_text = table.concat(lines, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(printed, "\n")

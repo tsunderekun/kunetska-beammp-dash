@@ -4262,6 +4262,9 @@ function ke_onRecoverReq(playerID, data)
         return
     end
     p.recoveries = (p.recoveries or 0) + 1
+    -- Client teleports back to the route/checkpoint; do not treat that jump
+    -- as a route cut or an impossibly fast sector.
+    p.ignore_reset_until = math.max(p.ignore_reset_until or 0, os.time() + 6)
     writeStateJson()
     MP.TriggerClientEvent(playerID, "ke_recover_ok", string.format("%d", p.recoveries))
 end
@@ -5204,6 +5207,9 @@ function ke_onVehicleEdited(playerID, vehID, data)
     if rmode == "allow" then return end
     if rmode == "checkpoint" then
         p.repair_checkpoint_pending_until = os.time() + 10
+        -- The client teleport back to the checkpoint must not read as a route
+        -- jump or fast sector; also absorbs the paired edit/reset event.
+        p.ignore_reset_until = math.max(p.ignore_reset_until or 0, os.time() + 6)
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s полез менять детали — возврат на последний чекпоинт!", "%s went for repairs — back to the last checkpoint!"), p.name))
         writeStateJson()
@@ -5314,6 +5320,7 @@ function ke_onVehicleReset(playerID, vehID, data)
         broadcast(string.format(T("%s починился и получил стопор на 5 сек!", "%s repaired and is frozen for 5 sec!"), p.name))
     elseif rmode == "checkpoint" then
         p.repair_checkpoint_pending_until = os.time() + 10
+        p.ignore_reset_until = math.max(p.ignore_reset_until or 0, os.time() + 6)
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s починился — возврат на последний чекпоинт!", "%s repaired — back to the last checkpoint!"), p.name))
         writeStateJson()
