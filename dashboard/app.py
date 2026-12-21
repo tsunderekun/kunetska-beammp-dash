@@ -406,6 +406,7 @@ BEAMMP_CONTROL = os.environ.get('BEAMMP_CONTROL', 'systemd')
 BEAMMP_SCREEN = os.environ.get('BEAMMP_SCREEN', 'beammp')
 DASHBOARD_HOST = os.environ.get('DASHBOARD_HOST', '0.0.0.0')
 DASHBOARD_PORT = int(os.environ.get('DASHBOARD_PORT', '8080'))
+DASHBOARD_THREADS = max(2, int(os.environ.get('DASHBOARD_THREADS', '8')))
 
 _SERVER_PROCESS_CACHE = {'ts': 0.0, 'data': None}
 _SERVER_PROCESS_LOCK = threading.Lock()
@@ -6885,4 +6886,11 @@ _start_metrics_sampler()
 
 
 if __name__ == '__main__':
-    app.run(host=DASHBOARD_HOST, port=DASHBOARD_PORT, debug=False, threaded=True)
+    try:
+        from waitress import serve
+    except ImportError:
+        serve = None
+    if serve is not None:
+        serve(app, host=DASHBOARD_HOST, port=DASHBOARD_PORT, threads=DASHBOARD_THREADS)
+    else:
+        app.run(host=DASHBOARD_HOST, port=DASHBOARD_PORT, debug=False, threaded=True)

@@ -372,6 +372,15 @@ M.ke_target_debuff("fire")
 local defaultFireMsg = toasts[#toasts] and toasts[#toasts].msg or ""
 report("target_fire_defaults_missing_duration",
   defaultFireMsg:find("10", 1, true) ~= nil, defaultFireMsg)
+-- Server-originated sabotage is already announced by the server; the target
+-- must not echo ke_debuff_hit back into chat (it duplicated the chat line).
+sent = {}
+M.ke_target_debuff("fire|1")
+M.ke_target_debuff("flat_tire|1")
+M.ke_target_debuff("misfire|10")
+report("target_debuff_does_not_echo_server_announcement",
+  countSent("ke_debuff_hit") == 0,
+  "ke_debuff_hit=" .. tostring(countSent("ke_debuff_hit")))
 M.ke_stop("")
 
 -- 6. Bots: race stop halts the owner's bot so it does not drive the old path

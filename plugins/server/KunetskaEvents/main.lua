@@ -2357,7 +2357,10 @@ function ke_onReady(playerID, data)
     writeStateJson()
     -- Same contract as finishReadyTimeout: a ready-check needs at least two
     -- ready participants; a solo grid waits for the timeout and cancels.
-    if count == total and count >= 2 then startPendingReadyRace() end
+    if count == total and count >= 2 then
+        broadcast(string.format(T("Все готовы (%d/%d) — старт!", "Everyone is ready (%d/%d) — starting!"), count, total))
+        startPendingReadyRace()
+    end
 end
 
 local function finishReadyTimeout()
@@ -2401,7 +2404,6 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.pending_random_race = nil
     state.pending_finish_pick = nil
     state.pending_drag = nil
-    if closeProposal then closeProposal(nil, true) end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or (state.phase == "intermission" and opts.stage ~= "final") then
         broadcast(T("Заезд уже идёт — новый старт отменён.", "A race is already running — new start cancelled."))
@@ -2466,6 +2468,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         broadcast(T("Пул пуст: все машины отсеяны фильтром классов/мощности. Ослабьте фильтры в дашборде.", "Car pool is empty: every car was filtered out by class/power. Loosen the filters in the dashboard."))
         return false
     end
+    if closeProposal then closeProposal(T("Голосование за заезд отменено: запускается заезд.", "Race vote cancelled: the race is starting.")) end
     clearReadyCheck(false)
     state.phase = "idle"
     if derby then
@@ -5040,7 +5043,11 @@ function ke_onDebuffHit(playerID, data)
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
     local title = tostring(data or T("Ловушка", "Trap"))
-    broadcast(string.format(T("[ХАРДКОР] %s словил ловушку: %s!", "[HARDCORE] %s hit a trap: %s!"), p.name, title))
+    if state.powerup_mode == "hardcore" then
+        broadcast(string.format(T("[ХАРДКОР] %s словил ловушку: %s!", "[HARDCORE] %s hit a trap: %s!"), p.name, title))
+    else
+        broadcast(string.format(T("[ЛОВУШКА] %s словил: %s!", "[TRAP] %s hit: %s!"), p.name, title))
+    end
 end
 
 -- A mystery orb rolls its effect client-side. Broadcast a short penalty for
@@ -5496,10 +5503,6 @@ function ke_onVehicleEdited(playerID, vehID, data)
     -- A bot teleport arrives here as the owner's own edit; the client pings us
     -- right before it so the player is not sent to the last checkpoint.
     if botRacer and botRacer.owner == playerID and os.time() < (botRacer.ignoreUntil or 0) then return end
-    if not botRacer.vehDiag then
-        botRacer.vehDiag = true
-        print("[KunetskaEvents] vehicle edit id: " .. tostring(vehID))
-    end
     if not isRaceCarEvent(playerID, vehID) then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -5727,7 +5730,10 @@ function ke_onPlayerDisconnect(playerID)
             else
                 broadcastReadyCheck()
                 writeStateJson()
-                if readyCount == readyTotal and readyCount >= 2 then startPendingReadyRace() end
+                if readyCount == readyTotal and readyCount >= 2 then
+                    broadcast(string.format(T("Все готовы (%d/%d) — старт!", "Everyone is ready (%d/%d) — starting!"), readyCount, readyTotal))
+                    startPendingReadyRace()
+                end
             end
         end
         writeStateJson()
@@ -6324,13 +6330,21 @@ local function processCommandLine(line)
     elseif line:match("^SET_READY_CHECK|[01]$") then
         local enabled = line:match("^SET_READY_CHECK|([01])$") == "1"
         if state.phase == "ready" then
-            cancelPendingReady(T("Проверка готовности отменена: настройка изменена.", "Ready check cancelled: the setting changed."))
+            cancelPendingReady(enabled
+                and T("Проверка готовности отменена из дашборда: настройка изменена.",
+                    "Ready check cancelled from the dashboard: the setting changed.")
+                or T("Проверка готовности отменена из дашборда: проверка выключена.",
+                    "Ready check cancelled from the dashboard: ready check turned off."))
         end
         state.ready_check_enabled = enabled
         state.ready_check_override = enabled
         writeStateJson()
     elseif line == "STOP_RACE" then
-        stopRace(T("Заезд остановлен из дашборда.", "Race stopped from the dashboard."), "stopped")
+        if state.phase == "ready" then
+            stopRace(T("Проверка готовности отменена из дашборда.", "Ready check cancelled from the dashboard."), "stopped")
+        else
+            stopRace(T("Заезд остановлен из дашборда.", "Race stopped from the dashboard."), "stopped")
+        end
     elseif line:match("^RANDOM_FINISH") then
         if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
             or state.phase == "intermission" then
@@ -6584,6 +6598,12 @@ local function processCommandLine(line)
         -- from another map hangs in the air and makes the race unfinishable.
         state.finish = nil
         os.remove(FINISH_FILE)
+        if closeProposal then
+            closeProposal(T("Голосование за заезд отменено: карта меняется из дашборда.",
+                "Race vote cancelled: the map is changing from the dashboard."))
+        end
+        mapVoteClose(T("Голосование за смену карты отменено: карта меняется из дашборда.",
+            "Map vote cancelled: the map is changing from the dashboard."))
         broadcast(T("Точка финиша сброшена: карта сменилась. Поставь новую — /randomfinish или /setfinish.",
                     "Finish point cleared: the map changed. Pick a new one — /randomfinish or /setfinish."))
         writeStateJson()
@@ -6908,7 +6928,11 @@ function ke_onTick(playerID)
         local pr = state.proposal
         local now = os.time()
         if not proposalCanStart() or state.pending_start_race or state.pending_random_race then
-            closeProposal(T("Голосование за заезд отменено: уже идёт другой ивент.", "Race vote cancelled: another event is running."))
+            if state.pending_start_race or state.pending_random_race then
+                closeProposal(T("Голосование за заезд отменено: запускается заезд.", "Race vote cancelled: the race is starting."))
+            else
+                closeProposal(T("Голосование за заезд отменено: уже идёт другой ивент.", "Race vote cancelled: another event is running."))
+            end
         else
             proposalRecount(pr)
             local online = proposalPlayerCount()

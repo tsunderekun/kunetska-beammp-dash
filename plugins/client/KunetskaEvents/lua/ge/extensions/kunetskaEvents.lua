@@ -2057,10 +2057,12 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
     end
 end
 
-local function notifyDebuff(title, desc)
+local function notifyDebuff(title, desc, noReport)
     playEventSound("penalty")
     showToast(title, desc, "error", 5)
-    if TriggerServerEvent then
+    -- Server-originated sabotage is already announced by the server; only
+    -- locally picked traps/devices report ke_debuff_hit back to the chat.
+    if TriggerServerEvent and not noReport then
         TriggerServerEvent("ke_debuff_hit", title)
     end
 end
@@ -2146,14 +2148,14 @@ local function refuelCar()
     end)
 end
 
-local function applyTimedDebuff(kind, prefix, durationOverride)
+local function applyTimedDebuff(kind, prefix, durationOverride, noReport)
     local info = DEBUFF_INFO[kind]
     if not info then return end
     local duration = tonumber(durationOverride) or DEBUFF_DURATION[kind] or 15
     activeDebuffs[kind] = duration
     local title = L(info.title, info.titleEn or info.title)
     local desc = L(info.desc, info.descEn or info.desc)
-    notifyDebuff(title, (prefix or "") .. desc .. " (" .. duration .. L(" сек)", " s)"))
+    notifyDebuff(title, (prefix or "") .. desc .. " (" .. duration .. L(" сек)", " s)"), noReport)
 end
 
 local function deflatePlayerTire()
@@ -2725,12 +2727,12 @@ local function onTargetDebuff(raw)
         if not durSec or durSec <= 0 then durSec = FIRE_DURATION end
         fireTimeLeft = durSec
         setPlayerVehicleFire(true)
-        notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.", "Someone set your car on fire! It burns out in " .. durSec .. " s."))
+        notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.", "Someone set your car on fire! It burns out in " .. durSec .. " s."), true)
     elseif kind == "flat_tire" then
         deflatePlayerTire()
-        notifyDebuff(L("ПРОКОЛ КОЛЕСА", "FLAT TIRE"), L("Кто-то проколол тебе колесо!", "Someone flattened your tire!"))
+        notifyDebuff(L("ПРОКОЛ КОЛЕСА", "FLAT TIRE"), L("Кто-то проколол тебе колесо!", "Someone flattened your tire!"), true)
     else
-        applyTimedDebuff(kind, L("ТЕБЕ ПОДЛОЖИЛИ: ", "SABOTAGE: "), tonumber(dur))
+        applyTimedDebuff(kind, L("ТЕБЕ ПОДЛОЖИЛИ: ", "SABOTAGE: "), tonumber(dur), true)
     end
 end
 

@@ -38,6 +38,8 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 6. Добавляет sudoers-правило на `systemctl start`, `stop` и `restart` для сервиса BeamMP.
 7. Создаёт и запускает `beammp-dashboard.service`.
 
+`app.py` запускает панель через Waitress, если пакет установлен: он входит в `requirements.txt`, поэтому `install.sh` и Docker ставят его вместе с Flask. Без Waitress используется встроенный сервер Flask. Число потоков Waitress задаёт `DASHBOARD_THREADS`, по умолчанию 8.
+
 Если `dashboard/vanilla_transmission.json` не скопировался, установщик предупредит: фильтр коробок передач в этом случае пропускает все конфиги.
 
 ## Перенос старой музыки
@@ -112,8 +114,9 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 | `BEAMMP_DIR` | `~/beammp` | Путь к BeamMP Server |
 | `BEAMMP_SERVICE` | `beammp` | Имя systemd-сервиса |
 | `BEAMMP_SCREEN` | `beammp` | Имя screen-сессии |
-| `DASHBOARD_HOST` | `0.0.0.0` | Хост Flask |
+| `DASHBOARD_HOST` | `0.0.0.0` | Хост панели |
 | `DASHBOARD_PORT` | `8080` | Порт панели |
+| `DASHBOARD_THREADS` | `8` | Число потоков Waitress |
 | `DASHBOARD_ALLOWED_USERS` | `ladmin` | Список PAM-пользователей |
 | `DASHBOARD_PAM_SERVICE` | `login` | PAM-сервис |
 | `DASHBOARD_SECRET` | нет | Секрет сессии, лучше хранить в файле |

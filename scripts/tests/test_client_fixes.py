@@ -49,6 +49,7 @@ class ClientFixesTests(unittest.TestCase):
             'PASS refuel_glyph_mapped',
             'PASS target_fire_trusts_one_second',
             'PASS target_fire_defaults_missing_duration',
+            'PASS target_debuff_does_not_echo_server_announcement',
             'PASS bot_halts_on_race_stop',
             'PASS bot_restarts_next_race',
             'PASS bot_keeps_driving_after_local_finish',
@@ -79,6 +80,10 @@ class ClientFixesTests(unittest.TestCase):
         self.assertIn('if not durSec or durSec <= 0 then durSec = FIRE_DURATION end', source)
         self.assertNotIn('durSec < 2', source)
         self.assertIn('if not localFinished and M._botHalt then M._botHalt() end', source)
+        # Target sabotage does not echo the server's own chat announcement.
+        self.assertIn('if TriggerServerEvent and not noReport then', source)
+        self.assertIn('applyTimedDebuff(kind, L("ТЕБЕ ПОДЛОЖИЛИ: ", "SABOTAGE: "), tonumber(dur), true)',
+                      source)
 
     def test_player_hit_payload_format_unchanged(self):
         source = CLIENT.read_text(encoding='utf-8')

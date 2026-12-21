@@ -35,6 +35,18 @@ DEFAULTS = {'enabled': False, 'proxy': '',
                        'player.mute': False, 'player.unban': False, 'player.unmute': False,
                        'race.start': True, 'race.finish': True, 'backup': False, 'incident': False}}
 
+# Empty strings and the display mask mean "keep the stored value" for these
+# fields. Explicit clearing uses JSON null or one of the clear_* flags.
+CLEARABLE_FIELDS = ('proxy', 'targets.generic.url', 'targets.generic.secret',
+                    'targets.discord.url', 'targets.telegram.bot_token')
+CLEAR_FLAGS = {
+    'clear_proxy': 'proxy',
+    'clear_generic_url': 'targets.generic.url',
+    'clear_generic_secret': 'targets.generic.secret',
+    'clear_discord_url': 'targets.discord.url',
+    'clear_telegram_bot_token': 'targets.telegram.bot_token',
+}
+
 
 def _merge(target, changes, path=''):
     if not isinstance(changes, dict) or set(changes) - set(target):
@@ -56,9 +68,14 @@ def _merge(target, changes, path=''):
                 raise ValueError('Numeric setting out of range')
             target[key] = value
         else:
+            if value is None:
+                if path + key in CLEARABLE_FIELDS:
+                    target[key] = ''
+                    continue
+                raise ValueError('Invalid string setting')
             if not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 for c in value):
                 raise ValueError('Invalid string setting')
-            if path + key in ('proxy', 'targets.generic.url', 'targets.generic.secret', 'targets.discord.url', 'targets.telegram.bot_token') and value in ('', '••••••••'):
+            if path + key in CLEARABLE_FIELDS and value in ('', '••••••••'):
                 continue
             target[key] = value
 
@@ -525,8 +542,23 @@ class Notifier:
                 raise ValueError('Invalid settings')
             changes = copy.deepcopy(changes)
             changes.pop('proxy_set', None)
+            clear = set()
+            for flag, field in CLEAR_FLAGS.items():
+                if flag not in changes:
+                    continue
+                value = changes.pop(flag)
+                if not isinstance(value, bool):
+                    raise ValueError('Invalid clear flag')
+                if value:
+                    clear.add(field)
             settings = self._load()
             _merge(settings, changes)
+            for field in clear:
+                node = settings
+                parts = field.split('.')
+                for part in parts[:-1]:
+                    node = node[part]
+                node[parts[-1]] = ''
             _validate(settings)
             directory = os.path.dirname(os.path.abspath(self.path))
             os.makedirs(directory, exist_ok=True)

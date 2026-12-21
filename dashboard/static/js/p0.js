@@ -4369,6 +4369,19 @@
 
   var notifyStatus = null;
   var notifyLoaded = false;
+  var NOTIFY_CLEAR_FIELDS = [
+    ['p0-notify-clear-proxy', 'p0-notify-proxy'],
+    ['p0-notify-clear-url', 'p0-notify-url'],
+    ['p0-notify-clear-secret', 'p0-notify-secret'],
+    ['p0-notify-clear-discord-url', 'p0-notify-discord-url'],
+    ['p0-notify-clear-token', 'p0-notify-token']
+  ];
+  function p0NotifySecretValue(inputId, clearId) {
+    var clear = $(clearId);
+    if (clear && clear.checked) return null;
+    var input = $(inputId);
+    return input ? input.value : '';
+  }
   function p0NotifyCheck(data) {
     if (!data || data.success !== true) {
       var err = new Error(data && data.error || p0T('Нет данных'));
@@ -4393,6 +4406,7 @@
     $('p0-notify-proxy').value = s.proxy || '';
     $('p0-notify-proxy').placeholder = s.proxy_set ? p0T('Прокси сохранён; оставьте пустым, чтобы не менять') : 'http://, https://, socks5://, socks5h://';
     ['url', 'discord-url', 'secret', 'token'].forEach(function (key) { $('p0-notify-' + key).value = ''; });
+    NOTIFY_CLEAR_FIELDS.forEach(function (pair) { var el = $(pair[0]); if (el) el.checked = false; });
     // Do not trust the server hint to be masked: never render a stored URL.
     $('p0-notify-url-hint').textContent = g.url ? '••••••••' : '';
     $('p0-notify-discord-url-hint').textContent = d.url ? '••••••••' : '';
@@ -4421,7 +4435,7 @@
   function p0NotifyBody() {
     var events = {};
     document.querySelectorAll('[data-notify-event]').forEach(function (el) { events[el.dataset.notifyEvent] = el.checked; });
-    return { enabled: $('p0-notify-enabled').checked, language: $('p0-notify-language').value, player_digest_seconds: Number($('p0-notify-digest').value), crash_dedup_seconds: Number($('p0-notify-crash-dedup').value), proxy: $('p0-notify-proxy').value, timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), targets: { generic: { enabled: $('p0-notify-generic-enabled').checked, url: $('p0-notify-url').value, secret: $('p0-notify-secret').value }, discord: { enabled: $('p0-notify-discord-enabled').checked, url: $('p0-notify-discord-url').value, username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { enabled: $('p0-notify-telegram-enabled').checked, bot_token: $('p0-notify-token').value, chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked } }, events: events };
+    return { enabled: $('p0-notify-enabled').checked, language: $('p0-notify-language').value, player_digest_seconds: Number($('p0-notify-digest').value), crash_dedup_seconds: Number($('p0-notify-crash-dedup').value), proxy: p0NotifySecretValue('p0-notify-proxy', 'p0-notify-clear-proxy'), timeout: Number($('p0-notify-timeout').value), min_interval: Number($('p0-notify-interval').value), targets: { generic: { enabled: $('p0-notify-generic-enabled').checked, url: p0NotifySecretValue('p0-notify-url', 'p0-notify-clear-url'), secret: p0NotifySecretValue('p0-notify-secret', 'p0-notify-clear-secret') }, discord: { enabled: $('p0-notify-discord-enabled').checked, url: p0NotifySecretValue('p0-notify-discord-url', 'p0-notify-clear-discord-url'), username: $('p0-notify-username').value, avatar_url: $('p0-notify-avatar').value, thread_id: $('p0-notify-thread').value }, telegram: { enabled: $('p0-notify-telegram-enabled').checked, bot_token: p0NotifySecretValue('p0-notify-token', 'p0-notify-clear-token'), chat_id: $('p0-notify-chat').value, parse_mode: $('p0-notify-parse').value, disable_notification: $('p0-notify-silent').checked, disable_web_page_preview: $('p0-notify-preview').checked } }, events: events };
   }
   function p0NotifyAction(path, body, button) {
     if (!state.roleKnown || state.role !== 'admin' || !notifyLoaded) return;
@@ -4446,6 +4460,17 @@
     });
   }
   function p0NotifyInit() {
+    NOTIFY_CLEAR_FIELDS.forEach(function (pair) {
+      var clearEl = $(pair[0]);
+      var inputEl = $(pair[1]);
+      if (!clearEl || !inputEl) return;
+      clearEl.addEventListener('change', function () {
+        if (clearEl.checked) inputEl.value = '';
+      });
+      inputEl.addEventListener('input', function () {
+        if (inputEl.value) clearEl.checked = false;
+      });
+    });
     $('p0-notify-form').addEventListener('submit', function (event) { event.preventDefault(); if (this.reportValidity()) p0NotifyAction('/api/notify/settings', p0NotifyBody(), $('p0-notify-save')); });
     $('p0-notify-test').addEventListener('click', function () { p0NotifyAction('/api/notify/test', {}, this); });
   }

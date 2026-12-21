@@ -38,6 +38,8 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 6. Adds a sudoers rule for `systemctl start`, `stop` and `restart` on the BeamMP service.
 7. Creates and starts `beammp-dashboard.service`.
 
+`app.py` serves the panel through Waitress when the package is installed. It is listed in `requirements.txt`, so `install.sh` and Docker install it with Flask. Without Waitress the built-in Flask server is used. `DASHBOARD_THREADS` sets the number of Waitress threads and defaults to 8.
+
 If `dashboard/vanilla_transmission.json` was not copied, the installer warns: the transmission filter then accepts every config.
 
 ## Moving old bundled music
@@ -112,8 +114,9 @@ Panel-only accounts are a second door, not a replacement for PAM. Keep the Linux
 | `BEAMMP_DIR` | `~/beammp` | Path to BeamMP Server |
 | `BEAMMP_SERVICE` | `beammp` | systemd service name |
 | `BEAMMP_SCREEN` | `beammp` | screen session name |
-| `DASHBOARD_HOST` | `0.0.0.0` | Flask host |
+| `DASHBOARD_HOST` | `0.0.0.0` | Dashboard host |
 | `DASHBOARD_PORT` | `8080` | Dashboard port |
+| `DASHBOARD_THREADS` | `8` | Waitress worker threads |
 | `DASHBOARD_ALLOWED_USERS` | `ladmin` | List of PAM users |
 | `DASHBOARD_PAM_SERVICE` | `login` | PAM service |
 | `DASHBOARD_SECRET` | none | Session secret, better kept in a file |

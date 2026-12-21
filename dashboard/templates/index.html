@@ -4,9 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BeamMP Server Control Panel</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/p0.css') }}">
   <style>
@@ -27,8 +24,8 @@
       --success: #22c55e;
       --danger: #ef4444;
       --warning: #f59e0b;
-      --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      --mono: 'JetBrains Mono', monospace;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
     }
 
     /* STRICT GRAPHITE NO-ROUNDING RULES */
@@ -4046,23 +4043,43 @@
           <form id="p0-notify-form" class="p0-notify-form">
             <label><input id="p0-notify-enabled" type="checkbox" data-p0-min-role="admin" disabled> Включить уведомления</label>
             <label class="p0-field"><span>Язык уведомлений</span><select id="p0-notify-language" class="input-field" data-p0-min-role="admin" disabled><option value="en" data-i18n-skip>English</option><option value="ru" data-i18n-skip>Русский</option><option value="de" data-i18n-skip>Deutsch</option><option value="es" data-i18n-skip>Español</option><option value="pt-br" data-i18n-skip>Português (BR)</option><option value="fr" data-i18n-skip>Français</option><option value="pl" data-i18n-skip>Polski</option></select></label>
-            <label class="p0-field"><span>Прокси</span><input id="p0-notify-proxy" class="input-field" placeholder="http://, https://, socks5://, socks5h://" data-i18n-skip data-p0-min-role="admin" disabled></label>
+            <div class="p0-field">
+              <span>Прокси</span>
+              <input id="p0-notify-proxy" class="input-field" placeholder="http://, https://, socks5://, socks5h://" data-i18n-skip data-p0-min-role="admin" disabled>
+              <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-proxy" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
+            </div>
             <div id="p0-notify-generic" class="p0-notify-fields">
               <label><input id="p0-notify-generic-enabled" type="checkbox" data-p0-min-role="admin" disabled> Generic webhook</label>
-              <label class="p0-field"><span>URL вебхука</span><input id="p0-notify-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label>
+              <div class="p0-field">
+                <span>URL вебхука</span>
+                <input id="p0-notify-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-url" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
+              </div>
               <span id="p0-notify-url-hint" class="p0-note" data-i18n-skip></span>
-              <label class="p0-field"><span>Секрет HMAC</span><input id="p0-notify-secret" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label><span id="p0-notify-secret-hint" class="p0-note"></span>
+              <div class="p0-field">
+                <span>Секрет HMAC</span>
+                <input id="p0-notify-secret" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-secret" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
+              </div><span id="p0-notify-secret-hint" class="p0-note"></span>
             </div>
             <div id="p0-notify-discord" class="p0-notify-fields">
               <label><input id="p0-notify-discord-enabled" type="checkbox" data-p0-min-role="admin" disabled> Discord</label>
-              <label class="p0-field"><span>URL вебхука Discord</span><input id="p0-notify-discord-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label><span id="p0-notify-discord-url-hint" class="p0-note" data-i18n-skip></span>
+              <div class="p0-field">
+                <span>URL вебхука Discord</span>
+                <input id="p0-notify-discord-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-discord-url" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
+              </div><span id="p0-notify-discord-url-hint" class="p0-note" data-i18n-skip></span>
               <label class="p0-field"><span>Имя Discord</span><input id="p0-notify-username" class="input-field" data-p0-min-role="admin" disabled></label>
               <label class="p0-field"><span>URL аватара</span><input id="p0-notify-avatar" class="input-field" data-p0-min-role="admin" disabled></label>
               <label class="p0-field"><span>ID темы</span><input id="p0-notify-thread" class="input-field" data-p0-min-role="admin" disabled></label>
             </div>
             <div id="p0-notify-telegram" class="p0-notify-fields">
               <label><input id="p0-notify-telegram-enabled" type="checkbox" data-p0-min-role="admin" disabled> Telegram</label>
-              <label class="p0-field"><span>Токен бота</span><input id="p0-notify-token" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled></label><span id="p0-notify-token-hint" class="p0-note"></span>
+              <div class="p0-field">
+                <span>Токен бота</span>
+                <input id="p0-notify-token" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-token" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
+              </div><span id="p0-notify-token-hint" class="p0-note"></span>
               <label class="p0-field"><span>ID чата</span><input id="p0-notify-chat" class="input-field" data-p0-min-role="admin" disabled></label>
               <label class="p0-field"><span>Формат сообщения</span><select id="p0-notify-parse" class="input-field" data-p0-min-role="admin" disabled><option value="HTML" data-i18n-skip>HTML</option><option value="MarkdownV2" data-i18n-skip>MarkdownV2</option><option value="">Обычный текст</option></select></label>
               <label><input id="p0-notify-silent" type="checkbox" data-p0-min-role="admin" disabled> Без звука</label>
@@ -4684,6 +4701,24 @@
     // Status Polling
     let statusInFlight = false;
 
+    // Hidden tabs do not poll; returning to the page refreshes immediately.
+    function pageVisible() {
+      return !document.hidden;
+    }
+
+    function refreshAfterVisible() {
+      if (!pageVisible()) return;
+      updateStatus();
+      restartCountdownSync();
+      if (activeTab === 'status') fetchStatusLogs();
+      else if (activeTab === 'logs') fetchLogs();
+      else if (activeTab === 'chat') fetchChatFeed();
+      else if (activeTab === 'events') fetchEventsStatus();
+      else if (activeTab === 'fun') fetchFunStatus();
+      else if (activeTab === 'telemetry') fetchTelemetryStats();
+    }
+    document.addEventListener('visibilitychange', refreshAfterVisible);
+
     function setPowerControlsState(online) {
       const start = document.getElementById('btn-power-start');
       const stop = document.getElementById('btn-power-stop');
@@ -4978,7 +5013,7 @@
       if (badge) badge.innerText = phase;
     }
 
-    setInterval(updateStatus, 2000);
+    setInterval(() => { if (pageVisible()) updateStatus(); }, 2000);
     updateStatus();
 
     // Server Actions
@@ -5754,7 +5789,7 @@
             <td class="mod-name-cell"><strong data-i18n-skip style="color: #ffffff;">${escapeHtml(m.name)}</strong>${nameBadge}</td>
             <td>${escapeHtml(m.version || '—')}</td>
             <td style="color: #a1a1aa;">${escapeHtml(m.size_str)} ${m.size >= 200 * 1024 ** 2 ? '<span class="p0-kind">крупный</span>' : ''}</td>
-            <td style="color: var(--text-dim);">${m.mtime}</td>
+            <td style="color: var(--text-dim);">${escapeHtml(m.mtime)}</td>
             <td class="mods-status-cell">${statusCell}</td>
             <td class="mods-actions-cell">
               <div class="row-actions">
@@ -6070,7 +6105,7 @@
         return `
         <tr>
           <td><strong style="color: #ffffff;">${escapeHtml(item.name)}</strong></td>
-          <td style="color: #a1a1aa;">${item.size_str}</td>
+          <td style="color: #a1a1aa;">${escapeHtml(item.size_str)}</td>
           <td><span class="badge-mod-act">${escapeHtml(shownStatus)}</span></td>
         </tr>
       `;
@@ -6223,7 +6258,7 @@
           <tr>
             <td><strong data-i18n-skip style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
             <td ${purposes[p.name.toLowerCase()] ? '' : 'data-i18n-skip'} style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(purposes[p.name.toLowerCase()] || p.desc || 'Описание отсутствует')}</td>
-            <td style="color: #a1a1aa;">${p.size_str}</td>
+            <td style="color: #a1a1aa;">${escapeHtml(p.size_str)}</td>
             <td>${statusCell}</td>
             <td class="plugin-actions-cell">
               <div class="row-actions">
@@ -6925,6 +6960,7 @@
     }
 
     setInterval(() => {
+      if (!pageVisible()) return;
       if (document.getElementById('pane-logs').classList.contains('active')) fetchLogs();
       if (document.getElementById('pane-status').classList.contains('active')) fetchStatusLogs();
       if (document.getElementById('pane-chat').classList.contains('active')) fetchChatFeed();
@@ -8965,6 +9001,7 @@
     }
 
     setInterval(() => {
+      if (!pageVisible()) return;
       const pane = document.getElementById('pane-fun');
       if (pane && pane.classList.contains('active')) {
         fetchFunStatus();
@@ -8972,6 +9009,7 @@
     }, 3000);
 
     setInterval(() => {
+      if (!pageVisible()) return;
       const pane = document.getElementById('pane-events');
       if (pane && pane.classList.contains('active')) {
         fetchEventsStatus();
@@ -9252,6 +9290,7 @@
     }
 
     setInterval(() => {
+      if (!pageVisible()) return;
       const pane = document.getElementById('pane-telemetry');
       if (pane && pane.classList.contains('active')) {
         fetchTelemetryStats();
@@ -9291,7 +9330,7 @@
     if (restartCancelBtn) restartCancelBtn.addEventListener('click', function () { cancelRestartCountdown(this); });
     setInterval(restartCountdownTick, 1000);
     restartCountdownSync();
-    restartCountdownSyncTimer = setInterval(restartCountdownSync, 5000);
+    restartCountdownSyncTimer = setInterval(() => { if (pageVisible()) restartCountdownSync(); }, 5000);
     fetchStatusLogs();
     fetchMods();
   </script>
