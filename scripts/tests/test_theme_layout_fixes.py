@@ -67,7 +67,7 @@ class ThemeLayoutFixTests(unittest.TestCase):
     def test_sidebar_hides_native_scrollbar_and_fits_collapsed_rail(self):
         self.assertIn('.sidebar,\n    .sidebar-nav {\n      scrollbar-width: none;', self.index)
         self.assertIn('.sidebar::-webkit-scrollbar,\n    .sidebar-nav::-webkit-scrollbar {', self.index)
-        scrollbar_rule = self.index[self.index('.sidebar-nav::-webkit-scrollbar {'):]
+        scrollbar_rule = self.index[self.index.index('.sidebar-nav::-webkit-scrollbar {'):]
         self.assertIn('display: none;', scrollbar_rule[:160])
         self.assertIn('.sidebar.collapsed .nav-item { justify-content: center; padding: 10px 0; }', self.index)
         self.assertIn('.sidebar.collapsed .sidebar-nav { padding: 8px 0; }', self.index)
