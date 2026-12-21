@@ -5292,11 +5292,13 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                 local hasAsphalt = false
                 local rawDirt = false
                 local rawAsphalt = false
+                local maxDriv = 0
                 local neighborPos = nil
                 for linkId, link in pairs(node.links) do
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, nodeId, linkId, cg) then
                         hasDrivable = true
+                        if driv > maxDriv then maxDriv = driv end
                         -- Actual surface is kept separately for rally replies
                         -- (fallback roads may not be filtered by choice), while
                         -- dirt/asphalt below stay preference-filtered so normal
@@ -5318,8 +5320,8 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                 if usable then
                     local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                     local d = pos:distance(origin)
-                    local item = { pos = pos, dist = d, neighbor = neighborPos,
-                        dirt = hasDirt, asphalt = hasAsphalt,
+                    local item = { id = nodeId, pos = pos, dist = d, neighbor = neighborPos,
+                        maxDriv = maxDriv, dirt = hasDirt, asphalt = hasAsphalt,
                         rawDirt = rawDirt, rawAsphalt = rawAsphalt }
                     anyRoad[#anyRoad + 1] = item
                     if d >= minDist and d <= maxDist then
@@ -5398,6 +5400,145 @@ function M._pickRefine(items, origin, minAccept, skipHeading)
         if #ahead > 0 then usable = ahead end
     end
     return usable
+end
+
+-- Local straightness of a road node: turn at the node plus how far the road
+-- continues straight in both directions (up to 90 m each). A dead end or a
+-- junction is marked so a finish/start never lands in a yard or on a fork.
+M._roadStraightMetrics = function(nodeId, mapData, cg)
+    local nodes = mapData and mapData.nodes
+    local node = nodes and nodes[nodeId]
+    if not node or not node.pos or not node.links then return nil end
+    local function posOf(id)
+        local n = nodes[id]
+        if n and n.pos then return n.pos.x, n.pos.y, n.pos.z end
+        return nil
+    end
+    local x0, y0 = posOf(nodeId)
+    if not x0 then return nil end
+    local neighbors = {}
+    local maxDriv = 0
+    for nbId, link in pairs(node.links) do
+        local driv = tonumber(link and link.drivability) or 0
+        if driv >= 0.35 and M._isOpenRoadLink(link, nodeId, nbId, cg) then
+            local nb = nodes[nbId]
+            if nb and nb.pos and M._nodeAllowed(cg, nbId, nb) then
+                local dx, dy = nb.pos.x - x0, nb.pos.y - y0
+                local l = math.sqrt(dx * dx + dy * dy)
+                if l > 0.5 then
+                    neighbors[#neighbors + 1] = { id = nbId, dx = dx / l, dy = dy / l, len = l }
+                    if driv > maxDriv then maxDriv = driv end
+                end
+            end
+        end
+    end
+    if #neighbors < 2 then
+        return { degree = #neighbors, turn = 180, before = 0, after = 0,
+            total = 0, minSide = 0, maxDriv = maxDriv }
+    end
+    local cosLimit = math.cos(math.rad(12))
+    local function walk(first, ux, uy)
+        local total = first.len
+        local prevId, curId = nodeId, first.id
+        local steps = 0
+        while total < 90 and steps < 14 do
+            steps = steps + 1
+            local curNode = nodes[curId]
+            if not curNode or not curNode.pos or not curNode.links then break end
+            local cx, cy = posOf(curId)
+            local deg, bestNext, bestDot = 0, nil, nil
+            for nbId, link in pairs(curNode.links) do
+                local driv = tonumber(link and link.drivability) or 0
+                if driv >= 0.35 and M._isOpenRoadLink(link, curId, nbId, cg) then
+                    local nb = nodes[nbId]
+                    if nb and nb.pos and M._nodeAllowed(cg, nbId, nb) then
+                        deg = deg + 1
+                        if nbId ~= prevId then
+                            local vx, vy = nb.pos.x - cx, nb.pos.y - cy
+                            local vl = math.sqrt(vx * vx + vy * vy)
+                            if vl > 0.5 then
+                                local dot = (vx * ux + vy * uy) / vl
+                                if not bestDot or dot > bestDot then
+                                    bestDot, bestNext = dot, { id = nbId, len = vl }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if not bestNext or deg > 2 or bestDot < cosLimit then break end
+            total = total + bestNext.len
+            prevId, curId = curId, bestNext.id
+        end
+        return total
+    end
+    local best = nil
+    for i = 1, #neighbors do
+        for j = i + 1, #neighbors do
+            local a, b = neighbors[i], neighbors[j]
+            local dot = math.max(-1, math.min(1, a.dx * b.dx + a.dy * b.dy))
+            local turn = math.deg(math.acos(-dot))
+            local sideA = walk(a, a.dx, a.dy)
+            local sideB = walk(b, b.dx, b.dy)
+            local cand = { degree = #neighbors, turn = turn, before = sideA, after = sideB,
+                total = sideA + sideB, minSide = math.min(sideA, sideB), maxDriv = maxDriv }
+            if not best or (cand.turn * 10 - cand.total) < (best.turn * 10 - best.total) then
+                best = cand
+            end
+        end
+    end
+    return best
+end
+
+-- Lower is better. Straight main-road sections with long straight runs on both
+-- sides win; dead ends, junctions and short driveway links lose.
+M._finishRoadScore = function(item, mapData, cg)
+    if not item or item.id == nil then return nil end
+    local m = M._roadStraightMetrics(item.id, mapData, cg)
+    if not m then return nil end
+    local score = 0
+    if m.turn > 8 then score = score + (m.turn - 8) * 12 end
+    if m.minSide < 30 then score = score + (30 - m.minSide) * 8 end
+    if m.total < 90 then score = score + (90 - m.total) * 1.5 end
+    if m.degree == 1 then score = score + 450
+    elseif m.degree > 2 then score = score + 250 + (m.degree - 2) * 80 end
+    local driv = tonumber(item.maxDriv or m.maxDriv) or 0
+    if driv >= 0.75 then score = score - 12 end
+    return score
+end
+
+-- Shared finish/start pool ranking: keep the distance/heading pre-filter and
+-- prefer the straight cluster, falling back to the whole pool when the map
+-- exposes no usable geometry (sparse or synthetic graphs).
+M._pickStraightRoad = function(items, origin, skipHeading, mapData, cg)
+    local pool = M._pickRefine(items, origin, 150, skipHeading)
+    if #pool <= 1 then return pool end
+    mapData = mapData or (map and map.getMap and map.getMap() or nil)
+    cg = cg or (M._blockedGraph and M._blockedGraph() or nil)
+    local scored, known = {}, false
+    for i = 1, #pool do
+        local item = pool[i]
+        local score = M._finishRoadScore(item, mapData, cg)
+        if score ~= nil then known = true end
+        scored[#scored + 1] = { item = item, score = score }
+    end
+    if not known then return pool end
+    for i = 1, #scored do
+        if scored[i].score == nil then scored[i].score = 1e6 end
+    end
+    table.sort(scored, function(a, b)
+        if math.abs(a.score - b.score) > 1e-6 then return a.score < b.score end
+        local ad, bd = a.item.dist or 0, b.item.dist or 0
+        if ad ~= bd then return ad < bd end
+        return tostring(a.item.id or "") < tostring(b.item.id or "")
+    end)
+    local best = scored[1].score
+    local out = {}
+    for i = 1, #scored do
+        if scored[i].score <= best + 25 then out[#out + 1] = scored[i].item end
+    end
+    if #out == 0 then return pool end
+    return out
 end
 
 -- Last-resort road search: nearest map nodes, ignoring the distance window and
@@ -5744,13 +5885,21 @@ local function onPickRandomFinish(rawData)
 
         -- Ask for the strict distance window first, then relax. The relaxed
         -- collectors keep their old behaviour (>=250 m ring, then anything).
+        -- POIs are kept only for the explicit legacy "poi" mode: in a normal
+        -- race a SpawnSphere label (house, yard, farm) must never win over a
+        -- straight road section.
         local poiNote, roadNote = "window", "window"
-        local pois = collectPoiCandidates(origin, minDist, maxDist, true, true)
-        if #pois == 0 then
-            pois = collectPoiCandidates(origin, minDist, maxDist, false, true)
-            poiNote = "relaxed"
+        local pois = {}
+        if mode == "poi" then
+            pois = collectPoiCandidates(origin, minDist, maxDist, true, true)
+            if #pois == 0 then
+                pois = collectPoiCandidates(origin, minDist, maxDist, false, true)
+                poiNote = "relaxed"
+            end
+            if #pois == 0 then poiNote = "none" end
+        else
+            poiNote = "off"
         end
-        if #pois == 0 then poiNote = "none" end
         local surfaceWanted = wantDirt or wantAsphalt
         local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt)
         if #roads == 0 and surfaceWanted then
@@ -5771,8 +5920,11 @@ local function onPickRandomFinish(rawData)
         end
         if #roads == 0 then roadNote = "none" end
 
-        local function takeFrom(list)
-            local pool = M._pickRefine(list, origin, 150)
+        local mapData = map and map.getMap and map.getMap() or nil
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        local function takeFrom(list, straight)
+            local pool = straight and M._pickStraightRoad(list, origin, false, mapData, cg)
+                or M._pickRefine(list, origin, 150)
             if #pool == 0 then return nil end
             return pool[math.random(1, #pool)]
         end
@@ -5780,21 +5932,14 @@ local function onPickRandomFinish(rawData)
         local pick, kind = nil, nil
         if mode == "poi" then
             pick = takeFrom(pois); kind = "poi"
-            if not pick then pick = takeFrom(roads); kind = "road" end
-        elseif mode == "road" then
-            pick = takeFrom(roads); kind = "road"
-            if not pick then pick = takeFrom(pois); kind = "poi" end
+            if not pick then pick = takeFrom(roads, true); kind = "road" end
         else
-            local poolPoi = M._pickRefine(pois, origin, 150)
-            local poolRoad = M._pickRefine(roads, origin, 150)
-            if surfaceWanted and #poolRoad > 0 then
-                pick, kind = poolRoad[math.random(1, #poolRoad)], "road"
-            elseif #poolPoi >= 2 and (#poolRoad == 0 or math.random(1, 2) == 1) then
-                pick, kind = poolPoi[math.random(1, #poolPoi)], "poi"
-            elseif #poolRoad > 0 then
-                pick, kind = poolRoad[math.random(1, #poolRoad)], "road"
-            elseif #poolPoi > 0 then
-                pick, kind = poolPoi[math.random(1, #poolPoi)], "poi"
+            pick = takeFrom(roads, true); kind = "road"
+            if not pick then
+                local fallbackPoi = collectPoiCandidates(origin, minDist, maxDist, false, true)
+                if #fallbackPoi > 0 then
+                    pick = takeFrom(fallbackPoi); kind = "poi"
+                end
             end
         end
 
@@ -5935,7 +6080,9 @@ local function onPickRandomStart(rawData)
         if #roads == 0 then note = "none" end
 
         local pick, kind = nil, nil
-        local roadPool = M._pickRefine(roads, fPos, 150, true)
+        local startMap = map and map.getMap and map.getMap() or nil
+        local startCg = M._blockedGraph and M._blockedGraph() or nil
+        local roadPool = M._pickStraightRoad(roads, fPos, true, startMap, startCg)
         if #roadPool > 0 then
             pick, kind = roadPool[math.random(1, #roadPool)], "road"
         else

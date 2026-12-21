@@ -238,7 +238,7 @@ Any player in the waiting state or after the finish can press "Propose race" in 
 
 The vote runs 20 seconds. The threshold is a majority of online players, but not fewer than two votes. A vote can be changed. If the threshold is reached, a race of the chosen type starts immediately (for random — as before, with a random finish and start). If time runs out and there are more "yes" than "no" votes, the race also starts; otherwise the proposal is cancelled.
 
-Drag and rally pick their own road: drag finds a straight with runoff, rally picks the surface and a stage. For sprint, derby, ring and heat the server requests a random finish; a ring starts at the finish line. If no suitable road is found, the race is cancelled with a chat message.
+Drag and rally pick their own road: drag finds a straight with runoff, rally picks the surface and a stage. For sprint, derby, ring and heat the server requests a random finish; a ring starts at the finish line. The random finish (`/randomfinish`, race proposal) is chosen on the road graph on a straight section: POI labels such as a house or a yard are ignored, while junctions, dead ends and short curved driveways lose to a long straight. If no suitable road is found, the race is cancelled with a chat message.
 
 No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race, duel or potato the proposal is rejected.
 

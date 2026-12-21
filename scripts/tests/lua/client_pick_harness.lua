@@ -342,6 +342,68 @@ parts = split(pos and pos.data)
 report("finish_sky_poi_rejected", ok and pos.data ~= "NONE"
   and tostring(parts[4]):find("случайная дорога", 1, true) ~= nil, pos and pos.data)
 
+-- 8d. Auto finish prefers a straight main road: a POI in a yard, a dead end
+-- and a curved driveway must not win over the straight section.
+reset()
+vehicle = makeVehicle(0, 0, 0, 0, 1)
+for i, y in ipairs({ 1000, 1100, 1200, 1300 }) do
+  addNode(100 + i, 0, y, 0, {})
+end
+for i = 1, 3 do
+  link(100 + i, 101 + i, 1.0)
+  link(101 + i, 100 + i, 1.0)
+end
+local curvePts = {
+  { 300, 1000 }, { 330, 1040 }, { 370, 1070 }, { 420, 1080 }, { 480, 1075 },
+}
+for i, p in ipairs(curvePts) do addNode(200 + i, p[1], p[2], 0, {}) end
+for i = 1, #curvePts - 1 do
+  link(200 + i, 201 + i, 1.0)
+  link(201 + i, 200 + i, 1.0)
+end
+-- A short dead-end driveway near the road and two yard POIs.
+addNode(301, 60, 900, 0, {})
+addNode(302, 60, 960, 0, {})
+link(301, 302, 1.0)
+link(302, 301, 1.0)
+spawns["house"] = { name = "Дом", x = 0, y = 1250, z = 0 }
+spawns["yard"] = { name = "Двор", x = 10, y = 1150, z = 0 }
+ok = pickFinish("auto|700|3200")
+pos = lastSent()
+parts = split(pos and pos.data)
+local pickX, pickY = tonumber(parts[1]), tonumber(parts[2])
+report("finish_auto_prefers_straight_road",
+  ok and pos and pos.name == "ke_send_pos" and pickX == 0
+    and (pickY == 1100 or pickY == 1200),
+  pos and pos.data)
+report("finish_auto_ignores_poi_yard",
+  ok and pos and pos.data ~= "NONE"
+    and tostring(parts[4]):find("место:", 1, true) == nil,
+  pos and pos.data)
+
+-- 8e. Random start uses the same straight-road ranking.
+reset()
+for i, y in ipairs({ 2200, 2300, 2400, 2500 }) do
+  addNode(400 + i, 0, y, 0, {})
+end
+for i = 1, 3 do
+  link(400 + i, 401 + i, 1.0)
+  link(401 + i, 400 + i, 1.0)
+end
+for i, p in ipairs(curvePts) do addNode(500 + i, p[1] + 100, p[2] + 1200, 0, {}) end
+for i = 1, #curvePts - 1 do
+  link(500 + i, 501 + i, 1.0)
+  link(501 + i, 500 + i, 1.0)
+end
+ok = pickStart("0|1000|0|1000|4000")
+pos = lastSent()
+parts = split(pos and pos.data)
+local startX, startY = tonumber(parts[1]), tonumber(parts[2])
+report("start_picker_prefers_straight_road",
+  ok and pos and pos.name == "ke_send_start" and startX == 0
+    and (startY == 2300 or startY == 2400),
+  pos and pos.data)
+
 -- 8c. A finish left over from another map hovers far above the road; the race
 -- point is moved onto the nearest drivable node, not left in the air.
 reset()
