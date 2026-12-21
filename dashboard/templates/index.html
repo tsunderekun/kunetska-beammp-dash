@@ -4234,61 +4234,146 @@
           <div class="card-title"><span>Уведомления</span></div>
           <p class="p0-note">Пустые поля URL, секрета и токена сохраняют прежние значения.</p>
           <form id="p0-notify-form" class="p0-notify-form">
-            <label><input id="p0-notify-enabled" type="checkbox" data-p0-min-role="admin" disabled> Включить уведомления</label>
-            <label class="p0-field"><span>Язык уведомлений</span><select id="p0-notify-language" class="input-field" data-p0-min-role="admin" disabled><option value="en" data-i18n-skip>English</option><option value="ru" data-i18n-skip>Русский</option><option value="de" data-i18n-skip>Deutsch</option><option value="es" data-i18n-skip>Español</option><option value="pt-br" data-i18n-skip>Português (BR)</option><option value="fr" data-i18n-skip>Français</option><option value="pl" data-i18n-skip>Polski</option></select></label>
-            <div class="p0-field">
-              <span>Прокси</span>
-              <input id="p0-notify-proxy" class="input-field" placeholder="http://, https://, socks5://, socks5h://" data-i18n-skip data-p0-min-role="admin" disabled>
-              <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-proxy" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
-            </div>
-            <div id="p0-notify-generic" class="p0-notify-fields">
-              <label><input id="p0-notify-generic-enabled" type="checkbox" data-p0-min-role="admin" disabled> Generic webhook</label>
-              <div class="p0-field">
-                <span>URL вебхука</span>
-                <input id="p0-notify-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
-                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-url" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
+            <section class="p0-notify-group p0-notify-core" aria-labelledby="p0-notify-core-title">
+              <label class="p0-notify-switch">
+                <input id="p0-notify-enabled" type="checkbox" data-p0-min-role="admin" disabled>
+                <span id="p0-notify-core-title" class="p0-notify-group-title">Включить уведомления</span>
+              </label>
+              <div class="p0-notify-grid p0-notify-grid--core">
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-language">Язык уведомлений</label>
+                  <select id="p0-notify-language" class="input-field" data-p0-min-role="admin" disabled><option value="en" data-i18n-skip>English</option><option value="ru" data-i18n-skip>Русский</option><option value="de" data-i18n-skip>Deutsch</option><option value="es" data-i18n-skip>Español</option><option value="pt-br" data-i18n-skip>Português (BR)</option><option value="fr" data-i18n-skip>Français</option><option value="pl" data-i18n-skip>Polski</option></select>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-proxy">Прокси</label>
+                  <input id="p0-notify-proxy" class="input-field" placeholder="http://, https://, socks5://, socks5h://" data-i18n-skip data-p0-min-role="admin" disabled>
+                  <div class="p0-notify-field-meta">
+                    <label class="p0-notify-check"><input id="p0-notify-clear-proxy" type="checkbox" data-p0-min-role="admin" disabled><span>Очистить</span></label>
+                  </div>
+                </div>
               </div>
-              <span id="p0-notify-url-hint" class="p0-note" data-i18n-skip></span>
-              <div class="p0-field">
-                <span>Секрет HMAC</span>
-                <input id="p0-notify-secret" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
-                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-secret" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
-              </div><span id="p0-notify-secret-hint" class="p0-note"></span>
-            </div>
-            <div id="p0-notify-discord" class="p0-notify-fields">
-              <label><input id="p0-notify-discord-enabled" type="checkbox" data-p0-min-role="admin" disabled> Discord</label>
-              <div class="p0-field">
-                <span>URL вебхука Discord</span>
-                <input id="p0-notify-discord-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
-                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-discord-url" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
-              </div><span id="p0-notify-discord-url-hint" class="p0-note" data-i18n-skip></span>
-              <label class="p0-field"><span>Имя Discord</span><input id="p0-notify-username" class="input-field" data-p0-min-role="admin" disabled></label>
-              <label class="p0-field"><span>URL аватара</span><input id="p0-notify-avatar" class="input-field" data-p0-min-role="admin" disabled></label>
-              <label class="p0-field"><span>ID темы</span><input id="p0-notify-thread" class="input-field" data-p0-min-role="admin" disabled></label>
-            </div>
-            <div id="p0-notify-telegram" class="p0-notify-fields">
-              <label><input id="p0-notify-telegram-enabled" type="checkbox" data-p0-min-role="admin" disabled> Telegram</label>
-              <div class="p0-field">
-                <span>Токен бота</span>
-                <input id="p0-notify-token" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
-                <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-muted);"><input id="p0-notify-clear-token" type="checkbox" data-p0-min-role="admin" disabled> Очистить</label>
-              </div><span id="p0-notify-token-hint" class="p0-note"></span>
-              <label class="p0-field"><span>ID чата</span><input id="p0-notify-chat" class="input-field" data-p0-min-role="admin" disabled></label>
-              <label class="p0-field"><span>Формат сообщения</span><select id="p0-notify-parse" class="input-field" data-p0-min-role="admin" disabled><option value="HTML" data-i18n-skip>HTML</option><option value="MarkdownV2" data-i18n-skip>MarkdownV2</option><option value="">Обычный текст</option></select></label>
-              <label><input id="p0-notify-silent" type="checkbox" data-p0-min-role="admin" disabled> Без звука</label>
-              <label><input id="p0-notify-preview" type="checkbox" data-p0-min-role="admin" disabled> Отключить предпросмотр ссылок</label>
-            </div>
-            <label class="p0-field"><span>Таймаут (сек)</span><input id="p0-notify-timeout" type="number" min="1" step="1" class="input-field" data-p0-min-role="admin" disabled></label>
-            <label class="p0-field"><span>Минимальный интервал (сек)</span><input id="p0-notify-interval" type="number" min="0" step="any" class="input-field" data-p0-min-role="admin" disabled></label>
-            <label class="p0-field"><span>Дайджест игроков (сек)</span><input id="p0-notify-digest" type="number" min="0" max="3600" value="0" class="input-field" aria-describedby="p0-notify-digest-hint" data-p0-min-role="admin" disabled><small id="p0-notify-digest-hint" class="p0-note">0 — сразу, 300 — дайджест 5 минут</small></label>
-            <label class="p0-field"><span>Дедупликация крашей (сек)</span><input id="p0-notify-crash-dedup" type="number" min="0" max="86400" value="0" class="input-field" aria-describedby="p0-notify-crash-dedup-hint" data-p0-min-role="admin" disabled><small id="p0-notify-crash-dedup-hint" class="p0-note">подавлять повторные краши</small></label>
-            <fieldset class="p0-notify-events"><legend>События</legend>
-              <label><input type="checkbox" data-notify-event="player.kick" data-p0-min-role="admin" disabled> Кик игрока</label>
-              <label><input type="checkbox" data-notify-event="player.ban" data-p0-min-role="admin" disabled> Бан игрока</label>
-              <label><input type="checkbox" data-notify-event="player.mute" data-p0-min-role="admin" disabled> Мут игрока</label>
-              <label><input type="checkbox" data-notify-event="player.unban" data-p0-min-role="admin" disabled> Снятие бана</label>
-              <label><input type="checkbox" data-notify-event="player.unmute" data-p0-min-role="admin" disabled> Снятие мута</label>
-              <label><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.start</span></label><label><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.stop</span></label><label><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.restart</span></label><label><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.crash</span></label><label><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.join</span></label><label><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.leave</span></label><label><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.start</span></label><label><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.finish</span></label><label><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> <span data-i18n-skip>backup</span></label><label><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> <span data-i18n-skip>incident</span></label>
+            </section>
+            <section id="p0-notify-generic" class="p0-notify-group p0-notify-fields" aria-labelledby="p0-notify-generic-title">
+              <label class="p0-notify-switch">
+                <input id="p0-notify-generic-enabled" type="checkbox" data-p0-min-role="admin" disabled>
+                <span id="p0-notify-generic-title" class="p0-notify-group-title">Generic webhook</span>
+              </label>
+              <div class="p0-notify-grid p0-notify-grid--two">
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-url">URL вебхука</label>
+                  <input id="p0-notify-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                  <div class="p0-notify-field-meta">
+                    <label class="p0-notify-check"><input id="p0-notify-clear-url" type="checkbox" data-p0-min-role="admin" disabled><span>Очистить</span></label>
+                    <span id="p0-notify-url-hint" class="p0-note p0-notify-hint" data-i18n-skip></span>
+                  </div>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-secret">Секрет HMAC</label>
+                  <input id="p0-notify-secret" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                  <div class="p0-notify-field-meta">
+                    <label class="p0-notify-check"><input id="p0-notify-clear-secret" type="checkbox" data-p0-min-role="admin" disabled><span>Очистить</span></label>
+                    <span id="p0-notify-secret-hint" class="p0-note p0-notify-hint"></span>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section id="p0-notify-discord" class="p0-notify-group p0-notify-fields" aria-labelledby="p0-notify-discord-title">
+              <label class="p0-notify-switch">
+                <input id="p0-notify-discord-enabled" type="checkbox" data-p0-min-role="admin" disabled>
+                <span id="p0-notify-discord-title" class="p0-notify-group-title">Discord</span>
+              </label>
+              <div class="p0-notify-grid p0-notify-grid--three">
+                <div class="p0-field p0-notify-span-all">
+                  <label class="p0-field-label" for="p0-notify-discord-url">URL вебхука Discord</label>
+                  <input id="p0-notify-discord-url" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                  <div class="p0-notify-field-meta">
+                    <label class="p0-notify-check"><input id="p0-notify-clear-discord-url" type="checkbox" data-p0-min-role="admin" disabled><span>Очистить</span></label>
+                    <span id="p0-notify-discord-url-hint" class="p0-note p0-notify-hint" data-i18n-skip></span>
+                  </div>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-username">Имя Discord</label>
+                  <input id="p0-notify-username" class="input-field" data-p0-min-role="admin" disabled>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-avatar">URL аватара</label>
+                  <input id="p0-notify-avatar" class="input-field" data-p0-min-role="admin" disabled>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-thread">ID темы</label>
+                  <input id="p0-notify-thread" class="input-field" data-p0-min-role="admin" disabled>
+                </div>
+              </div>
+            </section>
+            <section id="p0-notify-telegram" class="p0-notify-group p0-notify-fields" aria-labelledby="p0-notify-telegram-title">
+              <label class="p0-notify-switch">
+                <input id="p0-notify-telegram-enabled" type="checkbox" data-p0-min-role="admin" disabled>
+                <span id="p0-notify-telegram-title" class="p0-notify-group-title">Telegram</span>
+              </label>
+              <div class="p0-notify-grid p0-notify-grid--two">
+                <div class="p0-field p0-notify-span-all">
+                  <label class="p0-field-label" for="p0-notify-token">Токен бота</label>
+                  <input id="p0-notify-token" type="password" autocomplete="new-password" class="input-field" data-p0-min-role="admin" disabled>
+                  <div class="p0-notify-field-meta">
+                    <label class="p0-notify-check"><input id="p0-notify-clear-token" type="checkbox" data-p0-min-role="admin" disabled><span>Очистить</span></label>
+                    <span id="p0-notify-token-hint" class="p0-note p0-notify-hint"></span>
+                  </div>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-chat">ID чата</label>
+                  <input id="p0-notify-chat" class="input-field" data-p0-min-role="admin" disabled>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-parse">Формат сообщения</label>
+                  <select id="p0-notify-parse" class="input-field" data-p0-min-role="admin" disabled><option value="HTML" data-i18n-skip>HTML</option><option value="MarkdownV2" data-i18n-skip>MarkdownV2</option><option value="">Обычный текст</option></select>
+                </div>
+                <div class="p0-notify-options p0-notify-span-all">
+                  <label class="p0-notify-option"><input id="p0-notify-silent" type="checkbox" data-p0-min-role="admin" disabled><span>Без звука</span></label>
+                  <label class="p0-notify-option"><input id="p0-notify-preview" type="checkbox" data-p0-min-role="admin" disabled><span>Отключить предпросмотр ссылок</span></label>
+                </div>
+              </div>
+            </section>
+            <section class="p0-notify-group p0-notify-timings" aria-label="Тайминги уведомлений">
+              <div class="p0-notify-grid p0-notify-grid--timings">
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-timeout">Таймаут (сек)</label>
+                  <input id="p0-notify-timeout" type="number" min="1" step="1" class="input-field" data-p0-min-role="admin" disabled>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-interval">Минимальный интервал (сек)</label>
+                  <input id="p0-notify-interval" type="number" min="0" step="any" class="input-field" data-p0-min-role="admin" disabled>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-digest">Дайджест игроков (сек)</label>
+                  <input id="p0-notify-digest" type="number" min="0" max="3600" value="0" class="input-field" aria-describedby="p0-notify-digest-hint" data-p0-min-role="admin" disabled>
+                  <small id="p0-notify-digest-hint" class="p0-note">0 — сразу, 300 — дайджест 5 минут</small>
+                </div>
+                <div class="p0-field">
+                  <label class="p0-field-label" for="p0-notify-crash-dedup">Дедупликация крашей (сек)</label>
+                  <input id="p0-notify-crash-dedup" type="number" min="0" max="86400" value="0" class="input-field" aria-describedby="p0-notify-crash-dedup-hint" data-p0-min-role="admin" disabled>
+                  <small id="p0-notify-crash-dedup-hint" class="p0-note">подавлять повторные краши</small>
+                </div>
+              </div>
+            </section>
+            <fieldset class="p0-notify-events">
+              <legend class="p0-notify-events-title">События</legend>
+              <div class="p0-notify-events-grid">
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.kick" data-p0-min-role="admin" disabled> Кик игрока</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.ban" data-p0-min-role="admin" disabled> Бан игрока</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.mute" data-p0-min-role="admin" disabled> Мут игрока</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unban" data-p0-min-role="admin" disabled> Снятие бана</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unmute" data-p0-min-role="admin" disabled> Снятие мута</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.start</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.stop</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.restart</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.crash</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.join</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.leave</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.start</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.finish</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> <span data-i18n-skip>backup</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> <span data-i18n-skip>incident</span></label>
+              </div>
             </fieldset>
             <p class="p0-note p0-notify-events-note">Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.</p>
             <div class="p0-toolbar"><button id="p0-notify-save" type="submit" class="btn btn-primary btn-sm" data-p0-min-role="admin" disabled>Сохранить</button><button id="p0-notify-test" type="button" class="btn btn-sm" data-p0-min-role="admin" disabled>Проверить</button></div>
