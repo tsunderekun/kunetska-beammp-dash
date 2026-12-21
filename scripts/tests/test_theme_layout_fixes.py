@@ -78,6 +78,10 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('.sidebar.collapsed .nav-item { justify-content: center; padding: 10px 0; }', self.index)
         self.assertIn('.sidebar.collapsed .sidebar-nav { padding: 8px 0; }', self.index)
 
+    def test_updates_strip_centres_text_chip_and_button(self):
+        self.assertIn('.p0-inline-form.mods-updates {\n  align-items: center;', self.p0)
+        self.assertIn('.p0-inline-form.mods-updates > * {\n  align-self: center;', self.p0)
+
     def test_status_and_metrics_adapt_on_small_laptops(self):
         self.assertIn('@media (max-width: 1200px) and (min-width: 901px)', self.index)
         self.assertIn('.status-rail { grid-template-columns: 1fr; }', self.index)

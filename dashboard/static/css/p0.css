@@ -64,6 +64,15 @@
   display: none;
 }
 
+/* The updates strip mixes plain text, a chip and a small button: centre every
+   item so their baselines/heights do not sit at different levels. */
+.p0-inline-form.mods-updates {
+  align-items: center;
+}
+.p0-inline-form.mods-updates > * {
+  align-self: center;
+}
+
 .p0-field {
   display: flex;
   flex-direction: column;
