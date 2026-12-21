@@ -36,6 +36,8 @@ Race rules include the mod language: English by default, Russian can be switched
 
 The dashboard interface language is chosen on the "System and access" tab in the "Interface" card (EN/RU/DE/ES/PT-BR/FR/PL); the sidebar no longer has a switcher.
 
+The same card chooses the visual theme: Graphite by default, the colour schemes Ocean, Emerald, Motorsport and Violet, and the full Liquid Glass and Material You 3 themes. The choice is stored in `localStorage` (`kunetska_theme`) and applied before first paint on both the login page and the dashboard. Themes change only palette, radii, shadows and glass; logic and APIs do not depend on the theme.
+
 ### Players and moderation
 
 The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason, ban, mute for a number of minutes or permanently, and lift a ban or mute; `admin` can also add to the whitelist. The IP is returned only to `admin`.

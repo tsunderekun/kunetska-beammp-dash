@@ -1,0 +1,527 @@
+"""Theme system checks: tokens, radii, boot script, selector, i18n, contrast.
+
+Offline file checks only. Browser behaviour (no flash, glass blur, M3 state
+layers, screenshots) was verified with Playwright during development.
+"""
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
+LOGIN_HTML = ROOT / 'dashboard' / 'templates' / 'login.html'
+TOKENS_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'tokens.css'
+P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
+P0_JS = ROOT / 'dashboard' / 'static' / 'js' / 'p0.js'
+I18N_DIR = ROOT / 'dashboard' / 'static' / 'i18n'
+
+THEMES = ('graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material')
+SCHEMES = ('ocean', 'emerald', 'motorsport', 'violet')
+FULL_THEMES = ('liquid-glass', 'material')
+LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
+THEME_I18N_KEYS = ('Тема оформления', 'Графит', 'Океан', 'Изумруд', 'Мотоспорт',
+                   'Фиолетовая', 'Liquid Glass', 'Material You 3')
+GRAPHITE_LEGACY = {
+    '--bg': '#0b0c0f', '--sidebar-bg': '#111317', '--card-bg': '#15171d',
+    '--card-inner': '#101116', '--card-border': '#242731', '--card-border-light': '#2f3340',
+    '--surface-hover': '#1c1e26', '--surface-active': '#242732',
+    '--accent': '#3b82f6', '--accent-hover': '#2563eb',
+    '--text': '#f4f4f6', '--text-muted': '#9a9eac', '--text-dim': '#8a919e',
+    '--success': '#22c55e', '--danger': '#ef4444', '--warning': '#f59e0b',
+}
+GRAPHITE_RC = {
+    '--rc-bg': '#090a0c', '--rc-surface-1': '#101216', '--rc-surface-2': '#15181d',
+    '--rc-accent': '#ffb020', '--rc-text': '#f3f4f6', '--rc-radius': '0px',
+}
+
+
+def read(path):
+    return Path(path).read_text(encoding='utf-8')
+
+
+def inline_style(html):
+    return html.split('<style>', 1)[1].split('</style>', 1)[0]
+
+
+def head_html(html):
+    return html.split('</head>', 1)[0]
+
+
+def first_block(css, selector):
+    idx = css.find(selector)
+    if idx < 0:
+        return ''
+    brace = css.find('{', idx)
+    if brace < 0:
+        return ''
+    depth = 0
+    for pos in range(brace, len(css)):
+        if css[pos] == '{':
+            depth += 1
+        elif css[pos] == '}':
+            depth -= 1
+            if depth == 0:
+                return css[brace + 1:pos]
+    return ''
+
+
+def all_blocks(css, selector):
+    blocks = []
+    start = 0
+    while True:
+        idx = css.find(selector, start)
+        if idx < 0:
+            break
+        brace = css.find('{', idx)
+        if brace < 0:
+            break
+        depth = 0
+        for pos in range(brace, len(css)):
+            if css[pos] == '{':
+                depth += 1
+            elif css[pos] == '}':
+                depth -= 1
+                if depth == 0:
+                    blocks.append(css[brace + 1:pos])
+                    start = pos + 1
+                    break
+        else:
+            break
+    return blocks
+
+
+def block_after(css, marker):
+    idx = css.find(marker)
+    if idx < 0:
+        return ''
+    brace = css.find('{', idx)
+    if brace < 0:
+        return ''
+    depth = 0
+    for pos in range(brace, len(css)):
+        if css[pos] == '{':
+            depth += 1
+        elif css[pos] == '}':
+            depth -= 1
+            if depth == 0:
+                return css[brace + 1:pos]
+    return ''
+
+
+def declarations(block):
+    out = {}
+    for name, value in re.findall(r'(--[a-z0-9-]+)\s*:\s*([^;]+);', block):
+        out[name] = value.strip()
+    return out
+
+
+def parse_theme_tokens():
+    tokens_css = read(TOKENS_CSS)
+    index_html = read(INDEX_HTML)
+    root = {}
+    for block in all_blocks(tokens_css, ':root'):
+        root.update(declarations(block))
+    root.update(declarations(first_block(inline_style(index_html), ':root')))
+    themes = {}
+    for theme in THEMES:
+        data = dict(root)
+        if theme != 'graphite':
+            block = first_block(tokens_css, 'html[data-theme="%s"] {' % theme)
+            data.update(declarations(block))
+        themes[theme] = data
+    return themes
+
+
+def _resolve(tokens, name, depth=0):
+    if depth > 8:
+        return None
+    value = tokens.get(name)
+    if value is None:
+        return None
+    match = re.fullmatch(r'var\((--[a-z0-9-]+)\)', value.strip())
+    if match:
+        return _resolve(tokens, match.group(1), depth + 1)
+    return value
+
+
+def parse_color(tokens, name):
+    value = _resolve(tokens, name)
+    if value is None:
+        return None
+    value = value.strip()
+    match = re.match(r'rgba\(var\((--[a-z0-9-]+)\),\s*([\d.]+)\)', value)
+    if match:
+        rgb = _resolve(tokens, match.group(1))
+        if not rgb:
+            return None
+        parts = [int(part) for part in rgb.split(',')]
+        return (parts[0], parts[1], parts[2], float(match.group(2)))
+    if value.startswith('#'):
+        raw = value[1:]
+        if len(raw) == 3:
+            raw = ''.join(ch * 2 for ch in raw)
+        return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16), 1.0)
+    match = re.match(r'rgba?\(([^)]+)\)', value)
+    if match:
+        parts = [float(x) for x in re.split(r'[,\s/]+', match.group(1).strip()) if x]
+        return (parts[0], parts[1], parts[2], parts[3] if len(parts) > 3 else 1.0)
+    return None
+
+
+def composite(fg, bg):
+    alpha = fg[3] + bg[3] * (1 - fg[3])
+    if alpha <= 0:
+        return (0.0, 0.0, 0.0, 0.0)
+    return tuple(
+        (fg[i] * fg[3] + bg[i] * bg[3] * (1 - fg[3])) / alpha for i in range(3)
+    ) + (alpha,)
+
+
+def luminance(color):
+    def channel(value):
+        value /= 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+    return 0.2126 * channel(color[0]) + 0.7152 * channel(color[1]) + 0.0722 * channel(color[2])
+
+
+def contrast(first, second):
+    a, b = luminance(first), luminance(second)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def effective_surface(tokens, theme, surface_name):
+    surface = parse_color(tokens, surface_name)
+    if theme != 'liquid-glass' or surface[3] >= 1:
+        return composite(surface, (0, 0, 0, 1))
+    # Worst case: the brightest aurora stop over the base background, then glass.
+    base = parse_color(tokens, '--bg')
+    blob = composite((56, 189, 248, 0.32), base)
+    return composite(surface, blob)
+
+
+class ThemeStructureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.index = read(INDEX_HTML)
+        cls.login = read(LOGIN_HTML)
+        cls.tokens = read(TOKENS_CSS)
+        cls.p0 = read(P0_CSS)
+        cls.style = inline_style(cls.index)
+
+    def test_default_theme_is_graphite_and_keeps_original_tokens(self):
+        self.assertIn('<html lang="ru" data-theme="graphite">', self.index)
+        self.assertIn('<html lang="ru" data-theme="graphite">', self.login)
+        root = declarations(first_block(self.style, ':root'))
+        for name, value in GRAPHITE_LEGACY.items():
+            self.assertEqual(value, root.get(name), name)
+        login_root = declarations(first_block(inline_style(self.login), ':root'))
+        for name in ('--bg', '--sidebar-bg', '--card-bg', '--card-inner',
+                     '--card-border', '--card-border-light', '--text-dim'):
+            self.assertEqual(root[name], login_root.get(name), name)
+        tokens_root = {}
+        for block in all_blocks(self.tokens, ':root'):
+            tokens_root.update(declarations(block))
+        for name, value in GRAPHITE_RC.items():
+            self.assertEqual(value, tokens_root.get(name), name)
+        for name in ('--rc-bg', '--rc-surface-1', '--rc-surface-2', '--rc-accent', '--rc-text'):
+            self.assertEqual(GRAPHITE_RC[name], tokens_root.get(name), name)
+        # No theme block may override graphite.
+        self.assertNotIn('html[data-theme="graphite"] {', self.tokens)
+
+    def test_every_theme_has_a_token_block(self):
+        required = ('--bg', '--sidebar-bg', '--card-bg', '--card-inner', '--card-border',
+                    '--accent', '--action-bg', '--action-text', '--text', '--text-muted',
+                    '--text-dim', '--success-text', '--danger-text', '--warning-text',
+                    '--focus-outline', '--rc-bg', '--rc-surface-2', '--rc-accent', '--rc-text')
+        for theme in SCHEMES + FULL_THEMES:
+            with self.subTest(theme=theme):
+                block = first_block(self.tokens, 'html[data-theme="%s"] {' % theme)
+                self.assertTrue(block, theme)
+                data = declarations(block)
+                for name in required:
+                    self.assertIn(name, data, '%s missing %s' % (theme, name))
+                self.assertIn('color-scheme: dark;', block)
+
+    def test_no_global_radius_important_reset(self):
+        for name, text in (('index', self.index), ('login', self.login),
+                           ('tokens', self.tokens), ('p0', self.p0)):
+            with self.subTest(file=name):
+                self.assertNotRegex(text, r'border-radius\s*:\s*0\s*!important')
+        reset = first_block(self.style, '* {')
+        self.assertNotIn('border-radius', reset)
+        self.assertIn('box-sizing: border-box;', reset)
+        login_reset = first_block(inline_style(self.login), '* {')
+        self.assertNotIn('border-radius', login_reset)
+
+    def test_radius_tokens_and_radius_layer(self):
+        tokens_root = {}
+        for block in all_blocks(self.tokens, ':root'):
+            tokens_root.update(declarations(block))
+        for name in ('--radius-sm', '--radius-md', '--radius-lg', '--radius-xl', '--radius-pill',
+                     '--radius-button', '--radius-chip', '--radius-card', '--radius-panel',
+                     '--radius-modal', '--radius-input', '--radius-nav', '--radius-toast'):
+            self.assertEqual('0px', tokens_root.get(name), name)
+        for theme in SCHEMES:
+            block = first_block(self.tokens, 'html[data-theme="%s"] {' % theme)
+            data = declarations(block)
+            for name, value in data.items():
+                if name.startswith('--radius-'):
+                    self.assertEqual('0px', value, '%s %s' % (theme, name))
+        glass = declarations(first_block(self.tokens, 'html[data-theme="liquid-glass"] {'))
+        material = declarations(first_block(self.tokens, 'html[data-theme="material"] {'))
+        for data, expected in ((glass, {'--radius-sm': '10px', '--radius-md': '14px', '--radius-lg': '20px',
+                                        '--radius-xl': '28px', '--radius-pill': '999px'}),
+                               (material, {'--radius-xs': '4px', '--radius-sm': '8px', '--radius-md': '12px',
+                                           '--radius-lg': '16px', '--radius-xl': '28px', '--radius-pill': '999px'})):
+            for name, value in expected.items():
+                self.assertEqual(value, data.get(name), name)
+        # Radius layer covers the component families used across the panel.
+        layer = self.tokens[self.tokens.index('Radius layer'):]
+        for selector in ('.btn', '.filter-btn', '.chat-new-btn', '.badge-status', '.status-badge',
+                         '.input-field', '.card', '.stat-card', '.table-container', '.terminal',
+                         '.modal-card', '.login-card', '.nav-item', '.toast', '.p0-notify-group',
+                         '.p0-notify-events', '.p0-calendar-card', '.race-preset-card'):
+            self.assertIn(selector, layer, selector)
+        for token in ('var(--radius-button)', 'var(--radius-chip)', 'var(--radius-input)',
+                      'var(--radius-panel)', 'var(--radius-card)', 'var(--radius-modal)',
+                      'var(--radius-nav)', 'var(--radius-toast)'):
+            self.assertIn(token, layer, token)
+        self.assertIn('border-radius: var(--radius-pill);', self.p0)
+        self.assertIn('border-radius: var(--radius-modal);', self.login)
+        self.assertIn('border-radius: var(--radius-input);', self.login)
+        self.assertIn('border-radius: var(--radius-button);', self.login)
+
+    def test_inline_radius_hardcodes_are_gone(self):
+        for marker in ('border-radius: 6px;', 'border-radius: 4px;', 'border-radius: 8px;',
+                       'border-radius: 3px;', 'border-radius:6px;'):
+            self.assertNotIn(marker, self.style)
+            self.assertNotIn(marker, self.index)
+            self.assertNotIn(marker, self.login)
+        self.assertNotIn('border-radius: 50%;', self.p0)
+
+    def test_liquid_glass_uses_backdrop_filter_with_fallback(self):
+        block = first_block(self.tokens, 'html[data-theme="liquid-glass"] {')
+        data = declarations(block)
+        self.assertIn('backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));', self.tokens)
+        self.assertIn('-webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));', self.tokens)
+        self.assertEqual('22px', data.get('--glass-blur'))
+        self.assertTrue(data['--card-bg'].startswith('rgba('))
+        self.assertTrue(data['--sidebar-bg'].startswith('rgba('))
+        self.assertIn('@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))', self.tokens)
+        fallback = block_after(self.tokens, '@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))')
+        self.assertIn('html[data-theme="liquid-glass"] {', fallback)
+        self.assertIn('--card-bg: #121a29;', fallback)
+        self.assertIn('--sidebar-bg: #0d131f;', fallback)
+        self.assertIn('background-image: none;', fallback)
+        # Reduced motion disables transitions, never the backdrop blur itself.
+        reduced_marker = '@media (prefers-reduced-motion: reduce)'
+        reduced_parts = []
+        pos = self.tokens.find(reduced_marker)
+        while pos >= 0:
+            brace = self.tokens.find('{', pos)
+            depth = 0
+            for idx in range(brace, len(self.tokens)):
+                if self.tokens[idx] == '{':
+                    depth += 1
+                elif self.tokens[idx] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        reduced_parts.append(self.tokens[brace + 1:idx])
+                        break
+            pos = self.tokens.find(reduced_marker, pos + 1)
+        glass_reduced = [part for part in reduced_parts if 'html[data-theme="liquid-glass"]' in part]
+        self.assertTrue(glass_reduced)
+        self.assertIn('transition: none;', glass_reduced[0])
+        self.assertNotIn('backdrop-filter', glass_reduced[0])
+        self.assertNotIn('filter: none', glass_reduced[0])
+
+    def test_material_you_3_roles_state_layers_and_elevation(self):
+        block = first_block(self.tokens, 'html[data-theme="material"] {')
+        data = declarations(block)
+        for name in ('--md-primary', '--md-on-primary', '--md-primary-container',
+                     '--md-on-primary-container', '--md-secondary', '--md-on-secondary',
+                     '--md-secondary-container', '--md-on-secondary-container',
+                     '--md-tertiary', '--md-tertiary-container', '--md-surface',
+                     '--md-surface-container-low', '--md-surface-container',
+                     '--md-surface-container-high', '--md-surface-container-highest',
+                     '--md-outline', '--md-outline-variant',
+                     '--md-state-hover', '--md-state-focus', '--md-state-pressed',
+                     '--md-elevation-1', '--md-elevation-2', '--md-elevation-3', '--md-elevation-4'):
+            self.assertIn(name, data, name)
+        self.assertEqual('#d0bcff', data['--md-primary'])
+        self.assertEqual('#381e72', data['--md-on-primary'])
+        self.assertEqual('#4f378b', data['--md-primary-container'])
+        self.assertEqual('#eaddff', data['--md-on-primary-container'])
+        self.assertEqual('#211f26', data['--md-surface-container'])
+        self.assertEqual('#313033', data.get('--toast-text'))
+        material_rules = self.tokens[self.tokens.index('html[data-theme="material"] body {'):]
+        for marker in ('var(--md-surface-container)', 'var(--md-elevation-1)',
+                       'var(--md-secondary-container)', 'var(--md-state-hover)',
+                       'var(--md-state-pressed)', 'var(--md-primary-container)',
+                       'outline: 3px solid var(--md-primary);'):
+            self.assertIn(marker, material_rules, marker)
+
+
+class ThemeBootAndSelectorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.index = read(INDEX_HTML)
+        cls.login = read(LOGIN_HTML)
+        cls.index_head = head_html(cls.index)
+        cls.login_head = head_html(cls.login)
+
+    def test_head_boot_script_precedes_styles_and_validates_storage(self):
+        for name, head, html in (('index', self.index_head, self.index),
+                                 ('login', self.login_head, self.login)):
+            with self.subTest(file=name):
+                self.assertIn('<script data-theme-boot>', head)
+                boot_pos = head.index('<script data-theme-boot>')
+                self.assertLess(boot_pos, head.index('<link rel="stylesheet"'))
+                boot = head[boot_pos:head.index('</script>', boot_pos)]
+                self.assertIn("localStorage.getItem('kunetska_theme')", boot)
+                self.assertIn("var theme = 'graphite';", boot)
+                self.assertIn("document.documentElement.setAttribute('data-theme', theme)", boot)
+                for theme in THEMES:
+                    self.assertIn("'%s'" % theme, boot)
+                self.assertIn('allowed.indexOf(saved) >= 0', boot)
+                self.assertIn('try {', boot)
+                self.assertIn('} catch (e) {}', boot)
+                # The attributed boot script must not steal the main inline script
+                # that existing tests extract with split('<script>', 1).
+                main = html.split('<script>', 1)[1].split('</script>', 1)[0]
+                self.assertNotIn('data-theme-boot', main)
+                if name == 'index':
+                    self.assertIn('function switchNavTab', main)
+                else:
+                    self.assertIn('function updateCaps', main)
+
+    def test_theme_selector_lives_in_system_interface_card(self):
+        self.assertEqual(1, self.index.count('id="dashboard-theme"'))
+        self.assertEqual(1, self.index.count('id="dashboard-language"'))
+        pane_start = self.index.index('id="p0-interface-card"')
+        pane = self.index[pane_start:self.index.index('<h2 class="p0-system-group p0-group-state"', pane_start)]
+        self.assertIn('id="dashboard-theme"', pane)
+        self.assertIn('for="dashboard-theme"', pane)
+        self.assertIn('data-i18n="Тема оформления"', pane)
+        self.assertIn('aria-label="Тема оформления"', pane)
+        for theme in THEMES:
+            self.assertIn('<option value="%s"' % theme, pane)
+        self.assertIn('<option value="graphite" data-i18n="Графит">Графит</option>', pane)
+        self.assertIn('<option value="liquid-glass" data-i18n="Liquid Glass">Liquid Glass</option>', pane)
+        self.assertIn('<option value="material" data-i18n="Material You 3">Material You 3</option>', pane)
+
+    def test_main_script_persists_and_syncs_theme(self):
+        main = self.index.split('<script>', 1)[1].split('</script>', 1)[0]
+        for marker in ("const THEME_STORAGE_KEY = 'kunetska_theme';",
+                       "const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];",
+                       'function normalizeTheme(value)',
+                       "return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';",
+                       'function applyTheme(value, persist)',
+                       'document.documentElement.dataset.theme = theme;',
+                       'localStorage.setItem(THEME_STORAGE_KEY, theme)',
+                       "document.getElementById('dashboard-theme')",
+                       "addEventListener('change', function () { applyTheme(select.value, true); })",
+                       "window.addEventListener('storage', function (event) {",
+                       'if (event.key === THEME_STORAGE_KEY) applyTheme(event.newValue, false);'):
+            self.assertIn(marker, main, marker)
+
+    def test_theme_keys_exist_in_all_locales(self):
+        dictionaries = {}
+        for code in LOCALES:
+            data = json.loads(read(I18N_DIR / ('%s.json' % code)))
+            dictionaries[code] = data
+            for key in THEME_I18N_KEYS:
+                with self.subTest(locale=code, key=key):
+                    self.assertIn(key, data)
+                    self.assertIsInstance(data[key], str)
+                    self.assertTrue(data[key].strip())
+        en = dictionaries['en']
+        ru = dictionaries['ru']
+        self.assertEqual('Theme', en['Тема оформления'])
+        self.assertEqual('Тема оформления', ru['Тема оформления'])
+        self.assertEqual('Graphite', en['Графит'])
+        self.assertEqual('Графит', ru['Графит'])
+        self.assertEqual('Liquid Glass', en['Liquid Glass'])
+        self.assertEqual('Material You 3', en['Material You 3'])
+        self.assertEqual('Ocean', en['Океан'])
+        self.assertEqual('Emerald', en['Изумруд'])
+        self.assertEqual('Motorsport', en['Мотоспорт'])
+        self.assertEqual('Violet', en['Фиолетовая'])
+        en_keys = set(en)
+        for code in LOCALES:
+            self.assertEqual(en_keys, set(dictionaries[code]), code)
+
+
+class ThemeContrastTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.themes = parse_theme_tokens()
+
+    def test_theme_palettes_meet_wcag_aa(self):
+        for theme in THEMES:
+            tokens = self.themes[theme]
+            with self.subTest(theme=theme):
+                bg = effective_surface(tokens, theme, '--bg')
+                card = effective_surface(tokens, theme, '--card-bg')
+                for surface_name, surface in (('bg', bg), ('card', card)):
+                    for text_name, threshold in (('--text', 4.5), ('--text-muted', 4.5),
+                                                 ('--text-dim', 4.5), ('--accent', 4.5),
+                                                 ('--success-text', 4.5), ('--danger-text', 4.5),
+                                                 ('--warning-text', 4.5)):
+                        fg = parse_color(tokens, text_name)
+                        self.assertIsNotNone(fg, '%s %s' % (theme, text_name))
+                        ratio = contrast(composite(fg, surface), surface)
+                        self.assertGreaterEqual(
+                            ratio, threshold,
+                            '%s: %s on %s is %.2f' % (theme, text_name, surface_name, ratio))
+                field = parse_color(tokens, '--rc-border-field')
+                ratio = contrast(composite(field, card), card)
+                self.assertGreaterEqual(ratio, 3.0, '%s field border %.2f' % (theme, ratio))
+
+    def test_action_buttons_keep_text_contrast(self):
+        for theme in THEMES:
+            tokens = self.themes[theme]
+            text = parse_color(tokens, '--action-text')
+            for state in ('--action-bg', '--action-bg-hover', '--action-bg-active'):
+                with self.subTest(theme=theme, state=state):
+                    bg = parse_color(tokens, state)
+                    ratio = contrast(composite(text, bg), composite(bg, (0, 0, 0, 1)))
+                    self.assertGreaterEqual(ratio, 4.5, '%s %s %.2f' % (theme, state, ratio))
+
+
+class ThemeScriptSyntaxTests(unittest.TestCase):
+    def test_theme_scripts_and_p0_js_pass_node_check(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        index = read(INDEX_HTML)
+        login = read(LOGIN_HTML)
+        head = head_html(index)
+        boot = head[head.index('<script data-theme-boot>') + len('<script data-theme-boot>'):]
+        boot = boot[:boot.index('</script>')]
+        login_head = head_html(login)
+        login_boot = login_head[login_head.index('<script data-theme-boot>') + len('<script data-theme-boot>'):]
+        login_boot = login_boot[:login_boot.index('</script>')]
+        sources = {
+            'index-boot.js': boot,
+            'index-inline.js': index.split('<script>', 1)[1].split('</script>', 1)[0],
+            'login-boot.js': login_boot,
+            'login-inline.js': login.split('<script>', 1)[1].split('</script>', 1)[0],
+            'p0.js': read(P0_JS),
+        }
+        with tempfile.TemporaryDirectory(prefix='ke-themes-') as tmp:
+            for name, source in sources.items():
+                with self.subTest(file=name):
+                    path = Path(tmp) / name
+                    path.write_text(source, encoding='utf-8')
+                    result = subprocess.run([node, '--check', str(path)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

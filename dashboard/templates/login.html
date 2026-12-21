@@ -1,9 +1,20 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="graphite">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <script data-theme-boot>
+    (function () {
+      var allowed = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];
+      var theme = 'graphite';
+      try {
+        var saved = localStorage.getItem('kunetska_theme');
+        if (saved && allowed.indexOf(saved) >= 0) theme = saved;
+      } catch (e) {}
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
   <title>Вход — Kunetska BeamMP</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <style>
@@ -21,8 +32,8 @@
       --border-field: var(--rc-border-field, #666b7c);
       --border-field-hover: var(--rc-border-field-hover, #7d8394);
       --focus-ring: var(--rc-focus-ring, 2px);
-      --accent: var(--rc-accent-action, #3b82f6);
-      --accent-hover: var(--rc-accent-action-hover, #2563eb);
+      --accent: var(--rc-accent-action);
+      --accent-hover: var(--rc-accent-action-hover);
       --text: #f4f4f6;
       --text-muted: #8b8f9e;
       --text-dim: #8a919e;
@@ -33,7 +44,6 @@
 
     * {
       box-sizing: border-box;
-      border-radius: 0;
     }
 
     html { height: 100%; }
@@ -56,7 +66,9 @@
       width: min(100%, 400px);
       background: var(--card-bg);
       border: 1px solid var(--card-border);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      box-shadow: var(--shadow-modal);
+      border-radius: var(--radius-modal);
+      overflow: hidden;
     }
 
     /* Brand block mirrors the dashboard sidebar header */
@@ -76,8 +88,9 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      background: #1c1e26;
+      background: var(--brand-icon-bg);
       border: 1px solid var(--card-border-light);
+      border-radius: var(--radius-small);
       color: var(--accent);
     }
     .brand-icon svg {
@@ -96,7 +109,7 @@
       font-weight: 700;
       letter-spacing: 0.2px;
       text-transform: uppercase;
-      color: #ffffff;
+      color: var(--text-strong);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -114,7 +127,8 @@
       flex-shrink: 0;
       padding: 5px 6px;
       background: var(--card-inner);
-      border: 1px solid var(--border-field, #666b7c);
+      border: 1px solid var(--border-field);
+      border-radius: var(--radius-input);
       color: var(--text-muted);
       font-family: var(--mono);
       font-size: 10px;
@@ -122,9 +136,9 @@
       text-transform: uppercase;
       cursor: pointer;
     }
-    .lang-select:hover { border-color: var(--border-field-hover, #7d8394); color: var(--text); }
+    .lang-select:hover { border-color: var(--border-field-hover); color: var(--text); }
     .lang-select:focus-visible {
-      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline: var(--focus-ring) solid var(--accent);
       outline-offset: 1px;
     }
 
@@ -135,7 +149,7 @@
       font-size: 22px;
       font-weight: 700;
       letter-spacing: -0.2px;
-      color: #ffffff;
+      color: var(--text-strong);
     }
 
     .sub {
@@ -148,16 +162,17 @@
     .access-hint {
       margin: 0 0 18px;
       padding: 10px 12px;
-      background: rgba(59, 130, 246, 0.08);
+      background: var(--hint-bg);
       border-left: 3px solid var(--accent);
-      color: #b6c2d9;
+      border-radius: var(--radius-small);
+      color: var(--hint-text);
       font-size: 12px;
       line-height: 1.5;
     }
     .access-hint code {
       font-family: var(--mono);
       font-size: 11px;
-      color: #dbeafe;
+      color: var(--accent-text-soft);
     }
 
     /* PAM note lives behind a disclosure so the first screen stays short */
@@ -174,7 +189,7 @@
     .tech-details > summary::marker { color: var(--text-dim); }
     .tech-details > summary:hover { color: var(--text); }
     .tech-details > summary:focus-visible {
-      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline: var(--focus-ring) solid var(--accent);
       outline-offset: 3px;
     }
     .tech-details[open] > summary { margin-bottom: 8px; color: var(--text); }
@@ -183,9 +198,10 @@
     .error {
       margin: 0 0 16px;
       padding: 10px 12px;
-      background: rgba(239, 68, 68, 0.12);
+      background: var(--danger-soft-12);
       border-left: 3px solid var(--danger);
-      color: #f87171;
+      border-radius: var(--radius-small);
+      color: var(--danger-text);
       font-size: 12.5px;
       line-height: 1.45;
     }
@@ -209,15 +225,16 @@
       width: 100%;
       padding: 10px 12px;
       background: var(--card-inner);
-      border: 1px solid var(--border-field, #666b7c);
+      border: 1px solid var(--border-field);
+      border-radius: var(--radius-input);
       color: var(--text);
       font-family: var(--font);
       font-size: 13px;
     }
-    input:hover { border-color: var(--border-field-hover, #7d8394); }
+    input:hover { border-color: var(--border-field-hover); }
     input:focus {
       border-color: var(--accent);
-      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline: var(--focus-ring) solid var(--accent);
       outline-offset: 1px;
     }
     input::placeholder { color: var(--text-dim); }
@@ -249,7 +266,7 @@
       color: var(--text);
     }
     .pw-toggle:focus-visible {
-      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline: var(--focus-ring) solid var(--accent);
       outline-offset: 1px;
     }
 
@@ -257,7 +274,7 @@
       margin-top: -4px;
       font-size: 11.5px;
       line-height: 1.4;
-      color: #fbbf24;
+      color: var(--warning-text);
     }
     .caps-hint[hidden] { display: none; }
 
@@ -266,9 +283,10 @@
       width: 100%;
       min-height: 44px;
       padding: 11px 14px;
-      background: var(--accent-hover);
-      border: 1px solid var(--accent);
-      color: #ffffff;
+      background: var(--action-bg);
+      border: 1px solid var(--action-border);
+      border-radius: var(--radius-button);
+      color: var(--action-text);
       font-family: var(--font);
       font-size: 12px;
       font-weight: 700;
@@ -278,12 +296,12 @@
       transition: background 0.15s ease, border-color 0.15s ease;
     }
     button:hover {
-      background: #1d4ed8;
-      border-color: #60a5fa;
+      background: var(--action-bg-hover);
+      border-color: var(--action-border-hover);
     }
-    button:active { background: #1e40af; }
+    button:active { background: var(--action-bg-active); }
     button:focus-visible {
-      outline: var(--focus-ring, 2px) solid var(--accent);
+      outline: var(--focus-ring) solid var(--accent);
       outline-offset: 2px;
     }
 

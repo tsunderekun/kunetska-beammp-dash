@@ -1,8 +1,20 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="graphite">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <script data-theme-boot>
+    (function () {
+      var allowed = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];
+      var theme = 'graphite';
+      try {
+        var saved = localStorage.getItem('kunetska_theme');
+        if (saved && allowed.indexOf(saved) >= 0) theme = saved;
+      } catch (e) {}
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
   <title>BeamMP Server Control Panel</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/p0.css') }}">
@@ -30,12 +42,11 @@
       --mobile-topbar-height: 61px;
     }
 
-    /* STRICT GRAPHITE NO-ROUNDING RULES */
+    /* Theme radii come from tokens.css (0px for graphite, rounded for full themes). */
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      border-radius: 0 !important;
     }
 
     body {
@@ -80,7 +91,7 @@
     }
 
     :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
-      outline: 2px solid #60a5fa;
+      outline: 2px solid var(--focus-outline);
       outline-offset: 2px;
     }
 
@@ -106,7 +117,7 @@
       color: var(--text-muted);
       width: 26px;
       height: 26px;
-      border-radius: 6px;
+      border-radius: var(--radius-small);
       cursor: pointer;
       display: flex;
       align-items: center;
@@ -114,7 +125,7 @@
       flex-shrink: 0;
       transition: all 0.15s ease;
     }
-    .sidebar-toggle-btn:hover { color: #fff; border-color: var(--accent); background: rgba(255,255,255,0.05); }
+    .sidebar-toggle-btn:hover { color: var(--text-strong); border-color: var(--accent); background: var(--hover-overlay); }
     .sidebar.collapsed { width: 64px; overflow-x: hidden; }
     .sidebar.collapsed .sidebar-brand { padding: 12px 10px !important; flex-direction: column; align-items: center; gap: 8px !important; }
     .sidebar.collapsed .brand-icon { width: 36px; height: 36px; }
@@ -153,13 +164,13 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      background: #14161c;
+      background: var(--sidebar-brand-bg);
     }
 
     .brand-icon {
       width: 42px;
       height: 42px;
-      background: #1c1e26;
+      background: var(--brand-icon-bg);
       border: 1px solid var(--card-border-light);
       display: flex;
       align-items: center;
@@ -172,7 +183,7 @@
       font-size: 15px;
       font-weight: 700;
       letter-spacing: -0.2px;
-      color: #ffffff;
+      color: var(--text-strong);
     }
 
     .brand-info .brand-sub {
@@ -192,7 +203,7 @@
       display: grid;
       grid-template-columns: 1fr 1fr 1fr;
       gap: 6px;
-      background: #121419;
+      background: var(--sidebar-actions-bg);
     }
 
     /* Buttons */
@@ -206,7 +217,7 @@
       font-weight: 600;
       cursor: pointer;
       border: 1px solid var(--card-border);
-      background: #1e2028;
+      background: var(--surface-raised);
       color: var(--text);
       text-decoration: none;
       transition: all 0.15s ease;
@@ -224,32 +235,32 @@
     }
 
     .btn-primary {
-      background: #2563eb;
-      border-color: #3b82f6;
-      color: #ffffff;
+      background: var(--action-bg);
+      border-color: var(--action-border);
+      color: var(--action-text);
     }
-    .btn-primary:hover { background: #1d4ed8; border-color: #60a5fa; }
+    .btn-primary:hover { background: var(--action-bg-hover); border-color: var(--action-border-hover); }
 
     .btn-success {
-      background: #15803d;
-      border-color: #22c55e;
-      color: #ffffff;
+      background: var(--btn-success-bg);
+      border-color: var(--btn-success-border);
+      color: var(--text-on-color);
     }
-    .btn-success:hover { background: #166534; }
+    .btn-success:hover { background: var(--btn-success-hover); }
 
     .btn-warning {
-      background: #b45309;
-      border-color: #f59e0b;
-      color: #ffffff;
+      background: var(--btn-warning-bg);
+      border-color: var(--btn-warning-border);
+      color: var(--text-on-color);
     }
-    .btn-warning:hover { background: #92400e; }
+    .btn-warning:hover { background: var(--btn-warning-hover); }
 
     .btn-danger {
-      background: #b91c1c;
-      border-color: #ef4444;
-      color: #ffffff;
+      background: var(--btn-danger-bg);
+      border-color: var(--btn-danger-border);
+      color: var(--text-on-color);
     }
-    .btn-danger:hover { background: #dc2626; }
+    .btn-danger:hover { background: var(--btn-danger-hover); }
 
     /* Sidebar power controls: neutral secondary buttons. Start / stop / restart
        are told apart by their label and disabled state, not three filled colours. */
@@ -265,13 +276,13 @@
     /* One destructive emphasis only: ghost outline, never a filled red CTA. */
     .btn.btn-danger-ghost {
       background: transparent;
-      border-color: var(--rc-danger-border, rgba(239, 68, 68, 0.45));
-      color: var(--rc-danger, #f87171);
+      border-color: var(--rc-danger-border);
+      color: var(--rc-danger);
     }
     .btn.btn-danger-ghost:hover:not(:disabled) {
-      background: var(--rc-danger-soft, rgba(239, 68, 68, 0.14));
-      border-color: var(--rc-danger, #f87171);
-      color: var(--rc-danger-strong, #fca5a5);
+      background: var(--rc-danger-soft);
+      border-color: var(--rc-danger);
+      color: var(--rc-danger-strong);
     }
     .btn.btn-danger-ghost:disabled,
     .btn.btn-danger-ghost[disabled] {
@@ -297,13 +308,13 @@
       color: var(--text-muted);
     }
     .ev-stop-btn:hover:not(:disabled) {
-      background: rgba(239, 68, 68, 0.14);
-      border-color: rgba(239, 68, 68, 0.5);
-      color: #f87171;
+      background: var(--danger-soft);
+      border-color: var(--danger-border-50);
+      color: var(--danger-text);
     }
     .ev-stop-btn.is-danger {
-      border-color: var(--rc-danger-border, rgba(239, 68, 68, 0.45));
-      color: var(--rc-danger, #f87171);
+      border-color: var(--rc-danger-border);
+      color: var(--rc-danger);
     }
 
     .btn-sm {
@@ -319,17 +330,17 @@
     }
     .btn:disabled:hover,
     .btn[disabled]:hover {
-      background: #1e2028;
+      background: var(--surface-raised);
       border-color: var(--card-border);
     }
     .btn-primary:disabled:hover,
-    .btn-primary[disabled]:hover { background: #2563eb; border-color: #3b82f6; }
+    .btn-primary[disabled]:hover { background: var(--action-bg); border-color: var(--action-border); }
     .btn-success:disabled:hover,
-    .btn-success[disabled]:hover { background: #15803d; border-color: #22c55e; }
+    .btn-success[disabled]:hover { background: var(--btn-success-bg); border-color: var(--btn-success-border); }
     .btn-warning:disabled:hover,
-    .btn-warning[disabled]:hover { background: #b45309; border-color: #f59e0b; }
+    .btn-warning[disabled]:hover { background: var(--btn-warning-bg); border-color: var(--btn-warning-border); }
     .btn-danger:disabled:hover,
-    .btn-danger[disabled]:hover { background: #b91c1c; border-color: #ef4444; }
+    .btn-danger[disabled]:hover { background: var(--btn-danger-bg); border-color: var(--btn-danger-border); }
 
     /* Navigation Menu */
     .sidebar-nav {
@@ -374,19 +385,19 @@
     body:not([data-dashboard-role="admin"]) [data-admin-only] { display: none !important; }
 
     .nav-item:hover {
-      color: #ffffff;
+      color: var(--text-strong);
       background: var(--surface-hover);
     }
 
     .nav-item.active {
-      color: #ffffff;
-      background: #1c1f28;
+      color: var(--text-strong);
+      background: var(--nav-active-bg);
       border-left-color: var(--accent);
       font-weight: 700;
     }
 
     .nav-item:focus-visible {
-      outline: 2px solid #60a5fa;
+      outline: 2px solid var(--focus-outline);
       outline-offset: -2px;
     }
 
@@ -395,7 +406,7 @@
       font-size: 11px;
       font-family: var(--mono);
       padding: 2px 6px;
-      background: #242732;
+      background: var(--nav-badge-bg);
       border: 1px solid var(--card-border);
       color: var(--text-muted);
     }
@@ -404,7 +415,7 @@
     .sidebar-footer {
       padding: 14px 18px;
       border-top: 1px solid var(--card-border);
-      background: #101216;
+      background: var(--sidebar-footer-bg);
       font-size: 11px;
     }
 
@@ -424,7 +435,7 @@
 
     .vital-bar {
       height: 4px;
-      background: #20232c;
+      background: var(--vital-bar-bg);
       overflow: hidden;
     }
 
@@ -472,7 +483,7 @@
       flex-wrap: wrap;
       gap: 10px;
       letter-spacing: -0.1px;
-      color: #e4e4e7;
+      color: var(--text-heading);
       padding-bottom: 0;
     }
 
@@ -531,9 +542,9 @@
       border: 1px solid transparent;
       text-transform: uppercase;
     }
-    .badge-online { background: rgba(34, 197, 94, 0.12); color: #4ade80; border-color: rgba(34, 197, 94, 0.3); }
-    .badge-offline { background: rgba(239, 68, 68, 0.12); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
-    .badge-stale { background: rgba(245, 158, 11, 0.12); color: #fbbf24; border-color: rgba(245, 158, 11, 0.3); }
+    .badge-online { background: var(--success-soft); color: var(--success-text); border-color: var(--success-border); }
+    .badge-offline { background: var(--danger-soft-12); color: var(--danger-text); border-color: var(--danger-border-30); }
+    .badge-stale { background: var(--warning-soft); color: var(--warning-text); border-color: var(--warning-border); }
 
     .status-led { width: 6px; height: 6px; background: currentColor; }
 
@@ -569,14 +580,14 @@
       content: "";
       width: 10px;
       height: 10px;
-      background: #f87171;
+      background: var(--danger-text);
       flex-shrink: 0;
     }
-    .status-rail[data-state="online"] .status-hero-state { color: #4ade80; }
-    .status-rail[data-state="online"] .status-hero-state::before { background: #4ade80; }
-    .status-rail[data-state="offline"] .status-hero-state { color: #f87171; }
-    .status-rail[data-state="stale"] .status-hero-state { color: #fbbf24; }
-    .status-rail[data-state="stale"] .status-hero-state::before { background: #fbbf24; }
+    .status-rail[data-state="online"] .status-hero-state { color: var(--success-text); }
+    .status-rail[data-state="online"] .status-hero-state::before { background: var(--success-text); }
+    .status-rail[data-state="offline"] .status-hero-state { color: var(--danger-text); }
+    .status-rail[data-state="stale"] .status-hero-state { color: var(--warning-text); }
+    .status-rail[data-state="stale"] .status-hero-state::before { background: var(--warning-text); }
 
     .status-hero-note {
       display: flex;
@@ -631,7 +642,7 @@
       font-size: 17px;
       font-weight: 600;
       letter-spacing: -0.2px;
-      color: #93c5fd;
+      color: var(--accent-text);
       overflow-wrap: anywhere;
     }
 
@@ -652,14 +663,14 @@
     .tower-row--race .tower-note {
       font-size: 18px;
       font-weight: 700;
-      color: #93c5fd;
+      color: var(--accent-text);
       font-variant-numeric: tabular-nums;
     }
-    .tower-row--race[data-phase="ready"] .tower-val { color: #fbbf24; }
-    .tower-row--race[data-phase="countdown"] .tower-val { color: #fbbf24; }
-    .tower-row--race[data-phase="racing"] .tower-val { color: #4ade80; }
-    .tower-row--race[data-phase="intermission"] .tower-val { color: #fbbf24; }
-    .tower-row--race[data-phase="finished"] .tower-val { color: #93c5fd; }
+    .tower-row--race[data-phase="ready"] .tower-val { color: var(--warning-text); }
+    .tower-row--race[data-phase="countdown"] .tower-val { color: var(--warning-text); }
+    .tower-row--race[data-phase="racing"] .tower-val { color: var(--success-text); }
+    .tower-row--race[data-phase="intermission"] .tower-val { color: var(--warning-text); }
+    .tower-row--race[data-phase="finished"] .tower-val { color: var(--accent-text); }
     .tower-row--race[data-phase="idle"] .tower-note { color: var(--text-dim); }
 
     .panel-head {
@@ -674,7 +685,7 @@
       font-size: 14px;
       font-weight: 700;
       letter-spacing: -0.1px;
-      color: #e4e4e7;
+      color: var(--text-heading);
     }
     .panel-sub {
       margin-top: 2px;
@@ -729,18 +740,18 @@
       color: var(--text-dim);
     }
     .log-search-status.is-empty { color: var(--warning); }
-    .log-search-status.is-match { color: #4ade80; }
+    .log-search-status.is-match { color: var(--success-text); }
     .log-search-reset {
       padding: 0;
       background: none;
       border: 0;
-      color: #93c5fd;
+      color: var(--accent-text);
       font: inherit;
       text-decoration: underline;
       cursor: pointer;
     }
     .log-search-reset[hidden] { display: none; }
-    .log-search-reset:hover { color: #bfdbfe; }
+    .log-search-reset:hover { color: var(--accent-text-hover); }
     .log-mode-hint {
       font-family: var(--font);
       font-size: 11px;
@@ -827,13 +838,13 @@
       border-left: 2px solid transparent;
       font-family: var(--font);
     }
-    .chat-item + .chat-item { border-top: 1px solid rgba(255, 255, 255, 0.04); }
+    .chat-item + .chat-item { border-top: 1px solid var(--divider-soft); }
     .chat-item.is-system {
-      background: rgba(59, 130, 246, 0.06);
-      border-left-color: rgba(96, 165, 250, 0.45);
+      background: var(--accent-softer);
+      border-left-color: var(--accent-border-soft);
     }
     .chat-item.is-own {
-      background: rgba(59, 130, 246, 0.1);
+      background: var(--accent-soft-10);
       border-left-color: var(--accent);
     }
     .chat-item.is-pending { opacity: 0.72; }
@@ -852,9 +863,9 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       font-weight: 700;
-      color: #4ade80;
+      color: var(--success-text);
     }
-    .chat-item.is-system .chat-author { color: #93c5fd; }
+    .chat-item.is-system .chat-author { color: var(--accent-text); }
     .chat-badge {
       flex-shrink: 0;
       padding: 1px 5px;
@@ -863,8 +874,8 @@
       font-weight: 700;
       letter-spacing: 0.3px;
       text-transform: uppercase;
-      color: #93c5fd;
-      border: 1px solid rgba(147, 197, 253, 0.35);
+      color: var(--accent-text);
+      border: 1px solid var(--accent-border-chip);
     }
     .chat-time {
       flex-shrink: 0;
@@ -876,7 +887,7 @@
     .chat-text {
       font-size: 13px;
       line-height: 1.45;
-      color: #d4d4d8;
+      color: var(--text-chat);
       white-space: pre-wrap;
       overflow-wrap: break-word;
       word-break: normal;
@@ -887,16 +898,16 @@
       bottom: 12px;
       z-index: 2;
       padding: 8px 12px;
-      background: var(--accent-hover);
-      border: 1px solid var(--accent);
-      color: #fff;
+      background: var(--action-bg);
+      border: 1px solid var(--action-border);
+      color: var(--action-text);
       font-family: var(--font);
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      box-shadow: var(--shadow-floating);
     }
-    .chat-new-btn:hover { background: #1d4ed8; }
+    .chat-new-btn:hover { background: var(--action-bg-hover); }
     .chat-new-btn[hidden] { display: none; }
     .chat-divider {
       margin: 10px 12px 6px;
@@ -916,7 +927,7 @@
 
     .input-field {
       background: var(--card-inner);
-      border: 1px solid var(--border-field, #3a3f4b);
+      border: 1px solid var(--border-field);
       padding: 8px 12px;
       color: var(--text);
       font-family: var(--font);
@@ -926,7 +937,7 @@
     }
     .input-field:focus { border-color: var(--accent); }
     .input-field:focus-visible {
-      outline: 2px solid #60a5fa;
+      outline: 2px solid var(--focus-outline);
       outline-offset: 1px;
     }
     select.input-field { cursor: pointer; }
@@ -949,14 +960,14 @@
     }
     .load-note[hidden] { display: none; }
     .load-note .btn { margin-left: auto; }
-    .load-note.is-error { color: #fca5a5; }
-    .load-note.is-stale { color: #fbbf24; }
+    .load-note.is-error { color: var(--danger-text-soft); }
+    .load-note.is-stale { color: var(--warning-text); }
 
     /* Tables */
     .table-container {
       overflow-x: auto;
       border: 1px solid var(--card-border);
-      background: #111317;
+      background: var(--table-bg);
     }
 
     table {
@@ -967,20 +978,20 @@
     }
 
     th {
-      background: #181b22;
+      background: var(--table-head-bg);
       padding: 9px 12px;
       font-weight: 600;
       color: var(--text-muted);
       border-bottom: 1px solid var(--card-border);
-      border-right: 1px solid rgba(255, 255, 255, 0.04);
+      border-right: 1px solid var(--divider-soft);
       user-select: none;
       font-size: 11px;
       letter-spacing: 0;
     }
 
     th.sortable { cursor: pointer; padding: 0; }
-    th.sortable:hover { background: #20242e; color: #ffffff; }
-    th.sortable.active-sort { color: #ffffff; background: #222632; border-bottom: 2px solid var(--accent); }
+    th.sortable:hover { background: var(--table-th-hover-bg); color: var(--text-strong); }
+    th.sortable.active-sort { color: var(--text-strong); background: var(--table-th-active-bg); border-bottom: 2px solid var(--accent); }
     th.sortable .th-sort-btn { padding: 9px 12px; }
 
     .th-content {
@@ -1009,20 +1020,20 @@
     .th-sort-btn .th-content { flex: 1; min-width: 0; }
 
     .th-sort-btn:focus-visible {
-      outline: 2px solid #60a5fa;
+      outline: 2px solid var(--focus-outline);
       outline-offset: -1px;
     }
 
     td {
       padding: 8px 12px;
-      border-bottom: 1px solid #1a1d24;
-      border-right: 1px solid rgba(255, 255, 255, 0.02);
+      border-bottom: 1px solid var(--table-row-border);
+      border-right: 1px solid var(--divider-faint);
       vertical-align: middle;
       font-family: var(--mono);
       font-size: 12px;
     }
 
-    tr:hover td { background: #161820; }
+    tr:hover td { background: var(--table-row-hover-bg); }
 
     /* Checkbox & Selection */
     .custom-check {
@@ -1035,18 +1046,18 @@
 
     /* Badges */
     .badge-mod-act {
-      background: rgba(34, 197, 94, 0.12);
-      color: #4ade80;
-      border: 1px solid rgba(34, 197, 94, 0.3);
+      background: var(--success-soft);
+      color: var(--success-text);
+      border: 1px solid var(--success-border);
       padding: 2px 6px;
       font-size: 10px;
       font-family: var(--mono);
       text-transform: uppercase;
     }
     .badge-mod-dis {
-      background: rgba(148, 163, 184, 0.12);
-      color: #94a3b8;
-      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: var(--slate-soft);
+      color: var(--slate-text);
+      border: 1px solid var(--slate-border);
       padding: 2px 6px;
       font-size: 10px;
       font-family: var(--mono);
@@ -1070,9 +1081,9 @@
       background: var(--text-dim);
       flex-shrink: 0;
     }
-    .mod-state-dot.is-on { background: #4ade80; }
-    .mod-state-dot.is-off { background: #64748b; }
-    .mod-state-dot.is-backup { background: #94a3b8; }
+    .mod-state-dot.is-on { background: var(--success-text); }
+    .mod-state-dot.is-off { background: var(--slate-dim); }
+    .mod-state-dot.is-backup { background: var(--slate-text); }
 
     /* Filter Toolbar */
     .filter-toolbar {
@@ -1102,8 +1113,8 @@
       padding: 6px 12px;
       cursor: pointer;
     }
-    .filter-btn:hover { color: #ffffff; background: var(--surface-hover); }
-    .filter-btn.active { background: #242732; color: #ffffff; font-weight: 700; }
+    .filter-btn:hover { color: var(--text-strong); background: var(--surface-hover); }
+    .filter-btn.active { background: var(--filter-active-bg); color: var(--text-strong); font-weight: 700; }
 
     .bulk-actions-bar {
       display: flex;
@@ -1111,7 +1122,7 @@
       gap: 8px;
       flex-wrap: wrap;
       padding: 8px 12px;
-      background: #191b22;
+      background: var(--bulk-bar-bg);
       border: 1px solid var(--card-border-light);
       margin-bottom: 10px;
     }
@@ -1121,7 +1132,7 @@
       gap: 8px;
       font-size: 12px;
       font-weight: 600;
-      color: #ffffff;
+      color: var(--text-strong);
     }
     .bulk-actions-group {
       margin-left: auto;
@@ -1153,9 +1164,9 @@
       color: var(--text-muted);
     }
     .bulk-delete:hover:not(:disabled) {
-      background: rgba(239, 68, 68, 0.14);
-      border-color: rgba(239, 68, 68, 0.5);
-      color: #f87171;
+      background: var(--danger-soft);
+      border-color: var(--danger-border-50);
+      color: var(--danger-text);
     }
 
     /* Row actions: fixed-width, never wrap, and stay quiet until hover. */
@@ -1178,9 +1189,9 @@
       color: var(--text-muted);
     }
     .row-action--danger:hover:not(:disabled) {
-      background: rgba(239, 68, 68, 0.14);
-      border-color: rgba(239, 68, 68, 0.5);
-      color: #f87171;
+      background: var(--danger-soft);
+      border-color: var(--danger-border-50);
+      color: var(--danger-text);
     }
     .mods-actions-cell,
     .plugin-actions-cell {
@@ -1218,7 +1229,7 @@
       user-select: none;
     }
     .tools-strip > summary:hover,
-    .sync-tools > summary:hover { color: #ffffff; background: var(--surface-hover); }
+    .sync-tools > summary:hover { color: var(--text-strong); background: var(--surface-hover); }
     .tools-strip > summary::before,
     .sync-tools > summary::before {
       content: "+";
@@ -1230,7 +1241,7 @@
     .tools-strip[open] > summary::before,
     .sync-tools[open] > summary::before { content: "−"; }
     .tools-strip[open] > summary,
-    .sync-tools[open] > summary { color: #ffffff; }
+    .sync-tools[open] > summary { color: var(--text-strong); }
     .tools-hint,
     .sync-summary-hint {
       font-size: 11px;
@@ -1294,7 +1305,7 @@
       font-weight: 800;
       font-family: var(--mono);
       letter-spacing: 2px;
-      color: #93c5fd;
+      color: var(--accent-text);
     }
 
     .time-phase-badge {
@@ -1305,9 +1316,9 @@
       font-size: 11px;
       font-weight: 700;
       font-family: var(--mono);
-      background: #1a1e28;
+      background: var(--time-phase-bg);
       border: 1px solid var(--card-border-light);
-      color: #60a5fa;
+      color: var(--accent-bright);
     }
     .time-state-row {
       display: flex;
@@ -1321,7 +1332,7 @@
       color: var(--text-muted);
       white-space: nowrap;
     }
-    .time-run-state[data-frozen="1"] { color: #fbbf24; }
+    .time-run-state[data-frozen="1"] { color: var(--warning-text); }
 
     .time-step-btn-group {
       display: flex;
@@ -1349,13 +1360,13 @@
     .time-preset-card .preset-name { display: block; }
     .time-preset-card .preset-time { display: block; }
     .time-preset-card:hover {
-      background: #1d202a;
+      background: var(--time-preset-hover-bg);
       border-color: var(--accent);
     }
     .time-preset-card .preset-name {
       font-size: 12px;
       font-weight: 700;
-      color: #ffffff;
+      color: var(--text-strong);
       margin-bottom: 2px;
     }
     .time-preset-card .preset-time {
@@ -1382,22 +1393,22 @@
       box-sizing: content-box;
       border: 0;
       background:
-        linear-gradient(#3a3d4a, #3a3d4a) center / 100% 8px no-repeat,
-        linear-gradient(90deg, #1e1b4b 0%, #d97706 25%, #38bdf8 50%, #ea580c 75%, #1e1b4b 100%) center / calc(100% - 2px) 6px no-repeat;
+        linear-gradient(var(--time-track), var(--time-track)) center / 100% 8px no-repeat,
+        var(--time-gradient) center / calc(100% - 2px) 6px no-repeat;
       background-clip: content-box, content-box;
       outline: none;
       cursor: pointer;
     }
     .time-slider:focus-visible {
-      outline: 2px solid #60a5fa;
+      outline: 2px solid var(--focus-outline);
       outline-offset: 2px;
     }
     .time-slider::-webkit-slider-thumb {
       -webkit-appearance: none;
       width: 18px;
       height: 24px;
-      background: #ffffff;
-      border: 2px solid #2563eb;
+      background: var(--text-strong);
+      border: 2px solid var(--action-bg);
       cursor: pointer;
     }
 
@@ -1424,10 +1435,10 @@
     .time-control-value {
       font-family: var(--mono);
       font-size: 12px;
-      color: #93c5fd;
+      color: var(--accent-text);
       word-break: break-word;
     }
-    .time-control-value.is-frozen { color: #fbbf24; }
+    .time-control-value.is-frozen { color: var(--warning-text); }
     .time-control-block .input-field { width: 100%; }
     .time-control-row {
       display: flex;
@@ -1436,13 +1447,13 @@
       flex-wrap: wrap;
     }
     #time-freeze-btn[aria-pressed="true"] {
-      border-color: #f59e0b;
-      color: #fbbf24;
+      border-color: var(--warning);
+      color: var(--warning-text);
     }
 
     /* Terminal */
     .terminal {
-      background: #090a0d;
+      background: var(--terminal-bg);
       border: 1px solid var(--card-border);
       padding: 12px;
       font-family: var(--mono);
@@ -1450,13 +1461,13 @@
       line-height: 1.5;
       height: 480px;
       overflow-y: auto;
-      color: #a1a1aa;
-      scrollbar-color: #2b2f3a #0b0c10;
+      color: var(--terminal-text);
+      scrollbar-color: var(--terminal-scroll-thumb) var(--terminal-scroll-track);
       scrollbar-width: thin;
     }
     .terminal::-webkit-scrollbar { width: 10px; height: 10px; }
-    .terminal::-webkit-scrollbar-track { background: #0b0c10; }
-    .terminal::-webkit-scrollbar-thumb { background: #2b2f3a; border: 2px solid #0b0c10; }
+    .terminal::-webkit-scrollbar-track { background: var(--terminal-scroll-track); }
+    .terminal::-webkit-scrollbar-thumb { background: var(--terminal-scroll-thumb); border: 2px solid var(--terminal-scroll-track); }
     .terminal.compact { height: 160px; }
 
     .log-line {
@@ -1466,7 +1477,7 @@
       word-break: normal;
     }
     .log-line[hidden] { display: none; }
-    .log-cmd { color: #e4e4e7; }
+    .log-cmd { color: var(--log-cmd); }
     .log-state {
       padding: 10px 2px;
       font-family: var(--font);
@@ -1474,13 +1485,13 @@
       line-height: 1.5;
       color: var(--text-muted);
     }
-    .log-state[data-kind="error"] { color: #f87171; }
+    .log-state[data-kind="error"] { color: var(--danger-text); }
     .log-state[data-kind="empty"] { color: var(--text-dim); }
-    .log-info { color: #38bdf8; }
-    .log-lua { color: #c084fc; }
-    .log-chat { color: #4ade80; }
-    .log-warn { color: #facc15; }
-    .log-err { color: #f87171; }
+    .log-info { color: var(--log-info); }
+    .log-lua { color: var(--log-lua); }
+    .log-chat { color: var(--log-chat); }
+    .log-warn { color: var(--log-warn); }
+    .log-err { color: var(--log-err); }
 
     /* ===== Events panel: phase, settings groups, action zones ===== */
     .ev-subtle {
@@ -1524,11 +1535,11 @@
       letter-spacing: -0.3px;
       line-height: 1.2;
     }
-    .ev-phase[data-phase="ready"] .ev-phase-value { color: #fbbf24; }
-    .ev-phase[data-phase="countdown"] .ev-phase-value { color: #fbbf24; }
-    .ev-phase[data-phase="racing"] .ev-phase-value { color: #4ade80; }
-    .ev-phase[data-phase="intermission"] .ev-phase-value { color: #fbbf24; }
-    .ev-phase[data-phase="finished"] .ev-phase-value { color: #93c5fd; }
+    .ev-phase[data-phase="ready"] .ev-phase-value { color: var(--warning-text); }
+    .ev-phase[data-phase="countdown"] .ev-phase-value { color: var(--warning-text); }
+    .ev-phase[data-phase="racing"] .ev-phase-value { color: var(--success-text); }
+    .ev-phase[data-phase="intermission"] .ev-phase-value { color: var(--warning-text); }
+    .ev-phase[data-phase="finished"] .ev-phase-value { color: var(--accent-text); }
     .ev-phase-sub {
       font-size: 11px;
       color: var(--text-muted);
@@ -1552,7 +1563,7 @@
       font-family: var(--mono);
       font-size: 28px;
       font-weight: 700;
-      color: #93c5fd;
+      color: var(--accent-text);
       letter-spacing: 1px;
       line-height: 1.1;
     }
@@ -1564,7 +1575,7 @@
       margin-bottom: 14px;
     }
     .ev-info-card {
-      background: rgba(255, 255, 255, 0.025);
+      background: var(--tint-subtle);
       border: 1px solid var(--card-border);
       padding: 10px 12px;
       min-width: 0;
@@ -1627,11 +1638,11 @@
       min-height: 15px;
       margin-top: 2px;
       font-size: 11px;
-      color: #fbbf24;
+      color: var(--warning-text);
     }
     .ev-action-hint:empty { display: none; }
     /* The bot line is a status readout, not a warning. */
-    .ev-action-hint.ev-bot-on { color: #7ad9a3; }
+    .ev-action-hint.ev-bot-on { color: var(--bot-on-text); }
     .ev-mini-note {
       margin-top: 2px;
       font-size: 11px;
@@ -1656,7 +1667,7 @@
     }
     .ev-fieldset {
       border: 1px solid var(--card-border);
-      background: rgba(255, 255, 255, 0.02);
+      background: var(--tint-faint);
       padding: 12px 14px 14px;
       min-width: 0;
     }
@@ -1719,7 +1730,7 @@
       flex-wrap: wrap;
       padding: 12px;
       margin-bottom: 12px;
-      background: rgba(255, 255, 255, 0.025);
+      background: var(--tint-subtle);
       border: 1px solid var(--card-border);
     }
     .ev-filter-block { min-width: 0; }
@@ -1754,9 +1765,9 @@
     }
     .ev-class-chip:hover { border-color: var(--card-border-light); color: var(--text); }
     .ev-class-chip.is-on {
-      border-color: rgba(59, 130, 246, 0.55);
-      background: rgba(59, 130, 246, 0.12);
-      color: #dbeafe;
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent-text-soft);
     }
     .ev-class-chip input {
       width: 12px;
@@ -1788,11 +1799,11 @@
       min-width: 24px;
       height: 20px;
       padding: 0 5px;
-      border-radius: 4px;
+      border-radius: var(--radius-chip);
       font-size: 11px;
       font-weight: 800;
       letter-spacing: 0.02em;
-      color: #fff;
+      color: var(--text-strong);
       background: #7a8797;
       flex: 0 0 auto;
     }
@@ -1847,8 +1858,8 @@
       line-height: 1.25;
       overflow-wrap: anywhere;
     }
-    .fun-stat[data-state="on"] .fun-stat-value { color: #4ade80; }
-    .fun-stat[data-state="warn"] .fun-stat-value { color: #fbbf24; }
+    .fun-stat[data-state="on"] .fun-stat-value { color: var(--success-text); }
+    .fun-stat[data-state="warn"] .fun-stat-value { color: var(--warning-text); }
     .fun-actions-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -1856,7 +1867,7 @@
     }
     .fun-action-card {
       border: 1px solid var(--card-border);
-      background: rgba(255,255,255,0.025);
+      background: var(--tint-subtle);
       padding: 12px;
       display: flex;
       flex-direction: column;
@@ -1891,22 +1902,22 @@
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 700;
-      color: #4ade80;
-      background: rgba(34, 197, 94, 0.1);
-      border: 1px solid rgba(34, 197, 94, 0.32);
+      color: var(--success-text);
+      background: var(--success-soft-10);
+      border: 1px solid var(--success-border-32);
       text-transform: uppercase;
       letter-spacing: 0.2px;
       white-space: nowrap;
     }
     .log-live-badge.is-paused {
-      color: #fbbf24;
-      background: rgba(245, 158, 11, 0.1);
-      border-color: rgba(245, 158, 11, 0.32);
+      color: var(--warning-text);
+      background: var(--warning-soft-10);
+      border-color: var(--warning-border-32);
     }
     .log-live-badge.is-error {
-      color: #f87171;
-      background: rgba(239, 68, 68, 0.1);
-      border-color: rgba(239, 68, 68, 0.32);
+      color: var(--danger-text);
+      background: var(--danger-soft-10);
+      border-color: var(--danger-border-32);
     }
     .log-live-dot {
       width: 6px;
@@ -1934,7 +1945,7 @@
       position: fixed;
       inset: 0;
       z-index: 1150;
-      background: rgba(0, 0, 0, 0.62);
+      background: var(--drawer-scrim);
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s ease;
@@ -1967,7 +1978,7 @@
         z-index: 90;
         margin: -12px -12px 12px;
         padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
-        background: rgba(17, 19, 23, 0.96);
+        background: var(--mobile-chrome-bg);
         border-bottom: 1px solid var(--card-border);
         backdrop-filter: blur(6px);
       }
@@ -1978,7 +1989,7 @@
         width: 44px;
         height: 44px;
         flex-shrink: 0;
-        background: #1e2028;
+        background: var(--surface-raised);
         border: 1px solid var(--card-border);
         color: var(--text);
         cursor: pointer;
@@ -2014,7 +2025,7 @@
         z-index: 1200;
         overflow-y: auto;
         border-right: 1px solid var(--card-border-light);
-        box-shadow: 12px 0 32px rgba(0, 0, 0, 0.45);
+        box-shadow: var(--shadow-drawer);
       }
       .sidebar.mobile-open,
       .sidebar.collapsed.mobile-open { transform: translateX(0); }
@@ -2184,9 +2195,9 @@
         z-index: 95;
         height: calc(var(--mobile-quicknav-height) + env(safe-area-inset-bottom, 0px));
         padding-bottom: env(safe-area-inset-bottom, 0px);
-        background: rgba(17, 19, 23, 0.98);
+        background: var(--mobile-quicknav-bg);
         border-top: 1px solid var(--card-border);
-        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+        box-shadow: var(--shadow-quicknav);
       }
       .mobile-quicknav-btn {
         -webkit-appearance: none;
@@ -2211,15 +2222,15 @@
         touch-action: manipulation;
       }
       .mobile-quicknav-btn .icon { width: 20px; height: 20px; }
-      .mobile-quicknav-btn:hover { color: #ffffff; background: var(--surface-hover); }
+      .mobile-quicknav-btn:hover { color: var(--text-strong); background: var(--surface-hover); }
       .mobile-quicknav-btn.active {
-        color: #ffffff;
-        background: #1c1f28;
+        color: var(--text-strong);
+        background: var(--nav-active-bg);
         border-top-color: var(--accent);
         font-weight: 700;
       }
       .mobile-quicknav-btn:focus-visible {
-        outline: 2px solid #60a5fa;
+        outline: 2px solid var(--focus-outline);
         outline-offset: -3px;
       }
       .mobile-quicknav-btn[aria-current] { color: #ffffff; }
@@ -2329,7 +2340,7 @@
     .modal-overlay {
       position: fixed;
       top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(0,0,0,0.75);
+      background: var(--scrim);
       z-index: 1300;
       display: none;
       align-items: center;
@@ -2366,7 +2377,7 @@
       display: flex;
       justify-content: flex-end;
       gap: 8px;
-      background: #111317;
+      background: var(--modal-footer-bg);
     }
 
     /* Toast */
@@ -2383,10 +2394,10 @@
       padding: 10px 16px;
       font-size: 12.5px;
       font-weight: 600;
-      color: #ffffff;
-      background: #1a1d24;
+      color: var(--toast-text);
+      background: var(--toast-bg);
       border: 1px solid var(--card-border);
-      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+      box-shadow: var(--shadow-toast);
       display: flex;
       align-items: flex-start;
       gap: 8px;
@@ -2411,7 +2422,7 @@
     .toast-success { border-left: 4px solid var(--success); }
     .toast-error { border-left: 4px solid var(--danger); }
     .toast-info { border-left: 4px solid var(--accent); }
-    .toast-warning { border-left: 4px solid #fbbf24; }
+    .toast-warning { border-left: 4px solid var(--warning-text); }
 
     @media (max-width: 900px) {
       /* Dialogs stay inside the phone viewport and scroll internally. */
@@ -2773,7 +2784,7 @@
           <!-- Time Hero Display -->
           <div class="time-hero">
             <div class="time-digits-box">
-              <svg class="icon icon-xl" style="width: 44px; height: 44px; color: #60a5fa;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <svg class="icon icon-xl" style="width: 44px; height: 44px; color: var(--accent-bright);" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <div>
                 <div class="time-clock-large" id="time-hero-clock">12:00</div>
                 <div class="time-state-row">
@@ -2835,7 +2846,7 @@
             </div>
             <input type="range" min="0" max="1439" value="720" class="time-slider" id="timeSlider" aria-label="Время суток" aria-valuetext="12:00" oninput="onSliderChange(this.value)">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
-              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: #93c5fd;">Выбрано: 12:00</span>
+              <span id="slider-preview-time" style="font-family: var(--mono); font-size: 13px; color: var(--accent-text);">Выбрано: 12:00</span>
               <button class="btn btn-primary" onclick="applySliderTime()">Применить время</button>
             </div>
           </div>
@@ -2882,16 +2893,16 @@
           <div class="hero-stats-grid" style="grid-template-columns: 1fr; margin-bottom: 16px;">
             <div class="stat-card">
               <div class="stat-label">Текущая карта</div>
-              <div class="stat-val" id="maps-current-display" style="color: #93c5fd;">Загрузка...</div>
+              <div class="stat-val" id="maps-current-display" style="color: var(--accent-text);">Загрузка...</div>
             </div>
           </div>
 
-          <div style="position: relative; width: 100%; max-width: 520px; aspect-ratio: 16 / 9; margin-bottom: 16px; background: #111318; border: 1px solid var(--card-border); border-radius: 8px; overflow: hidden;">
+          <div style="position: relative; width: 100%; max-width: 520px; aspect-ratio: 16 / 9; margin-bottom: 16px; background: var(--map-preview-bg); border: 1px solid var(--card-border); border-radius: var(--radius-panel); overflow: hidden;">
             <img id="map-preview-img" alt="Превью карты" loading="lazy" decoding="async"
                  src="/static/img/placeholder-map.svg"
                  onerror="this.hidden=true; document.getElementById('map-preview-caption').textContent='Превью нет';"
                  style="width: 100%; height: 100%; object-fit: cover; display: block;">
-            <div id="map-preview-caption" style="position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px; font-size: 12px; font-family: var(--mono); color: #e5e7eb; background: linear-gradient(to top, rgba(0,0,0,0.78), rgba(0,0,0,0)); pointer-events: none;">Превью карты</div>
+            <div id="map-preview-caption" style="position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px; font-size: 12px; font-family: var(--mono); color: var(--map-caption-text); background: linear-gradient(to top, rgba(0,0,0,0.78), rgba(0,0,0,0)); pointer-events: none;">Превью карты</div>
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 14px;">
@@ -2902,7 +2913,7 @@
               <select id="mapSelect" aria-label="Выбор карты" class="input-field" onchange="onMapSelectChange(this.value)" style="padding: 10px 12px; font-size: 13px;">
                 <option value="">Загрузка карт...</option>
               </select>
-              <p id="map-disabled-note" class="ev-mini-note" style="display:none; margin:6px 0 0; color:#f59e0b;"></p>
+              <p id="map-disabled-note" class="ev-mini-note" style="display:none; margin:6px 0 0; color:var(--warning);"></p>
               <p id="map-load-note" class="p0-note" role="status"></p>
               <button type="button" class="btn btn-sm" id="map-retry" onclick="fetchMaps()" hidden>Повторить</button>
 
@@ -2996,7 +3007,7 @@
               <div id="syncDiffPanel" style="display: none; margin-top: 14px; border-top: 1px solid var(--card-border); padding-top: 14px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px;">
                   <div>
-                    <strong id="syncDiffSummary" style="font-size: 13px; color: #ffffff;">Сравнение завершено</strong>
+                    <strong id="syncDiffSummary" style="font-size: 13px; color: var(--text-strong);">Сравнение завершено</strong>
                     <div id="syncDiskInfo" style="font-size: 11px; color: var(--text-muted);"></div>
                   </div>
                   <div style="display: flex; gap: 6px;">
@@ -3011,7 +3022,7 @@
                     <span id="syncCurrentFile">Передача...</span>
                     <span id="syncProgressStats">0%</span>
                   </div>
-                  <div style="height: 6px; background: #20232c;"><div id="syncProgressFill" style="height: 100%; background: #2563eb; width: 0%;"></div></div>
+                  <div style="height: 6px; background: var(--vital-bar-bg);"><div id="syncProgressFill" style="height: 100%; background: var(--action-bg); width: 0%;"></div></div>
                 </div>
 
                 <div class="table-container" style="max-height: 200px; overflow-y: auto;">
@@ -3244,7 +3255,7 @@
           <div class="ev-info-grid">
             <div class="ev-info-card">
               <div class="ev-info-label">Выпавшая тачка</div>
-              <div id="ev-car-text" class="ev-info-value" style="color:#60a5fa;">—</div>
+              <div id="ev-car-text" class="ev-info-value" style="color:var(--accent-bright);">—</div>
             </div>
             <div class="ev-info-card">
               <div class="ev-info-label">Точка финиша (в игре: /setfinish)</div>
@@ -3714,7 +3725,7 @@
           </div>
           <p id="ev-power-note" class="ev-filter-note">Лимит мощности выключен — в пул попадают все выбранные машины.</p>
           <p id="ev-transmission-note" class="ev-filter-note">Фильтр по коробке передач выключен. Моды без данных о коробке передач не фильтруются.</p>
-          <p id="ev-data-warning" class="ev-filter-note" style="color:#f59e0b; display:none;"></p>
+          <p id="ev-data-warning" class="ev-filter-note" style="color:var(--warning); display:none;"></p>
           <p id="ev-pool-filter-note" class="ev-filter-note"></p>
 
           <div class="ev-power-legend" aria-label="Классы мощности">
@@ -4219,13 +4230,27 @@
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
         <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm" id="p0-system-refresh">Обновить всё</button></div>
         <div class="card p0-system-interface" id="p0-interface-card">
-          <div class="card-title"><span>Интерфейс</span></div>
-          <label class="p0-field p0-interface-field" for="dashboard-language">
-            <span>Язык интерфейса</span>
-            <select id="dashboard-language" class="input-field" aria-label="Язык интерфейса">
-              <option value="en">EN</option><option value="ru">RU</option><option value="de">DE</option><option value="es">ES</option><option value="pt-br">PT-BR</option><option value="fr">FR</option><option value="pl">PL</option>
-            </select>
-          </label>
+          <div class="card-title"><span data-i18n="Интерфейс">Интерфейс</span></div>
+          <div class="p0-interface-grid">
+            <label class="p0-field p0-interface-field" for="dashboard-language">
+              <span data-i18n="Язык интерфейса">Язык интерфейса</span>
+              <select id="dashboard-language" class="input-field" aria-label="Язык интерфейса" data-i18n-aria="Язык интерфейса">
+                <option value="en">EN</option><option value="ru">RU</option><option value="de">DE</option><option value="es">ES</option><option value="pt-br">PT-BR</option><option value="fr">FR</option><option value="pl">PL</option>
+              </select>
+            </label>
+            <label class="p0-field p0-interface-field" for="dashboard-theme">
+              <span data-i18n="Тема оформления">Тема оформления</span>
+              <select id="dashboard-theme" class="input-field" aria-label="Тема оформления" data-i18n-aria="Тема оформления">
+                <option value="graphite" data-i18n="Графит">Графит</option>
+                <option value="ocean" data-i18n="Океан">Океан</option>
+                <option value="emerald" data-i18n="Изумруд">Изумруд</option>
+                <option value="motorsport" data-i18n="Мотоспорт">Мотоспорт</option>
+                <option value="violet" data-i18n="Фиолетовая">Фиолетовая</option>
+                <option value="liquid-glass" data-i18n="Liquid Glass">Liquid Glass</option>
+                <option value="material" data-i18n="Material You 3">Material You 3</option>
+              </select>
+            </label>
+          </div>
         </div>
         <h2 class="p0-system-group p0-group-state">Состояние</h2>
         <h2 class="p0-system-group p0-group-files">Релизы и файлы</h2>
@@ -6134,12 +6159,12 @@
             </td>
             <td style="width: 56px; padding: 6px 4px;">
               <img class="mod-thumb" src="${escapeHtml(buildModPreviewUrl(m, 'icon'))}" alt="" width="48" height="48" loading="lazy" decoding="async"
-                   style="width: 48px; height: 48px; object-fit: cover; display: block; border-radius: 4px; background: #16181d; border: 1px solid var(--card-border);"
+                   style="width: 48px; height: 48px; object-fit: cover; display: block; border-radius: var(--radius-small); background: var(--thumb-bg); border: 1px solid var(--card-border);"
                    onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             </td>
-            <td class="mod-name-cell"><strong data-i18n-skip style="color: #ffffff;">${escapeHtml(m.name)}</strong>${nameBadge}</td>
+            <td class="mod-name-cell"><strong data-i18n-skip style="color: var(--text-strong);">${escapeHtml(m.name)}</strong>${nameBadge}</td>
             <td>${escapeHtml(m.version || '—')}</td>
-            <td style="color: #a1a1aa;">${escapeHtml(m.size_str)} ${m.size >= 200 * 1024 ** 2 ? '<span class="p0-kind">крупный</span>' : ''}</td>
+            <td style="color: var(--terminal-text);">${escapeHtml(m.size_str)} ${m.size >= 200 * 1024 ** 2 ? '<span class="p0-kind">крупный</span>' : ''}</td>
             <td style="color: var(--text-dim);">${escapeHtml(m.mtime)}</td>
             <td class="mods-status-cell">${statusCell}</td>
             <td class="mods-actions-cell">
@@ -6439,7 +6464,7 @@
 
       const summary = document.getElementById('syncDiffSummary');
       summary.innerHTML = diff.to_upload.length > 0
-        ? `${escapeHtml(window.ki18n.t('К передаче:'))} <span style="color: #60a5fa;">${diff.to_upload.length} ${escapeHtml(window.ki18n.t('модов'))}</span> (${escapeHtml(diff.to_upload_size_str)}) · ${escapeHtml(window.ki18n.t('Актуально:'))} ${diff.already_synced.length}`
+        ? `${escapeHtml(window.ki18n.t('К передаче:'))} <span style="color: var(--accent-bright);">${diff.to_upload.length} ${escapeHtml(window.ki18n.t('модов'))}</span> (${escapeHtml(diff.to_upload_size_str)}) · ${escapeHtml(window.ki18n.t('Актуально:'))} ${diff.already_synced.length}`
         : escapeHtml(window.ki18n.t('Все {count} модов уже синхронизированы.').replace('{count}', diff.already_synced.length));
 
       document.getElementById('syncDiskInfo').innerHTML = `${escapeHtml(window.ki18n.t('Свободно на сервере:'))} <strong>${escapeHtml(diff.disk_free_str)}</strong>`;
@@ -6455,8 +6480,8 @@
         const shownStatus = window.ki18n ? window.ki18n.t(statusLabel) : statusLabel;
         return `
         <tr>
-          <td><strong style="color: #ffffff;">${escapeHtml(item.name)}</strong></td>
-          <td style="color: #a1a1aa;">${escapeHtml(item.size_str)}</td>
+          <td><strong style="color: var(--text-strong);">${escapeHtml(item.name)}</strong></td>
+          <td style="color: var(--terminal-text);">${escapeHtml(item.size_str)}</td>
           <td><span class="badge-mod-act">${escapeHtml(shownStatus)}</span></td>
         </tr>
       `;
@@ -6607,9 +6632,9 @@
 
         return `
           <tr>
-            <td><strong data-i18n-skip style="color: #ffffff; font-size: 13px;">${escapeHtml(p.name)}</strong></td>
+            <td><strong data-i18n-skip style="color: var(--text-strong); font-size: 13px;">${escapeHtml(p.name)}</strong></td>
             <td ${purposes[p.name.toLowerCase()] ? '' : 'data-i18n-skip'} style="color: var(--text-muted); font-size: 11.5px; font-family: var(--font);">${escapeHtml(purposes[p.name.toLowerCase()] || p.desc || 'Описание отсутствует')}</td>
-            <td style="color: #a1a1aa;">${escapeHtml(p.size_str)}</td>
+            <td style="color: var(--terminal-text);">${escapeHtml(p.size_str)}</td>
             <td>${statusCell}</td>
             <td class="plugin-actions-cell">
               <div class="row-actions">
@@ -8614,18 +8639,18 @@
 
     function powerTextHtml(obj) {
       if (obj && obj.has_power_data === false) {
-        return '<span style="color:#f59e0b;" title="В данных панели нет мощности для этой машины — фильтр по л.с. её не учитывает.">нет данных</span>';
+        return '<span style="color:var(--warning);" title="В данных панели нет мощности для этой машины — фильтр по л.с. её не учитывает.">нет данных</span>';
       }
       const max = obj.power_max_hp ?? obj.power_hp;
       if (!max) {
-        return '<span style="color:#94a3b8;" title="Нет info-файлов мощности — конфиги не фильтруются по л.с.">мощность ?</span>';
+        return '<span style="color:var(--slate-text);" title="Нет info-файлов мощности — конфиги не фильтруются по л.с.">мощность ?</span>';
       }
       const exact = obj.power_source === 'info_config';
       const text = powerRangeText(obj.power_min_hp, max);
       const title = exact
         ? 'Диапазон/максимум по info-файлам BeamNG (PS → л.с.)'
         : 'Оценка по метаданным, не точные л.с.';
-      return `<span style="color:${exact ? '#22c55e' : '#f59e0b'};" title="${title}">${text}</span>`;
+      return `<span style="color:${exact ? 'var(--success)' : 'var(--warning)'};" title="${title}">${text}</span>`;
     }
 
     function renderEventsPool() {
@@ -8636,9 +8661,9 @@
         modsGrid.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Отдельных модовых машин не найдено</div>';
       } else {
         modsGrid.innerHTML = evPoolData.mods.map(m => `
-          <label class="ev-pool-card" data-vehicle-class="${escapeHtml(m.vehicle_class || 'other')}" style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:rgba(255,255,255,0.03); border:1px solid ${m.enabled ? 'rgba(34,197,94,0.4)' : 'var(--card-border)'}; cursor:pointer;">
+          <label class="ev-pool-card" data-vehicle-class="${escapeHtml(m.vehicle_class || 'other')}" style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:var(--tint); border:1px solid ${m.enabled ? 'var(--success-border-40)' : 'var(--card-border)'}; cursor:pointer;">
             <img class="ev-mod-thumb" src="${escapeHtml(buildModPreviewUrl(m, 'thumb'))}" alt="" width="56" height="32" loading="lazy" decoding="async"
-                 style="width: 56px; height: 32px; object-fit: cover; flex: 0 0 auto; border-radius: 3px; background: #16181d; border: 1px solid var(--card-border); margin-top: 2px;"
+                 style="width: 56px; height: 32px; object-fit: cover; flex: 0 0 auto; border-radius: var(--radius-tiny); background: var(--thumb-bg); border: 1px solid var(--card-border); margin-top: 2px;"
                  onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             <input type="checkbox" class="ev-mod-chk" data-id="${escapeHtml(m.id)}" ${m.enabled ? 'checked' : ''} onchange="updatePoolCounter()" style="margin-top:3px;">
             <div style="min-width:0; flex:1;">
@@ -8649,7 +8674,7 @@
                 <span>${escapeHtml(m.class_label || 'Прочее')}</span>
                 ${powerBadgeHtml(m)}
                 ${powerTextHtml(m)}
-                ${m.is_heavy ? '<span style="color:#f59e0b;">тяжёлая</span>' : ''}
+                ${m.is_heavy ? '<span style="color:var(--warning);">тяжёлая</span>' : ''}
               </div>
             </div>
           </label>
@@ -8657,7 +8682,7 @@
       }
 
       vanGrid.innerHTML = (evPoolData.vanilla || []).map(v => `
-        <label class="ev-pool-card" data-vehicle-class="${escapeHtml(v.vehicle_class || 'other')}" style="display:flex; align-items:center; gap:8px; padding:7px 10px; background:rgba(255,255,255,0.03); border:1px solid ${v.enabled ? 'rgba(59,130,246,0.4)' : 'var(--card-border)'}; cursor:pointer;">
+        <label class="ev-pool-card" data-vehicle-class="${escapeHtml(v.vehicle_class || 'other')}" style="display:flex; align-items:center; gap:8px; padding:7px 10px; background:var(--tint); border:1px solid ${v.enabled ? 'var(--accent-border-40)' : 'var(--card-border)'}; cursor:pointer;">
           <input type="checkbox" class="ev-van-chk" data-model="${escapeHtml(v.model)}" ${v.enabled ? 'checked' : ''} onchange="updatePoolCounter()">
           <img class="ev-mod-thumb" src="/static/stock-previews/${encodeURIComponent(v.model)}.jpg" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/img/placeholder-mod.svg'">
           <div style="min-width:0; flex:1;">
@@ -8667,7 +8692,7 @@
               <span>${escapeHtml(v.class_label || 'Прочее')}</span>
               ${powerBadgeHtml(v)}
               ${powerTextHtml(v)}
-              ${v.has_transmission_data === false ? '<span style="color:#f59e0b;" title="Нет данных о коробке передач — фильтр по КПП для этой машины не применяется.">КПП ?</span>' : ''}
+              ${v.has_transmission_data === false ? '<span style="color:var(--warning);" title="Нет данных о коробке передач — фильтр по КПП для этой машины не применяется.">КПП ?</span>' : ''}
             </div>
           </div>
         </label>
@@ -9279,9 +9304,9 @@
             } else if (p.finished) statusStr = `#${p.place} (${p.finish_time} ${tr('с')})${penStr}`;
             else if (p.disq) statusStr = tr('Дисквалифицирован (ремонт)');
             const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="${tr('Снять с заезда')}" aria-label="${tr('Снять с заезда')}: ${escapeHtml(p.name)}" onclick="dnfParticipant(${p.pid}, this)">${tr('Снять')}</button>` : '';
-            return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
+            return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--tint); border-radius:var(--radius-card);">
               <span>${escapeHtml(p.name)}</span>
-              <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? '#4ade80' : (p.disq ? '#f87171' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
+              <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? 'var(--success-text)' : (p.disq ? 'var(--danger-text)' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
             </div>`;
           }).join('');
         } else {
@@ -9643,15 +9668,15 @@
           const topCrash = [...stats].sort((a,b) => b.crashes - a.crashes)[0];
           const topDist = [...stats].sort((a,b) => b.dist_km - a.dist_km)[0];
           nomEl.innerHTML = `
-            <div style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.3); padding:10px; border-radius:6px;">
+            <div style="background:var(--action-soft); border:1px solid var(--action-soft-border); padding:10px; border-radius:var(--radius-card);">
               <div style="font-size:11px; color:var(--text-muted);">⚡ ${escapeHtml(window.ki18n.t('Самый быстрый'))}</div>
               <div style="font-size:14px; font-weight:700;">${escapeHtml(topSpd.name)} — ${topSpd.max_speed} ${escapeHtml(window.ki18n.t('км/ч'))}</div>
             </div>
-            <div style="background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); padding:10px; border-radius:6px;">
+            <div style="background:var(--danger-soft-10); border:1px solid var(--danger-border-30); padding:10px; border-radius:var(--radius-card);">
               <div style="font-size:11px; color:var(--text-muted);">💥 ${escapeHtml(window.ki18n.t('Главный крашер'))}</div>
               <div style="font-size:14px; font-weight:700;">${escapeHtml(topCrash.name)} — ${topCrash.crashes} ${escapeHtml(window.ki18n.t('аварий'))}</div>
             </div>
-            <div style="background:rgba(34,197,94,0.1); border:1px solid rgba(34,197,94,0.3); padding:10px; border-radius:6px;">
+            <div style="background:var(--success-soft-10); border:1px solid var(--success-border); padding:10px; border-radius:var(--radius-card);">
               <div style="font-size:11px; color:var(--text-muted);">🛣 ${escapeHtml(window.ki18n.t('Дальнобойщик'))}</div>
               <div style="font-size:14px; font-weight:700;">${escapeHtml(topDist.name)} — ${topDist.dist_km.toFixed(2)} ${escapeHtml(window.ki18n.t('км'))}</div>
             </div>
@@ -9669,7 +9694,7 @@
           rEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">' + escapeHtml(window.ki18n.t('Камер пока нет. В игре напиши:')) + ' <code>' + escapeHtml(window.ki18n.t('/addradar Название')) + '</code></div>';
         } else {
           rEl.innerHTML = radars.map(r => `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:rgba(255,255,255,0.03); border-radius:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:var(--tint); border-radius:var(--radius-card);">
               <div>
                 <div style="font-weight:600;">#${r.id} ${escapeHtml(r.name)}</div>
                 <div style="font-size:11px; color:var(--text-muted); font-family:var(--mono);">
@@ -9686,7 +9711,7 @@
           fEl.innerHTML = '<div style="color:var(--text-muted);">' + escapeHtml(window.ki18n.t('Событий пока нет')) + '</div>';
         } else {
           fEl.innerHTML = feed.map(ev => `
-            <div style="padding:6px 8px; border-radius:6px; background:rgba(255,255,255,0.03); border-left:3px solid ${ev.type === 'crash' ? '#ef4444' : '#f59e0b'};">
+            <div style="padding:6px 8px; border-radius:var(--radius-card); background:var(--tint); border-left:3px solid ${ev.type === 'crash' ? 'var(--danger)' : 'var(--warning)'};">
               <span style="color:var(--text-muted); font-family:var(--mono);">[${escapeHtml(ev.ts)}]</span> ${escapeHtml(ev.text)}
             </div>
           `).join('');
@@ -9796,6 +9821,37 @@
     restartCountdownSyncTimer = setInterval(() => { if (pageVisible()) restartCountdownSync(); }, 5000);
     fetchStatusLogs();
     fetchMods();
+
+    // Theme selector: persisted in localStorage and applied before first paint
+    // by the inline boot script in <head>.
+    const THEME_STORAGE_KEY = 'kunetska_theme';
+    const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];
+    function normalizeTheme(value) {
+      const theme = String(value || '').toLowerCase();
+      return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';
+    }
+    function applyTheme(value, persist) {
+      const theme = normalizeTheme(value);
+      document.documentElement.dataset.theme = theme;
+      const select = document.getElementById('dashboard-theme');
+      if (select && select.value !== theme) select.value = theme;
+      if (persist) {
+        try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch (e) {}
+      }
+      return theme;
+    }
+    (function initThemeSelector() {
+      const current = normalizeTheme(document.documentElement.dataset.theme || 'graphite');
+      document.documentElement.dataset.theme = current;
+      const select = document.getElementById('dashboard-theme');
+      if (select) {
+        select.value = current;
+        select.addEventListener('change', function () { applyTheme(select.value, true); });
+      }
+      window.addEventListener('storage', function (event) {
+        if (event.key === THEME_STORAGE_KEY) applyTheme(event.newValue, false);
+      });
+    })();
   </script>
   <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script src="{{ url_for('static', filename='js/p0.js') }}"></script>
