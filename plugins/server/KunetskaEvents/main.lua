@@ -2470,7 +2470,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         return false
     end
     if not state.finish then
-        broadcast(T("Точка финиша не задана. Поставь её в дашборде или командой /setfinish.", "Finish point is not set. Set it in the dashboard or with /setfinish."))
+        broadcast(T("Финиш не выбран — старт отменён.", "Finish point is not set — launch cancelled."))
         return false
     end
     if state.race_format == "ring" then
@@ -2668,7 +2668,26 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     end
 
     if not state.finish then
-        broadcast(T("Точка финиша ещё не задана! Встань в нужное место и напиши /setfinish (или задай в дашборде).", "Finish point is not set yet! Stand where you want it and type /setfinish (or set it in the dashboard)."))
+        -- A launch without a saved finish (fresh install, map change, or a
+        -- dashboard start that always picks a fresh finish) requests a random
+        -- finish on the road graph first, then resumes this launch so the
+        -- normal format rules (ring start = finish, random start for race and
+        -- derby) apply. Drag and rally already picked their own road above.
+        state.pending_finish_pick = nil
+        state.pending_random_race = {
+            allow_repair = allowRepair,
+            radius = radiusOverride,
+            race_format = configuredFormat,
+            derby = wantDerby,
+            random_start = true,
+            skip_format_pick = skipFormatPick,
+        }
+        if requestRandomFinish(nil, "auto", 700, 3200) then
+            broadcast(T("Финиш выбирается автоматически...", "Picking the finish automatically..."))
+            return true
+        end
+        state.pending_random_race = nil
+        broadcast(T("Не удалось выбрать финиш автоматически — запуск отменён.", "Could not pick the finish automatically — launch cancelled."))
         return false
     end
 
@@ -7132,19 +7151,40 @@ local function processCommandLine(line)
             broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
         else
             if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
-            state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15, derby = true }
+            state.pending_random_race = {
+                allow_repair = (rep == "1"),
+                radius = tonumber(rad) or 15,
+                race_format = "derby",
+                derby = true,
+                random_start = true,
+            }
             if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
                 state.pending_random_race = nil
             end
         end
     elseif line:match("^START_RANDOM_RACE") then
-        local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_RACE|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
+        local parts = {}
+        for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
+        local rep, rad, m, mn, mx = parts[2], parts[3], parts[4], parts[5], parts[6]
+        local rs, fmt = parts[7], nil
+        if #parts >= 8 then fmt = parts[7]; rs = parts[8] end
+        local configured = state.configured_format or state.race_format or "sprint"
+        if fmt == "sprint" or fmt == "drag" or fmt == "rally" or fmt == "ring"
+            or fmt == "derby" or fmt == "heat_final" then
+            configured = fmt
+        end
         if raceEventBusy() then
             state.pending_random_race = nil
             broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
         else
             if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
-            state.pending_random_race = { allow_repair = (rep == "1"), radius = tonumber(rad) or 15 }
+            state.pending_random_race = {
+                allow_repair = (rep == "1"),
+                radius = tonumber(rad) or 15,
+                race_format = configured,
+                derby = configured == "derby",
+                random_start = true,
+            }
             if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
                 state.pending_random_race = nil
             end

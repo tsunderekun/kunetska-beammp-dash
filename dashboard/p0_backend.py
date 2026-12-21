@@ -2577,8 +2577,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         if status >= 400:
             return {'success': False, 'error': (result or {}).get('error', 'Preset apply failed')}, status
         applied_config = result.get('config', config) if isinstance(result, dict) else config
-        event_format = applied_config.get('race_format', config.get('race_format', 'sprint'))
-        action = 'start_derby' if event_format == 'derby' else 'start_race'
+        # Derby is a race format now: one start action covers every format and
+        # the plugin picks the mode from race_format.
+        action = 'start_race'
         start_result, start_status = start_event_action(action)
         if start_status >= 400:
             return {'success': False, 'error': (start_result or {}).get('error', 'Race start failed'),

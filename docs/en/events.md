@@ -6,9 +6,9 @@
 
 ## Start
 
-The list has four modes: a normal race, derby, random race and random derby. A separate "Auto mode" button picks a race or derby itself and sets a random finish.
+There is one launch mode: choose the race format ("Sprint", "Drag", "Rally", "Ring", "Derby", "Heat + final") and press start. Derby is a race format; there is no separate derby launch mode and no manual finish or start control in the dashboard. A separate "Auto mode" button picks a race or derby itself.
 
-There is one start button. Before launching, the server checks online players, the car pool and the finish point, so an empty pool or a missing finish gives a clear error instead of a silent start. Stop is a separate button and works only during the countdown or the race.
+There is one start button. Before launching, the server checks online players and the car pool; the dashboard does not ask for a finish or start. The server picks a random finish on a straight road and the shared 1–4 km random start itself: a ring starts at the finish, drag and rally pick their own road. An empty pool gives a clear error instead of a silent start. Stop is a separate button and works only during the countdown or the race.
 
 Optionally you can enable ready-check: after the lineup is chosen and the start is pressed, players confirm readiness in the HUD. After 30 seconds those who are not ready are dropped; if fewer than two are ready, the race is cancelled. It is off by default.
 
@@ -49,7 +49,7 @@ There is a 10-second break between stages with a countdown. Chat shows who advan
 
 The heat and the final (when it happens) are stored as two separate `heat_final` records. The stage is visible in the track label: "… · отбор" (heat) and "… · финал" (final), because the server labels are Russian. So the history table and notifications do not confuse the qualifier with the result. A player profile counts both stages as races; the event winner is the winner of the final record.
 
-The final reuses the heat car. With a shared random start, finalists start from the same point. Without it, the server remembers the participants' pre-heat positions and puts the finalists back there. If the server cannot provide positions and there is no shared start, the final is cancelled with a message and the heat result stands. Changing the format in the dashboard mid-event does not affect the running heat+final.
+The final reuses the heat car. The shared random start is always on, so finalists start from the same point. For a legacy launch without the shared start, the server remembers the participants' pre-heat positions and puts the finalists back there. If the server cannot provide positions and there is no shared start, the final is cancelled with a message and the heat result stands. Changing the format in the dashboard mid-event does not affect the running heat+final.
 
 Season points are awarded for the final result or for a single race; the intermediate heat scores nothing. If fewer than two drivers finish and the heat stands as the result, points are awarded from the heat.
 
@@ -87,7 +87,7 @@ Data comes from `info_<config>.json`. If a car has no power data, the maximum fi
 
 ### Route and start
 
-The finish is set by hand, picked randomly on a road or in a POI, or comes from a saved point. The finish point survives a server restart.
+There is no manual finish control in the dashboard: on every race or derby start the server requests a random finish on a straight road. If a launch starts without a saved point (fresh install, map change), the server picks a random finish first and then the shared random start; a ring starts at the picked finish, drag and rally pick their own road. The finish point survives a server restart; `/setfinish` and `/randomfinish` remain legacy commands for manual overrides.
 
 A random start is placed 1–4 km from the finish. Cars line up in a 2×N grid (first row 5.5 m behind the line, row gap 8 m, 11.5 m for vehicles longer than 5.5 m, lateral ±2.2 m, ±2.5 m for drag; one column on a narrow road) and face the forward tangent of the first real route segment, not the finish. On a ring the rows follow the loop tail; the bot uses the same layout and starts after six player slots. A slot is checked against road segments: if it misses the road, the lateral offset is reduced or the row is shifted toward the line. A 3–30 second countdown runs before the start; its length is set in the dashboard.
 

@@ -16,7 +16,7 @@ PRESET_IDS = (
 )
 
 RULE_IDS = (
-    'ev-race-format', 'ev-random-start', 'ev-bomzh-filter', 'ev-balance',
+    'ev-race-format', 'ev-bomzh-filter', 'ev-balance',
     'ev-checkpoints', 'ev-winter-tires-mode', 'ev-winter-maps',
     'ev-reset-limit', 'ev-repair-mode', 'ev-dnf-broken',
     'ev-free-mech-repair', 'ev-auto-dnf-delay', 'ev-ready-check',

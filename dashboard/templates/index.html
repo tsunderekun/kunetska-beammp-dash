@@ -1652,12 +1652,6 @@
       gap: 8px;
       flex-wrap: wrap;
     }
-    .ev-mode-select {
-      width: auto;
-      min-width: 170px;
-      padding: 7px 10px;
-      font-size: 12px;
-    }
     .ev-action-hint {
       min-height: 15px;
       margin-top: 2px;
@@ -2355,7 +2349,6 @@
         gap: 8px;
         width: 100%;
       }
-      .ev-start-controls .ev-mode-select,
       .ev-start-controls #ev-start-btn {
         grid-column: 1 / -1;
         width: 100%;
@@ -3322,8 +3315,8 @@
               <div id="ev-car-text" class="ev-info-value" style="color:var(--accent-bright);">—</div>
             </div>
             <div class="ev-info-card">
-              <div class="ev-info-label">Точка финиша (в игре: /setfinish)</div>
-              <div id="ev-finish-text" class="ev-info-value ev-info-value--mono">Не задана</div>
+              <div class="ev-info-label">Финиш (выбирается автоматически)</div>
+              <div id="ev-finish-text" class="ev-info-value ev-info-value--mono">Выбирается автоматически</div>
             </div>
             <div class="ev-info-card">
               <div class="ev-info-label">Режим</div>
@@ -3333,14 +3326,8 @@
 
           <div class="ev-action-bar">
             <div class="ev-action-group">
-              <label class="ev-action-label" for="ev-start-mode">Режим запуска</label>
+              <label class="ev-action-label" for="ev-start-btn">Режим запуска</label>
               <div class="ev-start-controls">
-                <select id="ev-start-mode" class="input-field ev-mode-select" aria-label="Режим заезда" onchange="updateEventStartLabel()">
-                  <option value="start_race">Заезд</option>
-                  <option value="start_derby">Дерби</option>
-                  <option value="start_random_race">Рандом-заезд</option>
-                  <option value="start_random_derby">Рандом-дерби</option>
-                </select>
                 <button class="btn btn-primary" id="ev-start-btn" data-ev-action onclick="startSelectedEventMode(this)">Старт заезда</button>
                 <button class="btn" id="ev-auto-btn" data-ev-action onclick="triggerEventAction('start_auto', this)" title="Авто-режим: сервер сам выберет заезд или дерби и рандом-финиш">Авто-режим</button>
                 <button class="btn" id="ev-roll-car-btn" data-ev-action onclick="triggerEventAction('roll_car', this)" title="Выдать случайную машину без запуска заезда">Выбрать тачку</button>
@@ -3357,7 +3344,7 @@
               <div class="ev-action-group ev-action-group--bot">
                 <div class="ev-action-label">Бот-соперник</div>
                 <div class="ev-action-buttons">
-                  <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника — ему нужен поставленный финиш.">Добавить бота</button>
+                  <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника.">Добавить бота</button>
                   <button class="btn" id="ev-bot-stop-btn" data-ev-action onclick="triggerEventAction('bot_stop', this)" title="Убрать бота у всех игроков">Убрать бота</button>
                 </div>
                 <p class="ev-action-hint" id="ev-bot-hint" aria-live="polite">Ботов нет</p>
@@ -3475,7 +3462,7 @@
               <label class="ev-field">
                 <span class="ev-field-label">Формат заезда</span>
                 <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRaceFormatChange(this)">
-                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="ring">Кольцо</option><option value="heat_final">Хит + финал</option>
+                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="ring">Кольцо</option><option value="derby">Дерби</option><option value="heat_final">Хит + финал</option>
                 </select>
               </label>
               <div id="ev-race-format-note" class="ev-mini-note">Обычный заезд по текущим правилам.</div>
@@ -3489,10 +3476,6 @@
                 </select>
               </label>
               <div class="ev-mini-note">Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.</div>
-              <label class="ev-check">
-                <input type="checkbox" id="ev-random-start" class="custom-check" checked onchange="saveEventsPool(true)">
-                <span>Общий рандом-старт (1–4 км от финиша)</span>
-              </label>
               <label class="ev-check">
                 <input type="checkbox" id="ev-bomzh-filter" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Только базовые / убитые (без drag/race/мощных)</span>
@@ -3675,24 +3658,6 @@
                 <span class="ev-field-label">Радиус финиша (м)</span>
                 <input type="number" id="ev-finish-radius" value="15" min="5" max="150" class="input-field" style="width:72px; padding:4px 8px;" onchange="saveEventsPool(true)">
               </label>
-              <div class="ev-field ev-field--stack">
-                <span class="ev-field-label">Рандомный финиш</span>
-                <div class="ev-inline-row">
-                  <select id="ev-rf-mode" aria-label="Режим случайного финиша" class="input-field" style="padding:4px 8px; font-size:12px;">
-                    <option value="auto">Авто (Дороги + Места)</option>
-                    <option value="road">Только на дороге</option>
-                    <option value="poi">Только места карты</option>
-                  </select>
-                  <button class="btn btn-sm" id="ev-random-finish-btn" onclick="triggerEventAction('random_finish', this)">Выбрать рандом</button>
-                </div>
-              </div>
-              <div class="ev-field ev-field--stack">
-                <span class="ev-field-label">Точка финиша вручную</span>
-                <div class="ev-inline-row">
-                  <input type="text" id="ev-manual-xyz" aria-label="Координаты финиша" placeholder="X, Y, Z вручную" class="input-field" style="padding:4px 8px; font-size:12px;">
-                  <button class="btn btn-sm" id="ev-set-finish-btn" onclick="setFinishManual(this)">Задать</button>
-                </div>
-              </div>
               </div>
             </details>
           </div>
@@ -7763,29 +7728,20 @@
     }
 
     function updateEventStartLabel() {
-      const sel = document.getElementById('ev-start-mode');
       const btn = document.getElementById('ev-start-btn');
-      if (!sel || !btn) return;
-      const labels = {
-        start_race: 'Старт заезда',
-        start_derby: 'Старт дерби',
-        start_random_race: 'Старт рандом-заезда',
-        start_random_derby: 'Старт рандом-дерби'
-      };
-      btn.textContent = labels[sel.value] || 'Старт';
-      btn.title = 'Запустить выбранный режим';
-      const formatEl = document.getElementById('ev-race-format');
-      if (formatEl) {
-        const derbyMode = sel.value === 'start_derby' || sel.value === 'start_random_derby';
-        formatEl.disabled = derbyMode;
-        formatEl.title = derbyMode ? 'Дерби не использует формат заезда' : '';
-      }
+      if (!btn) return;
+      const format = (document.getElementById('ev-race-format') || {}).value || 'sprint';
+      const label = format === 'derby' ? 'Старт дерби' : 'Старт заезда';
+      const text = window.ki18n ? window.ki18n.t(label) : label;
+      btn.textContent = text;
+      btn.title = text;
       applyEventsControlState();
     }
 
     function startSelectedEventMode(btn) {
-      const sel = document.getElementById('ev-start-mode');
-      return triggerEventAction(sel ? sel.value : 'start_race', btn);
+      // Derby is a race format now: every launch uses start_race and the
+      // server starts the selected format with automatic finish and start.
+      return triggerEventAction('start_race', btn);
     }
 
     function applyEventsControlState() {
@@ -7796,13 +7752,6 @@
       const mode = evControlState.mode || 'race';
       const phaseBusy = phase === 'ready' || phase === 'countdown'
         || phase === 'racing' || phase === 'intermission';
-      const selectedMode = (document.getElementById('ev-start-mode') || {}).value || 'start_race';
-      const selectedFormat = (document.getElementById('ev-race-format') || {}).value || 'sprint';
-      const autoFinishFormat = selectedMode === 'start_race'
-        && (selectedFormat === 'drag' || selectedFormat === 'rally');
-      const needsFinish = (selectedMode === 'start_race' && !autoFinishFormat)
-        || selectedMode === 'start_derby';
-      const finishReady = !needsFinish || !!evControlState.finish;
       const saving = evSaveInFlight > 0 || evFilterSaveTimer !== null;
       // `null` selection (roster not loaded yet) means "all players" for the
       // plugin, so it must not block the start. An explicit empty selection is
@@ -7811,7 +7760,7 @@
       const noParticipants = participantsKnown && evPlayers.length > 0
         && evPlayers.every(p => evUnselectedIds.has(String(p.id)));
 
-      const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady && !saving && !noParticipants;
+      const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
       const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
       const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
       const stopReady = online && (phase === 'ready' || phase === 'countdown'
@@ -7849,14 +7798,6 @@
       const botStopBtn = document.getElementById('ev-bot-stop-btn');
       setControl(botStopBtn, !online, online ? 'Убрать бота у всех игроков' : 'Сервер не в сети');
 
-      // A finish point must not be moved while a countdown/race is running.
-      const randomFinishBtn = document.getElementById('ev-random-finish-btn');
-      setControl(randomFinishBtn, phaseBusy,
-        phaseBusy ? 'Нельзя менять финиш во время заезда' : 'Выбрать случайную точку финиша');
-      const setFinishBtn = document.getElementById('ev-set-finish-btn');
-      setControl(setFinishBtn, phaseBusy,
-        phaseBusy ? 'Нельзя менять финиш во время заезда' : 'Задать точку финиша вручную');
-
       const potatoStart = document.getElementById('ev-start-potato-btn');
       setControl(potatoStart, !online);
 
@@ -7877,7 +7818,6 @@
           : 'В пуле нет машин — отметьте и сохраните хотя бы одну.';
         else if (noParticipants) hint = 'Никто из игроков не выбран — отметьте хотя бы одного или нажмите «Все».';
         else if (participantsKnown && !evPlayersFresh) hint = 'Список игроков устарел — он обновится автоматически перед стартом.';
-        else if (!finishReady) hint = 'Точка финиша не задана — выберите рандом-финиш или задайте финиш.';
         else if (phaseBusy) {
           hint = phase === 'ready' ? 'Идёт проверка готовности перед стартом.'
             : phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
@@ -8109,7 +8049,6 @@
 
     var EV_RACE_PRESET_CONTROLS = {
       race_format: { id: 'ev-race-format', type: 'value' },
-      random_start: { id: 'ev-random-start', type: 'checked' },
       bomzh_filter: { id: 'ev-bomzh-filter', type: 'checked' },
       balance_enabled: { id: 'ev-balance', type: 'checked' },
       checkpoints_enabled: { id: 'ev-checkpoints', type: 'checked' },
@@ -8157,6 +8096,8 @@
           state[field] = String(el.value);
         }
       });
+      // The shared random start is always on and has no dashboard control.
+      state.random_start = true;
       return state;
     }
 
@@ -8166,6 +8107,10 @@
       var keys = Object.keys(fields);
       for (var i = 0; i < keys.length; i++) {
         var key = keys[i];
+        if (key === 'random_start') {
+          if (state.random_start !== true) return false;
+          continue;
+        }
         var spec = EV_RACE_PRESET_CONTROLS[key];
         if (!spec) return false;
         var expected = spec.type === 'checked' ? !!fields[key] : String(fields[key]);
@@ -8266,7 +8211,7 @@
       switch (format) {
         case 'drag': return 'Драг: 1/4 мили по прямой дороге, без сфер и бустов. Старт и финиш подбираются автоматически.';
         case 'rally': return 'Ралли: покрытие этапа (гравий или асфальт) и конфигурация машины подбираются друг под друга, чекпоинты включены.';
-        case 'ring': return 'Кольцо: замкнутый маршрут по дорожному графу, старт и финиш в одной точке (сохранённый финиш), 2–5 кругов по чекпоинтам. Рандом-старт не используется.';
+        case 'ring': return 'Кольцо: замкнутый маршрут по дорожному графу, старт и финиш в одной точке (финиш выбирается автоматически), 2–5 кругов по чекпоинтам. Рандом-старт не используется.';
         case 'derby': return 'Дерби: очки за урон и время, ремонт их снимает. Дерби-сферы включаются автоматически.';
         case 'heat_final': return 'Два этапа: отбор, пауза 10 сек, затем финал для лучших N (не больше 8). Меньше трёх участников — один заезд без финала.';
         default: return 'Обычный заезд по текущим правилам.';
@@ -8278,18 +8223,7 @@
       const note = document.getElementById('ev-race-format-note');
       const format = select ? select.value : 'sprint';
       if (note) note.textContent = raceFormatNoteText(format);
-      // heat_final is a race format; a derby launch would silently override it.
-      const mode = document.getElementById('ev-start-mode');
-      if (mode) {
-        ['start_derby', 'start_random_derby'].forEach(value => {
-          const option = mode.querySelector(`option[value="${value}"]`);
-          if (option) option.disabled = format === 'heat_final';
-        });
-        if (format === 'heat_final' && (mode.value === 'start_derby' || mode.value === 'start_random_derby')) {
-          mode.value = 'start_race';
-          updateEventStartLabel();
-        }
-      }
+      updateEventStartLabel();
     }
 
     function onRaceFormatChange() {
@@ -8417,7 +8351,6 @@
       setValue('ev-powerup-mode', ['off', 'arcade', 'hardcore', 'mixed', 'mystery', 'abilities'].includes(powerupRaw) ? powerupRaw : 'arcade');
       const sabotageEl = document.getElementById('ev-sabotage-target');
       if (sabotageEl) sabotageEl.value = (d.sabotage_target === 'random') ? 'random' : 'top_self';
-      setChecked('ev-random-start', d.random_start !== false);
       setChecked('ev-bomzh-filter', d.bomzh_filter !== false);
       setChecked('ev-balance', d.balance_enabled !== false);
       setChecked('ev-dnf-broken', d.dnf_broken !== false);
@@ -8487,9 +8420,7 @@
       });
     }
     window.applyRacePresetFormConfig = applyRacePresetFormConfig;
-    window.startRacePresetAction = (action) => {
-      const mode = document.getElementById('ev-start-mode');
-      if (mode) mode.value = action;
+    window.startRacePresetAction = () => {
       updateEventStartLabel();
       return startSelectedEventMode(document.getElementById('ev-start-btn'));
     };
@@ -8897,7 +8828,9 @@
         const powerup_mode = ['off', 'arcade', 'hardcore', 'mixed', 'mystery', 'abilities'].includes(powerupRaw) ? powerupRaw : 'arcade';
         const sabotage_target = (document.getElementById('ev-sabotage-target') || {}).value || 'top_self';
         const powerups_enabled = (powerup_mode !== 'off');
-        const random_start = document.getElementById('ev-random-start').checked;
+        // Kept in the pool config for compatibility; the random start is
+        // always on now that the dashboard has no manual start control.
+        const random_start = true;
         const bomzh_filter = document.getElementById('ev-bomzh-filter').checked;
         const balance_enabled = document.getElementById('ev-balance').checked;
         const dnf_broken = document.getElementById('ev-dnf-broken').checked;
@@ -9036,16 +8969,11 @@
       const phase = evControlState.phase || 'idle';
       const phaseBusy = phase === 'ready' || phase === 'countdown'
         || phase === 'racing' || phase === 'intermission';
-      const poolActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto', 'roll_car'];
-      const startActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto'];
-      const finishActions = ['set_finish', 'random_finish'];
+      const poolActions = ['start_race', 'start_auto', 'roll_car'];
+      const startActions = ['start_race', 'start_auto'];
 
       if (!evControlState.online) {
         toast('Сервер не в сети — команда не отправлена', 'warning');
-        return;
-      }
-      if (finishActions.includes(action) && phaseBusy) {
-        toast('Нельзя менять финиш во время заезда', 'warning');
         return;
       }
       if (poolActions.includes(action)) {
@@ -9111,15 +9039,12 @@
           }
         }
         const repair_mode = document.getElementById('ev-repair-mode').value;
-        const random_start = document.getElementById('ev-random-start').checked;
         const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
-        const modeEl = document.getElementById('ev-rf-mode');
-        const mode = modeEl ? modeEl.value : 'auto';
         try {
           await api('/api/events/action', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action, repair_mode, random_start, radius, mode, player_ids })
+            body: JSON.stringify({ action, repair_mode, random_start: true, radius, mode: 'auto', player_ids })
           });
           toast('Команда отправлена на сервер', 'success');
           setTimeout(fetchEventsStatus, 400);
@@ -9141,35 +9066,6 @@
           setTimeout(fetchEventsStatus, 400);
         } catch (e) {
           toast(`Ошибка снятия участника: ${e.message}`, 'error');
-        }
-      });
-    }
-
-    async function setFinishManual(btn) {
-      const phase = evControlState.phase || 'idle';
-      if (phase === 'ready' || phase === 'countdown'
-          || phase === 'racing' || phase === 'intermission') {
-        toast('Нельзя менять финиш во время заезда', 'warning');
-        return;
-      }
-      const raw = document.getElementById('ev-manual-xyz').value.trim();
-      const parts = raw.split(/[\s,;]+/).map(Number);
-      if (parts.length < 3 || parts.some(isNaN)) {
-        toast('Введи координаты X, Y, Z (или напиши /setfinish в игре)', 'error');
-        return;
-      }
-      const radius = parseInt(document.getElementById('ev-finish-radius').value || '15', 10);
-      return withBusy(btn, async () => {
-        try {
-          await api('/api/events/action', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action: 'set_finish', x: parts[0], y: parts[1], z: parts[2], radius })
-          });
-          toast('Точка финиша обновлена!', 'success');
-          setTimeout(fetchEventsStatus, 400);
-        } catch (e) {
-          toast(`Ошибка установки финиша: ${e.message}`, 'error');
         }
       });
     }
@@ -9372,7 +9268,8 @@
           const unit = document.documentElement.lang === 'ru' ? 'м' : ' m';
           document.getElementById('ev-finish-text').textContent = `${st.finish.x}, ${st.finish.y}, ${st.finish.z} (r=${st.finish.radius}${unit})${lbl}`;
         } else {
-          document.getElementById('ev-finish-text').textContent = window.ki18n ? window.ki18n.t('Не задана (в игре: /setfinish)') : 'Не задана (в игре: /setfinish)';
+          const autoFinish = 'Выбирается автоматически';
+          document.getElementById('ev-finish-text').textContent = window.ki18n ? window.ki18n.t(autoFinish) : autoFinish;
         }
 
         const box = document.getElementById('ev-participants-box');

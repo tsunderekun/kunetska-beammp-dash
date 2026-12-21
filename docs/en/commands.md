@@ -12,12 +12,12 @@ Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There i
 
 | Command | What it does |
 |---|---|
-| `/setfinish` | Sets the finish at the current position. Works while waiting and after the finish |
-| `/randomfinish`, `/rf` | Picks a random finish on the map |
+| `/setfinish` | Legacy: sets the finish at the current position. Works while waiting and after the finish |
+| `/randomfinish`, `/rf` | Legacy: picks a random finish on the map manually |
 | `/roll` | Spins the car roulette without starting a race |
-| `/roulette`, `/race` | Starts a race with the roulette car |
-| `/derby` | Starts a derby |
-| `/randomderby` | Picks a random finish and starts a derby |
+| `/roulette`, `/race` | Starts a race with the roulette car; without a saved finish it picks a random finish and start itself |
+| `/derby` | Legacy: starts a derby (in the dashboard derby is a race format) |
+| `/randomderby` | Legacy: picks a random finish and starts a derby |
 | `/auto` | Auto mode: the server picks a race or a derby |
 | `/stoprace` | Stops the current race or event |
 | `/dnf`, `/surrender`, `/leave` | Gives up in the current race or duel |

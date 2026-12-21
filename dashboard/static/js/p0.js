@@ -1753,8 +1753,9 @@
   function p0ApplyRacePresetById(id, start, button) {
     if (!p0Can('operator')) { p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error'); return; }
     if (!id) { p0Toast(p0T('Выберите пресет'), 'warning'); return; }
-    var actionEl = $('ev-start-mode');
-    var startAction = actionEl ? actionEl.value : 'start_race';
+    // Derby is a race format now: starting a scenario always uses start_race
+    // and the server takes the format from the applied config.
+    var startAction = 'start_race';
     var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
     p0Busy(button, function () {
       return p0Api('/api/p0/presets/' + encodeURIComponent(id) + '/apply', p0JsonBody({}))
@@ -2328,7 +2329,7 @@
       finish_timeout_sec: Number(value('ev-finish-timeout')),
       countdown_sec: Number(value('ev-countdown-sec')),
       finish_radius: Number(value('ev-finish-radius')),
-      random_start: checked('ev-random-start'),
+      random_start: true,
       bomzh_filter: checked('ev-bomzh-filter'),
       sabotage_target: value('ev-sabotage-target'),
       enabled_mods: selected('.ev-mod-chk:checked', 'data-id'),

@@ -1169,5 +1169,11 @@
   "{value} свободно": "{value} wolne",
   "BeamNG Classic": "BeamNG Klasyczny",
   "BeamNG Modern": "BeamNG Nowoczesny",
-  "BeamNG Legacy": "BeamNG Legacy"
+  "BeamNG Legacy": "BeamNG Legacy",
+  "Старт дерби": "Start derby",
+  "Финиш (выбирается автоматически)": "Meta (wybierana automatycznie)",
+  "Выбирается автоматически": "Wybierana automatycznie",
+  "Дерби: очки за урон и время, ремонт их снимает. Дерби-сферы включаются автоматически.": "Derby: punkty za obrażenia i czas, naprawa je odejmuje. Kule derby włączają się automatycznie.",
+  "Кольцо: замкнутый маршрут по дорожному графу, старт и финиш в одной точке (финиш выбирается автоматически), 2–5 кругов по чекпоинтам. Рандом-старт не используется.": "Pierścień: zamknięta pętla po grafie dróg, start i meta w tym samym punkcie (meta wybierana automatycznie), 2–5 okrążeń przez checkpoints. Losowy start nie jest używany.",
+  "AI-машина проедет по маршруту заезда. Ведёт её клиент участника.": "Samochód AI przejedzie trasę wyścigu. Prowadzi go klient uczestnika."
 }

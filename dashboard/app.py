@@ -4982,6 +4982,10 @@ def _build_events_pool_config(mod_vehicles):
             warnings.append(
                 'Сохранённый минимум мощности был больше максимума — минимум сброшен в 0.')
             cfg['min_power_hp'] = 0
+    # Random start is always on: the dashboard has no manual start control and
+    # every launch uses the shared 1-4 km random start where the format allows.
+    # Keep the key in pool_config.json/settings.txt for old servers and tests.
+    cfg['random_start'] = True
     # settings.txt is the single source of truth for the KE language.  A stale
     # language in pool_config.json must never override the in-game setting.
     cfg['language'] = _events_language_from_settings()
@@ -5295,7 +5299,7 @@ def write_events_settings_file(cfg):
         f"ready_check_enabled={'1' if _as_bool(cfg.get('ready_check_enabled'), False) else '0'}",
         f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
         f"sabotage_target={_sanitize_sabotage_target(cfg.get('sabotage_target'))}",
-        f"random_start={'1' if _as_bool(cfg.get('random_start'), True) else '0'}",
+        "random_start=1",
         f"bomzh_filter={'1' if _as_bool(cfg.get('bomzh_filter'), True) else '0'}",
         f"collision_mode={_safe_choice(cfg.get('collision_mode'), 'off', EVENTS_COLLISION_MODES)}",
         f"collision_both={'1' if _as_bool(cfg.get('collision_both'), True) else '0'}",
@@ -6237,8 +6241,9 @@ def api_events_pool():
                 'min_power_hp': min_power_hp,
                 'max_power_hp': max_power_hp,
                 'allow_repair': repair_mode == 'allow',
-                'random_start': _as_bool(
-                    data.get('random_start'), current_cfg.get('random_start', True)),
+                # Always-on compatibility field: the panel no longer lets the
+                # operator disable the shared random start.
+                'random_start': True,
                 'bomzh_filter': _as_bool(
                     data.get('bomzh_filter'), current_cfg.get('bomzh_filter', True)),
                 'collision_mode': _safe_choice(
@@ -6335,7 +6340,7 @@ def api_events_pool():
             invalidate_events_pool_cache()
             language_cmd = _events_language_command(cfg, previous_language)
             send_events_cmd(f"SET_REPAIR|{'1' if cfg['allow_repair'] else '0'}")
-            send_events_cmd(f"SET_RANDOM_START|{'1' if cfg['random_start'] else '0'}")
+            send_events_cmd("SET_RANDOM_START|1")
             send_events_cmd(f"SET_BOMZH_FILTER|{'1' if cfg['bomzh_filter'] else '0'}")
             send_events_cmd(f"SET_COLLISION_MODE|{cfg['collision_mode']}")
             send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
@@ -6429,13 +6434,6 @@ def _queue_events_command(cmd, **extra):
     return jsonify(payload)
 
 
-def _events_finish_missing_response():
-    return jsonify({
-        'success': False,
-        'error': 'Точка финиша не задана. Установи финиш или запусти рандом-финиш.'
-    }), 409
-
-
 def _events_bad_param_response(name):
     return jsonify({'success': False, 'error': f'Invalid {name}'}), 400
 
@@ -6455,60 +6453,67 @@ def api_events_action():
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if cfg['allow_repair'] else '0'
-        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
         selection_error = queue_race_selection(data)
         if selection_error:
             return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_AUTO|{rep}|{rad}|{rs}")
+        return _queue_events_command(f"START_AUTO|{rep}|{rad}|1")
 
     if action == 'start_race':
         cfg, mod_vehicles = load_events_pool_config()
-        # Drag/Rally pick their own finish: straight 1/4 mile or a dirt road.
-        if cfg['race_format'] not in ('drag', 'rally') and not _read_events_state().get('finish'):
-            return _events_finish_missing_response()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if cfg['allow_repair'] else '0'
-        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
         selection_error = queue_race_selection(data)
         if selection_error:
             return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_RACE|{rep}|{rad}|{rs}")
+        race_format = cfg.get('race_format') or 'sprint'
+        # Drag and rally pick their own finish/road. Every other format gets a
+        # fresh random finish on a straight road; the server then picks the
+        # random start (or starts a ring from the finish line).
+        if race_format in ('drag', 'rally'):
+            return _queue_events_command(f"START_RACE|{rep}|{rad}|1")
+        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
+        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
+        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
+        if None in (mn, mx):
+            return _events_bad_param_response('distance')
+        # The format travels before rs so existing 7-field commands keep rs
+        # last. Sprint omits the field and uses the configured format.
+        if race_format == 'sprint':
+            return _queue_events_command(
+                f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|1")
+        return _queue_events_command(
+            f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{race_format}|1")
 
     if action == 'start_derby':
-        if not _read_events_state().get('finish'):
-            return _events_finish_missing_response()
+        # Legacy dashboard action: derby is now a race format; keep the action
+        # working for old clients and calendars.
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         rep = '1' if cfg['allow_repair'] else '0'
-        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
         if rad is None:
             return _events_bad_param_response('radius')
         selection_error = queue_race_selection(data)
         if selection_error:
             return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_DERBY|{rep}|{rad}|{rs}")
+        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
+        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
+        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
+        if None in (mn, mx):
+            return _events_bad_param_response('distance')
+        return _queue_events_command(
+            f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|1")
 
     if action == 'roll_car':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         return _queue_events_command("ROLL_CAR")
-
-    if action == 'random_finish':
-        cfg, _ = load_events_pool_config()
-        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
-        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
-        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
-        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
-        if None in (mn, mx, rad):
-            return _events_bad_param_response('distance or radius')
-        return _queue_events_command(f"RANDOM_FINISH|{mode}|{mn}|{mx}|{rad}")
 
     if action == 'start_random_race':
         cfg, mod_vehicles = load_events_pool_config()
@@ -6518,13 +6523,12 @@ def api_events_action():
         mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
         mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
-        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         if None in (mn, mx, rad):
             return _events_bad_param_response('distance or radius')
         selection_error = queue_race_selection(data)
         if selection_error:
             return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
+        return _queue_events_command(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|1")
 
     if action == 'start_random_derby':
         cfg, mod_vehicles = load_events_pool_config()
@@ -6534,13 +6538,12 @@ def api_events_action():
         mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
         mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
         rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
-        rs = '1' if data.get('random_start', cfg['random_start']) else '0'
         if None in (mn, mx, rad):
             return _events_bad_param_response('distance or radius')
         selection_error = queue_race_selection(data)
         if selection_error:
             return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|{rs}")
+        return _queue_events_command(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|1")
 
     if action == 'stop_race':
         return _queue_events_command("STOP_RACE")
@@ -6570,18 +6573,6 @@ def api_events_action():
         if pid is None or pid < 0:
             return _events_bad_param_response('player id')
         return _queue_events_command(f"DNF_PLAYER|{pid}")
-
-    if action == 'set_finish':
-        try:
-            x = float(data.get('x', 0))
-            y = float(data.get('y', 0))
-            z = float(data.get('z', 0))
-            r = float(data.get('radius', 15))
-        except (TypeError, ValueError):
-            return jsonify({'success': False, 'error': 'Invalid coordinates'}), 400
-        if not all(math.isfinite(v) for v in (x, y, z, r)) or r <= 0 or r > 1000:
-            return jsonify({'success': False, 'error': 'Invalid coordinates or radius'}), 400
-        return _queue_events_command(f"SET_FINISH|{x:.2f}|{y:.2f}|{z:.2f}|{r:.1f}")
 
     return jsonify({'success': False, 'error': 'Unknown action'}), 400
 

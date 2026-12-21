@@ -73,7 +73,7 @@ class EventsPoolSaveTests(unittest.TestCase):
             'finish_timeout_sec': 90,
             'finish_radius': 30,
             'ready_check_enabled': True,
-            'random_start': False,
+            'random_start': True,
             'bomzh_filter': False,
             'balance_enabled': False,
             'dnf_broken': False,
@@ -108,6 +108,18 @@ class EventsPoolSaveTests(unittest.TestCase):
             saved = json.load(handle)
         self.assertEqual('abilities', saved['powerup_mode'])
         self.assertEqual('allow', saved['repair_mode'])
+
+    def test_random_start_is_always_enabled(self):
+        response = self.client.post('/api/events/pool', json=self.body(
+            random_start=False))
+        self.assertEqual(200, response.status_code, response.get_json())
+        config = response.get_json()['config']
+        self.assertIs(True, config['random_start'])
+        self.assertIn('SET_RANDOM_START|1', self.commands)
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('random_start=1\n', handle.read())
+        with open(self.pool, encoding='utf-8') as handle:
+            self.assertIs(True, json.load(handle)['random_start'])
 
     def test_stale_revision_is_rejected(self):
         first = self.client.post('/api/events/pool', json=self.body(

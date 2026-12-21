@@ -59,10 +59,9 @@ class ReadyPhaseUiTests(unittest.TestCase):
         self.assertIn("const phaseBusy = phase === 'ready'", body)
         self.assertIn("const stopReady = (phase === 'ready'", body)
 
-        start = self.script.index('async function setFinishManual(btn)')
-        end = self.script.index('let eventsStatusInFlight', start)
-        body = self.script[start:end]
-        self.assertIn("phase === 'ready'", body)
+        # Manual finish controls are gone: the finish is picked automatically.
+        self.assertNotIn('setFinishManual', self.script)
+        self.assertNotIn('ev-manual-xyz', self.html)
 
     def test_ready_timer_uses_state_fields(self):
         status_start = self.script.index('function updateStatusRace(race, serverNow)')
