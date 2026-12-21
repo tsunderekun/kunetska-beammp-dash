@@ -14,7 +14,9 @@ Optionally you can enable ready-check: after the lineup is chosen and the start 
 
 You can select participants with checkboxes in the dashboard. The checked players get a car and count in the standings. The rest stay in free roam, and their spheres do not disappear.
 
-The dashboard has ready-made race config cards: "Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final" and "Custom rules". A card applies a bundle of parameters at once (format, spheres, repair, resets, cuts, Ctrl-drag, collisions, checkpoints, DNF, readiness, countdown and finish) without changing the car pool, language or winter settings. "Custom rules" reveals the fine tuning of every parameter.
+The dashboard has ready-made race config cards: "Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final", "Abilities" and "Custom rules". A card applies a bundle of parameters at once (format, spheres, repair, resets, cuts, Ctrl-drag, collisions, checkpoints, DNF, readiness, countdown and finish) without changing the car pool, language or winter settings. "Custom rules" reveals the fine tuning of every parameter.
+
+"Abilities" is a regular sprint with the standard rules, except that class vehicle abilities (`powerup_mode: abilities`) work instead of track spheres.
 
 A rule set together with the selected car pool, classes, power and transmissions can be saved as a scenario under "My scenarios". A scenario card shows the pool and rule summary and lets you apply it, start it right away or delete it. Ready-made config cards above change only rules, while a scenario also switches the car pool.
 

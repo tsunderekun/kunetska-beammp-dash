@@ -918,6 +918,8 @@
   "Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м.": "Viertelmeilen-Drag: keine Sphären oder Boosts, keine Checkpoints, Reparatur verboten, 1 Reset, Kollisionen aus, Abkürzungen +10 Sek. und Ctrl-Ziehen +20 Sek. mit DQ beim 3.",
   "Хит + финал": "Heat + Finale",
   "Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, готовность перед стартом.": "Qualifikationslauf und Finale für die Besten: Checkpoints, Reparatur +15 Sek., 2 Resets, Kollisionen aus, Abkürzungen +10 Sek., Ctrl-Ziehen +20 Sek., Bereitschaft vor dem Start.",
+  "Способности": "Fähigkeiten",
+  "Классовые способности в HUD без сфер: обычный спринт, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.": "Klassenfähigkeiten im HUD ohne Sphären: normales Sprintrennen, 2 Resets, Reparaturen verboten, Abkürzungen +10 Sek. und Ctrl-Ziehen +20 Sek. mit DQ beim 3. Verstoß.",
   "Кастомные правила": "Eigene Regeln",
   "Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, отсчёт, финиш, готовность, зимние шины и пул машин.": "Eigene Einstellungen: Format, Checkpoints, Reparatur, Resets, Abkürzungen, Ctrl-Ziehen, Kollisionen, Sphären, Countdown, Ziel, Bereitschaft, Winterreifen und Fahrzeugpool.",
   "Тонкая настройка правил": "Regeln feinabstimmen",

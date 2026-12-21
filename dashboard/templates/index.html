@@ -3189,6 +3189,11 @@
                 <span class="ev-preset-title">Хит + финал</span>
                 <span class="ev-preset-desc">Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, готовность перед стартом.</span>
               </button>
+              <button type="button" class="ev-preset-card" data-preset="abilities" aria-pressed="false" onclick="selectRacePreset('abilities')">
+                <span class="ev-preset-check" aria-hidden="true">✓</span>
+                <span class="ev-preset-title">Способности</span>
+                <span class="ev-preset-desc">Классовые способности в HUD без сфер: обычный спринт, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.</span>
+              </button>
               <button type="button" class="ev-preset-card" data-preset="custom" aria-pressed="false" onclick="selectRacePreset('custom')">
                 <span class="ev-preset-check" aria-hidden="true">✓</span>
                 <span class="ev-preset-title">Кастомные правила</span>
@@ -7647,6 +7652,36 @@
           drag_limit: 3,
           countdown_sec: 10,
           finish_timeout_sec: 60,
+          finish_radius: 15
+        }
+      },
+      {
+        id: 'abilities',
+        title: 'Способности',
+        fields: {
+          race_format: 'sprint',
+          random_start: true,
+          bomzh_filter: true,
+          balance_enabled: true,
+          checkpoints_enabled: false,
+          ready_check_enabled: false,
+          dnf_broken: true,
+          free_mech_repair: true,
+          auto_dnf_delay: '10',
+          powerup_mode: 'abilities',
+          sabotage_target: 'top_self',
+          repair_mode: 'disq',
+          reset_limit: 2,
+          collision_mode: 'off',
+          collision_both: true,
+          cut_mode: 'penalty',
+          cut_penalty_sec: 10,
+          cut_limit: 3,
+          drag_mode: 'penalty',
+          drag_penalty_sec: 20,
+          drag_limit: 3,
+          countdown_sec: 10,
+          finish_timeout_sec: 45,
           finish_radius: 15
         }
       },

@@ -110,6 +110,11 @@ class PresetDescriptionTests(unittest.TestCase):
             r'<span class="ev-preset-desc">(Свои параметры:[^<]+)</span>', html)
         self.assertIsNotNone(custom)
         self.assertIn('зимние шины', custom.group(1))
+        abilities = re.search(
+            r'<span class="ev-preset-desc">(Классовые способности[^<]+)</span>',
+            html)
+        self.assertIsNotNone(abilities)
+        self.assertIn('без сфер', abilities.group(1))
 
 
 class ModalAndA11yTests(unittest.TestCase):

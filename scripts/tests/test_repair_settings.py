@@ -298,7 +298,7 @@ class RepairSettingsUiTests(unittest.TestCase):
         self.assertIn('free_mech_repair, auto_dnf_delay,', self.script)
         self.assertIn("free_mech_repair: { id: 'ev-free-mech-repair', type: 'checked' }", self.script)
         self.assertIn("auto_dnf_delay: { id: 'ev-auto-dnf-delay', type: 'value' }", self.script)
-        for preset_id in ('standard', 'friendly', 'hardcore', 'rally', 'drag', 'heat_final'):
+        for preset_id in ('standard', 'friendly', 'hardcore', 'rally', 'drag', 'heat_final', 'abilities'):
             start = self.script.index("id: '%s'" % preset_id)
             end = self.script.index('fields: {', start)
             block_end = self.script.index('}', end)

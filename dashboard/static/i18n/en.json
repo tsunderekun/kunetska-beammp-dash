@@ -916,6 +916,8 @@
   "Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м.": "Quarter-mile drag: no power-ups or boosts, no checkpoints, repairs banned, 1 reset, collisions off, cuts +10 sec and Ctrl-drag +20 sec with DQ on the 3rd.",
   "Хит + финал": "Heat + Final",
   "Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, готовность перед стартом.": "Qualifying heat and final for the top drivers: checkpoints, repair +15 sec, 2 resets, collisions off, cuts +10 sec, Ctrl-drag +20 sec, ready-check before start.",
+  "Способности": "Abilities",
+  "Классовые способности в HUD без сфер: обычный спринт, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.": "Class abilities in the HUD without spheres: regular sprint, 2 resets, repairs banned, cuts +10 sec and Ctrl-drag +20 sec with DQ on the 3rd violation.",
   "Кастомные правила": "Custom rules",
   "Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, отсчёт, финиш, готовность, зимние шины и пул машин.": "Your own settings: format, checkpoints, repairs, resets, cuts, Ctrl-drag, collisions, power-ups, countdown, finish, ready-check, winter tyres and vehicle pool.",
   "Тонкая настройка правил": "Fine-tune rules",

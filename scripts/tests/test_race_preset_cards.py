@@ -11,7 +11,8 @@ P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
 I18N_DIR = os.path.join(ROOT, 'dashboard', 'static', 'i18n')
 
 PRESET_IDS = (
-    'standard', 'friendly', 'hardcore', 'rally', 'drag', 'heat_final', 'custom',
+    'standard', 'friendly', 'hardcore', 'rally', 'drag', 'heat_final',
+    'abilities', 'custom',
 )
 
 RULE_IDS = (
@@ -100,6 +101,18 @@ EXPECTED_PRESETS = {
         'drag_mode': 'penalty', 'drag_penalty_sec': 20, 'drag_limit': 3,
         'countdown_sec': 10, 'finish_timeout_sec': 60, 'finish_radius': 15,
     },
+    'abilities': {
+        'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
+        'balance_enabled': True, 'checkpoints_enabled': False,
+        'ready_check_enabled': False, 'dnf_broken': True,
+        'free_mech_repair': True, 'auto_dnf_delay': '10',
+        'powerup_mode': 'abilities', 'sabotage_target': 'top_self',
+        'repair_mode': 'disq', 'reset_limit': 2, 'collision_mode': 'off',
+        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
+        'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
+        'drag_limit': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
+        'finish_radius': 15,
+    },
 }
 
 NEW_I18N_KEYS = (
@@ -127,6 +140,10 @@ NEW_I18N_KEYS = (
     'Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, '
     '2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, '
     'готовность перед стартом.',
+    'Способности',
+    'Классовые способности в HUD без сфер: обычный спринт, 2 ресета, '
+    'ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м '
+    'нарушении.',
     'Кастомные правила',
     'Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, '
     'столкновения, сферы, отсчёт, финиш, готовность, зимние шины и пул машин.',
@@ -263,6 +280,28 @@ class RacePresetScriptTests(unittest.TestCase):
                 self.assertEqual(
                     expected, parse_preset_fields(self.script, preset_id))
 
+    def test_abilities_preset_is_standard_with_abilities_powerup_mode(self):
+        abilities = parse_preset_fields(self.script, 'abilities')
+        standard = parse_preset_fields(self.script, 'standard')
+        self.assertEqual('abilities', abilities['powerup_mode'])
+        self.assertTrue(abilities['free_mech_repair'])
+        self.assertEqual('10', abilities['auto_dnf_delay'])
+        differing = {
+            key for key in abilities
+            if abilities.get(key) != standard.get(key)
+        }
+        self.assertEqual({'powerup_mode'}, differing)
+        self.assertIn("title: 'Способности'", self.script)
+        self.assertIn(
+            "powerup_mode: { id: 'ev-powerup-mode', type: 'value' }",
+            self.script)
+        self.assertIn('<option value="abilities">', self.html)
+
+    def test_abilities_card_applies_preset(self):
+        self.assertIn(
+            'data-preset="abilities" aria-pressed="false" '
+            "onclick=\"selectRacePreset('abilities')\"", self.html)
+
     def test_standard_matches_app_defaults(self):
         standard = parse_preset_fields(self.script, 'standard')
         self.assertEqual('disq', standard['repair_mode'])
@@ -317,6 +356,18 @@ class PresetI18nTests(unittest.TestCase):
                 self.assertTrue(en[key].strip())
                 self.assertIn(key, ru)
                 self.assertEqual(key, ru[key])
+
+    def test_abilities_preset_strings_cover_all_locales(self):
+        for name in ('en.json', 'ru.json', 'de.json', 'es.json', 'fr.json',
+                     'pl.json', 'pt-br.json'):
+            data = self._load(name)
+            for key in ('Способности',
+                        'Классовые способности в HUD без сфер: обычный '
+                        'спринт, 2 ресета, ремонт запрещён, срезы +10 сек '
+                        'и Ctrl-драг +20 сек с DQ на 3-м нарушении.'):
+                with self.subTest(locale=name, key=key):
+                    self.assertIn(key, data)
+                    self.assertTrue(data[key].strip())
 
     def test_static_html_preset_strings_have_en_translations(self):
         en = self._load('en.json')
