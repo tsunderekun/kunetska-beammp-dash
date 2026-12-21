@@ -174,10 +174,10 @@ When BeamMP reports a vehicle position, the server checks the claimed sphere is 
 
 ### Modes
 
-- Arcade: shield, time bonus, leader stop, penalty removal, refuel.
-- Hardcore: sabotage against a rival. Overheat, fuel leak, misfire, stop, jump, ramp, panel loss, arson, puncture. Plus track traps and distance-based debuffs. Self-debuff spheres are removed.
-- Mixed: each row has a buff and a debuff, so there is a choice.
-- ???: random-color spheres with a "???" label. On pickup a wheel-of-fortune sound plays, a mini-roulette spins in the corner, and only after the sound ends does the effect drop: buff, debuff, joke or sabotage. Effects are drawn from a shuffled bag without repeats.
+- Arcade: shield, time bonus, leader stop, penalty removal, refuel, "Dynasty".
+- Hardcore: sabotage against a rival. Overheat, fuel leak, misfire, stop, jump, ramp, panel loss, arson, puncture, "Night". Plus track traps and distance-based debuffs. Self-debuff spheres are removed.
+- Mixed: each row has a buff and a debuff, so there is a choice. Buffs can roll "Dynasty", debuffs can roll "Night".
+- ???: random-color spheres with a "???" label. On pickup a wheel-of-fortune sound plays, a mini-roulette spins in the corner, and only after the sound ends does the effect drop: buff, debuff, joke or sabotage. Effects are drawn from a shuffled bag without repeats; "Night" and "Dynasty" can drop too.
 - Abilities: track spheres are off; class vehicle abilities work in the HUD.
 - Off: neither spheres nor abilities appear.
 
@@ -191,15 +191,15 @@ The shield blocks sabotage and leader stop for 10 seconds. The first ram on a sh
 
 ### Night and "Dynasty"
 
-The night sphere is a joke. Through the server time sync it turns on night for 20–30 seconds and restores the previous time. `ke_night.ogg` at 100% volume is heard by every player, the server syncs the launch. The sphere does not spawn in races, only in "Jokes" and "???".
+In a race the night sphere spawns in hardcore, mixed and "???". Through the server time sync it turns on night for 20–30 seconds and restores the previous time. The server syncs the launch of the local `ke_night` track at 100% volume for every player; without the track installed, the time-of-day effect runs silently. If the `time` module is off, the server time effect does not run.
 
-The "Dynasty" sphere is also a joke. It turns on evening (18:30) for 22 seconds and plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. It does not spawn in races.
+In a race the "Dynasty" sphere spawns in arcade, mixed and "???". It turns on evening (18:30) for 22 seconds and, if the local `ke_dynasty` track is installed, plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. With the `time` module off, the effect does not run.
 
 ### Jokes in free roam
 
 The "Jokes" tab enables auto-spheres in free roam. You configure the interval, radius, count and respawn, the pool "Jokes / Arcade / Mixed / Hardcore", and quick actions "Confetti for all", "Disco for all" and "Toss everyone".
 
-Spheres are local to each player. They appear within up to 350 m along roads, disappear at the race start and return after the finish. The "Jokes" pool includes "Dynasty" and "Night".
+Spheres are local to each player. They appear within up to 350 m along roads, disappear at the race start and return after the finish. The "Jokes" pool includes "Dynasty" and "Night", the "Arcade" pool includes "Dynasty". In free roam "Night" and "Dynasty" only play the local track: the sky and time of day do not change.
 
 Spheres do not disappear before pickup. The interval only returns already collected spheres and does not erase standing ones. In hardcore there is targeted sabotage against a random player, and the shield blocks it.
 

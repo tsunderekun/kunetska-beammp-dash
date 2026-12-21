@@ -6418,6 +6418,10 @@ def _map_vote_request_path():
     return _events_runtime_path('map_request.json', 'map_request.json')
 
 
+def _map_vote_result_path():
+    return _events_runtime_path('map_request_result.json', 'map_request_result.json')
+
+
 def _map_vote_text(value, limit=80):
     if value is None:
         text = ''
@@ -6436,6 +6440,39 @@ def _map_vote_audit(action, detail):
             app.logger.warning('map vote audit failed: %s', action, exc_info=True)
         except Exception:
             pass
+
+
+def _map_vote_write_result(request_id, status, reason='', map_path='', created=0):
+    """Atomically publish the outcome of a map request for the server plugin.
+
+    The plugin polls runtime/map_request_result.json after writing
+    map_request.json and only announces success when id/created match.
+    """
+    payload = {
+        'id': _map_vote_text(request_id, 64),
+        'status': _map_vote_text(status, 32),
+        'reason': _map_vote_text(reason, 120),
+        'map': _map_vote_text(map_path, 200),
+        'created': _safe_int(created, 0, 0, 4102444800),
+    }
+    try:
+        path = _map_vote_result_path()
+        _atomic_write_text(
+            path, json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+        return True
+    except Exception:
+        try:
+            app.logger.warning('map vote result write failed', exc_info=True)
+        except Exception:
+            pass
+        return False
+
+
+def _map_vote_raw_field(raw, pattern):
+    if not isinstance(raw, str):
+        return ''
+    match = re.search(pattern, raw)
+    return match.group(1) if match else ''
 
 
 def _consume_map_vote_request(request_path):
@@ -6461,7 +6498,7 @@ def _consume_map_vote_request(request_path):
                 app.logger.warning('map vote request unreadable: %s', exc)
             except Exception:
                 pass
-            return {'error': 'unreadable'}
+            return {'error': 'unreadable', 'raw': None}
     finally:
         try:
             os.remove(processing)
@@ -6470,9 +6507,9 @@ def _consume_map_vote_request(request_path):
     try:
         data = json.loads(raw)
     except (ValueError, TypeError):
-        return {'error': 'invalid_json'}
+        return {'error': 'invalid_json', 'raw': raw}
     if not isinstance(data, dict):
-        return {'error': 'invalid_json'}
+        return {'error': 'invalid_json', 'raw': raw}
     return {'data': data}
 
 
@@ -6492,11 +6529,17 @@ def process_map_vote_request(request_path=None):
         return None
     if 'error' in consumed:
         reason = consumed['error']
+        raw = consumed.get('raw')
+        raw_id = _map_vote_text(_map_vote_raw_field(
+            raw, r'"id"\s*:\s*"([^"]{1,64})"'), 64)
+        raw_created = _safe_int(_map_vote_raw_field(
+            raw, r'"created"\s*:\s*(\d+)'), 0, 0, 4102444800)
         try:
             app.logger.warning('map vote request rejected: %s', reason)
         except Exception:
             pass
         _map_vote_audit('map.vote_rejected', {'reason': reason})
+        _map_vote_write_result(raw_id, 'rejected', reason, '', raw_created)
         return {'status': 'rejected', 'reason': reason}
 
     data = consumed['data']
@@ -6516,6 +6559,9 @@ def process_map_vote_request(request_path=None):
         'created': created,
     }
 
+    raw_map_value = data.get('map')
+    result_map = raw_map_value if isinstance(raw_map_value, str) else ''
+
     def reject(reason, message=None):
         try:
             app.logger.warning('map vote request rejected (%s): %s', reason, message or '')
@@ -6523,6 +6569,7 @@ def process_map_vote_request(request_path=None):
             pass
         detail = dict(audit_base, reason=reason)
         _map_vote_audit('map.vote_rejected', detail)
+        _map_vote_write_result(request_id, 'rejected', reason, result_map, created)
         return {'status': 'rejected', 'reason': reason}
 
     if (raw_created is None or isinstance(raw_created, bool)
@@ -6559,6 +6606,7 @@ def process_map_vote_request(request_path=None):
             pass
         detail = dict(audit_base, map=map_path, reason='same_map')
         _map_vote_audit('map.vote_skipped', detail)
+        _map_vote_write_result(request_id, 'skipped', 'same_map', map_path, created)
         return {'status': 'skipped', 'reason': 'same_map'}
 
     try:
@@ -6571,6 +6619,7 @@ def process_map_vote_request(request_path=None):
             pass
         _map_vote_audit('map.vote_rejected',
                         dict(audit_base, map=map_path, reason='apply_failed'))
+        _map_vote_write_result(request_id, 'rejected', 'apply_failed', map_path, created)
         return {'status': 'rejected', 'reason': 'apply_failed'}
 
     if result.get('ok'):
@@ -6583,6 +6632,7 @@ def process_map_vote_request(request_path=None):
             restart_token=scheduled.get('token') if isinstance(scheduled, dict) else None,
         )
         _map_vote_audit('map.vote_change', detail)
+        _map_vote_write_result(request_id, 'changed', '', map_path, created)
         try:
             app.logger.info('map vote changed map to %s (id=%s)', map_path, request_id)
         except Exception:

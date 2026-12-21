@@ -43,6 +43,7 @@ class MapVoteDashboardTests(unittest.TestCase):
         with open(self.config_path, 'w', encoding='utf-8') as handle:
             handle.write('Map = "/levels/east_coast_usa/info.json"\n')
         self.req_path = os.path.join(self.runtime, 'map_request.json')
+        self.result_path = os.path.join(self.runtime, 'map_request_result.json')
         self.options_path = os.path.join(self.runtime, 'map_options.txt')
 
         # Keep the real background watcher from racing tests against their
@@ -161,6 +162,23 @@ class MapVoteDashboardTests(unittest.TestCase):
 
     def audit_actions(self):
         return [call.args[1] for call in self.audit.call_args_list]
+
+    def read_result(self):
+        if not os.path.exists(self.result_path):
+            return None
+        with open(self.result_path, encoding='utf-8') as handle:
+            return json.load(handle)
+
+    def assert_result(self, request_id, status, reason, map_path, created):
+        result = self.read_result()
+        self.assertEqual({
+            'id': request_id,
+            'status': status,
+            'reason': reason,
+            'map': map_path,
+            'created': created,
+        }, result)
+        return result
 
     # -------------------- map_options.txt -------------------- #
 
@@ -285,10 +303,11 @@ class MapVoteDashboardTests(unittest.TestCase):
     # -------------------- map_request.json watcher -------------------- #
 
     def test_watcher_applies_valid_request_once(self):
-        self.write_request(self.request_payload(
+        payload = self.request_payload(
             '/levels/mod_a/info.json',
             proposer='Bad\r\nAdmin\tName',
-        ))
+        )
+        self.write_request(payload)
         result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
         self.assertEqual('changed', result['status'])
         self.assertFalse(os.path.exists(self.req_path))
@@ -306,6 +325,9 @@ class MapVoteDashboardTests(unittest.TestCase):
         self.assertEqual('/levels/mod_a/info.json', audit_call.args[2]['map'])
         self.assertEqual('Bad Admin Name', audit_call.args[2]['proposer'])
         self.assertEqual('1700000000-abcd', audit_call.args[2]['id'])
+        self.assert_result(
+            '1700000000-abcd', 'changed', '', '/levels/mod_a/info.json',
+            payload['created'])
 
         # A second tick must not re-apply anything.
         self.assertIsNone(_REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path))
@@ -332,6 +354,11 @@ class MapVoteDashboardTests(unittest.TestCase):
                 self.assertEqual([], self.restarts)
                 self.clear_finish.assert_not_called()
                 self.assertEqual(['map.vote_rejected'], self.audit_actions())
+                result = self.read_result()
+                self.assertEqual('rejected', result['status'])
+                self.assertEqual(reason, result['reason'])
+                self.assertEqual('1700000000-abcd', result['id'])
+                self.assertEqual(map_path, result['map'])
 
     def test_watcher_rejects_stale_and_invalid_created(self):
         now = int(time.time())
@@ -348,6 +375,11 @@ class MapVoteDashboardTests(unittest.TestCase):
         self.clear_finish.assert_not_called()
         self.assertEqual(['map.vote_rejected'], self.audit_actions())
         self.assertEqual('stale_request', self.audit.call_args.args[2]['reason'])
+        result = self.read_result()
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('stale_request', result['reason'])
+        self.assertEqual('1700000000-abcd', result['id'])
+        self.assertEqual(now - 61, result['created'])
 
         for bad in (None, 0, -5, 'not-a-number', True, '', now + 3600):
             with self.subTest(created=bad):
@@ -368,6 +400,10 @@ class MapVoteDashboardTests(unittest.TestCase):
                 self.assertEqual(['map.vote_rejected'], self.audit_actions())
                 self.assertEqual('invalid_created',
                                  self.audit.call_args.args[2]['reason'])
+                result = self.read_result()
+                self.assertEqual('rejected', result['status'])
+                self.assertEqual('invalid_created', result['reason'])
+                self.assertEqual('1700000000-abcd', result['id'])
 
     def test_watcher_accepts_fresh_created_window(self):
         self.write_request(self.request_payload(
@@ -386,6 +422,11 @@ class MapVoteDashboardTests(unittest.TestCase):
         self.assertEqual([], self.restarts)
         self.clear_finish.assert_not_called()
         self.assertEqual(['map.vote_skipped'], self.audit_actions())
+        result = self.read_result()
+        self.assertEqual('skipped', result['status'])
+        self.assertEqual('same_map', result['reason'])
+        self.assertEqual('/levels/east_coast_usa/info.json', result['map'])
+        self.assertEqual('1700000000-abcd', result['id'])
 
     def test_watcher_consumes_broken_json_without_crashing(self):
         self.write_raw_request('{not json')
@@ -398,6 +439,11 @@ class MapVoteDashboardTests(unittest.TestCase):
         self.assertEqual([], self.restarts)
         self.clear_finish.assert_not_called()
         self.assertEqual(['map.vote_rejected'], self.audit_actions())
+        result = self.read_result()
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('invalid_json', result['reason'])
+        self.assertEqual('', result['id'])
+        self.assertEqual('', result['map'])
         # And the next tick has nothing left to chew on.
         self.assertIsNone(_REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path))
 
@@ -405,6 +451,16 @@ class MapVoteDashboardTests(unittest.TestCase):
         result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
         self.assertEqual('rejected', result['status'])
         self.assertFalse(os.path.exists(self.req_path))
+        self.assertEqual('invalid_json', self.read_result()['reason'])
+
+        # A broken body still lets the server match the pending vote by id.
+        self.write_raw_request('{"id":"1700000001-beef","created":123,"map":')
+        result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
+        self.assertEqual('rejected', result['status'])
+        result = self.read_result()
+        self.assertEqual('1700000001-beef', result['id'])
+        self.assertEqual(123, result['created'])
+        self.assertEqual('invalid_json', result['reason'])
 
     def test_watcher_conflict_keeps_config_and_consumes_request(self):
         self.write_request(self.request_payload('/levels/mod_a/info.json'))
@@ -418,6 +474,10 @@ class MapVoteDashboardTests(unittest.TestCase):
         self.assertEqual('/levels/east_coast_usa/info.json', self.config_map())
         self.clear_finish.assert_not_called()
         self.assertEqual(['map.vote_rejected'], self.audit_actions())
+        result = self.read_result()
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('restart_scheduled', result['reason'])
+        self.assertEqual('/levels/mod_a/info.json', result['map'])
         self.assertIsNone(_REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path))
 
     def test_watcher_toml_failure_cancels_restart(self):
@@ -432,6 +492,33 @@ class MapVoteDashboardTests(unittest.TestCase):
         self.assertEqual('/levels/east_coast_usa/info.json', self.config_map())
         self.clear_finish.assert_not_called()
         self.assertEqual(['map.vote_rejected'], self.audit_actions())
+        result = self.read_result()
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('toml_write_failed', result['reason'])
+        self.assertEqual('/levels/mod_a/info.json', result['map'])
+
+    def test_watcher_apply_failure_publishes_rejected_result(self):
+        self.write_request(self.request_payload('/levels/mod_a/info.json'))
+        with mock.patch.object(dashboard, 'apply_map_change',
+                               side_effect=RuntimeError('boom')):
+            result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('apply_failed', result['reason'])
+        result = self.read_result()
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('apply_failed', result['reason'])
+        self.assertEqual('1700000000-abcd', result['id'])
+        self.assertEqual('/levels/mod_a/info.json', result['map'])
+        self.assertEqual(['map.vote_rejected'], self.audit_actions())
+
+    def test_watcher_result_write_failure_keeps_status(self):
+        self.write_request(self.request_payload('/levels/mod_a/info.json'))
+        with mock.patch.object(dashboard, '_map_vote_write_result',
+                               return_value=False):
+            result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
+        self.assertEqual('changed', result['status'])
+        self.assertEqual('/levels/mod_a/info.json', self.config_map())
+        self.assertIsNone(self.read_result())
 
     def test_watcher_thread_is_started_once(self):
         created = []

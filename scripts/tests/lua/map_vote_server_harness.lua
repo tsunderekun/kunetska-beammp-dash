@@ -105,6 +105,23 @@ local function removeRequest()
   os.remove(runtime .. "map_request.json")
 end
 
+local function removeResult()
+  os.remove(runtime .. "map_request_result.json")
+end
+
+local function writeResult(id, created, status, reason, mapPath)
+  writeRuntime("map_request_result.json", string.format(
+    '{"id":"%s","status":"%s","reason":"%s","map":"%s","created":%d}',
+    tostring(id or ""), tostring(status or ""), tostring(reason or ""),
+    tostring(mapPath or ""), tonumber(created) or 0))
+end
+
+local function requestFields(req)
+  local id = req and req:match('"id":"([^"]+)"') or ""
+  local created = req and tonumber(req:match('"created":(%d+)')) or 0
+  return id, created
+end
+
 local function optionsFile()
   writeRuntime("map_options.txt",
     "CURRENT|/levels/currentmap/info.json|Current Map\n"
@@ -293,8 +310,37 @@ local fieldsOk = req ~= nil
 report("vote_2of2_succeeds_with_request",
   not mv.active and successHide ~= nil and successHide.data == "hide" and fieldsOk,
   tostring(req))
+report("vote_2of2_chat_waits_for_dashboard",
+  chatAny("Голосование принято") and chatAny("West Coast USA")
+    and not chatAny("Все согласились") and not chatAny("Карта меняется"),
+  tostring(req))
+
+local reqId, reqCreated = requestFields(req)
+clearEvents(); clearSent()
+ke_propose_map(1, "/levels/gridmap_v2/info.json")
+report("pending_blocks_new_vote",
+  not mapVoteCanStart() and chatAny("подтверждается панелью")
+    and eventCount("ke_map_proposal") == 0)
+
+clearEvents(); clearSent()
+writeResult("999999-1", reqCreated, "changed", "", "/levels/west_coast/info.json")
+ke_onTick()
+report("pending_ignores_mismatched_id",
+  not chatAny("Все согласились") and not mapVoteCanStart())
+
+clearEvents(); clearSent()
+writeResult(reqId, reqCreated - 1, "changed", "", "/levels/west_coast/info.json")
+ke_onTick()
+report("pending_ignores_mismatched_created",
+  not chatAny("Все согласились") and not mapVoteCanStart())
+
+writeResult(reqId, reqCreated, "changed", "", "/levels/west_coast/info.json")
+clearEvents(); clearSent()
+ke_onTick()
 report("success_chat_all_agreed",
-  chatAny("Все согласились") and chatAny("West Coast USA"))
+  chatAny("Все согласились") and chatAny("West Coast USA")
+    and not chatAny("не применена") and not chatAny("не подтвердила"))
+report("pending_cleared_after_result", mapVoteCanStart())
 
 clearEvents()
 ke_onMapVoteStateReq(2, "")
@@ -302,6 +348,7 @@ local idleHide = lastEvent("ke_map_proposal", 2)
 report("state_req_idle_hide", idleHide ~= nil and idleHide.data == "hide",
   tostring(idleHide and idleHide.data))
 
+advance(11)
 clearEvents(); clearSent()
 ke_propose_map(1, "/levels/gridmap_v2/info.json")
 report("propose_cooldown_after_success",
@@ -328,6 +375,14 @@ report("vote_1p_succeeds",
     and req:find('"yes":1', 1, true) ~= nil
     and req:find('"total":1', 1, true) ~= nil,
   tostring(req))
+report("vote_1p_chat_waits_for_dashboard",
+  chatAny("Голосование принято") and not chatAny("Все согласились"))
+local eId, eCreated = requestFields(req)
+writeResult(eId, eCreated, "changed", "", "/levels/gridmap_v2/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("vote_1p_success_after_ack",
+  chatAny("Все согласились") and chatAny("Gridmap v2") and mapVoteCanStart())
 
 -- F. No blocks; changing No -> Yes can finish the vote ----------------------
 advance(61)
@@ -362,6 +417,12 @@ report("vote_change_no_to_yes_succeeds",
     and req:find('"yes":2', 1, true) ~= nil
     and req:find('"total":2', 1, true) ~= nil,
   tostring(req))
+local fId, fCreated = requestFields(req)
+writeResult(fId, fCreated, "changed", "", "/levels/italy/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("vote_change_ack_changes",
+  chatAny("Все согласились") and chatAny("Italy") and mapVoteCanStart())
 
 -- G. Timeout closes with hide, Yes/No totals and a 60s cooldown -------------
 advance(61)
@@ -447,6 +508,12 @@ report("join_second_yes_succeeds",
   not mv.active and req ~= nil and req:find('"yes":2', 1, true) ~= nil
     and req:find('"total":2', 1, true) ~= nil,
   tostring(req))
+local hId, hCreated = requestFields(req)
+writeResult(hId, hCreated, "changed", "", "/levels/west_coast/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("join_second_yes_ack",
+  chatAny("Все согласились") and mapVoteCanStart())
 
 -- I. Disconnect of a non-voting player can complete 100% Yes ----------------
 advance(61)
@@ -470,6 +537,12 @@ report("disconnect_remaining_all_yes_succeeds",
     and req ~= nil and req:find('"name":"Italy"', 1, true) ~= nil
     and req:find('"yes":1', 1, true) ~= nil and req:find('"total":1', 1, true) ~= nil,
   string.format("err=%s req=%s", tostring(errDisc), tostring(req)))
+local iId, iCreated = requestFields(req)
+writeResult(iId, iCreated, "changed", "", "/levels/italy/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("disconnect_success_ack",
+  chatAny("Все согласились") and mapVoteCanStart())
 
 -- J. Last player leaving cancels the vote and hides the HUD ----------------
 advance(61)
@@ -519,6 +592,94 @@ report("disconnect_no_voter_then_yes_succeeds",
     and req:find('"yes":1', 1, true) ~= nil
     and req:find('"total":1', 1, true) ~= nil,
   tostring(req))
+local kId, kCreated = requestFields(req)
+writeResult(kId, kCreated, "changed", "", "/levels/gridmap_v2/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("disconnect_no_voter_ack",
+  chatAny("Все согласились") and mapVoteCanStart())
+
+-- L. Rejected result: no success message, pending is released ---------------
+advance(61)
+online = { [1] = "Player1", [2] = "Player2" }
+removeRequest(); removeResult()
+clearEvents(); clearSent()
+ke_propose_map(1, "/levels/west_coast/info.json")
+report("reject_vote_started", mv.active)
+
+ke_vote_map(1, "1")
+clearEvents(); clearSent()
+ke_vote_map(2, "1")
+req = readRuntime("map_request.json")
+report("reject_request_pending",
+  req ~= nil and not mv.active and not mapVoteCanStart()
+    and chatAny("Голосование принято") and not chatAny("Все согласились"),
+  tostring(req))
+local lId, lCreated = requestFields(req)
+writeResult(lId, lCreated, "rejected", "unknown_map", "/levels/west_coast/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("rejected_result_no_success",
+  chatAny("не применена") and chatAny("карта недоступна")
+    and not chatAny("Все согласились") and not chatAny("Карта меняется")
+    and mapVoteCanStart())
+
+-- M. Pending timeout: no success message, pending is released --------------
+advance(61)
+online = { [1] = "Player1", [2] = "Player2" }
+removeRequest(); removeResult()
+clearEvents(); clearSent()
+ke_propose_map(1, "/levels/italy/info.json")
+ke_vote_map(1, "1")
+clearEvents(); clearSent()
+ke_vote_map(2, "1")
+req = readRuntime("map_request.json")
+report("pending_timeout_requested",
+  req ~= nil and not mv.active and not mapVoteCanStart(), tostring(req))
+advance(16)
+clearEvents(); clearSent()
+ke_onTick()
+report("pending_timeout_no_success",
+  chatAny("не подтвердила") and chatAny("отменён")
+    and not chatAny("Все согласились") and not chatAny("Карта меняется")
+    and mapVoteCanStart())
+
+-- N. Skipped (same_map) result: says already active, not a false success ---
+advance(61)
+online = { [1] = "Player1", [2] = "Player2" }
+removeRequest(); removeResult()
+clearEvents(); clearSent()
+ke_propose_map(1, "/levels/west_coast/info.json")
+ke_vote_map(1, "1")
+clearEvents(); clearSent()
+ke_vote_map(2, "1")
+req = readRuntime("map_request.json")
+local nId, nCreated = requestFields(req)
+writeResult(nId, nCreated, "skipped", "same_map", "/levels/west_coast/info.json")
+clearEvents(); clearSent()
+ke_onTick()
+report("skipped_result_no_success",
+  chatAny("уже активна") and not chatAny("Все согласились")
+    and not chatAny("Карта меняется") and mapVoteCanStart())
+
+-- O. CLEAR_FINISH (map change) releases a pending request -------------------
+advance(61)
+online = { [1] = "Player1", [2] = "Player2" }
+removeRequest(); removeResult()
+clearEvents(); clearSent()
+ke_propose_map(1, "/levels/west_coast/info.json")
+ke_vote_map(1, "1")
+clearEvents(); clearSent()
+ke_vote_map(2, "1")
+req = readRuntime("map_request.json")
+report("clear_finish_pending_started",
+  req ~= nil and not mv.active and not mapVoteCanStart(), tostring(req))
+writeRuntime("cmd.txt", "CLEAR_FINISH\n")
+clearEvents(); clearSent()
+ke_onTick()
+report("clear_finish_clears_pending",
+  mapVoteCanStart() and not chatAny("Все согласились"),
+  "canStart=" .. tostring(mapVoteCanStart()))
 
 results_text = table.concat(lines, "\n")
 results_fail = failures

@@ -73,7 +73,7 @@ The current release ships no audio. The race playlist is an optional local set: 
 
 With tracks present, music plays from the `GO` signal to the finish. Track order is shuffled by the race seed, so every player hears the same track. Tracks change automatically.
 
-Music goes through HTML5 audio in the HUD app (CEF), so the interior filter does not touch it. Night and "Dynasty" can use optional local `ke_night` and `ke_dynasty` tracks; without them the time-of-day effect still runs, just silently.
+Music goes through HTML5 audio in the HUD app (CEF), so the interior filter does not touch it. The "Night" and "Dynasty" spheres use optional local `ke_night` and `ke_dynasty` tracks; without them the effect is silent. In a race the server time sync changes the time of day (including when "Night" or "Dynasty" is rolled from `???`), and the server syncs the track launch. In free roam these spheres only play the local track: the sky and time do not change. With the `time` module off, the server time effect, including from `???`, does not run.
 
 Volume is adjusted with the `♪` slider in the leaderboard and saved between sessions. A mute button is next to it. During the night sphere the music is lowered. When the local player finishes, the track does not stop: music plays until the race ends for everyone.
 

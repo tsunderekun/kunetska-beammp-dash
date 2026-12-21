@@ -210,6 +210,7 @@ local state = {
     finish_warn_steps = {}, -- thresholds selected for the current deadline
     proposal = nil,         -- player-proposed random race: { active, votes, ... }
     map_vote = nil,         -- server map vote for the HUD: { active, votes, target_path, ... }
+    map_vote_pending = nil, -- { id, target_path, target_name, created, deadline } awaiting dashboard ack
     map_propose_at = {},    -- [pid] = os.time() of the last map proposal attempt
     powerups_enabled = moduleFlags.powerups,
     powerup_mode = moduleFlags.powerups and "arcade" or "off",
@@ -2459,6 +2460,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         end
     end
 
+    state.map_vote_pending = nil
     if allowRepair ~= nil then
         state.allow_repair = allowRepair
     end
@@ -3022,6 +3024,7 @@ local function stopRace(reason, reasonCode)
     state.pending_random_race = nil
     state.pending_finish_pick = nil
     state.pending_drag = nil
+    state.map_vote_pending = nil
     if closeProposal then closeProposal(nil, true) end
     state.heat_final = nil
     state.participants = {}
@@ -3398,6 +3401,10 @@ function ke_propose_race(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за смену карты — голосуй в HUD.", "[Kunetska] A map vote is already running — vote in the HUD."))
         return
     end
+    if state.map_vote_pending then
+        MP.SendChatMessage(playerID, T("[Кунецка] Смена карты уже подтверждается панелью — предложение заезда недоступно.", "[Kunetska] A map change is already being confirmed by the dashboard — race proposals are unavailable."))
+        return
+    end
     local pr = state.proposal
     if pr and pr.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за заезд — голосуй в HUD.", "[Kunetska] A race vote is already running — vote in the HUD."))
@@ -3469,7 +3476,7 @@ end
 -- (written by the dashboard). The vote passes only with 100% Yes among all
 -- online players. On success the server writes runtime/map_request.json and
 -- the dashboard watcher performs the actual map change and restart.
-mapVoteConfig = { duration = 30, cooldown = 60, rate_limit = 10 }
+mapVoteConfig = { duration = 30, cooldown = 60, rate_limit = 10, ack_timeout = 15 }
 
 function mapVoteSanitize(value)
     local s = tostring(value or "")
@@ -3561,6 +3568,7 @@ function mapVoteCanStart()
         and not duelState.active and not potatoState.active
         and not state.pending_start_race and not state.pending_random_race
         and not (state.proposal and state.proposal.active)
+        and not state.map_vote_pending
 end
 
 function mapVotePayload(mv, now, online)
@@ -3615,6 +3623,83 @@ function mapVoteWriteRequest(mv, total, yes, now)
     return written, id
 end
 
+function mapVoteReadResult()
+    local path = runtimePath("map_request_result.json", "map_request_result.json")
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local raw = f:read("*a") or ""
+    f:close()
+    local function strField(name)
+        return raw:match('"' .. name .. '"%s*:%s*"([^"]*)"')
+    end
+    local id = strField("id")
+    local status = strField("status")
+    if not id or not status then return nil end
+    return {
+        id = id,
+        status = status,
+        reason = strField("reason") or "",
+        map = strField("map") or "",
+        created = tonumber(raw:match('"created"%s*:%s*(%-?%d+)')),
+    }
+end
+
+function mapVoteReasonText(reason)
+    local code = tostring(reason or "")
+    if code == "unknown_map" or code == "invalid_map_path" then
+        return T("карта недоступна для смены", "the map is not available")
+    elseif code == "restart_scheduled" then
+        return T("уже запланирован другой рестарт", "another restart is already scheduled")
+    elseif code == "stale_request" or code == "invalid_created"
+        or code == "invalid_json" or code == "unreadable" then
+        return T("запрос устарел или повреждён", "the request is stale or malformed")
+    elseif code == "toml_write_failed" or code == "apply_failed" then
+        return T("не удалось применить смену карты", "the map change could not be applied")
+    end
+    return code ~= "" and code or T("неизвестная ошибка", "unknown error")
+end
+
+function mapVotePendingResolve()
+    local pending = state.map_vote_pending
+    if type(pending) ~= "table" then return false end
+    local result = mapVoteReadResult()
+    if type(result) ~= "table" then return false end
+    if tostring(result.id or "") ~= tostring(pending.id or "") then return false end
+    local resultCreated = tonumber(result.created)
+    if not resultCreated or resultCreated ~= tonumber(pending.created) then return false end
+    state.map_vote_pending = nil
+    local status = tostring(result.status or "")
+    local reason = tostring(result.reason or "")
+    local targetName = pending.target_name or ""
+    logEvent("map_vote", string.format(
+        '{"action":"result","id":"%s","status":"%s","reason":"%s","map":"%s"}',
+        jsonEscape(tostring(pending.id or "")), jsonEscape(status),
+        jsonEscape(reason), jsonEscape(mapVoteSanitize(pending.target_path))))
+    if status == "changed" then
+        broadcast(string.format(T("Все согласились! Карта меняется на %s.", "Everyone agreed! Changing map to %s."), targetName))
+    elseif status == "skipped" then
+        broadcast(string.format(T("Карта %s уже активна — смена не требуется.", "Map %s is already active — no change needed."), targetName))
+    else
+        broadcast(string.format(T("Смена карты на %s не применена: %s.", "Map change to %s was not applied: %s."),
+            targetName, mapVoteReasonText(reason)))
+    end
+    return true
+end
+
+function mapVotePendingTick()
+    local pending = state.map_vote_pending
+    if type(pending) ~= "table" then return end
+    if mapVotePendingResolve() then return end
+    if os.time() >= (pending.deadline or 0) then
+        state.map_vote_pending = nil
+        logEvent("map_vote", string.format(
+            '{"action":"timeout","id":"%s","map":"%s"}',
+            jsonEscape(tostring(pending.id or "")),
+            jsonEscape(mapVoteSanitize(pending.target_path))))
+        broadcast(T("Панель не подтвердила смену карты — запрос отменён.", "The dashboard did not confirm the map change — request cancelled."))
+    end
+end
+
 function mapVoteClose(reason, silent)
     local mv = state.map_vote
     if type(mv) ~= "table" then return end
@@ -3649,21 +3734,33 @@ function mapVoteSucceed(online)
     local targetName = mv.target_name or ""
     local targetPath = mv.target_path or ""
     local proposer = mv.proposer_name or ""
-    local written = mapVoteWriteRequest(mv, total, yes, now)
+    local written, requestId = mapVoteWriteRequest(mv, total, yes, now)
     logEvent("map_vote", string.format(
         '{"action":"success","map":"%s","name":"%s","proposer":"%s","yes":%d,"total":%d,"written":%s}',
         jsonEscape(mapVoteSanitize(targetPath)), jsonEscape(mapVoteSanitize(targetName)),
         jsonEscape(mapVoteSanitize(proposer)), yes, total, tostring(written)))
     mapVoteClose(nil, true)
     if written then
-        broadcast(string.format(T("Все согласились! Карта меняется на %s.", "Everyone agreed! Changing map to %s."), targetName))
+        state.map_vote_pending = {
+            id = tostring(requestId or ""),
+            target_path = targetPath,
+            target_name = targetName,
+            created = now,
+            deadline = now + (mapVoteConfig.ack_timeout or 15),
+        }
+        broadcast(string.format(
+            T("Голосование принято, запрос на смену карты на %s отправлен панели.",
+                "Vote accepted, the map change request for %s was sent to the dashboard."),
+            targetName))
     else
+        state.map_vote_pending = nil
         broadcast(T("Все согласились, но не удалось записать запрос на смену карты.", "Everyone agreed, but the map change request could not be written."))
     end
     return written
 end
 
 function mapVoteTick()
+    mapVotePendingTick()
     local mv = state.map_vote
     if type(mv) ~= "table" or not mv.active then return end
     local now = os.time()
@@ -3750,6 +3847,10 @@ function ke_propose_map(playerID, data)
     local mv = mapVoteState()
     if mv.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за смену карты — голосуй в HUD.", "[Kunetska] A map vote is already running — vote in the HUD."))
+        return
+    end
+    if state.map_vote_pending then
+        MP.SendChatMessage(playerID, T("[Кунецка] Смена карты уже подтверждается панелью — подожди результата.", "[Kunetska] A map change is already being confirmed by the dashboard — wait for the result."))
         return
     end
     if state.phase ~= "idle" and state.phase ~= "finished" then
@@ -4396,6 +4497,10 @@ end
 -- Re-send the night track until the event ends. Clients ignore retries with
 -- the same event id, so packet timing cannot leave half the server silent.
 local function tickNightTrackBroadcast()
+    if not moduleFlags.time then
+        state.night_track_broadcast = nil
+        return
+    end
     local b = state.night_track_broadcast
     if not b then return end
     local now = os.time()
@@ -4431,6 +4536,10 @@ local function startEveningEvent(seconds)
 end
 
 beginPendingTimeEvent = function(pending)
+    if not moduleFlags.time then
+        broadcast(T("Модуль времени отключён — эффект времени недоступен.", "Time module is disabled - time effects are unavailable."))
+        return false
+    end
     if not pending or not currentClockTime() then return false end
     if pending.kind == "night" then
         state.pending_time_event = nil
@@ -4494,6 +4603,10 @@ local function tickEveningEvent()
 end
 
 local function tickEveningTrackBroadcast()
+    if not moduleFlags.time then
+        state.evening_track_broadcast = nil
+        return
+    end
     local b = state.evening_track_broadcast
     if not b then return end
     local now = os.time()
@@ -4527,6 +4640,20 @@ end
 
 -- Resume or expire persistent night/evening state after a plugin restart.
 local function loadTimedEventsState()
+    if not moduleFlags.time then
+        -- The time module owns the clock; never revive old night/evening
+        -- timers or track broadcasts while it is disabled.
+        os.remove(NIGHT_STATE_FILE)
+        os.remove(EVENING_STATE_FILE)
+        state.night_until = nil
+        state.night_restore_time = nil
+        state.night_track_broadcast = nil
+        state.evening_until = nil
+        state.evening_restore_time = nil
+        state.evening_track_broadcast = nil
+        timeState.override = nil
+        return
+    end
     local now = os.time()
     local nUntil, nBase, nId = readTimedEventFile(NIGHT_STATE_FILE)
     local eUntil, eBase, eId = readTimedEventFile(EVENING_STATE_FILE)
@@ -6651,6 +6778,9 @@ local function processCommandLine(line)
         end
         mapVoteClose(T("Голосование за смену карты отменено: карта меняется из дашборда.",
             "Map vote cancelled: the map is changing from the dashboard."))
+        if not mapVotePendingResolve() then
+            state.map_vote_pending = nil
+        end
         broadcast(T("Точка финиша сброшена: карта сменилась. Поставь новую — /randomfinish или /setfinish.",
                     "Finish point cleared: the map changed. Pick a new one — /randomfinish or /setfinish."))
         writeStateJson()
@@ -7145,6 +7275,7 @@ function ke_onInit()
     -- A command file left over from the previous process must not replay.
     os.remove(CMD_FILE)
     os.remove(CMD_FILE .. ".processing")
+    state.map_vote_pending = nil
     MP.RegisterEvent("onPlayerAuth", "ke_onPlayerAuth")
     MP.RegisterEvent("onChatMessage", "ke_onChatMessage")
     MP.RegisterEvent("onConsoleInput", "ke_onConsoleInput")

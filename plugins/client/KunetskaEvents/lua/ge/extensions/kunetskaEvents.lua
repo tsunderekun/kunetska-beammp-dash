@@ -828,6 +828,7 @@ local TARGET_PICKUPS = {
 local HARDCORE_PICKUPS = {
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
     "target_trampoline", "target_break_panels", "target_fire", "target_flat_tire", "troll_boost",
+    "night",
 }
 
 -- Dedicated derby pool: every row has at least one self and one targeted orb.
@@ -851,7 +852,7 @@ local DERBY_PICKUPS = {
 -- field_repair no longer spawns in any pool: repairs go through the checkpoint
 -- penalty flow instead. Its handler stays for old saves that still send it.
 local BUFF_TYPES = {
-    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel",
+    "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel", "dynasty",
 }
 local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
@@ -879,7 +880,7 @@ local freeRoam = {
     playerSalt = 0,
     pool = "fun",
     pickups = { "boost", "refuel", "jump", "trampoline", "dynasty", "night" },
-    arcade = { "boost", "shield", "refuel" },
+    arcade = { "boost", "shield", "refuel", "dynasty" },
     hardcore = {
         "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
         "target_jump", "target_trampoline", "target_break_panels", "target_fire",
