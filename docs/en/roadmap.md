@@ -84,6 +84,10 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - [x] **Prometheus/Grafana.** `GET /metrics` in Prometheus text format. No bundled stack or alerts: point an external Prometheus at it if needed.
 - [x] **Docker.** One container: BeamMP, the panel and the client mod, Supervisor instead of systemd, two data volumes. Build and PAM login are verified on Ubuntu 24.04. A Pterodactyl template is out of scope: it wraps someone else's hosting API.
 
+## Ideas
+
+- **Player track ratings.** After a race players rate the track with like, dislike or skip. This is separate from the operator "Pin" flag: the rating is a soft weight in rotation (smoothed, with exploration for new tracks) and does not cancel no-repeat rotation; only race participants vote, skip is an abstention, votes live in SQLite and show in the dashboard. For freshly generated tracks the vote is linked after ingest by `race_id`, or only library tracks are rated.
+
 ## What we do not do
 
 - We do not pull BeamJoy, BeamComp, CobaltEssentials, Nickel, ChronosMP, spencerpedia, Pelican into the core.
