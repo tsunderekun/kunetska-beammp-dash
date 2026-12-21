@@ -42,6 +42,8 @@ class RoleTestBase(unittest.TestCase):
                               side_effect=lambda user: self.ROLES.get(user)),
             mock.patch.object(dashboard, 'local_user_exists', return_value=False),
             mock.patch.object(dashboard, 'local_user_enabled', return_value=True),
+            # The automatic pre-restart backup has its own test module.
+            mock.patch.object(dashboard, '_auto_backup_before_restart', return_value=None),
         ]
         for patcher in patchers:
             patcher.start()

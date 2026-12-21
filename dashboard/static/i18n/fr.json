@@ -1063,5 +1063,7 @@
   "Готовы: {count}/{total}": "Prêts : {count}/{total}",
   "До старта": "Avant le départ",
   "Проверка готовности перед стартом": "Vérification de préparation avant le départ",
-  "как в текущих правилах": "comme dans les règles actuelles"
+  "как в текущих правилах": "comme dans les règles actuelles",
+  "авто": "auto",
+  "Автобэкап перед перезапуском": "Sauvegarde automatique avant le redémarrage"
 }

@@ -61,7 +61,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | Путь | Что там |
 |---|---|
 | `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, профили, сезоны, пресеты, календарь, роли и аудит |
-| `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server` |
+| `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server`; автоматические копии перед рестартом помечены `auto` в имени, хранятся пять последних |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
 | `DASHBOARD_DIR/data/audio/` | загруженные треки и `manifest.json` |
 | `DASHBOARD_DIR/data/notify.json` | URL уведомлений, токен, прокси и переключатели событий |
@@ -162,6 +162,8 @@ sudo systemctl restart beammp
 2. Сделай backup с полным архивом, если нужны и клиентские zip.
 3. Сделай bundle snapshot: в нём `main.lua`, `modules.json`, `settings.txt` и клиентский zip.
 4. Скопируй `dashboard/data/kunetska.db` отдельно, если нужна история.
+
+Панель делает автоматический бэкап сама: перед любым своим рестартом — питание, расписание, сохранение конфига, загрузка и удаление модов и плагинов, откат bundle. Такие копии лежат в `backups/` с именем `kunetska-auto-<stamp>-<id>.tar.gz`, остаются пять последних, ручные бэкапы и снимки bundle они не удаляют. Клиентские zip в автоматический архив не входят, для них нужен ручной backup с полным архивом.
 
 Откат кода:
 

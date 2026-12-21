@@ -106,6 +106,8 @@ Crash-loop events and pre-crash snapshots are shown separately: config, Kunetska
 
 Bundle versions are managed there too: the current version and hashes of `main.lua`, `modules.json`, `settings.txt` and the client zip. You can take a manual snapshot, roll back to it and delete an old snapshot. There are no automatic update downloads.
 
+Before every restart the panel initiates, it takes an automatic backup: power control, `restart-schedule`, a config save with the restart flag, mod and plugin upload or removal, and a bundle rollback. The archive format is the same as a manual backup, the file name carries an `auto` marker and the backup list shows an "auto" badge. Only the five newest automatic copies are kept; they never remove manual backups or bundle snapshots. Client zips are not part of the automatic archive, use a manual backup with the full archive for them. If the archive cannot be written, the restart is still planned: the reason goes to the dashboard log, the audit trail and the notifications.
+
 A viewer gets read-only access. An operator runs races, moderates players, sends chat and reads logs, history and analytics. Everything that manages the server — `ServerConfig.toml`, notifications, backups, snapshot/rollback, server plugins, client mods, modules, power and restart, roles and the audit trail — needs `admin`.
 
 ### Notifications

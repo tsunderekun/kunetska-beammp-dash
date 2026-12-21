@@ -61,7 +61,7 @@ The installer copies code over the old directory and does not delete accumulated
 | Path | What is there |
 |---|---|
 | `DASHBOARD_DIR/data/kunetska.db` | SQLite: race history, profiles, seasons, presets, calendar, roles and audit |
-| `DASHBOARD_DIR/backups/` | archives of `ServerConfig.toml` and `Resources/Server` |
+| `DASHBOARD_DIR/backups/` | archives of `ServerConfig.toml` and `Resources/Server`; automatic copies taken before a restart carry an `auto` marker in the name, the five newest are kept |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | manual snapshots of `main.lua`, `modules.json`, `settings.txt` and the client zip |
 | `DASHBOARD_DIR/data/audio/` | uploaded music files and `manifest.json` |
 | `DASHBOARD_DIR/data/notify.json` | notification URL, token, proxy and event switches |
@@ -162,6 +162,8 @@ Full server backup:
 2. Make a backup with the full archive if you also need the client zips.
 3. Make a bundle snapshot: it holds `main.lua`, `modules.json`, `settings.txt` and the client zip.
 4. Copy `dashboard/data/kunetska.db` separately if you need history.
+
+The panel takes an automatic backup on its own: before every restart it initiates — power control, schedule, config save, mod and plugin upload or removal, bundle rollback. Those copies live in `backups/` as `kunetska-auto-<stamp>-<id>.tar.gz`, the five newest are kept and they never remove manual backups or bundle snapshots. Client zips are not part of the automatic archive, use a manual backup with the full archive for them.
 
 Code rollback:
 

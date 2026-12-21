@@ -616,6 +616,59 @@ def _cancel_restart_token(token):
     return True
 
 
+def _current_username():
+    """Signed-in user or an empty string outside a request context."""
+    try:
+        return session.get('user', '') or ''
+    except Exception:
+        return ''
+
+
+def _audit_restart_event(action, detail):
+    """Write an audit row; auditing must never break a restart."""
+    try:
+        audit_action(_current_username(), action, detail)
+    except Exception:
+        pass
+
+
+def _notify_backup_event(payload):
+    """Push a backup event to the notifier; a broken webhook is not fatal."""
+    try:
+        notifier.emit('backup', payload)
+    except Exception:
+        pass
+
+
+def _auto_backup_dir():
+    """Directory that stores the dashboard backups."""
+    return backups_directory(_DASHBOARD_DIR)
+
+
+def _auto_backup_before_restart(reason):
+    """Snapshot the server before a panel-initiated restart.
+
+    The restart never depends on the backup: a full disk or a missing file
+    must not block the operator.  A failure is logged, audited and sent to
+    the notifier, and the restart continues.
+    """
+    try:
+        result = create_auto_backup(BEAMMP_DIR, _auto_backup_dir(), reason)
+    except Exception as exc:
+        message = str(exc)[:300] or exc.__class__.__name__
+        app.logger.warning('Automatic pre-restart backup failed (reason=%s): %s', reason, message)
+        _audit_restart_event('backup.auto_failed', {'reason': reason, 'error': message})
+        _notify_backup_event({'ok': False, 'auto': True, 'error': message})
+        return None
+    app.logger.info('Automatic pre-restart backup created: %s (reason=%s)',
+                    result.get('name'), reason)
+    _audit_restart_event('backup.auto_created', {'name': result.get('name'),
+                                                 'reason': reason,
+                                                 'size': result.get('size')})
+    _notify_backup_event(dict(result, ok=True, auto=True))
+    return result
+
+
 def schedule_server_restart(reason='restart'):
     """Reserve the single countdown slot and warn the in-game chat.
 
@@ -627,6 +680,11 @@ def schedule_server_restart(reason='restart'):
     pass the token to :func:`cancel_server_restart` if the write fails.
     """
     global _RESTART_JOB, _RESTART_TIMER
+    # The backup runs before the slot is reserved: it must not eat into the
+    # warning time the players get.  A countdown that is already running is
+    # left alone, that request will not change anything on disk.
+    if restart_countdown_state() is None:
+        _auto_backup_before_restart(reason)
     token, snapshot = _reserve_restart_slot(reason)
     if token is None:
         raise RestartScheduled(snapshot)
@@ -6288,10 +6346,12 @@ def announce_calendar_event(event):
 # dashboard routes and response shapes remain unchanged.
 try:
     from .p0_backend import (register_p0_routes, user_role, role_at_least,
-                              local_authenticate, local_user_enabled, local_user_exists)
+                              local_authenticate, local_user_enabled, local_user_exists,
+                              create_auto_backup, backups_directory)
 except ImportError:
     from p0_backend import (register_p0_routes, user_role, role_at_least,
-                             local_authenticate, local_user_enabled, local_user_exists)
+                             local_authenticate, local_user_enabled, local_user_exists,
+                             create_auto_backup, backups_directory)
 
 
 def current_role():

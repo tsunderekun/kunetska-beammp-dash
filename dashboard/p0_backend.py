@@ -50,7 +50,12 @@ _MANIFEST_CACHE = {'built_at': None, 'items': [], 'total_bytes': 0}
 _SCHEDULER_STARTED = False
 _SCHEDULER_LOCK = threading.Lock()
 _RBAC_DB_PATH = None
-_BACKUP_RE = re.compile(r'^kunetska-(\d{8}T\d{6}Z)-([a-f0-9]{8})\.tar\.gz$')
+# Backups taken by the panel before a restart carry an `auto-` marker in the
+# file name.  It keeps the automatic retention away from the copies the
+# operator made by hand: the archive format itself stays the same.
+_BACKUP_RE = re.compile(r'^kunetska-(auto-)?(\d{8}T\d{6}Z)-([a-f0-9]{8})\.tar\.gz$')
+AUTO_BACKUP_RETENTION = 5
+MANUAL_BACKUP_RETENTION = 10
 _MODULE_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
 _MODULE_VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')
 _MODULE_LOCK = threading.RLock()
@@ -922,7 +927,25 @@ def _safe_archive_name(name):
     return all(part not in ('', '.', '..') for part in parts)
 
 
-def _backup_create(beammp_dir, backups_dir, full=False, retention=10):
+def _backup_kind(name):
+    """``auto`` for panel-created backups, ``manual`` for operator backups.
+
+    Returns ``None`` when the name is not a backup at all.
+    """
+    match = _BACKUP_RE.fullmatch(name)
+    if not match:
+        return None
+    return 'auto' if match.group(1) else 'manual'
+
+
+def backups_directory(dashboard_dir=None):
+    """Directory that stores the server backups."""
+    dashboard_dir = dashboard_dir or os.path.dirname(os.path.abspath(__file__))
+    return os.environ.get('KUNETSKA_BACKUPS_DIR', os.path.join(dashboard_dir, 'backups'))
+
+
+def _backup_create(beammp_dir, backups_dir, full=False, retention=MANUAL_BACKUP_RETENTION,
+                   auto=False, reason=None):
     config = os.path.join(beammp_dir, 'ServerConfig.toml')
     server_dir = os.path.join(beammp_dir, 'Resources', 'Server')
     settings = os.path.join(server_dir, 'KunetskaEvents', 'settings.txt')
@@ -930,7 +953,8 @@ def _backup_create(beammp_dir, backups_dir, full=False, retention=10):
         raise ValueError('Required backup content missing: ServerConfig.toml, Resources/Server, or KunetskaEvents/settings.txt')
     os.makedirs(backups_dir, exist_ok=True)
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
-    name = 'kunetska-%s-%s.tar.gz' % (stamp, os.urandom(4).hex())
+    prefix = 'kunetska-auto-' if auto else 'kunetska-'
+    name = '%s%s-%s.tar.gz' % (prefix, stamp, os.urandom(4).hex())
     target = os.path.join(backups_dir, name)
     temporary = target + '.tmp'
     try:
@@ -950,9 +974,24 @@ def _backup_create(beammp_dir, backups_dir, full=False, retention=10):
     finally:
         if os.path.exists(temporary):
             os.remove(temporary)
-    _prune_backups(backups_dir, retention)
+    if auto:
+        # An automatic backup never removes a manual one.
+        _prune_auto_backups(backups_dir, AUTO_BACKUP_RETENTION)
+    else:
+        _prune_backups(backups_dir, retention)
     stat = os.stat(target)
-    return {'name': name, 'size': stat.st_size, 'mtime': stat.st_mtime, 'full': bool(full)}
+    return {'name': name, 'size': stat.st_size, 'mtime': stat.st_mtime, 'full': bool(full),
+            'kind': 'auto' if auto else 'manual', 'auto': bool(auto),
+            'reason': str(reason)[:40] if reason else ''}
+
+
+def create_auto_backup(beammp_dir, backups_dir, reason='restart'):
+    """Automatic backup taken before a panel-initiated restart.
+
+    Same archive format as a manual backup, marked as ``auto`` so the
+    automatic retention keeps it apart from the operator's own copies.
+    """
+    return _backup_create(beammp_dir, backups_dir, full=False, auto=True, reason=reason)
 
 
 def _list_backups(backups_dir):
@@ -962,21 +1001,45 @@ def _list_backups(backups_dir):
     except OSError:
         return entries
     for name in names:
-        if not _BACKUP_RE.fullmatch(name):
+        kind = _backup_kind(name)
+        if not kind:
             continue
         path = os.path.join(backups_dir, name)
         if os.path.isfile(path):
             stat = os.stat(path)
-            entries.append({'name': name, 'size': stat.st_size, 'mtime': stat.st_mtime})
+            entries.append({'name': name, 'size': stat.st_size, 'mtime': stat.st_mtime,
+                            'kind': kind, 'auto': kind == 'auto'})
     return sorted(entries, key=lambda item: item['mtime'], reverse=True)
 
 
-def _prune_backups(backups_dir, retention):
-    for entry in _list_backups(backups_dir)[max(1, retention):]:
-        try:
-            os.remove(os.path.join(backups_dir, entry['name']))
-        except OSError:
-            pass
+def _remove_backup(backups_dir, name):
+    try:
+        os.remove(os.path.join(backups_dir, name))
+    except OSError:
+        pass
+
+
+def _prune_backups(backups_dir, retention=MANUAL_BACKUP_RETENTION,
+                   auto_retention=AUTO_BACKUP_RETENTION):
+    """Keep the newest `retention` manual and `auto_retention` automatic backups.
+
+    The two kinds have separate retention: a burst of restart backups must
+    not delete a backup the operator created by hand.
+    """
+    entries = _list_backups(backups_dir)
+    manual = [entry for entry in entries if entry['kind'] == 'manual']
+    automatic = [entry for entry in entries if entry['kind'] == 'auto']
+    for entry in manual[max(1, retention):]:
+        _remove_backup(backups_dir, entry['name'])
+    for entry in automatic[max(1, auto_retention):]:
+        _remove_backup(backups_dir, entry['name'])
+
+
+def _prune_auto_backups(backups_dir, retention=AUTO_BACKUP_RETENTION):
+    """Keep only the newest automatic backups; manual ones stay untouched."""
+    entries = [entry for entry in _list_backups(backups_dir) if entry['kind'] == 'auto']
+    for entry in entries[max(1, retention):]:
+        _remove_backup(backups_dir, entry['name'])
 
 
 def _bundle_sha256(path):
@@ -1232,7 +1295,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'runtime', 'events.ndjson'))
     events_state_path = events_state_path or os.environ.get(
         'KUNETSKA_EVENTS_STATE', os.path.join(beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'runtime', 'state.json'))
-    backups_dir = os.environ.get('KUNETSKA_BACKUPS_DIR', os.path.join(dashboard_dir, 'backups'))
+    backups_dir = backups_directory(dashboard_dir)
     crash_log_path = crash_log_path or os.path.join(beammp_dir, 'Server.log')
     snapshots_dir = snapshots_dir or os.environ.get(
         'KUNETSKA_CRASH_SNAPSHOTS_DIR', os.path.join(dashboard_dir, 'data', 'crash_snapshots'))
@@ -1250,6 +1313,23 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
 
     def ingest():
         return _ingest(db_path, events_path)
+
+    def auto_backup(reason):
+        """Automatic backup that never blocks the caller.
+
+        A full disk must not stop a restart or a rollback, so failures are
+        logged and reported to the notifier instead of raised.
+        """
+        try:
+            result = create_auto_backup(beammp_dir, backups_dir, reason)
+        except Exception as exc:
+            message = str(exc)[:300] or exc.__class__.__name__
+            app.logger.warning('Automatic backup failed (reason=%s): %s', reason, message)
+            notify('backup', {'ok': False, 'auto': True, 'error': message})
+            return None
+        app.logger.info('Automatic backup created: %s (reason=%s)', result.get('name'), reason)
+        notify('backup', dict(result, ok=True, auto=True))
+        return result
 
     def history_module_enabled():
         """Dashboard-side runtime flag for the history module."""
@@ -1455,6 +1535,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             snapshot_id = data.get('id')
             if not isinstance(snapshot_id, str) or not _BUNDLE_ID_RE.fullmatch(snapshot_id):
                 raise ValueError('Invalid snapshot id')
+            # A rollback replaces the live bundle: keep an automatic copy so
+            # the operator can undo the rollback itself.
+            auto_backup('bundle-rollback')
             with _BUNDLE_LOCK:
                 meta = _bundle_restore(bundle_snapshots_dir, beammp_dir, snapshot_id)
             return {'id': snapshot_id, 'version': meta.get('version'),

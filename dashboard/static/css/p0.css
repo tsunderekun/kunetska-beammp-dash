@@ -167,6 +167,18 @@
   white-space: nowrap;
 }
 
+.p0-auto-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--rc-border);
+  color: var(--rc-text-muted);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  text-transform: lowercase;
+  vertical-align: middle;
+}
+
 .p0-sha {
   color: var(--rc-text-muted);
   font-family: var(--rc-font-mono);

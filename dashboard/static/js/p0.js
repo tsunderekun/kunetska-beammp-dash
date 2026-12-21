@@ -1410,8 +1410,12 @@
     }
     body.innerHTML = backups.map(function (backup) {
       var name = p0Esc(backup.name);
+      var badge = backup.kind === 'auto'
+        ? '<span class="p0-auto-badge" title="' + p0Esc(p0T('Автобэкап перед перезапуском')) + '">' +
+          p0Esc(p0T('авто')) + '</span>'
+        : '';
       return '<tr>' +
-        '<td class="p0-mono"><span class="p0-truncate" title="' + name + '">' + name + '</span></td>' +
+        '<td class="p0-mono"><span class="p0-truncate" title="' + name + '">' + name + '</span>' + badge + '</td>' +
         '<td class="p0-mono">' + p0Esc(p0Date(backup.createdAt)) + '</td>' +
         '<td class="p0-mono">' + p0Esc(p0Size(backup.size)) + '</td>' +
         '<td class="p0-actions">' +

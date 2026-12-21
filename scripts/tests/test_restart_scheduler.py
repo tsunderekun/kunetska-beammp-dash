@@ -56,6 +56,11 @@ class RestartSchedulerTests(unittest.TestCase):
             dashboard, '_read_players_file', return_value=([], None, False))
         self.players.start()
         self.addCleanup(self.players.stop)
+        # The automatic pre-restart backup is covered by test_auto_backups.py.
+        self.backup = mock.patch.object(
+            dashboard, '_auto_backup_before_restart', return_value=None)
+        self.backup.start()
+        self.addCleanup(self.backup.stop)
 
     def tearDown(self):
         with dashboard._RESTART_LOCK:
@@ -182,6 +187,7 @@ class RestartRoutesTests(unittest.TestCase):
                 mock.patch.object(dashboard, 'local_user_enabled', return_value=True),
                 mock.patch.object(dashboard, 'user_role', return_value='admin'),
                 mock.patch.object(dashboard, 'audit_action', return_value=None),
+                mock.patch.object(dashboard, '_auto_backup_before_restart', return_value=None),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)

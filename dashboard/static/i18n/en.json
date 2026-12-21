@@ -1063,5 +1063,7 @@
   "Готовы: {count}/{total}": "Ready: {count}/{total}",
   "До старта": "Until start",
   "Проверка готовности перед стартом": "Ready check before start",
-  "как в текущих правилах": "same as current rules"
+  "как в текущих правилах": "same as current rules",
+  "авто": "auto",
+  "Автобэкап перед перезапуском": "Automatic backup before restart"
 }
