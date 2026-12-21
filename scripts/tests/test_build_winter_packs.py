@@ -54,6 +54,10 @@ def write_zip(path, files):
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for name, data in sorted(files.items()):
+            if data is None:
+                # Preview fixtures need Pillow; on a runner without Pillow they
+                # are omitted and the preview-specific tests are skipped.
+                continue
             if isinstance(data, str):
                 data = data.encode("utf-8")
             z.writestr(name, data)
@@ -395,6 +399,7 @@ class WinterPackBuildTests(unittest.TestCase):
         self.assertEqual(summary["mod_configs"], 2)
         self.assertEqual(summary["skipped_no_tires"], 1)
         self.assertIn("covet/notires", summary["skipped_configs"])
+        expected_previews = 1 if Image is not None else 0
         self.assertEqual(
             [
                 (pack["model"], os.path.basename(pack["zip"]),
@@ -402,8 +407,8 @@ class WinterPackBuildTests(unittest.TestCase):
                 for pack in summary["mod_zips"]
             ],
             [
-                ("modcar", "KunetskaWinterMod_modcar.zip", 1, 1),
-                ("modvan", "KunetskaWinterMod_modvan.zip", 1, 1),
+                ("modcar", "KunetskaWinterMod_modcar.zip", 1, expected_previews),
+                ("modvan", "KunetskaWinterMod_modvan.zip", 1, expected_previews),
             ],
         )
         for pack in summary["mod_zips"]:
@@ -1577,14 +1582,15 @@ class WinterPackHelpersTests(unittest.TestCase):
             self.assertIn('"frictionCoef": 1.6', jbeam)
             self.assertIn('"treadCoef": 0.52', jbeam)
             self.assertIn(f"wrote {out_dir / STOCK_PACK_NAME}", stdout.getvalue())
+            previews = "1 previews" if Image is not None else "0 previews"
             self.assertIn(
                 f"wrote {out_dir / mod_pack_name('modcar')}: "
-                "1 configs changed, 1 previews",
+                f"1 configs changed, {previews}",
                 stdout.getvalue(),
             )
             self.assertIn(
                 f"wrote {out_dir / mod_pack_name('modvan')}: "
-                "1 configs changed, 1 previews",
+                f"1 configs changed, {previews}",
                 stdout.getvalue(),
             )
             self.assertIn("mod packs: 2", stdout.getvalue())
