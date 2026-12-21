@@ -2037,6 +2037,7 @@ local function newRaceParticipant(pname)
         resets = 0,
         reset_limit_resets = 0,
         repair_checkpoint_pending_until = 0,
+        ghost_until = 0,
         penalty_sec = 0,
         disq = false,
         dnf = false,
@@ -4817,7 +4818,11 @@ function ke_onRecoverReq(playerID, data)
     -- as a route cut or an impossibly fast sector, but keep reset accounting
     -- independent so a real reset after recovery is still counted.
     p.ignore_route_until = math.max(p.ignore_route_until or 0, os.time() + 6)
+    -- 5 s of temporary ghosting after the recovery teleport: the client ghosts
+    -- its own car and every other client ghosts the recovered player's cars.
+    p.ghost_until = math.max(p.ghost_until or 0, os.time() + 5)
     writeStateJson()
+    MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|5")
     MP.TriggerClientEvent(playerID, "ke_recover_ok", string.format("%d", p.recoveries))
 end
 
@@ -5712,6 +5717,10 @@ function ke_onPlayerHit(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    local now = os.time()
+    -- Temporary ghosting (start, recovery, checkpoint return): a ghost neither
+    -- deals nor takes contact scoring/penalties.
+    if now < (p.ghost_until or 0) then return end
 
     -- Derby: collisions are the score source, not penalties.
     if state.mode == "derby" then
@@ -5727,6 +5736,7 @@ function ke_onPlayerHit(playerID, data)
         local tp = targetPid and state.participants[targetPid] or nil
         -- Only a real, still-active, non-self participant is a valid target.
         if not tp or targetPid == playerID or tp.finished or tp.disq then return end
+        if now < (tp.ghost_until or 0) then return end
         local attackerPos, attackerVel = integrity.vehicle(playerID)
         local targetPos, targetVel = integrity.vehicle(targetPid)
         if attackerPos and targetPos then
@@ -5772,6 +5782,14 @@ function ke_onPlayerHit(playerID, data)
     end
 
     if state.collision_mode == "off" then return end
+    -- The payload also carries the hit car's owner pid. Passing through a
+    -- ghosted rival must not charge the reporter with a collision.
+    local _, hitTargetStr = tostring(data or ""):match("([^|]*)|?([^|]*)")
+    local hitTargetPid = hitTargetStr and tonumber(tostring(hitTargetStr):match("^(%d+)"))
+    if hitTargetPid and hitTargetPid ~= playerID then
+        local hitTarget = state.participants[hitTargetPid]
+        if hitTarget and now < (hitTarget.ghost_until or 0) then return end
+    end
     if os.time() < (p.shield_until or 0) then return end
     -- Per-player cooldown prevents a client from spamming the same bump.
     if os.time() - (p.last_hit_at or 0) < 3 then return end
@@ -5942,6 +5960,8 @@ function ke_onVehicleEdited(playerID, vehID, data)
         -- The client teleport back to the checkpoint must not read as a route
         -- jump or fast sector. This window is separate from reset accounting.
         p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 6)
+        p.ghost_until = math.max(p.ghost_until or 0, now + 5)
+        MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|5")
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s полез менять детали — возврат на последний чекпоинт!", "%s went for repairs — back to the last checkpoint!"), p.name))
         writeStateJson()
@@ -6039,6 +6059,8 @@ function ke_onVehicleReset(playerID, vehID, data)
     elseif rmode == "checkpoint" then
         p.repair_checkpoint_pending_until = now + 3
         p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 6)
+        p.ghost_until = math.max(p.ghost_until or 0, now + 5)
+        MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|5")
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s починился — возврат на последний чекпоинт!", "%s repaired — back to the last checkpoint!"), p.name))
         writeStateJson()
@@ -7417,6 +7439,12 @@ function ke_onTick(playerID)
                     broadcastTime(-1)
                     state.race_start_time = os.time()
                     state.grace_until = os.time() + 12
+                    -- Temporary ghosting: the first 5 seconds after GO are
+                    -- pass-through for every participant (clients ghost local
+                    -- vehicles, server ignores contact reports).
+                    for _, p in pairs(state.participants) do
+                        p.ghost_until = state.race_start_time + 5
+                    end
                     MP.TriggerClientEvent(-1, "ke_countdown", "GO")
                     for pid in pairs(state.participants) do sendAbilityRoster(pid) end
                     broadcast(T("ПОГНАЛИ! Едем до финиша!", "GO! Race to the finish!"))

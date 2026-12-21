@@ -69,7 +69,11 @@ If the car is more than 40 m off the route for 3 seconds, the client shows an "O
 
 ## Car recovery
 
-During a race the HUD header has a "Recover" button (also the `Y` key, the `Kunetska Recover` action in controls). It sends `ke_recover_req`; the server answers `ke_recover_ok` or `ke_recover_denied`. On success the car moves to the nearest point of the already-driven route or the last checkpoint/start, speed is zeroed and damage is not repaired. The local cooldown is 5 seconds; for 3 seconds after the teleport collision/off-route/telemetry checks are disabled. Outside a race the button is hidden and the key shows a hint that recovery is only available during a race.
+During a race the HUD header has a "Recover" button (also the `Y` key, the `Kunetska Recover` action in controls). It sends `ke_recover_req`; the server answers `ke_recover_ok` or `ke_recover_denied`. On success the car moves to the nearest point of the already-driven route or the last checkpoint/start, speed is zeroed and damage is not repaired. The local cooldown is 5 seconds; for 3 seconds after the teleport off-route and telemetry checks are disabled. Outside a race the button is hidden and the key shows a hint that recovery is only available during a race.
+
+## Temporary ghosting
+
+For 5 seconds after `GO`, car recovery and a checkpoint/start return, cars pass through each other. The client enables and disables ghosting via `be:queueObjectFastLua(vid, "obj:setGhostEnabled(true)")` / `"obj:setGhostEnabled(false)"`. At the start ghosting is enabled for the player's own car and every local `BeamNGVehicle` for 5 seconds. After recovery or a checkpoint return ghosting is enabled for the player's own car; the server event `ke_ghost` with payload `pid|5` enables ghosting for every local car of player `pid` (ownership comes from the `MPVehicleGE.getServerVehicleID` prefix). While the player is ghosted, `checkPlayerCollision` does not send `ke_player_hit`. After 5 seconds, on `ke_stop`, `ke_disq`, `onClientEndMission` and a new `ke_prepare`, ghosting is turned off on all cars.
 
 ## Music
 

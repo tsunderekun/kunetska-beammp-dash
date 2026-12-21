@@ -4488,6 +4488,7 @@ clearMarkers = function()
     -- Always tear the mystery wheel down: the sound may still be looping and
     -- the HUD overlay may still be visible after a stop/DNF.
     if M._stopMysterySound then M._stopMysterySound() end
+    if M._clearGhost then M._clearGhost() end
     if M._emitMapVote then M._emitMapVote(false) end
     if M.hideAbilities then M.hideAbilities() end
     pcall(function()
@@ -5518,6 +5519,185 @@ local function doTeleportToGrid(tp)
     return true
 end
 
+-- Temporary pass-through windows: 5 s at GO and 5 s after recovery or a
+-- checkpoint return. Ghosting is local (each client ghosts the same objects)
+-- and the server mirrors the windows for contact checks. All state lives on M
+-- to stay within the LuaJIT top-level local limit.
+M._ghostAllUntil = 0
+M._ghostOwnUntil = 0
+M._ghostTargets = {}
+M._ghostApplied = {}
+M._ghostTick = 0
+
+M._setGhost = function(vid, enabled)
+    if not vid then return false end
+    local lua = enabled and "obj:setGhostEnabled(true)" or "obj:setGhostEnabled(false)"
+    local ok = false
+    if be and be.queueObjectFastLua then
+        ok = pcall(function() be:queueObjectFastLua(vid, lua) end)
+    end
+    if not ok then
+        pcall(function()
+            if be and be.getObjectByID then
+                local obj = be:getObjectByID(vid)
+                if obj and obj.queueLuaCommand then
+                    obj:queueLuaCommand(lua)
+                end
+            end
+        end)
+    end
+    return ok
+end
+
+M._ghostOwnerPid = function(vid)
+    if not vid or not (MPVehicleGE and MPVehicleGE.getServerVehicleID) then return nil end
+    local ok, svid = pcall(MPVehicleGE.getServerVehicleID, vid)
+    if not ok or not svid then return nil end
+    return tonumber(tostring(svid):match("^(%d+)"))
+end
+
+M._syncGhost = function()
+    local now = os.clock()
+    local allUntil = tonumber(M._ghostAllUntil) or 0
+    local ownUntil = tonumber(M._ghostOwnUntil) or 0
+    local targets = M._ghostTargets or {}
+    M._ghostTargets = targets
+    local anyTarget = false
+    for pid, untilAt in pairs(targets) do
+        if not untilAt or untilAt <= now then
+            targets[pid] = nil
+        else
+            anyTarget = true
+        end
+    end
+    local anyAll = allUntil > now
+    local anyOwn = ownUntil > now
+    local applied = M._ghostApplied or {}
+    M._ghostApplied = applied
+    if not anyAll and not anyOwn and not anyTarget then
+        M._ghostAllUntil = 0
+        M._ghostOwnUntil = 0
+        if next(applied) == nil then return end
+        for vid in pairs(applied) do
+            M._setGhost(vid, false)
+        end
+        M._ghostApplied = {}
+        return
+    end
+
+    local own = be and be.getPlayerVehicle and be:getPlayerVehicle(0)
+    local ownId = own and own.getID and own:getID() or nil
+    local seen = {}
+
+    local function wantFor(vid, isOwn)
+        if anyAll then return true end
+        if isOwn and anyOwn then return true end
+        if anyTarget then
+            local ownerPid = M._ghostOwnerPid(vid)
+            if ownerPid and (targets[ownerPid] or 0) > now then return true end
+        end
+        return false
+    end
+
+    local function syncObj(vid, isOwn)
+        if not vid or seen[vid] then return end
+        seen[vid] = true
+        local want = wantFor(vid, isOwn)
+        local was = applied[vid]
+        if want and was ~= true then
+            applied[vid] = true
+            M._setGhost(vid, true)
+        elseif not want and was == true then
+            applied[vid] = nil
+            M._setGhost(vid, false)
+        end
+    end
+
+    if ownId then syncObj(ownId, true) end
+    pcall(function()
+        if not (be and be.getObjectCount and be.getObject) then return end
+        local cnt = be:getObjectCount()
+        for i = 0, cnt - 1 do
+            local obj = be:getObject(i)
+            if obj and obj.getClassName and obj:getClassName() == "BeamNGVehicle" then
+                local vid = obj:getID()
+                syncObj(vid, vid == ownId)
+            end
+        end
+    end)
+    for vid in pairs(applied) do
+        if not seen[vid] then applied[vid] = nil end
+    end
+end
+
+M._ghostOwn = function(sec)
+    local untilAt = os.clock() + (tonumber(sec) or 5)
+    if untilAt > (M._ghostOwnUntil or 0) then M._ghostOwnUntil = untilAt end
+    M._ghostTick = 0
+    M._syncGhost()
+end
+
+M._ghostAll = function(sec)
+    local untilAt = os.clock() + (tonumber(sec) or 5)
+    if untilAt > (M._ghostAllUntil or 0) then M._ghostAllUntil = untilAt end
+    M._ghostTick = 0
+    M._syncGhost()
+end
+
+M._clearGhost = function()
+    M._ghostAllUntil = 0
+    M._ghostOwnUntil = 0
+    M._ghostTargets = {}
+    M._ghostTick = 0
+    local applied = M._ghostApplied or {}
+    M._ghostApplied = {}
+    local cleared = {}
+    for vid, state in pairs(applied) do
+        if state and not cleared[vid] then
+            cleared[vid] = true
+            M._setGhost(vid, false)
+        end
+    end
+    pcall(function()
+        if not (be and be.getPlayerVehicle) then return end
+        local own = be:getPlayerVehicle(0)
+        local ownId = own and own.getID and own:getID() or nil
+        if ownId and not cleared[ownId] then
+            cleared[ownId] = true
+            M._setGhost(ownId, false)
+        end
+    end)
+    pcall(function()
+        if not (be and be.getObjectCount and be.getObject) then return end
+        local cnt = be:getObjectCount()
+        for i = 0, cnt - 1 do
+            local obj = be:getObject(i)
+            if obj and obj.getClassName and obj:getClassName() == "BeamNGVehicle" then
+                local vid = obj:getID()
+                if vid and not cleared[vid] then
+                    cleared[vid] = true
+                    M._setGhost(vid, false)
+                end
+            end
+        end
+    end)
+end
+
+function M.ke_ghost(raw)
+    local pidStr, durStr = tostring(raw or ""):match("^([^|]+)|(.*)$")
+    if not pidStr then pidStr = tostring(raw or ""):match("^(%d+)") end
+    local pid = tonumber(pidStr)
+    if not pid then return end
+    local dur = tonumber(durStr)
+    if not dur or dur <= 0 then dur = 5 end
+    if dur > 30 then dur = 30 end
+    M._ghostTargets = M._ghostTargets or {}
+    local untilAt = os.clock() + dur
+    if untilAt > (M._ghostTargets[pid] or 0) then M._ghostTargets[pid] = untilAt end
+    M._ghostTick = 0
+    M._syncGhost()
+end
+
 local colSampleTimer = 0
 
 local function checkPlayerCollision(veh, dt)
@@ -5527,6 +5707,9 @@ local function checkPlayerCollision(veh, dt)
         return
     end
     if raceGoTime < 5.0 then return end
+    local ghostNow = os.clock()
+    if ghostNow < (M._ghostAllUntil or 0) or ghostNow < (M._ghostOwnUntil or 0) then return end
+    if M._ghostApplied and M._ghostApplied[veh:getID()] then return end
 
     colSampleTimer = colSampleTimer + dt
     if colSampleTimer < 0.15 then return end
@@ -5916,6 +6099,9 @@ local function onPrepare(rawData)
     end
     local model = parts[1]
     if not model or model == "" or #parts < 10 then return end
+    -- New prepare or recovery re-send: never carry a temporary ghost window
+    -- from the previous race attempt into the grid.
+    if M._clearGhost then M._clearGhost() end
     -- A recovery ke_prepare can arrive while the race is already running.
     local wasRacing = raceActive
     local cfg = parts[2]
@@ -6252,6 +6438,7 @@ local function onCountdown(val)
         playEventSound("go")
         raceActive = true
         raceGoTime = 0
+        if M._ghostAll then M._ghostAll(5) end
         if M.requestAbilities then M.requestAbilities() end
         -- Roulette HUD has done its job once the race is live.
         M._rouletteHud = nil
@@ -7120,6 +7307,11 @@ function M.onUpdate(dt)
     local ok, err = pcall(function()
     M._nodegrabTick(dt)
     M._fairnessRequestTick(dt)
+    M._ghostTick = (M._ghostTick or 0) - (tonumber(dt) or 0)
+    if M._ghostTick <= 0 then
+        M._ghostTick = 0.1
+        if M._syncGhost then M._syncGhost() end
+    end
     local recovering = M._recoverUntil ~= nil and os.clock() < M._recoverUntil
     -- Resolve the mystery sphere only after its wheel sound finishes.
     if M._mysteryAt and os.clock() >= M._mysteryAt then
@@ -7995,6 +8187,7 @@ M._resetAfterTeleport = function(protectSec)
     lastDistancePos = nil
     if M._clearOffRoute then M._clearOffRoute() end
     M._recoverUntil = os.clock() + (tonumber(protectSec) or 4)
+    if M._ghostOwn then M._ghostOwn(5) end
 end
 
 function M.ke_repair_checkpoint()
@@ -8750,6 +8943,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
         addSafeHandler("ke_recover_ok", M.ke_recover_ok)
         addSafeHandler("ke_recover_denied", M.ke_recover_denied)
+        addSafeHandler("ke_ghost", M.ke_ghost)
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
         addSafeHandler("ke_race_proposal", M.onRaceProposal)

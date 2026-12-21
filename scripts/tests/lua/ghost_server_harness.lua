@@ -1,0 +1,351 @@
+-- Loads the real server plugin with a mock BeamMP API and exercises temporary
+-- ghosting: 5 s at GO, 5 s after recovery/checkpoint return, ke_ghost broadcast
+-- and contact ignoring for ghosted attackers and targets. Run from a temporary
+-- directory with Resources/Server/KunetskaEvents/{main.lua,admins.txt,...} and
+-- a writable runtime/ directory. No game client is involved.
+local fake_now = 1000000
+os.time = function() return fake_now end
+local function advance(seconds) fake_now = fake_now + seconds end
+
+local sent = {}
+local events = {}
+local players = {}
+local vehicles = {}
+
+MP = {
+  RegisterEvent = function() end,
+  CreateEventTimer = function() end,
+  GetPlayers = function() return players end,
+  GetPlayerCount = function()
+    local n = 0
+    for _ in pairs(players) do n = n + 1 end
+    return n
+  end,
+  GetPlayerName = function(pid) return players[pid] or ("Player" .. tostring(pid)) end,
+  SendChatMessage = function(pid, msg) sent[#sent + 1] = tostring(msg) end,
+  TriggerClientEvent = function(pid, event, data)
+    events[#events + 1] = { pid = pid, event = event, data = data }
+  end,
+  GetPlayerIdentifiers = function(pid)
+    if pid == 0 then return { beammp = "111111", ip = "10.0.0.1" } end
+    return { beammp = tostring(pid), ip = "10.0.0." .. tostring(pid) }
+  end,
+  GetPlayerVehicles = function(pid)
+    if vehicles[pid] then return { [1] = "vehicle" } end
+    return {}
+  end,
+  GetPositionRaw = function(pid) return vehicles[pid] end,
+  IsPlayerGuest = function() return false end,
+  IsPlayerConnected = function() return true end,
+  DropPlayer = function() end,
+}
+Util = { JsonDecode = function() return false, "no json" end }
+local printed = {}
+print = function(msg) printed[#printed + 1] = tostring(msg) end
+local real_rename = os.rename
+os.rename = function(source, target)
+  if source:match("%.tmp%-%d+%-%d+$") then os.remove(target) end
+  return real_rename(source, target)
+end
+os.execute = function() return true end
+
+dofile("Resources/Server/KunetskaEvents/main.lua")
+local runtime = "Resources/Server/KunetskaEvents/runtime/"
+
+local lines = {}
+local failures = 0
+local function report(name, ok, detail)
+  if ok then
+    lines[#lines + 1] = "PASS " .. name
+  else
+    failures = failures + 1
+    lines[#lines + 1] = "FAIL " .. name .. " " .. tostring(detail or "")
+  end
+end
+
+local function read_file(path)
+  local f = io.open(path, "r")
+  if not f then return "" end
+  local content = f:read("*all") or ""
+  f:close()
+  return content
+end
+
+local function state_text() return read_file(runtime .. "state.json") end
+local function state_phase() return state_text():match('"phase":"([^"]+)"') or "" end
+
+local function part_text(pid)
+  return state_text():match('"pid":' .. tostring(pid) .. ',"name":"[^"]*"[^}]*') or ""
+end
+local function part_num(pid, key)
+  local segment = part_text(pid)
+  return tonumber(segment:match('"' .. key .. '":([%-%d%.]+)'))
+end
+
+local function reset_logs()
+  sent = {}
+  events = {}
+end
+
+local function event_count(name, pid, data)
+  local n = 0
+  for _, ev in ipairs(events) do
+    if ev.event == name
+      and (pid == nil or ev.pid == pid)
+      and (data == nil or tostring(ev.data) == tostring(data)) then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function event_data(name, pid)
+  local last = nil
+  for _, ev in ipairs(events) do
+    if ev.event == name and (pid == nil or ev.pid == pid) then
+      last = tostring(ev.data or "")
+    end
+  end
+  return last
+end
+
+local function incident_count(kind)
+  local n = 0
+  for line in read_file(runtime .. "events.ndjson"):gmatch("[^\n]+") do
+    if line:find('"type":"incident"', 1, true) and line:find('"kind":"' .. kind .. '"', 1, true) then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function chat_has(needle, from)
+  for i = (from or 0) + 1, #sent do
+    if sent[i]:find(needle, 1, true) then return true end
+  end
+  return false
+end
+
+local function set_world(ids)
+  players = {}
+  vehicles = {}
+  for index, pid in ipairs(ids) do
+    players[pid] = "Player" .. tostring(pid)
+    vehicles[pid] = {
+      pos = { x = index * 20, y = 0, z = 0 },
+      vel = { x = 0, y = 0, z = 0 },
+    }
+  end
+end
+
+local function write_settings(format, checkpoints, extra)
+  local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+  f:write(
+    "language=ru\n"
+    .. "allow_repair=0\n"
+    .. "repair_mode=disq\n"
+    .. "race_format=" .. format .. "\n"
+    .. "random_start=0\n"
+    .. "bomzh_filter=1\n"
+    .. "winter_tires=0\n"
+    .. "ready_check_enabled=0\n"
+    .. "countdown_sec=3\n"
+    .. "finish_timeout=120\n"
+    .. "checkpoints_enabled=" .. (checkpoints and "1" or "0") .. "\n"
+    .. "dnf_broken=0\n"
+    .. "powerup_mode=off\n"
+    .. "balance_enabled=0\n"
+    .. "finish_radius=15\n"
+    .. (extra or "")
+  )
+  f:close()
+end
+
+local function write_pool(content)
+  local f = assert(io.open("Resources/Server/KunetskaEvents/active_pool.txt", "w"))
+  f:write(content)
+  f:close()
+end
+
+local function send_cmd(line)
+  local f = assert(io.open(runtime .. "cmd.txt", "w"))
+  f:write(line .. "\n")
+  f:close()
+  advance(1)
+  ke_onTick()
+end
+
+local function stop_race()
+  if state_phase() ~= "idle" then
+    ke_onChatMessage(0, players[0] or "Player0", "/stoprace")
+    ke_onTick()
+  end
+end
+
+local function setup(format, checkpoints, ids, extra)
+  stop_race()
+  set_world(ids or { 0 })
+  write_settings(format, checkpoints, extra)
+  send_cmd("SET_RACE_FORMAT|" .. format)
+  os.remove(runtime .. "events.ndjson")
+  reset_logs()
+end
+
+local function to_racing(maxTicks)
+  for _ = 1, maxTicks or 20 do
+    if state_phase() == "racing" then return true end
+    advance(1)
+    ke_onTick()
+  end
+  return state_phase() == "racing"
+end
+
+local function close_fast_vehicles()
+  vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 10, y = 0, z = 0 } }
+  vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
+end
+
+write_pool("covet|Ibishu Covet|base_a\n")
+
+-- 1. Start ghosting: a race collision report right after GO is ignored; after
+-- the 5 s window it is penalized again.
+setup("sprint", false, { 0, 1 },
+  "collision_mode=penalty\ncollision_both=1\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local startRaceOk = to_racing()
+advance(1)
+close_fast_vehicles()
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local startIgnored = event_count("ke_penalty", 0) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+  and incident_count("contact") == 0
+advance(5)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local startAfter = event_count("ke_penalty", 0) == 1
+  and part_num(0, "penalty_sec") == 10
+report("go_ghost_ignores_contact_for_5s",
+  startRaceOk and startIgnored and startAfter,
+  "race=" .. tostring(startRaceOk) .. " ignored=" .. tostring(startIgnored)
+    .. " after=" .. tostring(startAfter) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
+stop_race()
+
+-- 2. Recovery sets ghost_until, broadcasts ke_ghost pid|5 to everyone, and
+-- ignores both the ghost's reports and reports against the ghost for 5 s.
+setup("sprint", false, { 0, 1 },
+  "collision_mode=penalty\ncollision_both=1\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local recRaceOk = to_racing()
+advance(10)
+close_fast_vehicles()
+reset_logs()
+ke_onRecoverReq(0, "")
+local recBroadcast = event_count("ke_ghost", -1, "0|5") == 1
+  and event_count("ke_recover_ok", 0) == 1
+  and part_num(0, "recoveries") == 1
+local recGhostData = event_data("ke_ghost", -1)
+advance(1)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+ke_onPlayerHit(1, "50|0")
+local recIgnored = event_count("ke_penalty", 0) == 0
+  and event_count("ke_penalty", 1) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+  and (part_num(1, "penalty_sec") or 0) == 0
+  and incident_count("contact") == 0
+advance(5)
+reset_logs()
+ke_onPlayerHit(1, "50|0")
+local recAfter = event_count("ke_penalty", 1) == 1
+  and part_num(1, "penalty_sec") == 10
+  and (part_num(0, "penalty_sec") or 0) == 0
+report("recover_broadcasts_ke_ghost_pid_5",
+  recRaceOk and recBroadcast and recGhostData == "0|5",
+  "race=" .. tostring(recRaceOk) .. " broadcast=" .. tostring(recBroadcast)
+    .. " data=" .. tostring(recGhostData))
+report("recover_ghost_ignores_attack_and_target_5s",
+  recBroadcast and recIgnored and recAfter,
+  "ignored=" .. tostring(recIgnored) .. " after=" .. tostring(recAfter)
+    .. " pen0=" .. tostring(part_num(0, "penalty_sec"))
+    .. " pen1=" .. tostring(part_num(1, "penalty_sec")))
+stop_race()
+
+-- 3. Checkpoint repair (edited and reset callbacks) broadcasts ke_ghost 0|5
+-- and protects the returning player for 5 seconds.
+setup("sprint", true, { 0, 1 },
+  "repair_mode=checkpoint\ncollision_mode=penalty\ncollision_both=1\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local editRaceOk = to_racing()
+advance(13)
+close_fast_vehicles()
+reset_logs()
+ke_onVehicleEdited(0, "0-0", "")
+local editSent = event_count("ke_repair_checkpoint", 0) == 1
+  and event_count("ke_ghost", -1, "0|5") == 1
+advance(1)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local editIgnored = event_count("ke_penalty", 0) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+advance(5)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local editAfter = event_count("ke_penalty", 0) == 1
+  and part_num(0, "penalty_sec") == 10
+report("checkpoint_edit_broadcasts_ke_ghost_and_ignores_hit",
+  editRaceOk and editSent and editIgnored and editAfter,
+  "race=" .. tostring(editRaceOk) .. " sent=" .. tostring(editSent)
+    .. " ignored=" .. tostring(editIgnored) .. " after=" .. tostring(editAfter))
+stop_race()
+
+setup("sprint", true, { 0, 1 }, "repair_mode=checkpoint\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local resetRaceOk = to_racing()
+advance(13)
+reset_logs()
+ke_onVehicleReset(0, "0-0", "")
+report("checkpoint_reset_broadcasts_ke_ghost",
+  resetRaceOk and event_count("ke_repair_checkpoint", 0) == 1
+    and event_count("ke_ghost", -1, "0|5") == 1,
+  "race=" .. tostring(resetRaceOk)
+    .. " repair=" .. tostring(event_count("ke_repair_checkpoint", 0))
+    .. " ghost=" .. tostring(event_count("ke_ghost", -1, "0|5")))
+stop_race()
+
+-- 4. Derby: a ghosted player neither scores ram points nor can be rammed for
+-- points during the 5 s recovery window; after expiry the hit scores.
+setup("derby", false, { 0, 1 }, "repair_mode=disq\n")
+ke_onChatMessage(0, players[0] or "Player0", "/derby")
+local derbyOk = to_racing(40)
+advance(10)
+vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
+vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 15, y = 0, z = 0 } }
+reset_logs()
+ke_onRecoverReq(0, "")
+local derbyGhostSent = event_count("ke_ghost", -1, "0|5") == 1
+advance(1)
+reset_logs()
+ke_onPlayerHit(0, "0|1")
+local derbyAttackerIgnored = not chat_has("очков") and incident_count("contact") == 0
+  and (part_num(0, "damage_points") or 0) == 0
+ke_onPlayerHit(1, "0|0")
+local derbyTargetIgnored = not chat_has("очков") and incident_count("contact") == 0
+  and (part_num(1, "damage_points") or 0) == 0
+advance(5)
+reset_logs()
+ke_onPlayerHit(1, "0|0")
+local derbyAfter = chat_has("очков") and part_num(1, "damage_points") == 21
+  and incident_count("contact") == 1
+report("derby_ghost_ignores_attacker_and_target",
+  derbyOk and derbyGhostSent and derbyAttackerIgnored and derbyTargetIgnored and derbyAfter,
+  "race=" .. tostring(derbyOk) .. " sent=" .. tostring(derbyGhostSent)
+    .. " attacker=" .. tostring(derbyAttackerIgnored)
+    .. " target=" .. tostring(derbyTargetIgnored)
+    .. " after=" .. tostring(derbyAfter)
+    .. " dmg=" .. tostring(part_num(1, "damage_points")))
+stop_race()
+
+_G.results_text = table.concat(lines, "\n")
+_G.results_fail = failures
+_G.prints_text = table.concat(printed, "\n")

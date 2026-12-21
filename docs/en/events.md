@@ -89,6 +89,8 @@ The finish is set by hand, picked randomly on a road or in a POI, or comes from 
 
 A random start is placed 1–4 km from the finish. Cars line up in a 2×N grid and face the start → finish route direction so they do not stand backwards. A 3–30 second countdown runs before the start; its length is set in the dashboard.
 
+The first 5 seconds after `GO` use temporary ghosting: cars pass through each other. The client enables `obj:setGhostEnabled(true)` for its own car and every local `BeamNGVehicle` via `be:queueObjectFastLua`; the server sets `ghost_until` on participants and ignores contacts in that window. After 5 seconds ghosting is turned off; on `ke_stop`, `ke_disq`, leaving the map or a new `ke_prepare` it is cleared early.
+
 ### Checkpoints
 
 Checkpoints are built along the real route, from 3 to 16 points. They do not let you cut the course.
@@ -141,6 +143,8 @@ The repair button is `R` or `Insert`. The dashboard has five modes:
 
 In the "to checkpoint" mode there is no disqualification at the start. Before the first checkpoint the player gets two returns to the starting grid, and only after them a disqualification. The "Field repair" sphere has been removed from the pools.
 
+Returning to the checkpoint or starting grid in this mode gives 5 seconds of temporary ghosting: the player's car passes through rivals. The server sets `ghost_until = now + 5` on the participant and broadcasts `ke_ghost` with payload `pid|5`; clients enable `obj:setGhostEnabled(true)` on that player's cars and turn it off after 5 seconds. During the window the server ignores both the player's own hits and contacts against them.
+
 There is also a reset limit: `0` disables the rule, `1-5` sets the allowed count, the default is `2`. After exceeding it comes a disqualification. Only server resets during a race count, without the start grace and sphere time windows.
 
 When a mechanical part breaks completely — engine, gearbox, driveshaft or half-shaft, wheel or rim — repair and reset are free: no time penalty, no reset limit, no return to the checkpoint, no freeze, no disqualification and no derby score deduction. Partial wear and a flat or punctured tire do not count as a breakdown. After a free repair, the next ordinary repair follows the selected mode again. The "Free repair after a mechanical breakdown" toggle controls this (enabled by default): when it is off, a repair after a breakdown follows the selected mode, reset limit and derby points.
@@ -149,13 +153,13 @@ When a mechanical part breaks completely — engine, gearbox, driveshaft or half
 
 When the car is stuck and Ctrl-drag is not allowed, the HUD "Recover" button or the `Y` key (the `Kunetska Recover` action, remappable in controls) can put it back during a race. The client sends `ke_recover_req`; the server allows recovery only in the racing phase for an active participant with a 5 second cooldown and answers with `ke_recover_ok` or `ke_recover_denied` (`not_racing`, `unavailable`, `cooldown`).
 
-The car returns to the nearest safe point on the already-driven part of the route (the nearest segment behind the current progress) or to the last passed checkpoint/start, whichever is closer. It never moves forward along the route, so it cannot be used to cut the course. Damage is not repaired and speed is zeroed; recovery does not change penalties, the reset limit, repair counters or incidents. For 3 seconds after the teleport, collision, off-route and telemetry checks are skipped so the jump is not treated as a crash. `state.json` participants carry a `recoveries` counter.
+The car returns to the nearest safe point on the already-driven part of the route (the nearest segment behind the current progress) or to the last passed checkpoint/start, whichever is closer. It never moves forward along the route, so it cannot be used to cut the course. Damage is not repaired and speed is zeroed; recovery does not change penalties, the reset limit, repair counters or incidents. For 3 seconds after the teleport, off-route and telemetry checks are skipped. For 5 seconds temporary ghosting is enabled: the server sets `ghost_until = now + 5` and broadcasts `ke_ghost` `pid|5`; the client enables `obj:setGhostEnabled(true)` on its own car and other clients on that player's cars. While ghosting is active the server ignores `ke_player_hit` from and against the player, and the client does not send the hit itself. `state.json` participants carry a `recoveries` counter.
 
 ### Collisions
 
 The server detects collisions by OBB. Modes: off, +10 second penalty, 2.5 second stop, disqualification. A separate "penalize both" checkbox punishes both the culprit and the victim.
 
-Ghosting, blue flags and auto-DQ for contact are not done. BeamMP does not provide server physics, a client message remains evidence, not proof. This comes back only after a two-client prototype.
+Temporary ghosting works only in 5-second windows: at the start after `GO`, after car recovery and after a checkpoint/start return. In derby a ghost scores no ram points and cannot be rammed for points. Permanent ghosting, blue flags and auto-DQ for contact are not done. BeamMP does not provide server physics, a client message remains evidence, not proof; permanent collision rules come back only after a two-client prototype.
 
 ### Breakdowns
 
