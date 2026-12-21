@@ -64,6 +64,14 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIsNotNone(block)
         self.assertIn('white-space: nowrap', block.group(1))
 
+    def test_sidebar_hides_native_scrollbar_and_fits_collapsed_rail(self):
+        self.assertIn('.sidebar,\n    .sidebar-nav {\n      scrollbar-width: none;', self.index)
+        self.assertIn('.sidebar::-webkit-scrollbar,\n    .sidebar-nav::-webkit-scrollbar {', self.index)
+        scrollbar_rule = self.index[self.index('.sidebar-nav::-webkit-scrollbar {'):]
+        self.assertIn('display: none;', scrollbar_rule[:160])
+        self.assertIn('.sidebar.collapsed .nav-item { justify-content: center; padding: 10px 0; }', self.index)
+        self.assertIn('.sidebar.collapsed .sidebar-nav { padding: 8px 0; }', self.index)
+
     def test_status_and_metrics_adapt_on_small_laptops(self):
         self.assertIn('@media (max-width: 1200px) and (min-width: 901px)', self.index)
         self.assertIn('.status-rail { grid-template-columns: 1fr; }', self.index)
