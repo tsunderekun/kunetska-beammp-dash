@@ -2685,7 +2685,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .p0-kind, .p0-auto-badge, .p0-role-badge, .p0-diag-status,
   .p0-calendar-kind-badge, .p0-calendar-status, .p0-calendar-auto-badge,
   .race-preset-chip, .p0-history-flag, .ev-class-chip, .time-phase-badge,
-  .log-live-badge, .chat-badge, .ev-power-class, .toast-close
+  .ev-track-badge, .log-live-badge, .chat-badge, .ev-power-class, .toast-close
 ) {
   border-radius: var(--radius-chip);
 }
@@ -2698,7 +2698,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
 :where(.time-slider)::-webkit-slider-thumb {
   border-radius: var(--radius-tiny);
 }
-:where(.card, .stat-card, .status-rail, .chat-composer, .table-container, .time-hero, .time-slider-wrap,
+:where(.card, .ev-tracks-card, .stat-card, .status-rail, .chat-composer, .table-container, .time-hero, .time-slider-wrap,
   .ev-phase, .ev-pool-filters, .p0-inline-form, .p0-crash-history, .p0-timeline, .p0-notify-group,
   .p0-notify-events, .tools-strip, .sync-tools, .bulk-actions-bar, .terminal, .restart-countdown,
   .p0-calendar-empty, .race-preset-empty, .p0-empty-banner) {
@@ -2708,11 +2708,12 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .ev-preset-card, .fun-stat, .fun-action-card, .p0-kpi, .p0-card-fact, .p0-card-note,
   .p0-participant-row, .p0-user-row, .p0-warn, .race-preset-card, .p0-calendar-card,
   .p0-calendar-date, .p0-calendar-error, .filter-tabs, .chat-item, .sidebar-toggle-btn,
-  .mobile-menu-btn, .p0-bulk, .p0-modules-presets, .ev-mods-language, .telemetry-stat-row) {
+  .mobile-menu-btn, .p0-bulk, .p0-modules-presets, .ev-mods-language, .telemetry-stat-row,
+  .ev-track-row) {
   border-radius: var(--radius-card);
 }
 :where(.sidebar-toggle-btn, .mobile-menu-btn, .ev-class-chip, .chat-item, .toast-close,
-  .p0-notify-switch input, .custom-check, .brand-icon, .ev-pool-card) {
+  .p0-notify-switch input, .custom-check, .brand-icon, .ev-track-fav, .ev-pool-card) {
   border-radius: var(--radius-small);
 }
 :where(.modal-card, .login-card) {

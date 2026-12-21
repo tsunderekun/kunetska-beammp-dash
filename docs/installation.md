@@ -143,7 +143,7 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.2.0
+git checkout v1.2.1
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```

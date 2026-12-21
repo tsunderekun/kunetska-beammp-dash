@@ -2147,6 +2147,169 @@ function KE_TRACK.loadLibraryTrack(ctx, row)
     return { record = record, parsed = parsed }
 end
 
+function KE_TRACK.noteUsedId(id)
+    id = tonumber(id)
+    if not id or id <= 0 then return end
+    local ring = KE_TRACK.recentIds or {}
+    KE_TRACK.recentIds = ring
+    for i = #ring, 1, -1 do
+        if ring[i] == id then table.remove(ring, i) end
+    end
+    ring[#ring + 1] = id
+    while #ring > 4 do table.remove(ring, 1) end
+end
+
+function KE_TRACK.contextKey(ctx)
+    if not ctx then return "" end
+    return table.concat({
+        tostring(ctx.map_path or ""), tostring(ctx.map_fp or ""),
+        tostring(ctx.map_sig or ""), tostring(ctx.algo or ""),
+    }, "|")
+end
+
+function KE_TRACK.recentItemsFor(ctx)
+    local key = KE_TRACK.contextKey(ctx)
+    local recent = KE_TRACK.recent
+    if not recent or recent.key ~= key then
+        recent = { key = key, items = {} }
+        KE_TRACK.recent = recent
+        return recent.items
+    end
+    return recent.items
+end
+
+function KE_TRACK.rememberRecent(ctx, parsed)
+    if not ctx or not parsed or not parsed.finish or not parsed.start then return end
+    local items = KE_TRACK.recentItemsFor(ctx)
+    items[#items + 1] = {
+        format = parsed.format,
+        surface = parsed.surface,
+        finish = { x = parsed.finish.x, y = parsed.finish.y },
+        start = { x = parsed.start.x, y = parsed.start.y },
+        at = os.time(),
+    }
+    while #items > 12 do table.remove(items, 1) end
+end
+
+function KE_TRACK.addAvoidPoint(points, x, y)
+    for i = 1, #points do
+        local dx = points[i].x - x
+        local dy = points[i].y - y
+        if dx * dx + dy * dy < 625 then return false end
+    end
+    points[#points + 1] = { x = x, y = y }
+    return true
+end
+
+function KE_TRACK.readTrackPoint(ctx, row, kind)
+    local path = runtimePath("tracks/" .. tostring(row.id) .. ".trk",
+        "tracks_" .. tostring(row.id) .. ".trk")
+    local text = KE_TRACK.readText(path, 524288)
+    if not text then return nil end
+    text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if text:sub(-1) ~= "\n" then text = text .. "\n" end
+    if #text > 524288 then return nil end
+    local parsed = KE_TRACK.parse(text, {})
+    if not parsed then return nil end
+    if parsed.id ~= row.id or parsed.format ~= row.format or parsed.surface ~= row.surface then
+        return nil
+    end
+    if parsed.map_path ~= ctx.map_path or parsed.algo ~= ctx.algo then return nil end
+    if parsed.map_fp ~= ctx.map_fp or parsed.map_sig ~= ctx.map_sig then return nil end
+    if row.format == "rally" and parsed.surface ~= "gravel" and parsed.surface ~= "asphalt" then
+        return nil
+    end
+    if kind == "start" then return parsed.start end
+    return parsed.finish
+end
+
+-- Build the `avoid=x:y;...` field from enabled library tracks of the current
+-- map/format(/surface) plus tracks recently accepted via ke_track_submit.
+function KE_TRACK.buildAvoid(kind, format, surface)
+    if state.tracks_mode == "off" then return nil end
+    if not format or format == "derby" or format == "figure8" or format == "drag" then
+        return nil
+    end
+    if kind == "start" and format == "ring" then return nil end
+    if kind ~= "start" then kind = "finish" end
+    local ctx = KE_TRACK.currentMap()
+    if not ctx or ctx.algo ~= "ke-route-v1" then return nil end
+    if format == "rally" then
+        if surface ~= "gravel" and surface ~= "asphalt" then return nil end
+    else
+        surface = nil
+    end
+    local limit = 32
+    local points = {}
+    local function add(p)
+        if not p or #points >= limit then return end
+        local x, y = tonumber(p.x), tonumber(p.y)
+        if not x or not y or x ~= x or y ~= y then return end
+        KE_TRACK.addAvoidPoint(points, x, y)
+    end
+    local recent = KE_TRACK.recentItemsFor(ctx)
+    for i = #recent, 1, -1 do
+        if #points >= limit then break end
+        local item = recent[i]
+        if item and item.format == format
+            and (format ~= "rally" or item.surface == surface) then
+            add(item[kind])
+        end
+    end
+    if #points < limit then
+        local rows = KE_TRACK.parseIndex(ctx)
+        for _, row in ipairs(rows) do
+            if #points >= limit then break end
+            if row.enabled and row.format == format
+                and (format ~= "rally" or row.surface == surface) then
+                add(KE_TRACK.readTrackPoint(ctx, row, kind))
+            end
+        end
+    end
+    if #points == 0 then return nil end
+    local parts = {}
+    for i = 1, #points do
+        parts[#parts + 1] = string.format("%.1f:%.1f", points[i].x, points[i].y)
+    end
+    return "avoid=" .. table.concat(parts, ";")
+end
+
+-- Avoid field for a race picker request. Disabled in off mode, for derby/drag
+-- and for finish-only picks without a pending race.
+function KE_TRACK.avoidForRace(kind, pending, mode)
+    if state.tracks_mode == "off" or not pending then return nil end
+    if pending.derby or state.mode == "derby" or state.mode == "roll" then return nil end
+    local fmt = pending.race_format
+    if not fmt or fmt == "" then fmt = state.configured_format or state.race_format or "sprint" end
+    if fmt == "derby" or fmt == "figure8" or fmt == "drag" then return nil end
+    local surface = pending.surface
+    if fmt == "rally" then
+        local m = tostring(mode or "")
+        if m == "rally_asphalt" or m == "asphalt" then surface = "asphalt"
+        elseif m == "rally_gravel" or m == "gravel" or m == "rally" or m == "dirt" then
+            surface = "gravel"
+        end
+        if surface ~= "asphalt" and surface ~= "gravel" then surface = state.rally_surface end
+    end
+    return KE_TRACK.buildAvoid(kind, fmt, surface)
+end
+
+function KE_TRACK.finishPickPayload(mode, minDist, maxDist, avoid)
+    local out = string.format("%s|%d|%d", tostring(mode or "auto"),
+        tonumber(minDist) or 700, tonumber(maxDist) or 3200)
+    if type(avoid) == "string" and avoid ~= "" then out = out .. "|" .. avoid end
+    return out
+end
+
+function KE_TRACK.startPickPayload(finish, avoid)
+    local fx = (finish and tonumber(finish.x)) or 0
+    local fy = (finish and tonumber(finish.y)) or 0
+    local fz = (finish and tonumber(finish.z)) or 0
+    local out = string.format("%.2f|%.2f|%.2f|1000|4000", fx, fy, fz)
+    if type(avoid) == "string" and avoid ~= "" then out = out .. "|" .. avoid end
+    return out
+end
+
 function KE_TRACK.selectForRace(format)
     local mode = state.tracks_mode or "prefer_library"
     if mode ~= "prefer_library" and mode ~= "random" then return nil end
@@ -2167,27 +2330,54 @@ function KE_TRACK.selectForRace(format)
         end
     end
     if #candidates == 0 then return nil end
-    if mode == "random" then
-        for _, row in ipairs(candidates) do
-            local u = math.random(1, 1000000) / 1000000
-            local weight = row.favorite and 2 or 1
-            row._rkey = -math.log(u) / weight
-        end
-        table.sort(candidates, function(a, b)
-            if a._rkey ~= b._rkey then return a._rkey < b._rkey end
-            return a.id < b.id
-        end)
-    else
-        for _, row in ipairs(candidates) do row._rkey = math.random(1, 1000000) end
-        table.sort(candidates, function(a, b)
-            if a.favorite ~= b.favorite then return a.favorite end
-            if a.last_used ~= b.last_used then return a.last_used < b.last_used end
-            if a.times_used ~= b.times_used then return a.times_used < b.times_used end
-            if a._rkey ~= b._rkey then return a._rkey < b._rkey end
-            return a.id < b.id
-        end)
-    end
+    local recentRank = {}
+    for i, rid in ipairs(KE_TRACK.recentIds or {}) do recentRank[rid] = i end
+    local fresh, used = {}, {}
     for _, row in ipairs(candidates) do
+        local rank = recentRank[row.id]
+        if rank then
+            row._recentRank = rank
+            used[#used + 1] = row
+        else
+            fresh[#fresh + 1] = row
+        end
+    end
+    local function order(list)
+        if mode == "random" then
+            for _, row in ipairs(list) do
+                local u = math.random(1, 1000000) / 1000000
+                local weight = row.favorite and 2 or 1
+                row._rkey = -math.log(u) / weight
+            end
+            table.sort(list, function(a, b)
+                if a._rkey ~= b._rkey then return a._rkey < b._rkey end
+                return a.id < b.id
+            end)
+        else
+            for _, row in ipairs(list) do row._rkey = math.random(1, 1000000) end
+            table.sort(list, function(a, b)
+                if a.favorite ~= b.favorite then return a.favorite end
+                if a.last_used ~= b.last_used then return a.last_used < b.last_used end
+                if a.times_used ~= b.times_used then return a.times_used < b.times_used end
+                if a._rkey ~= b._rkey then return a._rkey < b._rkey end
+                return a.id < b.id
+            end)
+        end
+    end
+    local ordered = {}
+    if #fresh > 0 then
+        order(fresh)
+        for _, row in ipairs(fresh) do ordered[#ordered + 1] = row end
+    end
+    if #used > 0 then
+        table.sort(used, function(a, b)
+            local ar, br = a._recentRank or 0, b._recentRank or 0
+            if ar ~= br then return ar < br end
+            return a.id < b.id
+        end)
+        for _, row in ipairs(used) do ordered[#ordered + 1] = row end
+    end
+    for _, row in ipairs(ordered) do
         local selection = KE_TRACK.loadLibraryTrack(ctx, row)
         if selection then return selection end
     end
@@ -2228,6 +2418,7 @@ end
 
 function KE_TRACK.writeUsed(record, raceId)
     if not record or not record.id or record.id <= 0 then return end
+    KE_TRACK.noteUsedId(record.id)
     local path = runtimePath("track_used.txt", "track_used.txt")
     KE_TRACK.atomicWrite(path, tostring(record.id) .. "|" .. tostring(raceId) ..
         "|" .. tostring(os.time()) .. "\n")
@@ -2420,6 +2611,7 @@ function KE_TRACK.onSubmit(playerID, data)
         local dir = KE_TRACK.ensurePendingDir()
         local path = dir .. "/" .. raceId .. ".trk"
         if not KE_TRACK.atomicWrite(path, outText) then return end
+        KE_TRACK.rememberRecent(ctx, parsed)
         local recordParsed = {
             id = 0, format = parsed.format, surface = parsed.surface, algo = ctx.algo,
             start = parsed.start, finish = parsed.finish, radius = parsed.radius,
@@ -3464,7 +3656,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         local order = pickOrder(players, state.race_selection)
         local pid = order[1]
         if not pid then return false end
-        state.pending_start_race = {
+        local startPending = {
             allow_repair = allowRepair,
             radius = radiusOverride,
             race_format = configuredFormat,
@@ -3474,8 +3666,11 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             candidate_index = 1,
             deadline = os.time() + 4,
         }
+        local startAvoid = KE_TRACK.avoidForRace("start", startPending)
+        startPending.start_avoid = startAvoid or ""
+        state.pending_start_race = startPending
         MP.TriggerClientEvent(pid, "ke_pick_random_start",
-            string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
+            KE_TRACK.startPickPayload(state.finish, startAvoid))
         return true
     else
         return launchRaceWithStart(allowRepair, radiusOverride, nil, wantDerby,
@@ -4103,8 +4298,9 @@ function keAdvanceFinishPick(reason)
             pr.asked_pid = nextPid
             pr.deadline = os.time() + 4
             MP.TriggerClientEvent(nextPid, "ke_pick_random_finish",
-                string.format("%s|%d|%d", pr.request_mode or "auto",
-                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200))
+                KE_TRACK.finishPickPayload(pr.request_mode or "auto",
+                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200,
+                    pr.finish_avoid))
             return true
         end
     end
@@ -4162,7 +4358,11 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
         pending.request_max = mx
         pending.asked_pid = order[1]
         pending.deadline = os.time() + 4
-        MP.TriggerClientEvent(order[1], "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
+        if pending.finish_avoid == nil then
+            pending.finish_avoid = KE_TRACK.avoidForRace("finish", pending, m) or ""
+        end
+        MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
+            KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid))
         return true
     end
     -- Finish-only selection: retry among candidates without launching a race.
@@ -4181,7 +4381,8 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
         request_min = mn,
         request_max = mx,
     }
-    MP.TriggerClientEvent(order[1], "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
+    MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
+        KE_TRACK.finishPickPayload(m, mn, mx, nil))
     return true
 end
 
@@ -8266,7 +8467,7 @@ function ke_onTick(playerID)
             pr.asked_pid = cands[idx + 1]
             pr.deadline = os.time() + 4
             MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_start",
-                string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
+                KE_TRACK.startPickPayload(state.finish, pr.start_avoid))
         else
             state.pending_start_race = nil
             if launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
@@ -8286,8 +8487,9 @@ function ke_onTick(playerID)
             pr.asked_pid = cands[idx + 1]
             pr.deadline = os.time() + 4
             MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_finish",
-                string.format("%s|%d|%d", pr.request_mode or "auto",
-                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200))
+                KE_TRACK.finishPickPayload(pr.request_mode or "auto",
+                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200,
+                    pr.finish_avoid))
         else
             state.pending_random_race = nil
             if state.finish then

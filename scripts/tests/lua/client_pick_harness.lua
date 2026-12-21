@@ -404,6 +404,88 @@ report("start_picker_prefers_straight_road",
     and (startY == 2300 or startY == 2400),
   pos and pos.data)
 
+-- 8f. Avoid points: finish picker skips the first straight road when the
+-- server marked it as already used and picks the second one.
+local function buildTwoStraightRoads(ax, bx, ys)
+  for i, y in ipairs(ys) do
+    addNode(1000 + i, ax, y, 0, {})
+    addNode(2000 + i, bx, y, 0, {})
+  end
+  for i = 1, #ys - 1 do
+    link(1000 + i, 1000 + i + 1, 1.0)
+    link(1000 + i + 1, 1000 + i, 1.0)
+    link(2000 + i, 2000 + i + 1, 1.0)
+    link(2000 + i + 1, 2000 + i, 1.0)
+  end
+end
+
+reset()
+vehicle = makeVehicle(0, 0, 0, 0, 1)
+buildTwoStraightRoads(0, 800, { 900, 1000, 1100 })
+ok = pickFinish("auto|700|3200|avoid=0:1000")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("finish_avoid_skips_used_road",
+  ok and #sent == 1 and pos.name == "ke_send_pos" and pos.data ~= "NONE"
+    and tonumber(parts[1]) == 800 and tonumber(parts[2]) == 1000,
+  pos and pos.data)
+
+-- Old 3-field payload without avoid still works and picks one of the roads.
+ok = pickFinish("auto|700|3200")
+pos = lastSent()
+parts = split(pos and pos.data)
+local oldX, oldY = tonumber(parts[1]), tonumber(parts[2])
+report("finish_without_avoid_old_payload",
+  ok and #sent == 1 and pos.data ~= "NONE" and oldY == 1000
+    and (oldX == 0 or oldX == 800),
+  pos and pos.data)
+
+-- 8g. Start picker avoids used start spots the same way.
+reset()
+buildTwoStraightRoads(1000, 2000, { 0, 100, 200 })
+ok = pickStart("0|0|100|1000|4000|avoid=1000:100")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("start_avoid_skips_used_road",
+  ok and #sent == 1 and pos.name == "ke_send_start" and pos.data ~= "NONE"
+    and tonumber(parts[1]) == 2000 and tonumber(parts[2]) == 100,
+  pos and pos.data)
+ok = pickStart("0|0|100|1000|4000")
+pos = lastSent()
+parts = split(pos and pos.data)
+local oldSX, oldSY = tonumber(parts[1]), tonumber(parts[2])
+report("start_without_avoid_old_payload",
+  ok and #sent == 1 and pos.data ~= "NONE" and oldSY == 100
+    and (oldSX == 1000 or oldSX == 2000),
+  pos and pos.data)
+
+-- 8h. Every candidate is next to an avoid point: smaller radii are tried,
+-- then only the farthest candidate(s) are kept instead of returning NONE.
+reset()
+vehicle = makeVehicle(0, 0, 0, 0, 1)
+for i, y in ipairs({ 800, 815, 830 }) do addNode(3000 + i, 0, y, 0, {}) end
+link(3001, 3002, 1.0); link(3002, 3001, 1.0)
+link(3002, 3003, 1.0); link(3003, 3002, 1.0)
+ok = pickFinish("auto|700|3200|avoid=0:800")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("finish_avoid_falls_back_to_farthest",
+  ok and #sent == 1 and pos.data ~= "NONE"
+    and tonumber(parts[1]) == 0 and tonumber(parts[2]) == 830,
+  pos and pos.data)
+
+reset()
+for i, y in ipairs({ 0, 15, 30 }) do addNode(4000 + i, 1000, y, 0, {}) end
+link(4001, 4002, 1.0); link(4002, 4001, 1.0)
+link(4002, 4003, 1.0); link(4003, 4002, 1.0)
+ok = pickStart("0|0|100|1000|4000|avoid=1000:0")
+pos = lastSent()
+parts = split(pos and pos.data)
+report("start_avoid_falls_back_to_farthest",
+  ok and #sent == 1 and pos.data ~= "NONE"
+    and tonumber(parts[1]) == 1000 and tonumber(parts[2]) == 30,
+  pos and pos.data)
+
 -- 8c. A finish left over from another map hovers far above the road; the race
 -- point is moved onto the nearest drivable node, not left in the air.
 reset()

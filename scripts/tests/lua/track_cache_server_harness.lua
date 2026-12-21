@@ -717,9 +717,15 @@ stop_race()
 -- ---------------------------------------------------------------------------
 write_index({
   { id = 90, format = "heat_final", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Heat track" },
+  { id = 91, format = "heat_final", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Second heat track" },
 })
 local heatText = make_track_text({ id = 90, format = "heat_final", name = "Heat track" })
 write_track_file(90, heatText)
+write_track_file(91, make_track_text({
+  id = 91, format = "heat_final", name = "Second heat track",
+  finish = { 900, 1300, 0 }, start = { 900, 900, 0 },
+  route = { { 900, 900, 0 }, { 900, 1100, 0 }, { 900, 1300, 0 } },
+}))
 set_world({ 0, 1, 2, 3 })
 set_format("heat_final", { random_start = true, mode = "prefer_library" })
 events = {}
@@ -773,6 +779,205 @@ report("heat_final_not_prepared_for_eliminated",
 report("heat_final_track_used_reported",
   read_used() == "90|" .. finalRaceId .. "|" .. tostring(fake_now) .. "\n",
   read_used())
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 9. Rotation: recent ids are excluded when alternatives exist (favorite only
+--    breaks ties among non-recent tracks), and two tracks alternate even when
+--    the panel has not refreshed last_used in tracks_index.txt.
+-- ---------------------------------------------------------------------------
+write_current_map()
+local rotTextA = make_track_text({
+  id = 110, name = "Rotate A", finish = { 0, 400, 0 }, start = { 0, 0, 0 },
+  route = { { 0, 0, 0 }, { 0, 200, 0 }, { 0, 400, 0 } },
+})
+local rotTextB = make_track_text({
+  id = 111, name = "Rotate B", finish = { 800, 1200, 0 }, start = { 800, 800, 0 },
+  route = { { 800, 800, 0 }, { 800, 1000, 0 }, { 800, 1200, 0 } },
+})
+write_track_file(110, rotTextA)
+write_track_file(111, rotTextB)
+write_index({
+  { id = 110, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Rotate A" },
+  { id = 111, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Rotate B" },
+})
+set_format("sprint", { random_start = false, mode = "prefer_library" })
+set_world({ 0, 1 })
+local preferPicks = {}
+for i = 1, 4 do
+  events = {}
+  start_race()
+  local usedId = tonumber((read_used():match("^(%d+)|") or "0"))
+  preferPicks[#preferPicks + 1] = usedId
+  stop_race()
+end
+report("prefer_library_rotates_recent_tracks",
+  preferPicks[1] == 110 and preferPicks[2] == 111
+    and preferPicks[3] == 110 and preferPicks[4] == 111,
+  table.concat(preferPicks, ","))
+
+local randTextC = make_track_text({
+  id = 120, name = "Random rotate A", finish = { 0, 500, 0 }, start = { 0, 0, 0 },
+  route = { { 0, 0, 0 }, { 0, 250, 0 }, { 0, 500, 0 } },
+})
+local randTextD = make_track_text({
+  id = 121, name = "Random rotate B", finish = { 700, 900, 0 }, start = { 700, 400, 0 },
+  route = { { 700, 400, 0 }, { 700, 650, 0 }, { 700, 900, 0 } },
+})
+write_track_file(120, randTextC)
+write_track_file(121, randTextD)
+write_index({
+  { id = 120, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Random rotate A" },
+  { id = 121, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Random rotate B" },
+})
+set_format("sprint", { random_start = false, mode = "random" })
+local randomPicks = {}
+for i = 1, 4 do
+  events = {}
+  start_race()
+  local usedId = tonumber((read_used():match("^(%d+)|") or "0"))
+  randomPicks[#randomPicks + 1] = usedId
+  stop_race()
+end
+report("random_rotates_recent_tracks",
+  randomPicks[1] ~= randomPicks[2] and randomPicks[1] ~= 0
+    and randomPicks[3] == randomPicks[1] and randomPicks[4] == randomPicks[2],
+  table.concat(randomPicks, ","))
+
+-- ---------------------------------------------------------------------------
+-- 10. collect generation avoid: finish/start picker payloads carry existing
+--     library points, retries reuse the same avoid list, accepted submits add
+--     their finish/start points before panel ingest, context change clears them.
+-- ---------------------------------------------------------------------------
+write_current_map()
+local avoidTextA = make_track_text({
+  id = 140, name = "Avoid A", finish = { 1200, 3400, 0 }, start = { 1100, 3300, 0 },
+  route = { { 1100, 3300, 0 }, { 1150, 3350, 0 }, { 1200, 3400, 0 } },
+})
+local avoidTextB = make_track_text({
+  id = 141, name = "Avoid B", finish = { 2200, 4400, 0 }, start = { 2100, 4300, 0 },
+  route = { { 2100, 4300, 0 }, { 2150, 4350, 0 }, { 2200, 4400, 0 } },
+})
+write_track_file(140, avoidTextA)
+write_track_file(141, avoidTextB)
+write_index({
+  { id = 140, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Avoid A" },
+  { id = 141, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Avoid B" },
+})
+set_format("sprint", { random_start = true, mode = "collect" })
+set_world({ 0, 1 })
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+events = {}
+start_race()
+local avoidFinishEv = last_event("ke_pick_random_finish")
+local avoidFinishData = avoidFinishEv and tostring(avoidFinishEv.data or "") or ""
+local avoidFinishParts = split(avoidFinishData)
+report("collect_finish_payload_has_avoid",
+  avoidFinishEv ~= nil and #avoidFinishParts == 4
+    and avoidFinishData:find("|avoid=", 1, true) ~= nil
+    and avoidFinishData:find("1200.0:3400.0", 1, true) ~= nil
+    and avoidFinishData:find("2200.0:4400.0", 1, true) ~= nil,
+  avoidFinishData)
+advance(5)
+ke_onTick()
+local avoidFinishRetryEv = last_event("ke_pick_random_finish")
+report("collect_finish_retry_keeps_avoid",
+  avoidFinishRetryEv ~= nil and tostring(avoidFinishRetryEv.data or "") == avoidFinishData,
+  tostring(avoidFinishRetryEv and avoidFinishRetryEv.data))
+
+ke_onSendPos(avoidFinishRetryEv.pid, "1200.00|3400.00|0.00|test|asphalt")
+local avoidStartEv = last_event("ke_pick_random_start")
+local avoidStartData = avoidStartEv and tostring(avoidStartEv.data or "") or ""
+local avoidStartParts = split(avoidStartData)
+report("collect_start_payload_has_avoid",
+  avoidStartEv ~= nil and #avoidStartParts >= 6
+    and avoidStartData:find("|avoid=", 1, true) ~= nil
+    and avoidStartData:find("1100.0:3300.0", 1, true) ~= nil
+    and avoidStartData:find("2100.0:4300.0", 1, true) ~= nil,
+  avoidStartData)
+ke_onSendStart(avoidStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
+local avoidRaceId = state_race_id()
+local avoidSubmitText = make_track_text({
+  id = 0, format = "sprint", surface = "asphalt", name = "Avoid submitted",
+  finish = { 3100, 3500, 0 }, start = { 3200, 3600, 0 },
+  route = { { 3200, 3600, 0 }, { 3150, 3550, 0 }, { 3100, 3500, 0 } },
+})
+submit_text(0, avoidRaceId, avoidSubmitText)
+report("collect_submit_accepted_for_recent",
+  read_file(pending_path(avoidRaceId)) ~= "", "pending empty")
+stop_race()
+
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+events = {}
+start_race()
+local recentFinishEv = last_event("ke_pick_random_finish")
+local recentFinishData = recentFinishEv and tostring(recentFinishEv.data or "") or ""
+report("collect_submit_finish_enters_avoid",
+  recentFinishEv ~= nil and recentFinishData:find("3100.0:3500.0", 1, true) ~= nil,
+  recentFinishData)
+ke_onSendPos(recentFinishEv.pid, "3100.00|3500.00|0.00|test|asphalt")
+local recentStartEv = last_event("ke_pick_random_start")
+local recentStartData = recentStartEv and tostring(recentStartEv.data or "") or ""
+report("collect_submit_start_enters_avoid",
+  recentStartEv ~= nil and recentStartData:find("3200.0:3600.0", 1, true) ~= nil,
+  recentStartData)
+ke_onSendStart(recentStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
+stop_race()
+
+-- Context change drops in-memory recent submits too.
+write_current_map(MAP_PATH, "aaaaaaaaaaaaaaaa", MAP_SIG, "ke-route-v1")
+write_index({})
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+events = {}
+start_race()
+local ctxFinishEv = last_event("ke_pick_random_finish")
+local ctxFinishData = ctxFinishEv and tostring(ctxFinishEv.data or "") or ""
+report("collect_context_change_clears_recent_avoid",
+  ctxFinishEv ~= nil and ctxFinishData == "auto|700|3200",
+  ctxFinishData)
+ke_onSendPos(ctxFinishEv.pid, "3100.00|3500.00|0.00|test|asphalt")
+local ctxStartEv = last_event("ke_pick_random_start")
+local ctxStartData = ctxStartEv and tostring(ctxStartEv.data or "") or ""
+report("collect_context_change_start_old_payload",
+  ctxStartEv ~= nil and ctxStartData:find("avoid=", 1, true) == nil
+    and #split(ctxStartData) == 5,
+  ctxStartData)
+ke_onSendStart(ctxStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 11. off mode: picker payloads stay in the old format (no avoid) and work.
+-- ---------------------------------------------------------------------------
+write_current_map()
+write_track_file(140, avoidTextA)
+write_index({
+  { id = 140, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Avoid A" },
+})
+set_format("sprint", { random_start = true, mode = "off" })
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+events = {}
+start_race()
+local offFinishEv = last_event("ke_pick_random_finish")
+local offFinishData = offFinishEv and tostring(offFinishEv.data or "") or ""
+report("off_finish_payload_old_format",
+  offFinishEv ~= nil and offFinishData == "auto|700|3200",
+  offFinishData)
+ke_onSendPos(offFinishEv.pid, "1200.00|3400.00|0.00|test|asphalt")
+local offStartEv = last_event("ke_pick_random_start")
+local offStartData = offStartEv and tostring(offStartEv.data or "") or ""
+report("off_start_payload_old_format",
+  offStartEv ~= nil and #split(offStartData) == 5
+    and offStartData:find("avoid=", 1, true) == nil,
+  offStartData)
+ke_onSendStart(offStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
 stop_race()
 
 results_text = table.concat(lines, "\n")

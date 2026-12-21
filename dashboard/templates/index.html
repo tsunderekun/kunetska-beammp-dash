@@ -5183,7 +5183,7 @@
       if (activeTab === 'status') fetchStatusLogs();
       else if (activeTab === 'logs') fetchLogs();
       else if (activeTab === 'chat') fetchChatFeed();
-      else if (activeTab === 'events') fetchEventsStatus();
+      else if (activeTab === 'events') { fetchEventsStatus(); fetchEventsTracks(true); }
       else if (activeTab === 'fun') fetchFunStatus();
       else if (activeTab === 'telemetry') fetchTelemetryStats();
     }
@@ -7753,6 +7753,9 @@
     let evPoolData = { vanilla: [], mods: [], classes: [] };
     let eventsTracksData = { tracks: [], stats: {} };
     let eventsTracksLoaded = false;
+    let eventsTracksInFlight = false;
+    let eventsTracksRefreshQueued = false;
+    let eventsTracksSig = '';
     const EV_FALLBACK_CLASSES = [
       {id: 'passenger', label: 'Легковые'},
       {id: 'pickup_van', label: 'Пикапы/фургоны'},
@@ -8534,15 +8537,42 @@
     function evTrackCanOperate() {
       return typeof hasRole === 'function' && hasRole('operator');
     }
+    function eventsTracksSignature(d) {
+      const data = d || {};
+      const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+      const stats = data.stats || {};
+      return JSON.stringify({
+        map_path: data.map_path || '',
+        pending: data.pending !== undefined ? data.pending : (stats.pending || 0),
+        stats: stats,
+        tracks: tracks
+      });
+    }
     async function fetchEventsTracks(silent) {
+      if (eventsTracksInFlight) {
+        eventsTracksRefreshQueued = true;
+        return;
+      }
+      eventsTracksInFlight = true;
       try {
         const d = await api('/api/events/tracks');
-        eventsTracksData = d || { tracks: [], stats: {} };
+        const next = d || { tracks: [], stats: {} };
         eventsTracksLoaded = true;
-        renderEventsTracks();
+        const sig = eventsTracksSignature(next);
+        if (sig !== eventsTracksSig) {
+          eventsTracksData = next;
+          eventsTracksSig = sig;
+          renderEventsTracks();
+        }
       } catch (e) {
         if (!silent) toast(`Не удалось загрузить трассы: ${e.message}`, 'error');
-        renderEventsTracks();
+        if (!eventsTracksLoaded) renderEventsTracks();
+      } finally {
+        eventsTracksInFlight = false;
+        if (eventsTracksRefreshQueued) {
+          eventsTracksRefreshQueued = false;
+          fetchEventsTracks(true);
+        }
       }
     }
     function renderEventsTracks() {
@@ -9255,7 +9285,7 @@
             body: JSON.stringify({ action, repair_mode, random_start: true, radius, mode: 'auto', player_ids })
           });
           toast('Команда отправлена на сервер', 'success');
-          setTimeout(fetchEventsStatus, 400);
+          setTimeout(() => { fetchEventsStatus(); fetchEventsTracks(true); }, 400);
         } catch (e) {
           toast(`Ошибка команды: ${e.message}`, 'error');
         }
@@ -9666,6 +9696,13 @@
         fetchEventsStatus();
       }
     }, 2000);
+
+    const EVENTS_TRACKS_POLL_MS = 4000;
+    setInterval(() => {
+      if (!pageVisible() || activeTab !== 'events') return;
+      if (eventsTracksInFlight) return;
+      fetchEventsTracks(true);
+    }, EVENTS_TRACKS_POLL_MS);
 
     // ================= MOBILE SHELL =================
     function isMobileViewport() {

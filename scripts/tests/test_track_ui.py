@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
 P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
+TOKENS_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'tokens.css'
 I18N_DIR = ROOT / 'dashboard' / 'static' / 'i18n'
 CONTRACT = ROOT / 'docs' / 'contracts' / 'track-cache.md'
 RACE_FORMATS = ROOT / 'docs' / 'contracts' / 'race-formats.md'
@@ -100,6 +101,74 @@ class TrackUiMarkupTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertIn(selector, self.css)
         self.assertIn('.ev-track-row { flex-wrap: wrap;', self.css)
+
+    def test_live_refresh_is_guarded_silent_and_diffed(self):
+        script = self.html.split('<script>', 1)[1].split('</script>', 1)[0]
+        for marker in (
+                'eventsTracksInFlight', 'eventsTracksRefreshQueued',
+                'eventsTracksSig', 'function eventsTracksSignature(d)',
+                'map_path: data.map_path', 'pending:', 'stats: stats', 'tracks: tracks',
+                'if (eventsTracksInFlight) {', 'eventsTracksRefreshQueued = true;',
+                'if (sig !== eventsTracksSig) {',
+                'if (!silent) toast(', 'if (!eventsTracksLoaded) renderEventsTracks();',
+                "const EVENTS_TRACKS_POLL_MS = 4000;",
+                "if (!pageVisible() || activeTab !== 'events') return;",
+                "if (eventsTracksInFlight) return;",
+                "else if (activeTab === 'events') { fetchEventsStatus(); fetchEventsTracks(true); }",
+                "setTimeout(() => { fetchEventsStatus(); fetchEventsTracks(true); }, 400);"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, script)
+        start = script.index('async function fetchEventsTracks(silent)')
+        end = script.index('function renderEventsTracks()', start)
+        body = script[start:end]
+        self.assertIn('if (eventsTracksInFlight) {', body)
+        self.assertIn('eventsTracksRefreshQueued = true;', body)
+        self.assertRegex(body, r"const d = await api\('/api/events/tracks'\);")
+        self.assertRegex(
+            body,
+            r'if \(sig !== eventsTracksSig\) \{\s*'
+            r'eventsTracksData = next;\s*'
+            r'eventsTracksSig = sig;\s*'
+            r'renderEventsTracks\(\);\s*\}')
+        self.assertRegex(
+            body,
+            r'catch \(e\) \{\s*'
+            r'if \(!silent\) toast\([^\n]+\'error\'\);\s*'
+            r'if \(!eventsTracksLoaded\) renderEventsTracks\(\);\s*\}')
+        poll = script[script.index('const EVENTS_TRACKS_POLL_MS = 4000;'):]
+        self.assertRegex(
+            poll,
+            r"setInterval\(\(\) => \{\s*"
+            r"if \(!pageVisible\(\) \|\| activeTab !== 'events'\) return;\s*"
+            r"if \(eventsTracksInFlight\) return;\s*"
+            r"fetchEventsTracks\(true\);\s*\}, EVENTS_TRACKS_POLL_MS\);")
+        # Background ticks never toast and the interval is guarded by pageVisible,
+        # the active tab and the in-flight lock.
+        self.assertIn('fetchEventsTracks(true);', poll.split('setInterval', 1)[1][:220])
+        # Manual refresh and track actions still trigger the same fetch path.
+        for marker in ("onclick=\"fetchEventsTracks(true)\"", 'async function onTrackSettingsChange()',
+                       'setEventTrackFavorite', 'setEventTrackEnabled',
+                       'deleteEventTrack', 'purgeEventTracks'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.html)
+
+    def test_track_radii_follow_theme_tokens(self):
+        block = self.css[self.css.index('/* Track library'):self.css.index('/* Calendar tab')]
+        self.assertNotIn('999px', block)
+        self.assertNotIn('border-radius: 50%', block)
+        self.assertRegex(
+            block, r'\.ev-tracks-card\s*\{[^}]*border-radius:\s*var\(--radius-panel\);')
+        self.assertRegex(
+            block, r'\.ev-track-row\s*\{[^}]*border-radius:\s*var\(--radius-card\);')
+        self.assertRegex(
+            block, r'\.ev-track-badge\s*\{[^}]*border-radius:\s*var\(--radius-chip\);')
+        self.assertRegex(
+            block, r'\.ev-track-fav\s*\{[^}]*border-radius:\s*var\(--radius-small\);')
+        tokens = TOKENS_CSS.read_text(encoding='utf-8')
+        layer = tokens[tokens.index('Radius layer'):]
+        for selector in ('.ev-tracks-card', '.ev-track-row', '.ev-track-badge', '.ev-track-fav'):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, layer)
 
 
 class TrackLocaleTests(unittest.TestCase):

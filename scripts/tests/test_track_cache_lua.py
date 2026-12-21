@@ -90,6 +90,18 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'heat_final_reuses_heat_track',
             'heat_final_not_prepared_for_eliminated',
             'heat_final_track_used_reported',
+            'prefer_library_rotates_recent_tracks',
+            'random_rotates_recent_tracks',
+            'collect_finish_payload_has_avoid',
+            'collect_finish_retry_keeps_avoid',
+            'collect_start_payload_has_avoid',
+            'collect_submit_accepted_for_recent',
+            'collect_submit_finish_enters_avoid',
+            'collect_submit_start_enters_avoid',
+            'collect_context_change_clears_recent_avoid',
+            'collect_context_change_start_old_payload',
+            'off_finish_payload_old_format',
+            'off_start_payload_old_format',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

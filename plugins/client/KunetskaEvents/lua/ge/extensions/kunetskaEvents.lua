@@ -5413,6 +5413,74 @@ function M._pickRefine(items, origin, minAccept, skipHeading)
     return usable
 end
 
+-- Avoid points sent by the server (library finish/start spots already raced):
+-- payload field `avoid=x1:y1;x2:y2;...`, horizontal coordinates only.
+function M._pickParseAvoid(raw)
+    local list = {}
+    if type(raw) ~= "string" or raw == "" then return list end
+    raw = raw:match("^%s*avoid=(.*)$") or raw
+    for token in raw:gmatch("[^;]+") do
+        local sx, sy = token:match("^%s*([%-%+]?[%d%.]+)%s*:%s*([%-%+]?[%d%.]+)%s*$")
+        local x, y = tonumber(sx), tonumber(sy)
+        if x and y and x == x and y == y then
+            list[#list + 1] = { x = x, y = y }
+        end
+    end
+    return list
+end
+
+-- Nearest horizontal distance from a picker candidate to any avoid point.
+function M._pickAvoidDist(item, avoid)
+    local pos = item and item.pos
+    if not pos then return math.huge end
+    local best = math.huge
+    for i = 1, #avoid do
+        local dx = (pos.x or 0) - avoid[i].x
+        local dy = (pos.y or 0) - avoid[i].y
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d < best then best = d end
+    end
+    return best
+end
+
+-- Drop candidates close to avoid points. The filter degrades gracefully:
+-- first a smaller radius, then only the farthest candidates, so a non-empty
+-- pool always survives and the picker still answers.
+function M._pickAvoidFilter(items, avoid, radius)
+    if type(items) ~= "table" or #items == 0 then return items or {} end
+    if type(avoid) ~= "table" or #avoid == 0 then return items end
+    radius = tonumber(radius) or 180
+    if radius <= 0 then radius = 180 end
+    local annotated, maxDist = {}, -1
+    for i = 1, #items do
+        local item = items[i]
+        if item and item.pos then
+            local d = M._pickAvoidDist(item, avoid)
+            annotated[#annotated + 1] = { item = item, d = d }
+            if d > maxDist then maxDist = d end
+        end
+    end
+    if #annotated == 0 then return items end
+    local function above(minDist)
+        local out = {}
+        for i = 1, #annotated do
+            if annotated[i].d >= minDist then out[#out + 1] = annotated[i].item end
+        end
+        return out
+    end
+    local out = above(radius)
+    if #out > 0 then return out end
+    out = above(radius * 0.5)
+    if #out > 0 then return out end
+    out = above(radius * 0.25)
+    if #out > 0 then return out end
+    local margin = maxDist - math.max(5, radius * 0.05)
+    out = above(margin)
+    if #out == 0 then out = above(maxDist - 1e-6) end
+    if #out == 0 then return items end
+    return out
+end
+
 -- Local straightness of a road node: turn at the node plus how far the road
 -- continues straight in both directions (up to 90 m each). A dead end or a
 -- junction is marked so a finish/start never lands in a yard or on a fork.
@@ -5874,12 +5942,15 @@ local function onPickRandomFinish(rawData)
             return
         end
         local mode, minDist, maxDist = "auto", 700, 3200
+        local avoidRaw = nil
         if type(rawData) == "string" and rawData ~= "" then
             local m, mn, mx = rawData:match("([^|]+)|([^|]+)|([^|]+)")
             if m then mode = m end
             if tonumber(mn) then minDist = tonumber(mn) end
             if tonumber(mx) then maxDist = tonumber(mx) end
+            avoidRaw = rawData:match("^[^|]*|[^|]*|[^|]*|(.*)$")
         end
+        local avoid = M._pickParseAvoid(avoidRaw)
         local wantAsphalt = (mode == "rally_asphalt" or mode == "asphalt")
         local wantDirt = (not wantAsphalt) and ((M._raceFormatKey == "rally")
             or mode == "dirt" or mode == "rally" or mode == "rally_gravel")
@@ -5934,6 +6005,7 @@ local function onPickRandomFinish(rawData)
         local mapData = map and map.getMap and map.getMap() or nil
         local cg = M._blockedGraph and M._blockedGraph() or nil
         local function takeFrom(list, straight)
+            list = M._pickAvoidFilter(list, avoid, 180)
             local pool = straight and M._pickStraightRoad(list, origin, false, mapData, cg)
                 or M._pickRefine(list, origin, 150)
             if #pool == 0 then return nil end
@@ -5954,8 +6026,8 @@ local function onPickRandomFinish(rawData)
             end
         end
 
-        local detail = string.format("mode=%s, origin=%s, pois=%d (%s), roads=%d (%s)",
-            tostring(mode), src, #pois, poiNote, #roads, roadNote)
+        local detail = string.format("mode=%s, origin=%s, pois=%d (%s), roads=%d (%s), avoid=%d",
+            tostring(mode), src, #pois, poiNote, #roads, roadNote, #avoid)
 
         if pick then
             local actualSurface = nil
@@ -6042,11 +6114,14 @@ local function onPickRandomStart(rawData)
 
     local ok, err = pcall(function()
         local fx, fy, fz, mn, mx = 0, 0, 0, 1000, 4000
+        local avoidRaw = nil
         if type(rawData) == "string" and rawData ~= "" then
             local a, b, c, d, e = rawData:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
             fx, fy, fz = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
             mn, mx = tonumber(d) or 1000, tonumber(e) or 4000
+            avoidRaw = rawData:match("^[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|(.*)$")
         end
+        local avoid = M._pickParseAvoid(avoidRaw)
 
         local origin = getOriginPos()
         local src = M._originSource or "unknown"
@@ -6093,11 +6168,13 @@ local function onPickRandomStart(rawData)
         local pick, kind = nil, nil
         local startMap = map and map.getMap and map.getMap() or nil
         local startCg = M._blockedGraph and M._blockedGraph() or nil
+        roads = M._pickAvoidFilter(roads, avoid, 250)
         local roadPool = M._pickStraightRoad(roads, fPos, true, startMap, startCg)
         if #roadPool > 0 then
             pick, kind = roadPool[math.random(1, #roadPool)], "road"
         else
-            local pois = collectPoiCandidates(fPos, 0, 1e9, false, true)
+            local pois = M._pickAvoidFilter(
+                collectPoiCandidates(fPos, 0, 1e9, false, true), avoid, 250)
             local poiPool = M._pickRefine(pois, fPos, 150, true)
             if #poiPool > 0 then
                 pick, kind = poiPool[math.random(1, #poiPool)], "poi"
@@ -6109,8 +6186,8 @@ local function onPickRandomStart(rawData)
             pick, kind = { pos = origin, dist = fPos:distance(origin) }, "current"
         end
 
-        local detail = string.format("origin=%s, anchor=%s, roads=%d (%s)",
-            src, anchor, #roads, note)
+        local detail = string.format("origin=%s, anchor=%s, roads=%d (%s), avoid=%d",
+            src, anchor, #roads, note, #avoid)
         if surfaceWanted and pick and kind == "road" then
             local okSurface = (wantDirt and pick.dirt) or (wantAsphalt and pick.asphalt)
             if not okSurface then
