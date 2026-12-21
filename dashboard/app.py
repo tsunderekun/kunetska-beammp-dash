@@ -316,7 +316,7 @@ def dashboard_guard():
                                     'code': 'cross_origin', 'details': {}}), 403
                 return jsonify({'error': 'Bad Origin'}), 403
 
-    if request.endpoint in ('login', 'static'):
+    if request.endpoint in ('login', 'static', 'brand_logo'):
         return None
     if request.path.startswith('/static/'):
         return None
@@ -1778,6 +1778,346 @@ def _safe_next(target):
     return target
 
 
+# ----------------- PANEL BRAND LOGO ----------------- #
+# A custom panel logo is an admin-uploaded PNG/JPEG/WebP stored under a fixed
+# name in dashboard/data (or KUNETSKA_BRAND_LOGO_DIR / KUNETSKA_DATA_DIR).
+# It replaces the stock SVG in the sidebar and on the login screen. SVG and
+# arbitrary files are rejected; bytes are validated, never served from the
+# uploaded filename.
+_BRAND_LOGO_MAX_BYTES = 2 * 1024 * 1024
+_BRAND_LOGO_SPECS = {
+    '.png': ('png', 'image/png'),
+    '.jpg': ('jpg', 'image/jpeg'),
+    '.jpeg': ('jpg', 'image/jpeg'),
+    '.webp': ('webp', 'image/webp'),
+}
+_BRAND_LOGO_NAMES = (
+    ('png', 'brand_logo.png', 'image/png'),
+    ('jpg', 'brand_logo.jpg', 'image/jpeg'),
+    ('webp', 'brand_logo.webp', 'image/webp'),
+)
+
+
+def _brand_logo_dir():
+    return (os.environ.get('KUNETSKA_BRAND_LOGO_DIR')
+            or os.environ.get('KUNETSKA_DATA_DIR')
+            or os.path.join(_DASHBOARD_DIR, 'data'))
+
+
+def _brand_logo_ext_spec(filename):
+    base = safe_clean_filename(filename or '')
+    _, ext = os.path.splitext(base)
+    return _BRAND_LOGO_SPECS.get(ext.lower())
+
+
+def _brand_logo_bytes_format(data):
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'png'
+    if data.startswith(b'\xff\xd8\xff'):
+        return 'jpg'
+    if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'webp'
+    return None
+
+
+def _brand_logo_png_dimensions(data):
+    if not data.startswith(b'\x89PNG\r\n\x1a\n') or len(data) < 33:
+        return None
+    pos = 8
+    first = True
+    saw_idat = False
+    saw_iend = False
+    dims = None
+    while pos + 12 <= len(data):
+        length = int.from_bytes(data[pos:pos + 4], 'big')
+        ctype = data[pos + 4:pos + 8]
+        end = pos + 12 + length
+        if end > len(data):
+            return None
+        chunk = data[pos + 8:pos + 8 + length]
+        if first:
+            if ctype != b'IHDR' or length != 13:
+                return None
+            width = int.from_bytes(chunk[0:4], 'big')
+            height = int.from_bytes(chunk[4:8], 'big')
+            if not (0 < width <= 32768 and 0 < height <= 32768):
+                return None
+            dims = (width, height)
+            first = False
+        elif ctype == b'IDAT':
+            saw_idat = True
+        elif ctype == b'IEND':
+            if length != 0:
+                return None
+            saw_iend = True
+            break
+        pos = end
+    if not (dims and saw_idat and saw_iend):
+        return None
+    return dims
+
+
+def _brand_logo_jpeg_dimensions(data):
+    if not data.startswith(b'\xff\xd8') or b'\xff\xd9' not in data[2:]:
+        return None
+    if b'\xff\xda' not in data:
+        return None
+    pos = 2
+    dims = None
+    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                   0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+    while pos < len(data):
+        if data[pos] != 0xFF:
+            pos += 1
+            continue
+        while pos < len(data) and data[pos] == 0xFF:
+            pos += 1
+        if pos >= len(data):
+            break
+        marker = data[pos]
+        pos += 1
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+            continue
+        if pos + 2 > len(data):
+            return None
+        seg_len = int.from_bytes(data[pos:pos + 2], 'big')
+        if seg_len < 2 or pos + seg_len > len(data):
+            return None
+        if marker in sof_markers:
+            if seg_len < 7:
+                return None
+            height = int.from_bytes(data[pos + 3:pos + 5], 'big')
+            width = int.from_bytes(data[pos + 5:pos + 7], 'big')
+            if not (0 < width <= 32768 and 0 < height <= 32768):
+                return None
+            dims = (width, height)
+        if marker == 0xDA:
+            break
+        pos += seg_len
+    return dims
+
+
+def _brand_logo_webp_dimensions(data):
+    if len(data) < 30 or data[:4] != b'RIFF' or data[8:12] != b'WEBP':
+        return None
+    riff_size = int.from_bytes(data[4:8], 'little')
+    if riff_size < 12 or 8 + riff_size > len(data):
+        return None
+    chunk = data[12:16]
+    chunk_size = int.from_bytes(data[16:20], 'little')
+    if 20 + chunk_size > len(data):
+        return None
+    if chunk == b'VP8 ':
+        if chunk_size < 10 or data[23:26] != b'\x9d\x01\x2a':
+            return None
+        width = int.from_bytes(data[26:28], 'little') & 0x3FFF
+        height = int.from_bytes(data[28:30], 'little') & 0x3FFF
+    elif chunk == b'VP8L':
+        if chunk_size < 5 or data[20] != 0x2F:
+            return None
+        bits = int.from_bytes(data[21:25], 'little')
+        width = (bits & 0x3FFF) + 1
+        height = ((bits >> 14) & 0x3FFF) + 1
+    elif chunk == b'VP8X':
+        if chunk_size < 10:
+            return None
+        width = 1 + int.from_bytes(data[24:27], 'little')
+        height = 1 + int.from_bytes(data[27:30], 'little')
+    else:
+        return None
+    if not (0 < width <= 32768 and 0 < height <= 32768):
+        return None
+    return (width, height)
+
+
+def _brand_logo_dimensions(data, fmt):
+    if fmt == 'png':
+        return _brand_logo_png_dimensions(data)
+    if fmt == 'jpg':
+        return _brand_logo_jpeg_dimensions(data)
+    if fmt == 'webp':
+        return _brand_logo_webp_dimensions(data)
+    return None
+
+
+def _brand_logo_candidates():
+    directory = _brand_logo_dir()
+    return [(fmt, os.path.join(directory, name), mimetype)
+            for fmt, name, mimetype in _BRAND_LOGO_NAMES]
+
+
+def _brand_logo_meta():
+    best = None
+    for fmt, path, mimetype in _brand_logo_candidates():
+        try:
+            if not os.path.isfile(path):
+                continue
+            stat = os.stat(path)
+            with open(path, 'rb') as handle:
+                data = handle.read(_BRAND_LOGO_MAX_BYTES + 1)
+        except OSError:
+            continue
+        if not data or len(data) > _BRAND_LOGO_MAX_BYTES:
+            continue
+        version = hashlib.sha256(data).hexdigest()[:16]
+        if best is None or stat.st_mtime_ns > best[0]:
+            best = (stat.st_mtime_ns, {
+                'format': fmt, 'path': path, 'mimetype': mimetype, 'version': version,
+            })
+    return best[1] if best else None
+
+
+def _brand_logo_url():
+    meta = _brand_logo_meta()
+    if not meta:
+        return ''
+    return url_for('brand_logo', v=meta['version'])
+
+
+def _remove_brand_logo_files(keep=None):
+    keep_abs = os.path.abspath(keep) if keep else None
+    removed = 0
+    for _, path, _ in _brand_logo_candidates():
+        if keep_abs and os.path.abspath(path) == keep_abs:
+            continue
+        try:
+            if os.path.isfile(path) or os.path.islink(path):
+                os.remove(path)
+                removed += 1
+        except OSError:
+            app.logger.warning('Could not remove old brand logo %s', path, exc_info=True)
+    return removed
+
+
+def _brand_logo_audit(action, detail):
+    try:
+        audit_action(_current_username(), action, detail)
+    except Exception:
+        app.logger.exception('brand logo audit failed')
+
+
+@app.route('/branding/logo', methods=['GET'])
+def brand_logo():
+    meta = _brand_logo_meta()
+    if not meta:
+        return jsonify({'error': 'No custom logo'}), 404
+    try:
+        response = send_from_directory(
+            _brand_logo_dir(), os.path.basename(meta['path']),
+            mimetype=meta['mimetype'], conditional=True, etag=True, max_age=0)
+    except Exception:
+        return jsonify({'error': 'No custom logo'}), 404
+    if request.args.get('v') == meta['version']:
+        response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    else:
+        response.headers['Cache-Control'] = 'no-cache'
+    response.headers['Content-Disposition'] = 'inline'
+    return response
+
+
+@app.route('/api/branding/logo', methods=['POST'])
+def api_brand_logo_upload():
+    denied = admin_required()
+    if denied:
+        return denied
+    content_length = request.content_length
+    if content_length is not None and content_length > _BRAND_LOGO_MAX_BYTES + 64 * 1024:
+        return jsonify({'success': False, 'error': 'File is too large (max 2 MB)',
+                        'code': 'too_large'}), 413
+    if 'file' not in request.files:
+        return jsonify({'success': False, 'error': 'No file part',
+                        'code': 'missing_file'}), 400
+    file = request.files.get('file')
+    if not file or not (file.filename or '').strip():
+        return jsonify({'success': False, 'error': 'No file selected',
+                        'code': 'missing_file'}), 400
+    spec = _brand_logo_ext_spec(file.filename)
+    if not spec:
+        return jsonify({'success': False, 'error': 'PNG, JPEG or WebP is required',
+                        'code': 'unsupported_type'}), 415
+    expected_fmt = spec[0]
+    chunks = bytearray()
+    try:
+        while True:
+            chunk = file.stream.read(64 * 1024)
+            if not chunk:
+                break
+            chunks.extend(chunk)
+            if len(chunks) > _BRAND_LOGO_MAX_BYTES:
+                return jsonify({'success': False, 'error': 'File is too large (max 2 MB)',
+                                'code': 'too_large'}), 413
+    except OSError:
+        return jsonify({'success': False, 'error': 'Invalid image file',
+                        'code': 'invalid_image'}), 400
+    data = bytes(chunks)
+    if not data:
+        return jsonify({'success': False, 'error': 'Invalid image file',
+                        'code': 'invalid_image'}), 400
+    actual_fmt = _brand_logo_bytes_format(data)
+    if actual_fmt is None:
+        return jsonify({'success': False, 'error': 'PNG, JPEG or WebP is required',
+                        'code': 'unsupported_type'}), 415
+    if actual_fmt != expected_fmt:
+        return jsonify({'success': False, 'error': 'File contents do not match the extension',
+                        'code': 'extension_mismatch'}), 415
+    if _brand_logo_dimensions(data, actual_fmt) is None:
+        return jsonify({'success': False, 'error': 'Invalid image file',
+                        'code': 'invalid_image'}), 400
+
+    directory = _brand_logo_dir()
+    try:
+        os.makedirs(directory, exist_ok=True)
+        if shutil.disk_usage(directory).free < len(data) + 64 * 1024:
+            return jsonify({'success': False, 'error': 'Not enough disk space',
+                            'code': 'storage_error'}), 507
+    except OSError:
+        return jsonify({'success': False, 'error': 'Could not store the logo',
+                        'code': 'storage_error'}), 507
+    name = next(name for fmt, name, _ in _BRAND_LOGO_NAMES if fmt == actual_fmt)
+    target = os.path.join(directory, name)
+    tmp = os.path.join(directory, '.tmp-brand-logo-%s' % secrets.token_hex(6))
+    try:
+        with open(tmp, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, target)
+        try:
+            os.chmod(target, 0o644)
+        except OSError:
+            pass
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        app.logger.exception('Brand logo save failed')
+        return jsonify({'success': False, 'error': 'Could not store the logo',
+                        'code': 'storage_error'}), 507
+    _remove_brand_logo_files(keep=target)
+    meta = _brand_logo_meta()
+    logo_url = url_for('brand_logo', v=meta['version']) if meta else ''
+    version = meta['version'] if meta else ''
+    _brand_logo_audit('branding.logo_upload', {'format': actual_fmt, 'size': len(data)})
+    return jsonify({'success': True, 'custom': True, 'logo_url': logo_url,
+                    'version': version, 'format': actual_fmt, 'size': len(data)})
+
+
+@app.route('/api/branding/logo/reset', methods=['POST'])
+@app.route('/api/branding/logo', methods=['DELETE'])
+def api_brand_logo_reset():
+    denied = admin_required()
+    if denied:
+        return denied
+    removed = _remove_brand_logo_files()
+    _brand_logo_audit('branding.logo_reset', {'removed': removed})
+    return jsonify({'success': True, 'custom': False, 'removed': removed, 'logo_url': ''})
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if session.get('user'):
@@ -1809,7 +2149,7 @@ def login():
         if error:
             time.sleep(0.35)
 
-    return render_template('login.html', error=error)
+    return render_template('login.html', error=error, brand_logo_url=_brand_logo_url())
 
 
 @app.route('/logout', methods=['POST'])
@@ -1821,7 +2161,8 @@ def logout():
 @app.route('/')
 def index():
     return render_template('index.html', current_user=session.get('user', ''),
-                           current_role=current_role())
+                           current_role=current_role(),
+                           brand_logo_url=_brand_logo_url())
 
 def _status_race_snapshot():
     """Compact, read-only view of the KunetskaEvents state for /api/status.

@@ -1096,5 +1096,17 @@
   "Мотоспорт": "Automovilismo",
   "Фиолетовая": "Violeta",
   "Liquid Glass": "Liquid Glass",
-  "Material You 3": "Material You 3"
+  "Material You 3": "Material You 3",
+  "Логотип панели": "Logotipo del panel",
+  "Файл логотипа": "Archivo de logotipo",
+  "Выберите файл изображения.": "Elige un archivo de imagen.",
+  "Файл больше 2 МБ.": "El archivo supera 2 MB.",
+  "Нужен PNG, JPEG или WebP.": "Se requiere PNG, JPEG o WebP.",
+  "Файл не похож на изображение.": "El archivo no parece una imagen.",
+  "Не удалось сохранить логотип.": "No se pudo guardar el logotipo.",
+  "Не удалось сбросить логотип.": "No se pudo restablecer el logotipo.",
+  "Нужны права администратора.": "Se requieren permisos de administrador.",
+  "Логотип обновлён.": "Logotipo actualizado.",
+  "Логотип сброшен.": "Logotipo restablecido.",
+  "PNG, JPEG или WebP, до 2 МБ. Используется в сайдбаре и на странице входа.": "PNG, JPEG o WebP, hasta 2 MB. Se muestra en la barra lateral y en la pagina de inicio de sesion."
 }

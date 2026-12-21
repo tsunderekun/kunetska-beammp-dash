@@ -1319,6 +1319,57 @@
   max-width: 100%;
   box-sizing: border-box;
 }
+.p0-interface-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  min-width: 0;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--card-border);
+}
+.p0-interface-logo .p0-logo-preview {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+}
+.p0-logo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.p0-logo-title {
+  color: var(--rc-text);
+  font-size: var(--rc-fs-12);
+  font-weight: var(--rc-fw-bold);
+}
+.p0-logo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.p0-logo-file {
+  flex: 0 1 240px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 8px;
+  color: var(--rc-text-muted);
+  font-size: var(--rc-fs-12);
+  cursor: pointer;
+}
+.p0-logo-hint { margin: 0; }
+.p0-logo-status { margin: 0; }
+.p0-logo-status[hidden] { display: none; }
+@media (max-width: 640px) {
+  .p0-interface-logo { align-items: flex-start; }
+  .p0-logo-file { flex: 1 1 100%; }
+  .p0-logo-controls .btn { flex: 1 1 auto; }
+}
 
 /* Race config preset cards ------------------------------------------------ */
 .ev-preset-panel { margin: 18px 0 12px; }

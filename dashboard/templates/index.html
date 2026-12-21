@@ -2484,8 +2484,12 @@
     <!-- LEFT SIDEBAR -->
     <aside class="sidebar" id="mainSidebar">
       <div class="sidebar-brand">
-        <div class="brand-icon">
+        <div class="brand-icon" aria-hidden="true">
+          {% if brand_logo_url %}
+          <img class="brand-logo-img" src="{{ brand_logo_url }}" alt="">
+          {% else %}
           <svg class="icon icon-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8"></rect><rect x="2" y="14" width="20" height="8"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+          {% endif %}
         </div>
         <div class="brand-info">
           <h1 id="header-server-name">Kunetska BeamMP</h1>
@@ -4250,6 +4254,25 @@
                 <option value="material" data-i18n="Material You 3">Material You 3</option>
               </select>
             </label>
+          </div>
+          <div class="p0-interface-logo" id="p0-brand-logo-block" data-admin-only data-custom-logo="{% if brand_logo_url %}1{% else %}0{% endif %}">
+            <div class="brand-icon p0-logo-preview" id="p0-brand-logo-preview" aria-hidden="true">
+              {% if brand_logo_url %}
+              <img class="brand-logo-img" src="{{ brand_logo_url }}" alt="">
+              {% else %}
+              <svg class="icon icon-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8"></rect><rect x="2" y="14" width="20" height="8"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+              {% endif %}
+            </div>
+            <div class="p0-logo-body">
+              <div class="p0-logo-title" data-i18n="Логотип панели">Логотип панели</div>
+              <div class="p0-logo-controls">
+                <input type="file" id="p0-brand-logo-file" class="input-field p0-logo-file" accept="image/png,image/jpeg,image/webp" aria-label="Файл логотипа" data-i18n-aria="Файл логотипа">
+                <button type="button" class="btn btn-sm btn-primary" id="p0-brand-logo-upload" data-i18n="Загрузить">Загрузить</button>
+                <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-brand-logo-reset" data-i18n="Сбросить"{% if not brand_logo_url %} disabled{% endif %}>Сбросить</button>
+              </div>
+              <p class="p0-note p0-logo-hint" data-i18n="PNG, JPEG или WebP, до 2 МБ. Используется в сайдбаре и на странице входа.">PNG, JPEG или WebP, до 2 МБ. Используется в сайдбаре и на странице входа.</p>
+              <p class="p0-note p0-logo-status" id="p0-brand-logo-status" role="status" aria-live="polite" hidden></p>
+            </div>
           </div>
         </div>
         <h2 class="p0-system-group p0-group-state">Состояние</h2>
@@ -9807,6 +9830,138 @@
       updateMobileTopbarTitle(activeTab);
       refreshMobileChrome();
     });
+
+    // Panel logo: admin can replace the stock SVG with a custom image.
+    const BRAND_LOGO_DEFAULT_SVG = '<svg class="icon icon-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8"></rect><rect x="2" y="14" width="20" height="8"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>';
+    let currentBrandLogoUrl = '';
+    function brandLogoT(key) {
+      return window.ki18n ? window.ki18n.t(key) : key;
+    }
+    function setBrandIconContent(el, url) {
+      if (!el) return;
+      el.textContent = '';
+      if (url) {
+        const img = document.createElement('img');
+        img.className = 'brand-logo-img';
+        img.alt = '';
+        img.src = url;
+        el.appendChild(img);
+      } else {
+        el.innerHTML = BRAND_LOGO_DEFAULT_SVG;
+      }
+    }
+    function setBrandLogoStatus(message, kind) {
+      const el = document.getElementById('p0-brand-logo-status');
+      if (!el) return;
+      el.textContent = message || '';
+      el.classList.remove('is-error', 'is-ok');
+      if (kind === 'error') el.classList.add('is-error');
+      if (kind === 'ok') el.classList.add('is-ok');
+      el.hidden = !message;
+    }
+    function applyBrandLogo(url) {
+      currentBrandLogoUrl = url || '';
+      setBrandIconContent(document.querySelector('.sidebar-brand .brand-icon'), currentBrandLogoUrl);
+      setBrandIconContent(document.getElementById('p0-brand-logo-preview'), currentBrandLogoUrl);
+      const resetBtn = document.getElementById('p0-brand-logo-reset');
+      if (resetBtn) resetBtn.disabled = !currentBrandLogoUrl;
+      const block = document.getElementById('p0-brand-logo-block');
+      if (block) block.dataset.customLogo = currentBrandLogoUrl ? '1' : '0';
+    }
+    async function uploadBrandLogo() {
+      const input = document.getElementById('p0-brand-logo-file');
+      const btn = document.getElementById('p0-brand-logo-upload');
+      const resetBtn = document.getElementById('p0-brand-logo-reset');
+      if (!input || !btn) return;
+      const file = input.files && input.files[0];
+      if (!file) {
+        setBrandLogoStatus(brandLogoT('Выберите файл изображения.'), 'error');
+        return;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        setBrandLogoStatus(brandLogoT('Файл больше 2 МБ.'), 'error');
+        return;
+      }
+      const form = new FormData();
+      form.append('file', file, file.name);
+      btn.disabled = true;
+      input.disabled = true;
+      if (resetBtn) resetBtn.disabled = true;
+      setBrandLogoStatus(brandLogoT('Загрузка...'), '');
+      try {
+        const res = await fetch('/api/branding/logo', {
+          method: 'POST', body: form, credentials: 'same-origin'
+        });
+        let data = {};
+        try { data = await res.json(); } catch (e) {}
+        if (!res.ok || !data.success || !data.logo_url) {
+          const code = data && data.code;
+          let message;
+          if (res.status === 413 || code === 'too_large') message = brandLogoT('Файл больше 2 МБ.');
+          else if (res.status === 415 || code === 'unsupported_type' || code === 'extension_mismatch') message = brandLogoT('Нужен PNG, JPEG или WebP.');
+          else if (res.status === 400 || code === 'invalid_image') message = brandLogoT('Файл не похож на изображение.');
+          else if (res.status === 403 || res.status === 401) message = brandLogoT('Нужны права администратора.');
+          else message = brandLogoT('Не удалось сохранить логотип.');
+          throw new Error(message);
+        }
+        applyBrandLogo(data.logo_url);
+        input.value = '';
+        setBrandLogoStatus(brandLogoT('Логотип обновлён.'), 'ok');
+        if (typeof toast === 'function') toast(brandLogoT('Логотип обновлён.'), 'success');
+      } catch (err) {
+        const message = err && err.message ? err.message : brandLogoT('Не удалось сохранить логотип.');
+        setBrandLogoStatus(message, 'error');
+        if (typeof toast === 'function') toast(message, 'error');
+      } finally {
+        btn.disabled = false;
+        input.disabled = false;
+        if (resetBtn) resetBtn.disabled = !currentBrandLogoUrl;
+      }
+    }
+    async function resetBrandLogo() {
+      const resetBtn = document.getElementById('p0-brand-logo-reset');
+      const input = document.getElementById('p0-brand-logo-file');
+      const btn = document.getElementById('p0-brand-logo-upload');
+      if (resetBtn) resetBtn.disabled = true;
+      if (input) input.disabled = true;
+      if (btn) btn.disabled = true;
+      setBrandLogoStatus(brandLogoT('Загрузка...'), '');
+      try {
+        const res = await fetch('/api/branding/logo/reset', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+          credentials: 'same-origin'
+        });
+        let data = {};
+        try { data = await res.json(); } catch (e) {}
+        if (!res.ok || !data.success) {
+          if (res.status === 403 || res.status === 401) throw new Error(brandLogoT('Нужны права администратора.'));
+          throw new Error(brandLogoT('Не удалось сбросить логотип.'));
+        }
+        applyBrandLogo('');
+        if (input) input.value = '';
+        setBrandLogoStatus(brandLogoT('Логотип сброшен.'), 'ok');
+        if (typeof toast === 'function') toast(brandLogoT('Логотип сброшен.'), 'success');
+      } catch (err) {
+        const message = err && err.message ? err.message : brandLogoT('Не удалось сбросить логотип.');
+        setBrandLogoStatus(message, 'error');
+        if (typeof toast === 'function') toast(message, 'error');
+      } finally {
+        if (input) input.disabled = false;
+        if (btn) btn.disabled = false;
+        if (resetBtn) resetBtn.disabled = !currentBrandLogoUrl;
+      }
+    }
+    (function initBrandLogoControls() {
+      const previewImg = document.querySelector('#p0-brand-logo-preview img');
+      const sidebarImg = document.querySelector('.sidebar-brand .brand-icon img');
+      currentBrandLogoUrl = (previewImg && previewImg.getAttribute('src')) || (sidebarImg && sidebarImg.getAttribute('src')) || '';
+      const uploadBtn = document.getElementById('p0-brand-logo-upload');
+      const resetBtn = document.getElementById('p0-brand-logo-reset');
+      const fileInput = document.getElementById('p0-brand-logo-file');
+      if (uploadBtn) uploadBtn.addEventListener('click', uploadBrandLogo);
+      if (resetBtn) resetBtn.addEventListener('click', resetBrandLogo);
+      if (fileInput) fileInput.addEventListener('change', function () { setBrandLogoStatus('', ''); });
+    })();
 
     // Initial load
     setEventsActionsEnabled(false);
