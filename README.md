@@ -2,11 +2,11 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time and mods. The mod adds tracks, checkpoints, mini-games and a HUD leaderboard.
+A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time, mods, themes and a custom panel logo. The mod adds tracks, checkpoints, mini-games and a HUD leaderboard.
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.84`: dashboard themes (colour schemes, Liquid Glass, Material You 3), a custom panel logo, a cleaner notifications form and the mod integrity hash cache. What changed and how to update: [docs/en/releases/v1.1.84.md](docs/en/releases/v1.1.84.md).
+The current version is `v1.1.85`: Races toolbar and badge layout fixes, theme-matched preset highlights, refreshed README screenshots and the v1.1.84 themes, custom panel logo and integrity cache. What changed and how to update: [docs/en/releases/v1.1.85.md](docs/en/releases/v1.1.85.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -14,9 +14,13 @@ English documentation is canonical. The Russian docs are the original source; ot
 
 ## What is inside
 
-- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, radars, statistics and Prometheus `/metrics`.
-- Server mod: races and derby, car pool, random finish, checkpoints, spheres, repair, collisions, own time sync, mini-games.
-- Client mod: HUD leaderboard, race music, boost charges, race voting, sounds and markers.
+- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, radars, statistics and Prometheus `/metrics`. Seven themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass and Material You 3), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
+- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync, mini-games.
+- Client mod: HUD leaderboard, ring lap timer and best lap, HUD opacity and ability-bar position, race music, boost charges, race voting, sounds and markers.
+
+## Themes
+
+Pick a theme in System → Interface: Graphite (default), Ocean, Emerald, Motorsport, Violet, Liquid Glass or Material You 3. The choice is stored in the browser and applied to the login screen before the first paint. Graphite and the colour schemes keep square corners; Liquid Glass adds translucent surfaces with blur and light edges, Material You 3 uses tonal surfaces, state layers and raised cards, and both round the corners. Admins can upload a PNG, JPEG or WebP logo (up to 2 MB) in the same card; it replaces the stock icon in the sidebar and on the login screen and is stored in `dashboard/data/`.
 
 ## Quick start
 
@@ -39,14 +43,14 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 |---|---|
 | [Installation](docs/en/installation.md) | Requirements, install, PAM, environment variables, update |
 | [Docker](docs/en/docker.md) | BeamMP and the dashboard in one container |
-| [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, radars |
+| [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, themes, logo, radars |
 | [Races, derby and spheres](docs/en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
 | [Client mod and HUD](docs/en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
 | [In-game commands](docs/en/commands.md) | Chat commands for races, radars and mini-games |
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.84](docs/en/releases/v1.1.84.md) | Themes, custom panel logo, notifications form, integrity cache |
+| [Release v1.1.85](docs/en/releases/v1.1.85.md) | Layout fixes, theme-matched presets, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots
@@ -71,6 +75,12 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 |---|---|
 | ![Races on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
 
+| Ocean | Liquid Glass | Material You 3 |
+|---|---|---|
+| ![Ocean](docs/screenshots/theme-ocean.png) | ![Liquid Glass](docs/screenshots/theme-liquid-glass.png) | ![Material You 3](docs/screenshots/theme-material.png) |
+
+![Notifications form](docs/screenshots/notifications.png)
+
 ## Structure
 
 ```text
@@ -78,7 +88,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 │   ├── app.py                       # Flask backend
 │   ├── p0_backend.py                # SQLite, history, backups, RBAC
 │   ├── requirements.txt
-│   ├── static/                      # tokens, p0.js, placeholders, previews
+│   ├── static/                      # tokens, themes, p0.js, placeholders, previews
 │   └── templates/                   # dashboard and PAM login
 ├── deploy/                          # installers and a systemd unit example
 ├── docs/                            # documentation and screenshots
@@ -97,6 +107,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 - After a client mod update, restart `beammp` and ask players to reconnect.
 - Client Lua runs into LuaJIT limits: 200 top-level `local` declarations and 60 upvalues per function. Details in [docs/en/client-mod.md](docs/en/client-mod.md).
 - Mod and map previews are cached in `dashboard/cache/previews/` and are not committed.
+- The panel logo is kept in `dashboard/data/`; the theme choice lives in the browser's `localStorage`.
 
 ## Documentation languages
 

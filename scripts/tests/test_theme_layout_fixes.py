@@ -59,6 +59,11 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('padding: 3px 11px', material.group(1))
         self.assertIn('min-height: 24px', material.group(1))
 
+    def test_module_health_stays_on_one_line(self):
+        block = re.search(r'\.p0-module-health\s*\{([^}]*)\}', self.p0)
+        self.assertIsNotNone(block)
+        self.assertIn('white-space: nowrap', block.group(1))
+
 
 if __name__ == '__main__':
     unittest.main()

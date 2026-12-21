@@ -616,6 +616,7 @@
 .p0-module-health {
   color: var(--rc-ok);
   font-size: var(--rc-fs-11);
+  white-space: nowrap;
   overflow-wrap: anywhere;
 }
 .p0-module-health[data-health="disabled"] { color: var(--rc-text-muted); }

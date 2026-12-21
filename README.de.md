@@ -6,7 +6,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.1.84` — Dashboard-Themes (Farbschemata, Liquid Glass, Material You 3), eigenes Panel-Logo, aufgeräumtes Benachrichtigungsformular und Mod-Integritäts-Cache. Änderungen und Update: [docs/en/releases/v1.1.84.md](docs/en/releases/v1.1.84.md).
+Aktuelle Version: `v1.1.85` — Layout-Fixes für die Rennen-Werkzeugleiste und Status-Badges, themenpassende Preset-Hervorhebung, frische README-Screenshots sowie Themes, eigenes Logo und Integritäts-Cache aus `v1.1.84`. Änderungen und Update: [docs/en/releases/v1.1.85.md](docs/en/releases/v1.1.85.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -39,7 +39,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
-| [Release v1.1.84](docs/en/releases/v1.1.84.md) | Themes, eigenes Logo, Benachrichtigungsformular, Integritäts-Cache |
+| [Release v1.1.85](docs/en/releases/v1.1.85.md) | Layout-Fixes, Presets im Theme-Akzent, frische Screenshots |
 
 ## Wichtig
 
