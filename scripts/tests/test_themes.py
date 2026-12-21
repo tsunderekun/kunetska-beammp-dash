@@ -20,13 +20,13 @@ P0_JS = ROOT / 'dashboard' / 'static' / 'js' / 'p0.js'
 I18N_DIR = ROOT / 'dashboard' / 'static' / 'i18n'
 
 THEMES = ('graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material',
-          'beamng-classic', 'beamng-modern')
+          'beamng-classic', 'beamng-modern', 'beamng-legacy')
 SCHEMES = ('ocean', 'emerald', 'motorsport', 'violet')
-FULL_THEMES = ('liquid-glass', 'material', 'beamng-classic', 'beamng-modern')
+FULL_THEMES = ('liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'beamng-legacy')
 LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
 THEME_I18N_KEYS = ('Тема оформления', 'Графит', 'Океан', 'Изумруд', 'Мотоспорт',
                    'Фиолетовая', 'Liquid Glass', 'Material You 3',
-                   'BeamNG Classic', 'BeamNG Modern')
+                   'BeamNG Classic', 'BeamNG Modern', 'BeamNG Legacy')
 GRAPHITE_LEGACY = {
     '--bg': '#0b0c0f', '--sidebar-bg': '#111317', '--card-bg': '#15171d',
     '--card-inner': '#101116', '--card-border': '#242731', '--card-border-light': '#2f3340',
@@ -246,7 +246,8 @@ class ThemeStructureTests(unittest.TestCase):
                 data = declarations(block)
                 for name in required:
                     self.assertIn(name, data, '%s missing %s' % (theme, name))
-                self.assertIn('color-scheme: dark;', block)
+                expected_scheme = 'light' if theme == 'beamng-legacy' else 'dark'
+                self.assertIn('color-scheme: %s;' % expected_scheme, block)
 
     def test_no_global_radius_important_reset(self):
         for name, text in (('index', self.index), ('login', self.login),
@@ -277,6 +278,7 @@ class ThemeStructureTests(unittest.TestCase):
         material = declarations(first_block(self.tokens, 'html[data-theme="material"] {'))
         classic = declarations(first_block(self.tokens, 'html[data-theme="beamng-classic"] {'))
         modern = declarations(first_block(self.tokens, 'html[data-theme="beamng-modern"] {'))
+        legacy = declarations(first_block(self.tokens, 'html[data-theme="beamng-legacy"] {'))
         classic_expected = {
             '--radius-xs': '2px', '--radius-sm': '3px', '--radius-md': '4px',
             '--radius-lg': '5px', '--radius-xl': '6px', '--radius-pill': '2px',
@@ -299,12 +301,24 @@ class ThemeStructureTests(unittest.TestCase):
             '--radius-meter': 'var(--radius-xs)', '--rc-radius': 'var(--radius-md)',
             '--rc-radius-sm': 'var(--radius-sm)',
         }
+        legacy_expected = {
+            '--radius-xs': '1px', '--radius-sm': '2px', '--radius-md': '2px',
+            '--radius-lg': '2px', '--radius-xl': '2px', '--radius-pill': '2px',
+            '--radius-button': 'var(--radius-sm)', '--radius-chip': 'var(--radius-xs)',
+            '--radius-card': 'var(--radius-md)', '--radius-panel': 'var(--radius-md)',
+            '--radius-modal': 'var(--radius-xl)', '--radius-input': 'var(--radius-xs)',
+            '--radius-nav': 'var(--radius-xs)', '--radius-toast': 'var(--radius-md)',
+            '--radius-small': 'var(--radius-sm)', '--radius-tiny': 'var(--radius-xs)',
+            '--radius-meter': 'var(--radius-xs)', '--rc-radius': 'var(--radius-xs)',
+            '--rc-radius-sm': 'var(--radius-xs)',
+        }
         for data, expected in ((glass, {'--radius-sm': '10px', '--radius-md': '14px', '--radius-lg': '20px',
                                         '--radius-xl': '28px', '--radius-pill': '999px'}),
                                (material, {'--radius-xs': '4px', '--radius-sm': '8px', '--radius-md': '12px',
                                            '--radius-lg': '16px', '--radius-xl': '28px', '--radius-pill': '999px'}),
                                (classic, classic_expected),
-                               (modern, modern_expected)):
+                               (modern, modern_expected),
+                               (legacy, legacy_expected)):
             for name, value in expected.items():
                 self.assertEqual(value, data.get(name), name)
         # Radius layer covers the component families used across the panel.
@@ -403,6 +417,41 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertIn('html[data-theme="beamng-classic"] .btn,\nhtml[data-theme="beamng-classic"] .filter-btn,',
                       rules)
 
+    def test_beamng_legacy_light_palette_and_components(self):
+        legacy = declarations(first_block(self.tokens, 'html[data-theme="beamng-legacy"] {'))
+        self.assertEqual('#edf0f2', legacy['--bg'])
+        self.assertEqual('#ffffff', legacy['--card-bg'])
+        self.assertEqual('#1f2328', legacy['--text'])
+        self.assertEqual('#9a4100', legacy['--accent'])
+        self.assertEqual('#4f7088', legacy['--nav-active-bg'])
+        self.assertEqual('#e86a00', legacy['--action-bg'])
+        self.assertEqual('#1a0f04', legacy['--action-text'])
+        self.assertEqual('#b3261e', legacy['--danger-text'])
+        self.assertEqual('#8a4b00', legacy['--warning-text'])
+        self.assertEqual('#166534', legacy['--success-text'])
+        self.assertEqual('#ffffff', legacy['--toast-bg'])
+        self.assertEqual('#1f2328', legacy['--toast-text'])
+        self.assertEqual('#fbfcfd', legacy['--terminal-bg'])
+        self.assertEqual('0, 0, 0', legacy['--tint-rgb'])
+        block = first_block(self.tokens, 'html[data-theme="beamng-legacy"] {')
+        self.assertIn('color-scheme: light;', block)
+        rules = self.tokens[self.tokens.index('html[data-theme="beamng-legacy"] body {'):]
+        for marker in ('html[data-theme="beamng-legacy"] .sidebar-brand {',
+                       'background: #4f7088;',
+                       'html[data-theme="beamng-legacy"] .nav-item.active {',
+                       'border-left-color: #f47b20;',
+                       'html[data-theme="beamng-legacy"] .card-title {',
+                       'text-transform: uppercase;',
+                       'html[data-theme="beamng-legacy"] .input-field {',
+                       'background: #ffffff;',
+                       'html[data-theme="beamng-legacy"] .terminal {',
+                       'html[data-theme="beamng-legacy"] .login-card .brand {',
+                       'html[data-theme="beamng-legacy"] .mobile-quicknav {',
+                       'background: #22262a;',
+                       'html[data-theme="beamng-legacy"] .btn:active:not(:disabled)',
+                       'html[data-theme="beamng-legacy"] .btn,\nhtml[data-theme="beamng-legacy"] .filter-btn,'):
+            self.assertIn(marker, rules, marker)
+
     def test_material_you_3_roles_state_layers_and_elevation(self):
         block = first_block(self.tokens, 'html[data-theme="material"] {')
         data = declarations(block)
@@ -479,11 +528,12 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertIn('<option value="material" data-i18n="Material You 3">Material You 3</option>', pane)
         self.assertIn('<option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>', pane)
         self.assertIn('<option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>', pane)
+        self.assertIn('<option value="beamng-legacy" data-i18n="BeamNG Legacy">BeamNG Legacy</option>', pane)
 
     def test_main_script_persists_and_syncs_theme(self):
         main = self.index.split('<script>', 1)[1].split('</script>', 1)[0]
         for marker in ("const THEME_STORAGE_KEY = 'kunetska_theme';",
-                       "const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern'];",
+                       "const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'beamng-legacy'];",
                        'function normalizeTheme(value)',
                        "return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';",
                        'function applyTheme(value, persist)',
@@ -515,8 +565,10 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertEqual('Material You 3', en['Material You 3'])
         self.assertEqual('BeamNG Classic', en['BeamNG Classic'])
         self.assertEqual('BeamNG Modern', en['BeamNG Modern'])
+        self.assertEqual('BeamNG Legacy', en['BeamNG Legacy'])
         self.assertEqual('BeamNG: классика', ru['BeamNG Classic'])
         self.assertEqual('BeamNG: современный', ru['BeamNG Modern'])
+        self.assertEqual('BeamNG: старый интерфейс', ru['BeamNG Legacy'])
         self.assertEqual('Ocean', en['Океан'])
         self.assertEqual('Emerald', en['Изумруд'])
         self.assertEqual('Motorsport', en['Мотоспорт'])

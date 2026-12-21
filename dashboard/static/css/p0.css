@@ -614,6 +614,15 @@
   background: var(--rc-surface-inset);
 }
 
+/* The bulk-action strip is text + controls, not labelled fields: centre it. */
+.p0-bulk {
+  align-items: center;
+}
+
+.p0-bulk > * {
+  align-self: center;
+}
+
 .p0-bulk[hidden] { display: none; }
 .p0-bulk > label,
 .p0-bulk > span { color: var(--rc-text-secondary); font-size: var(--rc-fs-12); }

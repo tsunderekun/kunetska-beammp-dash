@@ -43,7 +43,7 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('.ev-preset-card.is-active .ev-preset-title { color: var(--preset-active-text); }', self.p0)
         self.assertNotIn('var(--rc-ok)', self.p0[self.p0.index('.ev-preset-dot'):self.p0.index('.ev-preset-cards')])
         for theme in ('ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass',
-                      'beamng-classic', 'beamng-modern'):
+                      'beamng-classic', 'beamng-modern', 'beamng-legacy'):
             block = re.search(r'html\[data-theme="%s"\]\s*\{(.*?)\n\}' % theme, self.tokens, re.S)
             self.assertIsNotNone(block, theme)
             self.assertIn('--preset-active-accent: var(--rc-accent)', block.group(1), theme)
@@ -81,6 +81,12 @@ class ThemeLayoutFixTests(unittest.TestCase):
     def test_updates_strip_centres_text_chip_and_button(self):
         self.assertIn('.p0-inline-form.mods-updates {\n  align-items: center;', self.p0)
         self.assertIn('.p0-inline-form.mods-updates > * {\n  align-self: center;', self.p0)
+
+    def test_bulk_actions_and_pool_actions_centre_their_rows(self):
+        self.assertIn('.p0-bulk {\n  align-items: center;\n}', self.p0)
+        self.assertIn('.p0-bulk > * {\n  align-self: center;\n}', self.p0)
+        self.assertIn('class="ev-pool-actions"', self.index)
+        self.assertIn('.ev-pool-actions .ev-check {\n      align-items: center;\n      margin-bottom: 0;\n    }', self.index)
 
     def test_status_and_metrics_adapt_on_small_laptops(self):
         self.assertIn('@media (max-width: 1200px) and (min-width: 901px)', self.index)

@@ -2317,6 +2317,362 @@ html[data-theme="beamng-modern"] .badge-status {
 }
 
 /* ==========================================================================
+   BeamNG Legacy — the light old BeamNG.drive interface: 0.8 launcher tiles and
+   the blue-grey Options header (#4f7088), white/light-grey panels (#ffffff /
+   #f5f7f9), dark graphite text, orange primary actions (#e86a00) and an
+   almost square 0–2 px geometry. The light console replaces the dark one so
+   logs, chat and tables stay readable in one surface family.
+   ========================================================================== */
+html[data-theme="beamng-legacy"] {
+  color-scheme: light;
+
+  /* Radius scale: old rectangular geometry (0–2 px) */
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-pill: 2px;
+  --radius-button: var(--radius-sm);
+  --radius-chip: var(--radius-xs);
+  --radius-card: var(--radius-md);
+  --radius-panel: var(--radius-md);
+  --radius-modal: var(--radius-xl);
+  --radius-input: var(--radius-xs);
+  --radius-nav: var(--radius-xs);
+  --radius-toast: var(--radius-md);
+  --radius-small: var(--radius-sm);
+  --radius-tiny: var(--radius-xs);
+  --radius-meter: var(--radius-xs);
+  --rc-radius: var(--radius-xs);
+  --rc-radius-sm: var(--radius-xs);
+
+  /* Channel helpers */
+  --accent-rgb: 154, 65, 0;
+  --accent-bright-rgb: 154, 65, 0;
+  --accent-text-rgb: 154, 65, 0;
+  --success-rgb: 22, 101, 52;
+  --danger-rgb: 179, 38, 30;
+  --warning-rgb: 138, 75, 0;
+  --slate-rgb: 91, 123, 147;
+  --tint-rgb: 0, 0, 0;
+  --shadow-rgb: 24, 32, 40;
+  --chrome-rgb: 244, 246, 247;
+  --scrim-rgb: 20, 28, 36;
+  --drawer-scrim-rgb: 20, 28, 36;
+
+  /* Secondary and status accents */
+  --info-rgb: 47, 127, 213;
+  --info: #2f7fd5;
+  --info-text: #1f5fa8;
+  --teal: #2b7a9b;
+  --slate-blue: #4f7088;
+
+  /* Surfaces and text (legacy aliases) */
+  --bg: #edf0f2;
+  --sidebar-bg: #f4f6f7;
+  --card-bg: #ffffff;
+  --card-inner: #f5f7f9;
+  --card-border: #d5dce2;
+  --card-border-light: #b6c1cb;
+  --surface-hover: #eef2f5;
+  --surface-active: #e2e8ed;
+  --accent: #9a4100;
+  --accent-hover: #823600;
+  --text: #1f2328;
+  --text-muted: #4c5761;
+  --text-dim: #5c6772;
+  --success: #15803d;
+  --danger: #b3261e;
+  --warning: #b45309;
+
+  /* Semantic tokens */
+  --sidebar-brand-bg: #4f7088;
+  --sidebar-actions-bg: #f4f6f7;
+  --sidebar-footer-bg: #eef1f4;
+  --brand-icon-bg: #e8eef2;
+  --surface-raised: #f0f3f5;
+  --nav-active-bg: #4f7088;
+  --nav-badge-bg: #e4e9ee;
+  --vital-bar-bg: #d7dfe5;
+  --table-bg: #ffffff;
+  --table-head-bg: #eef2f5;
+  --table-th-hover-bg: #e5ebef;
+  --table-th-active-bg: #dde5eb;
+  --table-row-hover-bg: #f3f6f8;
+  --table-row-border: #e3e8ec;
+  --bulk-bar-bg: #f0f3f5;
+  --filter-active-bg: #dbe4ea;
+  --time-phase-bg: #eef2f5;
+  --time-preset-hover-bg: #e8eef2;
+  --terminal-bg: #fbfcfd;
+  --terminal-scroll-track: #eef1f4;
+  --terminal-scroll-thumb: #b6c1cb;
+  --modal-footer-bg: #f4f6f8;
+  --toast-bg: #ffffff;
+  --text-strong: #0f1317;
+  --text-heading: #14181c;
+  --text-chat: #20252b;
+  --terminal-text: #2f3841;
+  --text-on-color: #ffffff;
+  --toast-text: #1f2328;
+  --accent-bright: #923e00;
+  --accent-text: #923e00;
+  --accent-text-hover: #7d3400;
+  --accent-text-soft: #6b2d00;
+  --action-bg: #e86a00;
+  --action-bg-hover: #f47b20;
+  --action-bg-active: #d25d00;
+  --action-border: #e86a00;
+  --action-border-hover: #f47b20;
+  --action-text: #1a0f04;
+  --btn-success-bg: #15803d;
+  --btn-success-border: #166534;
+  --btn-success-hover: #166534;
+  --btn-warning-bg: #b45309;
+  --btn-warning-border: #8a4b00;
+  --btn-warning-hover: #92400e;
+  --btn-danger-bg: #b3261e;
+  --btn-danger-border: #8f1d17;
+  --btn-danger-hover: #8f1d17;
+  --success-text: #166534;
+  --bot-on-text: #166534;
+  --danger-text: #b3261e;
+  --danger-text-soft: #8f1d17;
+  --warning-text: #8a4b00;
+  --warning-text-bright: #6b3800;
+  --slate-text: #4a6a82;
+  --slate-dim: #48657a;
+  --log-info: #0b6e99;
+  --log-lua: #6b3fa0;
+  --log-chat: #1b6e3c;
+  --log-warn: #8a4b00;
+  --log-err: #b3261e;
+  --log-cmd: #1f2328;
+  --focus-outline: #9a4100;
+  --shadow-toast: 0 8px 22px rgba(24, 32, 40, 0.18);
+  --shadow-modal: 0 20px 48px rgba(24, 32, 40, 0.22);
+  --shadow-floating: 0 6px 18px rgba(24, 32, 40, 0.16);
+  --shadow-drawer: 10px 0 28px rgba(24, 32, 40, 0.2);
+  --shadow-quicknav: 0 -6px 18px rgba(0, 0, 0, 0.28);
+  --shadow-restart: 0 14px 34px rgba(24, 32, 40, 0.22);
+  --time-track: #d3dbe1;
+  --hint-bg: rgba(var(--accent-rgb), 0.08);
+  --hint-text: #3a3330;
+  --map-preview-bg: #eef1f4;
+  --thumb-bg: #e9eef1;
+
+  /* tokens.css primitives */
+  --rc-bg: #edf0f2;
+  --rc-surface-1: #f4f6f7;
+  --rc-surface-2: #ffffff;
+  --rc-surface-3: #f0f3f5;
+  --rc-surface-inset: #e9edf0;
+  --rc-surface-hover: #eef2f5;
+  --rc-surface-active: #e2e8ed;
+  --rc-surface-scrim: rgba(20, 28, 36, 0.45);
+  --rc-border-subtle: #e3e8ec;
+  --rc-border: #d5dce2;
+  --rc-border-strong: #b6c1cb;
+  --rc-border-field: #7d8b97;
+  --rc-border-field-hover: #5f6f7d;
+  --rc-text: #1f2328;
+  --rc-text-secondary: #333c45;
+  --rc-text-muted: #4c5761;
+  --rc-text-dim: #5c6772;
+  --rc-text-inverse: #ffffff;
+  --rc-text-on-accent: #ffffff;
+  --rc-accent-rgb: 154, 65, 0;
+  --rc-accent: #9a4100;
+  --rc-accent-hover: #823600;
+  --rc-accent-active: #753000;
+  --rc-accent-action: #9a4100;
+  --rc-accent-action-hover: #823600;
+  --rc-accent-action-active: #753000;
+  --rc-accent-warning: #8a4b00;
+  --rc-ok-rgb: 22, 101, 52;
+  --rc-ok: #166534;
+  --rc-ok-strong: #0f4d27;
+  --rc-warn-rgb: 138, 75, 0;
+  --rc-warn: #8a4b00;
+  --rc-warn-strong: #6b3800;
+  --rc-danger-rgb: 179, 38, 30;
+  --rc-danger: #b3261e;
+  --rc-danger-strong: #8f1d17;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
+  --rc-shadow-panel: 0 16px 36px rgba(24, 32, 40, 0.2);
+  --rc-shadow-sticky: 0 -6px 20px rgba(24, 32, 40, 0.14);
+}
+
+html[data-theme="beamng-legacy"] body {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+/* Blue-grey header and active navigation item from the old Options screen. */
+html[data-theme="beamng-legacy"] .sidebar-brand {
+  background: #4f7088;
+  border-bottom-color: #446178;
+  color: #ffffff;
+}
+html[data-theme="beamng-legacy"] .sidebar-brand .brand-info h1 { color: #ffffff; }
+html[data-theme="beamng-legacy"] .sidebar-brand .brand-sub { color: #eef5fa; }
+html[data-theme="beamng-legacy"] .sidebar-brand .brand-icon {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+html[data-theme="beamng-legacy"] .sidebar-brand .sidebar-toggle-btn {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #ffffff;
+}
+html[data-theme="beamng-legacy"] .sidebar-brand .sidebar-toggle-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #ffffff;
+  color: #ffffff;
+}
+html[data-theme="beamng-legacy"] .nav-item { color: #3c4751; }
+html[data-theme="beamng-legacy"] .nav-item:hover { background: #e4ebf0; color: var(--text-strong); }
+html[data-theme="beamng-legacy"] .nav-item.active {
+  background: #4f7088;
+  color: #ffffff;
+  border-left-color: #f47b20;
+}
+html[data-theme="beamng-legacy"] .nav-item.active:hover { background: #46657c; color: #ffffff; }
+html[data-theme="beamng-legacy"] .nav-section-title { color: var(--text-dim); }
+html[data-theme="beamng-legacy"] .nav-item:focus-visible { outline-color: var(--focus-outline); }
+html[data-theme="beamng-legacy"] .nav-item.active:focus-visible {
+  outline-color: #ffffff;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+html[data-theme="beamng-legacy"] .sidebar-brand .sidebar-toggle-btn:focus-visible { outline-color: #ffffff; }
+html[data-theme="beamng-legacy"] .nav-badge {
+  background: var(--nav-badge-bg);
+  border-color: #c9d3db;
+  color: #36414b;
+}
+html[data-theme="beamng-legacy"] .nav-item.active .nav-badge {
+  background: rgba(10, 24, 34, 0.3);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+}
+
+/* White panels, thin grey rules, dense uppercase headings. */
+html[data-theme="beamng-legacy"] .card,
+html[data-theme="beamng-legacy"] .stat-card,
+html[data-theme="beamng-legacy"] .status-rail {
+  box-shadow: 0 1px 2px rgba(24, 32, 40, 0.06);
+}
+html[data-theme="beamng-legacy"] .status-rail,
+html[data-theme="beamng-legacy"] .modal-card,
+html[data-theme="beamng-legacy"] .login-card { overflow: hidden; }
+html[data-theme="beamng-legacy"] .modal-card { box-shadow: var(--shadow-modal); }
+html[data-theme="beamng-legacy"] .modal-footer { background: var(--modal-footer-bg); }
+html[data-theme="beamng-legacy"] .card-title {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 12.5px;
+}
+
+html[data-theme="beamng-legacy"] .input-field {
+  background: #ffffff;
+  border-color: var(--border-field);
+  color: var(--text);
+  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+html[data-theme="beamng-legacy"] select.input-field { background-color: #ffffff; }
+html[data-theme="beamng-legacy"] .input-field:hover { border-color: var(--border-field-hover); }
+html[data-theme="beamng-legacy"] .input-field:focus {
+  border-color: var(--rc-accent);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.22);
+}
+html[data-theme="beamng-legacy"] .input-field::placeholder { color: var(--text-dim); }
+html[data-theme="beamng-legacy"] input[type="checkbox"],
+html[data-theme="beamng-legacy"] .custom-check { accent-color: #e86a00; }
+
+html[data-theme="beamng-legacy"] .terminal {
+  background: var(--terminal-bg);
+  border-color: var(--card-border);
+  color: var(--terminal-text);
+}
+html[data-theme="beamng-legacy"] .toast { box-shadow: var(--shadow-toast); }
+html[data-theme="beamng-legacy"] .ev-power-class[data-class="unknown"] { color: #ffffff; }
+html[data-theme="beamng-legacy"] .ev-preset-card.is-active .ev-preset-check { color: var(--preset-active-text); }
+
+/* Login brand mirrors the old blue-grey Options header. */
+html[data-theme="beamng-legacy"] .login-card .brand {
+  background: #4f7088;
+  border-bottom-color: #446178;
+}
+html[data-theme="beamng-legacy"] .login-card .brand-name { color: #ffffff; }
+html[data-theme="beamng-legacy"] .login-card .brand-sub { color: #eef5fa; }
+html[data-theme="beamng-legacy"] .login-card .brand-icon {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+html[data-theme="beamng-legacy"] .login-card .lang-select {
+  background: #ffffff;
+  border-color: #446178;
+  color: #1f2328;
+}
+
+/* Light mobile top bar, dark launcher-style quick navigation strip. */
+html[data-theme="beamng-legacy"] .mobile-topbar {
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom-color: var(--card-border);
+}
+html[data-theme="beamng-legacy"] .mobile-quicknav {
+  background: #22262a;
+  border-top-color: #3a4046;
+}
+html[data-theme="beamng-legacy"] .mobile-quicknav-btn { color: #c8d0d8; }
+html[data-theme="beamng-legacy"] .mobile-quicknav-btn:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+html[data-theme="beamng-legacy"] .mobile-quicknav-btn.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+  border-top-color: #f47b20;
+}
+html[data-theme="beamng-legacy"] .mobile-quicknav-btn[aria-current] { color: #ffffff; }
+html[data-theme="beamng-legacy"] .mobile-quicknav-btn:focus-visible { outline-color: #ffb066; }
+
+html[data-theme="beamng-legacy"] .btn,
+html[data-theme="beamng-legacy"] .filter-btn,
+html[data-theme="beamng-legacy"] .ev-preset-card,
+html[data-theme="beamng-legacy"] .race-preset-card,
+html[data-theme="beamng-legacy"] .p0-calendar-card,
+html[data-theme="beamng-legacy"] .time-preset-card {
+  transition:
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+html[data-theme="beamng-legacy"] .btn:active:not(:disabled),
+html[data-theme="beamng-legacy"] .filter-btn:active:not(:disabled),
+html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="beamng-legacy"] .btn,
+  html[data-theme="beamng-legacy"] .filter-btn,
+  html[data-theme="beamng-legacy"] .input-field,
+  html[data-theme="beamng-legacy"] .ev-preset-card,
+  html[data-theme="beamng-legacy"] .race-preset-card,
+  html[data-theme="beamng-legacy"] .p0-calendar-card,
+  html[data-theme="beamng-legacy"] .time-preset-card {
+    transition: none;
+  }
+  html[data-theme="beamng-legacy"] .btn:active:not(:disabled),
+  html[data-theme="beamng-legacy"] .filter-btn:active:not(:disabled),
+  html[data-theme="beamng-legacy"] .nav-item:active { transform: none; }
+}
+
+/* ==========================================================================
    Radius layer — maps components onto the active theme's radius tokens.
    :where() keeps specificity at zero; graphite and the colour schemes keep
    every radius at 0px, so their geometry is unchanged.

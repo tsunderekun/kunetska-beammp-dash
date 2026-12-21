@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <script data-theme-boot>
     (function () {
-      var allowed = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern'];
+      var allowed = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'beamng-legacy'];
       var theme = 'graphite';
       try {
         var saved = localStorage.getItem('kunetska_theme');
@@ -1736,6 +1736,17 @@
     }
     .ev-check:last-child { margin-bottom: 0; }
     .ev-check input[type="checkbox"] { margin-top: 2px; flex-shrink: 0; }
+    .ev-pool-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .ev-pool-actions .ev-check {
+      align-items: center;
+      margin-bottom: 0;
+    }
+    .ev-pool-actions .ev-check input[type="checkbox"] { margin-top: 0; }
     .ev-inline-row {
       display: flex;
       align-items: center;
@@ -3731,7 +3742,7 @@
         <div class="card">
           <div class="card-title">
             <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано / в пуле <span id="ev-pool-in-pool">—</span>)</span>
-            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <div class="ev-pool-actions">
               <label class="ev-check" style="font-size:11px; color:var(--text-muted);" title="Разрешает сохранить пул без машин. Заезд без машин запускается только после отдельного подтверждения.">
                 <input type="checkbox" id="ev-allow-empty" class="custom-check" onchange="onAllowEmptyChange(this)">
                 <span>Разрешить пустой пул</span>
@@ -4305,6 +4316,7 @@
                 <option value="material" data-i18n="Material You 3">Material You 3</option>
                 <option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>
                 <option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>
+                <option value="beamng-legacy" data-i18n="BeamNG Legacy">BeamNG Legacy</option>
               </select>
             </label>
           </div>
@@ -10048,7 +10060,7 @@
     // Theme selector: persisted in localStorage and applied before first paint
     // by the inline boot script in <head>.
     const THEME_STORAGE_KEY = 'kunetska_theme';
-    const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern'];
+    const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'beamng-legacy'];
     function normalizeTheme(value) {
       const theme = String(value || '').toLowerCase();
       return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';
