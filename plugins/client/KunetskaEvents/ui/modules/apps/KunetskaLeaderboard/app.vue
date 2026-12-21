@@ -63,6 +63,27 @@
       </div>
     </header>
 
+    <!-- Ring format: lap counter, current lap clock and best lap. In-flow under
+         the header, so it never covers the table, abilities or speedometer.
+         Lua pushes KunetskaRing on prepare/GO/laps/finish/stop. -->
+    <div
+      v-if="ringPanelVisible"
+      class="kl-ring"
+      :class="{ 'kl-ring-done': ringFinished }"
+      role="group"
+      :aria-label="ringAriaLabel"
+    >
+      <div class="kl-ring-main">
+        <span class="kl-ring-lap">{{ t(`КРУГ ${ringLap}/${ringTotal}`, `LAP ${ringLap}/${ringTotal}`) }}</span>
+        <span v-if="ringFinished" class="kl-ring-fin">{{ t('ФИНИШ', 'FINISH') }}</span>
+        <span class="kl-ring-time">{{ fmtLapTime(ringTimeValue) }}</span>
+      </div>
+      <div class="kl-ring-best">
+        <span>{{ t('ЛУЧШИЙ КРУГ', 'BEST LAP') }}</span>
+        <span class="kl-ring-best-val">{{ ringBestLap !== null ? fmtLapTime(ringBestLap) : '—' }}</span>
+      </div>
+    </div>
+
     <!-- Fairness reset notice. In-flow and pointer-transparent, so it never
          covers the boost/music/mystery/proposal panels or the intro/result
          overlays, and never blocks game input. -->
@@ -1266,6 +1287,24 @@ const mapVoteChoice = ref(null)
 // no format arrived or the payload was unknown: the header chip stays hidden.
 const raceFormat = ref('')
 
+// Ring format HUD, pushed by Lua through KunetskaRing as
+// { show, lap, total, lap_time, last_lap, best_lap, finished, running }.
+// The HUD owns only the local lap clock; Lua/server own lap and best times.
+const ringVisible = ref(false)
+const ringLap = ref(1)
+const ringTotal = ref(3)
+const ringLastLap = ref(null)
+const ringBestLap = ref(null)
+const ringFinished = ref(false)
+const ringRunning = ref(false)
+const ringNow = ref(0)
+const ringPanelVisible = computed(() => ringVisible.value
+  && (phase.value === 'racing' || phase.value === 'finished'))
+const ringTimeValue = computed(() => ringNow.value)
+const ringAriaLabel = computed(() => t(
+  `Круг ${ringLap.value}/${ringTotal.value}, время круга ${fmtLapTime(ringTimeValue.value)}, лучший круг ${ringBestLap.value !== null ? fmtLapTime(ringBestLap.value) : '—'}`,
+  `Lap ${ringLap.value}/${ringTotal.value}, lap time ${fmtLapTime(ringTimeValue.value)}, best lap ${ringBestLap.value !== null ? fmtLapTime(ringBestLap.value) : '—'}`))
+
 // Fairness reset limit, pushed by Lua through KunetskaFairnessReset as
 // { resets, limit, action }. limit 0 hides the counter; warn/dq also raises a
 // compact notice. The values survive a HUD reload via ke_fairnessResetHudReady.
@@ -1322,6 +1361,8 @@ let fairnessTimer = null
 let readyTimer = null
 let recoverTimer = null
 let abilityTimer = null
+let ringTimer = null
+let ringStartedAt = 0
 let hudKeydownHandler = null
 
 // One HTMLAudioElement for the whole race soundtrack, created here and only
@@ -1367,6 +1408,7 @@ const FORMAT_LABELS = {
   heatfinal: ['ХИТ+ФИНАЛ', 'HEAT+FINAL'],
   drag: ['ДРАГ', 'DRAG'],
   rally: ['РАЛЛИ', 'RALLY'],
+  ring: ['КОЛЬЦО', 'RING'],
   derby: ['ДЕРБИ', 'DERBY'],
   figure8: ['ВОСЬМЁРКА', 'FIGURE 8'],
 }
@@ -1487,6 +1529,11 @@ function applyStandings(data) {
     // The boost panel belongs to a live race; reset it on stop/new prepare
     // even if the last Lua packet was missed.
     if (boostVisible.value || boostCharges.value > 0) resetBoostPanel()
+  }
+  if (phase.value === 'idle') {
+    // The ring panel is tied to a race; Lua also sends show=false on stop,
+    // this is the fallback if that packet is missed.
+    if (ringVisible.value || ringTimer) hideRing()
   }
   if (phase.value !== 'racing') clearRecoverCooldown()
   if (phase.value !== 'racing') {
@@ -2565,6 +2612,97 @@ function applyRaceFormat(payload) {
   raceFormat.value = Object.prototype.hasOwnProperty.call(FORMAT_LABELS, key) ? key : ''
 }
 
+/* ===== Ring format HUD ===== */
+function ringNowSec() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now() / 1000
+  }
+  return Date.now() / 1000
+}
+
+// Lap clock format: m:ss.s (one decimal, like a stopwatch).
+function fmtLapTime(sec) {
+  if (sec === null || sec === undefined || sec === '') return '—'
+  const value = Number(sec)
+  if (!Number.isFinite(value)) return '—'
+  const clamped = Math.max(0, value)
+  const m = Math.floor(clamped / 60)
+  const s = Math.floor(clamped % 60)
+  const tenth = Math.floor((clamped * 10) % 10)
+  return `${m}:${String(s).padStart(2, '0')}.${tenth}`
+}
+
+function clearRingTimer() {
+  if (!ringTimer) return
+  clearInterval(ringTimer)
+  ringTimer = null
+}
+
+function hideRing() {
+  clearRingTimer()
+  ringVisible.value = false
+  ringLap.value = 1
+  ringTotal.value = 3
+  ringLastLap.value = null
+  ringBestLap.value = null
+  ringFinished.value = false
+  ringRunning.value = false
+  ringNow.value = 0
+  ringStartedAt = 0
+}
+
+function startRingTimer() {
+  if (ringTimer) return
+  ringTimer = setInterval(() => {
+    if (!ringVisible.value || !ringRunning.value || ringFinished.value) return
+    ringNow.value = Math.max(0, ringNowSec() - ringStartedAt)
+  }, 100)
+}
+
+function ringLapValue(value) {
+  if (value === null || value === undefined || value === '') return null
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return null
+  return n
+}
+
+function applyRing(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideRing()
+    return
+  }
+  const total = Math.max(2, Math.min(5, Math.round(toNumber(payload.total, 3))))
+  const lap = Math.max(1, Math.min(total, Math.round(toNumber(payload.lap, 1))))
+  const finished = payload.finished === true
+  const running = payload.running === undefined ? !finished : payload.running === true
+  ringVisible.value = true
+  ringTotal.value = total
+  ringLap.value = lap
+  ringFinished.value = finished
+  ringLastLap.value = ringLapValue(payload.last_lap)
+  ringBestLap.value = ringLapValue(payload.best_lap)
+  ringRunning.value = running && !finished
+  if (finished) {
+    // Final lap: freeze the clock on the lap time Lua submitted.
+    const finalTime = Math.max(0, toNumber(payload.lap_time, ringLastLap.value ?? 0))
+    ringNow.value = finalTime
+    ringStartedAt = 0
+    clearRingTimer()
+    return
+  }
+  if (ringRunning.value) {
+    // New lap or GO: restart the local stopwatch; last_lap/best_lap stay.
+    ringStartedAt = ringNowSec()
+    ringNow.value = Math.max(0, toNumber(payload.lap_time, 0))
+    startRingTimer()
+  } else {
+    // Prepare/countdown: panel hidden by ringPanelVisible, clock at zero.
+    clearRingTimer()
+    ringStartedAt = 0
+    ringNow.value = 0
+  }
+}
+
 /* ===== Fairness reset limit ===== */
 // Payload from Lua: { resets, limit, action }. action is "warn" (near the
 // limit) or "dq" (limit exceeded). limit 0 disables the rule and hides both
@@ -2982,6 +3120,7 @@ onMounted(() => {
   events.on('KunetskaMapVote', applyMapVote)
   events.on('KunetskaAbilities', applyAbilities)
   events.on('KunetskaRaceFormat', applyRaceFormat)
+  events.on('KunetskaRing', applyRing)
   events.on('KunetskaFairnessReset', applyFairnessReset)
   events.on('KunetskaFairnessViolation', applyFairnessViolation)
   events.on('KunetskaReadyCheck', applyReadyCheck)
@@ -3057,6 +3196,7 @@ onUnmounted(() => {
   events.off('KunetskaMapVote', applyMapVote)
   events.off('KunetskaAbilities', applyAbilities)
   events.off('KunetskaRaceFormat', applyRaceFormat)
+  events.off('KunetskaRing', applyRing)
   events.off('KunetskaFairnessReset', applyFairnessReset)
   events.off('KunetskaFairnessViolation', applyFairnessViolation)
   events.off('KunetskaReadyCheck', applyReadyCheck)
@@ -3090,6 +3230,8 @@ onUnmounted(() => {
   clearRecoverTimer()
   // Ability slots and their cooldown interval go with the HUD instance.
   hideAbilities()
+  // Ring lap clock interval and panel state go with the HUD instance.
+  hideRing()
   if (tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -3247,6 +3389,87 @@ onUnmounted(() => {
 .klf-fade-enter-from,
 .klf-fade-leave-to {
   opacity: 0;
+}
+
+/* ===== Ring format: lap, current lap clock and best lap ===== */
+/* In-flow under the header, pointer-transparent. The root's kl-zoom-* scales
+   it together with the panel, and --kl-hud-opacity fades only the background. */
+.kl-ring {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  margin-top: 0.25rem;
+  padding: 0.24rem 0.38rem;
+  border-left: 3px solid #ff9b3d;
+  border-radius: 3px;
+  background: rgb(40 24 8 / calc(0.62 * var(--kl-hud-opacity, 1)));
+  pointer-events: none;
+}
+
+.kl-ring-done {
+  border-left-color: #4be38a;
+  background: rgb(10 34 20 / calc(0.66 * var(--kl-hud-opacity, 1)));
+}
+
+.kl-ring-main {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.kl-ring-lap {
+  flex: 0 0 auto;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: #ffb066;
+  white-space: nowrap;
+}
+
+.kl-ring-done .kl-ring-lap {
+  color: #8ff0b4;
+}
+
+.kl-ring-fin {
+  flex: 0 0 auto;
+  padding: 0 0.22rem;
+  border: 1px solid rgba(75, 227, 138, 0.5);
+  border-radius: 3px;
+  background: rgba(75, 227, 138, 0.14);
+  color: #8ff0b4;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.kl-ring-time {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.kl-ring-best {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.62);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kl-ring-best-val {
+  color: #ffd46a;
+  font-weight: 700;
 }
 
 .kl-elapsed {
@@ -4934,6 +5157,23 @@ onUnmounted(() => {
 
 .kl-compact .kl-elapsed {
   font-size: 0.92rem;
+}
+
+.kl-compact .kl-ring {
+  margin-top: 0.15rem;
+  padding: 0.15rem 0.25rem;
+}
+
+.kl-compact .kl-ring-lap {
+  font-size: 0.6rem;
+}
+
+.kl-compact .kl-ring-time {
+  font-size: 0.85rem;
+}
+
+.kl-compact .kl-ring-best {
+  font-size: 0.6rem;
 }
 
 .kl-compact .kl-table {

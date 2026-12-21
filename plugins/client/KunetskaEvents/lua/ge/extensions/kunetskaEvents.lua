@@ -4398,6 +4398,32 @@ function ke_uiSetMarkers(value)
 end
 M.ke_uiSetMarkers = ke_uiSetMarkers
 
+-- Ring format HUD state: { show, lap, total, lap_time, last_lap, best_lap,
+-- finished, running }. `running` tells the HUD whether the local lap clock
+-- ticks (false during the countdown), `lap_time` is frozen on the final lap.
+M._emitRingHud = function(payload)
+    local data = payload or { show = false }
+    if data.show == nil then data.show = true end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRing", data)
+        end
+    end)
+end
+
+M._ringHudPayload = function(lap, total, lapTime, lastLap, bestLap, finished, running)
+    return {
+        show = true,
+        lap = lap,
+        total = total,
+        lap_time = lapTime or 0,
+        last_lap = lastLap,
+        best_lap = bestLap,
+        finished = finished == true,
+        running = running == true,
+    }
+end
+
 
 clearMarkers = function()
     if M._markerClear then M._markerClear() end
@@ -4409,6 +4435,10 @@ clearMarkers = function()
     M._ringActive = false
     M._ringLap = 1
     M._ringCooldown = 0
+    M._ringLapStart = nil
+    M._ringLastLap = nil
+    M._ringBestLap = nil
+    if M._emitRingHud then M._emitRingHud({ show = false }) end
     racePath.route = nil
     racePath.len = 0
     racePath.startPos = nil
@@ -6191,8 +6221,10 @@ local function onPrepare(rawData)
         end
         if ringMode then
             showMsg(L("Кольцо! Кругов: ", "Ring! Laps: ") .. tostring(ringLaps) .. " | " .. repTxt, 5)
+            M._emitRingHud(M._ringHudPayload(1, ringLaps, 0, nil, nil, false, false))
         else
             showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
+            M._emitRingHud({ show = false })
         end
         queueLeaderboardHud(true)
     else
@@ -6232,6 +6264,12 @@ local function onCountdown(val)
         updateActiveGpsTarget()
         if M._botGo then M._botGo() end
         if M._ringActive then
+            local ringTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
+            local ringLapNow = math.max(1, math.min(ringTotal, math.floor(tonumber(M._ringLap) or 1)))
+            M._ringLapStart = os.clock()
+            M._ringLastLap = nil
+            M._ringBestLap = nil
+            M._emitRingHud(M._ringHudPayload(ringLapNow, ringTotal, 0, nil, nil, false, true))
             showMsg(L("ПОГНАЛИ! Кольцо: " .. tostring(M._ringLaps or 3) .. " кр., чекпоинты по кругу!",
                 "GO! Ring: " .. tostring(M._ringLaps or 3) .. " laps, checkpoints around the loop!"), 4)
         elseif checkpointsEnabled then
@@ -7306,6 +7344,14 @@ function M.onUpdate(dt)
             and not localFinished and (M._ringCooldown or 0) <= 0 then
             local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
             local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
+            local lapClock = os.clock()
+            local lapTime = math.max(0, lapClock - (M._ringLapStart or lapClock))
+            local bestLap = lapTime
+            if M._ringBestLap and M._ringBestLap > 0 then
+                bestLap = math.min(M._ringBestLap, lapTime)
+            end
+            M._ringLastLap = lapTime
+            M._ringBestLap = bestLap
             M._ringCooldown = 3
             local ringPayload = tostring(lapNow) .. "|" .. tostring(lapsTotal)
             if lapNow < lapsTotal then
@@ -7313,7 +7359,8 @@ function M.onUpdate(dt)
                     TriggerServerEvent("ke_lap", ringPayload)
                 end
                 M._ringLap = lapNow + 1
-                M._ringLastLap = os.clock()
+                M._ringLapStart = lapClock
+                M._emitRingHud(M._ringHudPayload(lapNow + 1, lapsTotal, 0, lapTime, bestLap, false, true))
                 currentCpIdx = 1
                 M._cutReported = nil
                 M._finishLockToastAt = nil
@@ -7340,6 +7387,8 @@ function M.onUpdate(dt)
                 finishFreeze = true
                 M._finishFreezeUntil = os.clock() + 20
                 setVehicleFreeze(true)
+                -- clearMarkers hid the ring panel; show the frozen final lap.
+                M._emitRingHud(M._ringHudPayload(lapsTotal, lapsTotal, lapTime, lapTime, bestLap, true, false))
                 playEventSound("finish")
                 showMsg(L("ФИНИШ!", "FINISH!"), 5)
                 pushRaceResult(true)
