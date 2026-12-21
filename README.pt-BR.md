@@ -6,7 +6,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.1.78` — correções de revisão P0/P1/P2 para segurança da configuração, instalador, teleportes de reparo, chegada/resultados, modos, HUD/UI e documentação. Mudanças e atualização: [docs/en/releases/v1.1.78.md](docs/en/releases/v1.1.78.md).
+Versão atual: `v1.1.79` — cauda de baixa prioridade da revisão: limpeza de segredos de notificações, polling em aba oculta, fontes offline, Waitress, paridade de locales, polimento do chat Lua. Mudanças e atualização: [docs/en/releases/v1.1.79.md](docs/en/releases/v1.1.79.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +39,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.1.78](docs/en/releases/v1.1.78.md) | Correções P0-P2: configuração, resultados, modos, UI, docs |
+| [Release v1.1.79](docs/en/releases/v1.1.79.md) | Cauda de baixa prioridade: notificações, polling, locales, chat |
 
 ## Importante
 
