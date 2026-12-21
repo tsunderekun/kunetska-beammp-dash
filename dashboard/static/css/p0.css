@@ -1317,6 +1317,28 @@
 }
 .p0-calendar-field-disabled { opacity: 0.6; }
 .p0-calendar-field-disabled .input-field { cursor: not-allowed; }
+.p0-calendar-auto-start-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--rc-text-secondary);
+  font-size: var(--rc-fs-13);
+  line-height: var(--rc-lh-normal);
+  cursor: pointer;
+}
+.p0-calendar-auto-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--rc-border-subtle);
+  background: var(--rc-ok-soft);
+  color: var(--rc-ok);
+  font-family: var(--rc-font-mono);
+  font-size: 10px;
+  font-weight: var(--rc-fw-semibold);
+  letter-spacing: var(--rc-tracking-wider);
+  text-transform: uppercase;
+}
 .p0-calendar-submit {
   width: 100%;
   min-height: var(--rc-control-height);

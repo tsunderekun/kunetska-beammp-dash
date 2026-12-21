@@ -1077,5 +1077,11 @@
   "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — natychmiastowe DNF; Wyłączone — tylko ręczne /dnf.",
   "Кольцо": "Pierścień",
   "Круги (кольцо)": "Okrążenia (pierścień)",
-  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Dla formatu Pierścień: start i meta w jednym punkcie, 2–5 okrążeń przez checkpointy."
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Dla formatu Pierścień: start i meta w jednym punkcie, 2–5 okrążeń przez checkpointy.",
+  "Запускать автоматически при ≥2 игроках": "Uruchamiaj automatycznie od 2 graczy",
+  "Авто": "Auto",
+  "Авто-старт: вкл": "Auto-start: wł.",
+  "Авто-старт: выкл": "Auto-start: wył.",
+  "Авто-старт включён.": "Auto-start włączony.",
+  "Авто-старт выключен.": "Auto-start wyłączony."
 }

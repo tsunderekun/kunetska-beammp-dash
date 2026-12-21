@@ -473,6 +473,7 @@ def _init_db(db_path):
               starts_at INTEGER NOT NULL, preset_id INTEGER, format TEXT NOT NULL,
               kind TEXT NOT NULL DEFAULT 'race', description TEXT NOT NULL DEFAULT '',
               status TEXT NOT NULL DEFAULT 'pending', announce_min INTEGER NOT NULL DEFAULT 0,
+              auto_start INTEGER NOT NULL DEFAULT 0,
               created_at INTEGER NOT NULL, created_by TEXT NOT NULL,
               started_at INTEGER, ends_at INTEGER, error TEXT
             );
@@ -505,6 +506,8 @@ def _init_db(db_path):
             conn.execute("ALTER TABLE race_events ADD COLUMN description TEXT NOT NULL DEFAULT ''")
         if 'ends_at' not in event_cols:
             conn.execute("ALTER TABLE race_events ADD COLUMN ends_at INTEGER")
+        if 'auto_start' not in event_cols:
+            conn.execute("ALTER TABLE race_events ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0")
 
 
 def _setting(conn, key, default=None):
@@ -1283,7 +1286,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                        process_state=None, snapshots_dir=None, start_background=True,
                        start_event_action=None, send_events_cmd=None, events_state_path=None,
                        announce_event=None, notify_emit=None, events_path=None,
-                       restart_scheduler=None):
+                       restart_scheduler=None, online_count=None):
     global _RBAC_DB_PATH
     dashboard_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.environ.get('KUNETSKA_DB_PATH', os.path.join(dashboard_dir, 'data', 'kunetska.db'))
@@ -2427,6 +2430,22 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
     })
 
+    def calendar_online_count():
+        """Fresh online player count for opt-in calendar auto-start.
+
+        Unknown or unusable data counts as zero so the event waits instead of
+        starting on a stale players snapshot.
+        """
+        if online_count is None:
+            return 0
+        try:
+            value = online_count()
+        except Exception:
+            return 0
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return 0
+        return value
+
     def calendar_phase():
         try:
             with open(events_state_path, 'r', encoding='utf-8') as source:
@@ -2586,7 +2605,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                              (str(result.get('error', 'Race start failed'))[:300], event['id']))
             _audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
                    {'id': event['id'], 'result': 'started' if status < 400 else 'error',
-                    'action': result.get('action'), 'error': result.get('error')})
+                    'action': result.get('action'), 'error': result.get('error'),
+                    'auto': bool(event.get('auto_start'))})
         return result, status
 
     @app.get('/api/p0/presets')
@@ -2766,6 +2786,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         description = item.get('description')
         item['description'] = description if isinstance(description, str) else ''
         item['ends_at'] = int(item['ends_at']) if item.get('ends_at') is not None else None
+        item['auto_start'] = bool(int(item.get('auto_start') or 0))
         return item
 
     def _calendar_time(value):
@@ -2810,9 +2831,20 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             raise ValueError('description must be a string')
         else:
             description = re.sub(r'\s+', ' ', raw_description).strip()
+        raw_auto_start = data.get('auto_start', False)
+        if isinstance(raw_auto_start, bool):
+            auto_start = raw_auto_start
+        elif isinstance(raw_auto_start, int) and raw_auto_start in (0, 1):
+            auto_start = bool(raw_auto_start)
+        else:
+            raise ValueError('auto_start must be a boolean')
         announce_min = _number(data.get('announce_min', 0), None, True)
         if not isinstance(kind, str) or kind not in _CALENDAR_KINDS:
             raise ValueError('kind must be one of: ' + ', '.join(_CALENDAR_KINDS))
+        if kind != 'race':
+            # Auto-start is a race-only option; informational events ignore it
+            # the same way they already ignore preset_id and format.
+            auto_start = False
         if not title or len(title) > 120:
             raise ValueError('title must be 1–120 characters')
         if starts_at is None or starts_at <= 0:
@@ -2853,15 +2885,15 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         now = int(time.time())
         with _DB_LOCK, _connect(db_path) as conn:
             cursor = conn.execute('''INSERT INTO race_events
-                (title,starts_at,ends_at,preset_id,format,kind,description,status,announce_min,created_at,created_by)
-                VALUES(?,?,?,?,?,?,?,'pending',?,?,?)''',
+                (title,starts_at,ends_at,preset_id,format,kind,description,status,announce_min,auto_start,created_at,created_by)
+                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?)''',
                 (title, starts_at, ends_at, preset_id, event_format, kind, description,
-                 announce_min, now, session['user']))
+                 announce_min, 1 if auto_start else 0, now, session['user']))
             event_id = cursor.lastrowid
             row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
             _audit(conn, session['user'], 'calendar.create', {'id': event_id, 'preset_id': preset_id,
                 'format': event_format, 'kind': kind, 'description': description,
-                'starts_at': starts_at, 'ends_at': ends_at})
+                'starts_at': starts_at, 'ends_at': ends_at, 'auto_start': auto_start})
         return jsonify({'success': True, 'event': calendar_record(row)}), 201
 
     @app.delete('/api/p0/calendar/<int:event_id>')
@@ -2872,7 +2904,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             if not row:
                 return _response_error('Calendar event not found', 404)
             conn.execute('DELETE FROM race_events WHERE id=?', (event_id,))
-            conn.execute('DELETE FROM settings WHERE key=?', ('calendar_announced:' + str(event_id),))
+            conn.execute('DELETE FROM settings WHERE key IN (?,?)',
+                         ('calendar_announced:' + str(event_id), 'calendar_wait_players:' + str(event_id)))
             _audit(conn, session['user'], 'calendar.delete', {'id': event_id, 'title': row['title']})
         return jsonify({'success': True, 'id': event_id})
 
@@ -2886,9 +2919,40 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             if row['status'] != 'pending':
                 return _response_error('Only pending calendar events can be cancelled', 409)
             conn.execute("UPDATE race_events SET status='cancelled',error=NULL WHERE id=?", (event_id,))
-            conn.execute('DELETE FROM settings WHERE key=?', ('calendar_announced:' + str(event_id),))
+            conn.execute('DELETE FROM settings WHERE key IN (?,?)',
+                         ('calendar_announced:' + str(event_id), 'calendar_wait_players:' + str(event_id)))
             _audit(conn, session['user'], 'calendar.cancel', {'id': event_id})
         return jsonify({'success': True, 'id': event_id, 'status': 'cancelled'})
+
+    @app.post('/api/p0/calendar/<int:event_id>/auto-start')
+    @p0_endpoint(mutate=True)
+    def p0_calendar_auto_start(event_id):
+        data = _json_body()
+        if 'auto_start' not in data:
+            raise ValueError('auto_start is required')
+        raw = data.get('auto_start')
+        if isinstance(raw, bool):
+            auto_start = raw
+        elif isinstance(raw, int) and raw in (0, 1):
+            auto_start = bool(raw)
+        else:
+            raise ValueError('auto_start must be a boolean')
+        with _DB_LOCK, _connect(db_path) as conn:
+            row = conn.execute('SELECT status,kind FROM race_events WHERE id=?', (event_id,)).fetchone()
+            if not row:
+                return _response_error('Calendar event not found', 404)
+            if (row['kind'] or 'race') != 'race':
+                return _response_error('Auto-start is only available for race events', 409)
+            if row['status'] != 'pending':
+                return _response_error('Only pending calendar events can be changed', 409)
+            conn.execute('UPDATE race_events SET auto_start=? WHERE id=?',
+                         (1 if auto_start else 0, event_id))
+            if auto_start:
+                conn.execute('DELETE FROM settings WHERE key=?',
+                             ('calendar_wait_players:' + str(event_id),))
+            _audit(conn, session['user'], 'calendar.auto_start',
+                   {'id': event_id, 'auto_start': auto_start})
+        return jsonify({'success': True, 'id': event_id, 'auto_start': auto_start})
 
     @app.post('/api/p0/calendar/<int:event_id>/finish')
     @p0_endpoint(mutate=True)
@@ -2992,6 +3056,18 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                                      ('Server busy at scheduled start (phase: %s)' % (phase or 'unknown'), event_id))
                         _audit(conn, 'scheduler', 'calendar.missed', {'id': event_id, 'phase': phase})
                     break
+                if event.get('auto_start'):
+                    online = calendar_online_count()
+                    if online < 2:
+                        # Opt-in auto-start waits for enough players instead of
+                        # expiring; audit the wait once per event, not per tick.
+                        wait_key = 'calendar_wait_players:' + str(event_id)
+                        with _DB_LOCK, _connect(db_path) as conn:
+                            if _setting(conn, wait_key) != '1':
+                                _set_setting(conn, wait_key, '1')
+                                _audit(conn, 'scheduler', 'calendar.wait_players',
+                                       {'id': event_id, 'online': online, 'min': 2})
+                        continue
                 if calendar_start_is_pending(now):
                     break
                 calendar_start_event(event, 'scheduler', 'scheduler')

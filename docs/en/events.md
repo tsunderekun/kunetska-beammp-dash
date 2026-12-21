@@ -22,6 +22,8 @@ A rule set together with the selected car pool, classes, power and transmissions
 
 The event calendar is a separate dashboard tab. It can schedule races (by scenario or format), free roam and custom events with a description, a start time and an optional end time; each event has an announcement lead time. A race starts the race at the scheduled time, while free roam and custom events are only marked started and announced in chat, regardless of the server phase. While a race event has not ended, it can be launched again with "Launch another race"; any started event can be finished manually with "Finish", and events finish automatically at their end time.
 
+A race event has an opt-in "Auto-start with 2+ players" flag (`auto_start`, off by default). With it the scheduler starts the race at the scheduled time when the server phase is `idle` or `finished` and the fresh `players.json` snapshot has at least two players. While fewer than two players are online or the snapshot is stale, the event stays `pending` and waits, writing `calendar.wait_players` to the audit once; later it starts without a manual run. If the server is busy in another phase at the scheduled time, the event becomes `missed` as before. The flag is toggled on a pending event from its card (`POST /api/p0/calendar/<id>/auto-start`); free roam and custom events ignore auto-start.
+
 ## Race formats
 
 The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.

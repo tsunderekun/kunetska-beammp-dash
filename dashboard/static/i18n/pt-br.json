@@ -1077,5 +1077,11 @@
   "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF imediato; Desligado — apenas /dnf manual.",
   "Кольцо": "Anel",
   "Круги (кольцо)": "Voltas (anel)",
-  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Para o formato Anel: largada e chegada no mesmo ponto, 2–5 voltas por checkpoints."
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Para o formato Anel: largada e chegada no mesmo ponto, 2–5 voltas por checkpoints.",
+  "Запускать автоматически при ≥2 игроках": "Iniciar automaticamente com 2 ou mais jogadores",
+  "Авто": "Auto",
+  "Авто-старт: вкл": "Início automático: ligado",
+  "Авто-старт: выкл": "Início automático: desligado",
+  "Авто-старт включён.": "Início automático ativado.",
+  "Авто-старт выключен.": "Início automático desativado."
 }

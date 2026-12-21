@@ -50,7 +50,7 @@ Postponed until a confirmed prototype: ghosting, blue flags and auto-DQ for cont
 ## P2 — later
 
 - [x] **"Race now".** A "preset + start" button with a phase check.
-- [x] **Event calendar.** SQLite table, scheduler, chat announcement, missed/error events.
+- [x] **Event calendar.** SQLite table, scheduler, chat announcement, missed/error events. Opt-in race auto-start per event with 2+ players online.
 - [x] **Analytics v1.** Sessions, 7/30 retention, incidents per race, win rate, formats, leaders, clean races. Without new tables and instrumentation.
 - [x] **Incident timeline.** Time, `race_id`, player, kind, details. Without video.
 - [x] **Interface languages.** English is the default; RU, DE, ES, PT-BR, FR and PL are selectable on the login page and in the panel. The choice is saved. User data, chat, logs and server text are not translated.

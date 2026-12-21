@@ -1077,5 +1077,11 @@
   "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF immediately; Off — manual /dnf only.",
   "Кольцо": "Ring",
   "Круги (кольцо)": "Laps (ring)",
-  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "For the Ring format: start and finish share one point, 2–5 laps through checkpoints."
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "For the Ring format: start and finish share one point, 2–5 laps through checkpoints.",
+  "Запускать автоматически при ≥2 игроках": "Auto-start with 2+ players",
+  "Авто": "Auto",
+  "Авто-старт: вкл": "Auto-start: on",
+  "Авто-старт: выкл": "Auto-start: off",
+  "Авто-старт включён.": "Auto-start enabled.",
+  "Авто-старт выключен.": "Auto-start disabled."
 }

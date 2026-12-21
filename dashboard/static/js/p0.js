@@ -1782,6 +1782,11 @@
     var kind = p0CalendarKindValue();
     var raceFields = $('p0-calendar-race-fields');
     if (raceFields) raceFields.hidden = kind !== 'race';
+    var autoStart = $('p0-calendar-auto-start');
+    if (autoStart) {
+      autoStart.disabled = kind !== 'race';
+      if (kind !== 'race') autoStart.checked = false;
+    }
     var title = $('p0-calendar-title');
     if (title) {
       title.placeholder = kind === 'free_roam' ? p0T('Свободная езда')
@@ -1891,6 +1896,11 @@
         (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(runLabel) + '</button>';
       actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-cancel" data-id="' + id + '"' +
         (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
+      if (kind === 'race') {
+        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-auto-start" data-id="' + id + '"' +
+          (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' +
+          p0Esc(p0T(item.auto_start ? 'Авто-старт: вкл' : 'Авто-старт: выкл')) + '</button>';
+      }
     } else if (status === 'started') {
       var endedByTime = !!(endParts && Date.now() >= endParts.ms);
       if (kind === 'race' && !endedByTime) {
@@ -1914,6 +1924,8 @@
         '</div>' +
         '<div class="p0-calendar-meta">' +
           '<span class="p0-calendar-status" data-status="' + p0Esc(status) + '">' + p0Esc(p0CalendarStatusLabel(status)) + '</span>' +
+          (status === 'pending' && kind === 'race' && item.auto_start
+            ? '<span class="p0-calendar-auto-badge">' + p0Esc(p0T('Авто')) + '</span>' : '') +
           metaParts.map(function (part) { return '<span class="p0-calendar-meta-item">' + p0Esc(part) + '</span>'; }).join('') +
         '</div>' +
         description + errorHtml +
@@ -1977,6 +1989,7 @@
     var titleEl = $('p0-calendar-title');
     var descriptionEl = $('p0-calendar-description');
     var announceEl = $('p0-calendar-announce');
+    var autoStartEl = $('p0-calendar-auto-start');
     var presetId = kind === 'race' && preset && preset.value ? Number(preset.value) : null;
     var eventFormat = kind === 'race' && !presetId ? ((format && format.value) || 'sprint') : null;
     var startsDate = starts && starts.value ? new Date(starts.value) : null;
@@ -1991,6 +2004,7 @@
       ends_at: endsIso,
       description: (descriptionEl && descriptionEl.value ? descriptionEl.value : '').trim(),
       announce_min: p0Num(announceEl && announceEl.value, 0),
+      auto_start: !!(kind === 'race' && autoStartEl && autoStartEl.checked),
       preset_id: presetId,
       format: eventFormat
     };
@@ -2005,6 +2019,7 @@
       return p0Api('/api/p0/calendar', p0JsonBody(payload)).then(function () {
         if (form) form.reset();
         if (ends) ends.value = '';
+        if (autoStartEl) autoStartEl.checked = false;
         var announce = $('p0-calendar-announce');
         if (announce) announce.value = '10';
         p0CalendarKindChanged();
@@ -2051,6 +2066,22 @@
           return p0LoadCalendar();
         }).catch(function (err) { p0Fail('p0-calendar-note', err, 'Календарь', true); });
       });
+    });
+  }
+
+  function p0CalendarToggleAutoStart(id, button) {
+    if (!p0Can('operator')) return;
+    var item = state.calendar.find(function (row) { return String(row.id) === String(id); });
+    if (!item || p0CalendarEventKind(item) !== 'race' || String(item.status || 'pending') !== 'pending') return;
+    var next = !item.auto_start;
+    return p0Busy(button, function () {
+      return p0Api('/api/p0/calendar/' + encodeURIComponent(id) + '/auto-start',
+        p0JsonBody({ auto_start: next })).then(function () {
+        var note = p0T(next ? 'Авто-старт включён.' : 'Авто-старт выключен.');
+        p0Toast(note, 'success');
+        p0SetNote('p0-calendar-note', note, 'ok');
+        return p0LoadCalendar();
+      }).catch(function (err) { p0Fail('p0-calendar-note', err, 'Календарь', true); });
     });
   }
 
@@ -4227,6 +4258,8 @@
         p0CalendarAction('cancel', el.getAttribute('data-id'), el);
       } else if (action === 'calendar-finish') {
         p0CalendarAction('finish', el.getAttribute('data-id'), el);
+      } else if (action === 'calendar-auto-start') {
+        p0CalendarToggleAutoStart(el.getAttribute('data-id'), el);
       } else if (action === 'calendar-delete') {
         p0CalendarAction('delete', el.getAttribute('data-id'), el);
       } else if (action === 'preset-apply') {

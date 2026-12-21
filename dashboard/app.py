@@ -5419,6 +5419,12 @@ def _fresh_online_ids():
     return {str(p['id']) for p in players}
 
 
+def _fresh_online_count():
+    """Online player count from a fresh players snapshot, or None when stale."""
+    ids = _fresh_online_ids()
+    return None if ids is None else len(ids)
+
+
 def clear_events_finish():
     """Forget the saved race finish and tell the running plugin too.
 
@@ -6552,7 +6558,8 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     events_state_path=EVENTS_STATE_PATH,
                     events_path=EVENTS_NDJSON,
                     restart_scheduler=_scheduled_restart_snapshot,
-                    announce_event=announce_calendar_event, notify_emit=notifier.emit)
+                    announce_event=announce_calendar_event, notify_emit=notifier.emit,
+                    online_count=_fresh_online_count)
 
 try:
     from .moderation import register_moderation_routes

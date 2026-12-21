@@ -66,9 +66,11 @@ The "Events" tab starts races and derbies, selects participants, and configures 
 
 The event calendar lives in its own "Calendar" tab. There you can schedule a race by scenario or format, free roam, or a custom event with a description, start time, optional end time and announcement time. Events are shown as cards under "Upcoming" and "Past"; a race starts the race, while free roam and custom events are just marked started and announced in chat without interrupting an active race. While a race event has not ended, its card has a "Launch another race" button; any started event can be marked "Finish" (moving to "Completed"), and an event is finished automatically when its end time arrives.
 
+A race event has an "Auto-start with 2+ players" checkbox (unchecked by default). A pending event's flag is toggled with the "Auto-start: on/off" button on its card; an enabled auto-start is marked with the "Auto" badge. Auto-start fires only with a fresh `players.json` showing two or more players, waits until enough players are online, and never starts over a busy server phase.
+
 Presets save the current rule set and let you apply it or start it right away. Presets live in SQLite and go through the same checks as a normal pool save.
 
-The "Race now" button applies the selected preset and immediately queues the race. The calendar stores future events: time, preset, announcement, status `pending` / `started` / `missed` / `error`. The scheduler checks the calendar every 30 seconds and does not start a second race over an active one.
+The "Race now" button applies the selected preset and immediately queues the race. The calendar stores future events: time, preset, announcement, `auto_start` flag, status `pending` / `started` / `missed` / `error`. The scheduler checks the calendar every 30 seconds and does not start a second race over an active one. Race auto-start is opt-in per event and requires two or more players online: while fewer players are present, the event stays `pending` instead of becoming `missed`, and the wait is recorded once as `calendar.wait_players`. A busy phase at the scheduled time still marks the event `missed`.
 
 The rules set a reset limit: `0` disables the rule, `1–5` is the allowed count, the default is `2`. After exceeding it the player is disqualified. The rule is described in [contracts/fairness-reset.md](../contracts/fairness-reset.md).
 
