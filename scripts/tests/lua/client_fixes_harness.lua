@@ -176,7 +176,7 @@ local function tick(dt)
   M.onUpdate(dt or 0.1)
 end
 
-local function prepareRace()
+local function prepareRace(repairMode, repairFlag)
   pcall(M.ke_stop, "")
   objects = {}
   mapData.nodes = {}
@@ -206,10 +206,23 @@ local function prepareRace()
   guiEvents = {}
   lastSafeTeleport = nil
   vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
-  -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints
-  local ok, err = pcall(M.ke_prepare,
-    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|penalty|off|0|0")
+  -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints[|repairMode]
+  local flag = repairFlag ~= nil and tostring(repairFlag) or "0"
+  local payload = "covet|base|1|Covet|0|1000|0|15|" .. flag
+    .. "|race|1|0|0|0|0|1|0|1|penalty|off|0|0"
+  if repairMode ~= nil then payload = payload .. "|" .. tostring(repairMode) end
+  local ok, err = pcall(M.ke_prepare, payload)
   return ok, err
+end
+
+local function lastGuiMessage()
+  for i = #guiEvents, 1, -1 do
+    local ev = guiEvents[i]
+    if ev.name == "Message" then
+      return tostring(ev.payload and ev.payload.msg or "")
+    end
+  end
+  return ""
 end
 
 local function warmSpeed(mps)
@@ -440,6 +453,118 @@ report("bot_halts_and_clears_on_end_mission",
     .. " mine=" .. tostring(next(M._bots.mine)))
 M._bots.mine = {}
 M._bots.proxies = {}
+
+-- 7. Powerup claim tokens: ke_powerup_granted id is forwarded as the
+-- single-use token in ke_powerup; local effects work without a token.
+local tokenPrepOk = prepareRace()
+M.ke_countdown("GO")
+sent = {}
+toasts = {}
+M.ke_powerup_granted("7|time_bonus")
+local tokenData = lastSentData("ke_powerup")
+report("powerup_granted_token_forwarded",
+  tokenPrepOk and tokenData == "time_bonus|7" and countSent("ke_powerup") == 1,
+  "prep=" .. tostring(tokenPrepOk) .. " data=" .. tostring(tokenData)
+    .. " n=" .. tostring(countSent("ke_powerup")))
+
+sent = {}
+M.ke_powerup_granted("8|swap_car")
+local swapTokenData = lastSentData("ke_powerup")
+M.ke_powerup_granted("9|shield")
+local shieldTokenData = lastSentData("ke_powerup")
+M.ke_powerup_granted("10|target_overheat")
+local targetTokenData = lastSentData("ke_powerup")
+report("powerup_tokens_forwarded_all_branches",
+  swapTokenData == "swap_car|8" and shieldTokenData == "shield|9"
+    and targetTokenData == "target_overheat|10",
+  "swap=" .. tostring(swapTokenData) .. " shield=" .. tostring(shieldTokenData)
+    .. " target=" .. tostring(targetTokenData))
+
+sent = {}
+M.ke_powerup_granted("|boost")
+report("legacy_grant_without_token_local_boost",
+  countSent("ke_powerup") == 0 and #sent == 0,
+  "ke_powerup=" .. tostring(countSent("ke_powerup")) .. " sent=" .. tostring(#sent))
+
+-- 8. Mystery keeps its claim token until the deferred effect resolves, and
+-- sends the effect kind with that token; clear/stop drops the token.
+local oldMysteryDraw, oldMysterySound, oldMysteryMark =
+  M._mysteryDraw, M._playMysterySound, M._markMysteryUsed
+M._mysteryDraw = function() return "time_bonus" end
+M._playMysterySound = function() return true end
+M._markMysteryUsed = function() end
+sent = {}
+M.ke_powerup_granted("42|mystery")
+local mysteryTokenSaved = M._mysteryToken == "42"
+local mysteryPending = M._mysteryAt ~= nil and M._mysteryEffect == "time_bonus"
+local mysteryNoEarlySend = countSent("ke_powerup") == 0
+tick(5.2)
+local mysteryLateData = lastSentData("ke_powerup")
+report("mystery_token_deferred_effect",
+  mysteryTokenSaved and mysteryPending and mysteryNoEarlySend
+    and mysteryLateData == "time_bonus|42" and M._mysteryToken == nil,
+  "saved=" .. tostring(mysteryTokenSaved) .. " pending=" .. tostring(mysteryPending)
+    .. " early=" .. tostring(mysteryNoEarlySend) .. " late=" .. tostring(mysteryLateData))
+
+sent = {}
+M.ke_powerup_granted("43|mystery")
+local mysteryTokenBeforeStop = M._mysteryToken == "43"
+M.ke_stop("")
+report("mystery_token_cleared_on_stop",
+  mysteryTokenBeforeStop and M._mysteryToken == nil and M._mysteryAt == nil,
+  "before=" .. tostring(mysteryTokenBeforeStop) .. " token=" .. tostring(M._mysteryToken)
+    .. " at=" .. tostring(M._mysteryAt))
+M._mysteryDraw, M._playMysterySound, M._markMysteryUsed =
+  oldMysteryDraw, oldMysterySound, oldMysteryMark
+
+-- 9. ke_prepare optional repair mode field (parts[23]) drives the message;
+-- empty/older payloads fall back to the allowRepair flag.
+M.ke_language("ru")
+local function prepareMessage(repairMode, repairFlag)
+  local ok, err = prepareRace(repairMode, repairFlag)
+  if not ok then return "PREPARE_ERROR: " .. tostring(err) end
+  return lastGuiMessage()
+end
+local msgAllow = prepareMessage("allow", "1")
+report("repair_message_allow",
+  msgAllow:find("Ремонт разрешён", 1, true) ~= nil
+    and msgAllow:find("ЗАПРЕЩЁН", 1, true) == nil,
+  msgAllow)
+local msgPenalty = prepareMessage("penalty", "0")
+report("repair_message_penalty",
+  msgPenalty:find("Ремонт разрешён, но со штрафом", 1, true) ~= nil,
+  msgPenalty)
+local msgFreeze = prepareMessage("freeze5", "0")
+report("repair_message_freeze5",
+  msgFreeze:find("Ремонт разрешён, но заморозит на 5 сек", 1, true) ~= nil,
+  msgFreeze)
+local msgCheckpoint = prepareMessage("checkpoint", "0")
+report("repair_message_checkpoint",
+  msgCheckpoint:find("Ремонт вернёт на последний чекпоинт", 1, true) ~= nil,
+  msgCheckpoint)
+local msgDisq = prepareMessage("disq", "0")
+local msgLegacyForbidden = prepareMessage(nil, "0")
+local msgLegacyAllowed = prepareMessage(nil, "1")
+report("repair_message_disq_and_legacy_fallback",
+  msgDisq:find("Ремонт ЗАПРЕЩЁН!", 1, true) ~= nil
+    and msgLegacyForbidden:find("Ремонт ЗАПРЕЩЁН!", 1, true) ~= nil
+    and msgLegacyAllowed:find("Ремонт разрешён", 1, true) ~= nil,
+  "disq=" .. msgDisq .. " old0=" .. msgLegacyForbidden .. " old1=" .. msgLegacyAllowed)
+M.ke_stop("")
+
+-- 10. Pickup glyph bounds match the documented icon range.
+local glyphMaxAbs = 0
+for _, strokes in pairs(M._pickupGlyphs or {}) do
+  for _, s in ipairs(strokes) do
+    for i = 1, 4 do
+      local v = math.abs(tonumber(s[i]) or 0)
+      if v > glyphMaxAbs then glyphMaxAbs = v end
+    end
+  end
+end
+report("pickup_glyph_bounds_documented",
+  glyphMaxAbs <= 0.55 and glyphMaxAbs > 0.5,
+  "maxAbs=" .. tostring(glyphMaxAbs))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

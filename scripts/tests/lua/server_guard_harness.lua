@@ -238,8 +238,10 @@ vehicles[0] = nil
 ke_onPowerupClaim(0, "offline|shield|100|0|0")
 report("claim_unavailable_granted", event_count("ke_powerup_granted") == 4)
 vehicles[0] = { pos = { 0, 0, 0 }, vel = { 10, 0, 0 } }
+advance(2)
+ke_onPowerupClaim(0, "chrono1|derby_time|0|0|0")
 ke_onPowerup(0, "unknown_effect")
-ke_onPowerup(0, "derby_time")
+ke_onPowerup(0, "derby_time|chrono1")
 report("unknown_effect_no_cooldown", count_contains("ХРОНО-БОНУС") > 0)
 sent = {}
 ke_onPlayerHit(0, "300|99")

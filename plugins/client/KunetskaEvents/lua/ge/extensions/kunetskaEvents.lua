@@ -1054,7 +1054,7 @@ local POWERUP_META = {
 }
 
 -- Pickup pictograms: a floating round sign with a neon glyph instead of the
--- old translucent spheres. Every glyph is a list of 2D strokes in [-0.5, 0.5]
+-- old translucent spheres. Every glyph is a list of 2D strokes in [-0.55, 0.55]
 -- icon units, drawn as short 3D tubes that face the local driver.
 M._pickupGlyphMap = {
     boost = "bolt", derby_rage = "bolt", troll_boost = "bolt",
@@ -1340,6 +1340,7 @@ end
 M._cancelMysteryWheel = function()
     M._mysteryAt = nil
     M._mysteryEffect = nil
+    M._mysteryToken = nil
     if M._stopMysterySound then M._stopMysterySound() end
     pcall(function()
         if guihooks and guihooks.trigger then
@@ -2182,18 +2183,25 @@ end
 
 local function applyPowerup(pu)
     if pu and pu.froam and not freeRoam.isPickup(pu.type) then return end
+    local token = pu.token ~= nil and tostring(pu.token) or ""
+    local function serverPayload(kind)
+        if token ~= "" then return kind .. "|" .. token end
+        return kind
+    end
     if pu.type == "mystery" then
         -- The orb only says "???". Play the wheel sound, then reveal the effect
-        -- after it finishes (M.onUpdate applies M._mysteryEffect).
+        -- after it finishes (M.onUpdate applies M._mysteryEffect). Keep the
+        -- claim token so the deferred server effect can spend it once.
         if M._mysteryAt then return end
         local eff = M._mysteryDraw and M._mysteryDraw() or nil
         if not eff then return end
         if M._markMysteryUsed then M._markMysteryUsed(eff) end
         if not M._playMysterySound() then
-            applyPowerup({ type = eff })
+            applyPowerup({ type = eff, token = pu.token })
             return
         end
         M._mysteryEffect = eff
+        M._mysteryToken = pu.token
         M._mysteryAt = os.clock() + (M._mysterySoundDuration or 5.0) + 0.05
         pcall(function()
             guihooks.trigger("KunetskaMystery", { show = true, duration = M._mysterySoundDuration or 5.0 })
@@ -2211,7 +2219,7 @@ local function applyPowerup(pu)
             if pu.froam then
                 TriggerServerEvent("ke_froam_sabotage", pu.type)
             else
-                TriggerServerEvent("ke_powerup", pu.type)
+                TriggerServerEvent("ke_powerup", serverPayload(pu.type))
             end
         else
             -- No multiplayer event available: harmless fallback.
@@ -2252,7 +2260,7 @@ local function applyPowerup(pu)
             -- The server broadcasts ke_night_track to every client, so the
             -- caller only starts the track locally in single-player.
             if TriggerServerEvent then
-                TriggerServerEvent("ke_powerup", "night")
+                TriggerServerEvent("ke_powerup", serverPayload("night"))
             else
                 startNightTrack(25)
             end
@@ -2277,7 +2285,7 @@ local function applyPowerup(pu)
                 showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе. Трек не установлен.", "Evening on the track. Track not installed."), "success", 4)
             end
             if TriggerServerEvent then
-                TriggerServerEvent("ke_powerup", "dynasty")
+                TriggerServerEvent("ke_powerup", serverPayload("dynasty"))
             elseif M.onDynastyTrack then
                 M.onDynastyTrack("22")
             end
@@ -2307,22 +2315,22 @@ local function applyPowerup(pu)
     elseif pu.type == "derby_rage" then
         playEventSound("powerup")
         showToast(L("ЯРОСТЬ!", "RAGE!"), L("Очки за таран x1.5 на 12 сек.", "Ramming score x1.5 for 12 s."), "success", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_rage") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_rage")) end
         return
     elseif pu.type == "derby_repair" then
         playEventSound("powerup")
         showToast(L("РЕМОНТНЫЙ ЩИТ!", "REPAIR SHIELD!"), L("Следующая замена деталей / ресет — без штрафа.", "The next parts swap / reset has no penalty."), "info", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_repair") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_repair")) end
         return
     elseif pu.type == "derby_time" then
         playEventSound("powerup")
         showToast(L("ХРОНО-БОНУС!", "CHRONO BONUS!"), L("+30 к очкам времени на финише.", "+30 time points at the finish."), "success", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_time") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_time")) end
         return
     elseif pu.type == "derby_armor" then
         playEventSound("powerup")
         showToast(L("БРОНЯ!", "ARMOR!"), L("12 сек диверсии не проходят.", "Sabotage is blocked for 12 s."), "info", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "derby_armor") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_armor")) end
         return
     elseif DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
@@ -2359,17 +2367,17 @@ local function applyPowerup(pu)
         shieldTimer = 10.0
         showToast(L("ЩИТ АКТИВИРОВАН!", "SHIELD ACTIVE!"),
             L("10 сек: блок саботажа + первый таран не даёт очков", "10 s: blocks sabotage + the first ram scores nothing"), "info", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "shield") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("shield")) end
     elseif pu.type == "time_bonus" then
         if derbyMode then
             showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("+5 очков времени в дерби!", "+5 time points in the derby!"), "success", 4)
         else
             showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("-5 секунд к итогу заезда!", "-5 seconds off the race result!"), "success", 4)
         end
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "time_bonus") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("time_bonus")) end
     elseif pu.type == "freeze_leader" then
         showToast(L("СТОПОР ЛИДЕРА!", "LEADER FREEZE!"), L("Лидер гонки заморожен на 2 сек!", "The race leader is frozen for 2 s!"), "info", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "freeze_leader") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("freeze_leader")) end
     elseif pu.type == "field_repair" then
         local gb = tostring(M._gearboxType or "")
         local isAuto = (gb == "automaticGearbox" or gb == "cvtGearbox" or gb == "dctGearbox")
@@ -2378,7 +2386,7 @@ local function applyPowerup(pu)
         else
             showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, нейтраль, скорость возвращена.", "Car repaired, neutral, speed restored."), "success", 4)
         end
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "field_repair") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("field_repair")) end
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -2411,10 +2419,10 @@ local function applyPowerup(pu)
         M._resetCrashSampler()
     elseif pu.type == "swap_car" then
         showToast(L("СВАП-РУЛЕТКА!", "CAR ROULETTE!"), L("Меняем твою тачку на случайную!", "Swapping your car for a random one!"), "warning", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "swap_car") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("swap_car")) end
     elseif pu.type == "clear_penalties" then
         showToast(L("СНЯТИЕ ШТРАФОВ!", "PENALTIES CLEARED!"), L("Все накопленные штрафы обнулены!", "All accumulated penalties are cleared!"), "success", 4)
-        if TriggerServerEvent then TriggerServerEvent("ke_powerup", "clear_penalties") end
+        if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("clear_penalties")) end
     end
 end
 
@@ -2946,10 +2954,11 @@ local function onPowerupGranted(raw)
     if pu then
         pu.active = false
         pu.claiming = false
-        applyPowerup({ type = (kind ~= "" and kind) or pu.type })
+        applyPowerup({ type = (kind ~= "" and kind) or pu.type, token = id })
     elseif kind ~= "" then
         -- Numeric id unknown (0 / stale row) but the kind is authoritative.
-        applyPowerup({ type = kind })
+        -- The id still travels as the one-time claim token for the server.
+        applyPowerup({ type = kind, token = id })
     end
 end
 
@@ -4069,6 +4078,7 @@ clearMarkers = function()
     M._rouletteSpawnDeadline = nil
     M._mysteryAt = nil
     M._mysteryEffect = nil
+    M._mysteryToken = nil
     M._mysteryBag = nil
     M._mysteryBagSeed = nil
     M._mysteryPenalty = {}
@@ -5758,7 +5768,24 @@ local function onPrepare(rawData)
             clearPowerups()
         end
         playEventSound("prepare")
-        local repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
+        -- Optional parts[23] carries the exact repair mode (allow|penalty|
+        -- freeze5|checkpoint|disq); older servers omit it, so fall back to
+        -- the allowRepair flag as before.
+        local repairMode = parts[23] or ""
+        local repTxt
+        if repairMode == "allow" then
+            repTxt = L("Ремонт разрешён", "Repairs allowed")
+        elseif repairMode == "penalty" then
+            repTxt = L("Ремонт разрешён, но со штрафом", "Repairs allowed, but with a penalty")
+        elseif repairMode == "freeze5" then
+            repTxt = L("Ремонт разрешён, но заморозит на 5 сек", "Repairs allowed, but will freeze you for 5 sec")
+        elseif repairMode == "checkpoint" then
+            repTxt = L("Ремонт вернёт на последний чекпоинт", "Repairs will return you to the last checkpoint")
+        elseif repairMode == "disq" then
+            repTxt = L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
+        else
+            repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
+        end
         showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
         queueLeaderboardHud(true)
     else
@@ -6647,11 +6674,13 @@ function M.onUpdate(dt)
     -- Resolve the mystery sphere only after its wheel sound finishes.
     if M._mysteryAt and os.clock() >= M._mysteryAt then
         local eff = M._mysteryEffect
+        local mysteryToken = M._mysteryToken
         M._mysteryAt = nil
         M._mysteryEffect = nil
+        M._mysteryToken = nil
         M._stopMysterySound()
         pcall(function() guihooks.trigger("KunetskaMystery", { show = false }) end)
-        if eff then applyPowerup({ type = eff }) end
+        if eff then applyPowerup({ type = eff, token = mysteryToken }) end
     end
     -- Keep the field-repair gearbox type fresh, and restore the saved speed
     -- after the repair reset has settled.

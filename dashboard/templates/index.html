@@ -720,7 +720,7 @@
       gap: 8px;
       min-height: 16px;
       font-family: var(--font);
-      font-size: 10.5px;
+      font-size: 11px;
       line-height: 1.35;
       color: var(--text-dim);
     }
@@ -739,7 +739,7 @@
     .log-search-reset:hover { color: #bfdbfe; }
     .log-mode-hint {
       font-family: var(--font);
-      font-size: 10.5px;
+      font-size: 11px;
       color: var(--text-dim);
       line-height: 1.35;
     }
@@ -855,7 +855,7 @@
       flex-shrink: 0;
       padding: 1px 5px;
       font-family: var(--mono);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.3px;
       text-transform: uppercase;
@@ -866,7 +866,7 @@
       flex-shrink: 0;
       margin-left: auto;
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
     }
     .chat-text {
@@ -4384,7 +4384,7 @@
   <div id="toast-container"></div>
 
   <!-- Destructive confirmation: Cancel gets focus, the delete button must be chosen deliberately. -->
-  <div class="modal-overlay" id="destructiveConfirmModal" role="alertdialog" aria-modal="true" aria-labelledby="destructive-confirm-title" aria-describedby="destructive-confirm-text">
+  <div class="modal-overlay" id="destructiveConfirmModal" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="destructive-confirm-title" aria-describedby="destructive-confirm-text">
     <div class="modal-card" style="max-width: 460px;">
       <div class="modal-header">
         <span id="destructive-confirm-title">Подтверждение</span>
@@ -5773,7 +5773,7 @@
             ? `<button class="btn btn-sm row-action row-action--wide" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа">Восстановить</button>`
             : `<button class="btn btn-sm row-action row-action--wide" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`);
         const nameBadge = isProtected
-          ? `<span class="ev-subtle" style="margin-left:6px; font-size:10px; color:var(--text-muted);" title="${protectedTitle}">системный</span>`
+          ? `<span class="ev-subtle" style="margin-left:6px; font-size:11px; color:var(--text-muted);" title="${protectedTitle}">системный</span>`
           : '';
 
         return `
@@ -7104,13 +7104,25 @@
       const focusable = Array.from(modal.querySelectorAll(
         'button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
       )).filter(el => el.getClientRects().length > 0);
-      if (!focusable.length) return;
+      if (!focusable.length) {
+        if (!modal.contains(document.activeElement) && typeof modal.focus === 'function') {
+          event.preventDefault();
+          modal.focus();
+        }
+        return;
+      }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const active = document.activeElement;
+      if (!active || !modal.contains(active) || active === modal) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && active === last) {
         event.preventDefault();
         first.focus();
       }

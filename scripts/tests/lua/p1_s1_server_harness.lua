@@ -231,6 +231,17 @@ local function start_race_cmd(cmd)
   ke_onChatMessage(0, players[0] or "Player0", cmd or "/race")
 end
 
+-- Time-bonus effects require a single-use claim token now: claim a nearby
+-- time_bonus orb, wait out the claim cooldown and apply it.
+local function take_time_bonus(pid, id)
+  advance(2)
+  local veh = vehicles[pid]
+  local pos = (veh and veh.pos) or { x = 0, y = 0, z = 0 }
+  ke_onPowerupClaim(pid, string.format("%s|time_bonus|%.3f|%.3f|%.3f",
+    tostring(id), pos.x or 0, pos.y or 0, pos.z or 0))
+  ke_onPowerup(pid, "time_bonus|" .. tostring(id))
+end
+
 -- ---------------------------------------------------------------------------
 -- 1. Final order and leaderboard are written once by final adjusted time.
 -- ---------------------------------------------------------------------------
@@ -490,22 +501,19 @@ stop_race()
 setup({ random_start = 0, powerup_mode = "arcade" }, { 0 })
 start_race_cmd("/race")
 local bonusStarted = to_racing()
-advance(1)
 reset_logs()
-ke_onPowerup(0, "time_bonus")
+take_time_bonus(0, "tb1")
 report("time_bonus_announced_in_race",
   bonusStarted and part_num(0, "penalty_sec") == -5
     and chat_contains("бонус времени", 0) and chat_contains("бонус -5с", 0),
   state_text() .. " | " .. table.concat(sent, " | "))
-for _ = 2, 6 do
-  advance(1)
-  ke_onPowerup(0, "time_bonus")
+for i = 2, 6 do
+  take_time_bonus(0, "tb" .. tostring(i))
 end
 report("time_bonus_capped_at_minus_30", part_num(0, "penalty_sec") == -30,
   tostring(part_num(0, "penalty_sec")))
-advance(1)
 reset_logs()
-ke_onPowerup(0, "time_bonus") -- already at cap: applied delta is 0
+take_time_bonus(0, "tb7") -- already at cap: applied delta is 0
 report("time_bonus_zero_delta_message",
   part_num(0, "penalty_sec") == -30
     and chat_contains("0с", 0) and chat_contains("бонус -30с", 0),
@@ -527,10 +535,8 @@ setup({
 }, { 0 })
 start_race_cmd("/race")
 local signStarted = to_racing()
-advance(1)
-for _ = 1, 6 do
-  ke_onPowerup(0, "time_bonus")
-  advance(1)
+for i = 1, 6 do
+  take_time_bonus(0, "sign" .. tostring(i))
 end
 ke_onCpTotal(0, "4")
 reset_logs()

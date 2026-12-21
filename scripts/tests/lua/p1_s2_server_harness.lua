@@ -301,17 +301,20 @@ report("abilities_mode_no_sphere_or_balance_leaks",
 -- ---------------------------------------------------------------------------
 local arcadeStarted = start_race({ 0, 1 }, { powerup_mode = "arcade" })
 vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
+ke_onPowerupClaim(0, "thr1|time_bonus|0|0|0")
+advance(2)
+ke_onPowerupClaim(0, "thr2|time_bonus|0|0|0")
 reset_logs()
-ke_onPowerup(0, "time_bonus")
+ke_onPowerup(0, "time_bonus|thr1")
 local afterFirstBonus = part_num(0, "penalty_sec")
-ke_onPowerup(0, "time_bonus")
+ke_onPowerup(0, "time_bonus|thr2")
 report("powerup_throttle_not_silent",
   arcadeStarted and afterFirstBonus == -5 and part_num(0, "penalty_sec") == -5
     and chat_contains("Слишком часто"),
   string.format("first=%s second=%s sent=%s", tostring(afterFirstBonus),
     tostring(part_num(0, "penalty_sec")), table.concat(sent, " | ")))
 advance(1)
-ke_onPowerup(0, "time_bonus")
+ke_onPowerup(0, "time_bonus|thr2")
 report("powerup_after_throttle_applies", part_num(0, "penalty_sec") == -10,
   tostring(part_num(0, "penalty_sec")))
 
@@ -365,7 +368,8 @@ send_cmd("SET_POWERUP_MODE|abilities")
 run_ticks(1)
 local stillArcade = state_text():find('"powerup_mode":"arcade"', 1, true) ~= nil
 reset_logs()
-ke_onPowerup(0, "time_bonus")
+ke_onPowerupClaim(0, "lockbonus|time_bonus|0|0|0")
+ke_onPowerup(0, "time_bonus|lockbonus")
 local sphereWorkedDuringLock = part_num(0, "penalty_sec") == -5
 ke_onChatMessage(0, players[0] or "Player0", "/stoprace")
 run_ticks(2)

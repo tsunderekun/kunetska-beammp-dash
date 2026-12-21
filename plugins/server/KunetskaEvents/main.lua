@@ -318,6 +318,7 @@ function applyPowerupMode(mode)
             p.free_repairs = 0
             p.damage_mult = 1
             p.damage_mult_until = 0
+            p.powerup_tokens = nil
         end
     end
     return prev ~= mode
@@ -2042,6 +2043,7 @@ local function newRaceParticipant(pname)
         participant.damage_mult_until = 0
         participant.damage_mult = 1
         participant.derby_armor_until = 0
+        participant.powerup_tokens = {}
     end
     return participant
 end
@@ -2063,12 +2065,19 @@ local function racePreparePayload(slotIdx, startInfo)
     local dnfFlag = state.dnf_broken and "1" or "0"
     local cpFlag = state.checkpoints_enabled and "1" or "0"
     if state.race_format == "drag" then cpFlag = "0" end
-    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s",
+    -- Optional 23rd field: repair mode code for the client's prepare message.
+    -- Older clients ignore it; the first 22 fields keep their strict order.
+    local repairMode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if repairMode ~= "allow" and repairMode ~= "penalty" and repairMode ~= "freeze5"
+        and repairMode ~= "checkpoint" and repairMode ~= "disq" then
+        repairMode = state.allow_repair and "allow" or "disq"
+    end
+    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s",
         state.car_model, state.car_config, state.car_seed or 0, state.car_name,
         finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
         finiteNum(state.finish.radius) or 0, repairFlag,
         state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag,
-        state.collision_mode or "off", puFlag, dnfFlag, cpFlag)
+        state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode)
 end
 
 -- Add a player who joined during the countdown to the grid with the next
@@ -5067,9 +5076,23 @@ function ke_onPowerup(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
-    local kind = tostring(data or "")
+    -- Payload: "kind|claimToken" (a bare legacy "kind" has no token and is
+    -- rejected). The token comes from ke_powerup_claim, is single-use and
+    -- belongs to this player, so a client cannot apply arbitrary effects.
+    local payload = tostring(data or "")
+    local kind, token = payload:match("^([^|]+)|?(.*)$")
+    kind, token = tostring(kind or ""), tostring(token or "")
     if not integrity.effects[kind] or (integrity.effects[kind] == "derby" and state.mode ~= "derby") then return end
     local now = os.time()
+    local tokens = p.powerup_tokens
+    local entry = (tokens and token ~= "" and token ~= "0") and tokens[token] or nil
+    if type(entry) ~= "table" or (tonumber(entry.expires) or 0) <= now then
+        if tokens and token ~= "" and token ~= "0" then tokens[token] = nil end
+        return
+    end
+    -- A drawn ??? orb stores kind="mystery" and may apply any valid effect
+    -- once; every other token must match the effect it was granted for.
+    if kind ~= entry.kind and entry.kind ~= "mystery" then return end
     -- Cheap anti-spam: one effect request per player per second. Report the
     -- dropped effect instead of silently desyncing the client's pickup.
     if now - (p.last_powerup_at or 0) < 1 then
@@ -5077,6 +5100,7 @@ function ke_onPowerup(playerID, data)
         return
     end
     p.last_powerup_at = now
+    tokens[token] = nil
     if kind == "shield" then
         -- Refresh, never shorten an already active shield.
         p.shield_until = math.max(p.shield_until or 0, os.time() + 10)
@@ -5370,6 +5394,28 @@ function ke_onPowerupClaim(playerID, data)
         return
     end
     state.taken_powerups[id] = playerID
+    -- Single-use effect token bound to this player and this orb kind. Purge
+    -- expired entries and cap the table before inserting the new token.
+    p.powerup_tokens = p.powerup_tokens or {}
+    local tokenCount = 0
+    for tid, tok in pairs(p.powerup_tokens) do
+        if type(tok) ~= "table" or (tonumber(tok.expires) or 0) <= now then
+            p.powerup_tokens[tid] = nil
+        else
+            tokenCount = tokenCount + 1
+        end
+    end
+    while tokenCount >= 16 do
+        local oldestId, oldestAt = nil, nil
+        for tid, tok in pairs(p.powerup_tokens) do
+            local exp = tonumber(tok.expires) or 0
+            if not oldestAt or exp < oldestAt then oldestId, oldestAt = tid, exp end
+        end
+        if not oldestId then break end
+        p.powerup_tokens[oldestId] = nil
+        tokenCount = tokenCount - 1
+    end
+    p.powerup_tokens[id] = { kind = tostring(kind or ""), expires = now + 30 }
     MP.TriggerClientEvent(playerID, "ke_powerup_granted", id .. "|" .. tostring(kind or ""))
     MP.TriggerClientEvent(-1, "ke_powerup_taken", id)
 end
@@ -5699,6 +5745,7 @@ function ke_onPlayerDisconnect(playerID)
         dp.recovery_go_at = nil
         dp.prepare_resends = nil
         dp.last_claim_at = nil
+        dp.powerup_tokens = nil
     end
     if state.taken_powerups then
         for id, owner in pairs(state.taken_powerups) do

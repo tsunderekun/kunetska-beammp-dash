@@ -187,7 +187,7 @@
   <Teleport to="body">
     <Transition name="ki-fade">
       <div v-if="hudPrefs.showOverlays && introVisible && intro" class="ki-overlay">
-        <div class="ki-panel">
+        <div class="ki-panel" :class="`kl-zoom-${hudPrefs.scale}`">
           <div class="ki-mode">{{ localizeModeLabel(intro.modeLabel) }}</div>
           <div class="ki-name">{{ intro.name }}</div>
           <div class="ki-class" :class="`ki-class-${intro.classKey}`">
@@ -203,7 +203,7 @@
   <Teleport to="body">
     <Transition name="kru-fade">
       <div v-if="hudPrefs.showOverlays && rouletteVisible" class="kru-overlay">
-        <div class="kru-panel">
+        <div class="kru-panel" :class="`kl-zoom-${hudPrefs.scale}`">
           <header class="kru-head">
             <div class="kru-title">{{ t('ЖЕРЕБЬЁВКА', 'DRAW') }}</div>
             <div class="kru-sub">{{ t('Случайный автомобиль заезда', 'Random car for this race') }}</div>
@@ -251,12 +251,12 @@
   <Teleport to="body">
     <Transition name="kc-fade">
       <div v-if="countdownVisible" class="kc-overlay">
-        <div :key="countdown" class="kc-number" :class="{ 'kc-go': isCountdownGo }">
+        <div :key="countdown" class="kc-number" :class="[{ 'kc-go': isCountdownGo }, `kl-zoom-${hudPrefs.scale}`]">
           {{ countdown }}
         </div>
         <!-- Drag hint for the last seconds. It rides on the existing
              KunetskaRaceFormat state, so no extra server event is needed. -->
-        <div v-if="dragCountdown" class="kc-drag">{{ t('ДРАГ', 'DRAG') }}</div>
+        <div v-if="dragCountdown" class="kc-drag" :class="`kl-zoom-${hudPrefs.scale}`">{{ t('ДРАГ', 'DRAG') }}</div>
       </div>
     </Transition>
   </Teleport>
@@ -265,7 +265,7 @@
   <Teleport to="body">
     <Transition name="ki-fade">
       <div v-if="hudPrefs.showOverlays && resultVisible" class="kr-overlay">
-        <div class="kr-panel">
+        <div class="kr-panel" :class="`kl-zoom-${hudPrefs.scale}`">
           <header class="kr-head">
             <div>
               <div class="kr-title">{{ isDerby ? t('ИТОГИ ДЕРБИ', 'DERBY RESULTS') : t('ИТОГИ ЗАЕЗДА', 'RACE RESULTS') }}</div>
@@ -3958,7 +3958,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.58rem;
+  font-size: 0.6rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: rgba(233, 237, 243, 0.62);
@@ -4135,7 +4135,7 @@ onUnmounted(() => {
 }
 
 .kb-meta {
-  font-size: 0.56rem;
+  font-size: 0.6rem;
   letter-spacing: 0.08em;
   color: rgba(233, 237, 243, 0.5);
   text-align: right;
@@ -4377,7 +4377,7 @@ onUnmounted(() => {
 
 .krm-option-meta {
   flex: 0 0 auto;
-  font-size: 0.58rem;
+  font-size: 0.6rem;
   color: rgba(233, 237, 243, 0.5);
   white-space: nowrap;
 }
@@ -4632,7 +4632,7 @@ onUnmounted(() => {
 
 .krc-meta {
   text-align: center;
-  font-size: 0.56rem;
+  font-size: 0.6rem;
   letter-spacing: 0.08em;
   color: rgba(233, 237, 243, 0.42);
   font-variant-numeric: tabular-nums;
@@ -4751,7 +4751,7 @@ onUnmounted(() => {
 
 .kl-compact .kl-recover {
   padding: 0.12rem 0.3rem;
-  font-size: 0.55rem;
+  font-size: 0.6rem;
 }
 
 /* ===== Compact mode: keeps phase, timer and position ===== */
@@ -4775,7 +4775,7 @@ onUnmounted(() => {
 }
 
 .kl-compact .kl-phase {
-  font-size: 0.58rem;
+  font-size: 0.6rem;
 }
 
 .kl-compact .kl-format,
@@ -4804,7 +4804,7 @@ onUnmounted(() => {
 }
 
 .kl-compact .kl-head {
-  font-size: 0.55rem;
+  font-size: 0.6rem;
 }
 
 .kl-compact .kl-propose {
@@ -4827,14 +4827,19 @@ onUnmounted(() => {
   font-size: 0.68rem;
 }
 
-/* ===== HUD scale (main panel and compact corner panels) ===== */
+/* ===== HUD scale (main panel, corner panels and full-screen overlays) ===== */
 .kl-root.kl-zoom-80,
 .kb-panel.kl-zoom-80,
 .kmz-panel.kl-zoom-80,
 .krp-panel.kl-zoom-80,
 .krc-panel.kl-zoom-80,
 .kst-panel.kl-zoom-80,
-.kab-panel.kl-zoom-80 {
+.kab-panel.kl-zoom-80,
+.ki-panel.kl-zoom-80,
+.kru-panel.kl-zoom-80,
+.kr-panel.kl-zoom-80,
+.kc-number.kl-zoom-80,
+.kc-drag.kl-zoom-80 {
   zoom: 0.8;
 }
 
@@ -4844,8 +4849,23 @@ onUnmounted(() => {
 .krp-panel.kl-zoom-120,
 .krc-panel.kl-zoom-120,
 .kst-panel.kl-zoom-120,
-.kab-panel.kl-zoom-120 {
+.kab-panel.kl-zoom-120,
+.ki-panel.kl-zoom-120,
+.kru-panel.kl-zoom-120,
+.kr-panel.kl-zoom-120,
+.kc-number.kl-zoom-120,
+.kc-drag.kl-zoom-120 {
   zoom: 1.2;
+}
+
+/* Keep the viewport-relative overlay panels inside the screen at 120%. */
+.kru-panel.kl-zoom-120 {
+  width: min(73.33vw, 25rem);
+}
+
+.kr-panel.kl-zoom-120 {
+  width: min(76.67vw, 61.67rem);
+  max-height: 73.33vh;
 }
 
 /* ===== Class abilities: square slots between chat and the speedometer ===== */
@@ -4934,7 +4954,7 @@ onUnmounted(() => {
   position: absolute;
   right: 0.22rem;
   bottom: 0.14rem;
-  font-size: 0.5rem;
+  font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1;
@@ -5091,7 +5111,7 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.05);
   color: rgba(233, 237, 243, 0.5);
   font: inherit;
-  font-size: 0.58rem;
+  font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   cursor: pointer;
@@ -5162,7 +5182,7 @@ onUnmounted(() => {
   background: rgba(255, 122, 122, 0.08);
   color: #ffa8a8;
   font: inherit;
-  font-size: 0.58rem;
+  font-size: 0.6rem;
   letter-spacing: 0.04em;
   cursor: pointer;
 }
@@ -5172,7 +5192,7 @@ onUnmounted(() => {
 }
 
 .kst-hint {
-  font-size: 0.58rem;
+  font-size: 0.6rem;
   color: rgba(233, 237, 243, 0.4);
 }
 

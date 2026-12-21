@@ -54,6 +54,17 @@ class ClientFixesTests(unittest.TestCase):
             'PASS bot_restarts_next_race',
             'PASS bot_keeps_driving_after_local_finish',
             'PASS bot_halts_and_clears_on_end_mission',
+            'PASS powerup_granted_token_forwarded',
+            'PASS powerup_tokens_forwarded_all_branches',
+            'PASS legacy_grant_without_token_local_boost',
+            'PASS mystery_token_deferred_effect',
+            'PASS mystery_token_cleared_on_stop',
+            'PASS repair_message_allow',
+            'PASS repair_message_penalty',
+            'PASS repair_message_freeze5',
+            'PASS repair_message_checkpoint',
+            'PASS repair_message_disq_and_legacy_fallback',
+            'PASS pickup_glyph_bounds_documented',
         )
         for name in expected:
             self.assertIn(name, self.text)
