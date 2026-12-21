@@ -5518,6 +5518,30 @@ function ke_onFreeRoamSabotage(playerID, data)
         casterName, target.name or T("сопернику", "a rival"), T(spec[2], spec[3])))
 end
 
+-- Free-roam night/dynasty spheres share the server time sync with race
+-- spheres, so the sky and track change for everyone. Only free roam (no race,
+-- derby, duel, potato or pending launch) with free-roam spheres enabled may
+-- request it; free-roam spheres grant no claim token, so the gate is the phase,
+-- the module flags and a per-player throttle.
+function ke_onFreeRoamTime(playerID, data)
+    local kind = tostring(data or "")
+    if kind ~= "night" and kind ~= "dynasty" then return end
+    local players = MP.GetPlayers() or {}
+    if players[playerID] == nil then return end
+    if not moduleFlags.powerups or not state.froam_enabled then return end
+    if state.phase ~= "idle" and state.phase ~= "finished" then return end
+    if raceEventBusy() or state.pending_start_race or state.pending_random_race
+        or state.pending_finish_pick then
+        return
+    end
+    if not allowAt(playerID, "ke_froam_time", 10) then return end
+    if kind == "night" then
+        startNightEvent(math.random(20, 30))
+    else
+        startEveningEvent(22)
+    end
+end
+
 function ke_onPowerupClaim(playerID, data)
     if not powerupsAllowed() then return end
     if state.phase ~= "racing" then return end
@@ -7425,6 +7449,7 @@ function ke_onInit()
         MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
         MP.RegisterEvent("ke_powerup", "ke_onPowerup")
         MP.RegisterEvent("ke_froam_sabotage", "ke_onFreeRoamSabotage")
+        MP.RegisterEvent("ke_froam_time", "ke_onFreeRoamTime")
         MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
     end
     MP.RegisterEvent("ke_dnf", "ke_onDnf")

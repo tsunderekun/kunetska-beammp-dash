@@ -108,21 +108,46 @@ class NightDynastyStaticTests(unittest.TestCase):
         self.assertIn('hardcore', en.lower())
         self.assertIn('arcade', en.lower())
         self.assertIn('"Arcade" pool includes "Dynasty"', en)
+        ru_events = (ROOT / 'docs' / 'events.md').read_text(encoding='utf-8')
+        en_events = (ROOT / 'docs' / 'en' / 'events.md').read_text(encoding='utf-8')
+        for text, marker in (
+            (ru_events, 'В свободном выгуле «Ночь» и «Династия» тоже идут через серверный time sync'),
+            (ru_events, '`ke_froam_time`'),
+            (en_events, 'In free roam "Night" and "Dynasty" also go through the server time sync'),
+            (en_events, '`ke_froam_time`'),
+        ):
+            self.assertIn(marker, text)
+        for text, forbidden in (
+            (ru_events, 'только проигрывают локальный трек'),
+            (ru_events, 'небо и время суток не меняются'),
+            (en_events, 'only play the local track'),
+            (en_events, 'the sky and time of day do not change'),
+        ):
+            self.assertNotIn(forbidden, text)
 
-    def test_docs_describe_free_roam_and_time_module(self):
+    def test_docs_describe_free_roam_time_sync_and_time_module(self):
         ru = (ROOT / 'docs' / 'client-mod.md').read_text(encoding='utf-8')
         en = (ROOT / 'docs' / 'en' / 'client-mod.md').read_text(encoding='utf-8')
         for text, marker in (
-            (ru, 'В свободном выгуле эти сферы только проигрывают локальный трек'),
-            (ru, 'небо и время не меняются'),
+            (ru, 'В заезде и в свободном выгуле серверный time sync'),
+            (ru, '`ke_froam_time`'),
+            (ru, 'сервер проверяет фазу, включённые сферы и троттлинг'),
             (ru, 'При выключенном модуле `time`'),
             (ru, 'в том числе из `???`'),
-            (en, 'In free roam these spheres only play the local track'),
-            (en, 'the sky and time do not change'),
+            (en, 'In a race and in free roam the server time sync'),
+            (en, '`ke_froam_time`'),
+            (en, 'the server checks the phase, enabled spheres and the throttle'),
             (en, 'With the `time` module off'),
             (en, 'including from `???`'),
         ):
             self.assertIn(marker, text)
+        for text, forbidden in (
+            (ru, 'только проигрывают локальный трек'),
+            (ru, 'небо и время не меняются'),
+            (en, 'only play the local track'),
+            (en, 'the sky and time do not change'),
+        ):
+            self.assertNotIn(forbidden, text)
 
 
 class NightDynastyLuaHarnessTests(unittest.TestCase):

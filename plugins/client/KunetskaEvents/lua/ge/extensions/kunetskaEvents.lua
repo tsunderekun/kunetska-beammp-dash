@@ -2246,16 +2246,20 @@ local function applyPowerup(pu)
     elseif pu.type == "night" then
         playEventSound("penalty")
         if pu.froam then
-            -- Free-roam orbs are local bubbles and audio-only: only the local
-            -- track plays, the sky/time of day does not change. The orb must
-            -- work without the optional audio, and the toast must not promise
-            -- a track that is not installed.
-            if M._hasNightTrack and M._hasNightTrack() then
-                showToast(L("НОЧЬ!", "NIGHT!"), L("Локальный трек на 25 сек. Небо не меняется.", "A local track for 25 s. The sky does not change."), "info", 5)
+            -- Free-roam spheres use the server time sync so night and the
+            -- track reach every player, same as the race spheres. Only an
+            -- offline client without multiplayer falls back to a local track.
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_froam_time", "night")
+                showToast(L("НОЧЬ!", "NIGHT!"), L("Ночь на трассе!", "Night on the track!"), "warning", 5)
             else
-                showToast(L("НОЧЬ!", "NIGHT!"), L("Трека нет: без музыки. Небо не меняется.", "No track installed: silent. The sky does not change."), "info", 5)
+                if M._hasNightTrack and M._hasNightTrack() then
+                    showToast(L("НОЧЬ!", "NIGHT!"), L("Офлайн: локальный трек на 25 сек.", "Offline: a local track for 25 s."), "info", 5)
+                else
+                    showToast(L("НОЧЬ!", "NIGHT!"), L("Трека нет: без музыки.", "No track installed: silent."), "info", 5)
+                end
+                startNightTrack(25)
             end
-            startNightTrack(25)
         else
             showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
             -- The server broadcasts ke_night_track to every client, so the
@@ -2271,14 +2275,19 @@ local function applyPowerup(pu)
         playEventSound("penalty")
         local hasDynastyTrack = M._hasDynastyTrack and M._hasDynastyTrack()
         if pu.froam then
-            -- Audio-only in free roam: the server does not move the time of
-            -- day for a local bubble, so never promise an evening sky.
-            if hasDynastyTrack then
-                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Локальный трек «ДИНАСТИЯ» на 22 сек. Небо не меняется.", "Local DYNASTY track for 22 s. The sky does not change."), "info", 4)
+            -- Free roam uses the server time sync for everyone; without a
+            -- multiplayer event the local track is the offline fallback.
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_froam_time", "dynasty")
+                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Династия на трассе!", "Dynasty on the track!"), "success", 4)
             else
-                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Трека нет: без музыки. Небо не меняется.", "No track installed: silent. The sky does not change."), "info", 4)
+                if hasDynastyTrack then
+                    showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Офлайн: локальный трек «ДИНАСТИЯ» на 22 сек.", "Offline: a local DYNASTY track for 22 s."), "info", 4)
+                else
+                    showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Трека нет: без музыки.", "No track installed: silent."), "info", 4)
+                end
+                if M.onDynastyTrack then M.onDynastyTrack("22") end
             end
-            if M.onDynastyTrack then M.onDynastyTrack("22") end
         else
             if hasDynastyTrack then
                 showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)

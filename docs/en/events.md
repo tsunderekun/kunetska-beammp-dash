@@ -205,11 +205,13 @@ In a race the night sphere spawns in hardcore, mixed and "???". Through the serv
 
 In a race the "Dynasty" sphere spawns in arcade, mixed and "???". It turns on evening (18:30) for 22 seconds and, if the local `ke_dynasty` track is installed, plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. With the `time` module off, the effect does not run.
 
+In free roam "Night" and "Dynasty" also go through the server time sync: the client sends `ke_froam_time` (`night` or `dynasty`), the server starts night for 20–30 seconds or evening for 22 seconds and syncs the track for every player. The event is accepted only in free roam (not during a race, derby, duel, potato or intermission), with free-roam spheres enabled and with a per-player throttle. With the `time` module off, the effect does not run.
+
 ### Jokes in free roam
 
 The "Jokes" tab enables auto-spheres in free roam. You configure the interval, radius, count and respawn, the pool "Jokes / Arcade / Mixed / Hardcore", and quick actions "Confetti for all", "Disco for all" and "Toss everyone".
 
-Spheres are local to each player. They appear within up to 350 m along roads, disappear at the race start and return after the finish. The "Jokes" pool includes "Dynasty" and "Night", the "Arcade" pool includes "Dynasty". In free roam "Night" and "Dynasty" only play the local track: the sky and time of day do not change.
+Spheres are local to each player. They appear within up to 350 m along roads, disappear at the race start and return after the finish. The "Jokes" pool includes "Dynasty" and "Night", the "Arcade" pool includes "Dynasty". In free roam "Night" and "Dynasty" change the sky and time for everyone through the server time sync and launch the track; with the `time` module off, the effect does not run.
 
 Spheres do not disappear before pickup. The interval only returns already collected spheres and does not erase standing ones. In hardcore there is targeted sabotage against a random player, and the shield blocks it.
 
