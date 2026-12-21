@@ -21,7 +21,7 @@ RULE_IDS = (
     'ev-reset-limit', 'ev-repair-mode', 'ev-dnf-broken',
     'ev-free-mech-repair', 'ev-auto-dnf-delay', 'ev-ready-check',
     'ev-collision-mode', 'ev-collision-both', 'ev-cut-mode', 'ev-cut-penalty',
-    'ev-cut-limit', 'ev-drag-mode', 'ev-drag-penalty', 'ev-drag-limit',
+    'ev-cut-limit', 'ev-drag-mode', 'ev-drag-penalty', 'ev-drag-limit', 'ev-ring-laps',
     'ev-finish-timeout', 'ev-countdown-sec', 'ev-finish-radius',
     'ev-powerup-mode', 'ev-sabotage-target', 'ev-race-format-note',
     'ev-checkpoints-note', 'ev-winter-maps-field', 'ev-winter-tires-note',
@@ -38,7 +38,7 @@ EXPECTED_PRESETS = {
         'repair_mode': 'disq', 'reset_limit': 2, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
         'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
+        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
         'finish_radius': 15,
     },
     'friendly': {
@@ -50,7 +50,7 @@ EXPECTED_PRESETS = {
         'repair_mode': 'allow', 'reset_limit': 5, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 5,
         'cut_limit': 0, 'drag_mode': 'penalty', 'drag_penalty_sec': 10,
-        'drag_limit': 0, 'countdown_sec': 10, 'finish_timeout_sec': 60,
+        'drag_limit': 0, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
         'finish_radius': 15,
     },
     'hardcore': {
@@ -62,7 +62,7 @@ EXPECTED_PRESETS = {
         'repair_mode': 'disq', 'reset_limit': 1, 'collision_mode': 'penalty',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 15,
         'cut_limit': 2, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 2, 'countdown_sec': 5, 'finish_timeout_sec': 45,
+        'drag_limit': 2, 'ring_laps': 3, 'countdown_sec': 5, 'finish_timeout_sec': 45,
         'finish_radius': 15,
     },
     'rally': {
@@ -74,7 +74,7 @@ EXPECTED_PRESETS = {
         'repair_mode': 'checkpoint', 'reset_limit': 2, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
         'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
+        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
         'finish_radius': 15,
     },
     'drag': {
@@ -86,7 +86,7 @@ EXPECTED_PRESETS = {
         'repair_mode': 'disq', 'reset_limit': 1, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
         'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
+        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
         'finish_radius': 15,
     },
     'heat_final': {
@@ -98,7 +98,7 @@ EXPECTED_PRESETS = {
         'sabotage_target': 'top_self', 'repair_mode': 'penalty',
         'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
         'cut_mode': 'penalty', 'cut_penalty_sec': 10, 'cut_limit': 3,
-        'drag_mode': 'penalty', 'drag_penalty_sec': 20, 'drag_limit': 3,
+        'drag_mode': 'penalty', 'drag_penalty_sec': 20, 'drag_limit': 3, 'ring_laps': 3,
         'countdown_sec': 10, 'finish_timeout_sec': 60, 'finish_radius': 15,
     },
     'abilities': {
@@ -110,7 +110,7 @@ EXPECTED_PRESETS = {
         'repair_mode': 'disq', 'reset_limit': 2, 'collision_mode': 'off',
         'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
         'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
+        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
         'finish_radius': 15,
     },
 }

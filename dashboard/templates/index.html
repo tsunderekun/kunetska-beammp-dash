@@ -3242,10 +3242,20 @@
               <label class="ev-field">
                 <span class="ev-field-label">Формат заезда</span>
                 <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRaceFormatChange(this)">
-                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="heat_final">Хит + финал</option>
+                  <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="ring">Кольцо</option><option value="heat_final">Хит + финал</option>
                 </select>
               </label>
               <div id="ev-race-format-note" class="ev-mini-note">Обычный заезд по текущим правилам.</div>
+              <label class="ev-field" for="ev-ring-laps">
+                <span class="ev-field-label">Круги (кольцо)</span>
+                <select id="ev-ring-laps" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                  <option value="2">2</option>
+                  <option value="3" selected>3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                </select>
+              </label>
+              <div class="ev-mini-note">Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.</div>
               <label class="ev-check">
                 <input type="checkbox" id="ev-random-start" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Общий рандом-старт (1–4 км от финиша)</span>
@@ -3631,6 +3641,7 @@
                     <option value="sprint">Спринт</option>
                     <option value="drag">Драг</option>
                     <option value="rally">Ралли</option>
+                    <option value="ring">Кольцо</option>
                     <option value="derby">Дерби</option>
                     <option value="heat_final">Хит + финал</option>
                   </select>
@@ -7500,6 +7511,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 20,
           drag_limit: 3,
+          ring_laps: 3,
           countdown_sec: 10,
           finish_timeout_sec: 45,
           finish_radius: 15
@@ -7530,6 +7542,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 10,
           drag_limit: 0,
+          ring_laps: 3,
           countdown_sec: 10,
           finish_timeout_sec: 60,
           finish_radius: 15
@@ -7560,6 +7573,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 20,
           drag_limit: 2,
+          ring_laps: 3,
           countdown_sec: 5,
           finish_timeout_sec: 45,
           finish_radius: 15
@@ -7590,6 +7604,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 20,
           drag_limit: 3,
+          ring_laps: 3,
           countdown_sec: 10,
           finish_timeout_sec: 60,
           finish_radius: 15
@@ -7620,6 +7635,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 20,
           drag_limit: 3,
+          ring_laps: 3,
           countdown_sec: 10,
           finish_timeout_sec: 60,
           finish_radius: 15
@@ -7650,6 +7666,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 20,
           drag_limit: 3,
+          ring_laps: 3,
           countdown_sec: 10,
           finish_timeout_sec: 60,
           finish_radius: 15
@@ -7680,6 +7697,7 @@
           drag_mode: 'penalty',
           drag_penalty_sec: 20,
           drag_limit: 3,
+          ring_laps: 3,
           countdown_sec: 10,
           finish_timeout_sec: 45,
           finish_radius: 15
@@ -7710,6 +7728,7 @@
       drag_mode: { id: 'ev-drag-mode', type: 'value' },
       drag_penalty_sec: { id: 'ev-drag-penalty', type: 'value' },
       drag_limit: { id: 'ev-drag-limit', type: 'value' },
+      ring_laps: { id: 'ev-ring-laps', type: 'value' },
       countdown_sec: { id: 'ev-countdown-sec', type: 'value' },
       finish_timeout_sec: { id: 'ev-finish-timeout', type: 'value' },
       finish_radius: { id: 'ev-finish-radius', type: 'value' }
@@ -7823,14 +7842,18 @@
       const modeEl = document.getElementById('ev-repair-mode');
       const cp = document.getElementById('ev-checkpoints');
       if (!modeEl || !cp) return;
-      const forced = modeEl.value === 'checkpoint';
+      const formatEl = document.getElementById('ev-race-format');
+      const ringForced = !!(formatEl && formatEl.value === 'ring');
+      const forced = modeEl.value === 'checkpoint' || ringForced;
       if (forced) cp.checked = true;
       cp.disabled = forced;
       const note = document.getElementById('ev-checkpoints-note');
       if (note) {
         if (forced) {
           note.style.display = 'block';
-          note.textContent = 'Чекпоинты включены автоматически: режим «откинуть до чекпоинта» без них невозможен.';
+          note.textContent = ringForced
+            ? 'Чекпоинты включены автоматически: формат «Кольцо» считает круги по чекпоинтам.'
+            : 'Чекпоинты включены автоматически: режим «откинуть до чекпоинта» без них невозможен.';
         } else {
           note.style.display = 'none';
           note.textContent = '';
@@ -7842,6 +7865,7 @@
       switch (format) {
         case 'drag': return 'Драг: 1/4 мили по прямой дороге, без сфер и бустов. Старт и финиш подбираются автоматически.';
         case 'rally': return 'Ралли: покрытие этапа (гравий или асфальт) и конфигурация машины подбираются друг под друга, чекпоинты включены.';
+        case 'ring': return 'Кольцо: замкнутый маршрут по дорожному графу, старт и финиш в одной точке (сохранённый финиш), 2–5 кругов по чекпоинтам. Рандом-старт не используется.';
         case 'derby': return 'Дерби: очки за урон и время, ремонт их снимает. Дерби-сферы включаются автоматически.';
         case 'heat_final': return 'Два этапа: отбор, пауза 10 сек, затем финал для лучших N (не больше 8). Меньше трёх участников — один заезд без финала.';
         default: return 'Обычный заезд по текущим правилам.';
@@ -7869,6 +7893,7 @@
 
     function onRaceFormatChange() {
       updateRaceFormatNote();
+      applyRepairModeDependentControls();
       saveEventsPool(true);
     }
 
@@ -7976,10 +8001,13 @@
         el.value = text;
       };
       const repairMode = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
-      const raceFormats = ['sprint', 'drag', 'rally', 'heat_final'];
+      const raceFormats = ['sprint', 'drag', 'rally', 'ring', 'heat_final'];
       // Older persisted values (for example figure8) are not exposed as
       // choices and fall back to the safe default in the form.
       setValue('ev-race-format', raceFormats.includes(d.race_format) ? d.race_format : 'sprint');
+      const ringLapsRaw = Number(d.ring_laps);
+      const ringLaps = Number.isInteger(ringLapsRaw) && ringLapsRaw >= 2 && ringLapsRaw <= 5 ? ringLapsRaw : 3;
+      setValue('ev-ring-laps', ringLaps);
       updateRaceFormatNote();
       const resetLimit = [0, 1, 2, 3, 5].includes(Number(d.reset_limit)) ? Number(d.reset_limit) : 2;
       setValue('ev-reset-limit', resetLimit);
@@ -8492,6 +8520,7 @@
         const drag_mode = (dragModeEl && ['off', 'penalty', 'disq'].includes(dragModeEl.value)) ? dragModeEl.value : 'penalty';
         const drag_penalty_sec = parseSelectInt('ev-drag-penalty', 20);
         const drag_limit = parseSelectInt('ev-drag-limit', 3);
+        const ring_laps = parseSelectInt('ev-ring-laps', 3);
         const reset_limit = parseInt(document.getElementById('ev-reset-limit').value || '2', 10);
         const countdown_sec = parseInt(document.getElementById('ev-countdown-sec').value || '10', 10);
         const finish_timeout_sec = parseInt(document.getElementById('ev-finish-timeout').value || '45', 10);
@@ -8528,7 +8557,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, free_mech_repair, auto_dnf_delay, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, free_mech_repair, auto_dnf_delay, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, ring_laps, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
         });
         if (d.revision !== undefined) evPoolData.revision = d.revision;
         evPoolData.pool_stats = d.pool_stats;

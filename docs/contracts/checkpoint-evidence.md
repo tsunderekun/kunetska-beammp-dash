@@ -49,6 +49,7 @@ current|total
 - Штрафы за срез не применяются в `derby` и `drag` и при `checkpoints_enabled != true`; в этих случаях `cut` остаётся только записью инцидента.
 - Старые клиенты без `ke_cp_total`: при `cp_total = 0/nil` финиш не отклоняется, `ke_cp`/`ke_cut` работают как раньше.
 - Сброс прогресса на новый заезд.
+- `ring`: `ke_lap` принимается только при `cp_progress >= cp_total > 0` (throttle 2 сек); промежуточный круг сбрасывает `cp_progress`, `cut_since_cp`, `cut_finish_charged`; на последнем круге участник финиширует, `ke_arrived` в `ring` игнорируется.
 
 ## Клиент
 

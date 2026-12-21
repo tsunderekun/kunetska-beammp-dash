@@ -1074,5 +1074,8 @@
   "5 с": "5 s",
   "10 с": "10 s",
   "15 с": "15 s",
-  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — natychmiastowe DNF; Wyłączone — tylko ręczne /dnf."
+  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — natychmiastowe DNF; Wyłączone — tylko ręczne /dnf.",
+  "Кольцо": "Pierścień",
+  "Круги (кольцо)": "Okrążenia (pierścień)",
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Dla formatu Pierścień: start i meta w jednym punkcie, 2–5 okrążeń przez checkpointy."
 }

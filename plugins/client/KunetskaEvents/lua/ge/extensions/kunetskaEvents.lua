@@ -3439,6 +3439,243 @@ local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     currentCpIdx = 1
 end
 
+-- ================= RING FORMAT =================
+-- Closed loop from the saved finish point along the road graph. Start and
+-- finish are the same point: the loop leaves the nearest drivable node and
+-- returns to it through a different edge, so the route is a real circuit and
+-- not an out-and-back. Returns {{pos=vec3, dist=m}, ...}, totalLength.
+M._buildRingRoute = function(finishPos)
+    if not finishPos then return nil end
+    local nodes = nil
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if mapData then nodes = mapData.nodes end
+    end)
+    local function syntheticLoop()
+        local r = 140
+        local pts = {
+            vec3(finishPos.x, finishPos.y, finishPos.z),
+            vec3(finishPos.x + r, finishPos.y, finishPos.z),
+            vec3(finishPos.x + r, finishPos.y + r, finishPos.z),
+            vec3(finishPos.x, finishPos.y + r, finishPos.z),
+            vec3(finishPos.x, finishPos.y, finishPos.z),
+        }
+        local route, total = {}, 0
+        for i = 1, #pts do
+            if i > 1 then total = total + pts[i]:distance(pts[i - 1]) end
+            route[i] = { pos = pts[i], dist = total }
+        end
+        return route, total
+    end
+    if not nodes or next(nodes) == nil then return syntheticLoop() end
+
+    local cg = M._blockedGraph and M._blockedGraph() or nil
+    local adj = {}
+    local ids = {}
+    local function nodePos(id)
+        local n = nodes[id]
+        if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
+        return nil
+    end
+    for id, node in pairs(nodes) do
+        if node and node.pos and M._nodeAllowed(cg, id, node) and node.links then
+            local p = nodePos(id)
+            local list = {}
+            for linkId, link in pairs(node.links) do
+                local target = nodes[linkId]
+                local tp = target and nodePos(linkId) or nil
+                if tp and link and (tonumber(link.drivability) or 0) >= 0.35
+                    and M._isOpenRoadLink(link, id, linkId, cg) then
+                    local d = p:distance(tp)
+                    if d > 0.5 and d < 3000 then
+                        list[#list + 1] = { id = linkId, dist = d }
+                    end
+                end
+            end
+            if #list > 0 then
+                table.sort(list, function(a, b)
+                    if a.dist ~= b.dist then return a.dist < b.dist end
+                    return tostring(a.id) < tostring(b.id)
+                end)
+                adj[id] = list
+                ids[#ids + 1] = id
+            end
+        end
+    end
+    if #ids == 0 then return syntheticLoop() end
+
+    local startId, startDist = nil, math.huge
+    for _, id in ipairs(ids) do
+        local p = nodePos(id)
+        local d = p and p:distance(finishPos) or math.huge
+        if d < startDist then startDist, startId = d, id end
+    end
+    if not startId then return syntheticLoop() end
+
+    -- Dijkstra with a small binary heap; blockedA/blockedB forbid the direct
+    -- start edge so the return path must use another road.
+    local function shortestPath(fromId, toId, blockedA, blockedB, maxDist)
+        local dist = { [fromId] = 0 }
+        local prev = {}
+        local heapId, heapD, hn = {}, {}, 0
+        local function push(id, d)
+            hn = hn + 1
+            local i = hn
+            heapId[i], heapD[i] = id, d
+            while i > 1 do
+                local p = math.floor(i / 2)
+                if heapD[p] <= heapD[i] then break end
+                heapId[p], heapId[i] = heapId[i], heapId[p]
+                heapD[p], heapD[i] = heapD[i], heapD[p]
+                i = p
+            end
+        end
+        local function pop()
+            local id, d = heapId[1], heapD[1]
+            heapId[1], heapD[1] = heapId[hn], heapD[hn]
+            heapId[hn], heapD[hn] = nil, nil
+            hn = hn - 1
+            local i = 1
+            while true do
+                local l, r, m = i * 2, i * 2 + 1, i
+                if l <= hn and heapD[l] < heapD[m] then m = l end
+                if r <= hn and heapD[r] < heapD[m] then m = r end
+                if m == i then break end
+                heapId[m], heapId[i] = heapId[i], heapId[m]
+                heapD[m], heapD[i] = heapD[i], heapD[m]
+                i = m
+            end
+            return id, d
+        end
+        push(fromId, 0)
+        local expanded = 0
+        while hn > 0 and expanded < 6000 do
+            local id, d = pop()
+            if d <= (dist[id] or math.huge) then
+                if id == toId then break end
+                expanded = expanded + 1
+                local edges = adj[id]
+                if edges then
+                    for _, e in ipairs(edges) do
+                        local skip = false
+                        if blockedA and blockedB then
+                            if (id == blockedA and e.id == blockedB)
+                                or (id == blockedB and e.id == blockedA) then
+                                skip = true
+                            end
+                        end
+                        local nd = d + e.dist
+                        if not skip and (maxDist == nil or nd <= maxDist)
+                            and nd < (dist[e.id] or math.huge) then
+                            dist[e.id] = nd
+                            prev[e.id] = id
+                            push(e.id, nd)
+                        end
+                    end
+                end
+            end
+        end
+        if (dist[toId] or math.huge) == math.huge then return nil end
+        local path, cur, guard = {}, toId, 0
+        while cur ~= nil and guard < 10000 do
+            guard = guard + 1
+            path[#path + 1] = cur
+            if cur == fromId then break end
+            cur = prev[cur]
+        end
+        if path[#path] ~= fromId then return nil end
+        local rev = {}
+        for i = #path, 1, -1 do rev[#rev + 1] = path[i] end
+        return rev, dist[toId]
+    end
+
+    local best = nil
+    for _, e in ipairs(adj[startId] or {}) do
+        local path, retDist = shortestPath(e.id, startId, startId, e.id, 4000)
+        if path and #path >= 2 then
+            local loopLen = e.dist + (retDist or 0)
+            if loopLen >= 250 then
+                local score = math.abs(loopLen - 750)
+                if loopLen < 400 then score = score + (400 - loopLen) * 2 end
+                if loopLen > 1500 then score = score + (loopLen - 1500) * 2 end
+                if not best or score < best.score
+                    or (score == best.score and loopLen < best.len) then
+                    local full = { startId }
+                    for _, id in ipairs(path) do full[#full + 1] = id end
+                    best = { score = score, len = loopLen, nodes = full }
+                end
+            end
+        end
+    end
+
+    local points = {}
+    local function addPoint(p)
+        if not p then return end
+        local last = points[#points]
+        if last and last:distance(p) <= 0.5 then return end
+        points[#points + 1] = p
+    end
+    addPoint(vec3(finishPos.x, finishPos.y, finishPos.z))
+    if best then
+        for _, id in ipairs(best.nodes) do addPoint(nodePos(id)) end
+    else
+        -- No circuit in the graph (dead-end road): drive to a far node and
+        -- back, preferring a different road for the return leg.
+        local farId, farDist = nil, 0
+        for _, id in ipairs(ids) do
+            local p = nodePos(id)
+            local d = p and p:distance(finishPos) or 0
+            if d >= 180 and d <= 700 and d > farDist then farId, farDist = id, d end
+        end
+        if not farId then
+            for _, id in ipairs(ids) do
+                if id ~= startId then
+                    local p = nodePos(id)
+                    local d = p and p:distance(finishPos) or 0
+                    if d > farDist then farId, farDist = id, d end
+                end
+            end
+        end
+        if farId then
+            local outPath = shortestPath(startId, farId, nil, nil, 3000)
+            if outPath then
+                for i = 2, #outPath do addPoint(nodePos(outPath[i])) end
+                local backPath = shortestPath(farId, startId, nil, nil, 3000)
+                if backPath and #backPath >= 2 then
+                    for i = 2, #backPath do addPoint(nodePos(backPath[i])) end
+                else
+                    for i = #outPath - 1, 1, -1 do addPoint(nodePos(outPath[i])) end
+                end
+            end
+        end
+    end
+    addPoint(vec3(finishPos.x, finishPos.y, finishPos.z))
+    if #points < 3 then return syntheticLoop() end
+
+    local route, total = {}, 0
+    for i = 1, #points do
+        if i > 1 then total = total + points[i]:distance(points[i - 1]) end
+        route[i] = { pos = points[i], dist = total }
+    end
+    if total < 50 then return syntheticLoop() end
+    return route, total
+end
+
+-- 3..6 checkpoints distributed along the closed loop; never at the start line.
+M._generateRingCheckpoints = function(route, routeLen)
+    clearCheckpoints()
+    if not route or #route < 3 or not routeLen or routeLen <= 0 then return end
+    local cpCount = math.max(3, math.min(6, math.floor(routeLen / 160)))
+    for i = 1, cpCount do
+        local d = routeLen * (i / (cpCount + 1))
+        if d < 35 then d = 35 end
+        if d > routeLen - 35 then d = routeLen - 35 end
+        local p = pointAtDistance(route, d)
+        if p then checkpoints[#checkpoints + 1] = p end
+    end
+    currentCpIdx = 1
+end
+
 local function updateActiveGpsTarget()
     pcall(function()
         if not (core_groundMarkers and core_groundMarkers.setPath) then return end
@@ -4169,6 +4406,9 @@ clearMarkers = function()
     finishPos = nil
     raceActive = false
     derbyMode = false
+    M._ringActive = false
+    M._ringLap = 1
+    M._ringCooldown = 0
     racePath.route = nil
     racePath.len = 0
     racePath.startPos = nil
@@ -5684,6 +5924,17 @@ local function onPrepare(rawData)
     end
     M._autoDnfDelay = rawAutoDnf
     M._freeMechRepair = (parts[25] ~= "0")
+    -- Optional parts[26]: total laps for the ring format (2..5, default 3).
+    local ringLapsRaw = tonumber(parts[26])
+    local ringLaps = ringLapsRaw and math.max(2, math.min(5, math.floor(ringLapsRaw))) or 3
+    local ringMode = (M._raceFormatKey == "ring")
+    M._ringActive = ringMode
+    M._ringLaps = ringLaps
+    M._ringLap = 1
+    M._ringCooldown = 0
+    M._ringLapStart = nil
+    M._ringLastLap = nil
+    M._ringBestLap = nil
     -- A re-sent ke_prepare during an active race/recovery must not hand out a
     -- fresh reset: only the initial prepare clears transient race state
     -- (repair start chances, debuffs, shield, crash counters).
@@ -5850,13 +6101,21 @@ local function onPrepare(rawData)
         raceActive = false
         raceGoTime = 0
         local sp = hasStart and vec3(sx, sy, sz) or getOriginPos()
+        if ringMode then
+            -- Ring: start and finish share one point; the route is a closed
+            -- loop built from the road graph around the finish.
+            sp = finishPos
+            checkpointsEnabled = true
+        end
         racePath.startPos = sp
         racePath.finishLockedAt = 0
         -- Resolve the road route when the start grid or CP/powerup layout
         -- needs it: the first segment is the authoritative start heading.
         local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off" or mode == "race"
         local route, routeLen = nil, 0
-        if needRoute then
+        if ringMode then
+            route, routeLen = M._buildRingRoute(finishPos)
+        elseif needRoute then
             route, routeLen = buildRoutePath(sp, finishPos)
         end
         racePath.route = route
@@ -5867,7 +6126,7 @@ local function onPrepare(rawData)
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
         if hasStart then
             pendingTeleport = {
-                pos = vec3(sx, sy, sz),
+                pos = ringMode and finishPos or vec3(sx, sy, sz),
                 dx = dx,
                 dy = dy,
                 slot = slot,
@@ -5879,10 +6138,14 @@ local function onPrepare(rawData)
             pendingTeleport = nil
         end
         if checkpointsEnabled then
-            -- Checkpoints come from the route polyline or road nodes, so they
-            -- are already on the road. Re-snapping them to a nearby map node
-            -- could jump a checkpoint onto another road level/road behind.
-            generateCheckpoints(sp, finishPos, seed, route, routeLen)
+            if ringMode then
+                M._generateRingCheckpoints(route, routeLen)
+            else
+                -- Checkpoints come from the route polyline or road nodes, so they
+                -- are already on the road. Re-snapping them to a nearby map node
+                -- could jump a checkpoint onto another road level/road behind.
+                generateCheckpoints(sp, finishPos, seed, route, routeLen)
+            end
         else
             clearCheckpoints()
         end
@@ -5926,7 +6189,11 @@ local function onPrepare(rawData)
         else
             repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
         end
-        showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
+        if ringMode then
+            showMsg(L("Кольцо! Кругов: ", "Ring! Laps: ") .. tostring(ringLaps) .. " | " .. repTxt, 5)
+        else
+            showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
+        end
         queueLeaderboardHud(true)
     else
         clearMarkers()
@@ -5964,9 +6231,14 @@ local function onCountdown(val)
         nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
         if M._botGo then M._botGo() end
-        showMsg(checkpointsEnabled
-            and L("ПОГНАЛИ! Следующий чекпоинт на синем луче!", "GO! The next checkpoint is on the blue beam!")
-            or L("ПОГНАЛИ! Едем к зелёному лучу!", "GO! Head for the green beam!"), 4)
+        if M._ringActive then
+            showMsg(L("ПОГНАЛИ! Кольцо: " .. tostring(M._ringLaps or 3) .. " кр., чекпоинты по кругу!",
+                "GO! Ring: " .. tostring(M._ringLaps or 3) .. " laps, checkpoints around the loop!"), 4)
+        elseif checkpointsEnabled then
+            showMsg(L("ПОГНАЛИ! Следующий чекпоинт на синем луче!", "GO! The next checkpoint is on the blue beam!"), 4)
+        else
+            showMsg(L("ПОГНАЛИ! Едем к зелёному лучу!", "GO! Head for the green beam!"), 4)
+        end
         hideRaceIntro()
         pushRaceCountdown("GO")
         if lastPreparedMode == "race" or lastPreparedMode == "derby" then
@@ -7006,6 +7278,9 @@ function M.onUpdate(dt)
 
     -- Trigger checks run every frame: their radii are 15-30 m, so a 0.5 s
     -- sample can jump straight over them at race speed.
+    if M._ringActive and (M._ringCooldown or 0) > 0 then
+        M._ringCooldown = math.max(0, M._ringCooldown - dt)
+    end
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
         local cpPos = checkpoints[currentCpIdx]
         if cpPos and pos:distance(cpPos) <= 30 then
@@ -7023,7 +7298,56 @@ function M.onUpdate(dt)
             updateActiveGpsTarget()
         end
     end
-    if checkpointsEnabled and currentCpIdx <= #checkpoints then
+    if M._ringActive then
+        -- Ring: start and finish are the same point. A lap counts only after
+        -- every checkpoint of the current lap; while checkpoints remain the
+        -- start/finish zone is simply ignored (no locked toast or cut report).
+        if currentCpIdx > #checkpoints and pos:distance(finishPos) <= finishRadius
+            and not localFinished and (M._ringCooldown or 0) <= 0 then
+            local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
+            local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
+            M._ringCooldown = 3
+            local ringPayload = tostring(lapNow) .. "|" .. tostring(lapsTotal)
+            if lapNow < lapsTotal then
+                if TriggerServerEvent then
+                    TriggerServerEvent("ke_lap", ringPayload)
+                end
+                M._ringLap = lapNow + 1
+                M._ringLastLap = os.clock()
+                currentCpIdx = 1
+                M._cutReported = nil
+                M._finishLockToastAt = nil
+                racePath.finishLockedAt = 0
+                -- Restart route matching at the loop start so the remaining
+                -- distance stays continuous across the lap boundary.
+                M._routeIdx = 2
+                racePath.lastAt = 0
+                racePath.lastPos = vec3(pos.x, pos.y, pos.z)
+                updateActiveGpsTarget()
+                playEventSound("powerup")
+                showToast(L("КРУГ " .. tostring(lapNow) .. "/" .. tostring(lapsTotal),
+                    "LAP " .. tostring(lapNow) .. "/" .. tostring(lapsTotal)),
+                    L("Следующий круг!", "Next lap!"), "info", 3)
+                showMsg(L("Круг " .. tostring(lapNow) .. " из " .. tostring(lapsTotal) .. " пройден!",
+                    "Lap " .. tostring(lapNow) .. " of " .. tostring(lapsTotal) .. " done!"), 3)
+            else
+                if TriggerServerEvent then
+                    TriggerServerEvent("ke_lap", ringPayload)
+                end
+                localFinished = true
+                clearMarkers()
+                if M._clearOffRoute then M._clearOffRoute() end
+                finishFreeze = true
+                M._finishFreezeUntil = os.clock() + 20
+                setVehicleFreeze(true)
+                playEventSound("finish")
+                showMsg(L("ФИНИШ!", "FINISH!"), 5)
+                pushRaceResult(true)
+                pushRaceCountdown(nil, false)
+                return
+            end
+        end
+    elseif checkpointsEnabled and currentCpIdx <= #checkpoints then
         if pos:distance(finishPos) <= finishRadius and racePath.finishLockedAt <= 0 then
             racePath.finishLockedAt = 4
             -- The lock re-arms every 4 s while the driver sits in the finish
@@ -7132,7 +7456,15 @@ function M.onUpdate(dt)
         M._routeIdx = bestIdx
         racePath.lastAt = bestAt
         racePath.lastPos = vec3(pos.x, pos.y, pos.z)
-        routeDist = math.max(0, racePath.len - bestAt)
+        if M._ringActive then
+            -- Monotonic remaining distance across all laps:
+            -- (laps_total - lap) * loopLen + local remaining.
+            local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
+            local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
+            routeDist = (lapsTotal - lapNow) * racePath.len + math.max(0, racePath.len - bestAt)
+        else
+            routeDist = math.max(0, racePath.len - bestAt)
+        end
         M._routeOffset = bestD
         if freezeActive or pendingTeleport or localFinished or M._localDisq or recovering then
             if M._clearOffRoute then M._clearOffRoute() end
@@ -7999,13 +8331,14 @@ function M.onClientEndMission()
 end
 
 -- ================= RACE FORMAT HUD =================
--- ke_race_format payload is one of sprint|heat_final|drag|rally|derby|figure8.
+-- ke_race_format payload is one of sprint|heat_final|drag|rally|ring|derby|figure8.
 -- Unknown payloads clear the label instead of showing garbage.
 M.RACE_FORMAT_LABELS = {
     sprint = "СПРИНТ",
     heatfinal = "ХИТ+ФИНАЛ",
     drag = "ДРАГ",
     rally = "РАЛЛИ",
+    ring = "КОЛЬЦО",
     derby = "ДЕРБИ",
     figure8 = "ВОСЬМЁРКА",
 }
@@ -8014,6 +8347,7 @@ M.RACE_FORMAT_LABELS_EN = {
     heatfinal = "HEAT+FINAL",
     drag = "DRAG",
     rally = "RALLY",
+    ring = "RING",
     derby = "DERBY",
     figure8 = "FIGURE 8",
 }
@@ -8038,6 +8372,25 @@ end
 
 function M.ke_race_format(raw)
     M._emitRaceFormat(raw)
+end
+
+-- Server broadcast of a completed lap: pid|laps_done|laps_total|lap_time|best_lap.
+-- The local player already shows its own lap toast; other laps update the HUD.
+function M.ke_lap(raw)
+    local pid, done, total, lapTime, bestLap = tostring(raw or ""):match(
+        "^(%d+)|(%d+)|(%d+)|([%d%.]+)|([%d%.]+)$")
+    if not pid then return end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRingLap", {
+                pid = tonumber(pid) or 0,
+                laps_done = tonumber(done) or 0,
+                laps_total = tonumber(total) or 0,
+                lap_time = tonumber(lapTime) or 0,
+                best_lap = tonumber(bestLap) or 0,
+            })
+        end
+    end)
 end
 
 -- Rally surface from the server: gravel or asphalt. It picks the matching
@@ -8359,6 +8712,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
+        addSafeHandler("ke_lap", M.ke_lap)
         addSafeHandler("ke_fairness_reset", M.ke_fairness_reset)
         addSafeHandler("ke_fairness_config", M.ke_fairness_config)
         addSafeHandler("ke_fairness_violation", M.ke_fairness_violation)

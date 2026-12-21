@@ -1074,5 +1074,8 @@
   "5 с": "5 s",
   "10 с": "10 s",
   "15 с": "15 s",
-  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — sofortiges DNF; Aus — nur manuelles /dnf."
+  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — sofortiges DNF; Aus — nur manuelles /dnf.",
+  "Кольцо": "Ring",
+  "Круги (кольцо)": "Runden (Ring)",
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Für das Format Ring: Start und Ziel liegen am selben Punkt, 2–5 Runden über Checkpoints."
 }

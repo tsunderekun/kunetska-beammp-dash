@@ -117,7 +117,8 @@ class FinalPowerupTokenStaticTests(unittest.TestCase):
         self.assertIn('local repairMode = state.repair_mode or (state.allow_repair and "allow" or "disq")', server)
         self.assertIn('local autoDnfDelay = state.auto_dnf_delay or "10"', server)
         self.assertIn('local freeMechFlag = state.free_mech_repair and "1" or "0"', server)
-        self.assertIn('state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode,\n        autoDnfDelay, freeMechFlag)', server)
+        self.assertIn('local ringLaps = math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))', server)
+        self.assertIn('state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode,\n        autoDnfDelay, freeMechFlag, ringLaps)', server)
 
     def test_client_token_and_repair_mode_contracts(self):
         client = CLIENT.read_text(encoding='utf-8')

@@ -64,7 +64,7 @@ _BUNDLE_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[a-f0-9]{8}$')
 _CALENDAR_RUN_LOCK = threading.Lock()
 _CALENDAR_START_PENDING_UNTIL = 0
 _CALENDAR_START_PENDING_SIGNATURE = None
-_CALENDAR_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
+_CALENDAR_FORMATS = ('sprint', 'drag', 'rally', 'ring', 'derby', 'heat_final')
 _CALENDAR_KINDS = ('race', 'free_roam', 'custom')
 _BUNDLE_FILES = {
     'server_main': 'Resources/Server/KunetskaEvents/main.lua',
@@ -2420,7 +2420,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         'balance_enabled', 'powerup_mode',
         'ready_check_enabled',
         'cut_mode', 'cut_penalty_sec', 'cut_limit',
-        'drag_mode', 'drag_penalty_sec', 'drag_limit',
+        'drag_mode', 'drag_penalty_sec', 'drag_limit', 'ring_laps',
         'reset_limit',
         'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
         'bomzh_filter', 'sabotage_target', 'enabled_mods', 'enabled_vanilla',
@@ -2632,7 +2632,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                 raise ValueError(f'{key} must be one of: off, penalty, disq')
         for key, low, high in (
                 ('cut_penalty_sec', 5, 60), ('cut_limit', 0, 10),
-                ('drag_penalty_sec', 5, 120), ('drag_limit', 0, 10)):
+                ('drag_penalty_sec', 5, 120), ('drag_limit', 0, 10),
+                ('ring_laps', 2, 5)):
             if key in config and (isinstance(config[key], bool)
                                   or not isinstance(config[key], int)
                                   or not low <= config[key] <= high):

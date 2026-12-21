@@ -1074,5 +1074,8 @@
   "5 с": "5 s",
   "10 с": "10 s",
   "15 с": "15 s",
-  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF immédiat ; Désactivé — uniquement /dnf manuel."
+  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF immédiat ; Désactivé — uniquement /dnf manuel.",
+  "Кольцо": "Anneau",
+  "Круги (кольцо)": "Tours (anneau)",
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Pour le format Anneau : départ et arrivée au même point, 2–5 tours par checkpoints."
 }

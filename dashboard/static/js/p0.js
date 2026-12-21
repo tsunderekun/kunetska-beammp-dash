@@ -1033,6 +1033,7 @@
       sprint: 'Спринт',
       drag: 'Драг',
       rally: 'Ралли',
+      ring: 'Кольцо',
       derby: 'Дерби',
       heat_final: 'Хит+финал'
     })[format];
@@ -2240,6 +2241,7 @@
       drag_mode: value('ev-drag-mode'),
       drag_penalty_sec: Number(value('ev-drag-penalty')),
       drag_limit: Number(value('ev-drag-limit')),
+      ring_laps: Number(value('ev-ring-laps')),
       reset_limit: Number(value('ev-reset-limit')),
       dnf_broken: checked('ev-dnf-broken'),
       free_mech_repair: checked('ev-free-mech-repair'),

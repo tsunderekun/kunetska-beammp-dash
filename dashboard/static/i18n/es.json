@@ -1074,5 +1074,8 @@
   "5 с": "5 s",
   "10 с": "10 s",
   "15 с": "15 s",
-  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF inmediato; Apagado — solo /dnf manual."
+  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF inmediato; Apagado — solo /dnf manual.",
+  "Кольцо": "Anillo",
+  "Круги (кольцо)": "Vueltas (anillo)",
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Para el formato Anillo: salida y meta en el mismo punto, 2–5 vueltas por checkpoints."
 }

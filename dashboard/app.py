@@ -3633,8 +3633,10 @@ EVENTS_DRAG_PENALTY_DEFAULT = 20
 EVENTS_DRAG_PENALTY_RANGE = (5, 120)
 EVENTS_DRAG_LIMIT_DEFAULT = 3
 EVENTS_DRAG_LIMIT_RANGE = (0, 10)
+EVENTS_RING_LAPS_DEFAULT = 3
+EVENTS_RING_LAPS_RANGE = (2, 5)
 EVENTS_POWERUP_MODES = ('off', 'arcade', 'hardcore', 'mixed', 'mystery', 'abilities')
-EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
+EVENTS_RACE_FORMATS = ('sprint', 'drag', 'rally', 'ring', 'derby', 'heat_final')
 EVENTS_LANGUAGES = ('ru', 'en')
 EVENTS_LANGUAGE_DEFAULT = 'en'
 
@@ -4506,6 +4508,7 @@ def _build_events_pool_config(mod_vehicles):
         'drag_mode': 'penalty',
         'drag_penalty_sec': EVENTS_DRAG_PENALTY_DEFAULT,
         'drag_limit': EVENTS_DRAG_LIMIT_DEFAULT,
+        'ring_laps': EVENTS_RING_LAPS_DEFAULT,
         'reset_limit': 2,
         'countdown_sec': 10,
         'finish_timeout_sec': 45,
@@ -4593,6 +4596,8 @@ def _build_events_pool_config(mod_vehicles):
             cfg['drag_penalty_sec'] = _sanitize_drag_penalty(saved.get('drag_penalty_sec'))
         if 'drag_limit' in saved:
             cfg['drag_limit'] = _sanitize_drag_limit(saved.get('drag_limit'))
+        if 'ring_laps' in saved:
+            cfg['ring_laps'] = _sanitize_ring_laps(saved.get('ring_laps'))
         cfg['reset_limit'] = _sanitize_reset_limit(saved.get('reset_limit', cfg['reset_limit']))
         if 'countdown_sec' in saved:
             cfg['countdown_sec'] = _safe_int(saved.get('countdown_sec'), cfg['countdown_sec'], 3, 30)
@@ -4627,8 +4632,9 @@ def _build_events_pool_config(mod_vehicles):
             if not cfg['powerups_enabled']:
                 cfg['powerup_mode'] = 'off'
         cfg['powerups_enabled'] = cfg['powerup_mode'] != 'off'
-        # Checkpoint repair needs checkpoints; keep the effective config valid.
-        if cfg['repair_mode'] == 'checkpoint':
+        # Checkpoint repair and the ring format need checkpoints; keep the
+        # effective config valid.
+        if cfg['repair_mode'] == 'checkpoint' or cfg['race_format'] == 'ring':
             cfg['checkpoints_enabled'] = True
         # A legacy min > max would otherwise block unrelated saves forever.
         if cfg['max_power_hp'] > 0 and cfg['min_power_hp'] > cfg['max_power_hp']:
@@ -4884,6 +4890,10 @@ def _sanitize_drag_limit(value):
     return _safe_int(value, EVENTS_DRAG_LIMIT_DEFAULT, *EVENTS_DRAG_LIMIT_RANGE)
 
 
+def _sanitize_ring_laps(value):
+    return _safe_int(value, EVENTS_RING_LAPS_DEFAULT, *EVENTS_RING_LAPS_RANGE)
+
+
 def _sanitize_free_mech_repair(value):
     """Boolean toggle with a true default for missing or unknown values."""
     if isinstance(value, bool):
@@ -4929,15 +4939,18 @@ def write_events_settings_file(cfg):
     countdown = _safe_int(cfg.get('countdown_sec'), 10, 3, 30)
     finish_timeout = _safe_int(cfg.get('finish_timeout_sec'), 45, 30, 120)
     radius = _safe_int(cfg.get('finish_radius'), 15, 5, 150)
+    checkpoints_enabled = (_as_bool(cfg.get('checkpoints_enabled'), False)
+                           or repair_mode == 'checkpoint' or race_format == 'ring')
     lines = [
         f"allow_repair={'1' if allow_repair else '0'}",
         f"repair_mode={repair_mode}",
         f"race_format={race_format}",
+        f"ring_laps={_sanitize_ring_laps(cfg.get('ring_laps'))}",
         f"reset_limit={_sanitize_reset_limit(cfg.get('reset_limit', 2))}",
         f"dnf_broken={'1' if _as_bool(cfg.get('dnf_broken'), True) else '0'}",
         f"free_mech_repair={'1' if _sanitize_free_mech_repair(cfg.get('free_mech_repair')) else '0'}",
         f"auto_dnf_delay={_sanitize_auto_dnf_delay(cfg.get('auto_dnf_delay'))}",
-        f"checkpoints_enabled={'1' if _as_bool(cfg.get('checkpoints_enabled'), False) else '0'}",
+        f"checkpoints_enabled={'1' if checkpoints_enabled else '0'}",
         f"ready_check_enabled={'1' if _as_bool(cfg.get('ready_check_enabled'), False) else '0'}",
         f"balance_enabled={'1' if _as_bool(cfg.get('balance_enabled'), True) else '0'}",
         f"sabotage_target={_sanitize_sabotage_target(cfg.get('sabotage_target'))}",
@@ -5735,6 +5748,7 @@ def api_events_pool():
             'drag_mode': cfg.get('drag_mode', 'penalty'),
             'drag_penalty_sec': cfg.get('drag_penalty_sec', EVENTS_DRAG_PENALTY_DEFAULT),
             'drag_limit': cfg.get('drag_limit', EVENTS_DRAG_LIMIT_DEFAULT),
+            'ring_laps': cfg.get('ring_laps', EVENTS_RING_LAPS_DEFAULT),
             'countdown_sec': cfg['countdown_sec'],
             'finish_timeout_sec': cfg['finish_timeout_sec'],
             'powerups_enabled': cfg['powerups_enabled'],
@@ -5892,6 +5906,7 @@ def api_events_pool():
                 'drag_mode': _sanitize_fairness_mode(current('drag_mode', 'penalty')),
                 'drag_penalty_sec': _sanitize_drag_penalty(current('drag_penalty_sec')),
                 'drag_limit': _sanitize_drag_limit(current('drag_limit')),
+                'ring_laps': _sanitize_ring_laps(current('ring_laps')),
                 'reset_limit': _sanitize_reset_limit(
                     current('reset_limit', 2)),
                 'countdown_sec': _safe_int(
@@ -5932,6 +5947,9 @@ def api_events_pool():
             }
             if repair_mode == 'checkpoint':
                 # Rollback needs checkpoints; enable them together with the mode.
+                cfg['checkpoints_enabled'] = True
+            if race_format == 'ring':
+                # Ring laps are counted through checkpoints around the loop.
                 cfg['checkpoints_enabled'] = True
 
             # Build before persisting: a config that cannot produce a pool is
@@ -5980,6 +5998,7 @@ def api_events_pool():
             send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
             send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
             send_events_cmd(f"SET_RACE_FORMAT|{cfg['race_format']}")
+            send_events_cmd(f"SET_RING_LAPS|{cfg['ring_laps']}")
             send_events_cmd(f"SET_DNF_BROKEN|{'1' if cfg['dnf_broken'] else '0'}")
             send_events_cmd(f"SET_FREE_MECH_REPAIR|{'1' if cfg['free_mech_repair'] else '0'}")
             send_events_cmd(f"SET_AUTO_DNF_DELAY|{cfg['auto_dnf_delay']}")

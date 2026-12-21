@@ -187,6 +187,7 @@ local state = {
     pending_start_race = nil,
     pending_drag = nil,     -- [drag] awaiting a straight-road pick from a client
     rally_surface = nil,    -- [rally] "gravel" or "asphalt" chosen for this stage
+    ring_laps = 3,          -- [ring] total laps, 2..5 (start and finish share one point)
     race_selection = nil,   -- [pid] = true from the dashboard, nil/* = all players
     countdown_selection = nil, -- locked selected roster while countdown runs
     start_info = nil,       -- grid point/dir of the current race (for late joins)
@@ -812,10 +813,10 @@ writeStateJson = function()
         partsArr[#partsArr + 1] = string.format(
             '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dnf":%s,"dist":%s,' ..
             '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d,' ..
-            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d,"recoveries":%d,"dq_reason":%s}',
+            '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"ring_laps_done":%d,"drag_violations":%d,"recoveries":%d,"dq_reason":%s}',
             pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), tostring(p.dnf == true), distVal,
             p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0,
-            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0, p.recoveries or 0, dqVal
+            p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.ring_laps_done or 0, p.drag_violations or 0, p.recoveries or 0, dqVal
         )
     end
 
@@ -850,13 +851,14 @@ writeStateJson = function()
             tonumber(botRacer.count) or 0, tonumber(botRacer.nextId) or 0)
     end
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","ring_laps":%d,"rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","free_mech_repair":%s,"auto_dnf_delay":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
             '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         jsonEscape(state.race_id or ""),
         jsonEscape(state.race_format or "sprint"),
+        math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3))),
         jsonEscape(state.rally_surface or ""),
         jsonEscape(currentTime or ""),
         tostring(moduleFlags.time and currentTime ~= nil),
@@ -997,6 +999,7 @@ local function loadSettings()
     state.drag_mode = "penalty"
     state.drag_penalty_sec = 20
     state.drag_limit = 3
+    state.ring_laps = 3
     if not powerupModeLocked() then
         state.powerup_mode = moduleFlags.powerups and "arcade" or "off"
         state.powerups_enabled = moduleFlags.powerups
@@ -1025,10 +1028,13 @@ local function loadSettings()
             elseif k == "drag_limit" then
                 local n = tonumber(v)
                 if n then state.drag_limit = math.max(0, math.min(10, math.floor(n))) end
+            elseif k == "ring_laps" then
+                local n = tonumber(v)
+                if n then state.ring_laps = math.max(2, math.min(5, math.floor(n))) end
             elseif k == "race_format" then
                 local fmt = "sprint"
                 if v == "sprint" or v == "heat_final" or v == "drag" or v == "rally"
-                    or v == "figure8" or v == "derby" then
+                    or v == "ring" or v == "figure8" or v == "derby" then
                     fmt = v
                 end
                 state.configured_format = fmt
@@ -1080,8 +1086,10 @@ local function loadSettings()
         end
     end
     f:close()
-    -- A checkpoint repair policy needs checkpoints generated on the client.
-    if state.repair_mode == "checkpoint" then
+    -- A checkpoint repair policy or the ring format needs checkpoints
+    -- generated on the client.
+    if state.repair_mode == "checkpoint" or state.race_format == "ring"
+        or state.configured_format == "ring" then
         state.checkpoints_enabled = true
     end
     if state.finish and state.finish_radius then
@@ -2048,6 +2056,10 @@ local function newRaceParticipant(pname)
         recoveries = 0,
         cp_progress = 0,
         cp_total = 0,
+        ring_laps_done = 0,
+        ring_lap_started_at = nil,
+        ring_last_lap = nil,
+        ring_best_lap = nil,
         ability_ready = {},
     }
     if moduleFlags.powerups then
@@ -2094,13 +2106,15 @@ local function racePreparePayload(slotIdx, startInfo)
         autoDnfDelay = "10"
     end
     local freeMechFlag = state.free_mech_repair and "1" or "0"
-    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s|%s|%s",
+    -- Optional 26th field: total laps for the ring format (2..5, default 3).
+    local ringLaps = math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))
+    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s|%s|%s|%d",
         state.car_model, state.car_config, state.car_seed or 0, state.car_name,
         finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
         finiteNum(state.finish.radius) or 0, repairFlag,
         state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag,
         state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode,
-        autoDnfDelay, freeMechFlag)
+        autoDnfDelay, freeMechFlag, ringLaps)
 end
 
 -- Add a player who joined during the countdown to the grid with the next
@@ -2131,6 +2145,7 @@ addCountdownParticipant = function(playerID)
         roulettePayload(state.car_model, state.car_config, math.min(4, cdLeft)))
     sendModuleFlags(playerID)
     sendRallySurface(playerID)
+    MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
     MP.TriggerClientEvent(playerID, "ke_prepare", payload)
     state.prepare_payloads[playerID] = payload
     writeStateJson()
@@ -2323,6 +2338,7 @@ startPendingReadyRace = function()
         local payload = racePreparePayload(slotIdx, startForPid)
         MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(state.car_model, state.car_config, pending.cdSec))
         sendLanguage(pid)
+        MP.TriggerClientEvent(pid, "ke_race_format", state.race_format or "sprint")
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         state.prepare_payloads[pid] = payload
         slotIdx = slotIdx + 1
@@ -2347,6 +2363,9 @@ startPendingReadyRace = function()
     elseif rmode == "checkpoint" then broadcast(T("Внимание: за ремонт (R/Insert) возврат на последний чекпоинт!", "Note: repairs (R/Insert) send you back to the last checkpoint!")) end
     if state.race_format == "drag" then
         broadcast(T("Драг: 1/4 мили, без сфер и бустов.", "Drag: 1/4 mile, no spheres or boosts."))
+    elseif state.race_format == "ring" then
+        broadcast(string.format(T("Кольцо: %d кругов, старт и финиш в одной точке.", "Ring: %d laps, start and finish at the same point."),
+            math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))))
     elseif moduleFlags.powerups and state.powerup_mode == "hardcore" then broadcast(T("Режим трассы: ХАРДКОР (на дороге ловушки-дебаффы!)", "Track mode: HARDCORE (trap debuffs on the road!)"))
     elseif moduleFlags.powerups and state.powerup_mode == "arcade" then broadcast(T("Режим трассы: АРКАДА (собирай баффы по пути!)", "Track mode: ARCADE (collect buffs on the way!)"))
     elseif moduleFlags.powerups and state.powerup_mode == "abilities" then broadcast(T("Режим трассы: СПОСОБНОСТИ (классовые способности в HUD!)", "Track mode: ABILITIES (class abilities in the HUD!)"))
@@ -2453,6 +2472,11 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         broadcast(T("Точка финиша не задана. Поставь её в дашборде или командой /setfinish.", "Finish point is not set. Set it in the dashboard or with /setfinish."))
         return false
     end
+    if state.race_format == "ring" then
+        -- Ring: start and finish share the saved finish point; the grid is
+        -- built behind it along the loop direction on the client.
+        startInfo = { x = state.finish.x, y = state.finish.y, z = state.finish.z, dx = 0, dy = 1 }
+    end
     if derby == nil then derby = state.race_format == "derby" end
     if not moduleFlags.powerups then
         state.powerup_mode = "off"
@@ -2514,7 +2538,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     broadcastTime(-1)
     state.mode = derby and "derby" or "race"
     state.checkpoints_enabled = state.checkpoints_default or state.repair_mode == "checkpoint"
-    if state.race_format == "rally" then state.checkpoints_enabled = true
+    if state.race_format == "rally" or state.race_format == "ring" then state.checkpoints_enabled = true
     elseif state.race_format == "drag" then state.checkpoints_enabled = false end
     newRaceId()
     state.car_model = model
@@ -2643,6 +2667,8 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
 
     local doRandStart = state.random_start
     if useRandomStart ~= nil then doRandStart = useRandomStart end
+    -- Ring starts at the finish line: a random start 1-4 km away makes no sense.
+    if configuredFormat == "ring" or state.race_format == "ring" then doRandStart = false end
 
     if doRandStart then
         -- Prefer a player who is actually in the dashboard's selection so the
@@ -5093,6 +5119,8 @@ function ke_onArrived(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    -- Ring finishes only through ke_lap after all checkpoints of the last lap.
+    if state.race_format == "ring" then return end
     local rejectNotice = allowAt(playerID, "ke_arrived_reject", 2)
 
     if cutPenaltyAllowed() and (p.cp_total or 0) > 0 and (p.cp_progress or 0) < p.cp_total then
@@ -5169,6 +5197,67 @@ function ke_onArrived(playerID, data)
     -- Neutral finish notice: final places and wins are announced once at the
     -- end, when the whole order is known.
     broadcast(string.format(T("%s финишировал: %s%s", "%s finished: %s%s"), p.name, formatTime(totalTime), penTxt))
+    maybeStartFinishDeadline()
+    writeStateJson()
+    checkAllFinished()
+end
+
+-- Ring format: the client reports a completed lap after passing every
+-- checkpoint of the current lap and crossing the start/finish point. The
+-- payload from the client (lap|laps_total) is informational; the server
+-- validates format, phase, checkpoint progress and its own lap counter.
+-- Server -> clients ke_lap payload: pid|laps_done|laps_total|lap_time|best_lap.
+function ke_onLap(playerID, data)
+    if state.phase ~= "racing" then return end
+    if state.race_format ~= "ring" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    if not allowAt(playerID, "ke_lap", 2) then return end
+    local total = math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))
+    local progress = tonumber(p.cp_progress) or 0
+    local cpTotal = tonumber(p.cp_total) or 0
+    -- A lap cannot be claimed without passing the lap checkpoints.
+    if cpTotal <= 0 or progress < cpTotal then return end
+    local now = os.time()
+    local rawElapsed = now - (state.race_start_time or now)
+    local nextDone = (tonumber(p.ring_laps_done) or 0) + 1
+    if nextDone >= total and rawElapsed < MIN_FINISH_SECONDS then
+        if allowAt(playerID, "ke_arrived_reject", 2) then
+            MP.SendChatMessage(playerID, T("[Кунецка] Финиш слишком близко к старту — результат не записан.", "[Kunetska] The finish is too close to the start — result not recorded."))
+        end
+        return
+    end
+    local lapStart = p.ring_lap_started_at or state.race_start_time or now
+    local lapTime = math.max(0, now - lapStart)
+    p.ring_laps_done = nextDone
+    p.ring_last_lap = lapTime
+    if not p.ring_best_lap or lapTime < p.ring_best_lap then p.ring_best_lap = lapTime end
+    local name = p.name or MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    MP.TriggerClientEvent(-1, "ke_lap", string.format("%d|%d|%d|%.2f|%.2f",
+        tonumber(playerID) or 0, nextDone, total, lapTime, p.ring_best_lap))
+    if nextDone < total then
+        -- Reset checkpoint progress for the next lap.
+        p.cp_progress = 0
+        p.cp_last_at = nil
+        p.cp_last_dist = nil
+        p.cut_since_cp = false
+        p.cut_finish_charged = 0
+        p.ring_lap_started_at = now
+        broadcast(string.format(T("%s: круг %d/%d (%s).", "%s: lap %d/%d (%s)."),
+            name, nextDone, total, formatTime(lapTime)))
+        writeStateJson()
+        return
+    end
+    -- Final lap: same finish path as a classic race finish.
+    local pen = p.penalty_sec or 0
+    local totalTime = math.max(MIN_FINISH_SECONDS, rawElapsed + pen)
+    p.finished = true
+    p.finish_time = totalTime
+    state.finish_seq_counter = (state.finish_seq_counter or 0) + 1
+    p.finish_seq = state.finish_seq_counter
+    p.dist = 0
+    local penTxt = pen ~= 0 and string.format(T(" (итого %s)", " (total %s)"), formatTimeDelta(pen)) or ""
+    broadcast(string.format(T("%s финишировал: %s%s", "%s finished: %s%s"), name, formatTime(totalTime), penTxt))
     maybeStartFinishDeadline()
     writeStateJson()
     checkAllFinished()
@@ -6581,13 +6670,20 @@ local function processCommandLine(line)
     elseif line:match("^SET_RACE_FORMAT|") then
         local format = line:match("^SET_RACE_FORMAT|([%w_]+)$")
         if format == "sprint" or format == "heat_final" or format == "drag"
-            or format == "rally" or format == "derby" or format == "figure8" then
+            or format == "rally" or format == "ring" or format == "derby" or format == "figure8" then
             if state.phase == "ready" then cancelPendingReady(T("Проверка готовности отменена: изменён формат заезда.", "Ready check cancelled: the race format changed.")) end
             state.configured_format = format
             state.race_format = format
+            if format == "ring" then state.checkpoints_enabled = true end
             if format ~= "rally" then state.rally_surface = nil end
             MP.TriggerClientEvent(-1, "ke_race_format", format)
             sendRallySurface(-1)
+            writeStateJson()
+        end
+    elseif line:match("^SET_RING_LAPS|(%-?%d+)$") then
+        local n = tonumber(line:match("^SET_RING_LAPS|(%-?%d+)$"))
+        if n then
+            state.ring_laps = math.max(2, math.min(5, math.floor(n)))
             writeStateJson()
         end
     elseif line:match("^SET_LANGUAGE|(%a+)$") then
@@ -7471,6 +7567,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_cp_total", "ke_onCpTotal")
     MP.RegisterEvent("ke_nodegrab", "ke_onNodegrab")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")
+    MP.RegisterEvent("ke_lap", "ke_onLap")
     MP.RegisterEvent("ke_offroute", "ke_onOffroute")
     MP.RegisterEvent("ke_fairness_req", "ke_onFairnessReq")
     MP.RegisterEvent("ke_recover_req", "ke_onRecoverReq")

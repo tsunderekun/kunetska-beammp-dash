@@ -1074,5 +1074,8 @@
   "5 с": "5 s",
   "10 с": "10 s",
   "15 с": "15 s",
-  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF imediato; Desligado — apenas /dnf manual."
+  "0 с — DNF сразу; Выкл — только ручной /dnf.": "0 s — DNF imediato; Desligado — apenas /dnf manual.",
+  "Кольцо": "Anel",
+  "Круги (кольцо)": "Voltas (anel)",
+  "Для формата «Кольцо»: старт и финиш в одной точке, 2–5 кругов по чекпоинтам.": "Para o formato Anel: largada e chegada no mesmo ponto, 2–5 voltas por checkpoints."
 }
