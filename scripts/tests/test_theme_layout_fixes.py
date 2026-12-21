@@ -64,6 +64,12 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIsNotNone(block)
         self.assertIn('white-space: nowrap', block.group(1))
 
+    def test_status_and_metrics_adapt_on_small_laptops(self):
+        self.assertIn('@media (max-width: 1200px) and (min-width: 901px)', self.index)
+        self.assertIn('.status-rail { grid-template-columns: 1fr; }', self.index)
+        self.assertIn('overflow-wrap: break-word;', self.index)
+        self.assertIn('@media (max-width: 1100px) { .p0-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }', self.p0)
+
     def test_notifications_form_has_compact_wide_grid(self):
         media = self.p0[self.p0.index('@media (min-width: 1360px)'):]
         media = media[:media.index('#p0-notify-status')]

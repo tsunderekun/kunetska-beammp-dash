@@ -644,7 +644,7 @@
       font-weight: 600;
       letter-spacing: -0.2px;
       color: var(--accent-text);
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
     }
 
     .tower-note {
@@ -2449,6 +2449,15 @@
     .toast-error { border-left: 4px solid var(--danger); }
     .toast-info { border-left: 4px solid var(--accent); }
     .toast-warning { border-left: 4px solid var(--warning-text); }
+
+    @media (max-width: 1200px) and (min-width: 901px) {
+      /* Two-column status rail gets too narrow on small laptops/tablets:
+         stack the hero above the tower so map names and paths have room. */
+      .status-rail { grid-template-columns: 1fr; }
+      .status-hero { padding: 18px 20px; }
+      .tower-row { grid-template-columns: 78px minmax(0, 1fr) auto; padding: 12px 20px; gap: 6px 12px; }
+      .tower-val--text { overflow-wrap: break-word; }
+    }
 
     @media (max-width: 900px) {
       /* Dialogs stay inside the phone viewport and scroll internally. */
