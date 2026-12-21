@@ -7,6 +7,7 @@
       `kl-zoom-${hudPrefs.scale}`,
       { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen },
     ]"
+    :style="hudStyleVars"
   >
     <header class="kl-header">
       <div class="kl-head-main">
@@ -384,7 +385,7 @@
       <div
         v-if="abilitiesVisible"
         class="kab-panel"
-        :class="`kl-zoom-${hudPrefs.scale}`"
+        :class="[`kl-zoom-${hudPrefs.scale}`, abilitiesPosClass]"
         role="group"
         :aria-label="t('Способности машины', 'Car abilities')"
       >
@@ -744,6 +745,55 @@
           </div>
 
           <div class="kst-group">
+            <span class="kst-label">{{ t('Прозрачность', 'Opacity') }}</span>
+            <div class="kst-slider">
+              <input
+                class="kst-range"
+                type="range"
+                min="50"
+                max="100"
+                step="5"
+                :value="opacityPercent"
+                :aria-label="t('Прозрачность панелей HUD', 'HUD panel opacity')"
+                :aria-valuetext="`${opacityPercent}%`"
+                @input="onOpacityInput"
+              />
+              <span class="kst-slider-val">{{ opacityPercent }}%</span>
+            </div>
+          </div>
+
+          <div class="kst-group">
+            <span class="kst-label">{{ t('Панель способностей', 'Abilities panel') }}</span>
+            <div
+              class="kst-seg"
+              role="group"
+              :aria-label="t('Положение панели способностей', 'Abilities panel position')"
+            >
+              <button
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'left' }"
+                :aria-pressed="hudPrefs.abilitiesPos === 'left'"
+                @click="setAbilitiesPos('left')"
+              >{{ t('Слева', 'Left') }}</button>
+              <button
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'center' }"
+                :aria-pressed="hudPrefs.abilitiesPos === 'center'"
+                @click="setAbilitiesPos('center')"
+              >{{ t('По центру', 'Center') }}</button>
+              <button
+                type="button"
+                class="kst-seg-btn"
+                :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'right' }"
+                :aria-pressed="hudPrefs.abilitiesPos === 'right'"
+                @click="setAbilitiesPos('right')"
+              >{{ t('Справа', 'Right') }}</button>
+            </div>
+          </div>
+
+          <div class="kst-group">
             <span class="kst-label">{{ t('Язык', 'Language') }}</span>
             <div class="kst-seg">
               <button
@@ -781,7 +831,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, computed, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { useEvents } from '@/services/events'
 import { useBridge } from '@/bridge'
 
@@ -790,6 +840,16 @@ const { api: bridgeApi } = useBridge()
 
 /* ===== HUD preferences: local only, stored in localStorage ===== */
 const HUD_PREFS_KEY = 'kunetskaHud.prefs.v1'
+// Panel transparency: the HUD background alpha is scaled by this factor, so
+// the text and the buttons stay fully readable at any value.
+const HUD_OPACITY_MIN = 0.5
+const HUD_OPACITY_MAX = 1
+const HUD_OPACITY_DEFAULT = 1
+// The slider works in 5 % steps; the stored value is a 0.5..1 fraction.
+const HUD_OPACITY_STEPS = 20
+// Where the class-ability panel sits on the bottom edge of the screen.
+const ABILITY_POSITIONS = ['left', 'center', 'right']
+const ABILITY_POSITION_DEFAULT = 'center'
 const HUD_PREFS_DEFAULTS = {
   showLeaderboard: true,
   showBoost: true,
@@ -799,6 +859,8 @@ const HUD_PREFS_DEFAULTS = {
   nativeMarkers: true,
   scale: 100,
   lang: '', // '' follows the server language; 'en' / 'ru' override it
+  opacity: HUD_OPACITY_DEFAULT,
+  abilitiesPos: ABILITY_POSITION_DEFAULT,
 }
 const hudPrefs = reactive({ ...HUD_PREFS_DEFAULTS })
 // Language the server asked for (ke_language). English is the default when no
@@ -815,6 +877,41 @@ function t(ru, en) {
   return lang.value === 'ru' ? ru : en
 }
 
+// Panel transparency is a plain fraction in [0.5, 1]. Anything else (a string,
+// NaN, an out-of-range number) falls back to the default, and the value is
+// snapped to the slider step so the thumb and the stored number agree.
+function clampOpacity(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return HUD_OPACITY_DEFAULT
+  const clamped = Math.max(HUD_OPACITY_MIN, Math.min(HUD_OPACITY_MAX, n))
+  return Math.round(clamped * HUD_OPACITY_STEPS) / HUD_OPACITY_STEPS
+}
+
+function normalizeAbilityPos(value) {
+  const text = String(value || '')
+  return ABILITY_POSITIONS.indexOf(text) >= 0 ? text : ABILITY_POSITION_DEFAULT
+}
+
+// The opacity is a CSS variable: the HUD root carries it inline and the
+// document root repeats it, so the teleported panels (boost, abilities,
+// mystery, dialogs) inherit the same value as the main panel.
+const hudStyleVars = computed(() => ({
+  '--kl-hud-opacity': String(clampOpacity(hudPrefs.opacity)),
+}))
+const opacityPercent = computed(() => Math.round(clampOpacity(hudPrefs.opacity) * 100))
+const abilitiesPosClass = computed(() => `kl-abilities-${normalizeAbilityPos(hudPrefs.abilitiesPos)}`)
+
+function applyHudOpacity() {
+  const value = clampOpacity(hudPrefs.opacity)
+  try {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.style.setProperty('--kl-hud-opacity', String(value))
+    }
+  } catch (err) {
+    // The document can be unavailable while the UI reloads.
+  }
+}
+
 function loadHudPrefs() {
   try {
     const raw = window.localStorage.getItem(HUD_PREFS_KEY)
@@ -827,6 +924,12 @@ function loadHudPrefs() {
     if (data.scale === 80 || data.scale === 100 || data.scale === 120) hudPrefs.scale = data.scale
     if (data.lang === 'en' || data.lang === 'ru') hudPrefs.lang = data.lang
     else hudPrefs.lang = ''
+    // A corrupted or hand-edited value must not break the HUD: the opacity is
+    // clamped into the supported range and the position falls back to center.
+    if (data.opacity !== undefined && data.opacity !== null) hudPrefs.opacity = clampOpacity(data.opacity)
+    if (data.abilitiesPos !== undefined && data.abilitiesPos !== null) {
+      hudPrefs.abilitiesPos = normalizeAbilityPos(data.abilitiesPos)
+    }
   } catch (err) {
     // localStorage may be unavailable; the defaults still work in-session.
   }
@@ -843,6 +946,8 @@ function saveHudPrefs() {
       nativeMarkers: hudPrefs.nativeMarkers,
       scale: hudPrefs.scale,
       lang: hudPrefs.lang,
+      opacity: clampOpacity(hudPrefs.opacity),
+      abilitiesPos: normalizeAbilityPos(hudPrefs.abilitiesPos),
     }))
   } catch (err) {
     // Non-persistent session; nothing to do.
@@ -882,12 +987,41 @@ function setLang(value) {
   pushLanguageToLua()
 }
 
+// The slider hands over a percentage; the preference stores the fraction.
+function onOpacityInput(event) {
+  const raw = Number(event && event.target ? event.target.value : NaN)
+  if (!Number.isFinite(raw)) return
+  setOpacity(raw / 100)
+}
+
+function setOpacity(value) {
+  const next = clampOpacity(value)
+  if (next === hudPrefs.opacity) return
+  hudPrefs.opacity = next
+  saveHudPrefs()
+  applyHudOpacity()
+}
+
+function setAbilitiesPos(value) {
+  const next = normalizeAbilityPos(value)
+  if (next === hudPrefs.abilitiesPos) return
+  hudPrefs.abilitiesPos = next
+  saveHudPrefs()
+}
+
 function resetHudPrefs() {
   Object.assign(hudPrefs, HUD_PREFS_DEFAULTS)
   saveHudPrefs()
   pushLanguageToLua()
   pushMarkersToLua()
+  applyHudOpacity()
 }
+
+// Any change of the stored opacity (slider, reset, restored preference) has to
+// reach the CSS variable of the teleported panels as well.
+watch(() => hudPrefs.opacity, () => {
+  applyHudOpacity()
+})
 
 function setSettingsOpen(value) {
   settingsOpen.value = value === true
@@ -2832,6 +2966,9 @@ function rowClass(p) {
 
 onMounted(() => {
   loadHudPrefs()
+  // The restored transparency has to reach the CSS variable of the teleported
+  // panels before the first race paints them.
+  applyHudOpacity()
   events.on('KunetskaLeaderboard', applyStandings)
   events.on('KunetskaRaceIntro', applyIntro)
   events.on('KunetskaRaceRoulette', applyRoulette)
@@ -2976,7 +3113,9 @@ onUnmounted(() => {
   padding: 0.45rem;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(10, 12, 16, 0.78);
+  /* --kl-hud-opacity scales the panel background only: the text and the
+     buttons keep their full contrast at any transparency. */
+  background: rgb(10 12 16 / calc(0.78 * var(--kl-hud-opacity, 1)));
   backdrop-filter: blur(6px);
   color: #e9edf3;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
@@ -3159,7 +3298,7 @@ onUnmounted(() => {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: rgba(10, 12, 16, 0.94);
+  background: rgb(10 12 16 / calc(0.94 * var(--kl-hud-opacity, 1)));
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding-top: 0.15rem;
   padding-bottom: 0.15rem;
@@ -3480,7 +3619,7 @@ onUnmounted(() => {
   padding: 1.2rem 2.2rem 1.4rem;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(10, 12, 16, 0.86);
+  background: rgb(10 12 16 / calc(0.86 * var(--kl-hud-opacity, 1)));
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(8px);
   text-align: center;
@@ -3595,7 +3734,7 @@ onUnmounted(() => {
   padding: 0.12rem 0.5rem;
   border: 1px solid rgba(255, 155, 61, 0.5);
   border-radius: 4px;
-  background: rgba(10, 12, 16, 0.6);
+  background: rgb(10 12 16 / calc(0.6 * var(--kl-hud-opacity, 1)));
   color: #ffb066;
   font-size: 1rem;
   font-weight: 800;
@@ -3637,7 +3776,7 @@ onUnmounted(() => {
   padding: 1.1rem 1.4rem 1rem;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(10, 12, 16, 0.92);
+  background: rgb(10 12 16 / calc(0.92 * var(--kl-hud-opacity, 1)));
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(10px);
   pointer-events: auto;
@@ -3796,7 +3935,9 @@ onUnmounted(() => {
   padding: 1.35rem 1.6rem 1.2rem;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: linear-gradient(180deg, rgba(16, 20, 27, 0.94), rgba(9, 11, 15, 0.94));
+  background: linear-gradient(180deg,
+    rgb(16 20 27 / calc(0.94 * var(--kl-hud-opacity, 1))),
+    rgb(9 11 15 / calc(0.94 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(10px);
   color: #e9edf3;
@@ -3945,7 +4086,9 @@ onUnmounted(() => {
   padding: 0.55rem 0.7rem 0.6rem;
   border-radius: 10px;
   border: 1px solid rgba(255, 155, 61, 0.35);
-  background: linear-gradient(180deg, rgba(16, 20, 27, 0.92), rgba(9, 11, 15, 0.92));
+  background: linear-gradient(180deg,
+    rgb(16 20 27 / calc(0.92 * var(--kl-hud-opacity, 1))),
+    rgb(9 11 15 / calc(0.92 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
   color: #e9edf3;
@@ -4056,7 +4199,9 @@ onUnmounted(() => {
   padding: 0.45rem 0.55rem 0.5rem;
   border-radius: 10px;
   border: 1px solid rgba(255, 155, 61, 0.3);
-  background: linear-gradient(180deg, rgba(16, 20, 27, 0.92), rgba(9, 11, 15, 0.92));
+  background: linear-gradient(180deg,
+    rgb(16 20 27 / calc(0.92 * var(--kl-hud-opacity, 1))),
+    rgb(9 11 15 / calc(0.92 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
   color: #e9edf3;
@@ -4173,7 +4318,9 @@ onUnmounted(() => {
   padding: 0.7rem 0.85rem 0.8rem;
   border-radius: 10px;
   border: 1px solid rgba(255, 155, 61, 0.45);
-  background: linear-gradient(180deg, rgba(16, 20, 27, 0.95), rgba(9, 11, 15, 0.96));
+  background: linear-gradient(180deg,
+    rgb(16 20 27 / calc(0.95 * var(--kl-hud-opacity, 1))),
+    rgb(9 11 15 / calc(0.96 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
   color: #e9edf3;
@@ -4497,7 +4644,9 @@ onUnmounted(() => {
   padding: 0.7rem 0.85rem 0.8rem;
   border-radius: 10px;
   border: 1px solid rgba(87, 217, 138, 0.45);
-  background: linear-gradient(180deg, rgba(16, 20, 27, 0.95), rgba(9, 11, 15, 0.96));
+  background: linear-gradient(180deg,
+    rgb(16 20 27 / calc(0.95 * var(--kl-hud-opacity, 1))),
+    rgb(9 11 15 / calc(0.96 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
   color: #e9edf3;
@@ -4881,6 +5030,24 @@ onUnmounted(() => {
   user-select: none;
 }
 
+/* Panel position (HUD preference). The default "center" keeps the historic
+   55 % offset; "left" clears the boost panel in the bottom-left corner and
+   "right" clears the mystery reel in the bottom-right one. */
+.kab-panel.kl-abilities-center {
+  left: 55%;
+  right: auto;
+}
+
+.kab-panel.kl-abilities-left {
+  left: 11rem;
+  right: auto;
+}
+
+.kab-panel.kl-abilities-right {
+  left: auto;
+  right: 14.5rem;
+}
+
 .kl-ability {
   position: relative;
   box-sizing: border-box;
@@ -4998,6 +5165,20 @@ onUnmounted(() => {
     gap: 0.35rem;
   }
 
+  /* Narrow screens: the same three spots, pulled a little closer to the
+     screen edge so the slots never run into the chat or the speedometer. */
+  .kab-panel.kl-abilities-center {
+    left: 50%;
+  }
+
+  .kab-panel.kl-abilities-left {
+    left: 10rem;
+  }
+
+  .kab-panel.kl-abilities-right {
+    right: 12rem;
+  }
+
   .kl-ability {
     width: 3.3rem;
     height: 3.3rem;
@@ -5032,7 +5213,9 @@ onUnmounted(() => {
   padding: 0.7rem 0.8rem 0.75rem;
   border-radius: 10px;
   border: 1px solid rgba(255, 155, 61, 0.42);
-  background: linear-gradient(180deg, rgba(16, 20, 27, 0.96), rgba(9, 11, 15, 0.97));
+  background: linear-gradient(180deg,
+    rgb(16 20 27 / calc(0.96 * var(--kl-hud-opacity, 1))),
+    rgb(9 11 15 / calc(0.97 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(9px);
   color: #e9edf3;
@@ -5141,6 +5324,33 @@ onUnmounted(() => {
   gap: 0.25rem;
 }
 
+/* Transparency slider: the panel background alpha follows the value, the
+   text and the buttons keep their own contrast. */
+.kst-slider {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.kst-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: #ff9b3d;
+  cursor: pointer;
+}
+
+.kst-slider-val {
+  flex: 0 0 auto;
+  min-width: 2.4rem;
+  text-align: right;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: rgba(233, 237, 243, 0.72);
+}
+
 .kst-seg-btn {
   flex: 1 1 0;
   padding: 0.24rem 0.3rem;
@@ -5224,6 +5434,7 @@ onUnmounted(() => {
 .kst-close:focus-visible,
 .kst-toggle:focus-visible,
 .kst-seg-btn:focus-visible,
+.kst-range:focus-visible,
 .kst-reset:focus-visible {
   outline: 2px solid #ffb066;
   outline-offset: 2px;
