@@ -423,18 +423,17 @@ class ServerPluginUploadTests(unittest.TestCase):
             self.server_mods, 'KunetskaEvents', 'main.lua')))
 
     def test_non_admin_cannot_upload_kunetskaevents_zip(self):
-        direct = self._upload('operator1', 'KunetskaEvents.zip', {
+        direct = self._upload('operator1', 'Kunetskaevents.zip', {
             'KunetskaEvents/main.lua': '-- main\n',
         })
         self.assertEqual(403, direct.status_code, direct.json)
 
         # A differently named archive whose top folder is KunetskaEvents is
-        # still protected for non-admins.
+        # protected too: server plugin uploads are admin-only.
         disguised = self._upload('operator1', 'renamed.zip', {
             'KunetskaEvents/main.lua': '-- main\n',
         })
-        self.assertEqual(400, disguised.status_code, disguised.json)
-        self.assertIn('protected', disguised.json['error'])
+        self.assertEqual(403, disguised.status_code, disguised.json)
         self.assertFalse(os.path.exists(os.path.join(
             self.server_mods, 'KunetskaEvents')))
 
@@ -445,7 +444,7 @@ class ServerPluginUploadTests(unittest.TestCase):
         self.assertEqual(200, disguised.status_code, disguised.json)
         self.assertEqual('KunetskaEvents', disguised.json['name'])
 
-        other = self._upload('operator1', 'Helper.zip', {
+        other = self._upload('admin1', 'Helper.zip', {
             'Helper/main.lua': '-- helper\n',
         })
         self.assertEqual(200, other.status_code, other.json)

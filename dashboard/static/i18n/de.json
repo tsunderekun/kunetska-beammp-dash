@@ -549,7 +549,7 @@
   "Создать первый": "Erstes anlegen",
   "Расписаний нет.": "Keine Zeitpläne.",
   "роль неизвестна": "Rolle unbekannt",
-  "Роли: admin — всё, включая restore и RBAC; operator — заезды, бэкапы и расписания; viewer — только чтение. Незнакомый пользователь получает viewer.": "Rollen: admin hat vollen Zugriff einschließlich Restore und RBAC; operator verwaltet Rennen, Backups und Zeitpläne; viewer hat nur Lesezugriff. Unbekannte Benutzer erhalten viewer.",
+  "Роли: admin — всё, включая конфигурацию, уведомления, бэкапы, restore и RBAC; operator — заезды, модерация, чат и логи; viewer — только чтение. Незнакомый пользователь получает viewer.": "Rollen: admin hat vollen Zugriff einschließlich Konfiguration, Benachrichtigungen, Backups, Restore und RBAC; operator verwaltet Rennen, Moderation, Chat und Logs; viewer hat nur Lesezugriff. Unbekannte Benutzer erhalten viewer.",
   "Роль не определена — интерфейс работает в режиме чтения.": "Rolle unbekannt — die Oberfläche ist im Nur-Lese-Modus.",
   "Retention 7 / 30 дней:": "Aufbewahrung 7 / 30 Tage:",
   "Инцидентов на заезд:": "Vorfälle pro Rennen:",

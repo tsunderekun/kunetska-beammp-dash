@@ -368,6 +368,8 @@
     }
 
     .nav-item[hidden] { display: none !important; }
+    /* Admin-only surfaces never reach a lower role, so they never render. */
+    body:not([data-dashboard-role="admin"]) [data-admin-only] { display: none !important; }
 
     .nav-item:hover {
       color: #ffffff;
@@ -2310,7 +2312,7 @@
     }
   </style>
 </head>
-<body data-i18n-title="Панель управления BeamMP">
+<body data-i18n-title="Панель управления BeamMP" data-dashboard-role="{{ current_role }}">
   <div class="app-layout">
     <!-- LEFT SIDEBAR -->
     <aside class="sidebar" id="mainSidebar">
@@ -2330,7 +2332,7 @@
       </div>
 
       <!-- Power Controls in Sidebar -->
-      <div class="sidebar-actions">
+      <div class="sidebar-actions" data-admin-only>
         <button class="btn btn-ghost btn-sm power-btn" id="btn-power-restart" title="Перезагрузить сервер: отсчёт 30 секунд, можно отменить" onclick="serverAction('restart', this)">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
           Рестарт
@@ -2479,7 +2481,7 @@
               <span class="sep" aria-hidden="true">·</span>
               <span id="status-hero-uptime">сервер не запущен</span>
             </p>
-            <div class="status-power-actions">
+            <div class="status-power-actions" data-admin-only>
               <button class="btn btn-primary status-primary-btn" id="status-primary-action" onclick="statusPrimaryAction(this)" disabled>Запустить сервер</button>
               <button class="btn btn-danger-ghost" id="status-stop-action" onclick="serverAction('stop', this)" disabled>Остановить</button>
             </div>
@@ -2524,7 +2526,7 @@
             </div>
             <label class="p0-field"><span>Минуты (0 — навсегда)</span><input id="p0-ban-minutes" class="input-field" type="number" min="0" step="1" value="0"></label>
             <label class="p0-field"><span>Причина</span><input id="p0-ban-reason" class="input-field" type="text"></label>
-            <button type="submit" class="btn btn-sm" data-p0-min-role="admin">Подтвердить бан</button>
+            <button type="submit" class="btn btn-sm" data-p0-min-role="operator">Подтвердить бан</button>
             <button type="button" class="btn btn-sm" id="p0-ban-cancel">Отмена</button>
           </form>
           <details id="p0-moderation-details" hidden>
@@ -2570,7 +2572,7 @@
           <div class="p0-warn" id="p0-modules-pending" role="status" hidden>
             Изменения ожидают перезапуска сервера. Примените их явным действием «Рестарт» в панели.
             Клиентский архив не изменяется этим переключателем; переподключение для обновления ZIP не требуется.
-            <button type="button" class="btn btn-sm" id="p0-modules-restart" onclick="serverAction('restart', this)">Перезапустить сервер</button>
+            <button type="button" class="btn btn-sm" id="p0-modules-restart" data-admin-only onclick="serverAction('restart', this)">Перезапустить сервер</button>
           </div>
           <div class="p0-note" id="p0-modules-health" role="status" aria-live="polite"></div>
           <div class="p0-note" id="p0-modules-history-note" role="status" aria-live="polite" hidden></div>
@@ -2772,7 +2774,7 @@
         <div class="card">
           <div class="card-title">
             <span>Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;" data-admin-only>
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
               <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">Загрузить .zip</button>
             </div>
@@ -2815,7 +2817,7 @@
           </details>
 
           <!-- Folder Sync: collapsed toolbar, all controls preserved -->
-          <details class="sync-tools" id="modsSyncTools">
+          <details class="sync-tools" id="modsSyncTools" data-admin-only>
             <summary>
               <span>Синхронизация папки с ПК</span>
               <span class="sync-summary-hint">сравнить локальные архивы с сервером</span>
@@ -2903,7 +2905,7 @@
           </div>
 
           <!-- BULK ACTIONS TOOLBAR -->
-          <div class="bulk-actions-bar" id="bulkActionsBar" data-count="0">
+          <div class="bulk-actions-bar" id="bulkActionsBar" data-count="0" data-admin-only>
             <label class="bulk-select">
               <span>Выбрано: <span id="selectedModsCount">0</span> · <span id="selectedModsLocation"></span></span>
             </label>
@@ -2953,7 +2955,7 @@
       </section>
 
       <!-- ================= TAB: SERVER PLUGINS ================= -->
-      <section id="pane-server-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-server-mods" aria-hidden="true">
+      <section id="pane-server-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-server-mods" aria-hidden="true" data-admin-only>
         <div class="card">
           <div class="card-title">
             <span>Серверные плагины (Resources/Server)<span id="server-plugins-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
@@ -3056,7 +3058,7 @@
 
           <div class="terminal fill" id="terminalLog" role="log" aria-live="polite" data-i18n-skip><div class="log-state" data-kind="loading">Загрузка логов…</div></div>
 
-          <div class="logs-composer">
+          <div class="logs-composer" data-admin-only>
             <input type="text" id="consoleCmdInput" placeholder="Команда консоли BeamMP (say, kick, status, help…)" aria-label="Команда консоли BeamMP" class="input-field" style="font-family: var(--mono);" onkeydown="onConsoleKeydown(event)">
             <button class="btn btn-primary" onclick="sendConsoleCmd()">Отправить</button>
           </div>
@@ -3779,7 +3781,7 @@
         </div>
       </section>
 
-      <section id="pane-config" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-config" aria-hidden="true">
+      <section id="pane-config" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-config" aria-hidden="true" data-admin-only>
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
@@ -4037,7 +4039,7 @@
         <h2 class="p0-system-group p0-group-state">Состояние</h2>
         <h2 class="p0-system-group p0-group-files">Релизы и файлы</h2>
         <h2 class="p0-system-group p0-group-access">Доступ</h2>
-        <div class="card p0-system-notify" id="p0-notify-card">
+        <div class="card p0-system-notify" id="p0-notify-card" data-admin-only>
           <div class="card-title"><span>Уведомления</span></div>
           <p class="p0-note">Пустые поля URL, секрета и токена сохраняют прежние значения.</p>
           <form id="p0-notify-form" class="p0-notify-form">
@@ -4158,7 +4160,7 @@
           <div class="p0-note" id="p0-crash-note" hidden></div>
         </div>
 
-        <div class="card p0-system-bundle" id="p0-bundle-card">
+        <div class="card p0-system-bundle" id="p0-bundle-card" data-admin-only>
           <div class="card-title">
             <span>KunetskaEvents: snapshot и откат</span>
             <div class="p0-toolbar">
@@ -4183,7 +4185,7 @@
           <div class="p0-note" id="p0-bundle-note" role="status" aria-live="polite" hidden></div>
         </div>
 
-        <div class="card p0-system-backups">
+        <div class="card p0-system-backups" data-admin-only>
           <div class="card-title">
             <span>Бэкапы</span>
             <div class="p0-toolbar">
@@ -4209,7 +4211,7 @@
           <div class="p0-note" id="p0-backups-note" hidden></div>
         </div>
 
-        <div class="card p0-system-schedules">
+        <div class="card p0-system-schedules" data-admin-only>
           <div class="card-title">
             <span>Расписания</span>
           </div>
@@ -4254,8 +4256,8 @@
               <span class="p0-role-badge" id="p0-role-label">…</span>
             </div>
           </div>
-          <div class="p0-hint">Роли: admin — всё, включая restore и RBAC; operator — заезды, бэкапы и расписания; viewer — только чтение. Незнакомый пользователь получает viewer.</div>
-          <div class="table-container">
+          <div class="p0-hint">Роли: admin — всё, включая конфигурацию, уведомления, бэкапы, restore и RBAC; operator — заезды, модерация, чат и логи; viewer — только чтение. Незнакомый пользователь получает viewer.</div>
+          <div class="table-container" data-admin-only>
             <table>
               <thead>
                 <tr>
@@ -4299,7 +4301,7 @@
           </div>
         </div>
 
-        <div class="card p0-system-audit">
+        <div class="card p0-system-audit" data-admin-only>
           <div class="card-title">
             <span>Аудит</span>
           </div>
@@ -4378,7 +4380,7 @@
       <strong id="restartCountdownTitle">Перезапуск сервера</strong>
       <span id="restartCountdownText">Отсчёт…</span>
     </div>
-    <button type="button" class="btn btn-sm" id="restartCountdownCancel">Отменить</button>
+    <button type="button" class="btn btn-sm" id="restartCountdownCancel" data-admin-only>Отменить</button>
   </div>
 
   <div id="toast-container"></div>
@@ -4401,6 +4403,30 @@
   <span id="p0-current-user" hidden data-i18n-skip>{{ current_user }}</span>
 
   <script>
+    // Role of the signed-in user, rendered by the server. Admin-only surfaces
+    // (ServerConfig.toml, notifications, backups, snapshots, plugins, mods,
+    // power and restart) are hidden here so operator never fires a doomed
+    // request.
+    const DASHBOARD_ROLE = '{{ current_role }}';
+    const DASHBOARD_ROLE_RANK = { viewer: 1, operator: 2, admin: 3 };
+    function hasRole(min) {
+      const rank = DASHBOARD_ROLE_RANK[String(DASHBOARD_ROLE || '').toLowerCase()] || 1;
+      return rank >= (DASHBOARD_ROLE_RANK[min] || 2);
+    }
+
+    // Admin-only surfaces are removed from the page for lower roles: config,
+    // notifications, backups, snapshots, plugins, mods management and power.
+    // The CSS rule on [data-admin-only] covers the markup; the navigation tabs
+    // are hidden here so operator never lands on an empty section.
+    function applyRoleGating() {
+      if (hasRole('admin')) return;
+      ['nav-tab-config', 'nav-tab-server-mods'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+      });
+    }
+    applyRoleGating();
+
     // State
     let currentInGameTime = '12:00';
     let timeSliderDirty = false;
@@ -5767,13 +5793,19 @@
         const statusCell = `<span class="mod-state" title="${statusTitle}" aria-label="${statusTitle}"><span class="mod-state-dot ${statusDot}"></span>${statusText}</span>`;
 
         const toggleLabel = isAct ? 'Отключить' : 'Включить';
-        const toggleBtn = isProtected
-          ? `<button class="btn btn-sm row-action row-action--wide" disabled title="${protectedTitle}">Системный</button>`
-          : (isBackup
-            ? `<button class="btn btn-sm row-action row-action--wide" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа">Восстановить</button>`
-            : `<button class="btn btn-sm row-action row-action--wide" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`);
+        // Mod management (toggle, restore, delete) is admin-only.
+        const toggleBtn = !hasRole('admin')
+          ? ''
+          : (isProtected
+            ? `<button class="btn btn-sm row-action row-action--wide" disabled title="${protectedTitle}">Системный</button>`
+            : (isBackup
+              ? `<button class="btn btn-sm row-action row-action--wide" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа">Восстановить</button>`
+              : `<button class="btn btn-sm row-action row-action--wide" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`));
         const nameBadge = isProtected
           ? `<span class="ev-subtle" style="margin-left:6px; font-size:11px; color:var(--text-muted);" title="${protectedTitle}">системный</span>`
+          : '';
+        const deleteBtn = hasRole('admin')
+          ? `<button class="btn btn-sm row-action row-action--danger" onclick="deleteSingleMod('${escapeJs(m.name)}', this)" ${isProtected ? 'disabled' : ''} title="Удалить мод" aria-label="Удалить ${escapeHtml(m.name)}">Удалить</button>`
           : '';
 
         return `
@@ -5795,7 +5827,7 @@
               <div class="row-actions">
                 ${toggleBtn}
                 <a href="/api/mods/download/${encodeURIComponent(m.name)}" class="btn btn-sm row-action" title="Скачать мод" aria-label="Скачать ${escapeHtml(m.name)}">Скачать</a>
-                <button class="btn btn-sm row-action row-action--danger" onclick="deleteSingleMod('${escapeJs(m.name)}', this)" ${isProtected ? 'disabled' : ''} title="Удалить мод" aria-label="Удалить ${escapeHtml(m.name)}">Удалить</button>
+                ${deleteBtn}
               </div>
             </td>
           </tr>

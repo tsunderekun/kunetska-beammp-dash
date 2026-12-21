@@ -333,7 +333,7 @@ def dashboard_guard():
         if (request.method in ('POST', 'PUT', 'PATCH', 'DELETE')
                 and request.endpoint != 'logout'
                 and not request.path.startswith('/api/p0/')):
-            if user_role(username) not in ('admin', 'operator'):
+            if not role_at_least(user_role(username), 'operator'):
                 message = 'Operator or admin role required'
                 if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
                     return jsonify({'success': False, 'error': message, 'code': 'forbidden'}), 403
@@ -1762,7 +1762,8 @@ def logout():
 
 @app.route('/')
 def index():
-    return render_template('index.html', current_user=session.get('user', ''))
+    return render_template('index.html', current_user=session.get('user', ''),
+                           current_role=current_role())
 
 def _status_race_snapshot():
     """Compact, read-only view of the KunetskaEvents state for /api/status.
@@ -1983,6 +1984,10 @@ def prometheus_metrics():
 
 @app.route('/api/server/action', methods=['POST'])
 def api_server_action():
+    # Power control over the BeamMP server is admin-only.
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2020,12 +2025,17 @@ def api_server_action():
 
 @app.route('/api/server/restart-schedule', methods=['GET', 'POST'])
 def api_server_restart_schedule():
+    # Scheduling a restart is admin-only; the GET stays readable so the
+    # countdown banner keeps working for every role.
     if request.method == 'GET':
         return jsonify({
             'success': True,
             'restart': restart_countdown_state(),
             'last_error': restart_last_error(),
         })
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2039,6 +2049,9 @@ def api_server_restart_schedule():
 
 @app.route('/api/server/restart-schedule/cancel', methods=['POST'])
 def api_server_restart_cancel():
+    denied = admin_required()
+    if denied:
+        return denied
     data = request.get_json(silent=True)
     token = data.get('token') if isinstance(data, dict) else None
     cancelled, snapshot = cancel_server_restart(token)
@@ -2388,6 +2401,9 @@ def api_mods_preview():
 
 @app.route('/api/mods/batch-action', methods=['POST'])
 def api_mods_batch_action():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2471,6 +2487,9 @@ def api_mods_batch_action():
 
 @app.route('/api/mods/toggle', methods=['POST'])
 def api_mods_toggle():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2579,6 +2598,9 @@ def api_mods_sync_diff():
 
 @app.route('/api/mods/upload', methods=['POST'])
 def api_mods_upload():
+    denied = admin_required()
+    if denied:
+        return denied
     if 'file' not in request.files:
         return jsonify({'error': 'No file part'}), 400
     file = request.files['file']
@@ -2619,6 +2641,9 @@ def api_mods_upload():
 
 @app.route('/api/mods/delete', methods=['POST'])
 def api_mods_delete():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2647,6 +2672,9 @@ def api_mods_delete():
 
 @app.route('/api/mods/delete-permanent', methods=['POST'])
 def api_mods_delete_permanent():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2693,6 +2721,9 @@ def api_mods_delete_permanent():
 
 @app.route('/api/mods/backup/delete', methods=['POST'])
 def api_mods_backup_delete():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2707,6 +2738,9 @@ def api_mods_backup_delete():
 
 @app.route('/api/mods/backup/purge', methods=['POST'])
 def api_mods_backup_purge():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -2734,6 +2768,9 @@ def api_mods_backup_purge():
 
 @app.route('/api/mods/restore', methods=['POST'])
 def api_mods_restore():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -3155,6 +3192,10 @@ def extract_server_plugin_zip(zip_path, default_name, allow_protected=False):
 
 @app.route('/api/server-plugins')
 def api_server_plugins():
+    # Server plugin inventory and file management are admin-only.
+    denied = admin_required()
+    if denied:
+        return denied
     plugins = []
     if os.path.exists(SERVER_MODS_DIR):
         for d in sorted(os.listdir(SERVER_MODS_DIR)):
@@ -3173,6 +3214,9 @@ def api_server_plugins():
 
 @app.route('/api/server-plugins/toggle', methods=['POST'])
 def api_server_plugins_toggle():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -3211,6 +3255,9 @@ def api_server_plugins_toggle():
 
 @app.route('/api/server-plugins/batch', methods=['POST'])
 def api_server_plugins_batch():
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -3264,6 +3311,10 @@ def api_server_plugins_batch():
 
 @app.route('/api/server-plugins/file', methods=['GET', 'POST'])
 def api_server_plugins_file():
+    # Plugin sources are server code: admin-only for reading and writing.
+    denied = admin_required()
+    if denied:
+        return denied
     if request.method == 'GET':
         plugin = request.args.get('plugin', '')
         filename = request.args.get('file', 'config.lua')
@@ -3285,8 +3336,6 @@ def api_server_plugins_file():
         plugin = data.get('plugin', '')
         filename = data.get('file', 'config.lua')
         content = data.get('content', '')
-        if safe_clean_filename(plugin).lower() == 'kunetskaevents' and user_role(session.get('user')) != 'admin':
-            return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
         if not isinstance(content, str):
             return jsonify({'error': 'content должен быть строкой'}), 400
         if len(content) > 512 * 1024:
@@ -3312,6 +3361,9 @@ def api_server_plugins_file():
 
 @app.route('/api/server-plugins/upload', methods=['POST'])
 def api_server_plugins_upload():
+    denied = admin_required()
+    if denied:
+        return denied
     if 'file' not in request.files:
         return jsonify({'error': 'No file part'}), 400
     file = request.files['file']
@@ -3319,13 +3371,10 @@ def api_server_plugins_upload():
     if not fname:
         return jsonify({'error': 'Invalid file'}), 400
 
-    role = user_role(session.get('user'))
     restart = request.form.get('restart') == 'true'
     scheduled = None
     if fname.endswith('.zip'):
         p_name = os.path.splitext(fname)[0]
-        if p_name.lower() == 'kunetskaevents' and role != 'admin':
-            return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
         if restart:
             scheduled, conflict = _begin_interactive_restart('plugins')
             if conflict:
@@ -3336,7 +3385,7 @@ def api_server_plugins_upload():
         try:
             file.save(tmp_zip)
             p_name = extract_server_plugin_zip(
-                tmp_zip, p_name, allow_protected=(role == 'admin'))
+                tmp_zip, p_name, allow_protected=True)
         except ValueError as exc:
             if scheduled:
                 cancel_server_restart(scheduled.get('token'))
@@ -3350,8 +3399,6 @@ def api_server_plugins_upload():
                 os.remove(tmp_zip)
     elif fname.endswith('.lua'):
         p_name = os.path.splitext(fname)[0]
-        if p_name.lower() == 'kunetskaevents' and role != 'admin':
-            return jsonify({'error': 'KunetskaEvents защищён от замены'}), 403
         if restart:
             scheduled, conflict = _begin_interactive_restart('plugins')
             if conflict:
@@ -3373,7 +3420,7 @@ def api_server_plugins_upload():
 
 @app.route('/api/logs')
 def api_logs():
-    if user_role(session.get('user')) not in ('admin', 'operator'):
+    if not role_allows('operator'):
         return jsonify({'error': 'Operator or admin role required'}), 403
     lines_req = request.args.get('lines', 150, type=int)
     if lines_req is None:
@@ -3390,6 +3437,10 @@ def api_logs():
 
 @app.route('/api/console', methods=['POST'])
 def api_console():
+    # Console commands reach the BeamMP server process: admin-only.
+    denied = admin_required()
+    if denied:
+        return denied
     data, error = _request_json_dict()
     if error:
         return error
@@ -3403,57 +3454,19 @@ def api_console():
         return jsonify({'error': 'Failed to send command'}), 500
     return jsonify({'success': True})
 
-_CONFIG_SECRET_MASK = '********'
-_CONFIG_AUTHKEY_RE = re.compile(r'(?im)^([ \t]*AuthKey[ \t]*=[ \t]*)([^\r\n]*)$')
-
-
-def _redact_config_secrets(text):
-    """Hide the BeamMP AuthKey from non-admin config viewers."""
-    return _CONFIG_AUTHKEY_RE.sub(
-        lambda m: m.group(1) + '"' + _CONFIG_SECRET_MASK + '"', text)
-
-
-def _config_authkey_values(text):
-    return [m.group(2) for m in _CONFIG_AUTHKEY_RE.finditer(text or '')]
-
-
-def _preserve_config_authkey(content, original_text):
-    """Restore the stored AuthKey when a non-admin saves ServerConfig.toml."""
-    original_values = _config_authkey_values(original_text)
-    if not original_values:
-        return content
-    value = original_values[0]
-    replaced = 0
-
-    def restore(match):
-        nonlocal replaced
-        replaced += 1
-        return match.group(1) + value
-
-    restored = _CONFIG_AUTHKEY_RE.sub(restore, content)
-    if replaced:
-        return restored
-    line = 'AuthKey = ' + value
-    newline = '\r\n' if '\r\n' in restored else '\n'
-    header = re.search(r'(?im)^[ \t]*\[General\][ \t]*$', restored)
-    if header:
-        end = header.end()
-        return restored[:end] + newline + line + restored[end:]
-    return line + newline + restored
-
 
 @app.route('/api/config', methods=['GET', 'POST'])
 def api_config():
+    # ServerConfig.toml holds the BeamMP AuthKey and server-wide settings:
+    # admin-only for both reading and writing.
+    denied = admin_required()
+    if denied:
+        return denied
     if request.method == 'GET':
-        role = user_role(session.get('user'))
-        if role not in ('admin', 'operator'):
-            return jsonify({'error': 'Operator or admin role required'}), 403
         content = ""
         if os.path.exists(CONFIG_PATH):
             with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
                 content = f.read()
-        if role != 'admin':
-            content = _redact_config_secrets(content)
         return jsonify({'content': content})
     else:
         data, error = _request_json_dict()
@@ -3464,19 +3477,6 @@ def api_config():
             return jsonify({'error': 'content должен быть строкой'}), 400
         if len(content) > 512 * 1024:
             return jsonify({'error': 'Файл конфигурации слишком большой'}), 400
-        role = user_role(session.get('user'))
-        if role != 'admin':
-            original_content = ''
-            if os.path.exists(CONFIG_PATH):
-                try:
-                    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
-                        original_content = f.read()
-                except OSError:
-                    app.logger.exception('Failed to read ServerConfig.toml for AuthKey preservation')
-            if _config_authkey_values(original_content):
-                content = _preserve_config_authkey(content, original_content)
-            elif _config_authkey_values(content):
-                return jsonify({'error': 'AuthKey может изменять только администратор'}), 403
         try:
             tomllib.loads(content)
         except tomllib.TOMLDecodeError as exc:
@@ -5402,7 +5402,7 @@ def api_events_status():
 
 @app.route('/api/mods/updates')
 def api_mods_updates():
-    if user_role(session.get('user')) not in ('admin', 'operator'):
+    if not role_allows('operator'):
         return jsonify({'success': False, 'error': 'Operator or admin role required'}), 403
     return jsonify(mod_versions.check_updates(
         mod_versions.bundle_version(SERVER_MODS_DIR),
@@ -6287,9 +6287,30 @@ def announce_calendar_event(event):
 # P0 storage, RBAC and maintenance APIs. Registration is isolated so existing
 # dashboard routes and response shapes remain unchanged.
 try:
-    from .p0_backend import register_p0_routes, user_role, local_authenticate, local_user_enabled, local_user_exists
+    from .p0_backend import (register_p0_routes, user_role, role_at_least,
+                              local_authenticate, local_user_enabled, local_user_exists)
 except ImportError:
-    from p0_backend import register_p0_routes, user_role, local_authenticate, local_user_enabled, local_user_exists
+    from p0_backend import (register_p0_routes, user_role, role_at_least,
+                             local_authenticate, local_user_enabled, local_user_exists)
+
+
+def current_role():
+    """Role of the signed-in user."""
+    return user_role(session.get('user'))
+
+
+def role_allows(minimum):
+    """True when the signed-in user holds at least `minimum`."""
+    return role_at_least(current_role(), minimum)
+
+
+def admin_required():
+    """Return a 403 response when the signed-in user is not an admin."""
+    if role_allows('admin'):
+        return None
+    return jsonify({'success': False, 'error': 'Admin role required',
+                    'code': 'admin_required'}), 403
+
 
 _DASHBOARD_ALLOWED_USERS_ORDERED = [
     item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
@@ -6716,7 +6737,7 @@ _game_admins_lock = threading.Lock()
 @app.route('/api/p0/game-admins', methods=['GET', 'POST'])
 @app.route('/api/p0/game-admins/<admin_id>', methods=['DELETE'])
 def api_game_admins(admin_id=None):
-    if user_role(session.get('user')) != 'admin':
+    if not role_allows('admin'):
         return jsonify(success=False, error='Admin role required', code='forbidden'), 403
     path = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'admins.txt')
     if request.method != 'GET':
@@ -6753,7 +6774,7 @@ def api_game_admins(admin_id=None):
 @app.route('/api/notify/status', methods=['GET'])
 @app.route('/api/notify/test', methods=['POST'])
 def api_notify():
-    if user_role(session.get('user')) != 'admin':
+    if not role_allows('admin'):
         return jsonify(success=False, error='Admin role required', code='forbidden'), 403
     if request.path.endswith('/status'):
         return jsonify(success=True, **notifier.status())
@@ -6792,7 +6813,7 @@ def _audio_json():
 
 
 def _audio_admin():
-    if user_role(session.get('user')) != 'admin':
+    if not role_allows('admin'):
         raise AudioError('Admin role required', 'forbidden', 403)
 
 

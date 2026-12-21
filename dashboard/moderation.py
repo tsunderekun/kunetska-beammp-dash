@@ -10,6 +10,11 @@ from collections import deque
 
 from flask import jsonify, request, session
 
+try:
+    from .p0_backend import role_at_least
+except ImportError:
+    from p0_backend import role_at_least
+
 
 def clean(value, limit):
     if not isinstance(value, (str, int)) or isinstance(value, bool):
@@ -229,7 +234,7 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
 
     @app.route('/api/moderation/identities')
     def moderation_identities():
-        if role_reader() != 'admin':
+        if not role_at_least(role_reader(), 'admin'):
             return error('Admin role required', 'admin_required', 403)
         query = clean(request.args.get('q', ''), 64).casefold()
         identities = sorted(store.read()['identities'], key=lambda e: e.get('last_seen') or 0, reverse=True)
@@ -245,7 +250,7 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
 
     @app.route('/api/moderation/kick', methods=['POST'])
     def moderation_kick():
-        if role_reader() not in ('operator', 'admin'):
+        if not role_at_least(role_reader(), 'operator'):
             return error('Operator role required', 'forbidden', 403)
         data = body()
         if data is None:
@@ -268,10 +273,12 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
     def moderation_change(operation):
         if operation not in ('ban', 'unban', 'mute', 'unmute', 'whitelist'):
             return error('Not found', 'not_found', 404)
-        if operation in ('mute', 'unmute') and role_reader() not in ('operator', 'admin'):
-            return error('Operator role required', 'forbidden', 403)
-        if operation not in ('mute', 'unmute') and role_reader() != 'admin':
+        # Player moderation (ban, unban, mute, unmute) is an operator action.
+        # The whitelist is a server-wide access switch and stays admin-only.
+        if operation == 'whitelist' and not role_at_least(role_reader(), 'admin'):
             return error('Admin role required', 'admin_required', 403)
+        if operation != 'whitelist' and not role_at_least(role_reader(), 'operator'):
+            return error('Operator role required', 'forbidden', 403)
         data = body()
         if data is None:
             return error('JSON object required', 'invalid_request')

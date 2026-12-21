@@ -38,7 +38,7 @@ The dashboard interface language is chosen on the "System and access" tab in the
 
 ### Players and moderation
 
-The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason and mute for a number of minutes or permanently; `admin` can ban, add to the whitelist and unban. The IP is returned only to `admin`.
+The same page has a “Players” card: online name, BeamMP ID and a masked IP. `operator` can kick with a reason, ban, mute for a number of minutes or permanently, and lift a ban or mute; `admin` can also add to the whitelist. The IP is returned only to `admin`.
 
 Bans, mutes and whitelist live in `Resources/Server/KunetskaEvents/moderation.json` (schema v3). The server plugin checks bans in `onPlayerAuth` and mutes in `onChatMessage`: a muted player cannot send chat or commands and gets a private notice at most once per 10 seconds. A ban wins over the whitelist, `admin`/`moderator`/`owner` bypass the whitelist, and a temporary entry carries an `until` timestamp. The file is read on every check, so a panel change applies without a restart.
 
@@ -106,7 +106,7 @@ Crash-loop events and pre-crash snapshots are shown separately: config, Kunetska
 
 Bundle versions are managed there too: the current version and hashes of `main.lua`, `modules.json`, `settings.txt` and the client zip. You can take a manual snapshot, roll back to it and delete an old snapshot. There are no automatic update downloads.
 
-A viewer gets read-only access. Mutations require `operator` or `admin`, and roles, baseline and restore require `admin`.
+A viewer gets read-only access. An operator runs races, moderates players, sends chat and reads logs, history and analytics. Everything that manages the server — `ServerConfig.toml`, notifications, backups, snapshot/rollback, server plugins, client mods, modules, power and restart, roles and the audit trail — needs `admin`.
 
 ### Notifications
 

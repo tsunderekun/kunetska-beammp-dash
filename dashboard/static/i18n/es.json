@@ -549,7 +549,7 @@
   "Создать первый": "Crear la primera",
   "Расписаний нет.": "No hay programaciones.",
   "роль неизвестна": "rol desconocido",
-  "Роли: admin — всё, включая restore и RBAC; operator — заезды, бэкапы и расписания; viewer — только чтение. Незнакомый пользователь получает viewer.": "Roles: admin tiene acceso total, incluidos restore y RBAC; operator gestiona carreras, copias de seguridad y programaciones; viewer solo lectura. Un usuario desconocido obtiene viewer.",
+  "Роли: admin — всё, включая конфигурацию, уведомления, бэкапы, restore и RBAC; operator — заезды, модерация, чат и логи; viewer — только чтение. Незнакомый пользователь получает viewer.": "Roles: admin tiene acceso total, incluidos configuración, notificaciones, copias de seguridad, restore y RBAC; operator gestiona carreras, moderación, chat y registros; viewer solo lectura. Un usuario desconocido obtiene viewer.",
   "Роль не определена — интерфейс работает в режиме чтения.": "Rol sin definir: la interfaz funciona en modo de solo lectura.",
   "Retention 7 / 30 дней:": "Retención de 7 / 30 días:",
   "Инцидентов на заезд:": "Incidentes por carrera:",

@@ -1,8 +1,8 @@
 """Regression tests for AuthKey handling in the dashboard config editor.
 
-Operators must see a mask and must not be able to overwrite the stored
-AuthKey when saving ServerConfig.toml through POST /api/config. Admins keep
-the ability to view and change it.
+ServerConfig.toml is an admin-only surface: the file holds the BeamMP AuthKey
+and the server-wide settings. Operators and viewers get 403 on both read and
+write, and admins keep full control over the AuthKey.
 """
 import os
 import tempfile
@@ -30,7 +30,7 @@ class ConfigSecretsTests(unittest.TestCase):
         self.config_path = os.path.join(self.tmp.name, 'ServerConfig.toml')
         self.write_config(CONFIG_TEMPLATE)
 
-        roles = {'operator1': 'operator', 'admin1': 'admin'}
+        roles = {'operator1': 'operator', 'admin1': 'admin', 'viewer1': 'viewer'}
         patchers = [
             mock.patch.object(dashboard, 'CONFIG_PATH', self.config_path),
             mock.patch.object(dashboard, 'user_role',
@@ -67,48 +67,14 @@ class ConfigSecretsTests(unittest.TestCase):
         self.login(username)
         return self.client.post('/api/config', json={'content': content})
 
-    def test_operator_get_returns_mask_not_authkey(self):
-        content = self.get_config('operator1')
-        self.assertNotIn('secret-123', content)
-        self.assertIn('AuthKey = "********"', content)
-        self.assertEqual(tomllib.loads(content)['General']['AuthKey'], '********')
-
-    def test_operator_post_masked_config_keeps_stored_authkey(self):
-        content = self.get_config('operator1')
-        edited = content.replace('Name = "BeamMP Server"', 'Name = "Operator Edited"')
-        response = self.post_config('operator1', edited)
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.get_json()['success'])
-
-        saved = self.read_config()
-        parsed = tomllib.loads(saved)
-        self.assertEqual(parsed['General']['Name'], 'Operator Edited')
-        self.assertEqual(parsed['General']['AuthKey'], 'secret-123')
-        self.assertNotIn('********', saved)
-
-    def test_operator_post_arbitrary_authkey_keeps_stored_authkey(self):
-        content = self.get_config('operator1').replace(
-            'AuthKey = "********"', 'AuthKey = "hacked-key"')
-        content = content.replace('Port = 30814', 'Port = 30815')
-        response = self.post_config('operator1', content)
-        self.assertEqual(response.status_code, 200)
-
-        saved = self.read_config()
-        parsed = tomllib.loads(saved)
-        self.assertEqual(parsed['General']['Port'], 30815)
-        self.assertEqual(parsed['General']['AuthKey'], 'secret-123')
-        self.assertNotIn('hacked-key', saved)
-
-    def test_operator_post_without_authkey_restores_stored_line(self):
-        content = self.get_config('operator1')
-        without_authkey = '\n'.join(
-            line for line in content.splitlines()
-            if not line.lstrip().startswith('AuthKey')) + '\n'
-        response = self.post_config('operator1', without_authkey)
-        self.assertEqual(response.status_code, 200)
-
-        saved = self.read_config()
-        self.assertEqual(tomllib.loads(saved)['General']['AuthKey'], 'secret-123')
+    def test_operator_and_viewer_cannot_read_or_write_config(self):
+        for username in ('operator1', 'viewer1'):
+            with self.subTest(user=username):
+                self.login(username)
+                self.assertEqual(403, self.client.get('/api/config').status_code)
+                self.assertEqual(403, self.client.post(
+                    '/api/config', json={'content': CONFIG_TEMPLATE}).status_code)
+        self.assertEqual(CONFIG_TEMPLATE, self.read_config())
 
     def test_admin_get_and_post_can_change_authkey(self):
         content = self.get_config('admin1')
@@ -122,6 +88,18 @@ class ConfigSecretsTests(unittest.TestCase):
         saved = self.read_config()
         parsed = tomllib.loads(saved)
         self.assertEqual(parsed['General']['AuthKey'], 'admin-new-key')
+
+    def test_admin_can_rewrite_the_whole_file(self):
+        content = self.get_config('admin1')
+        edited = content.replace('Name = "BeamMP Server"', 'Name = "Admin Edited"')
+        response = self.post_config('admin1', edited)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()['success'])
+
+        saved = self.read_config()
+        parsed = tomllib.loads(saved)
+        self.assertEqual(parsed['General']['Name'], 'Admin Edited')
+        self.assertEqual(parsed['General']['AuthKey'], 'secret-123')
 
     def test_invalid_toml_is_rejected_without_writing(self):
         self.login('admin1')

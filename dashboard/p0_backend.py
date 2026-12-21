@@ -22,6 +22,21 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 
 ROLES = ('admin', 'operator', 'viewer')
+ROLE_RANKS = {'viewer': 1, 'operator': 2, 'admin': 3}
+
+
+def role_rank(role):
+    """Return the numeric rank of a role; unknown roles rank as viewer."""
+    if not isinstance(role, str):
+        return ROLE_RANKS['viewer']
+    return ROLE_RANKS.get(role.strip().lower(), ROLE_RANKS['viewer'])
+
+
+def role_at_least(role, minimum):
+    """True when `role` is at least as privileged as `minimum`."""
+    return role_rank(role) >= role_rank(minimum)
+
+
 SUSPICION_SHORT_FINISH_SECONDS = 5
 SUSPICION_HISTORY_LIMIT = 20
 SUSPICION_MIN_SAMPLES = 5
@@ -1246,9 +1261,9 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             return _response_error('Unauthorized', 401)
         with _connect(db_path) as conn:
             role = _role(conn, username)
-        if admin and role != 'admin':
+        if admin and not role_at_least(role, 'admin'):
             return _response_error('Admin role required', 403)
-        if mutate and role not in ('admin', 'operator'):
+        if mutate and not role_at_least(role, 'operator'):
             return _response_error('Operator or admin role required', 403)
         return None
 
@@ -1368,7 +1383,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
 
     @app.get('/api/p0/bundle/status')
     def p0_bundle_status():
-        denied = guard()
+        denied = guard(admin=True)
         if denied:
             return denied
         current = _bundle_current(beammp_dir)
@@ -1377,7 +1392,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
 
     @app.get('/api/p0/bundle/snapshots')
     def p0_bundle_snapshots():
-        denied = guard()
+        denied = guard(admin=True)
         if denied:
             return denied
         return jsonify({'success': True, 'snapshots': _bundle_list_snapshots(bundle_snapshots_dir)})
@@ -3024,12 +3039,12 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
                         'warning': total > 500 * 1024 * 1024})
 
     @app.get('/api/p0/backups')
-    @p0_endpoint
+    @p0_endpoint(admin=True)
     def p0_backups():
         return jsonify({'success': True, 'backups': _list_backups(backups_dir)})
 
     @app.post('/api/p0/backups/run')
-    @p0_endpoint(mutate=True)
+    @p0_endpoint(admin=True, mutate=True)
     def p0_backup_run():
         data = _json_body()
         try:
@@ -3042,7 +3057,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'backup': result}), 201
 
     @app.delete('/api/p0/backups/<name>')
-    @p0_endpoint(mutate=True)
+    @p0_endpoint(admin=True, mutate=True)
     def p0_backup_delete(name):
         if not _BACKUP_RE.fullmatch(name):
             raise ValueError('Invalid backup name')
@@ -3068,14 +3083,14 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'message': message, 'restarted': False})
 
     @app.get('/api/p0/schedules')
-    @p0_endpoint
+    @p0_endpoint(admin=True)
     def p0_schedules():
         with _connect(db_path) as conn:
             schedules = [dict(row) for row in conn.execute('SELECT * FROM schedules ORDER BY id')]
         return jsonify({'success': True, 'schedules': schedules})
 
     @app.post('/api/p0/schedules')
-    @p0_endpoint(mutate=True)
+    @p0_endpoint(admin=True, mutate=True)
     def p0_schedule_create():
         data = _json_body()
         name, action = _name(data.get('name')), data.get('action')
@@ -3093,7 +3108,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'id': schedule_id}), 201
 
     @app.delete('/api/p0/schedules/<int:schedule_id>')
-    @p0_endpoint(mutate=True)
+    @p0_endpoint(admin=True, mutate=True)
     def p0_schedule_delete(schedule_id):
         with _DB_LOCK, _connect(db_path) as conn:
             cur = conn.execute('DELETE FROM schedules WHERE id=?', (schedule_id,))
@@ -3110,6 +3125,10 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             roles = {key[5:]: value for key, value in
                      ((row['key'], row['value']) for row in conn.execute("SELECT key,value FROM settings WHERE key LIKE 'role:%'"))}
             current_role = _role(conn, session['user'])
+        # The user -> role map is management data: only admin sees it. Everyone
+        # else still learns their own role so the UI can gate its controls.
+        if not role_at_least(current_role, 'admin'):
+            return jsonify({'success': True, 'me': current_role, 'role': current_role})
         return jsonify({'success': True, 'owner': owner, 'roles': roles,
                         'me': current_role, 'role': current_role})
 
@@ -3137,13 +3156,10 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'user': username, 'role': role})
 
     @app.get('/api/p0/audit')
-    @p0_endpoint
+    @p0_endpoint(admin=True)
     def p0_audit():
-        # The audit trail carries moderator names and addresses, so it is not
-        # exposed to the read-only viewer role.
-        denied = guard(mutate=True)
-        if denied:
-            return denied
+        # The audit trail carries moderator names, addresses and role changes:
+        # admin-only.
         limit = _int_arg('limit', 100, 1, 500)
         with _connect(db_path) as conn:
             entries = [dict(row) for row in conn.execute('SELECT * FROM audit ORDER BY id DESC LIMIT ?', (limit,))]

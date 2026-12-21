@@ -462,12 +462,12 @@
       return '<div class="p0-user-row"><div class="p0-user-meta">' +
         '<button type="button" class="p0-link" data-p0-action="player-card" data-live-index="' + i + '"><strong data-i18n-skip>' + p0Esc(player.name || '—') + '</strong></button>' +
         '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(player.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(p0LiveMask(player.ip)) + '</span></div></div>' +
-        '<div class="p0-user-actions">' + (operator ? '<button type="button" class="btn btn-sm" data-live-action="kick" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Кик')) + '</button> <button type="button" class="btn btn-sm" data-live-action="mute" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Мут')) + '</button>' : '') +
-        (admin ? '<button type="button" class="btn btn-sm" data-live-action="ban" data-index="' + i + '" data-p0-min-role="admin">' + p0Esc(p0T('Бан')) + '</button> <button type="button" class="btn btn-sm" data-live-action="add" data-index="' + i + '" data-p0-min-role="admin">Whitelist</button>' : '') + '</div></div>';
+        '<div class="p0-user-actions">' + (operator ? '<button type="button" class="btn btn-sm" data-live-action="kick" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Кик')) + '</button> <button type="button" class="btn btn-sm" data-live-action="mute" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Мут')) + '</button> <button type="button" class="btn btn-sm" data-live-action="ban" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Бан')) + '</button>' : '') +
+        (admin ? '<button type="button" class="btn btn-sm" data-live-action="add" data-index="' + i + '" data-p0-min-role="admin">Whitelist</button>' : '') + '</div></div>';
     }).join('');
     var details = $('p0-moderation-details');
     details.hidden = !operator;
-    if (!admin) { $('p0-ban-form').hidden = true; live.target = null; p0BanReset(false); }
+    if (!operator) { $('p0-ban-form').hidden = true; live.target = null; p0BanReset(false); }
     if (!operator) return;
     var mod = live.moderation;
     var emptyWhitelist = mod && !mod.whitelist_enabled && (!Array.isArray(mod.whitelist) || !mod.whitelist.length);
@@ -493,7 +493,7 @@
         var label = kind === 'bans' ? 'Разбанить' : kind === 'mutes' ? 'Снять мут' : 'Удалить';
         var badge = kind === 'whitelist' ? '' : ' <span class="p0-kind" data-kind="' + (entry.kind === 'beammp' ? 'beammp' : 'ip') + '"' + (entry.kind === 'ip' ? ' title="' + p0Esc(p0T('IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.')) + '"' : '') + '>' + p0Esc(p0T(entry.kind === 'beammp' ? 'BeamMP ID' : 'IP (ненадёжно)')) + '</span>';
         return '<div class="p0-user-row"><div class="p0-user-meta">' +
-          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'mutes' || admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="' + (kind === 'mutes' ? 'operator' : 'admin') + '" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') + '</div></div>';
+          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'whitelist' ? (admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="admin" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') : '<button type="button" class="btn btn-sm" data-p0-min-role="operator" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>') + '</div></div>';
       }).join('');
     });
     $('p0-identities').hidden = !admin;
@@ -662,7 +662,7 @@
       if (!button || !state.roleKnown) return;
       var action = button.dataset.liveAction, index = Number(button.dataset.index), player;
       if (action === 'kick' || action === 'mute' || action === 'ban' || action === 'add') {
-        if (!p0Can(action === 'kick' || action === 'mute' ? 'operator' : 'admin')) return;
+        if (!p0Can(action === 'add' ? 'admin' : 'operator')) return;
         player = live.players && live.players[index]; if (!player) return;
         if (action === 'kick') {
           var reason = window.prompt(p0T('Причина кика (необязательно):'), '');
@@ -681,13 +681,13 @@
         } else if (window.confirm(p0T('Добавить в whitelist?'))) {
           p0LiveMutation('/api/moderation/whitelist', { action: 'add', beammp: player.beammp, ip: player.ip, name: player.name }, button, 'admin');
         }
-      } else if (live.moderation && (action === 'unmute' ? p0Can('operator') : state.role === 'admin') && ['unmute', 'unban', 'remove'].indexOf(action) >= 0) {
+      } else if (live.moderation && (action === 'remove' ? state.role === 'admin' : p0Can('operator')) && ['unmute', 'unban', 'remove'].indexOf(action) >= 0) {
         var entries = action === 'unmute' ? live.moderation.mutes : action === 'unban' ? live.moderation.bans : live.moderation.whitelist;
         var entry = entries && entries[index]; if (!entry) return;
         if (!window.confirm(p0T(action === 'unmute' ? 'Снять мут?' : action === 'unban' ? 'Снять бан?' : 'Удалить из whitelist?'))) return;
         var payload = { beammp: entry.beammp, ip: entry.ip };
         if (action === 'remove') payload.action = 'remove';
-        p0LiveMutation('/api/moderation/' + (action === 'unmute' ? 'unmute' : action === 'unban' ? 'unban' : 'whitelist'), payload, button, action === 'unmute' ? 'operator' : 'admin');
+        p0LiveMutation('/api/moderation/' + (action === 'unmute' ? 'unmute' : action === 'unban' ? 'unban' : 'whitelist'), payload, button, action === 'remove' ? 'admin' : 'operator');
       }
     });
     $('p0-whitelist-toggle').addEventListener('click', function () {
@@ -697,7 +697,7 @@
     $('p0-ban-cancel').addEventListener('click', function () { $('p0-ban-form').hidden = true; live.target = null; p0BanReset(false); });
     $('p0-ban-form').addEventListener('submit', function (event) {
       event.preventDefault();
-      if (!state.roleKnown || state.role !== 'admin' || !live.target) return;
+      if (!state.roleKnown || !p0Can('operator') || !live.target) return;
       var form = this;
       var minutesEl = $('p0-ban-minutes');
       var raw = minutesEl ? String(minutesEl.value).trim() : '';
@@ -838,6 +838,7 @@
   }
 
   function p0LoadBundle() {
+    if (!p0Can('admin')) return Promise.resolve();
     return p0Guard('bundle', function () {
       return Promise.all([p0Api('/api/p0/bundle/status'), p0Api('/api/p0/bundle/snapshots')]).then(function (values) {
         state.bundleStatus = values[0] || {};
@@ -1401,7 +1402,7 @@
     if (!body) return;
     backups = Array.isArray(backups) ? backups : [];
     var canRestore = p0Can('admin');
-    var canDelete = p0Can('operator');
+    var canDelete = p0Can('admin');
     p0SystemEmpty(body, !backups.length, 'Бэкапов нет.', 'p0-backups-run', 'Создать первый');
     if (!backups.length) {
       body.innerHTML = p0EmptyRow(4, 'Бэкапов пока нет. Создайте первый.');
@@ -1427,7 +1428,7 @@
     var body = $('p0-schedules-body');
     if (!body) return;
     schedules = Array.isArray(schedules) ? schedules : [];
-    var canDelete = p0Can('operator');
+    var canDelete = p0Can('admin');
     p0SystemEmpty(body, !schedules.length, 'Расписаний нет.', 'p0-schedule-action', 'Добавить');
     if (!schedules.length) {
       body.innerHTML = p0EmptyRow(6, 'Расписаний нет.');
@@ -2831,6 +2832,7 @@
   }
 
   function p0LoadBackups() {
+    if (!p0Can('admin')) return Promise.resolve();
     return p0Guard('backups', function () {
       return p0Api('/api/p0/backups').then(function (data) {
         state.backups = p0Array(data, ['backups', 'items', 'files']).map(p0NormBackup);
@@ -2846,6 +2848,7 @@
   }
 
   function p0LoadSchedules() {
+    if (!p0Can('admin')) return Promise.resolve();
     return p0Guard('schedules', function () {
       return p0Api('/api/p0/schedules').then(function (data) {
         state.schedules = p0Array(data, ['schedules', 'items', 'tasks']).map(p0NormSchedule);
@@ -2861,6 +2864,7 @@
   }
 
   function p0LoadAudit() {
+    if (!p0Can('admin')) return Promise.resolve();
     return p0Guard('audit', function () {
       return p0Api('/api/p0/audit?limit=100').then(function (data) {
         p0RenderAudit(p0Array(data, ['audit', 'entries', 'items', 'rows']).map(function (raw) {
@@ -4358,13 +4362,18 @@
 
   function p0OnShowSystem() {
     p0LoadMods();
-    p0LoadCrashDiagnostics();
-    p0LoadBundle();
     p0LoadIntegrity();
-    p0LoadBackups();
-    p0LoadSchedules();
-    p0LoadRbac().then(p0NotifyLoad);
-    p0LoadAudit();
+    p0LoadCrashDiagnostics();
+    // Bundle, backups, schedules, notifications and the audit trail are admin
+    // surfaces: operator gets them skipped instead of a wall of 403s.
+    p0LoadRbac().then(function () {
+      if (!p0Can('admin')) return;
+      p0LoadBundle();
+      p0LoadBackups();
+      p0LoadSchedules();
+      p0LoadAudit();
+      p0NotifyLoad();
+    });
   }
 
   var notifyStatus = null;

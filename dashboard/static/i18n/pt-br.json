@@ -755,7 +755,7 @@
   "Создать первый": "Criar o primeiro",
   "Расписаний нет.": "Nenhum agendamento.",
   "роль неизвестна": "função desconhecida",
-  "Роли: admin — всё, включая restore и RBAC; operator — заезды, бэкапы и расписания; viewer — только чтение. Незнакомый пользователь получает viewer.": "Funções: admin — tudo, incluindo restore e RBAC; operator — corridas, backups e agendamentos; viewer — apenas leitura. Um usuário desconhecido recebe viewer.",
+  "Роли: admin — всё, включая конфигурацию, уведомления, бэкапы, restore и RBAC; operator — заезды, модерация, чат и логи; viewer — только чтение. Незнакомый пользователь получает viewer.": "Funções: admin — tudo, incluindo configuração, notificações, backups, restore e RBAC; operator — corridas, moderação, chat e logs; viewer — apenas leitura. Um usuário desconhecido recebe viewer.",
   "Роль не определена — интерфейс работает в режиме чтения.": "Função não definida — a interface está no modo somente leitura.",
   "Retention 7 / 30 дней:": "Retenção 7 / 30 dias:",
   "Инцидентов на заезд:": "Incidentes por corrida:",
