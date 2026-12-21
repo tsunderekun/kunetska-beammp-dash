@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.92`: Smooth load charts for Material and Liquid Glass, status/metrics layout fixes for small laptops, a compact two-column notifications form on wide screens, the custom panel logo as a favicon, Races toolbar and badge layout fixes, completed dashboard translations, refreshed README screenshots and the v1.1.84 themes, custom panel logo and integrity cache. What changed and how to update: [docs/en/releases/v1.1.92.md](docs/en/releases/v1.1.92.md).
+The current version is `v1.1.93`: Smooth load charts for Material and Liquid Glass, status/metrics layout fixes for small laptops, a compact two-column notifications form on wide screens, the custom panel logo as a favicon, Races toolbar and badge layout fixes, completed dashboard translations, refreshed README screenshots and the v1.1.84 themes, custom panel logo and integrity cache. What changed and how to update: [docs/en/releases/v1.1.93.md](docs/en/releases/v1.1.93.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -14,13 +14,13 @@ English documentation is canonical. The Russian docs are the original source; ot
 
 ## What is inside
 
-- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, radars, statistics and Prometheus `/metrics`. Seven themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass and Material You 3), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
+- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, radars, statistics and Prometheus `/metrics`. Nine themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic and BeamNG Modern), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
 - Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync, mini-games.
 - Client mod: HUD leaderboard, ring lap timer and best lap, HUD opacity and ability-bar position, race music, boost charges, race voting, sounds and markers.
 
 ## Themes
 
-Pick a theme in System → Interface: Graphite (default), Ocean, Emerald, Motorsport, Violet, Liquid Glass or Material You 3. The choice is stored in the browser and applied to the login screen before the first paint. Graphite and the colour schemes keep square corners; Liquid Glass adds translucent surfaces with blur and light edges, Material You 3 uses tonal surfaces, state layers and raised cards, and both round the corners. Admins can upload a PNG, JPEG or WebP logo (up to 2 MB) in the same card; it replaces the stock icon in the sidebar and on the login screen and is stored in `dashboard/data/`.
+Pick a theme in System → Interface: Graphite (default), Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic or BeamNG Modern. The choice is stored in the browser and applied to the login screen before the first paint. Graphite and the colour schemes keep square corners; Liquid Glass adds translucent surfaces with blur and light edges, Material You 3 uses tonal surfaces, state layers and raised cards, and both round the corners. BeamNG Classic follows the dense pre-0.39 BeamNG interface with tight 2–6 px corners and orange accents; BeamNG Modern follows the 0.39+ look with charcoal surfaces, soft 4–12 px rounding, light elevation and bright BeamNG orange on buttons. Admins can upload a PNG, JPEG or WebP logo (up to 2 MB) in the same card; it replaces the stock icon in the sidebar and on the login screen and is stored in `dashboard/data/`.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.92](docs/en/releases/v1.1.92.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
+| [Release v1.1.93](docs/en/releases/v1.1.93.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots
@@ -78,6 +78,10 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | Ocean | Liquid Glass | Material You 3 |
 |---|---|---|
 | ![Ocean](docs/screenshots/theme-ocean.png) | ![Liquid Glass](docs/screenshots/theme-liquid-glass.png) | ![Material You 3](docs/screenshots/theme-material.png) |
+
+| BeamNG Classic | BeamNG Modern |
+|---|---|
+| ![BeamNG Classic](docs/screenshots/theme-beamng-classic.png) | ![BeamNG Modern](docs/screenshots/theme-beamng-modern.png) |
 
 ![Notifications form](docs/screenshots/notifications.png)
 

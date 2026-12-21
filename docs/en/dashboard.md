@@ -36,7 +36,9 @@ Race rules include the mod language: English by default, Russian can be switched
 
 The dashboard interface language is chosen on the "System and access" tab in the "Interface" card (EN/RU/DE/ES/PT-BR/FR/PL); the sidebar no longer has a switcher.
 
-The same card chooses the visual theme: Graphite by default, the colour schemes Ocean, Emerald, Motorsport and Violet, and the full Liquid Glass and Material You 3 themes. The choice is stored in `localStorage` (`kunetska_theme`) and applied before first paint on both the login page and the dashboard. Themes change only palette, radii, shadows and glass; logic and APIs do not depend on the theme.
+The same card chooses the visual theme: Graphite by default, the colour schemes Ocean, Emerald, Motorsport and Violet, and the full Liquid Glass, Material You 3, BeamNG Classic and BeamNG Modern themes. The choice is stored in `localStorage` (`kunetska_theme`) and applied before first paint on both the login page and the dashboard. Themes change only palette, radii, shadows and glass; logic and APIs do not depend on the theme.
+
+BeamNG Classic follows the pre-0.39 BeamNG.drive interface: dense charcoal panels (#333 on #202020), nearly square corners (2–6 px), hairline borders and an orange accent. BeamNG Modern follows the 0.39+ interface: neutral charcoal surfaces (#1e1f22–#2a2c31), rounded cards and navigation (4–12 px), soft elevation, bright BeamNG orange and blue secondary accents.
 
 The same card lets an administrator upload a custom panel logo instead of the stock icon: PNG, JPEG or WebP up to 2 MB. The file is checked by its image signature and header, stored in `dashboard/data/` under a fixed name `brand_logo.png` / `brand_logo.jpg` / `brand_logo.webp` (override the directory with `KUNETSKA_BRAND_LOGO_DIR`), and shown in the sidebar and on the login page; “Reset” returns the stock SVG icon. Upload and reset require the `admin` role.
 

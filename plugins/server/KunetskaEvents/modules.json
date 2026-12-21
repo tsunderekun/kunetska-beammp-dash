@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "bundle_version": "1.1.92",
+  "bundle_version": "1.1.93",
   "modules": [
     {
       "id": "core",

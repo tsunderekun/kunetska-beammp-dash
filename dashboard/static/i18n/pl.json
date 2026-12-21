@@ -1166,5 +1166,7 @@
   "Список игроков загружается — старт применится ко всем игрокам ({value}).": "Lista graczy się ładuje — start obejmie wszystkich ({value}).",
   "Список игроков загружается — старт применится ко всем игрокам.": "Lista graczy się ładuje — start obejmie wszystkich.",
   "Никто не выбран — старт заблокирован. Отметьте игроков или нажмите «Все».": "Nie wybrano graczy — start jest zablokowany. Zaznacz graczy lub naciśnij „Wszyscy”.",
-  "{value} свободно": "{value} wolne"
+  "{value} свободно": "{value} wolne",
+  "BeamNG Classic": "BeamNG Klasyczny",
+  "BeamNG Modern": "BeamNG Nowoczesny"
 }

@@ -1762,6 +1762,561 @@ html[data-theme="liquid-glass"] .p0-kind {
 }
 
 /* ==========================================================================
+   BeamNG Classic — the old BeamNG.drive interface (pre-0.39 in-game menus
+   and the 0.40 main menu): charcoal panels (#333 rows on #202020), dense rows,
+   tight angular corners (2–6 px), hairline borders and the orange signal
+   accent (#ff7a1a–#ff8533). The old Parts/Tuning panels sampled at #333–#3a3a3a.
+   ========================================================================== */
+html[data-theme="beamng-classic"] {
+  color-scheme: dark;
+
+  /* Radius scale: small and angular */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-xl: 6px;
+  --radius-pill: 2px;
+  --radius-button: var(--radius-xs);
+  --radius-chip: var(--radius-xs);
+  --radius-card: var(--radius-md);
+  --radius-panel: var(--radius-md);
+  --radius-modal: var(--radius-xl);
+  --radius-input: var(--radius-xs);
+  --radius-nav: var(--radius-xs);
+  --radius-toast: var(--radius-md);
+  --radius-small: var(--radius-sm);
+  --radius-tiny: var(--radius-xs);
+  --radius-meter: var(--radius-xs);
+  --rc-radius: var(--radius-xs);
+  --rc-radius-sm: var(--radius-sm);
+
+  /* Channel helpers */
+  --accent-rgb: 255, 133, 51;
+  --accent-bright-rgb: 255, 157, 92;
+  --accent-text-rgb: 255, 192, 148;
+  --success-rgb: 110, 231, 160;
+  --danger-rgb: 255, 138, 138;
+  --warning-rgb: 251, 191, 36;
+  --slate-rgb: 194, 194, 194;
+  --tint-rgb: 255, 255, 255;
+  --shadow-rgb: 0, 0, 0;
+  --chrome-rgb: 32, 32, 32;
+  --scrim-rgb: 8, 8, 8;
+  --drawer-scrim-rgb: 8, 8, 8;
+
+  /* Surfaces and text (legacy aliases) */
+  --bg: #202020;
+  --sidebar-bg: #262626;
+  --card-bg: #333333;
+  --card-inner: #2b2b2b;
+  --card-border: #4a4a4a;
+  --card-border-light: #606060;
+  --surface-hover: #3d3d3d;
+  --surface-active: #464646;
+  --accent: #ff8533;
+  --accent-hover: #ff9d5c;
+  --text: #ececec;
+  --text-muted: #c2c2c2;
+  --text-dim: #aaaaaa;
+  --success: #6ee7a0;
+  --danger: #ff8a8a;
+  --warning: #fbbf24;
+
+  /* Semantic tokens */
+  --sidebar-brand-bg: #2b2b2b;
+  --sidebar-actions-bg: #242424;
+  --sidebar-footer-bg: #1e1e1e;
+  --brand-icon-bg: #3a3a3a;
+  --surface-raised: #3b3b3b;
+  --nav-active-bg: #3c3c3c;
+  --nav-badge-bg: #464646;
+  --vital-bar-bg: #404040;
+  --table-bg: #2c2c2c;
+  --table-head-bg: #383838;
+  --table-th-hover-bg: #424242;
+  --table-th-active-bg: #484848;
+  --table-row-hover-bg: #303030;
+  --table-row-border: #3e3e3e;
+  --bulk-bar-bg: #343434;
+  --filter-active-bg: #484848;
+  --time-phase-bg: #3b3b3b;
+  --time-preset-hover-bg: #3f3f3f;
+  --terminal-bg: #1a1a1a;
+  --terminal-scroll-track: #1e1e1e;
+  --terminal-scroll-thumb: #4f4f4f;
+  --modal-footer-bg: #282828;
+  --toast-bg: #383838;
+  --text-strong: #ffffff;
+  --text-heading: #f0f0f0;
+  --text-chat: #e0e0e0;
+  --terminal-text: #bcbcbc;
+  --text-on-color: #ffffff;
+  --toast-text: #ffffff;
+  --accent-bright: #ff9d5c;
+  --accent-text: #ffc094;
+  --accent-text-hover: #ffd9be;
+  --accent-text-soft: #ffeadb;
+  --action-bg: #b83c00;
+  --action-bg-hover: #c2410c;
+  --action-bg-active: #9a3412;
+  --action-border: #ff7a1a;
+  --action-border-hover: #ff9442;
+  --action-text: #ffffff;
+  --btn-success-bg: #15803d;
+  --btn-success-border: #6ee7a0;
+  --btn-success-hover: #166534;
+  --btn-warning-bg: #b45309;
+  --btn-warning-border: #fbbf24;
+  --btn-warning-hover: #92400e;
+  --btn-danger-bg: #b91c1c;
+  --btn-danger-border: #ff8a8a;
+  --btn-danger-hover: #991b1b;
+  --success-text: #6ee7a0;
+  --bot-on-text: #7ad9a3;
+  --danger-text: #ff8a8a;
+  --danger-text-soft: #ffc4c4;
+  --warning-text: #fbbf24;
+  --warning-text-bright: #fde68a;
+  --slate-text: #c2c2c2;
+  --slate-dim: #8f8f8f;
+  --log-info: #7dd3fc;
+  --log-lua: #d8b4fe;
+  --log-chat: #6ee7a0;
+  --log-warn: #fde68a;
+  --log-err: #ff9a9a;
+  --log-cmd: #f0f0f0;
+  --focus-outline: #ff9d5c;
+  --shadow-toast: 0 8px 20px rgba(0, 0, 0, 0.55);
+  --shadow-modal: 0 20px 48px rgba(0, 0, 0, 0.62);
+  --shadow-floating: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --shadow-drawer: 12px 0 30px rgba(0, 0, 0, 0.55);
+  --shadow-quicknav: 0 -6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-restart: 0 14px 36px rgba(0, 0, 0, 0.55);
+
+  /* tokens.css primitives */
+  --rc-bg: #202020;
+  --rc-surface-1: #262626;
+  --rc-surface-2: #333333;
+  --rc-surface-3: #3d3d3d;
+  --rc-surface-inset: #2b2b2b;
+  --rc-surface-hover: #3d3d3d;
+  --rc-surface-active: #464646;
+  --rc-surface-scrim: rgba(8, 8, 8, 0.76);
+  --rc-border-subtle: #3e3e3e;
+  --rc-border: #4a4a4a;
+  --rc-border-strong: #606060;
+  --rc-border-field: #a6a6a6;
+  --rc-border-field-hover: #c2c2c2;
+  --rc-text: #ececec;
+  --rc-text-secondary: #d4d4d4;
+  --rc-text-muted: #c2c2c2;
+  --rc-text-dim: #aaaaaa;
+  --rc-text-inverse: #140a02;
+  --rc-text-on-accent: #140a02;
+  --rc-accent-rgb: 255, 133, 51;
+  --rc-accent: #ff8533;
+  --rc-accent-hover: #ff9d5c;
+  --rc-accent-active: #e66f00;
+  --rc-accent-action: #ff8533;
+  --rc-accent-action-hover: #ff9d5c;
+  --rc-accent-action-active: #e66f00;
+  --rc-accent-warning: #fbbf24;
+  --rc-ok-rgb: 110, 231, 160;
+  --rc-ok: #6ee7a0;
+  --rc-ok-strong: #a7f3c4;
+  --rc-warn-rgb: 251, 191, 36;
+  --rc-warn: #fbbf24;
+  --rc-warn-strong: #fde68a;
+  --rc-danger-rgb: 255, 138, 138;
+  --rc-danger: #ff8a8a;
+  --rc-danger-strong: #ffc4c4;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
+  --rc-shadow-panel: 0 16px 36px rgba(0, 0, 0, 0.55);
+  --rc-shadow-sticky: 0 -8px 22px rgba(0, 0, 0, 0.45);
+  --map-preview-bg: #2a2a2a;
+  --thumb-bg: #333333;
+}
+
+html[data-theme="beamng-classic"] body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1100px 620px at 85% -10%, rgba(255, 133, 51, 0.12), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 30%);
+  background-attachment: fixed;
+  color: var(--text);
+}
+
+html[data-theme="beamng-classic"] .card,
+html[data-theme="beamng-classic"] .stat-card,
+html[data-theme="beamng-classic"] .status-rail {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+html[data-theme="beamng-classic"] .modal-card,
+html[data-theme="beamng-classic"] .login-card,
+html[data-theme="beamng-classic"] .status-rail { overflow: hidden; }
+
+html[data-theme="beamng-classic"] .card-title {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 12.5px;
+}
+
+html[data-theme="beamng-classic"] .input-field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(255, 133, 51, 0.45);
+}
+
+html[data-theme="beamng-classic"] .btn,
+html[data-theme="beamng-classic"] .filter-btn,
+html[data-theme="beamng-classic"] .input-field,
+html[data-theme="beamng-classic"] .ev-preset-card,
+html[data-theme="beamng-classic"] .race-preset-card,
+html[data-theme="beamng-classic"] .p0-calendar-card,
+html[data-theme="beamng-classic"] .time-preset-card {
+  transition:
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+html[data-theme="beamng-classic"] .btn:active:not(:disabled),
+html[data-theme="beamng-classic"] .filter-btn:active:not(:disabled),
+html[data-theme="beamng-classic"] .nav-item:active { transform: translateY(1px); }
+
+html[data-theme="beamng-classic"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
+  outline-color: var(--focus-outline);
+  box-shadow: 0 0 0 2px rgba(255, 133, 51, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="beamng-classic"] .btn,
+  html[data-theme="beamng-classic"] .filter-btn,
+  html[data-theme="beamng-classic"] .input-field,
+  html[data-theme="beamng-classic"] .ev-preset-card,
+  html[data-theme="beamng-classic"] .race-preset-card,
+  html[data-theme="beamng-classic"] .p0-calendar-card,
+  html[data-theme="beamng-classic"] .time-preset-card {
+    transition: none;
+  }
+  html[data-theme="beamng-classic"] .btn:active:not(:disabled),
+  html[data-theme="beamng-classic"] .filter-btn:active:not(:disabled),
+  html[data-theme="beamng-classic"] .nav-item:active { transform: none; }
+}
+
+/* ==========================================================================
+   BeamNG Modern — the 0.39+ BeamNG.drive interface: flat charcoal surfaces
+   (#1e1f22 / #24262a / #2a2c31), near-black list rows, moderate 4–12 px
+   rounding, clean elevation and the bright BeamNG orange (#ff6a00). Slate and
+   teal-blue carry secondary accents and badges; red marks destructive actions.
+   ========================================================================== */
+html[data-theme="beamng-modern"] {
+  color-scheme: dark;
+
+  /* Radius scale: soft, rounded */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+  --radius-button: var(--radius-md);
+  --radius-chip: var(--radius-sm);
+  --radius-card: var(--radius-lg);
+  --radius-panel: var(--radius-lg);
+  --radius-modal: var(--radius-xl);
+  --radius-input: var(--radius-md);
+  --radius-nav: var(--radius-md);
+  --radius-toast: var(--radius-lg);
+  --radius-small: var(--radius-sm);
+  --radius-tiny: var(--radius-xs);
+  --radius-meter: var(--radius-xs);
+  --rc-radius: var(--radius-md);
+  --rc-radius-sm: var(--radius-sm);
+
+  /* Channel helpers */
+  --accent-rgb: 255, 106, 0;
+  --accent-bright-rgb: 255, 148, 66;
+  --accent-text-rgb: 255, 184, 134;
+  --success-rgb: 110, 231, 160;
+  --danger-rgb: 255, 138, 138;
+  --warning-rgb: 251, 191, 36;
+  --slate-rgb: 180, 184, 192;
+  --tint-rgb: 255, 255, 255;
+  --shadow-rgb: 0, 0, 0;
+  --chrome-rgb: 30, 31, 34;
+  --scrim-rgb: 8, 9, 11;
+  --drawer-scrim-rgb: 8, 9, 11;
+
+  /* Secondary and status accents */
+  --info-rgb: 47, 127, 213;
+  --info: #2f7fd5;
+  --info-text: #a8d2ff;
+  --teal: #2b7a9b;
+
+  /* Surfaces and text (legacy aliases) */
+  --bg: #18191c;
+  --sidebar-bg: #1e1f22;
+  --card-bg: #24262a;
+  --card-inner: #1e1f22;
+  --card-border: #34373d;
+  --card-border-light: #484c55;
+  --surface-hover: #2a2c31;
+  --surface-active: #33363c;
+  --accent: #ff6a00;
+  --accent-hover: #ff8533;
+  --text: #e8e8ea;
+  --text-muted: #b4b8c0;
+  --text-dim: #9ea3ad;
+  --success: #6ee7a0;
+  --danger: #ff8a8a;
+  --warning: #fbbf24;
+
+  /* Semantic tokens */
+  --sidebar-brand-bg: #24262a;
+  --sidebar-actions-bg: #1e1f22;
+  --sidebar-footer-bg: #18191c;
+  --brand-icon-bg: #2a2c31;
+  --surface-raised: #2a2c31;
+  --nav-active-bg: #2a2c31;
+  --nav-badge-bg: #262b34;
+  --vital-bar-bg: #2a2c31;
+  --table-bg: #151619;
+  --table-head-bg: #24262a;
+  --table-th-hover-bg: #2a2c31;
+  --table-th-active-bg: #33363c;
+  --table-row-hover-bg: #22242a;
+  --table-row-border: #2c2f35;
+  --bulk-bar-bg: #1e1f22;
+  --filter-active-bg: #33363c;
+  --time-phase-bg: #24262a;
+  --time-preset-hover-bg: #2a2c31;
+  --terminal-bg: #111214;
+  --terminal-scroll-track: #151619;
+  --terminal-scroll-thumb: #4a4e57;
+  --modal-footer-bg: #1e1f22;
+  --toast-bg: #2a2c31;
+  --text-strong: #ffffff;
+  --text-heading: #eeeef0;
+  --text-chat: #dcdde1;
+  --terminal-text: #b0b4bd;
+  --text-on-color: #ffffff;
+  --toast-text: #ffffff;
+  --accent-bright: #ff9442;
+  --accent-text: #ffb886;
+  --accent-text-hover: #ffd1ad;
+  --accent-text-soft: #ffe7d2;
+  --action-bg: #ff6a00;
+  --action-bg-hover: #ff7e1f;
+  --action-bg-active: #e05c00;
+  --action-border: #ff8533;
+  --action-border-hover: #ffa25c;
+  --action-text: #140a02;
+  --btn-success-bg: #15803d;
+  --btn-success-border: #6ee7a0;
+  --btn-success-hover: #166534;
+  --btn-warning-bg: #b45309;
+  --btn-warning-border: #fbbf24;
+  --btn-warning-hover: #92400e;
+  --btn-danger-bg: #b3443d;
+  --btn-danger-border: #ff8a8a;
+  --btn-danger-hover: #993a34;
+  --success-text: #6ee7a0;
+  --bot-on-text: #7ad9a3;
+  --danger-text: #ff8a8a;
+  --danger-text-soft: #ffc4c4;
+  --warning-text: #fbbf24;
+  --warning-text-bright: #fde68a;
+  --slate-text: #b4b8c0;
+  --slate-dim: #858a94;
+  --log-info: #6fc3e8;
+  --log-lua: #d8b4fe;
+  --log-chat: #6ee7a0;
+  --log-warn: #fde68a;
+  --log-err: #ff9a9a;
+  --log-cmd: #eeeef0;
+  --focus-outline: #ff9442;
+  --shadow-toast: 0 10px 26px rgba(0, 0, 0, 0.5);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.58);
+  --shadow-floating: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-drawer: 12px 0 36px rgba(0, 0, 0, 0.5);
+  --shadow-quicknav: 0 -8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-restart: 0 18px 44px rgba(0, 0, 0, 0.5);
+
+  /* tokens.css primitives */
+  --rc-bg: #18191c;
+  --rc-surface-1: #1e1f22;
+  --rc-surface-2: #24262a;
+  --rc-surface-3: #2a2c31;
+  --rc-surface-inset: #1a1b1f;
+  --rc-surface-hover: #2a2c31;
+  --rc-surface-active: #33363c;
+  --rc-surface-scrim: rgba(8, 9, 11, 0.76);
+  --rc-border-subtle: #2c2f35;
+  --rc-border: #34373d;
+  --rc-border-strong: #484c55;
+  --rc-border-field: #8a909c;
+  --rc-border-field-hover: #a8aeb9;
+  --rc-text: #e8e8ea;
+  --rc-text-secondary: #c8ccd3;
+  --rc-text-muted: #b4b8c0;
+  --rc-text-dim: #9ea3ad;
+  --rc-text-inverse: #140a02;
+  --rc-text-on-accent: #140a02;
+  --rc-accent-rgb: 255, 106, 0;
+  --rc-accent: #ff6a00;
+  --rc-accent-hover: #ff8533;
+  --rc-accent-active: #e05c00;
+  --rc-accent-action: #ff6a00;
+  --rc-accent-action-hover: #ff8533;
+  --rc-accent-action-active: #e05c00;
+  --rc-accent-warning: #fbbf24;
+  --rc-ok-rgb: 110, 231, 160;
+  --rc-ok: #6ee7a0;
+  --rc-ok-strong: #a7f3c4;
+  --rc-warn-rgb: 251, 191, 36;
+  --rc-warn: #fbbf24;
+  --rc-warn-strong: #fde68a;
+  --rc-danger-rgb: 255, 138, 138;
+  --rc-danger: #ff8a8a;
+  --rc-danger-strong: #ffc4c4;
+  --preset-active-accent: var(--rc-accent);
+  --preset-active-border: var(--rc-accent-border);
+  --preset-active-bg: var(--rc-accent-soft);
+  --preset-active-text: var(--accent-text);
+  --rc-shadow-panel: 0 20px 48px rgba(0, 0, 0, 0.5);
+  --rc-shadow-sticky: 0 -8px 24px rgba(0, 0, 0, 0.42);
+  --map-preview-bg: #191a1d;
+  --thumb-bg: #24262a;
+}
+
+html[data-theme="beamng-modern"] body {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+html[data-theme="beamng-modern"] .nav-item {
+  margin: 2px 10px;
+  width: calc(100% - 20px);
+  border-left-width: 0;
+  border-radius: var(--radius-nav);
+  transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+html[data-theme="beamng-modern"] .nav-item:hover { background: var(--surface-hover); color: var(--text-strong); }
+html[data-theme="beamng-modern"] .nav-item.active {
+  background: var(--nav-active-bg);
+  color: var(--text-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+html[data-theme="beamng-modern"] .sidebar.collapsed .nav-item { width: calc(100% - 20px); }
+
+html[data-theme="beamng-modern"] .card,
+html[data-theme="beamng-modern"] .stat-card,
+html[data-theme="beamng-modern"] .status-rail {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 10px 26px rgba(0, 0, 0, 0.16);
+}
+html[data-theme="beamng-modern"] .modal-card,
+html[data-theme="beamng-modern"] .login-card,
+html[data-theme="beamng-modern"] .status-rail { overflow: hidden; }
+html[data-theme="beamng-modern"] .modal-footer { background: var(--modal-footer-bg); }
+
+html[data-theme="beamng-modern"] .input-field {
+  background: var(--card-inner);
+  border-color: var(--border-field);
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+html[data-theme="beamng-modern"] .input-field:hover { border-color: var(--border-field-hover); }
+html[data-theme="beamng-modern"] .input-field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 106, 0, 0.22);
+}
+html[data-theme="beamng-modern"] select.input-field { background-color: var(--card-inner); }
+
+html[data-theme="beamng-modern"] .btn,
+html[data-theme="beamng-modern"] .filter-btn,
+html[data-theme="beamng-modern"] .ev-preset-card,
+html[data-theme="beamng-modern"] .race-preset-card,
+html[data-theme="beamng-modern"] .p0-calendar-card,
+html[data-theme="beamng-modern"] .time-preset-card {
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+html[data-theme="beamng-modern"] .btn:active:not(:disabled),
+html[data-theme="beamng-modern"] .filter-btn:active:not(:disabled),
+html[data-theme="beamng-modern"] .nav-item:active { transform: scale(0.98); }
+
+html[data-theme="beamng-modern"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
+  outline-color: var(--focus-outline);
+  box-shadow: 0 0 0 3px rgba(255, 106, 0, 0.24);
+}
+
+html[data-theme="beamng-modern"] .nav-badge {
+  background: rgba(var(--info-rgb), 0.18);
+  border-color: rgba(var(--info-rgb), 0.42);
+  color: var(--info-text);
+}
+
+/* Selected preset check marks and role badges use the lighter accent text for
+   AA contrast on tinted accent surfaces. */
+html[data-theme="beamng-classic"] .ev-preset-card.is-active .ev-preset-check,
+html[data-theme="beamng-modern"] .ev-preset-card.is-active .ev-preset-check { color: var(--preset-active-text); }
+html[data-theme="beamng-classic"] .p0-role-badge,
+html[data-theme="beamng-modern"] .p0-role-badge {
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+}
+
+/* Rounded badges and chips need horizontal breathing room so text never
+   touches the curved border. */
+html[data-theme="beamng-classic"] .status-badge,
+html[data-theme="beamng-modern"] .status-badge {
+  min-height: 24px;
+  padding: 3px 10px;
+  line-height: 1.25;
+  letter-spacing: 0.05em;
+}
+html[data-theme="beamng-modern"] .p0-kind,
+html[data-theme="beamng-modern"] .p0-auto-badge,
+html[data-theme="beamng-modern"] .p0-role-badge,
+html[data-theme="beamng-modern"] .p0-diag-status,
+html[data-theme="beamng-modern"] .p0-calendar-kind-badge,
+html[data-theme="beamng-modern"] .p0-calendar-status,
+html[data-theme="beamng-modern"] .p0-calendar-auto-badge,
+html[data-theme="beamng-modern"] .race-preset-chip,
+html[data-theme="beamng-modern"] .p0-history-flag,
+html[data-theme="beamng-modern"] .ev-class-chip,
+html[data-theme="beamng-modern"] .time-phase-badge,
+html[data-theme="beamng-modern"] .log-live-badge,
+html[data-theme="beamng-modern"] .badge-status {
+  padding: 3px 9px;
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="beamng-modern"] .nav-item,
+  html[data-theme="beamng-modern"] .input-field,
+  html[data-theme="beamng-modern"] .btn,
+  html[data-theme="beamng-modern"] .filter-btn,
+  html[data-theme="beamng-modern"] .ev-preset-card,
+  html[data-theme="beamng-modern"] .race-preset-card,
+  html[data-theme="beamng-modern"] .p0-calendar-card,
+  html[data-theme="beamng-modern"] .time-preset-card {
+    transition: none;
+  }
+  html[data-theme="beamng-modern"] .btn:active:not(:disabled),
+  html[data-theme="beamng-modern"] .filter-btn:active:not(:disabled),
+  html[data-theme="beamng-modern"] .nav-item:active { transform: none; }
+}
+
+/* ==========================================================================
    Radius layer — maps components onto the active theme's radius tokens.
    :where() keeps specificity at zero; graphite and the colour schemes keep
    every radius at 0px, so their geometry is unchanged.

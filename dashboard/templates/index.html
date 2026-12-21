@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <script data-theme-boot>
     (function () {
-      var allowed = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];
+      var allowed = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern'];
       var theme = 'graphite';
       try {
         var saved = localStorage.getItem('kunetska_theme');
@@ -4303,6 +4303,8 @@
                 <option value="violet" data-i18n="Фиолетовая">Фиолетовая</option>
                 <option value="liquid-glass" data-i18n="Liquid Glass">Liquid Glass</option>
                 <option value="material" data-i18n="Material You 3">Material You 3</option>
+                <option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>
+                <option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>
               </select>
             </label>
           </div>
@@ -10046,7 +10048,7 @@
     // Theme selector: persisted in localStorage and applied before first paint
     // by the inline boot script in <head>.
     const THEME_STORAGE_KEY = 'kunetska_theme';
-    const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];
+    const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern'];
     function normalizeTheme(value) {
       const theme = String(value || '').toLowerCase();
       return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';

@@ -19,12 +19,14 @@ P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
 P0_JS = ROOT / 'dashboard' / 'static' / 'js' / 'p0.js'
 I18N_DIR = ROOT / 'dashboard' / 'static' / 'i18n'
 
-THEMES = ('graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material')
+THEMES = ('graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material',
+          'beamng-classic', 'beamng-modern')
 SCHEMES = ('ocean', 'emerald', 'motorsport', 'violet')
-FULL_THEMES = ('liquid-glass', 'material')
+FULL_THEMES = ('liquid-glass', 'material', 'beamng-classic', 'beamng-modern')
 LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
 THEME_I18N_KEYS = ('Тема оформления', 'Графит', 'Океан', 'Изумруд', 'Мотоспорт',
-                   'Фиолетовая', 'Liquid Glass', 'Material You 3')
+                   'Фиолетовая', 'Liquid Glass', 'Material You 3',
+                   'BeamNG Classic', 'BeamNG Modern')
 GRAPHITE_LEGACY = {
     '--bg': '#0b0c0f', '--sidebar-bg': '#111317', '--card-bg': '#15171d',
     '--card-inner': '#101116', '--card-border': '#242731', '--card-border-light': '#2f3340',
@@ -273,10 +275,36 @@ class ThemeStructureTests(unittest.TestCase):
                     self.assertEqual('0px', value, '%s %s' % (theme, name))
         glass = declarations(first_block(self.tokens, 'html[data-theme="liquid-glass"] {'))
         material = declarations(first_block(self.tokens, 'html[data-theme="material"] {'))
+        classic = declarations(first_block(self.tokens, 'html[data-theme="beamng-classic"] {'))
+        modern = declarations(first_block(self.tokens, 'html[data-theme="beamng-modern"] {'))
+        classic_expected = {
+            '--radius-xs': '2px', '--radius-sm': '3px', '--radius-md': '4px',
+            '--radius-lg': '5px', '--radius-xl': '6px', '--radius-pill': '2px',
+            '--radius-button': 'var(--radius-xs)', '--radius-chip': 'var(--radius-xs)',
+            '--radius-card': 'var(--radius-md)', '--radius-panel': 'var(--radius-md)',
+            '--radius-modal': 'var(--radius-xl)', '--radius-input': 'var(--radius-xs)',
+            '--radius-nav': 'var(--radius-xs)', '--radius-toast': 'var(--radius-md)',
+            '--radius-small': 'var(--radius-sm)', '--radius-tiny': 'var(--radius-xs)',
+            '--radius-meter': 'var(--radius-xs)', '--rc-radius': 'var(--radius-xs)',
+            '--rc-radius-sm': 'var(--radius-sm)',
+        }
+        modern_expected = {
+            '--radius-xs': '4px', '--radius-sm': '6px', '--radius-md': '8px',
+            '--radius-lg': '10px', '--radius-xl': '12px', '--radius-pill': '999px',
+            '--radius-button': 'var(--radius-md)', '--radius-chip': 'var(--radius-sm)',
+            '--radius-card': 'var(--radius-lg)', '--radius-panel': 'var(--radius-lg)',
+            '--radius-modal': 'var(--radius-xl)', '--radius-input': 'var(--radius-md)',
+            '--radius-nav': 'var(--radius-md)', '--radius-toast': 'var(--radius-lg)',
+            '--radius-small': 'var(--radius-sm)', '--radius-tiny': 'var(--radius-xs)',
+            '--radius-meter': 'var(--radius-xs)', '--rc-radius': 'var(--radius-md)',
+            '--rc-radius-sm': 'var(--radius-sm)',
+        }
         for data, expected in ((glass, {'--radius-sm': '10px', '--radius-md': '14px', '--radius-lg': '20px',
                                         '--radius-xl': '28px', '--radius-pill': '999px'}),
                                (material, {'--radius-xs': '4px', '--radius-sm': '8px', '--radius-md': '12px',
-                                           '--radius-lg': '16px', '--radius-xl': '28px', '--radius-pill': '999px'})):
+                                           '--radius-lg': '16px', '--radius-xl': '28px', '--radius-pill': '999px'}),
+                               (classic, classic_expected),
+                               (modern, modern_expected)):
             for name, value in expected.items():
                 self.assertEqual(value, data.get(name), name)
         # Radius layer covers the component families used across the panel.
@@ -338,6 +366,42 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertIn('transition: none;', glass_reduced[0])
         self.assertNotIn('backdrop-filter', glass_reduced[0])
         self.assertNotIn('filter: none', glass_reduced[0])
+
+    def test_beamng_themes_use_sampled_palettes_and_components(self):
+        classic = declarations(first_block(self.tokens, 'html[data-theme="beamng-classic"] {'))
+        modern = declarations(first_block(self.tokens, 'html[data-theme="beamng-modern"] {'))
+        self.assertEqual('#202020', classic['--bg'])
+        self.assertEqual('#333333', classic['--card-bg'])
+        self.assertEqual('#ff8533', classic['--accent'])
+        self.assertEqual('#b83c00', classic['--action-bg'])
+        self.assertEqual('#ffffff', classic['--action-text'])
+        self.assertEqual('#140a02', classic['--rc-text-on-accent'])
+        self.assertEqual('#ff8533', classic['--rc-accent'])
+        self.assertEqual('#18191c', modern['--bg'])
+        self.assertEqual('#24262a', modern['--card-bg'])
+        self.assertEqual('#ff6a00', modern['--accent'])
+        self.assertEqual('#ff6a00', modern['--action-bg'])
+        self.assertEqual('#140a02', modern['--action-text'])
+        self.assertEqual('#ff6a00', modern['--rc-accent'])
+        self.assertEqual('47, 127, 213', modern['--info-rgb'])
+        rules = self.tokens[self.tokens.index('html[data-theme="beamng-classic"] body {'):]
+        for marker in ('html[data-theme="beamng-classic"] .card-title {',
+                       'text-transform: uppercase;',
+                       'html[data-theme="beamng-classic"] :where(button, a, input, select, textarea, summary',
+                       'html[data-theme="beamng-modern"] .nav-item {',
+                       'border-left-width: 0;',
+                       'box-shadow: inset 3px 0 0 var(--accent);',
+                       'html[data-theme="beamng-modern"] .input-field:focus {',
+                       'box-shadow: 0 0 0 3px rgba(255, 106, 0, 0.22);',
+                       'html[data-theme="beamng-modern"] .nav-badge {',
+                       'html[data-theme="beamng-modern"] .status-badge',
+                       'html[data-theme="beamng-classic"] .btn:active:not(:disabled)',
+                       'html[data-theme="beamng-modern"] .btn:active:not(:disabled)',
+                       'transform: scale(0.98);',
+                       'html[data-theme="beamng-modern"] .btn,\nhtml[data-theme="beamng-modern"] .filter-btn'):
+            self.assertIn(marker, rules, marker)
+        self.assertIn('html[data-theme="beamng-classic"] .btn,\nhtml[data-theme="beamng-classic"] .filter-btn,',
+                      rules)
 
     def test_material_you_3_roles_state_layers_and_elevation(self):
         block = first_block(self.tokens, 'html[data-theme="material"] {')
@@ -413,11 +477,13 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertIn('<option value="graphite" data-i18n="Графит">Графит</option>', pane)
         self.assertIn('<option value="liquid-glass" data-i18n="Liquid Glass">Liquid Glass</option>', pane)
         self.assertIn('<option value="material" data-i18n="Material You 3">Material You 3</option>', pane)
+        self.assertIn('<option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>', pane)
+        self.assertIn('<option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>', pane)
 
     def test_main_script_persists_and_syncs_theme(self):
         main = self.index.split('<script>', 1)[1].split('</script>', 1)[0]
         for marker in ("const THEME_STORAGE_KEY = 'kunetska_theme';",
-                       "const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material'];",
+                       "const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern'];",
                        'function normalizeTheme(value)',
                        "return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';",
                        'function applyTheme(value, persist)',
@@ -447,6 +513,10 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertEqual('Графит', ru['Графит'])
         self.assertEqual('Liquid Glass', en['Liquid Glass'])
         self.assertEqual('Material You 3', en['Material You 3'])
+        self.assertEqual('BeamNG Classic', en['BeamNG Classic'])
+        self.assertEqual('BeamNG Modern', en['BeamNG Modern'])
+        self.assertEqual('BeamNG: классика', ru['BeamNG Classic'])
+        self.assertEqual('BeamNG: современный', ru['BeamNG Modern'])
         self.assertEqual('Ocean', en['Океан'])
         self.assertEqual('Emerald', en['Изумруд'])
         self.assertEqual('Motorsport', en['Мотоспорт'])

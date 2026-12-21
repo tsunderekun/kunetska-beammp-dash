@@ -42,7 +42,8 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('box-shadow: inset 3px 0 0 var(--preset-active-accent)', self.p0)
         self.assertIn('.ev-preset-card.is-active .ev-preset-title { color: var(--preset-active-text); }', self.p0)
         self.assertNotIn('var(--rc-ok)', self.p0[self.p0.index('.ev-preset-dot'):self.p0.index('.ev-preset-cards')])
-        for theme in ('ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass'):
+        for theme in ('ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass',
+                      'beamng-classic', 'beamng-modern'):
             block = re.search(r'html\[data-theme="%s"\]\s*\{(.*?)\n\}' % theme, self.tokens, re.S)
             self.assertIsNotNone(block, theme)
             self.assertIn('--preset-active-accent: var(--rc-accent)', block.group(1), theme)
