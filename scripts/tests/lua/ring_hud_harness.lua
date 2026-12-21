@@ -127,13 +127,16 @@ _G.core_groundMarkers = {
 
 local function buildSquareMap()
   mapData.nodes = {}
-  addNode(1, 0, 0, 0)
-  addNode(2, 200, 0, 0)
-  addNode(3, 200, 200, 0)
-  addNode(4, 0, 200, 0)
-  for _, pair in ipairs({ { 1, 2 }, { 2, 3 }, { 3, 4 }, { 4, 1 } }) do
-    link(pair[1], pair[2], 1.0)
-    link(pair[2], pair[1], 1.0)
+  -- 200 x 200 m loop with 100 m road edges (edges over 150 m are rejected).
+  local pts = {
+    { 0, 0 }, { 100, 0 }, { 200, 0 }, { 200, 100 },
+    { 200, 200 }, { 100, 200 }, { 0, 200 }, { 0, 100 },
+  }
+  for i, p in ipairs(pts) do addNode(i, p[1], p[2], 0) end
+  for i = 1, #pts do
+    local j = (i % #pts) + 1
+    link(i, j, 1.0)
+    link(j, i, 1.0)
   end
 end
 

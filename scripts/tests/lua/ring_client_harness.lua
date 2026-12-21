@@ -150,13 +150,17 @@ end
 
 local function buildSquareMap()
   mapData.nodes = {}
-  addNode(1, 0, 0, 0)
-  addNode(2, 200, 0, 0)
-  addNode(3, 200, 200, 0)
-  addNode(4, 0, 200, 0)
-  for _, pair in ipairs({ { 1, 2 }, { 2, 3 }, { 3, 4 }, { 4, 1 } }) do
-    link(pair[1], pair[2], 1.0)
-    link(pair[2], pair[1], 1.0)
+  -- 200 x 200 m loop with 100 m road edges (edges over 150 m are rejected as
+  -- too coarse to follow a bend).
+  local pts = {
+    { 0, 0 }, { 100, 0 }, { 200, 0 }, { 200, 100 },
+    { 200, 200 }, { 100, 200 }, { 0, 200 }, { 0, 100 },
+  }
+  for i, p in ipairs(pts) do addNode(i, p[1], p[2], 0) end
+  for i = 1, #pts do
+    local j = (i % #pts) + 1
+    link(i, j, 1.0)
+    link(j, i, 1.0)
   end
 end
 
@@ -201,11 +205,12 @@ end
 buildSquareMap()
 local ringRoute, ringLen = M._buildRingRoute(vec(0, 0, 0))
 local closedOk = ringRoute ~= nil and #ringRoute >= 4
-  and ringRoute[1].pos:distance(vec(0, 0, 0)) < 0.5
-  and ringRoute[#ringRoute].pos:distance(vec(0, 0, 0)) < 0.5
+  and ringRoute[1].pos:distance(ringRoute[#ringRoute].pos) < 0.5
+  and ringRoute[1].pos:distance(vec(0, 0, 0)) < 110
   and math.abs((ringLen or 0) - 800) < 5
 report("ring_route_closed_square", closedOk,
-  string.format("len=%s pts=%s", tostring(ringLen), tostring(ringRoute and #ringRoute)))
+  string.format("len=%s pts=%s first=%.1f,%.1f", tostring(ringLen), tostring(ringRoute and #ringRoute),
+    ringRoute and ringRoute[1].pos.x or -1, ringRoute and ringRoute[1].pos.y or -1))
 local hasOutAndBack = false
 if ringRoute then
   -- A real circuit visits the far corners; an out-and-back only repeats one line.

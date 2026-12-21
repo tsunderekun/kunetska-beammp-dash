@@ -1,0 +1,163 @@
+"""Route builder rules: simple ring loops, unified checkpoints, finish plane,
+grid, strict drag tiers, sprint/rally validation and route-tangent orientation."""
+
+import importlib
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CLIENT_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'route_builder_client_harness.lua'
+SERVER_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'route_guard_server_harness.lua'
+PLUGIN = ROOT / 'plugins' / 'server' / 'KunetskaEvents'
+CLIENT_LUA = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'lua' / 'ge'
+              / 'extensions' / 'kunetskaEvents.lua')
+SERVER_LUA = PLUGIN / 'main.lua'
+
+
+def _runtime():
+    for name in ('lua53', 'lua54'):
+        try:
+            module = importlib.import_module('lupa.' + name)
+            return module.LuaRuntime(unpack_returned_tuples=True)
+        except Exception:
+            continue
+    return None
+
+
+class RouteBuilderClientHarnessTests(unittest.TestCase):
+    def test_client_route_rules(self):
+        runtime = _runtime()
+        if runtime is None:
+            self.skipTest('lupa with Lua 5.3 or 5.4 is required')
+        previous = Path.cwd()
+        try:
+            os.chdir(ROOT)
+            runtime.execute(CLIENT_HARNESS.read_text(encoding='utf-8'))
+            text = str(runtime.globals().results_text)
+            failures = int(runtime.globals().results_fail)
+            prints = str(runtime.globals().prints_text)
+        finally:
+            os.chdir(previous)
+        for name in (
+            'ring_accepts_target_1000',
+            'ring_accepts_soft_800',
+            'ring_accepts_soft_1500',
+            'ring_rejects_short_400',
+            'ring_rejects_long_2400',
+            'ring_rejects_self_intersection_same_z',
+            'ring_accepts_bridge_crossing',
+            'ring_rejects_dead_end_out_and_back',
+            'ring_unavailable_prepare_sends_event',
+            'ring_checkpoints_count_and_spacing',
+            'ring_cp_trigger_direction_and_progress',
+            'ring_finish_plane_rejects_behind_side_height_and_start',
+            'sprint_finish_plane',
+            'grid_default_rows_and_lateral',
+            'grid_long_vehicle_gap',
+            'grid_narrow_single_column_and_drag_lateral',
+            'grid_bot_uses_same_layout_after_players',
+            'grid_ring_direction_and_tail',
+            'grid_sprint_straight_back',
+            'grid_narrow_road_center_line',
+            'sprint_cp_windows_250_290_never_outside',
+            'checkpoint_count_sprint_rally',
+            'checkpoint_avoids_junction',
+            'checkpoint_avoids_crest',
+            'drag_quarter_straight_tier_a',
+            'drag_rejects_s_shaped_straight',
+            'drag_rejects_no_runoff',
+            'drag_tier_b_runoff_100',
+            'drag_eighth_mile_fallback',
+            'drag_rejects_steep_slope',
+            'drag_requires_prestart_straight',
+            'drag_no_road_none',
+            'sprint_short_route_cancelled',
+            'sprint_min_400_and_fast_500',
+            'rally_stage_accepted',
+            'rally_short_stage_cancelled',
+            'rally_long_stage_cancelled',
+            'rally_curved_finish_cancelled',
+            'rally_detour_cancelled',
+            'rally_short_runoff_cancelled',
+            'rally_outside_target_warns_only',
+            'rally_surface_mismatch_logged_and_reported',
+            'grid_start_faces_route_tangent_not_finish',
+            'repair_start_faces_route_not_finish',
+            'recover_checkpoint_faces_route_not_finish',
+            'repair_checkpoint_faces_route_not_finish',
+            'ring_repair_start_faces_loop_tangent',
+            'ring_recover_faces_forward_away_from_finish',
+            'ring_repair_checkpoint_faces_route_tangent',
+            'route_tangent_fallback_without_route',
+        ):
+            self.assertIn('PASS ' + name, text)
+        self.assertEqual(0, failures, text + '\n--- prints ---\n' + prints)
+        self.assertNotIn('FAIL', text)
+
+
+class RouteGuardServerHarnessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        runtime = _runtime()
+        if runtime is None:
+            raise unittest.SkipTest('lupa with Lua 5.3 or 5.4 is required')
+        temp = tempfile.mkdtemp(prefix='ke-route-guard-')
+        plugin = Path(temp) / 'Resources' / 'Server' / 'KunetskaEvents'
+        (plugin / 'runtime').mkdir(parents=True)
+        shutil.copy(PLUGIN / 'main.lua', plugin / 'main.lua')
+        (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
+        (plugin / 'finish_point.txt').write_text(
+            '0.00|0.00|0.00|15.0|Test Finish\n', encoding='utf-8')
+        (plugin / 'settings.txt').write_text(
+            'language=ru\nallow_repair=0\nrepair_mode=disq\nrace_format=ring\n'
+            'ring_laps=3\nrandom_start=0\nready_check_enabled=0\n'
+            'countdown_sec=3\nfinish_timeout=30\ncheckpoints_enabled=0\n'
+            'dnf_broken=0\npowerup_mode=off\nbalance_enabled=0\nfinish_radius=15\n',
+            encoding='utf-8')
+        previous = os.getcwd()
+        try:
+            os.chdir(temp)
+            runtime.execute(SERVER_HARNESS.read_text(encoding='utf-8'))
+            cls.text = str(runtime.globals().results_text)
+            cls.failures = int(runtime.globals().results_fail)
+            cls.prints = str(runtime.globals().prints_text)
+        finally:
+            os.chdir(previous)
+            shutil.rmtree(temp, ignore_errors=True)
+
+    def test_server_route_guards(self):
+        for name in (
+            'ring_unavailable_cancels_countdown',
+            'ring_unavailable_ignored_when_idle',
+            'sprint_unavailable_cancels_countdown',
+            'rally_unavailable_cancels_countdown',
+            'drag_none_cancels_without_race',
+            'drag_invalid_cancels_without_race',
+            'drag_timeout_cancels_without_race',
+            'drag_eighth_payload_accepted',
+            'drag_legacy_payload_still_quarter',
+        ):
+            self.assertIn('PASS ' + name, self.text)
+        self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
+        self.assertNotIn('FAIL', self.text)
+
+
+class RouteBuilderStaticTests(unittest.TestCase):
+    def test_no_synthetic_ring_and_new_events_wired(self):
+        client = CLIENT_LUA.read_text(encoding='utf-8')
+        self.assertNotIn('syntheticLoop', client)
+        self.assertIn('"ke_ring_unavailable"', client)
+        self.assertIn('"ke_sprint_unavailable"', client)
+        self.assertIn('"ke_rally_unavailable"', client)
+        server = SERVER_LUA.read_text(encoding='utf-8')
+        for event in ('ke_ring_unavailable', 'ke_sprint_unavailable', 'ke_rally_unavailable'):
+            self.assertIn('MP.RegisterEvent("%s"' % event, server)
+        self.assertIn('_routeTangentAt', client)
+        self.assertNotIn('старт с текущей точки финиша', server)
+
+
+if __name__ == '__main__':
+    unittest.main()

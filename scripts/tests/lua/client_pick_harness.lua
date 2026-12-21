@@ -631,10 +631,10 @@ report("mystery_penalty_event_sets_cooldown", (M._mysteryPenalty["fire"] or 0) >
 
 -- 22. Drag picker: straight road graph yields a 1/4 mile start/finish pair.
 reset()
-for i = 0, 20 do
+for i = 0, 44 do
   addNode(i + 1, i * 25, 0, 10)
 end
-for i = 1, 20 do
+for i = 1, 44 do
   link(i, i + 1, 1.0)
   link(i + 1, i, 1.0)
 end
@@ -1354,10 +1354,11 @@ if cpPrep then
   lastQuatDir = nil
   M.ke_recover_ok("")
   local tp = lastSafeTeleport
+  local cp1Y = (M._cpMeta and M._cpMeta[1] and M._cpMeta[1].pos.y) or 200
   report("recover_ok_uses_last_checkpoint",
     cpSeen and tp ~= nil and math.abs(tp.pos.x) < 0.01
-      and math.abs(tp.pos.y - 250) < 30 and math.abs(tp.pos.z) < 0.01,
-    "cpSeen=" .. tostring(cpSeen) .. " "
+      and math.abs(tp.pos.y - cp1Y) < 1 and math.abs(tp.pos.z) < 0.01,
+    "cpSeen=" .. tostring(cpSeen) .. " cp1Y=" .. tostring(cp1Y) .. " "
       .. (tp and string.format("%.1f,%.1f,%.1f", tp.pos.x, tp.pos.y, tp.pos.z) or "no teleport"))
 end
 

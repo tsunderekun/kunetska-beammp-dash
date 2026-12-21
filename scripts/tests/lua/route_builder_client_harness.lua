@@ -1,0 +1,1012 @@
+-- Client route-builder rules: simple ring loops, finish plane, grid layout,
+-- checkpoint windows/triggers/penalties, strict drag tiers/runoff/fallback,
+-- sprint minimum length and rally stage validation.
+-- Run from the repository root:
+--   dofile("scripts/tests/lua/route_builder_client_harness.lua")
+local results = {}
+local failures = 0
+local function report(name, ok, detail)
+  if ok then
+    results[#results + 1] = "PASS " .. name
+  else
+    failures = failures + 1
+    results[#results + 1] = "FAIL " .. name .. " " .. tostring(detail or "")
+  end
+end
+
+-- ---------- vec3 ----------
+local vecmt = {}
+vecmt.__index = vecmt
+local function vec(x, y, z)
+  return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, vecmt)
+end
+function vecmt:length()
+  return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+end
+function vecmt:distance(other)
+  local dx, dy, dz = self.x - other.x, self.y - other.y, self.z - other.z
+  return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+function vecmt:dot(other)
+  return self.x * other.x + self.y * other.y + self.z * other.z
+end
+function vecmt:normalize()
+  local len = self:length()
+  if len > 0 then
+    self.x, self.y, self.z = self.x / len, self.y / len, self.z / len
+  end
+  return self
+end
+function vecmt:normalized()
+  return vec(self.x, self.y, self.z):normalize()
+end
+vecmt.__sub = function(a, b) return vec(a.x - b.x, a.y - b.y, a.z - b.z) end
+vecmt.__add = function(a, b) return vec(a.x + b.x, a.y + b.y, a.z + b.z) end
+vecmt.__unm = function(a) return vec(-a.x, -a.y, -a.z) end
+vecmt.__mul = function(a, b)
+  if type(b) == "number" then return vec(a.x * b, a.y * b, a.z * b) end
+  return vec(a.x * b.x, a.y * b.y, a.z * b.z)
+end
+
+-- ---------- BeamNG mocks ----------
+_G.vec3 = vec
+local lastQuatDir = nil
+_G.quatFromDir = function(dir, up)
+  lastQuatDir = dir
+  return { x = 0, y = 0, z = 0, w = 1 }
+end
+_G.ColorF = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+local logs = {}
+_G.print = function(msg) logs[#logs + 1] = tostring(msg) end
+
+local sent = {}
+_G.TriggerServerEvent = function(name, data)
+  sent[#sent + 1] = { name = tostring(name), data = tostring(data) }
+end
+_G.AddEventHandler = function() end
+_G.RemoveEventHandler = function() end
+_G.log = nil
+
+local toasts = {}
+_G.ui_toast = function(msg, title, kind, opts)
+  toasts[#toasts + 1] = { msg = tostring(msg), title = tostring(title), kind = tostring(kind) }
+end
+local messages = {}
+_G.ui_message = function(txt, ttl, category, kind)
+  messages[#messages + 1] = tostring(txt)
+end
+local guiEvents = {}
+_G.guihooks = {
+  trigger = function(name, payload)
+    guiEvents[#guiEvents + 1] = { name = tostring(name), payload = payload }
+  end,
+}
+
+local vehicle = nil
+_G.be = { getPlayerVehicle = function() return vehicle end }
+_G.getCameraTransform = function() return nil end
+_G.extensions = {}
+_G.scenetree = {
+  findClassObjects = function() return {} end,
+  findObject = function() return nil end,
+}
+
+local mapData = { nodes = {} }
+_G.map = { getMap = function() return mapData end }
+
+local lastSafeTeleport = nil
+_G.spawn = {
+  safeTeleport = function(v, targetPos, rot, a, b, c, d, resetFlag)
+    lastSafeTeleport = { veh = v, pos = targetPos, rot = rot, reset = resetFlag }
+    return true
+  end,
+}
+local forcedRoute = nil
+_G.core_groundMarkers = {
+  setPath = function() end,
+  routePlanner = {
+    setRouteParams = function() end,
+    setupPathMulti = function(self, points)
+      local path = {}
+      if forcedRoute then
+        for _, p in ipairs(forcedRoute) do
+          path[#path + 1] = { pos = vec(p.x, p.y, p.z) }
+        end
+        self.path = path
+        return
+      end
+      local a, b = points[1], points[2]
+      if a and b then
+        local d = a:distance(b)
+        local n = math.max(1, math.ceil(d / 20))
+        for i = 0, n do
+          local t = i / n
+          path[#path + 1] = { pos = vec(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t) }
+        end
+      end
+      self.path = path
+    end,
+  },
+}
+
+local M = dofile("plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua")
+M.ui.lang = "ru"
+
+local function makeVehicle(x, y, z, vx, vy, vz, opts)
+  local v = {
+    getPosition = function() return vec(x, y, z) end,
+    getDirectionVector = function() return vec(0, 1, 0) end,
+    getVelocity = function() return vec(vx or 0, vy or 0, vz or 0) end,
+    getID = function() return 4242 end,
+    setPositionRotation = function(self, nx, ny, nz) self._last = { nx, ny, nz } end,
+    queueLuaCommand = function(self, cmd) self._cmd = cmd end,
+  }
+  opts = opts or {}
+  if opts.length then v.getLength = function() return opts.length end end
+  if opts.dims then v.getDims = function() return opts.dims end end
+  return v
+end
+
+local function addNode(id, x, y, z, radius)
+  mapData.nodes[id] = { pos = { x = x, y = y, z = z }, radius = radius, links = {} }
+end
+local function link(id, target, driv)
+  local node = mapData.nodes[id]
+  if node then node.links[target] = { drivability = driv or 1.0 } end
+end
+
+local function countSent(name)
+  local n = 0
+  for _, item in ipairs(sent) do
+    if item.name == name then n = n + 1 end
+  end
+  return n
+end
+local function sentData(name)
+  local out = {}
+  for _, item in ipairs(sent) do
+    if item.name == name then out[#out + 1] = item.data end
+  end
+  return out
+end
+local function lastSent()
+  return sent[#sent]
+end
+local function split(data)
+  local parts = {}
+  for token in (tostring(data) .. "|"):gmatch("([^|]*)|") do
+    parts[#parts + 1] = token
+  end
+  return parts
+end
+local function hasToast(needle)
+  for _, item in ipairs(toasts) do
+    if (item.msg .. " " .. item.title):find(needle, 1, true) then return true end
+  end
+  return false
+end
+
+local function reset()
+  vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+  mapData.nodes = {}
+  sent = {}
+  logs = {}
+  toasts = {}
+  messages = {}
+  guiEvents = {}
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  forcedRoute = nil
+  M._blockedGraphCache = nil
+  M._zCache = nil
+  M._barrierPtsCache = nil
+  M._cpMeta = {}
+  M._ringActive = false
+  if M._pickState then
+    M._pickState.diagKey = ""
+    M._pickState.diagAt = 0
+  end
+end
+
+local function buildLoopMap(w, h, step)
+  mapData.nodes = {}
+  local pts = {}
+  local x = 0
+  while x < w do pts[#pts + 1] = { x, 0 }; x = x + step end
+  local y = 0
+  while y < h do pts[#pts + 1] = { w, y }; y = y + step end
+  x = w
+  while x > 0 do pts[#pts + 1] = { x, h }; x = x - step end
+  y = h
+  while y > 0 do pts[#pts + 1] = { 0, y }; y = y - step end
+  for i, p in ipairs(pts) do addNode(i, p[1], p[2], 0, 4.0) end
+  for i = 1, #pts do
+    local j = (i % #pts) + 1
+    link(i, j, 1.0)
+    link(j, i, 1.0)
+  end
+  return pts
+end
+
+local function buildStraightMap(points, driv, step)
+  mapData.nodes = {}
+  local ids = {}
+  for i, p in ipairs(points) do
+    local id = i
+    addNode(id, p[1], p[2], p[3] or 0, 4.0)
+    ids[#ids + 1] = id
+  end
+  for i = 1, #ids - 1 do
+    link(ids[i], ids[i + 1], driv or 1.0)
+    link(ids[i + 1], ids[i], driv or 1.0)
+  end
+  return ids
+end
+
+local function lineRoad(x0, y0, x1, y1, step, driv, zfn)
+  local pts = {}
+  local dx, dy = x1 - x0, y1 - y0
+  local total = math.sqrt(dx * dx + dy * dy)
+  local n = math.max(1, math.floor(total / step + 0.5))
+  for i = 0, n do
+    local t = i / n
+    local x, y = x0 + dx * t, y0 + dy * t
+    local z = zfn and zfn(x, y, t) or 0
+    pts[#pts + 1] = { x, y, z }
+  end
+  return buildStraightMap(pts, driv)
+end
+
+local function preparePayload(fx, fy, fz, sx, sy, sz, opts)
+  opts = opts or {}
+  local fields = {
+    opts.model or "covet", opts.cfg or "base", "1", "Covet",
+    string.format("%.2f", fx), string.format("%.2f", fy), string.format("%.2f", fz),
+    tostring(opts.radius or 15),
+    "0", "race", opts.hasStart == false and "0" or "1",
+    string.format("%.2f", sx or 0), string.format("%.2f", sy or 0), string.format("%.2f", sz or 0),
+    "0", "1", tostring(opts.slot or 0), "1",
+    "off", "off", "0", tostring(opts.checkpoints or 0), "disq", "10", "1",
+  }
+  if opts.ringLaps ~= nil then fields[#fields + 1] = tostring(opts.ringLaps) end
+  return table.concat(fields, "|")
+end
+
+local function prepareRace(fmt, fx, fy, fz, sx, sy, sz, opts)
+  sent = {}
+  logs = {}
+  toasts = {}
+  messages = {}
+  guiEvents = {}
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  forcedRoute = opts and opts.route or nil
+  M._cpMeta = {}
+  M._ringActive = false
+  M._repairStartChances = 0
+  M._repairChancesSeed = nil
+  M._repairDebounceAt = nil
+  M._recoverUntil = nil
+  if fmt then M.ke_race_format(fmt) end
+  vehicle = makeVehicle(sx or 0, sy or 0, sz or 0, 0, 0, 0, opts and opts.vehicle or nil)
+  local ok, err = pcall(M.ke_prepare, preparePayload(fx, fy, fz, sx, sy, sz, opts))
+  return ok, err
+end
+
+-- ===========================================================================
+-- 1. Ring loops: bounds, simplicity, bridges, orientation and fallback
+-- ===========================================================================
+reset()
+buildLoopMap(250, 250, 50)
+local r1000, l1000 = M._buildRingRoute(vec(125, 0, 0))
+report("ring_accepts_target_1000",
+  r1000 ~= nil and math.abs((l1000 or 0) - 1000) < 1
+    and r1000[1].pos:distance(vec(125, 0, 0)) < 0.5
+    and r1000[1].pos:distance(r1000[#r1000].pos) < 0.5,
+  string.format("len=%s first=%s", tostring(l1000), r1000 and r1000[1].pos.x .. "," .. r1000[1].pos.y or "nil"))
+
+reset()
+buildLoopMap(200, 200, 50)
+local r800, l800 = M._buildRingRoute(vec(100, 0, 0))
+report("ring_accepts_soft_800", r800 ~= nil and math.abs((l800 or 0) - 800) < 1,
+  string.format("len=%s", tostring(l800)))
+
+reset()
+buildLoopMap(375, 375, 75)
+local r1500, l1500 = M._buildRingRoute(vec(150, 0, 0))
+report("ring_accepts_soft_1500", r1500 ~= nil and math.abs((l1500 or 0) - 1500) < 1,
+  string.format("len=%s", tostring(l1500)))
+
+reset()
+buildLoopMap(100, 100, 50)
+report("ring_rejects_short_400", M._buildRingRoute(vec(50, 0, 0)) == nil, "accepted 400 m loop")
+
+reset()
+buildLoopMap(600, 600, 100)
+report("ring_rejects_long_2400", M._buildRingRoute(vec(300, 0, 0)) == nil, "accepted 2400 m loop")
+
+reset()
+for _, p in ipairs({ { 50, 0, 0 }, { 150, 0, 0 }, { 150, 150, 0 }, { 100, 150, 0 },
+  { 100, 100, 0 }, { 100, 0, 0 }, { 0, 0, 0 }, { 0, 100, 0 }, { 50, 100, 0 } }) do
+  addNode(#mapData.nodes + 1, p[1], p[2], p[3], 4.0)
+end
+for i = 1, 9 do
+  local j = (i % 9) + 1
+  link(i, j, 1.0)
+  link(j, i, 1.0)
+end
+report("ring_rejects_self_intersection_same_z", M._buildRingRoute(vec(50, 0, 0)) == nil,
+  "crossing loop accepted at same height")
+
+-- A loop that crosses itself at the same height is rejected; the same
+-- crossing on a bridge (|dz| > 8 m) is allowed.
+local bowtie = {
+  vec(-100, 0, 0), vec(100, 0, 0), vec(-100, 100, 0),
+  vec(100, 100, 0), vec(-100, 0, 0),
+}
+local flatOk = M._ringGeometryValid(bowtie)
+local bridgePts = {
+  vec(-100, 0, 0), vec(100, 0, 0), vec(-100, 100, 0),
+  vec(100, 100, 24), vec(-100, 0, 0),
+}
+local bridgeOk = M._ringGeometryValid(bridgePts)
+report("ring_accepts_bridge_crossing", flatOk == false and bridgeOk == true,
+  string.format("flat=%s bridge=%s", tostring(flatOk), tostring(bridgeOk)))
+
+reset()
+lineRoad(0, 0, 500, 0, 50, 1.0)
+report("ring_rejects_dead_end_out_and_back", M._buildRingRoute(vec(250, 0, 0)) == nil,
+  "dead-end loop accepted")
+
+-- Ring unavailable in prepare: event to server, no route, no freeze, no synthetic.
+lineRoad(0, 0, 500, 0, 50, 1.0)
+M.ke_race_format("ring")
+vehicle = makeVehicle(250, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+local prepOk, prepErr = pcall(M.ke_prepare, preparePayload(250, 0, 0, 250, 0, 0, { ringLaps = 3, checkpoints = 1 }))
+report("ring_unavailable_prepare_sends_event",
+  prepOk and countSent("ke_ring_unavailable") == 1 and M._ringActive == false
+    and M._racePath.route == nil and countSent("ke_cp_total") == 0
+    and hasToast("Кольцо недоступно"),
+  tostring(prepErr) .. " event=" .. countSent("ke_ring_unavailable")
+    .. " active=" .. tostring(M._ringActive) .. " cp=" .. countSent("ke_cp_total"))
+
+-- ===========================================================================
+-- 2. Ring checkpoints and finish plane
+-- ===========================================================================
+buildLoopMap(250, 250, 50)
+local ringPrepOk, ringPrepErr = prepareRace("ring", 125, 0, 0, 125, 0, 0, { checkpoints = 1, ringLaps = 3 })
+local cpTotalMsg = tonumber(sentData("ke_cp_total")[#sentData("ke_cp_total")] or "")
+local meta = M._cpMeta or {}
+local cpOk = ringPrepOk and cpTotalMsg == 5 and #meta == 5
+local minGap, firstD, lastD = 1e9, 1e9, 0
+local metaFieldsOk = true
+for i, m in ipairs(meta) do
+  if not (m.pos and m.dir and m.routeDist and m.radius) then metaFieldsOk = false end
+  if m.routeDist < firstD then firstD = m.routeDist end
+  if m.routeDist > lastD then lastD = m.routeDist end
+  if i > 1 then
+    local gap = m.routeDist - meta[i - 1].routeDist
+    if gap < minGap then minGap = gap end
+  end
+end
+report("ring_checkpoints_count_and_spacing",
+  cpOk and metaFieldsOk and firstD >= 60 and lastD <= 1000 - 70 + 0.1
+    and minGap >= 85 - 0.1 and meta[1].radius == 18,
+  string.format("err=%s total=%s n=%d first=%.0f last=%.0f gap=%.0f fields=%s",
+    tostring(ringPrepErr), tostring(cpTotalMsg), #meta, firstD, lastD, minGap, tostring(metaFieldsOk)))
+
+if #meta > 0 then
+  local m = meta[1]
+  local forward = vec(m.pos.x + m.dir.x * 1, m.pos.y + m.dir.y * 1, m.pos.z)
+  local behind = vec(m.pos.x - m.dir.x * 5, m.pos.y - m.dir.y * 5, m.pos.z)
+  local far = vec(m.pos.x + m.dir.x * 25, m.pos.y + m.dir.y * 25, m.pos.z)
+  report("ring_cp_trigger_direction_and_progress",
+    M._checkpointHit(1, forward, m.routeDist) == true
+      and M._checkpointHit(1, behind, m.routeDist) == false
+      and M._checkpointHit(1, far, m.routeDist) == false
+      and M._checkpointHit(1, forward, m.routeDist + 70) == false
+      and M._checkpointHit(1, forward, m.routeDist - 70) == false,
+    string.format("d=%.1f", m.routeDist))
+end
+
+local routeRing = M._racePath.route
+local fpos = routeRing[#routeRing].pos
+local normal = M._racePath.finishNormal
+local right = vec(normal.y, -normal.x, 0)
+local lenRing = M._racePath.len
+M._racePath.lastAt = lenRing - 10
+local planeOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z), true) == true
+  and M._finishCrossed(vec(fpos.x - normal.x * 2, fpos.y - normal.y * 2, fpos.z), true) == false
+  and M._finishCrossed(vec(fpos.x + right.x * 20, fpos.y + right.y * 20, fpos.z), true) == false
+  and M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z + 6), true) == false
+M._racePath.lastAt = lenRing - 70
+local behindLineOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z), true) == false
+M._racePath.lastAt = 0
+local startLineOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z), true) == false
+report("ring_finish_plane_rejects_behind_side_height_and_start",
+  planeOk and behindLineOk and startLineOk and normal ~= nil,
+  string.format("plane=%s behind=%s start=%s normal=%s", tostring(planeOk), tostring(behindLineOk), tostring(startLineOk), tostring(normal ~= nil)))
+
+-- Sprint finish plane ignores start-line proximity but blocks behind/side.
+buildStraightMap({ { 0, 0, 0 }, { 0, 500, 0 }, { 0, 1000, 0 } }, 1.0)
+local spPrepOk, spErr = prepareRace("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 0 })
+local spRoute = M._racePath.route
+local spFinish = spRoute and spRoute[#spRoute].pos or vec(0, 1000, 0)
+local spNormal = M._racePath.finishNormal or vec(0, 1, 0)
+local spRight = vec(spNormal.y, -spNormal.x, 0)
+report("sprint_finish_plane",
+  spPrepOk and M._finishCrossed(vec(spFinish.x, spFinish.y, spFinish.z), false) == true
+    and M._finishCrossed(vec(spFinish.x, spFinish.y - 3, spFinish.z), false) == false
+    and M._finishCrossed(vec(spFinish.x + spRight.x * 18, spFinish.y + spRight.y * 18, spFinish.z), false) == false,
+  tostring(spErr))
+
+-- ===========================================================================
+-- 3. Grid slots, direction, long vehicle, narrow road and bot unification
+-- ===========================================================================
+local g = M._gridOptions("covet", "base", false, nil, 4.0)
+local l0, b0 = M._gridSlot(0, g)
+local l1, b1 = M._gridSlot(1, g)
+local l5, b5 = M._gridSlot(5, g)
+report("grid_default_rows_and_lateral",
+  g.gap == 8.0 and g.firstRow == 5.5 and g.lateral == 2.2 and g.twoColumns == true
+    and math.abs(l0 + 2.2) < 1e-6 and math.abs(l1 - 2.2) < 1e-6
+    and math.abs(b0 - 5.5) < 1e-6 and math.abs(b1 - 5.5) < 1e-6
+    and math.abs(b5 - 21.5) < 1e-6,
+  string.format("gap=%.1f first=%.1f l0=%.1f l1=%.1f b0=%.1f b5=%.1f", g.gap, g.firstRow, l0, l1, b0, b5))
+
+local gLong = M._gridOptions("pickup", "base", false, { getLength = function() return 7.0 end }, 4.0)
+local _, bLong6 = M._gridSlot(5, gLong)
+local gDims = M._gridOptions("covet", "base", false, { getDims = function() return { x = 2, y = 6.5, z = 2 } end }, 4.0)
+local gBus = M._gridOptions("citybus", "base", false, nil, 4.0)
+report("grid_long_vehicle_gap",
+  gLong.gap == 11.5 and gLong.long == true and math.abs(bLong6 - 28.5) < 1e-6
+    and gDims.gap == 11.5 and gBus.gap == 11.5,
+  string.format("lenGap=%.1f b6=%.1f dims=%.1f bus=%.1f", gLong.gap, bLong6, gDims.gap, gBus.gap))
+
+local gNarrow = M._gridOptions("covet", "base", false, nil, 2.5)
+local nl0, nb0 = M._gridSlot(0, gNarrow)
+local nl2, nb2 = M._gridSlot(2, gNarrow)
+local gDrag = M._gridOptions("covet", "base", true, nil, 4.0)
+local gDragNarrow = M._gridOptions("covet", "base", true, nil, 3.5)
+local dl0 = M._gridSlot(0, gDrag)
+report("grid_narrow_single_column_and_drag_lateral",
+  gNarrow.twoColumns == false and nl0 == 0 and nl2 == 0 and math.abs(nb2 - 21.5) < 1e-6
+    and gDrag.lateral == 2.5 and gDrag.twoColumns == true and math.abs(dl0 + 2.5) < 1e-6
+    and gDragNarrow.twoColumns == false,
+  string.format("narrow2=%s dragLat=%.1f", tostring(gNarrow.twoColumns), gDrag.lateral))
+
+local gBot = M._gridOptions("covet", "base", false, nil, 4.0)
+local bl1, bb1 = M._botGridSlot(1, gBot)
+local bl2, bb2 = M._botGridSlot(2, gBot)
+local bl3, bb3 = M._botGridSlot(3, gBot)
+report("grid_bot_uses_same_layout_after_players",
+  math.abs(bl1 + 2.2) < 1e-6 and math.abs(bl2 - 2.2) < 1e-6
+    and math.abs(bb1 - 29.5) < 1e-6 and math.abs(bb2 - 29.5) < 1e-6
+    and math.abs(bb3 - 37.5) < 1e-6 and bb1 > b5,
+  string.format("bot1=%.1f@%.1f bot3=%.1f@%.1f", bl1, bb1, bl3, bb3))
+
+-- Ring grid teleport direction follows the real loop edge and the slot tail.
+buildLoopMap(200, 200, 50)
+prepareRace("ring", 100, 0, 0, 100, 0, 0, { checkpoints = 1, ringLaps = 2, slot = 0 })
+vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+M.onUpdate(1.3)
+local tp = lastSafeTeleport
+local rNormal = M._racePath.finishNormal
+local rFinish = M._racePath.route[M._racePath.route and #M._racePath.route].pos
+local alongTp = tp and ((tp.pos.x - rFinish.x) * rNormal.x + (tp.pos.y - rFinish.y) * rNormal.y) or 0
+local ringDirOk = lastQuatDir and rNormal
+  and (lastQuatDir.x * rNormal.x + lastQuatDir.y * rNormal.y) > 0.99
+report("grid_ring_direction_and_tail",
+  tp ~= nil and ringDirOk and alongTp < -3 and alongTp > -8
+    and math.abs(math.abs(tp.pos.y) - 2.2) < 0.2,
+  string.format("pos=%s,%s along=%.1f dir=%s,%s n=%s,%s", tp and tp.pos.x or -1, tp and tp.pos.y or -1,
+    alongTp, lastQuatDir and lastQuatDir.x or -1, lastQuatDir and lastQuatDir.y or -1,
+    rNormal and rNormal.x or -1, rNormal and rNormal.y or -1))
+
+-- Sprint grid: straight behind the start line, slot 4 -> row 2, lateral -2.2.
+lineRoad(0, -100, 0, 1000, 50, 1.0)
+prepareRace("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 0, slot = 4 })
+vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+M.onUpdate(1.3)
+tp = lastSafeTeleport
+report("grid_sprint_straight_back",
+  tp ~= nil and math.abs(tp.pos.y + 21.5) < 0.3 and math.abs(tp.pos.x + 2.2) < 0.3
+    and lastQuatDir and math.abs(lastQuatDir.y - 1) < 0.05,
+  string.format("pos=%s,%s", tp and tp.pos.x or -1, tp and tp.pos.y or -1))
+
+-- Narrow road: single column on the centre line.
+mapData.nodes = {}
+for i, y in ipairs({ -100, -50, 0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000 }) do
+  addNode(i, 0, y, 0, 2.5)
+end
+for i = 1, 22 do link(i, i + 1, 1.0); link(i + 1, i, 1.0) end
+prepareRace("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 0, slot = 1 })
+vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+M.onUpdate(1.3)
+tp = lastSafeTeleport
+report("grid_narrow_road_center_line",
+  tp ~= nil and math.abs(tp.pos.x) < 0.3 and math.abs(tp.pos.y + 13.5) < 0.3,
+  string.format("pos=%s,%s", tp and tp.pos.x or -1, tp and tp.pos.y or -1))
+
+-- ===========================================================================
+-- 4. Unified checkpoints: sprint windows, rally count, junction and crest
+-- ===========================================================================
+local function straightRoute(len)
+  local route = {}
+  local n = math.max(1, math.ceil(len / 10))
+  for i = 0, n do
+    local d = len * i / n
+    route[#route + 1] = { pos = vec(0, d, 0), dist = d }
+  end
+  return route
+end
+
+local windowsOk = true
+local winDetail = {}
+for _, len in ipairs({ 250, 270, 290 }) do
+  reset()
+  M._cpMeta = {}
+  local okCnt = M._placeCheckpoints(straightRoute(len), { kind = "sprint", len = len })
+  local metaL = M._cpMeta or {}
+  local good = okCnt >= 1
+  local prevD = 0
+  for i = 1, #metaL do
+    local d = metaL[i].routeDist
+    if d < 80 - 0.01 or d > len - 60 + 0.01 or (i > 1 and d - prevD < 80 - 0.01) then good = false end
+    prevD = d
+  end
+  if not good then windowsOk = false end
+  winDetail[#winDetail + 1] = string.format("%d:n%d", len, okCnt)
+end
+report("sprint_cp_windows_250_290_never_outside", windowsOk, table.concat(winDetail, " "))
+
+reset()
+M._cpMeta = {}
+local n4 = M._placeCheckpoints(straightRoute(1000), { kind = "sprint", len = 1000 })
+local fourOk = n4 == 4
+for i, m in ipairs(M._cpMeta) do
+  local ideal = 1000 * (i / 5)
+  if math.abs(m.routeDist - ideal) > 1.5 then fourOk = false end
+end
+reset()
+M._cpMeta = {}
+local nRally = M._placeCheckpoints(straightRoute(1000), { kind = "rally", len = 1000 })
+local rallyCpOk = nRally == 4 and M._cpMeta[1].radius == 20
+report("checkpoint_count_sprint_rally", fourOk and rallyCpOk,
+  string.format("sprint=%d rally=%d radius=%s", n4, nRally, tostring(M._cpMeta[1] and M._cpMeta[1].radius)))
+
+-- Junction near the ideal point pushes the checkpoint away (>20 m).
+reset()
+mapData.nodes = {}
+addNode(1, 0, 280, 0, 4.0); addNode(2, 0, 300, 0, 4.0); addNode(3, 0, 320, 0, 4.0)
+addNode(4, 30, 300, 0, 4.0); addNode(5, -30, 300, 0, 4.0)
+link(1, 2, 1.0); link(2, 1, 1.0); link(2, 3, 1.0); link(3, 2, 1.0)
+link(2, 4, 1.0); link(4, 2, 1.0); link(2, 5, 1.0); link(5, 2, 1.0)
+M._cpMeta = {}
+M._placeCheckpoints(straightRoute(900), { kind = "sprint", len = 900, count = 2 })
+local junctionCp = M._cpMeta[1] and M._cpMeta[1].routeDist or 0
+report("checkpoint_avoids_junction",
+  junctionCp > 0 and math.abs(junctionCp - 300) >= 20,
+  string.format("d=%.1f", junctionCp))
+
+-- Crest near the ideal point pushes the checkpoint away.
+reset()
+local crestRoute = {}
+for i = 0, 90 do
+  local d = i * 10
+  local z = 0
+  if d >= 280 and d <= 300 then z = (d - 280) * 0.2
+  elseif d > 300 and d <= 320 then z = (320 - d) * 0.2 end
+  crestRoute[#crestRoute + 1] = { pos = vec(0, d, z), dist = d }
+end
+M._cpMeta = {}
+M._placeCheckpoints(crestRoute, { kind = "sprint", len = 900, count = 2 })
+local crestCp = M._cpMeta[1] and M._cpMeta[1].routeDist or 0
+report("checkpoint_avoids_crest",
+  crestCp > 0 and math.abs(crestCp - 300) >= 30,
+  string.format("d=%.1f", crestCp))
+
+-- ===========================================================================
+-- 5. Drag tiers, runoff, pre-start, S-shape, slope, fallback and NONE
+-- ===========================================================================
+local function pickDrag()
+  sent = {}
+  toasts = {}
+  local ok, err = pcall(M.ke_pick_drag, "")
+  local item = lastSent()
+  local parts = split(item and item.data)
+  return ok, err, item and item.data or "", parts
+end
+
+reset()
+lineRoad(0, 0, 1100, 0, 25, 1.0, function(x) return 10 end)
+local okD, errD, dataD, partsD = pickDrag()
+local distD = nil
+if partsD[1] and partsD[4] then
+  local sx, sy, sz, fx, fy, fz = tonumber(partsD[1]), tonumber(partsD[2]), tonumber(partsD[3]),
+    tonumber(partsD[4]), tonumber(partsD[5]), tonumber(partsD[6])
+  distD = math.sqrt((fx - sx) ^ 2 + (fy - sy) ^ 2 + (fz - sz) ^ 2)
+end
+report("drag_quarter_straight_tier_a",
+  okD and dataD ~= "NONE" and distD and math.abs(distD - 402.336) < 0.2
+    and tonumber(partsD[9]) == 402.3 and partsD[10] == "A",
+  tostring(errD) .. " " .. dataD)
+
+-- S-shaped road within +/-6 m of the chord: old local-turn check passed it,
+-- per-segment course deviation to the chord must reject it.
+reset()
+do
+  local pts = {}
+  for i = 0, 36 do
+    local x = i * 25
+    local y = 4 * math.sin(2 * math.pi * x / 150)
+    pts[#pts + 1] = { x, y, 10 }
+  end
+  buildStraightMap(pts, 1.0)
+end
+local okS, errS, dataS = pickDrag()
+report("drag_rejects_s_shaped_straight", okS and dataS == "NONE",
+  tostring(errS) .. " " .. tostring(dataS))
+
+-- No enough runoff for either mile (300 m road).
+reset()
+lineRoad(0, 0, 300, 0, 25, 1.0, function(x) return 10 end)
+local okR, errR, dataR = pickDrag()
+report("drag_rejects_no_runoff", okR and dataR == "NONE", tostring(errR) .. " " .. tostring(dataR))
+
+-- B tier: 100-150 m runoff on a lower-drivability road.
+reset()
+lineRoad(0, 0, 550, 0, 25, 0.4, function(x) return 10 end)
+local okB, errB, dataB, partsB = pickDrag()
+report("drag_tier_b_runoff_100",
+  okB and dataB ~= "NONE" and partsB[10] == "B" and tonumber(partsB[9]) == 402.3,
+  tostring(errB) .. " " .. tostring(dataB))
+
+-- Quarter mile impossible, 1/8 mile fits with 150 m runoff.
+reset()
+lineRoad(0, 0, 400, 0, 25, 1.0, function(x) return 10 end)
+local okE, errE, dataE, partsE = pickDrag()
+local distE = nil
+if partsE[1] and partsE[4] then
+  local sx, sy, sz, fx, fy, fz = tonumber(partsE[1]), tonumber(partsE[2]), tonumber(partsE[3]),
+    tonumber(partsE[4]), tonumber(partsE[5]), tonumber(partsE[6])
+  distE = math.sqrt((fx - sx) ^ 2 + (fy - sy) ^ 2 + (fz - sz) ^ 2)
+end
+report("drag_eighth_mile_fallback",
+  okE and dataE ~= "NONE" and distE and math.abs(distE - 201.168) < 0.2
+    and partsE[9] == "201.2",
+  tostring(errE) .. " " .. tostring(dataE))
+
+-- Sloped road (~3%) is not a drag strip.
+reset()
+lineRoad(0, 0, 1100, 0, 25, 1.0, function(x) return 10 + x * 0.03 end)
+local okZ, errZ, dataZ = pickDrag()
+report("drag_rejects_steep_slope", okZ and dataZ == "NONE", tostring(errZ) .. " " .. tostring(dataZ))
+
+-- Pre-start straight: a single long edge has no road behind the start node.
+reset()
+buildStraightMap({ { 0, 0, 10 }, { 700, 0, 10 } }, 1.0)
+local okP, errP, dataP = pickDrag()
+report("drag_requires_prestart_straight", okP and dataP == "NONE",
+  tostring(errP) .. " " .. tostring(dataP))
+
+-- No road at all -> NONE.
+reset()
+sent = {}
+local okN, errN = pcall(M.ke_pick_drag, "")
+local itemN = lastSent()
+report("drag_no_road_none", okN and itemN and itemN.name == "ke_send_drag" and itemN.data == "NONE",
+  tostring(errN) .. " " .. tostring(itemN and itemN.data))
+
+-- ===========================================================================
+-- 6. Sprint / rally validation and surface mismatch
+-- ===========================================================================
+-- Sprint 350 m route is cancelled.
+lineRoad(0, 0, 0, 400, 50, 1.0)
+local spShortOk, spShortErr = prepareRace("sprint", 0, 350, 0, 0, 0, 0, { checkpoints = 0 })
+report("sprint_short_route_cancelled",
+  spShortOk and countSent("ke_sprint_unavailable") == 1 and countSent("ke_cp_total") == 0
+    and hasToast("Спринт отменён"),
+  tostring(spShortErr) .. " ev=" .. countSent("ke_sprint_unavailable") .. " cp=" .. countSent("ke_cp_total"))
+
+-- Sprint 450 m is accepted for a slow car, 450 m cancelled for a 600 hp car.
+lineRoad(0, 0, 0, 600, 50, 1.0)
+local sp450Ok, sp450Err = prepareRace("sprint", 0, 450, 0, 0, 0, 0, { checkpoints = 0 })
+local ok450 = sp450Ok and countSent("ke_sprint_unavailable") == 0 and countSent("ke_cp_total") == 1
+lineRoad(0, 0, 0, 600, 50, 1.0)
+local spFastOk, spFastErr = prepareRace("sprint", 0, 450, 0, 0, 0, 0, { checkpoints = 0, cfg = "600hp" })
+local fastCancel = spFastOk and countSent("ke_sprint_unavailable") == 1
+report("sprint_min_400_and_fast_500",
+  ok450 and fastCancel,
+  string.format("450=%s/%s fast=%s/%s", tostring(ok450), tostring(sp450Err), tostring(fastCancel), tostring(spFastErr)))
+
+-- Valid rally gravel stage 1600 m with straight finish and runoff to 2000 m.
+lineRoad(0, 0, 0, 2000, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+local okRally, errRally = pcall(M.ke_prepare, preparePayload(0, 1600, 0, 0, 0, 0, { checkpoints = 1 }))
+report("rally_stage_accepted",
+  okRally and countSent("ke_rally_unavailable") == 0 and countSent("ke_cp_total") == 1
+    and tonumber(sentData("ke_cp_total")[1] or "0") >= 4,
+  tostring(errRally) .. " ev=" .. countSent("ke_rally_unavailable") .. " cp=" .. tostring(sentData("ke_cp_total")[1]))
+
+-- Rally shorter than 1.2 km is cancelled.
+lineRoad(0, 0, 0, 1200, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+local okRShort, errRShort = pcall(M.ke_prepare, preparePayload(0, 800, 0, 0, 0, 0, { checkpoints = 1 }))
+report("rally_short_stage_cancelled",
+  okRShort and countSent("ke_rally_unavailable") == 1 and countSent("ke_cp_total") == 0
+    and hasToast("Ралли отменено"),
+  tostring(errRShort) .. " ev=" .. countSent("ke_rally_unavailable"))
+
+-- Rally longer than 6 km is cancelled.
+lineRoad(0, 0, 0, 1200, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+forcedRoute = {}
+for i = 0, 325 do forcedRoute[#forcedRoute + 1] = vec(0, i * 20, 0) end
+local okRLong, errRLong = pcall(M.ke_prepare, preparePayload(0, 6500, 0, 0, 0, 0, { checkpoints = 1 }))
+report("rally_long_stage_cancelled",
+  okRLong and countSent("ke_rally_unavailable") == 1 and countSent("ke_cp_total") == 0,
+  tostring(errRLong) .. " ev=" .. countSent("ke_rally_unavailable"))
+
+-- Rally finish with a 90-degree corner in the last 60 m is cancelled.
+lineRoad(0, 0, 0, 1600, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+forcedRoute = {}
+for i = 0, 72 do forcedRoute[#forcedRoute + 1] = vec(0, i * 20, 0) end
+for i = 1, 4 do forcedRoute[#forcedRoute + 1] = vec(i * 20, 1440, 0) end
+local okRTurn, errRTurn = pcall(M.ke_prepare, preparePayload(80, 1440, 0, 0, 0, 0, { checkpoints = 1 }))
+local turnMsg = sentData("ke_rally_unavailable")[1] or ""
+report("rally_curved_finish_cancelled",
+  okRTurn and countSent("ke_rally_unavailable") == 1 and turnMsg:find("finish_not_straight", 1, true) ~= nil,
+  tostring(errRTurn) .. " ev=" .. countSent("ke_rally_unavailable") .. " why=" .. turnMsg)
+
+-- Rally detour factor > 3 is cancelled.
+lineRoad(0, 0, 0, 1600, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+forcedRoute = {}
+for i = 0, 30 do forcedRoute[#forcedRoute + 1] = vec(0, i * 20, 0) end
+for i = 1, 30 do forcedRoute[#forcedRoute + 1] = vec(0, 600 - i * 20, 0) end
+for i = 1, 20 do forcedRoute[#forcedRoute + 1] = vec(0, i * 20, 0) end
+local okRDet, errRDet = pcall(M.ke_prepare, preparePayload(0, 400, 0, 0, 0, 0, { checkpoints = 1 }))
+report("rally_detour_cancelled",
+  okRDet and countSent("ke_rally_unavailable") == 1 and (sentData("ke_rally_unavailable")[1] == "detour"),
+  tostring(errRDet) .. " " .. tostring(sentData("ke_rally_unavailable")[1]))
+
+-- Rally runoff shorter than 80 m is cancelled (road ends at the finish).
+lineRoad(0, 0, 0, 1500, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+forcedRoute = nil
+local okRRun, errRRun = pcall(M.ke_prepare, preparePayload(0, 1500, 0, 0, 0, 0, { checkpoints = 1 }))
+local runWhy = sentData("ke_rally_unavailable")[1] or ""
+report("rally_short_runoff_cancelled",
+  okRRun and countSent("ke_rally_unavailable") == 1 and runWhy:find("runoff", 1, true) ~= nil,
+  tostring(errRRun) .. " " .. runWhy)
+
+-- Rally length inside hard bounds but outside target warns without cancelling.
+lineRoad(0, 0, 0, 1700, 50, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+forcedRoute = nil
+local okRWarn, errRWarn = pcall(M.ke_prepare, preparePayload(0, 1300, 0, 0, 0, 0, { checkpoints = 1 }))
+report("rally_outside_target_warns_only",
+  okRWarn and countSent("ke_rally_unavailable") == 0 and countSent("ke_cp_total") == 1
+    and hasToast("Длина ралли вне цели"),
+  tostring(errRWarn) .. " ev=" .. countSent("ke_rally_unavailable") .. " toast=" .. tostring(hasToast("Длина ралли вне цели")))
+
+-- Surface mismatch: gravel requested, only asphalt road exists -> picker
+-- reports asphalt and logs a warning so the server can sync the car config.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+addNode(1, 0, 1000, 0, 4.0)
+addNode(2, 0, 1100, 0, 4.0)
+link(1, 2, 1.0); link(2, 1, 1.0)
+sent = {}
+toasts = {}
+local okMis, errMis = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
+local misItem = lastSent()
+local misParts = split(misItem and misItem.data)
+local misLogged = false
+for _, line in ipairs(logs) do
+  if line:find("surface mismatch", 1, true) then misLogged = true end
+end
+report("rally_surface_mismatch_logged_and_reported",
+  okMis and misItem and misItem.name == "ke_send_pos" and misParts[5] == "asphalt"
+    and misLogged and hasToast("Покрытие не совпало"),
+  tostring(errMis) .. " data=" .. tostring(misItem and misItem.data) .. " log=" .. tostring(misLogged))
+
+-- ===========================================================================
+-- 7. Spawn / recover / repair orientation follows the route tangent, not the
+--    vector toward the finish.
+-- ===========================================================================
+local function flatDot(a, b)
+  if not a or not b then return 0 end
+  local ax, ay = a.x or 0, a.y or 0
+  local bx, by = b.x or 0, b.y or 0
+  local l = math.sqrt((ax * ax + ay * ay) * (bx * bx + by * by))
+  if l < 1e-6 then return 0 end
+  return (ax * bx + ay * by) / l
+end
+
+-- Curved sprint route: east 200 m, then north 300 m. Finish is mostly north
+-- of the start while the first segment heads east.
+local curved = {}
+for i = 0, 10 do curved[#curved + 1] = vec(i * 20, 0, 0) end
+for i = 1, 15 do curved[#curved + 1] = vec(200, i * 20, 0) end
+reset()
+lineRoad(-100, 0, 250, 0, 25, 1.0)
+local curPrepOk, curPrepErr = prepareRace("sprint", 200, 300, 0, 0, 0, 0,
+  { checkpoints = 1, slot = 0, route = curved })
+vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+M.onUpdate(1.3)
+local curTp = lastSafeTeleport
+local curDir = lastQuatDir
+local finishVec = vec(200, 300, 0):normalized()
+report("grid_start_faces_route_tangent_not_finish",
+  curPrepOk and curTp ~= nil and lastQuatDir ~= nil
+    and flatDot(curDir, vec(1, 0, 0)) > 0.99
+    and flatDot(curDir, finishVec) < 0.7,
+  string.format("err=%s dir=%.2f,%.2f dotFinish=%.2f", tostring(curPrepErr),
+    curDir and curDir.x or 0, curDir and curDir.y or 0, flatDot(curDir, finishVec)))
+
+-- Repair to the start line (no checkpoint passed): outgoing route tangent.
+reset()
+lineRoad(-100, 0, 250, 0, 25, 1.0)
+local cur2Ok = prepareRace("sprint", 200, 300, 0, 0, 0, 0,
+  { checkpoints = 1, slot = 0, route = curved })
+vehicle = makeVehicle(80, 80, 0, 0, 0, 0)
+lastSafeTeleport = nil
+M.ke_repair_checkpoint()
+local cur2Start = lastSafeTeleport
+local cur2Dir = lastQuatDir
+report("repair_start_faces_route_not_finish",
+  cur2Ok and cur2Start ~= nil and flatDot(cur2Dir, vec(1, 0, 0)) > 0.99
+    and flatDot(cur2Dir, finishVec) < 0.7
+    and math.abs(cur2Start.pos.x) < 0.5 and math.abs(cur2Start.pos.y) < 0.5,
+  string.format("dir=%.2f,%.2f dotFinish=%.2f", cur2Dir and cur2Dir.x or 0,
+    cur2Dir and cur2Dir.y or 0, flatDot(cur2Dir, finishVec)))
+
+-- Pass CP1 on the east straight, then recover/repair back to it: the car must
+-- face east along the route, not NE toward the finish.
+if cur2Ok and #M._cpMeta > 0 then
+  local cp1 = M._cpMeta[1]
+  local cpDir = vec(1, 0, 0)
+  M.ke_countdown("GO")
+  vehicle = makeVehicle(cp1.pos.x + cpDir.x * 1, cp1.pos.y + cpDir.y * 1, 0, 0, 0, 0)
+  M.onUpdate(0.05)
+  local cpPassed = countSent("ke_cp") >= 1
+  -- Recovery near the CP anchor (vehicle off route by 30 m).
+  vehicle = makeVehicle(cp1.pos.x, cp1.pos.y + 30, 0, 0, 0, 0)
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M._recoverUntil = nil
+  M.ke_recover_ok("")
+  local recTp = lastSafeTeleport
+  local recDir = lastQuatDir
+  local toFinish = vec(200 - cp1.pos.x, 300 - cp1.pos.y, 0):normalized()
+  report("recover_checkpoint_faces_route_not_finish",
+    cpPassed and recTp ~= nil and flatDot(recDir, cpDir) > 0.99
+      and flatDot(recDir, toFinish) < 0.8
+      and math.abs(recTp.pos.y) < 1.0,
+    string.format("cpPassed=%s dir=%.2f,%.2f dotFinish=%.2f pos=%.1f,%.1f",
+      tostring(cpPassed), recDir and recDir.x or 0, recDir and recDir.y or 0,
+      flatDot(recDir, toFinish), recTp and recTp.pos.x or -1, recTp and recTp.pos.y or -1))
+  -- Repair back to the last checkpoint.
+  M._repairDebounceAt = nil
+  vehicle = makeVehicle(200, 200, 0, 0, 0, 0)
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M.ke_repair_checkpoint()
+  local repTp = lastSafeTeleport
+  local repDir = lastQuatDir
+  report("repair_checkpoint_faces_route_not_finish",
+    repTp ~= nil and flatDot(repDir, cpDir) > 0.99
+      and flatDot(repDir, toFinish) < 0.8
+      and math.abs(repTp.pos.x - cp1.pos.x) < 1.0 and math.abs(repTp.pos.y) < 1.0,
+    string.format("dir=%.2f,%.2f dotFinish=%.2f", repDir and repDir.x or 0,
+      repDir and repDir.y or 0, flatDot(repDir, toFinish)))
+end
+
+-- Ring: start/repair face the loop's outgoing edge; recovery on the first
+-- segment faces forward along the lap (away from the finish/start line).
+reset()
+buildLoopMap(200, 200, 50)
+local ringPrep3, ringPrep3Err = prepareRace("ring", 100, 0, 0, 100, 0, 0,
+  { checkpoints = 1, ringLaps = 2 })
+local rRoute = M._racePath.route
+local rFirst = vec(rRoute[2].pos.x - rRoute[1].pos.x, rRoute[2].pos.y - rRoute[1].pos.y, 0):normalized()
+lastSafeTeleport = nil
+lastQuatDir = nil
+vehicle = makeVehicle(100, 100, 0, 0, 0, 0)
+M.ke_repair_checkpoint()
+local ringRepStart = lastSafeTeleport
+local ringRepDir = lastQuatDir
+report("ring_repair_start_faces_loop_tangent",
+  ringPrep3 and ringRepStart ~= nil and flatDot(ringRepDir, rFirst) > 0.99,
+  string.format("err=%s dot=%.2f dir=%.2f,%.2f first=%.2f,%.2f", tostring(ringPrep3Err),
+    flatDot(ringRepDir, rFirst), ringRepDir and ringRepDir.x or 0, ringRepDir and ringRepDir.y or 0,
+    rFirst.x, rFirst.y))
+
+M.ke_countdown("GO")
+local aheadPos = vec(rRoute[1].pos.x + rFirst.x * 30, rRoute[1].pos.y + rFirst.y * 30, 0)
+local perp = vec(-rFirst.y, rFirst.x, 0)
+vehicle = makeVehicle(aheadPos.x + perp.x * 5, aheadPos.y + perp.y * 5, 0, 0, 0, 0)
+lastSafeTeleport = nil
+lastQuatDir = nil
+M._recoverUntil = nil
+M.onUpdate(0.05)
+M.ke_recover_ok("")
+local ringRecTp = lastSafeTeleport
+local ringRecDir = lastQuatDir
+local toFinishRing = vec(100 - (aheadPos.x or 0), 0 - (aheadPos.y or 0), 0)
+report("ring_recover_faces_forward_away_from_finish",
+  ringRecTp ~= nil and flatDot(ringRecDir, rFirst) > 0.99
+    and flatDot(ringRecDir, toFinishRing) < -0.5
+    and math.abs(ringRecTp.pos.x - aheadPos.x) < 2 and math.abs(ringRecTp.pos.y - aheadPos.y) < 2,
+  string.format("dir=%.2f,%.2f dotFirst=%.2f dotFinish=%.2f pos=%.1f,%.1f",
+    ringRecDir and ringRecDir.x or 0, ringRecDir and ringRecDir.y or 0,
+    flatDot(ringRecDir, rFirst), flatDot(ringRecDir, toFinishRing),
+    ringRecTp and ringRecTp.pos.x or -1, ringRecTp and ringRecTp.pos.y or -1))
+
+-- Ring checkpoint repair uses the stored CP tangent.
+if #M._cpMeta > 0 then
+  local rcp = M._cpMeta[1]
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  vehicle = makeVehicle(rcp.pos.x + rcp.dir.x, rcp.pos.y + rcp.dir.y, 0, 0, 0, 0)
+  M.onUpdate(0.05)
+  local passedRingCp = countSent("ke_cp") >= 1
+  M._repairDebounceAt = nil
+  vehicle = makeVehicle(50, 50, 0, 0, 0, 0)
+  lastSafeTeleport = nil
+  lastQuatDir = nil
+  M.ke_repair_checkpoint()
+  report("ring_repair_checkpoint_faces_route_tangent",
+    passedRingCp and lastSafeTeleport ~= nil and flatDot(lastQuatDir, rcp.dir) > 0.99
+      and math.abs(lastSafeTeleport.pos.x - rcp.pos.x) < 1
+      and math.abs(lastSafeTeleport.pos.y - rcp.pos.y) < 1,
+    string.format("passed=%s dot=%.2f", tostring(passedRingCp), flatDot(lastQuatDir, rcp.dir)))
+end
+
+-- Without a route the helper falls back to the supplied direction, not silence.
+reset()
+M._racePath.route = nil
+M._racePath.len = 0
+local fallbackDir = M._routeTangentAt(vec(0, 0, 0), nil, vec(0, 1, 0))
+report("route_tangent_fallback_without_route",
+  math.abs(fallbackDir.x) < 0.01 and math.abs(fallbackDir.y - 1) < 0.01,
+  string.format("%.2f,%.2f", fallbackDir.x, fallbackDir.y))
+
+_G.results_text = table.concat(results, "\n")
+_G.results_fail = failures
+_G.prints_text = table.concat(logs, "\n")

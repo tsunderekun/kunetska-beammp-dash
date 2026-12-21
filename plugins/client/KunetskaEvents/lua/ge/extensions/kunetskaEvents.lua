@@ -137,6 +137,7 @@ local finishPos = nil
 local finishRadius = 15
 local raceActive = false
 local racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0, lastAt = nil, lastPos = nil }
+M._racePath = racePath
 local updateTimer = 0
 local lastPreparedMode = "roll"
 local derbyMode = false
@@ -1817,19 +1818,19 @@ end
 local function routeForwardDirection(startPos, fPos, route, serverDx, serverDy)
     local dir = nil
     if route and #route >= 2 and startPos then
-        -- Use the route's own first points: route[1] can be snapped slightly
-        -- away from startPos, so startPos -> route[2] would be angled.
-        local anchor = route[1].pos
+        -- First real segment of the route: consecutive route points give the
+        -- road direction. This works for ring loops too (start = finish, so
+        -- the old startPos -> route[2] connector was wrong).
         for i = 2, #route do
-            local seg = route[i].pos - anchor
+            local seg = route[i].pos - route[i - 1].pos
             seg.z = 0
-            if seg:length() >= 8 then
+            if seg:length() >= 5 then
                 dir = seg
                 break
             end
         end
         if not dir then
-            local seg = route[#route].pos - anchor
+            local seg = route[#route].pos - route[1].pos
             seg.z = 0
             if seg:length() >= 0.1 then dir = seg end
         end
@@ -3243,6 +3244,7 @@ local currentCpIdx = 1
 
 local function clearCheckpoints()
     checkpoints = {}
+    M._cpMeta = {}
     currentCpIdx = 1
 end
 
@@ -3320,130 +3322,473 @@ local function routeTurnAngleDeg(route, dist, span)
     return math.deg(math.acos(dot))
 end
 
+M._cpMeta = M._cpMeta or {}
+
 local function checkpointScore(route, dist, junctionGrid, gridCell)
     local p = pointAtDistance(route, dist)
     if not p then return 1e9 end
-    -- Junction = very bad. Then take the sharpest turn in a long window
-    -- ahead (220 m): at speed a checkpoint 70 m before a 90-degree corner is
-    -- still a trap, because the driver only sees the turn after the trigger.
-    local score = isNearJunction(p, junctionGrid, gridCell, 60) and 1000 or 0
     local total = route[#route].dist or 0
+    -- A junction centre is always a bad trigger: too many ways to arrive
+    -- from the wrong branch. Radius 20 m instead of the old 60 m.
+    local score = isNearJunction(p, junctionGrid, gridCell, 20) and 1000 or 0
+    -- Prefer a straight at the trigger itself (+-20 m).
+    local localAngle = routeTurnAngleDeg(route, dist, 20)
+    if localAngle > 12 then score = score + (localAngle - 12) * 4 end
+    -- A sharp turn in the next 220 m is a trap at speed.
     local worst = 0
-    for d = math.max(0, dist - 20), math.min(total, dist + 220), 20 do
+    for d = dist, math.min(total, dist + 220), 20 do
         local ang = routeTurnAngleDeg(route, d, 20)
         if ang > worst then worst = ang end
     end
-    return score + worst
+    if worst > 35 then score = score + 200 + (worst - 35) * 5 end
+    -- Bonus for a straight placed 20-45 m after a turn or fork: the driver
+    -- has already chosen the branch and can see the gate on a straight.
+    if localAngle < 12 then
+        local behind = routeTurnAngleDeg(route, math.max(0, dist - 30), 15)
+        if behind >= 35 then score = score - 80 end
+        local backPos = pointAtDistance(route, math.max(0, dist - 30))
+        if backPos and isNearJunction(backPos, junctionGrid, gridCell, 15) then
+            score = score - 60
+        end
+    end
+    -- Crests and steep gradients: a checkpoint right before a jump or on a
+    -- blind hill is unsafe.
+    local a = pointAtDistance(route, math.max(0, dist - 15))
+    local c = pointAtDistance(route, math.min(total, dist + 15))
+    if a and c then
+        local crest = math.abs(c.z - 2 * p.z + a.z)
+        if crest > 2.5 then score = score + 400 + (crest - 2.5) * 100 end
+        local span = a:distance(c)
+        if span > 1 then
+            local slope = math.abs(c.z - a.z) / span
+            if slope > 0.09 then score = score + 300 + (slope - 0.09) * 1000 end
+        end
+    end
+    return score
+end
+
+-- Unified checkpoint generator for sprint, rally and ring. Windows are never
+-- violated: if the requested count cannot fit, the count is reduced instead
+-- of pushing a checkpoint outside [lo, hi].
+M._placeCheckpoints = function(route, opts)
+    opts = opts or {}
+    clearCheckpoints()
+    local routeLen = opts.len or (route and route[#route].dist) or 0
+    if not route or #route < 2 or routeLen <= 0 then return 0 end
+    local kind = opts.kind or "sprint"
+    local isRing = kind == "ring"
+    local count = opts.count
+    if not count then
+        if isRing then
+            count = math.max(3, math.min(8, math.floor(routeLen / 200 + 0.5)))
+        else
+            count = math.max(3, math.min(16, math.ceil(routeLen / 300)))
+        end
+    end
+    local spacing = opts.spacing or (isRing and 85 or 80)
+    local finishMargin = opts.finishMargin or (isRing and 70 or 60)
+    local startMargin = opts.startMargin or (isRing and 60 or 0)
+    local junctionGrid, gridCell = buildJunctionGrid(32)
+    local total = route[#route].dist or routeLen
+    local placed = {}
+    while count >= 1 do
+        placed = {}
+        local feasible = true
+        local prevD = 0
+        for i = 1, count do
+            local ideal = total * (i / (count + 1))
+            local nextIdeal = (i < count) and (total * ((i + 1) / (count + 1))) or total
+            local lo = math.max(prevD + spacing, ideal - 60)
+            if i == 1 and startMargin > lo then lo = startMargin end
+            local hi = math.min(total - finishMargin, nextIdeal - spacing, ideal + 60)
+            if hi < lo then
+                feasible = false
+                break
+            end
+            local bestD, bestScore = lo, nil
+            local d = lo
+            while d <= hi + 0.001 do
+                local score = checkpointScore(route, d, junctionGrid, gridCell)
+                    + math.abs(d - ideal) * 0.02
+                if not bestScore or score < bestScore then
+                    bestScore, bestD = score, d
+                end
+                d = d + 10
+            end
+            if hi - bestD > 0.001 then
+                local score = checkpointScore(route, hi, junctionGrid, gridCell)
+                    + math.abs(hi - ideal) * 0.02
+                if not bestScore or score < bestScore then bestScore, bestD = score, hi end
+            end
+            placed[i] = bestD
+            prevD = bestD
+        end
+        if feasible then break end
+        count = count - 1
+    end
+    if #placed == 0 then return 0 end
+    local radius = opts.radius or ((kind == "rally") and 20 or 18)
+    for i, d in ipairs(placed) do
+        local p = pointAtDistance(route, d)
+        if p then
+            local a = pointAtDistance(route, math.max(0, d - 8)) or p
+            local b = pointAtDistance(route, math.min(total, d + 8)) or p
+            local dir = vec3(b.x - a.x, b.y - a.y, 0)
+            if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+            checkpoints[#checkpoints + 1] = p
+            M._cpMeta[#checkpoints] = { pos = p, dir = dir, routeDist = d, radius = radius }
+        end
+    end
+    currentCpIdx = 1
+    return #checkpoints
 end
 
 local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
     clearCheckpoints()
     if not startPos or not fPos then return end
-
     route = route or buildRoutePath(startPos, fPos)
     routeLen = routeLen or (route and route[#route].dist) or 0
-    if route and #route >= 2 and routeLen > 250 then
-        -- Roughly one checkpoint every 400 m, clamped to 3..16.
-        local cpCount = math.max(3, math.min(16, math.floor(routeLen / 400)))
-        local junctionGrid, gridCell = buildJunctionGrid(32)
-        for i = 1, cpCount do
-            local baseD = routeLen * (i / (cpCount + 1))
-            local nextD = (i < cpCount) and (routeLen * ((i + 1) / (cpCount + 1))) or routeLen
-            local maxD = math.min(routeLen - 60, nextD - 75)
-            -- If a sharp turn is close ahead, move the checkpoint past it:
-            -- the driver should turn first, then cross the trigger on a straight.
-            for d = baseD, math.min(routeLen, baseD + 220), 20 do
-                if routeTurnAngleDeg(route, d, 20) >= 35 then
-                    local shifted = d + 50
-                    if shifted <= maxD then baseD = shifted end
-                    break
-                end
-            end
-            -- Pick the straightest spot between the ideal distance and the
-            -- next checkpoint, instead of blindly shifting by a fixed amount.
-            local bestD = baseD
-            local bestScore = checkpointScore(route, baseD, junctionGrid, gridCell)
-            local cand = baseD + 10
-            while cand <= maxD do
-                local score = checkpointScore(route, cand, junctionGrid, gridCell)
-                if score < bestScore then
-                    bestScore = score
-                    bestD = cand
-                end
-                cand = cand + 10
-            end
-            local p = pointAtDistance(route, bestD)
-            if p then checkpoints[#checkpoints + 1] = p end
-        end
-        currentCpIdx = 1
+    if route and #route >= 2 and routeLen > 80 then
+        local kind = (M._raceFormatKey == "rally" and "rally") or "sprint"
+        M._placeCheckpoints(route, { kind = kind, len = routeLen })
         return
     end
 
+    -- Maps without a route planner still need checkpoints on the straight
+    -- line between start and finish.
     local ab = fPos - startPos
     local totalLen = ab:length()
-    if totalLen < 250 then return end
-
-    local cpCount = math.max(3, math.min(16, math.floor(totalLen / 400)))
-    local roadNodes = {}
-    local anyNodes = {}
-    pcall(function()
-        local mapData = map and map.getMap and map.getMap()
-        if not mapData or not mapData.nodes then return end
-        local cg = M._blockedGraph and M._blockedGraph() or nil
-        for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and M._nodeAllowed(cg, nodeId, node) then
-                local links = countDrivableLinks(node, nodeId, cg)
-                if links > 0 then
-                    local p = vec3(node.pos.x, node.pos.y, node.pos.z)
-                    anyNodes[#anyNodes + 1] = p
-                    -- Prefer ordinary road nodes, never junction centres.
-                    if links <= 2 then roadNodes[#roadNodes + 1] = p end
-                end
-            end
-        end
-    end)
-
-    local function stableSort(list)
-        table.sort(list, function(a, b)
-            if a.x ~= b.x then return a.x < b.x end
-            if a.y ~= b.y then return a.y < b.y end
-            return a.z < b.z
-        end)
+    if totalLen < 80 then return end
+    local line = {}
+    local steps = math.max(2, math.ceil(totalLen / 20))
+    for i = 0, steps do
+        local t = i / steps
+        local p = startPos + ab * t
+        line[#line + 1] = { pos = p, dist = totalLen * t }
     end
-    stableSort(roadNodes)
-    stableSort(anyNodes)
-    local pool = (#roadNodes > 0) and roadNodes or anyNodes
-    if #pool == 0 then return end
-
-    local used = {}
-    for i = 1, cpCount do
-        local frac = i / (cpCount + 1)
-        local targetApprox = startPos + ab * frac
-        local bestPos = targetApprox
-        local bestKey = nil
-        local bestDist = 999999
-        for _, rn in ipairs(pool) do
-            local key = string.format("%.1f|%.1f|%.1f", rn.x, rn.y, rn.z)
-            if not used[key] then
-                local d = rn:distance(targetApprox)
-                if d < bestDist then
-                    bestDist = d
-                    bestPos = rn
-                    bestKey = key
-                end
-            end
-        end
-        if bestKey then used[bestKey] = true end
-        checkpoints[#checkpoints + 1] = bestPos
-    end
-    currentCpIdx = 1
+    M._placeCheckpoints(line, { kind = (M._raceFormatKey == "rally" and "rally") or "sprint", len = totalLen })
 end
 
 -- ================= RING FORMAT =================
--- Closed loop from the saved finish point along the road graph. Start and
--- finish are the same point: the loop leaves the nearest drivable node and
--- returns to it through a different edge, so the route is a real circuit and
--- not an out-and-back. Returns {{pos=vec3, dist=m}, ...}, totalLength.
+-- A ring is a real simple closed loop (600..2000 m, target ~1000 m) through
+-- the finish point snapped to a road edge. Out-and-back detours, synthetic
+-- squares off the road and self-crossing loops are rejected; the caller
+-- cancels the start with ke_ring_unavailable instead of faking a lap.
+
+M._ringSegIntersect2D = function(a, b, c, d)
+    local rx, ry = b.x - a.x, b.y - a.y
+    local sx, sy = d.x - c.x, d.y - c.y
+    local den = rx * sy - ry * sx
+    local qx, qy = c.x - a.x, c.y - a.y
+    if math.abs(den) < 1e-9 then
+        if math.abs(qx * ry - qy * rx) > 1e-6 then return nil end
+        local rr = rx * rx + ry * ry
+        if rr < 1e-9 then return nil end
+        local t0 = (qx * rx + qy * ry) / rr
+        local t1 = ((d.x - a.x) * rx + (d.y - a.y) * ry) / rr
+        local lo, hi = math.min(t0, t1), math.max(t0, t1)
+        lo, hi = math.max(0, lo), math.min(1, hi)
+        if hi < lo then return nil end
+        local t = (lo + hi) * 0.5
+        return t, t
+    end
+    local t = (qx * sy - qy * sx) / den
+    local u = (qx * ry - qy * rx) / den
+    if t >= -1e-6 and t <= 1 + 1e-6 and u >= -1e-6 and u <= 1 + 1e-6 then
+        return math.max(0, math.min(1, t)), math.max(0, math.min(1, u))
+    end
+    return nil
+end
+
+M._ringSegDistKinds2D = function(a, b, c, d)
+    local function proj(p, s1, s2)
+        local vx, vy = s2.x - s1.x, s2.y - s1.y
+        local l2 = vx * vx + vy * vy
+        if l2 < 1e-9 then return 0 end
+        local t = ((p.x - s1.x) * vx + (p.y - s1.y) * vy) / l2
+        if t < 0 then t = 0 elseif t > 1 then t = 1 end
+        return t
+    end
+    local bestD2, bestZA, bestZB = math.huge, 0, 0
+    -- endpoint of segment 1 against segment 2
+    local function testEndpoint(pa, pb, ta, pb1, pb2)
+        local tb = proj(pa, pb1, pb2)
+        local qx = pb1.x + (pb2.x - pb1.x) * tb
+        local qy = pb1.y + (pb2.y - pb1.y) * tb
+        local d2 = (pa.x - qx) * (pa.x - qx) + (pa.y - qy) * (pa.y - qy)
+        if d2 < bestD2 then
+            bestD2 = d2
+            bestZA = pa.z
+            bestZB = pb1.z + (pb2.z - pb1.z) * tb
+        end
+    end
+    testEndpoint(a, b, 0, c, d)
+    testEndpoint(b, a, 1, c, d)
+    -- endpoint of segment 2 against segment 1
+    local function testEndpoint2(pc, pd, tc, pa, pb)
+        local ta = proj(pc, pa, pb)
+        local qx = pa.x + (pb.x - pa.x) * ta
+        local qy = pa.y + (pb.y - pa.y) * ta
+        local d2 = (pc.x - qx) * (pc.x - qx) + (pc.y - qy) * (pc.y - qy)
+        if d2 < bestD2 then
+            bestD2 = d2
+            bestZA = pa.z + (pb.z - pa.z) * ta
+            bestZB = pc.z
+        end
+    end
+    testEndpoint2(c, d, 0, a, b)
+    testEndpoint2(d, c, 1, a, b)
+    return bestD2, bestZA, bestZB
+end
+
+-- Simple-loop validation on a closed polyline (first point == last point):
+-- no repeats, no XY self-crossing closer than 8 m vertically (bridges and
+-- tunnels pass), and no non-adjacent parallel branches within 60 m in XY at
+-- the same level (otherwise a gate or the finish plane can be hit from the
+-- neighbouring lane).
+M._ringGeometryValid = function(points)
+    if not points or #points < 4 then return false, "short" end
+    local n = #points - 1
+    local cs = 48
+    local grid = {}
+    local function cellKey(gx, gy) return tostring(gx) .. "|" .. tostring(gy) end
+    for i = 1, n do
+        local a, b = points[i], points[i + 1]
+        if not a or not b or a:distance(b) < 0.01 then return false, "zero" end
+        local gx0, gx1 = math.floor(math.min(a.x, b.x) / cs), math.floor(math.max(a.x, b.x) / cs)
+        local gy0, gy1 = math.floor(math.min(a.y, b.y) / cs), math.floor(math.max(a.y, b.y) / cs)
+        for gx = gx0, gx1 do
+            for gy = gy0, gy1 do
+                local key = cellKey(gx, gy)
+                local list = grid[key]
+                if not list then list = {}; grid[key] = list end
+                list[#list + 1] = i
+            end
+        end
+    end
+    local function adjacent(i, j)
+        if i == j then return true end
+        if math.abs(i - j) == 1 then return true end
+        if (i == 1 and j == n) or (j == 1 and i == n) then return true end
+        return false
+    end
+    local seen = {}
+    for _, list in pairs(grid) do
+        for x = 1, #list do
+            for y = x + 1, #list do
+                local i, j = list[x], list[y]
+                if i > j then i, j = j, i end
+                local pairKey = i .. "|" .. j
+                if not seen[pairKey] and not adjacent(i, j) then
+                    seen[pairKey] = true
+                    local a, b = points[i], points[i + 1]
+                    local c, d = points[j], points[j + 1]
+                    local t, u = M._ringSegIntersect2D(a, b, c, d)
+                    if t and u then
+                        local za = a.z + (b.z - a.z) * t
+                        local zb = c.z + (d.z - c.z) * u
+                        if math.abs(za - zb) <= 8 then
+                            return false, "self-intersection"
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- Parallel branches: spatial hash cell 64, check same/neighbour cells.
+    local pcs = 64
+    local pgrid = {}
+    for i = 1, n do
+        local a, b = points[i], points[i + 1]
+        local gx0, gx1 = math.floor(math.min(a.x, b.x) / pcs), math.floor(math.max(a.x, b.x) / pcs)
+        local gy0, gy1 = math.floor(math.min(a.y, b.y) / pcs), math.floor(math.max(a.y, b.y) / pcs)
+        for gx = gx0, gx1 do
+            for gy = gy0, gy1 do
+                local key = cellKey(gx, gy)
+                local list = pgrid[key]
+                if not list then list = {}; pgrid[key] = list end
+                list[#list + 1] = i
+            end
+        end
+    end
+    -- Two segments on the same straight line are the same road, not parallel
+    -- branches (shifting a start point splits one straight into two pieces).
+    local function sameRoadLine(a, b, c, d)
+        local abx, aby = b.x - a.x, b.y - a.y
+        local cdx, cdy = d.x - c.x, d.y - c.y
+        local l1 = math.sqrt(abx * abx + aby * aby)
+        local l2 = math.sqrt(cdx * cdx + cdy * cdy)
+        if l1 < 0.01 or l2 < 0.01 then return false end
+        local dot = (abx * cdx + aby * cdy) / (l1 * l2)
+        if dot < 0.99 then return false end
+        local dc = math.abs((c.x - a.x) * aby - (c.y - a.y) * abx) / l1
+        local dd = math.abs((d.x - a.x) * aby - (d.y - a.y) * abx) / l1
+        return dc <= 1.5 and dd <= 1.5
+    end
+    local seenP = {}
+    for i = 1, n do
+        local a, b = points[i], points[i + 1]
+        local gx0, gx1 = math.floor(math.min(a.x, b.x) / pcs) - 1, math.floor(math.max(a.x, b.x) / pcs) + 1
+        local gy0, gy1 = math.floor(math.min(a.y, b.y) / pcs) - 1, math.floor(math.max(a.y, b.y) / pcs) + 1
+        for gx = gx0, gx1 do
+            for gy = gy0, gy1 do
+                local list = pgrid[cellKey(gx, gy)]
+                if list then
+                    for _, j in ipairs(list) do
+                        if j > i and not adjacent(i, j) then
+                            local pairKey = i .. "|" .. j
+                            if not seenP[pairKey] then
+                                seenP[pairKey] = true
+                                local c, d = points[j], points[j + 1]
+                                if not sameRoadLine(a, b, c, d) then
+                                    local abx, aby = b.x - a.x, b.y - a.y
+                                    local cdx, cdy = d.x - c.x, d.y - c.y
+                                    local l1 = math.sqrt(abx * abx + aby * aby)
+                                    local l2 = math.sqrt(cdx * cdx + cdy * cdy)
+                                    -- Only roughly parallel lanes count as
+                                    -- parallel branches; perpendicular roads
+                                    -- meeting at a corner are normal.
+                                    local cross = (l1 > 0.01 and l2 > 0.01)
+                                        and math.abs(abx * cdy - aby * cdx) / (l1 * l2) or 1
+                                    if cross <= 0.34 then
+                                        local d2, za, zb = M._ringSegDistKinds2D(a, b, c, d)
+                                        if d2 < 60 * 60 and math.abs(za - zb) <= 8 then
+                                            return false, "parallel branches"
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return true, "ok"
+end
+
+M._ringLength = function(points)
+    local total = 0
+    for i = 2, #points do total = total + points[i]:distance(points[i - 1]) end
+    return total
+end
+
+M._ringCutClosed = function(points, offset)
+    local total = M._ringLength(points)
+    if total < 1 then return nil end
+    offset = offset % total
+    if offset < 0 then offset = offset + total end
+    local acc, startIdx, startT = 0, nil, 0
+    for i = 1, #points - 1 do
+        local seg = points[i]:distance(points[i + 1])
+        if seg > 0.01 and acc + seg >= offset then
+            startIdx = i
+            startT = (offset - acc) / seg
+            break
+        end
+        acc = acc + seg
+    end
+    if not startIdx then return nil end
+    local a, b = points[startIdx], points[startIdx + 1]
+    local startPoint = a + (b - a) * startT
+    local out = { startPoint }
+    local function add(p)
+        if out[#out]:distance(p) > 0.5 then out[#out + 1] = p end
+    end
+    add(b)
+    for i = startIdx + 2, #points do add(points[i]) end
+    add(startPoint)
+    return out
+end
+
+-- The multiplicative gather of routePlanner segments can be expensive, so it
+-- only runs for a handful of long graph edges on the chosen loop.
+M._refinePolyline = function(points, maxSeg)
+    maxSeg = maxSeg or 80
+    local rp = core_groundMarkers and core_groundMarkers.routePlanner
+    if not rp or not rp.setupPathMulti then return points end
+    local out = {}
+    local plans = 0
+    local function add(p)
+        if #out == 0 or out[#out]:distance(p) > 0.5 then out[#out + 1] = p end
+    end
+    for i = 1, #points - 1 do
+        local a, b = points[i], points[i + 1]
+        add(a)
+        local d = a:distance(b)
+        if d > maxSeg and plans < 24 then
+            local ok, path = pcall(function()
+                if rp.setRouteParams then rp:setRouteParams(nil, nil, nil, nil, nil, nil) end
+                rp:setupPathMulti({ a, b })
+                return rp.path
+            end)
+            if ok and path and #path >= 2 then
+                local pts = {}
+                for _, e in ipairs(path) do
+                    local p = e and (e.pos or e) or nil
+                    if p and p.x then pts[#pts + 1] = vec3(p.x, p.y, p.z) end
+                end
+                if #pts >= 2 then
+                    if pts[1]:distance(b) < pts[1]:distance(a) then
+                        local rev = {}
+                        for k = #pts, 1, -1 do rev[#rev + 1] = pts[k] end
+                        pts = rev
+                    end
+                    if pts[1]:distance(a) <= 25 and pts[#pts]:distance(b) <= 25 then
+                        local plen = 0
+                        for k = 2, #pts do plen = plen + pts[k]:distance(pts[k - 1]) end
+                        if plen <= d * 1.5 + 5 then
+                            for k = 2, #pts - 1 do add(pts[k]) end
+                            plans = plans + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    add(points[#points])
+    return out
+end
+
+-- Orientation metrics: how sharp is the line at the finish, and how long is
+-- the straight ahead before the first turn >= 25 degrees (hairpin = penalty).
+M._ringStartMetrics = function(points)
+    local n = #points - 1
+    local depart, approach = nil, nil
+    for i = 1, n do
+        local a, b = points[i], points[i + 1]
+        local dx, dy = b.x - a.x, b.y - a.y
+        local l = math.sqrt(dx * dx + dy * dy)
+        if l >= 3 then depart = { x = dx / l, y = dy / l }; break end
+    end
+    for i = n, 1, -1 do
+        local a, b = points[i], points[i + 1]
+        local dx, dy = b.x - a.x, b.y - a.y
+        local l = math.sqrt(dx * dx + dy * dy)
+        if l >= 3 then approach = { x = dx / l, y = dy / l }; break end
+    end
+    if not depart then depart = { x = 0, y = 1 } end
+    if not approach then approach = depart end
+    local dot = math.max(-1, math.min(1, depart.x * approach.x + depart.y * approach.y))
+    local angle = math.deg(math.acos(dot))
+    local straight, hairpin, driven = 0, false, 0
+    for i = 1, n do
+        local a, b = points[i], points[i + 1]
+        local dx, dy = b.x - a.x, b.y - a.y
+        local l = math.sqrt(dx * dx + dy * dy)
+        if l >= 3 then
+            local hx, hy = dx / l, dy / l
+            local aDot = math.max(-1, math.min(1, hx * depart.x + hy * depart.y))
+            local dev = math.deg(math.acos(aDot))
+            if dev >= 25 then break end
+            if dev >= 150 and driven < 80 then hairpin = true end
+            driven = driven + l
+            straight = driven
+        end
+    end
+    return angle, straight, hairpin
+end
+
 M._buildRingRoute = function(finishPos)
     if not finishPos then return nil end
     local nodes = nil
@@ -3451,27 +3796,10 @@ M._buildRingRoute = function(finishPos)
         local mapData = map and map.getMap and map.getMap()
         if mapData then nodes = mapData.nodes end
     end)
-    local function syntheticLoop()
-        local r = 140
-        local pts = {
-            vec3(finishPos.x, finishPos.y, finishPos.z),
-            vec3(finishPos.x + r, finishPos.y, finishPos.z),
-            vec3(finishPos.x + r, finishPos.y + r, finishPos.z),
-            vec3(finishPos.x, finishPos.y + r, finishPos.z),
-            vec3(finishPos.x, finishPos.y, finishPos.z),
-        }
-        local route, total = {}, 0
-        for i = 1, #pts do
-            if i > 1 then total = total + pts[i]:distance(pts[i - 1]) end
-            route[i] = { pos = pts[i], dist = total }
-        end
-        return route, total
-    end
-    if not nodes or next(nodes) == nil then return syntheticLoop() end
+    if not nodes or next(nodes) == nil then return nil end
 
     local cg = M._blockedGraph and M._blockedGraph() or nil
-    local adj = {}
-    local ids = {}
+    local adj, ids = {}, {}
     local function nodePos(id)
         local n = nodes[id]
         if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
@@ -3482,12 +3810,13 @@ M._buildRingRoute = function(finishPos)
             local p = nodePos(id)
             local list = {}
             for linkId, link in pairs(node.links) do
-                local target = nodes[linkId]
-                local tp = target and nodePos(linkId) or nil
+                local tp = nodePos(linkId)
                 if tp and link and (tonumber(link.drivability) or 0) >= 0.35
                     and M._isOpenRoadLink(link, id, linkId, cg) then
                     local d = p:distance(tp)
-                    if d > 0.5 and d < 3000 then
+                    -- A long chord cuts the road bend: drop >150 m edges and
+                    -- densify 80..150 m edges with routePlanner later.
+                    if d > 0.5 and d <= 150 then
                         list[#list + 1] = { id = linkId, dist = d }
                     end
                 end
@@ -3502,19 +3831,44 @@ M._buildRingRoute = function(finishPos)
             end
         end
     end
-    if #ids == 0 then return syntheticLoop() end
+    if #ids == 0 then return nil end
+    table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
 
-    local startId, startDist = nil, math.huge
+    -- Snap the finish onto the nearest drivable road edge within 20 m. The
+    -- old _snapToRoad kept the point as soon as any same-level road was near,
+    -- so ring routes started beside the road instead of on its centre line.
+    local bestEdge = nil
     for _, id in ipairs(ids) do
-        local p = nodePos(id)
-        local d = p and p:distance(finishPos) or math.huge
-        if d < startDist then startDist, startId = d, id end
+        local a = nodePos(id)
+        for _, e in ipairs(adj[id]) do
+            if tostring(id) < tostring(e.id) then
+                local b = nodePos(e.id)
+                if b and a then
+                    local vx, vy = b.x - a.x, b.y - a.y
+                    local l2 = vx * vx + vy * vy
+                    if l2 > 1e-6 then
+                        local t = ((finishPos.x - a.x) * vx + (finishPos.y - a.y) * vy) / l2
+                        if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                        local px, py = a.x + vx * t, a.y + vy * t
+                        local pz = a.z + (b.z - a.z) * t
+                        local hd = math.sqrt((finishPos.x - px) ^ 2 + (finishPos.y - py) ^ 2)
+                        if hd <= 20 and math.abs(pz - finishPos.z) <= 5 then
+                            if not bestEdge or hd < bestEdge.hd - 1e-6
+                                or (math.abs(hd - bestEdge.hd) <= 1e-6
+                                    and (tostring(id) .. "|" .. tostring(e.id))
+                                        < (tostring(bestEdge.a) .. "|" .. tostring(bestEdge.b))) then
+                                bestEdge = { a = id, b = e.id, t = t, hd = hd,
+                                    pos = vec3(px, py, pz) }
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
-    if not startId then return syntheticLoop() end
+    if not bestEdge then return nil end
 
-    -- Dijkstra with a small binary heap; blockedA/blockedB forbid the direct
-    -- start edge so the return path must use another road.
-    local function shortestPath(fromId, toId, blockedA, blockedB, maxDist)
+    local function shortestPath(fromId, toId, blockA, blockB, maxDist)
         local dist = { [fromId] = 0 }
         local prev = {}
         local heapId, heapD, hn = {}, {}, 0
@@ -3549,7 +3903,7 @@ M._buildRingRoute = function(finishPos)
         end
         push(fromId, 0)
         local expanded = 0
-        while hn > 0 and expanded < 6000 do
+        while hn > 0 and expanded < 8000 do
             local id, d = pop()
             if d <= (dist[id] or math.huge) then
                 if id == toId then break end
@@ -3557,13 +3911,8 @@ M._buildRingRoute = function(finishPos)
                 local edges = adj[id]
                 if edges then
                     for _, e in ipairs(edges) do
-                        local skip = false
-                        if blockedA and blockedB then
-                            if (id == blockedA and e.id == blockedB)
-                                or (id == blockedB and e.id == blockedA) then
-                                skip = true
-                            end
-                        end
+                        local skip = blockA and ((id == blockA and e.id == blockB)
+                            or (id == blockB and e.id == blockA))
                         local nd = d + e.dist
                         if not skip and (maxDist == nil or nd <= maxDist)
                             and nd < (dist[e.id] or math.huge) then
@@ -3590,90 +3939,305 @@ M._buildRingRoute = function(finishPos)
     end
 
     local best = nil
-    for _, e in ipairs(adj[startId] or {}) do
-        local path, retDist = shortestPath(e.id, startId, startId, e.id, 4000)
-        if path and #path >= 2 then
-            local loopLen = e.dist + (retDist or 0)
-            if loopLen >= 250 then
-                local score = math.abs(loopLen - 750)
-                if loopLen < 400 then score = score + (400 - loopLen) * 2 end
-                if loopLen > 1500 then score = score + (loopLen - 1500) * 2 end
-                if not best or score < best.score
-                    or (score == best.score and loopLen < best.len) then
-                    local full = { startId }
-                    for _, id in ipairs(path) do full[#full + 1] = id end
-                    best = { score = score, len = loopLen, nodes = full }
-                end
-            end
+    local function consider(pts)
+        if not pts or #pts < 4 then return end
+        local cleaned = {}
+        local function add(p)
+            if not p then return end
+            if #cleaned > 0 and cleaned[#cleaned]:distance(p) <= 0.5 then return end
+            cleaned[#cleaned + 1] = p
+        end
+        for _, p in ipairs(pts) do add(p) end
+        if cleaned[1]:distance(cleaned[#cleaned]) > 0.5 then add(cleaned[1]) end
+        if #cleaned < 4 then return end
+        local len = M._ringLength(cleaned)
+        if len < 600 or len > 2000 then return end
+        local ok = M._ringGeometryValid(cleaned)
+        if not ok then return end
+        local angle, straight, hairpin = M._ringStartMetrics(cleaned)
+        local outside = (len < 800 and (800 - len) or 0) + (len > 1500 and (len - 1500) or 0)
+        local score = math.abs(len - 1000) + 4 * outside
+        if angle > 20 then score = score + (angle - 20) * 6 end
+        if angle > 45 then score = score + 200 end
+        if straight < 80 then score = score + (80 - straight) * 2 end
+        if straight >= 80 and straight <= 120 then score = score - 50 end
+        if hairpin then score = score + 500 end
+        if not best or score < best.score - 1e-6
+            or (math.abs(score - best.score) <= 1e-6 and len < best.len) then
+            best = { pts = cleaned, len = len, score = score, angle = angle,
+                straight = straight, shifted = false }
         end
     end
 
-    local points = {}
-    local function addPoint(p)
-        if not p then return end
-        local last = points[#points]
-        if last and last:distance(p) <= 0.5 then return end
-        points[#points + 1] = p
-    end
-    addPoint(vec3(finishPos.x, finishPos.y, finishPos.z))
-    if best then
-        for _, id in ipairs(best.nodes) do addPoint(nodePos(id)) end
+    local P = bestEdge.pos
+    if bestEdge.t > 0.02 and bestEdge.t < 0.98 then
+        local A, B = bestEdge.a, bestEdge.b
+        local pAB = shortestPath(A, B, A, B, 4000)
+        if pAB and #pAB >= 2 then
+            local pts = { P }
+            for _, id in ipairs(pAB) do pts[#pts + 1] = nodePos(id) end
+            pts[#pts + 1] = P
+            consider(pts)
+        end
+        local pBA = shortestPath(B, A, A, B, 4000)
+        if pBA and #pBA >= 2 then
+            local pts = { P }
+            for _, id in ipairs(pBA) do pts[#pts + 1] = nodePos(id) end
+            pts[#pts + 1] = P
+            consider(pts)
+        end
     else
-        -- No circuit in the graph (dead-end road): drive to a far node and
-        -- back, preferring a different road for the return leg.
-        local farId, farDist = nil, 0
-        for _, id in ipairs(ids) do
-            local p = nodePos(id)
-            local d = p and p:distance(finishPos) or 0
-            if d >= 180 and d <= 700 and d > farDist then farId, farDist = id, d end
-        end
-        if not farId then
-            for _, id in ipairs(ids) do
-                if id ~= startId then
-                    local p = nodePos(id)
-                    local d = p and p:distance(finishPos) or 0
-                    if d > farDist then farId, farDist = id, d end
-                end
-            end
-        end
-        if farId then
-            local outPath = shortestPath(startId, farId, nil, nil, 3000)
-            if outPath then
-                for i = 2, #outPath do addPoint(nodePos(outPath[i])) end
-                local backPath = shortestPath(farId, startId, nil, nil, 3000)
-                if backPath and #backPath >= 2 then
-                    for i = 2, #backPath do addPoint(nodePos(backPath[i])) end
-                else
-                    for i = #outPath - 1, 1, -1 do addPoint(nodePos(outPath[i])) end
-                end
+        local startNode = (bestEdge.t <= 0.02) and bestEdge.a or bestEdge.b
+        for _, e in ipairs(adj[startNode] or {}) do
+            local path = shortestPath(e.id, startNode, startNode, e.id, 4000)
+            if path and #path >= 2 then
+                local pts = { P }
+                for _, id in ipairs(path) do pts[#pts + 1] = nodePos(id) end
+                pts[#pts + 1] = P
+                consider(pts)
             end
         end
     end
-    addPoint(vec3(finishPos.x, finishPos.y, finishPos.z))
-    if #points < 3 then return syntheticLoop() end
+    if not best then return nil end
 
-    local route, total = {}, 0
-    for i = 1, #points do
-        if i > 1 then total = total + points[i]:distance(points[i - 1]) end
-        route[i] = { pos = points[i], dist = total }
+    -- If the line sits on a corner, try shifting start/finish 50..100 m along
+    -- the loop to the nearest straight where approach and departure align.
+    if best.angle > 20 or best.straight < 50 then
+        local shiftedBest = nil
+        for _, off in ipairs({ 50, -50, 75, -75, 100, -100 }) do
+            local cut = M._ringCutClosed(best.pts, off)
+            if cut and #cut >= 4 then
+                local len = M._ringLength(cut)
+                if len >= 600 and len <= 2000 and M._ringGeometryValid(cut) then
+                    local angle, straight, hairpin = M._ringStartMetrics(cut)
+                    if angle <= 20 and straight >= 60 and not hairpin then
+                        if not shiftedBest or math.abs(off) < math.abs(shiftedBest.off) then
+                            shiftedBest = { pts = cut, len = len, angle = angle,
+                                straight = straight, off = off }
+                        end
+                    end
+                end
+            end
+        end
+        if shiftedBest then
+            best.pts = shiftedBest.pts
+            best.len = shiftedBest.len
+            best.shifted = true
+        end
     end
-    if total < 50 then return syntheticLoop() end
+
+    local dense = M._refinePolyline(best.pts, 80)
+    if dense and #dense >= 4 and M._ringGeometryValid(dense) then
+        best.pts = dense
+    end
+    local route, total = {}, 0
+    for i = 1, #best.pts do
+        if i > 1 then total = total + best.pts[i]:distance(best.pts[i - 1]) end
+        route[i] = { pos = best.pts[i], dist = total }
+    end
+    if total < 600 or total > 2000 then return nil end
+    route.finishPos = best.pts[1]
+    route.shifted = best.shifted
+    route.startAngle = best.angle
+    route.startStraight = best.straight
     return route, total
 end
 
--- 3..6 checkpoints distributed along the closed loop; never at the start line.
+-- 3..8 checkpoints along the closed loop, never near the start/finish line.
 M._generateRingCheckpoints = function(route, routeLen)
     clearCheckpoints()
-    if not route or #route < 3 or not routeLen or routeLen <= 0 then return end
-    local cpCount = math.max(3, math.min(6, math.floor(routeLen / 160)))
-    for i = 1, cpCount do
-        local d = routeLen * (i / (cpCount + 1))
-        if d < 35 then d = 35 end
-        if d > routeLen - 35 then d = routeLen - 35 end
-        local p = pointAtDistance(route, d)
-        if p then checkpoints[#checkpoints + 1] = p end
+    if not route or #route < 3 or not routeLen or routeLen <= 0 then return 0 end
+    return M._placeCheckpoints(route, { kind = "ring", len = routeLen })
+end
+
+-- Finish plane: normal from the last 12 m of the route, forward half-plane
+-- only, half-width 13 m, |dz| <= 4.5 m. Ring laps additionally require the
+-- route progress to be near the end of the current lap.
+M._setFinishNormal = function(route, finishPos)
+    racePath.finishNormal = nil
+    racePath.finishHalfWidth = 13
+    racePath.finishDz = 4.5
+    if not route or #route < 2 or not finishPos then return nil end
+    local len = route[#route].dist or racePath.len or 0
+    if len <= 1 then return nil end
+    local prev = pointAtDistance(route, math.max(0, len - 12))
+    if not prev then return nil end
+    local dx, dy = finishPos.x - prev.x, finishPos.y - prev.y
+    local last = route[#route].pos
+    if last and last:distance(finishPos) > 8 then
+        dx, dy = last.x - prev.x, last.y - prev.y
     end
-    currentCpIdx = 1
+    local l = math.sqrt(dx * dx + dy * dy)
+    if l < 0.5 then return nil end
+    local n = vec3(dx / l, dy / l, 0)
+    racePath.finishNormal = n
+    return n
+end
+
+M._finishCrossed = function(pos, requireProgress)
+    if not pos or not finishPos then return false end
+    local n = racePath.finishNormal
+    if not n then return pos:distance(finishPos) <= (finishRadius or 15) end
+    local dx, dy, dz = pos.x - finishPos.x, pos.y - finishPos.y, pos.z - finishPos.z
+    local along = dx * n.x + dy * n.y
+    if along < 0 then return false end
+    local lateral = math.abs(dx * n.y - dy * n.x)
+    if lateral > (racePath.finishHalfWidth or 13) then return false end
+    if math.abs(dz) > (racePath.finishDz or 4.5) then return false end
+    if requireProgress then
+        local at = racePath.lastAt
+        if at == nil then return false end
+        if at < (racePath.len or 0) - 55 then return false end
+    end
+    return true
+end
+
+M._finishZone = function(pos)
+    if not pos or not finishPos then return false end
+    return pos:distance(finishPos) <= math.max(finishRadius or 15, 20) + 15
+end
+
+-- Last 60-100 m before the finish: no local turn above 25 degrees and the
+-- overall direction over the last ~70 m matches the final 10 m within 22.
+M._finishApproachStraight = function(route, len, fPos)
+    if not route or #route < 2 or not len or len < 100 or not fPos then return false end
+    local worst = 0
+    for d = len - 80, len, 10 do
+        local ang = routeTurnAngleDeg(route, math.max(0, d), 15)
+        if ang > worst then worst = ang end
+    end
+    if worst > 25 then return false end
+    local p1 = pointAtDistance(route, len - 70)
+    local p2 = pointAtDistance(route, len - 40)
+    local p3 = pointAtDistance(route, len - 10)
+    if not p1 or not p2 or not p3 then return false end
+    local d1 = p2 - p1
+    local d2 = fPos - p3
+    d1.z, d2.z = 0, 0
+    if d1:length() < 2 or d2:length() < 2 then return false end
+    d1:normalize()
+    d2:normalize()
+    local dot = math.max(-1, math.min(1, d1:dot(d2)))
+    return math.deg(math.acos(dot)) <= 22
+end
+
+-- Straight runoff after a finish along the road graph, in the finish
+-- direction (within 25 degrees of the normal). Returns nil when the map has
+-- no usable road graph (caller skips the check), otherwise meters achieved.
+M._runoffLength = function(fPos, normal, maxDist)
+    if not fPos or not normal then return nil end
+    maxDist = maxDist or 150
+    local nodes = nil
+    pcall(function()
+        local md = map and map.getMap and map:getMap()
+        if md then nodes = md.nodes end
+    end)
+    if not nodes or next(nodes) == nil then return nil end
+    local cg = M._blockedGraph and M._blockedGraph() or nil
+    local function posOf(id)
+        local n = nodes[id]
+        if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
+        return nil
+    end
+    local maxDot = math.cos(math.rad(25))
+    local function walk(nodeId, prevId, startTotal)
+        local total = startTotal
+        local curId, prev = nodeId, prevId
+        local curNode, curPos = nodes[nodeId], posOf(nodeId)
+        local steps = 0
+        while curNode and curNode.links and total < maxDist and steps < 160 do
+            steps = steps + 1
+            local bestNb, bestDot, bestPos = nil, nil, nil
+            for linkId, link in pairs(curNode.links) do
+                if linkId ~= prev and link and (tonumber(link.drivability) or 0) >= 0.35
+                    and M._isOpenRoadLink(link, curId, linkId, cg) then
+                    local tp = posOf(linkId)
+                    if tp then
+                        local vx, vy = tp.x - curPos.x, tp.y - curPos.y
+                        local l = math.sqrt(vx * vx + vy * vy)
+                        if l > 0.5 then
+                            local dot = (vx * normal.x + vy * normal.y) / l
+                            if dot >= maxDot then
+                                local lx, ly = tp.x - fPos.x, tp.y - fPos.y
+                                local lateral = math.abs(lx * normal.y - ly * normal.x)
+                                if lateral <= 15 and (not bestDot or dot > bestDot) then
+                                    bestDot, bestNb, bestPos = dot, linkId, tp
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if not bestNb then break end
+            total = total + curPos:distance(bestPos)
+            prev, curId, curNode, curPos = curId, bestNb, nodes[bestNb], bestPos
+        end
+        return total
+    end
+    -- Start from every road edge near the finish (not only graph nodes, since
+    -- nodes on highways can be far apart) and follow the road along the finish
+    -- normal, allowing gentle curves up to 25 degrees and 15 m lateral drift.
+    local bestRun = 0
+    for id, node in pairs(nodes) do
+        if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
+            local a = posOf(id)
+            for linkId, link in pairs(node.links) do
+                if tostring(id) < tostring(linkId)
+                    and link and (tonumber(link.drivability) or 0) >= 0.35
+                    and M._isOpenRoadLink(link, id, linkId, cg) then
+                    local b = posOf(linkId)
+                    if b then
+                        local vx, vy = b.x - a.x, b.y - a.y
+                        local l2 = vx * vx + vy * vy
+                        if l2 > 1e-6 then
+                            local t = ((fPos.x - a.x) * vx + (fPos.y - a.y) * vy) / l2
+                            local tc = math.max(0, math.min(1, t))
+                            local qx, qy = a.x + vx * tc, a.y + vy * tc
+                            local qz = a.z + (b.z - a.z) * tc
+                            local hx, hy = fPos.x - qx, fPos.y - qy
+                            local hd = math.sqrt(hx * hx + hy * hy)
+                            if hd <= 30 and math.abs(qz - fPos.z) <= 8 then
+                                local segLen = a:distance(b)
+                                local hlen = math.sqrt(l2)
+                                local dirx, diry = vx / hlen, vy / hlen
+                                local dotFwd = dirx * normal.x + diry * normal.y
+                                if dotFwd >= maxDot then
+                                    local leg = (1 - tc) * segLen + hd
+                                    local run = walk(linkId, id, leg)
+                                    if run > bestRun then bestRun = run end
+                                end
+                                if -dotFwd >= maxDot then
+                                    local leg = tc * segLen + hd
+                                    local run = walk(id, linkId, leg)
+                                    if run > bestRun then bestRun = run end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestRun
+end
+
+M._checkpointHit = function(idx, pos, progressOverride)
+    local cpPos = checkpoints[idx]
+    if not cpPos or not pos then return false end
+    local meta = M._cpMeta and M._cpMeta[idx]
+    if not meta then return pos:distance(cpPos) <= 30 end
+    local dx, dy, dz = pos.x - meta.pos.x, pos.y - meta.pos.y, pos.z - meta.pos.z
+    local r = meta.radius or 18
+    if dx * dx + dy * dy > r * r then return false end
+    if math.abs(dz) > 6 then return false end
+    local dir = meta.dir
+    if dir and (dx * dir.x + dy * dir.y) < -2 then return false end
+    local at = progressOverride
+    if at == nil then at = racePath.lastAt end
+    if at ~= nil and meta.routeDist then
+        if math.abs(at - meta.routeDist) > 60 then return false end
+    end
+    return true
 end
 
 local function updateActiveGpsTarget()
@@ -4019,26 +4583,34 @@ M._botSpawn = function(model, cfg, pos, dir)
     return veh
 end
 
--- Grid slot for bot n: two columns behind the start line, rows 11 m apart, so
--- the bots never overlap the player's car or each other.
-M._botGridSlot = function(n)
-    local row = math.floor((n + 1) / 2)
-    local lateral = ((n % 2) == 1) and -7 or 7
-    return lateral, 9 + (row - 1) * 11
+-- Grid slot for bot n: same layout as players (two columns, configured row
+-- gap), starting after six player slots so bots never overlap the human grid.
+M._botGridSlot = function(n, opts)
+    opts = opts or (racePath and racePath.grid) or {}
+    local slot = 6 + math.max(1, tonumber(n) or 1) - 1
+    return M._gridSlot(slot, opts)
 end
 
 M._botGridPos = function(n)
     local start = racePath and racePath.startPos
     if not start then return nil end
-    local veh = be and be:getPlayerVehicle(0)
-    local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
-    local flat = vec3(dir.x, dir.y, 0)
-    if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
-    flat = flat:normalized()
-    local side = vec3(-flat.y, flat.x, 0)
+    local dir = nil
+    local route = racePath and racePath.route
+    if route and #route >= 2 then
+        local seg = route[2].pos - route[1].pos
+        seg.z = 0
+        if seg:length() > 0.5 then dir = seg:normalized() end
+    end
+    if not dir then
+        local veh = be and be:getPlayerVehicle(0)
+        local d = veh and veh:getDirectionVector() or vec3(0, 1, 0)
+        dir = vec3(d.x, d.y, 0)
+        if dir:length() < 0.1 then dir = vec3(0, 1, 0) end
+        dir = dir:normalized()
+    end
     local lateral, back = M._botGridSlot(n)
-    return vec3(start.x + side.x * lateral - flat.x * back,
-        start.y + side.y * lateral - flat.y * back, start.z + 0.8)
+    local p = M._gridPoint(start, dir, lateral, back)
+    return vec3(p.x, p.y, p.z + 0.8)
 end
 
 -- Drive the bot along the route from a waypoint index. `script` takes positions
@@ -4282,18 +4854,22 @@ end
 -- countdown instead of standing wherever they were added.
 M._botToGrid = function()
     local n = 0
+    local start = racePath and racePath.startPos
+    if not start then return end
+    local veh = be and be:getPlayerVehicle(0)
+    local d = veh and veh:getDirectionVector() or vec3(0, 1, 0)
+    local flat = vec3(d.x, d.y, 0)
+    if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
+    flat = flat:normalized()
     for _, bot in pairs(M._bots.mine) do
         n = n + 1
-        local slot = M._botGridPos(n)
-        if slot then
-            local veh = be and be:getPlayerVehicle(0)
-            local dir = veh and veh:getDirectionVector() or vec3(0, 1, 0)
-            local flat = vec3(dir.x, dir.y, 0)
-            if flat:length() < 0.1 then flat = vec3(0, 1, 0) end
-            local rot = quatFromDir(flat:normalized())
+        local lateral, back = M._botGridSlot(n)
+        local p, tangent = M._gridPoint(start, flat, lateral, back)
+        if p then
+            local rot = quatFromDir(tangent or flat)
             M._botTeleportPing()
             pcall(function()
-                bot:setPositionRotation(slot.x, slot.y, slot.z, rot.x, rot.y, rot.z, rot.w)
+                bot:setPositionRotation(p.x, p.y, p.z + 0.8, rot.x, rot.y, rot.z, rot.w)
                 bot:queueLuaCommand("controller.setFreeze(1)")
             end)
         end
@@ -4714,11 +5290,18 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                 local hasDrivable = false
                 local hasDirt = false
                 local hasAsphalt = false
+                local rawDirt = false
+                local rawAsphalt = false
                 local neighborPos = nil
                 for linkId, link in pairs(node.links) do
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, nodeId, linkId, cg) then
                         hasDrivable = true
+                        -- Actual surface is kept separately for rally replies
+                        -- (fallback roads may not be filtered by choice), while
+                        -- dirt/asphalt below stay preference-filtered so normal
+                        -- picker labels do not change.
+                        if driv <= 0.75 then rawDirt = true else rawAsphalt = true end
                         local isDirt = preferDirt and driv <= 0.75
                         local isAsphalt = preferAsphalt and driv > 0.75
                         if isDirt then hasDirt = true end
@@ -4736,7 +5319,8 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                     local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                     local d = pos:distance(origin)
                     local item = { pos = pos, dist = d, neighbor = neighborPos,
-                        dirt = hasDirt, asphalt = hasAsphalt }
+                        dirt = hasDirt, asphalt = hasAsphalt,
+                        rawDirt = rawDirt, rawAsphalt = rawAsphalt }
                     anyRoad[#anyRoad + 1] = item
                     if d >= minDist and d <= maxDist then
                         candidates[#candidates + 1] = item
@@ -4902,6 +5486,84 @@ function M._nearRoad(grid, cs, pos, maxDist, maxDz)
         end
     end
     return false
+end
+
+-- Segment spatial hash for grid slot checks: a slot must lie on a road edge
+-- (not merely near a graph node, because road nodes can be 50 m apart).
+M._buildRoadSegGrid = function(cellSize)
+    local grid, cs = {}, cellSize or 64
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then return end
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        local nodes = mapData.nodes
+        for id, node in pairs(nodes) do
+            if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
+                for linkId, link in pairs(node.links) do
+                    if tostring(id) < tostring(linkId)
+                        and (tonumber(link and link.drivability) or 0) >= 0.05
+                        and M._isOpenRoadLink(link, id, linkId, cg) then
+                        local nb = nodes[linkId]
+                        if nb and nb.pos then
+                            local seg = { ax = node.pos.x, ay = node.pos.y, az = node.pos.z,
+                                bx = nb.pos.x, by = nb.pos.y, bz = nb.pos.z }
+                            local gx0 = math.floor(math.min(seg.ax, seg.bx) / cs)
+                            local gx1 = math.floor(math.max(seg.ax, seg.bx) / cs)
+                            local gy0 = math.floor(math.min(seg.ay, seg.by) / cs)
+                            local gy1 = math.floor(math.max(seg.ay, seg.by) / cs)
+                            for gx = gx0, gx1 do
+                                for gy = gy0, gy1 do
+                                    local key = string.format("%d|%d", gx, gy)
+                                    local list = grid[key]
+                                    if not list then list = {}; grid[key] = list end
+                                    list[#list + 1] = seg
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    return grid, cs
+end
+
+M._roadProbe = function(grid, cs, pos, maxDist, maxDz)
+    if not grid or not next(grid) or not pos then return nil end
+    local radius = maxDist or 12
+    local dzLimit = maxDz or 6
+    local cx, cy = math.floor(pos.x / cs), math.floor(pos.y / cs)
+    local cellR = math.ceil(radius / cs)
+    local best, bestD = nil, math.huge
+    local seen = {}
+    for gx = cx - cellR, cx + cellR do
+        for gy = cy - cellR, cy + cellR do
+            local list = grid[string.format("%d|%d", gx, gy)]
+            if list then
+                for _, seg in ipairs(list) do
+                    if not seen[seg] then
+                        seen[seg] = true
+                        local vx, vy = seg.bx - seg.ax, seg.by - seg.ay
+                        local l2 = vx * vx + vy * vy
+                        local t = 0
+                        if l2 > 1e-6 then
+                            t = ((pos.x - seg.ax) * vx + (pos.y - seg.ay) * vy) / l2
+                            if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                        end
+                        local qx = seg.ax + vx * t
+                        local qy = seg.ay + vy * t
+                        local qz = seg.az + (seg.bz - seg.az) * t
+                        local d = math.sqrt((pos.x - qx) ^ 2 + (pos.y - qy) ^ 2)
+                        if d <= radius and math.abs(qz - pos.z) <= dzLimit and d < bestD then
+                            bestD = d
+                            best = { x = qx, y = qy, z = qz, dist = d }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
 end
 
 -- Closest drivable road node to `pos`, or nil when the map exposes no roads.
@@ -5140,23 +5802,50 @@ local function onPickRandomFinish(rawData)
             tostring(mode), src, #pois, poiNote, #roads, roadNote)
 
         if pick then
+            local actualSurface = nil
+            local gotDirt = pick.rawDirt or pick.dirt
+            local gotAsphalt = pick.rawAsphalt or pick.asphalt
+            if kind == "road" and surfaceWanted then
+                if wantDirt and gotDirt then actualSurface = "gravel"
+                elseif wantAsphalt and gotAsphalt then actualSurface = "asphalt"
+                elseif gotAsphalt and not gotDirt then actualSurface = "asphalt"
+                elseif gotDirt and not gotAsphalt then actualSurface = "gravel"
+                elseif gotAsphalt then actualSurface = "asphalt"
+                elseif gotDirt then actualSurface = "gravel"
+                end
+            end
+            local desiredSurface = wantDirt and "gravel" or (wantAsphalt and "asphalt" or nil)
+            if surfaceWanted and actualSurface and actualSurface ~= desiredSurface then
+                -- The requested surface is missing: tell the server the actual
+                -- surface (it re-syncs rally_surface and car configs) instead of
+                -- silently leaving a gravel config on asphalt or vice versa.
+                detail = detail .. string.format(", surface wanted=%s got=%s",
+                    tostring(desiredSurface), actualSurface)
+                M._pickDiag("rally", "surface mismatch", #pois + #roads, detail)
+                showToast(L("Покрытие не совпало", "Surface mismatch"),
+                    string.format(L("Нужно %s, найдено %s — конфиг подстроен под дорогу.",
+                        "Wanted %s, found %s — car config follows the road."),
+                        tostring(desiredSurface), actualSurface), "warning", 4)
+            elseif surfaceWanted and kind == "road" and not actualSurface then
+                detail = detail .. ", surface wanted=" .. tostring(desiredSurface) .. " got=unknown"
+                M._pickDiag("rally", "surface unknown", #pois + #roads, detail)
+            end
             local label
             if kind == "poi" then
                 label = "место: " .. tostring(pick.label) .. " (~" .. math.floor(pick.dist or 0) .. "м)"
             elseif pick.fallback then
                 label = "ближайший узел (~" .. math.floor(pick.dist or 0) .. "м)"
-            elseif pick.dirt then
+            elseif actualSurface == "gravel" then
                 label = "проселочная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
-            elseif pick.asphalt then
+            elseif actualSurface == "asphalt" then
                 label = "асфальтовая дорога (~" .. math.floor(pick.dist or 0) .. "м)"
             else
                 label = "случайная дорога (~" .. math.floor(pick.dist or 0) .. "м)"
             end
             local payload = string.format("%.2f|%.2f|%.2f|%s",
                 pick.pos.x, pick.pos.y, pick.pos.z, label)
-            if kind == "road" then
-                if pick.asphalt then payload = payload .. "|asphalt"
-                elseif pick.dirt then payload = payload .. "|gravel" end
+            if kind == "road" and actualSurface then
+                payload = payload .. "|" .. actualSurface
             end
             reply(payload, "picked " .. tostring(kind), #pois + #roads, detail)
             return
@@ -5264,6 +5953,14 @@ local function onPickRandomStart(rawData)
 
         local detail = string.format("origin=%s, anchor=%s, roads=%d (%s)",
             src, anchor, #roads, note)
+        if surfaceWanted and pick and kind == "road" then
+            local okSurface = (wantDirt and pick.dirt) or (wantAsphalt and pick.asphalt)
+            if not okSurface then
+                detail = detail .. ", rally surface mismatch (wanted "
+                    .. (wantDirt and "gravel" or "asphalt") .. ")"
+                M._pickDiag("start", "rally surface mismatch", #roads, detail)
+            end
+        end
 
         if pick then
             local dir = fPos - pick.pos
@@ -5291,8 +5988,14 @@ local function onPickRandomStart(rawData)
     end
 end
 
--- Drag picker: find a straight drivable road stretch and return the start and
--- finish points exactly 1/4 mile apart plus the start direction.
+-- Drag picker: strict straight-road search.
+--   A: lateral <= 3 m, every segment <= 3 deg off the chord, |dz| <= 1%,
+--      runoff >= 150 m, asphalt (drivability >= 0.75).
+--   B: lateral <= 6 m, every segment <= 5 deg, |dz| <= 2%, runoff >= 100 m,
+--      drivability >= 0.35.
+-- Also requires a ~20 m straight before the start (for the grid) and runoff
+-- after the finish within 7 deg and 6 m laterally. Quarter mile first, then
+-- 1/8 mile (201.168 m) with the same criteria; otherwise NONE (drag cancelled).
 M.ke_pick_drag = function(rawData)
     M._pickState.seq = (M._pickState.seq or 0) + 1
     local answered = false
@@ -5327,18 +6030,20 @@ M.ke_pick_drag = function(rawData)
             reply("NONE", "no road graph", 0)
             return
         end
+        table.sort(nodeIds, function(a, b) return tostring(a) < tostring(b) end)
 
         local function posOf(id)
             local n = nodes[id]
             if not n or not n.pos then return nil end
             return vec3(n.pos.x, n.pos.y, n.pos.z)
         end
-
-        local target = 402.336 -- 1/4 mile in meters
-        local adj = {}
+        local function flatLen(x, y) return math.sqrt(x * x + y * y) end
+        local COS8 = math.cos(math.rad(8))
+        local COS12 = math.cos(math.rad(12))
+        local COS7 = math.cos(math.rad(7))
 
         local function buildAdj(minDriv)
-            adj = {}
+            local adj = {}
             for _, id in ipairs(nodeIds) do
                 local node = nodes[id]
                 local list = {}
@@ -5349,45 +6054,116 @@ M.ke_pick_drag = function(rawData)
                         if nbPos then list[#list + 1] = { id = nbId, pos = nbPos, driv = driv } end
                     end
                 end
+                table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
                 adj[id] = list
             end
+            return adj
         end
 
-        local function evaluateWalk(startPos, pathPts)
-            local acc = 0
-            local finishPos = nil
+        -- Straight road extension behind the start node in the -direction of
+        -- the first edge: at least 20 m so the grid fits behind the line.
+        local function preStartStraight(adj, sid, firstId, ux, uy)
+            local curId, prevId = sid, firstId
+            local curPos = posOf(sid)
+            local total, steps = 0, 0
+            while total < 20 and steps < 12 do
+                steps = steps + 1
+                local best, bestDot = nil, COS8
+                for _, nb in ipairs(adj[curId] or {}) do
+                    if nb.id ~= prevId then
+                        local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
+                        local l = flatLen(vx, vy)
+                        if l > 0.5 then
+                            local dot = -(vx * ux + vy * uy) / l
+                            if dot >= bestDot then bestDot, best = dot, nb end
+                        end
+                    end
+                end
+                if not best then break end
+                local vx, vy = best.pos.x - curPos.x, best.pos.y - curPos.y
+                local l = flatLen(vx, vy)
+                local px, py = best.pos.x - posOf(sid).x, best.pos.y - posOf(sid).y
+                local lateral = math.abs(px * uy - py * ux)
+                if lateral > 6 then break end
+                total = total + l
+                prevId, curId, curPos = curId, best.id, best.pos
+            end
+            return total
+        end
+
+        local function evaluate(startPos, pathPts, target, tier, minRunoff)
+            local acc, finishPos = 0, nil
             local checked = { startPos }
+            local after = {}
             for i = 2, #pathPts do
                 local a, b = pathPts[i - 1], pathPts[i]
                 local seg = a:distance(b)
-                if seg > 0.001 and acc + seg >= target then
-                    local t = (target - acc) / seg
-                    finishPos = vec3(a.x + (b.x - a.x) * t,
-                        a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
-                    checked[#checked + 1] = finishPos
-                    break
+                if not finishPos then
+                    if seg > 0.001 and acc + seg >= target then
+                        local t = (target - acc) / seg
+                        finishPos = vec3(a.x + (b.x - a.x) * t,
+                            a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+                        checked[#checked + 1] = finishPos
+                        after[1] = finishPos
+                        after[2] = b
+                    else
+                        checked[#checked + 1] = b
+                    end
+                else
+                    after[#after + 1] = b
                 end
                 acc = acc + seg
-                checked[#checked + 1] = b
             end
             if not finishPos then return nil end
             local hx, hy = finishPos.x - startPos.x, finishPos.y - startPos.y
-            local hl = math.sqrt(hx * hx + hy * hy)
+            local hl = flatLen(hx, hy)
             if hl < 50 then return nil end
             local ux, uy = hx / hl, hy / hl
-            local maxLat = 0
+            local maxLat, maxDev = 0, 0
             for i = 2, #checked do
-                local p = checked[i]
-                local rx, ry = p.x - startPos.x, p.y - startPos.y
-                local lat = math.abs(rx * uy - ry * ux)
+                local a, b = checked[i - 1], checked[i]
+                local px, py = b.x - startPos.x, b.y - startPos.y
+                local lat = math.abs(px * uy - py * ux)
                 if lat > maxLat then maxLat = lat end
+                local sx, sy = b.x - a.x, b.y - a.y
+                local sl = flatLen(sx, sy)
+                if sl > 0.5 then
+                    local dot = math.max(-1, math.min(1, (sx * ux + sy * uy) / sl))
+                    local dev = math.deg(math.acos(dot))
+                    if dev > maxDev then maxDev = dev end
+                end
             end
-            return { startPos = startPos, finishPos = finishPos, ux = ux, uy = uy,
-                lat = maxLat, score = maxLat + math.abs(finishPos.z - startPos.z) * 0.5 }
+            if maxLat > tier.lat + 0.05 or maxDev > tier.dev + 0.05 then return nil end
+            local dz = math.abs(finishPos.z - startPos.z)
+            if dz > target * tier.slope + 0.05 then return nil end
+            -- Runoff after the finish: while the road stays within 7 deg of
+            -- the drag direction and 6 m laterally.
+            local runoff = 0
+            for i = 2, #after do
+                local p = after[i]
+                local sx, sy = p.x - after[i - 1].x, p.y - after[i - 1].y
+                local sl = flatLen(sx, sy)
+                if sl > 0.01 then
+                    local dot = (sx * ux + sy * uy) / sl
+                    local dev = math.deg(math.acos(math.max(-1, math.min(1, dot))))
+                    local px, py = p.x - finishPos.x, p.y - finishPos.y
+                    local along = px * ux + py * uy
+                    local lat = math.abs(px * uy - py * ux)
+                    if dev > 7 or lat > 6 or along < 0 then break end
+                    if along > runoff then runoff = along end
+                end
+            end
+            if runoff < minRunoff then return nil end
+            local score = maxLat * 2 + maxDev * 4 + dz * 2 - math.min(runoff, 220) * 0.02
+            return {
+                startPos = startPos, finishPos = finishPos, ux = ux, uy = uy,
+                lat = maxLat, dev = maxDev, dz = dz, runoff = runoff,
+                score = score, target = target, tier = tier.name,
+            }
         end
 
-        local function search(minDriv, maxLatAllowed, minDotAllowed)
-            buildAdj(minDriv)
+        local function search(minDriv, tier, target, minRunoff)
+            local adj = buildAdj(minDriv)
             local seed = math.floor((os.time() or 0) + (os.clock() or 0) * 100000)
             seed = math.abs(seed) % 2147483647
             if seed < 1 then seed = 1 end
@@ -5406,52 +6182,58 @@ M.ke_pick_drag = function(rawData)
                 if startPos and startAdj then
                     for ai = 1, #startAdj do
                         local first = startAdj[ai]
-                        local sfx, sfy = first.pos.x - startPos.x, first.pos.y - startPos.y
-                        local sfl = math.sqrt(sfx * sfx + sfy * sfy)
-                        if sfl > 0.5 then
-                            local sux, suy = sfx / sfl, sfy / sfl
-                            local pathPts = { startPos, first.pos }
-                            local prevId, curId = sid, first.id
-                            local total = startPos:distance(first.pos)
-                            local steps = 0
-                            while total < target and steps < 200 do
-                                steps = steps + 1
-                                local curAdj = adj[curId]
-                                if not curAdj then break end
-                                local curPos = pathPts[#pathPts]
-                                local prevPos = pathPts[#pathPts - 1]
-                                local hx, hy = curPos.x - prevPos.x, curPos.y - prevPos.y
-                                local hl = math.sqrt(hx * hx + hy * hy)
-                                if hl < 0.01 then break end
-                                hx, hy = hx / hl, hy / hl
-                                local bestNb, bestDot = nil, -2
-                                for bi = 1, #curAdj do
-                                    local nb = curAdj[bi]
-                                    if nb.id ~= prevId then
-                                        local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
-                                        local vl = math.sqrt(vx * vx + vy * vy)
-                                        if vl > 0.5 then
-                                            local dot = (vx * hx + vy * hy) / vl
-                                            if dot > bestDot then bestDot, bestNb = dot, nb end
+                        local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
+                        local fl = flatLen(fdx, fdy)
+                        if fl > 0.5 then
+                            local ux, uy = fdx / fl, fdy / fl
+                            if preStartStraight(adj, sid, first.id, ux, uy) >= 20 then
+                                local pathPts = { startPos, first.pos }
+                                local prevId, curId = sid, first.id
+                                local total = startPos:distance(first.pos)
+                                local limit = target + 170
+                                local steps = 0
+                                while total < limit and steps < 260 do
+                                    steps = steps + 1
+                                    local curAdj = adj[curId]
+                                    if not curAdj then break end
+                                    local curPos = pathPts[#pathPts]
+                                    local prevPos = pathPts[#pathPts - 1]
+                                    local hx, hy = curPos.x - prevPos.x, curPos.y - prevPos.y
+                                    local hl = flatLen(hx, hy)
+                                    if hl < 0.01 then break end
+                                    hx, hy = hx / hl, hy / hl
+                                    local bestNb, bestDot = nil, COS12
+                                    for bi = 1, #curAdj do
+                                        local nb = curAdj[bi]
+                                        if nb.id ~= prevId then
+                                            local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
+                                            local vl = flatLen(vx, vy)
+                                            if vl > 0.5 then
+                                                local dot = (vx * hx + vy * hy) / vl
+                                                if dot >= bestDot then bestDot, bestNb = dot, nb end
+                                            end
                                         end
                                     end
+                                    if not bestNb then break end
+                                    local rx, ry = bestNb.pos.x - startPos.x, bestNb.pos.y - startPos.y
+                                    if math.abs(rx * uy - ry * ux) > 25 then break end
+                                    total = total + curPos:distance(bestNb.pos)
+                                    prevId, curId = curId, bestNb.id
+                                    pathPts[#pathPts + 1] = bestNb.pos
                                 end
-                                if not bestNb or bestDot < minDotAllowed then break end
-                                local rx, ry = bestNb.pos.x - startPos.x, bestNb.pos.y - startPos.y
-                                if math.abs(rx * suy - ry * sux) > maxLatAllowed then break end
-                                total = total + curPos:distance(bestNb.pos)
-                                prevId, curId = curId, bestNb.id
-                                pathPts[#pathPts + 1] = bestNb.pos
-                            end
-                            if total >= target then
-                                local cand = evaluateWalk(startPos, pathPts)
-                                if cand and cand.lat <= maxLatAllowed then
-                                    if not best or cand.score < best.score then best = cand end
-                                    if best.lat <= 1.5 then return best end
+                                if total >= target then
+                                    local cand = evaluate(startPos, pathPts, target, tier, minRunoff)
+                                    if cand and (not best or cand.score < best.score) then
+                                        best = cand
+                                    end
+                                    if best and best.lat <= 1.0 and best.dev <= 1.0
+                                        and best.runoff >= minRunoff + 40 then
+                                        return best
+                                    end
                                 end
+                                examined = examined + 1
+                                if examined > 5000 and best then return best end
                             end
-                            examined = examined + 1
-                            if examined > 3000 and best then return best end
                         end
                     end
                 end
@@ -5459,20 +6241,32 @@ M.ke_pick_drag = function(rawData)
             return best
         end
 
-        local best = search(0.75, 3.0, 0.995)
-        if not best then best = search(0.35, 6.0, 0.97) end
-        if not best then best = search(0.05, 12.0, 0.92) end
+        local tiers = {
+            { name = "A", minDriv = 0.75, lat = 3.0, dev = 3.0, slope = 0.01, runoff = 150 },
+            { name = "B", minDriv = 0.35, lat = 6.0, dev = 5.0, slope = 0.02, runoff = 100 },
+        }
+        local targets = { 402.336, 201.168 }
+        local best = nil
+        for _, target in ipairs(targets) do
+            for _, tier in ipairs(tiers) do
+                local cand = search(tier.minDriv, tier, target, tier.runoff)
+                if cand then best = cand; break end
+            end
+            if best then break end
+        end
         if not best then
             reply("NONE", "no straight road", #nodeIds)
             return
         end
-        local detail = string.format("lat=%.1f start=%.0f,%.0f,%.0f finish=%.0f,%.0f,%.0f",
-            best.lat, best.startPos.x, best.startPos.y, best.startPos.z,
+        local detail = string.format(
+            "tier=%s target=%.1f lat=%.1f dev=%.1f dz=%.1f runoff=%.0f start=%.0f,%.0f,%.0f finish=%.0f,%.0f,%.0f",
+            best.tier, best.target, best.lat, best.dev, best.dz, best.runoff,
+            best.startPos.x, best.startPos.y, best.startPos.z,
             best.finishPos.x, best.finishPos.y, best.finishPos.z)
-        reply(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f",
+        reply(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f|%.1f|%s",
             best.startPos.x, best.startPos.y, best.startPos.z,
             best.finishPos.x, best.finishPos.y, best.finishPos.z,
-            best.ux, best.uy), "picked straight road", #nodeIds, detail)
+            best.ux, best.uy, best.target, best.tier), "picked straight road", #nodeIds, detail)
     end)
 
     if not ok then
@@ -5480,6 +6274,79 @@ M.ke_pick_drag = function(rawData)
     elseif not answered then
         reply("NONE", "no decision", 0, "drag picker ended without a point")
     end
+end
+
+-- Grid slots: two columns behind the start line, first row 5.5 m back,
+-- 8 m row gap (11.5 m for long vehicles >5.5 m), lateral 2.2 m (2.5 m drag),
+-- one column on narrow roads. The bot uses the same layout and starts after
+-- six player slots, so it never overlaps a human grid slot.
+M._vehicleLength = function(veh)
+    local len = nil
+    pcall(function()
+        if veh and veh.getLength then len = tonumber(veh:getLength()) end
+        if not len and veh and veh.getDims then
+            local dims = veh:getDims()
+            if type(dims) == "table" then
+                len = tonumber(dims.y or dims[2] or dims.x or dims[1])
+            end
+        end
+    end)
+    return len
+end
+
+M._gridOptions = function(model, cfg, isDrag, veh, halfWidth)
+    local length = M._vehicleLength(veh)
+    local mc = (tostring(model or "") .. " " .. tostring(cfg or "")):lower()
+    local long = (length and length > 5.5) or (not length and (
+        mc:find("bus", 1, true) or mc:find("truck", 1, true) or mc:find("semi", 1, true)
+        or mc:find("dump", 1, true) or mc:find("box", 1, true) or mc:find("van", 1, true)
+        or mc:find("tanker", 1, true) or mc:find("trailer", 1, true)))
+    local lateral = isDrag and 2.5 or 2.2
+    local hw = tonumber(halfWidth) or 4.0
+    return {
+        gap = long and 11.5 or 8.0,
+        lateral = lateral,
+        firstRow = 5.5,
+        twoColumns = hw >= lateral + 1.4,
+        long = long and true or false,
+    }
+end
+
+M._gridSlot = function(slot, opts)
+    opts = opts or {}
+    local gap = opts.gap or 8.0
+    local lateral = opts.lateral or 2.2
+    local first = opts.firstRow or 5.5
+    local s = math.max(0, math.floor(tonumber(slot) or 0))
+    if opts.twoColumns == false then
+        return 0, first + s * gap
+    end
+    local row = math.floor(s / 2)
+    local side = ((s % 2) == 0) and -lateral or lateral
+    return side, first + row * gap
+end
+
+-- Grid point for a slot distance behind the start line. For a ring the rows
+-- follow the loop tail before the finish line; for sprint/drag they extend
+-- straight back from the start line.
+M._gridPoint = function(basePos, dir, lateral, back)
+    local p = vec3(basePos.x - dir.x * back, basePos.y - dir.y * back, basePos.z)
+    local tangent = dir
+    local route = racePath and racePath.route
+    if M._ringActive and route and #route >= 3 and (racePath.len or 0) > 0 then
+        local total = racePath.len
+        local at = math.max(0, total - back)
+        local q = pointAtDistance(route, at)
+        local q2 = pointAtDistance(route, math.max(0, at - 6))
+        if q then
+            p = vec3(q.x, q.y, q.z)
+            local t = q - q2
+            t.z = 0
+            if t:length() > 0.5 then tangent = t:normalized() end
+        end
+    end
+    local right = vec3(tangent.y, -tangent.x, 0)
+    return vec3(p.x + right.x * lateral, p.y + right.y * lateral, p.z), tangent
 end
 
 local function doTeleportToGrid(tp)
@@ -5495,23 +6362,51 @@ local function doTeleportToGrid(tp)
         dir = vec3(tp.dx, tp.dy, 0)
     end
     if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-    local right = vec3(dir.y, -dir.x, 0)
-
-    local row = math.floor(tp.slot / 2)
-    local side = ((tp.slot % 2) == 0) and -2.2 or 2.2
-    -- Every row sits behind the start line, never in front of it.
-    local targetPos = tp.pos + right * side - dir * (3.0 + row * 6.5)
+    local opts = tp.gridOpts or racePath.grid
+        or M._gridOptions(nil, nil, M._raceFormatKey == "drag", veh,
+            nearestRoadHalfWidth(tp.pos))
+    local lateral, back = M._gridSlot(tp.slot or 0, opts)
+    -- Road surface check: try the nominal slot, then the centre line, then
+    -- closer to the start line. A slot off the road is never left as is.
+    local roadGrid, roadCell = racePath.roadGrid, racePath.roadCell
+    local segGrid, segCell = racePath.roadSegGrid, racePath.roadSegCell
+    local tries = { { lateral, back } }
+    if lateral ~= 0 then tries[#tries + 1] = { 0, back } end
+    for k = 1, 3 do tries[#tries + 1] = { 0, math.max(0, back - 2 * k) } end
+    local targetPos, targetDir = nil, dir
+    for _, cand in ipairs(tries) do
+        local pos, tangent = M._gridPoint(tp.pos, dir, cand[1], cand[2])
+        targetDir = tangent or dir
+        local onRoad = true
+        if not (M._ringActive and racePath.route) then
+            if segGrid then
+                local probe = M._roadProbe(segGrid, segCell, pos, 12, 6)
+                if probe then
+                    pos = vec3(pos.x, pos.y, probe.z)
+                else
+                    onRoad = false
+                end
+            elseif roadGrid then
+                local np = M._nearestRoad(roadGrid, roadCell, pos, 18)
+                if np then pos = vec3(pos.x, pos.y, np.z) end
+                onRoad = M._nearRoad(roadGrid, roadCell, pos, 18, 10)
+            end
+        end
+        targetPos = pos
+        if onRoad then break end
+    end
+    targetPos = targetPos or tp.pos
 
     local ok = false
     if spawn and spawn.safeTeleport then
-        local rot = quatFromDir(dir, vec3(0, 0, 1))
+        local rot = quatFromDir(targetDir, vec3(0, 0, 1))
         local called = pcall(spawn.safeTeleport, veh, targetPos, rot, nil, nil, nil, nil, false)
         local pose = (called and spawn.takeLastSafeTeleportPose) and spawn.takeLastSafeTeleportPose(veh:getID()) or nil
         ok = pose ~= nil
     end
     if not ok then
         pcall(function()
-            local rot = quatFromDir(dir, vec3(0, 0, 1))
+            local rot = quatFromDir(targetDir, vec3(0, 0, 1))
             veh:setPositionRotation(targetPos.x, targetPos.y, targetPos.z + 0.8, rot.x, rot.y, rot.z, rot.w)
         end)
     end
@@ -6325,20 +7220,119 @@ local function onPrepare(rawData)
         end
         racePath.startPos = sp
         racePath.finishLockedAt = 0
+        racePath.roadGrid = roadGrid
+        racePath.roadCell = roadCell
+        racePath.roadSegGrid, racePath.roadSegCell = M._buildRoadSegGrid(64)
         -- Resolve the road route when the start grid or CP/powerup layout
         -- needs it: the first segment is the authoritative start heading.
         local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off" or mode == "race"
         local route, routeLen = nil, 0
         if ringMode then
-            route, routeLen = M._buildRingRoute(finishPos)
+            local ringRoute, ringLen = M._buildRingRoute(finishPos)
+            if not ringRoute then
+                -- No simple closed loop: never fake a ring with an out-and-back
+                -- or an off-road square. Tell the server and stop cleanly.
+                M._ringActive = false
+                checkpointsEnabled = false
+                if TriggerServerEvent then TriggerServerEvent("ke_ring_unavailable", "") end
+                showToast(L("Кольцо недоступно", "Ring unavailable"),
+                    L("На карте нет простой замкнутой петли 600–2000 м. Заезд отменяется.",
+                        "The map has no simple 600–2000 m closed loop. The race is cancelled."),
+                    "warning", 6)
+                M._pickDiag("ring", "no simple loop", 0)
+                hideRaceIntro()
+                clearMarkers()
+                return
+            end
+            route, routeLen = ringRoute, ringLen
+            if ringRoute.finishPos then
+                finishPos = ringRoute.finishPos
+                sp = finishPos
+                racePath.startPos = sp
+            end
+            if ringRoute.shifted then
+                showToast(L("Старт сдвинут на прямую", "Start moved to a straight"),
+                    L("Линия старта/финиша перенесена на 50–100 м вдоль петли.",
+                        "The start/finish line moved 50–100 m along the loop."), "info", 5)
+            end
         elseif needRoute then
             route, routeLen = buildRoutePath(sp, finishPos)
+        end
+        local fmtKey = M._raceFormatKey
+        if fmtKey == "sprint" or fmtKey == "heatfinal" then
+            local straight = sp:distance(finishPos)
+            local effective = (route and #route >= 2 and routeLen > 0) and routeLen or straight
+            local minLen = ((configPowerHp(model, chosenCfg) or 0) >= 500) and 500 or 400
+            if effective < minLen then
+                if TriggerServerEvent then
+                    TriggerServerEvent("ke_sprint_unavailable", string.format("%.0f|%d", effective, minLen))
+                end
+                showToast(L("Спринт отменён", "Sprint cancelled"),
+                    string.format(L("Трасса короче минимальной длины: %.0f м (нужно %d м).",
+                        "Track is too short: %.0f m (need %d m)."), effective, minLen), "warning", 6)
+                M._pickDiag("sprint", "track too short", 0, string.format("%.0f<%d", effective, minLen))
+                hideRaceIntro()
+                clearMarkers()
+                return
+            end
+        elseif fmtKey == "rally" then
+            local why = nil
+            local straight = sp:distance(finishPos)
+            if not route or #route < 2 or routeLen <= 0 then
+                why = "no_route"
+            elseif routeLen < 1200 or routeLen > 6000 then
+                why = string.format("length %.0f", routeLen)
+            elseif straight < 50 or routeLen / math.max(1, straight) > 3 then
+                why = "detour"
+            elseif not M._finishApproachStraight(route, routeLen, finishPos) then
+                why = "finish_not_straight"
+            else
+                local lastP = pointAtDistance(route, routeLen)
+                local prevP = pointAtDistance(route, math.max(0, routeLen - 15))
+                local a = pointAtDistance(route, math.max(0, routeLen - 30))
+                local b = pointAtDistance(route, math.max(0, routeLen - 15))
+                if not lastP or not prevP or (lastP - prevP):length() < 0.5 then
+                    why = "finish_direction"
+                else
+                    local dxn, dyn = lastP.x - prevP.x, lastP.y - prevP.y
+                    local nl = math.sqrt(dxn * dxn + dyn * dyn)
+                    local nrm = vec3(dxn / nl, dyn / nl, 0)
+                    local run = M._runoffLength(lastP, nrm, 150)
+                    if run and run < 80 then why = string.format("runoff %.0f", run) end
+                    if not why and a and b and lastP
+                        and math.abs(lastP.z - 2 * b.z + a.z) > 3 then
+                        why = "crest"
+                    end
+                end
+            end
+            if why then
+                if TriggerServerEvent then TriggerServerEvent("ke_rally_unavailable", tostring(why)) end
+                showToast(L("Ралли отменено", "Rally cancelled"),
+                    L("Этап не прошёл проверку длины/финиша/покрытия: ",
+                        "Stage failed length/finish/surface check: ") .. tostring(why),
+                    "warning", 6)
+                M._pickDiag("rally", "stage rejected", 0, tostring(why))
+                hideRaceIntro()
+                clearMarkers()
+                return
+            end
+            local targetLo = (M._rallySurface == "asphalt") and 2000 or 1500
+            local targetHi = (M._rallySurface == "asphalt") and 5000 or 4000
+            if routeLen < targetLo or routeLen > targetHi then
+                showToast(L("Длина ралли вне цели", "Rally length outside target"),
+                    string.format(L("%.0f м: цель %d–%d м.", "%.0f m: target %d–%d m."),
+                        routeLen, targetLo, targetHi), "warning", 5)
+            end
         end
         racePath.route = route
         racePath.len = routeLen or 0
         racePath.lastAt = nil
         racePath.lastPos = nil
+        racePath.startAt = nil
+        M._setFinishNormal(route, finishPos)
         M._routeIdx = 2
+        racePath.grid = M._gridOptions(model, chosenCfg, M._raceFormatKey == "drag",
+            be and be:getPlayerVehicle(0), nearestRoadHalfWidth(sp))
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
         if hasStart then
             pendingTeleport = {
@@ -6347,6 +7341,7 @@ local function onPrepare(rawData)
                 dy = dy,
                 slot = slot,
                 routeDir = startDir,
+                gridOpts = racePath.grid,
             }
             teleportTimer = 1.2
             teleportElapsed = 0
@@ -7512,8 +8507,7 @@ function M.onUpdate(dt)
         M._ringCooldown = math.max(0, M._ringCooldown - dt)
     end
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
-        local cpPos = checkpoints[currentCpIdx]
-        if cpPos and pos:distance(cpPos) <= 30 then
+        if M._checkpointHit(currentCpIdx, pos) then
             playEventSound("powerup")
             showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), string.format("Passed %d of %d", currentCpIdx, #checkpoints)), "info", 3)
             local passedCpIdx = currentCpIdx
@@ -7532,7 +8526,7 @@ function M.onUpdate(dt)
         -- Ring: start and finish are the same point. A lap counts only after
         -- every checkpoint of the current lap; while checkpoints remain the
         -- start/finish zone is simply ignored (no locked toast or cut report).
-        if currentCpIdx > #checkpoints and pos:distance(finishPos) <= finishRadius
+        if currentCpIdx > #checkpoints and M._finishCrossed(pos, true)
             and not localFinished and (M._ringCooldown or 0) <= 0 then
             local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
             local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
@@ -7589,7 +8583,7 @@ function M.onUpdate(dt)
             end
         end
     elseif checkpointsEnabled and currentCpIdx <= #checkpoints then
-        if pos:distance(finishPos) <= finishRadius and racePath.finishLockedAt <= 0 then
+        if M._finishZone(pos) and racePath.finishLockedAt <= 0 then
             racePath.finishLockedAt = 4
             -- The lock re-arms every 4 s while the driver sits in the finish
             -- zone; the toast itself is capped to once per 6 s.
@@ -7607,7 +8601,7 @@ function M.onUpdate(dt)
                 end
             end
         end
-    elseif pos:distance(finishPos) <= finishRadius then
+    elseif M._finishCrossed(pos, false) then
         -- One finish attempt = one ke_arrived and one freeze/result hand-off.
         if localFinished then return end
         clearMarkers()
@@ -8190,6 +9184,69 @@ M._resetAfterTeleport = function(protectSec)
     if M._ghostOwn then M._ghostOwn(5) end
 end
 
+-- Forward route tangent at (or nearest to) a point. `hintDist` selects the
+-- segment around that route distance, which resolves the ring start/finish
+-- ambiguity (route[1] and route[#] share coordinates: the start faces the
+-- outgoing first segment, not the incoming last one).
+M._routeTangentAt = function(pos, hintDist, fallbackDir)
+    local route = racePath and racePath.route or nil
+    local function flatDir(dx, dy)
+        local l = math.sqrt(dx * dx + dy * dy)
+        if l > 0.01 then return vec3(dx / l, dy / l, 0) end
+        return nil
+    end
+    if pos and route and #route >= 2 then
+        local bestI, bestScore = nil, math.huge
+        for i = 2, #route do
+            local a, b = route[i - 1], route[i]
+            if a and b and a.pos and b.pos then
+                local abx, aby = b.pos.x - a.pos.x, b.pos.y - a.pos.y
+                local l2 = abx * abx + aby * aby
+                local t = 0
+                if l2 > 1e-6 then
+                    t = ((pos.x - a.pos.x) * abx + (pos.y - a.pos.y) * aby) / l2
+                    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                end
+                local qx, qy = a.pos.x + abx * t, a.pos.y + aby * t
+                local d = math.sqrt((pos.x - qx) ^ 2 + (pos.y - qy) ^ 2)
+                if hintDist then
+                    local segA, segB = a.dist or 0, b.dist or 0
+                    if hintDist < segA - 0.5 then
+                        d = d + 200 + (segA - hintDist)
+                    elseif hintDist > segB + 0.5 then
+                        d = d + 200 + (hintDist - segB)
+                    end
+                end
+                if d < bestScore then bestScore, bestI = d, i end
+            end
+        end
+        if bestI then
+            local a, b = route[bestI - 1], route[bestI]
+            local dir = flatDir(b.pos.x - a.pos.x, b.pos.y - a.pos.y)
+            if not dir and route[bestI + 1] then
+                dir = flatDir(route[bestI + 1].pos.x - b.pos.x, route[bestI + 1].pos.y - b.pos.y)
+            end
+            if not dir and bestI > 2 then
+                dir = flatDir(b.pos.x - route[bestI - 2].pos.x, b.pos.y - route[bestI - 2].pos.y)
+            end
+            if dir then return dir end
+        end
+    end
+    if fallbackDir then
+        local dir = flatDir(fallbackDir.x, fallbackDir.y)
+        if dir then return dir end
+    end
+    local veh = be and be:getPlayerVehicle(0)
+    if veh and veh.getDirectionVector then
+        local ok, vd = pcall(function() return veh:getDirectionVector() end)
+        if ok and vd then
+            local dir = flatDir(vd.x or 0, vd.y or 0)
+            if dir then return dir end
+        end
+    end
+    return vec3(0, 1, 0)
+end
+
 function M.ke_repair_checkpoint()
     -- onVehicleEdited + onVehicleReset can both report the same repair. Ignore
     -- a duplicate within ~2 s so one repair never burns both start chances.
@@ -8211,7 +9268,9 @@ function M.ke_repair_checkpoint()
                 or (racePath.route and racePath.route[1] and racePath.route[1].pos)
                 or getOriginPos()
             local aim = checkpoints[1] or finishPos
-            local dir = aim and (aim - startPos) or vec3(0, 1, 0)
+            -- Course along the route's outgoing tangent at the start line, not
+            -- a chord from the start to the first checkpoint/finish.
+            local dir = M._routeTangentAt(startPos, 0, aim and (aim - startPos) or nil)
             dir.z = 0
             if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
             if startPos then
@@ -8238,7 +9297,18 @@ function M.ke_repair_checkpoint()
     end
     local cp = checkpoints[currentCpIdx - 1]
     local nextCp = checkpoints[currentCpIdx] or finishPos
-    local dir = nextCp and (nextCp - cp) or vec3(0, 1, 0)
+    -- The checkpoint stores the route tangent in its metadata; convert the
+    -- fallback direction only when the metadata/route is unavailable.
+    local meta = M._cpMeta and M._cpMeta[currentCpIdx - 1]
+    local dir = nil
+    if meta and meta.dir then
+        dir = vec3(meta.dir.x, meta.dir.y, 0)
+        if dir:length() < 0.01 then dir = nil else dir = dir:normalized() end
+    end
+    if not dir then
+        dir = M._routeTangentAt(cp, meta and meta.routeDist or nil,
+            nextCp and (nextCp - cp) or nil)
+    end
     dir.z = 0
     if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
     if veh then
@@ -8272,12 +9342,16 @@ M._performRecover = function()
     local route = racePath and racePath.route or nil
     local cps = checkpoints
     local anchor = nil
+    local anchorCpIdx, anchorIsStart = nil, false
     if checkpointsEnabled and currentCpIdx > 1 and cps and cps[currentCpIdx - 1] then
         anchor = cps[currentCpIdx - 1]
+        anchorCpIdx = currentCpIdx - 1
     elseif racePath and racePath.startPos then
         anchor = racePath.startPos
+        anchorIsStart = true
     elseif route and route[1] and route[1].pos then
         anchor = route[1].pos
+        anchorIsStart = true
     else
         anchor = getOriginPos()
     end
@@ -8291,9 +9365,10 @@ M._performRecover = function()
 
     local anchorDist = (anchor and pos:distance(anchor)) or 1e9
     local routePos, routeDir, routeDist = nil, nil, 1e9
+    local routeHintD = nil
     if route and #route >= 2 then
         local cur = math.max(2, math.min(#route, M._routeIdx or 2))
-        local bestD, bestI = 1e9, nil
+        local bestD, bestI, bestT = 1e9, nil, 0
         for i = 2, cur do
             local a, b = route[i - 1], route[i]
             local pa, pb = a and a.pos, b and b.pos
@@ -8310,6 +9385,7 @@ M._performRecover = function()
                 if d < bestD then
                     bestD = d
                     bestI = i
+                    bestT = t
                     routePos = closest
                 end
             end
@@ -8317,6 +9393,7 @@ M._performRecover = function()
         if routePos and bestI then
             routeDist = bestD
             local a, b = route[bestI - 1], route[bestI]
+            routeHintD = (a.dist or 0) + ((b.dist or 0) - (a.dist or 0)) * (bestT or 0)
             local dir = b.pos - a.pos
             dir.z = 0
             if dir:length() < 0.01 and route[bestI + 1] and route[bestI + 1].pos then
@@ -8327,8 +9404,7 @@ M._performRecover = function()
                 dir = aim - routePos
                 dir.z = 0
             end
-            if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-            routeDir = dir
+            routeDir = M._routeTangentAt(routePos, routeHintD, dir)
         end
     end
 
@@ -8338,9 +9414,27 @@ M._performRecover = function()
         targetDir = routeDir
     elseif anchor then
         targetPos = anchor
-        local dir = aim and (aim - anchor) or vec3(0, 1, 0)
-        dir.z = 0
-        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+        local fallback = aim and (aim - anchor) or nil
+        local dir = nil
+        if anchorCpIdx and M._cpMeta and M._cpMeta[anchorCpIdx] and M._cpMeta[anchorCpIdx].dir then
+            dir = vec3(M._cpMeta[anchorCpIdx].dir.x, M._cpMeta[anchorCpIdx].dir.y, 0)
+            if dir:length() < 0.01 then dir = nil else dir = dir:normalized() end
+        end
+        if not dir then
+            local hint = nil
+            if anchorCpIdx and M._cpMeta and M._cpMeta[anchorCpIdx] then
+                hint = M._cpMeta[anchorCpIdx].routeDist
+            elseif anchorIsStart then
+                hint = 0
+            end
+            dir = M._routeTangentAt(anchor, hint, fallback)
+        end
+        if not dir or dir:length() < 0.01 then
+            dir = vec3(0, 1, 0)
+        else
+            dir = vec3(dir.x, dir.y, 0)
+            if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
+        end
         targetDir = dir
     end
     if not targetPos then

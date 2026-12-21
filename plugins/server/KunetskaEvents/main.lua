@@ -2630,7 +2630,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
                 deadline = os.time() + 4,
             }
             MP.TriggerClientEvent(pid, "ke_pick_drag", "")
-            broadcast(T("Драг: ищу прямую дорогу на 1/4 мили...", "Drag: looking for a 1/4 mile straight road..."))
+            broadcast(T("Драг: ищу прямую дорогу на 1/4 или 1/8 мили...", "Drag: looking for a 1/4 or 1/8 mile straight road..."))
             return true
         elseif configuredFormat == "rally" then
             state.pending_start_race = nil
@@ -2745,17 +2745,21 @@ function ke_onSendDrag(playerID, data)
     end
     state.pending_drag = nil
     local raw = tostring(data or "")
-    local sx, sy, sz, fx, fy, fz, dx, dy = raw:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
+    local parts = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local sx, sy, sz, fx, fy, fz, dx, dy = parts[1], parts[2], parts[3],
+        parts[4], parts[5], parts[6], parts[7], parts[8]
     local sxN, syN, szN = finiteNum(sx, -1e6, 1e6), finiteNum(sy, -1e6, 1e6), finiteNum(sz, -1e6, 1e6)
     local fxN, fyN, fzN = finiteNum(fx, -1e6, 1e6), finiteNum(fy, -1e6, 1e6), finiteNum(fz, -1e6, 1e6)
     dx, dy = tonumber(dx), tonumber(dy)
-    if not (sxN and syN and szN and fxN and fyN and fzN) then
-        if state.finish then
-            broadcast(T("Прямая дорога для драга не найдена — старт с текущей точки финиша.", "No straight road for the drag found — starting from the current finish."))
-            launchRaceWithStart(pr.allow_repair, pr.radius, nil, false)
-        else
-            broadcast(T("Прямая дорога для драга не найдена — запуск отменён.", "No straight road for the drag found — launch cancelled."))
-        end
+    if raw == "NONE" or raw == ""
+        or not (sxN and syN and szN and fxN and fyN and fzN) then
+        -- No straight road (quarter or eighth mile): cancel the drag instead
+        -- of launching a sprint from an old finish point.
+        broadcast(T("Драг отменён: не найдена достаточно прямая дорога с выкатом.",
+            "Drag cancelled: no straight enough road with runoff was found."))
         return
     end
     if not dx or not dy or (dx == 0 and dy == 0) then
@@ -2763,13 +2767,26 @@ function ke_onSendDrag(playerID, data)
         local vlen = math.sqrt(vx * vx + vy * vy)
         if vlen > 0.01 then dx, dy = vx / vlen, vy / vlen else dx, dy = 0, 1 end
     end
+    -- Optional ninth field: actual distance picked (1/4 = 402.336 m, 1/8 =
+    -- 201.168 m). Older clients omit it and keep the quarter mile.
+    local dragDist = finiteNum(parts[9], 150, 500) or 402.336
     local r = math.max(1, math.min(1000, finiteNum(pr.radius) or finiteNum(state.finish_radius) or 15))
-    state.finish = { x = fxN, y = fyN, z = fzN, radius = r, label = T("драг: прямая 1/4 мили", "drag: 1/4 mile straight") }
+    local isEighth = dragDist < 300
+    local dragLabel = isEighth and T("драг: прямая 1/8 мили", "drag: 1/8 mile straight")
+        or T("драг: прямая 1/4 мили", "drag: 1/4 mile straight")
+    state.finish = { x = fxN, y = fyN, z = fzN, radius = r, label = dragLabel }
     state.finish_radius = r
     saveFinishPoint()
     writeStateJson()
-    broadcast(string.format(T("Драг: найдена прямая дорога на 1/4 мили (%.1f, %.1f, %.1f).", "Drag: found a 1/4 mile straight road (%.1f, %.1f, %.1f)."), fxN, fyN, fzN))
-    launchRaceWithStart(pr.allow_repair, pr.radius, { x = sxN, y = syN, z = szN, dx = dx, dy = dy, dist = 402 }, false)
+    if isEighth then
+        broadcast(string.format(T("Драг: найдена прямая дорога на 1/8 мили (%.1f, %.1f, %.1f).",
+            "Drag: found a 1/8 mile straight road (%.1f, %.1f, %.1f)."), fxN, fyN, fzN))
+    else
+        broadcast(string.format(T("Драг: найдена прямая дорога на 1/4 мили (%.1f, %.1f, %.1f).",
+            "Drag: found a 1/4 mile straight road (%.1f, %.1f, %.1f)."), fxN, fyN, fzN))
+    end
+    launchRaceWithStart(pr.allow_repair, pr.radius, { x = sxN, y = syN, z = szN, dx = dx, dy = dy,
+        dist = math.floor(dragDist + 0.5) }, false)
 end
 
 local function heatFinalBalanceOff()
@@ -3122,6 +3139,49 @@ local function stopRace(reason, reasonCode)
         broadcast(reason or T("Заезд завершён.", "The race is finished."))
     end
     writeStateJson()
+end
+
+-- Route builders reject impossible starts before GO: ring without a simple
+-- 600-2000 m loop, sprint shorter than the class minimum, rally outside the
+-- stage limits or with a bad finish. During countdown the server cancels the
+-- start with a clear chat message; clients receive ke_stop and unfreeze.
+function ke_cancelRouteStart(playerID, expected, message)
+    if state.phase ~= "countdown" then return end
+    if not state.participants[playerID] then return end
+    local ok = false
+    if expected == "sprint" then
+        ok = (state.race_format == "sprint" or state.race_format == "heat_final")
+    else
+        ok = (state.race_format == expected)
+    end
+    if not ok then return end
+    stopRace(message, "stopped")
+end
+
+function ke_onRingUnavailable(playerID, data)
+    ke_cancelRouteStart(playerID, "ring",
+        T("Кольцо недоступно: на карте нет простой замкнутой петли 600–2000 м. Заезд отменён.",
+          "Ring unavailable: the map has no simple 600–2000 m closed loop. Race cancelled."))
+end
+
+function ke_onSprintUnavailable(playerID, data)
+    local len, need = tostring(data or ""):match("^([%d%.]+)|(%d+)$")
+    local detail = ""
+    if tonumber(len) and tonumber(need) then
+        detail = string.format(T(" (%.0f м, нужно минимум %s м)", " (%.0f m, minimum %s m)"),
+            tonumber(len), tostring(need))
+    end
+    ke_cancelRouteStart(playerID, "sprint",
+        T("Спринт отменён: трасса слишком короткая", "Sprint cancelled: the track is too short")
+        .. detail .. ".")
+end
+
+function ke_onRallyUnavailable(playerID, data)
+    local why = tostring(data or ""):gsub("[|\r\n]", " "):sub(1, 60)
+    ke_cancelRouteStart(playerID, "rally",
+        T("Ралли отменено: этап не прошёл проверку длины/финиша/покрытия",
+          "Rally cancelled: the stage failed the length/finish/surface check")
+        .. (why ~= "" and (" [" .. why .. "]") or "") .. ".")
 end
 
 local function checkAllFinished()
@@ -7361,12 +7421,7 @@ function ke_onTick(playerID)
             MP.TriggerClientEvent(pr.asked_pid, "ke_pick_drag", "")
         else
             state.pending_drag = nil
-            if state.finish then
-                broadcast(T("Клиент не ответил на поиск прямой дороги для драга — стартуем с текущей точки финиша.", "The client did not answer the drag pick — starting from the current finish."))
-                launchRaceWithStart(pr.allow_repair, pr.radius, nil, false)
-            else
-                MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на поиск прямой дороги для драга — запуск отменён.", "[Kunetska] The client did not answer the drag pick — launch cancelled."))
-            end
+            broadcast(T("Драг отменён: прямая дорога не найдена.", "Drag cancelled: no straight road was found."))
         end
     end
 
@@ -7564,6 +7619,9 @@ function ke_onInit()
     MP.RegisterEvent("ke_send_pos", "ke_onSendPos")
     MP.RegisterEvent("ke_send_start", "ke_onSendStart")
     MP.RegisterEvent("ke_send_drag", "ke_onSendDrag")
+    MP.RegisterEvent("ke_ring_unavailable", "ke_onRingUnavailable")
+    MP.RegisterEvent("ke_sprint_unavailable", "ke_onSprintUnavailable")
+    MP.RegisterEvent("ke_rally_unavailable", "ke_onRallyUnavailable")
     MP.RegisterEvent("ke_mystery_used", "ke_onMysteryUsed")
     MP.RegisterEvent("ke_ability_state_req", "ke_onAbilityStateReq")
     MP.RegisterEvent("ke_use_ability", "ke_onUseAbility")

@@ -1,0 +1,311 @@
+-- Server route guards without a game client: ring/sprint/rally unavailable
+-- events cancel the countdown with a chat message, drag NONE and timeout
+-- cancel the drag instead of launching a sprint, and a 1/8 mile drag payload
+-- is accepted with the extended distance field.
+local fake_now = 1000000
+os.time = function() return fake_now end
+local function advance(seconds) fake_now = fake_now + seconds end
+
+local sent = {}
+local events = {}
+local players = {}
+local vehicles = {}
+
+MP = {
+  RegisterEvent = function() end,
+  CreateEventTimer = function() end,
+  GetPlayers = function() return players end,
+  GetPlayerCount = function()
+    local n = 0
+    for _ in pairs(players) do n = n + 1 end
+    return n
+  end,
+  GetPlayerName = function(pid) return players[pid] or ("Player" .. tostring(pid)) end,
+  SendChatMessage = function(pid, msg) sent[#sent + 1] = tostring(msg) end,
+  TriggerClientEvent = function(pid, event, data) events[#events + 1] = { pid = pid, event = event, data = data } end,
+  GetPlayerIdentifiers = function(pid)
+    if pid == 0 then return { beammp = "111111", ip = "10.0.0.1" } end
+    return { beammp = tostring(pid), ip = "10.0.0." .. tostring(pid) }
+  end,
+  GetPlayerVehicles = function(pid)
+    if vehicles[pid] then return { [1] = "vehicle" } end
+    return {}
+  end,
+  GetPositionRaw = function(pid) return vehicles[pid] end,
+  IsPlayerGuest = function() return false end,
+  IsPlayerConnected = function() return true end,
+  DropPlayer = function() end,
+}
+Util = { JsonDecode = function() return false, "no json" end }
+local printed = {}
+print = function(msg) printed[#printed + 1] = tostring(msg) end
+local real_rename = os.rename
+os.rename = function(source, target)
+  if source:match("%.tmp%-%d+%-%d+$") then os.remove(target) end
+  return real_rename(source, target)
+end
+os.execute = function() return true end
+
+dofile("Resources/Server/KunetskaEvents/main.lua")
+local runtime = "Resources/Server/KunetskaEvents/runtime/"
+
+local lines = {}
+local failures = 0
+local function report(name, ok, detail)
+  if ok then
+    lines[#lines + 1] = "PASS " .. name
+  else
+    failures = failures + 1
+    lines[#lines + 1] = "FAIL " .. name .. " " .. tostring(detail or "")
+  end
+end
+
+local function read_file(path)
+  local f = io.open(path, "r")
+  if not f then return "" end
+  local content = f:read("*all") or ""
+  f:close()
+  return content
+end
+
+local function state_text() return read_file(runtime .. "state.json") end
+local function state_phase() return state_text():match('"phase":"([^"]+)"') or "" end
+local function chat_has(needle, from)
+  for i = (from or 0) + 1, #sent do
+    if sent[i]:find(needle, 1, true) then return true end
+  end
+  return false
+end
+local function count_events(name, from)
+  local n = 0
+  for i = (from or 0) + 1, #events do
+    if events[i].event == name then n = n + 1 end
+  end
+  return n
+end
+local function last_event(name)
+  local found = nil
+  for _, ev in ipairs(events) do
+    if ev.event == name then found = ev end
+  end
+  return found
+end
+local function split(data)
+  local parts = {}
+  for token in (tostring(data or "") .. "|"):gmatch("([^|]*)|") do
+    parts[#parts + 1] = token
+  end
+  return parts
+end
+
+local function set_world(ids)
+  players = {}
+  vehicles = {}
+  for index, pid in ipairs(ids) do
+    players[pid] = "Player" .. tostring(pid)
+    vehicles[pid] = {
+      pos = { x = index * 20, y = 0, z = 0 },
+      vel = { x = 0, y = 1, z = 0 },
+    }
+  end
+end
+
+local function start_race()
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
+end
+
+local function run_ticks(count)
+  for _ = 1, count do
+    advance(1)
+    ke_onTick()
+  end
+end
+
+local function write_settings(format)
+  local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+  f:write(
+    "language=ru\n"
+    .. "allow_repair=0\n"
+    .. "repair_mode=disq\n"
+    .. "race_format=" .. format .. "\n"
+    .. "ring_laps=3\n"
+    .. "random_start=0\n"
+    .. "ready_check_enabled=0\n"
+    .. "countdown_sec=3\n"
+    .. "finish_timeout=30\n"
+    .. "checkpoints_enabled=0\n"
+    .. "dnf_broken=0\n"
+    .. "powerup_mode=off\n"
+    .. "balance_enabled=0\n"
+    .. "finish_radius=15\n"
+  )
+  f:close()
+end
+
+local function set_format(format)
+  write_settings(format)
+  local f = assert(io.open(runtime .. "cmd.txt", "w"))
+  f:write("SET_RACE_FORMAT|" .. format .. "\n")
+  f:close()
+  advance(1)
+  ke_onTick()
+end
+
+-- ---------------------------------------------------------------------------
+-- 1. Ring unavailable during countdown cancels the start cleanly.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1 })
+set_format("ring")
+events = {}
+sent = {}
+start_race()
+run_ticks(2)
+local ringPrepare = count_events("ke_prepare")
+local chatBefore = #sent
+events = {}
+ke_onRingUnavailable(0, "")
+report("ring_unavailable_cancels_countdown",
+  ringPrepare >= 1 and state_phase() == "idle"
+    and chat_has("Кольцо недоступно") and count_events("ke_stop") >= 1
+    and count_events("ke_prepare") == 0,
+  "prep=" .. tostring(ringPrepare) .. " phase=" .. state_phase()
+    .. " msg=" .. tostring(chat_has("Кольцо недоступно")) .. " stop=" .. tostring(count_events("ke_stop")))
+-- A stale event after idle is ignored.
+events = {}
+local chatCount = #sent
+ke_onRingUnavailable(0, "")
+report("ring_unavailable_ignored_when_idle",
+  state_phase() == "idle" and #sent == chatCount and #events == 0,
+  "phase=" .. state_phase() .. " sent=" .. (#sent - chatCount))
+
+-- ---------------------------------------------------------------------------
+-- 2. Sprint too-short event cancels countdown with length in the message.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1 })
+set_format("sprint")
+events = {}
+sent = {}
+start_race()
+run_ticks(2)
+ke_onSprintUnavailable(0, "350|400")
+report("sprint_unavailable_cancels_countdown",
+  state_phase() == "idle" and chat_has("Спринт отменён")
+    and chat_has("350") and count_events("ke_stop") >= 1,
+  "phase=" .. state_phase() .. " msg=" .. tostring(chat_has("Спринт отменён")))
+
+-- ---------------------------------------------------------------------------
+-- 3. Rally unavailable cancels countdown (after the normal finish pick).
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1 })
+set_format("rally")
+events = {}
+sent = {}
+start_race()
+local pick = last_event("ke_pick_random_finish")
+if pick then
+  ke_onSendPos(pick.pid, "0.00|1600.00|0.00|test rally")
+end
+run_ticks(2)
+local rallyPrepared = count_events("ke_prepare")
+events = {}
+sent = {}
+ke_onRallyUnavailable(pick and pick.pid or 0, "length 800")
+report("rally_unavailable_cancels_countdown",
+  pick ~= nil and rallyPrepared >= 1 and state_phase() == "idle"
+    and chat_has("Ралли отменено") and chat_has("length 800")
+    and count_events("ke_stop") >= 1,
+  "pick=" .. tostring(pick ~= nil) .. " prep=" .. tostring(rallyPrepared)
+    .. " phase=" .. state_phase() .. " msg=" .. tostring(chat_has("Ралли отменено")))
+
+-- ---------------------------------------------------------------------------
+-- 4. Drag NONE cancels the drag; no sprint starts, finish is unchanged.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1 })
+set_format("drag")
+events = {}
+sent = {}
+start_race()
+local dragPick = last_event("ke_pick_drag")
+local finishBefore = state_text():match('"finish":(%b{})') or ""
+local eventsBefore = #events
+sent = {}
+if dragPick then ke_onSendDrag(dragPick.pid, "NONE") end
+report("drag_none_cancels_without_race",
+  dragPick ~= nil and state_phase() == "idle"
+    and chat_has("Драг отменён")
+    and count_events("ke_prepare", eventsBefore) == 0
+    and (state_text():match('"finish":(%b{})') or "") == finishBefore,
+  "pick=" .. tostring(dragPick ~= nil) .. " phase=" .. state_phase()
+    .. " msg=" .. tostring(chat_has("Драг отменён"))
+    .. " prep=" .. tostring(count_events("ke_prepare", eventsBefore)))
+
+-- Short/invalid drag string also cancels instead of launching.
+events = {}
+sent = {}
+start_race()
+dragPick = last_event("ke_pick_drag")
+local eventsBefore2 = #events
+sent = {}
+if dragPick then ke_onSendDrag(dragPick.pid, "not-a-coordinate") end
+report("drag_invalid_cancels_without_race",
+  dragPick ~= nil and state_phase() == "idle"
+    and chat_has("Драг отменён") and count_events("ke_prepare", eventsBefore2) == 0,
+  "phase=" .. state_phase() .. " msg=" .. tostring(chat_has("Драг отменён")))
+
+-- Drag picker timeout cancels the drag instead of launching a sprint.
+set_world({ 0 })
+events = {}
+sent = {}
+start_race()
+local timeoutPick = last_event("ke_pick_drag")
+events = {}
+sent = {}
+advance(10)
+ke_onTick()
+report("drag_timeout_cancels_without_race",
+  timeoutPick ~= nil and state_phase() == "idle" and chat_has("Драг отменён")
+    and count_events("ke_prepare") == 0,
+  "phase=" .. state_phase() .. " msg=" .. tostring(chat_has("Драг отменён")))
+
+-- ---------------------------------------------------------------------------
+-- 5. Extended drag payload (1/8 mile) is accepted and updates the finish.
+-- ---------------------------------------------------------------------------
+set_world({ 0, 1 })
+set_format("drag")
+events = {}
+sent = {}
+start_race()
+dragPick = last_event("ke_pick_drag")
+events = {}
+if dragPick then
+  ke_onSendDrag(dragPick.pid, "10.00|20.00|5.00|10.00|221.17|5.00|0.000|1.000|201.2|A")
+end
+local prep = last_event("ke_prepare")
+local pp = split(prep and prep.data)
+report("drag_eighth_payload_accepted",
+  dragPick ~= nil and prep ~= nil and state_phase() ~= "idle"
+    and chat_has("1/8 мили")
+    and tonumber(pp[12]) == 10 and tonumber(pp[13]) == 20
+    and state_text():find('"label":"драг: прямая 1/8 мили"', 1, true) ~= nil,
+  "phase=" .. state_phase() .. " prep=" .. tostring(prep ~= nil)
+    .. " p12=" .. tostring(pp[12]) .. " label=" .. tostring(state_text():find("1/8 мили", 1, true) ~= nil))
+-- Legacy 8-field payload still works and keeps the quarter mile label.
+ke_onChatMessage(0, "Player0", "/stoprace")
+set_format("drag")
+events = {}
+sent = {}
+start_race()
+dragPick = last_event("ke_pick_drag")
+events = {}
+if dragPick then
+  ke_onSendDrag(dragPick.pid, "0.00|0.00|0.00|0.00|402.34|0.00|0.00|1.00")
+end
+report("drag_legacy_payload_still_quarter",
+  dragPick ~= nil and last_event("ke_prepare") ~= nil and chat_has("1/4 мили")
+    and state_text():find('"label":"драг: прямая 1/4 мили"', 1, true) ~= nil,
+  "prep=" .. tostring(last_event("ke_prepare") ~= nil) .. " msg=" .. tostring(chat_has("1/4 мили")))
+ke_onChatMessage(0, "Player0", "/stoprace")
+
+results_text = table.concat(lines, "\n")
+results_fail = failures
+prints_text = table.concat(printed, "\n")
