@@ -171,11 +171,13 @@ if early then
   advance(6)
   sent = {}
   pcall(ke_onArrived, 0, "")
-  local finished = false
+  local finished, resultsTable, placeAnnouncement = false, false, false
   for _, msg in ipairs(sent) do
-    if msg:find("1 МЕСТО", 1, true) then finished = true end
+    if msg:find("финишировал", 1, true) then finished = true end
+    if msg:find("Итоги заезда", 1, true) then resultsTable = true end
+    if msg:find("1 МЕСТО", 1, true) then placeAnnouncement = true end
   end
-  report("normal_finish_recorded", finished)
+  report("normal_finish_recorded", finished and resultsTable and not placeAnnouncement)
 end
 
 -- Exercise real derby startup and its two participants.

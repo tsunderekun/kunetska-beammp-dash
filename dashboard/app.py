@@ -4753,6 +4753,14 @@ def _persistable_events_pool_config(cfg):
             if key not in ('language', '_warnings')}
 
 
+def _events_pool_revision(cfg):
+    """Stable revision for optimistic concurrency checks on pool saves."""
+    persisted = _persistable_events_pool_config(cfg or {})
+    payload = json.dumps(persisted, sort_keys=True, ensure_ascii=False,
+                         separators=(',', ':'))
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]
+
+
 def _events_language_command(cfg, previous_language):
     """Return SET_LANGUAGE only when the effective language actually changed."""
     language = _sanitize_language(cfg.get('language'))
@@ -5629,6 +5637,7 @@ def api_events_pool():
             'finish_radius': cfg['finish_radius'],
             'winter_tires_mode': cfg.get('winter_tires_mode', 'auto'),
             'winter_maps': list(cfg.get('winter_maps') or []),
+            'revision': _events_pool_revision(cfg),
             'current_map': _events_current_map_path(),
             'winter_tires_active': _events_winter_tires_enabled(cfg)
         })
@@ -5638,28 +5647,55 @@ def api_events_pool():
             return error
 
         with _EVENTS_POOL_LOCK:
-            cfg, mod_vehicles = load_events_pool_config()
-            previous_language = cfg.get('language')
+            current_cfg, mod_vehicles = load_events_pool_config()
+            previous_language = current_cfg.get('language')
+            current_revision = _events_pool_revision(current_cfg)
+            client_revision = data.get('revision')
+            if isinstance(client_revision, str) and client_revision.strip():
+                if client_revision.strip() != current_revision:
+                    return jsonify({
+                        'success': False,
+                        'code': 'stale_config',
+                        'error': ('Настройки пула уже изменились в другой вкладке. '
+                                  'Данные перезагружены — повторите действие.'),
+                        'revision': current_revision,
+                    }), 409
             known_vanilla = set(ROULETTE_VANILLA_MODELS)
             known_mods = {m['id'] for m in mod_vehicles}
 
-            enabled_vanilla, dropped_vanilla = _sanitize_id_list(
-                data.get('enabled_vanilla'), known_vanilla)
-            if enabled_vanilla is None:
-                return jsonify({
-                    'success': False,
-                    'error': 'enabled_vanilla должен быть списком известных моделей.'
-                }), 400
-            enabled_mods, dropped_mods = _sanitize_id_list(
-                data.get('enabled_mods'), known_mods)
-            if enabled_mods is None:
-                return jsonify({
-                    'success': False,
-                    'error': 'enabled_mods должен быть списком известных модов.'
-                }), 400
+            if 'enabled_vanilla' in data:
+                enabled_vanilla, dropped_vanilla = _sanitize_id_list(
+                    data.get('enabled_vanilla'), known_vanilla)
+                if enabled_vanilla is None:
+                    return jsonify({
+                        'success': False,
+                        'error': 'enabled_vanilla должен быть списком известных моделей.'
+                    }), 400
+            else:
+                enabled_vanilla = list(current_cfg.get('enabled_vanilla') or [])
+                dropped_vanilla = []
+            if 'enabled_mods' in data:
+                enabled_mods, dropped_mods = _sanitize_id_list(
+                    data.get('enabled_mods'), known_mods)
+                if enabled_mods is None:
+                    return jsonify({
+                        'success': False,
+                        'error': 'enabled_mods должен быть списком известных модов.'
+                    }), 400
+            else:
+                enabled_mods = list(current_cfg.get('enabled_mods') or [])
+                dropped_mods = []
 
-            vehicle_classes = _sanitize_vehicle_classes(data.get('vehicle_classes'))
-            transmissions = _sanitize_transmissions(data.get('transmissions'))
+            if 'vehicle_classes' in data:
+                vehicle_classes = _sanitize_vehicle_classes(data.get('vehicle_classes'))
+            else:
+                vehicle_classes = list(
+                    current_cfg.get('vehicle_classes') or EVENTS_CLASS_KEYS)
+            if 'transmissions' in data:
+                transmissions = _sanitize_transmissions(data.get('transmissions'))
+            else:
+                transmissions = list(
+                    current_cfg.get('transmissions') or EVENTS_TRANSMISSION_KEYS)
             if not vehicle_classes:
                 return jsonify({
                     'success': False,
@@ -5671,8 +5707,14 @@ def api_events_pool():
                     'error': 'Выберите хотя бы один тип коробки передач — иначе пул будет пуст.'
                 }), 400
 
-            min_power_hp = _sanitize_power_limit(data.get('min_power_hp', 0))
-            max_power_hp = _sanitize_power_limit(data.get('max_power_hp', 0))
+            if 'min_power_hp' in data:
+                min_power_hp = _sanitize_power_limit(data.get('min_power_hp'))
+            else:
+                min_power_hp = current_cfg.get('min_power_hp', 0)
+            if 'max_power_hp' in data:
+                max_power_hp = _sanitize_power_limit(data.get('max_power_hp'))
+            else:
+                max_power_hp = current_cfg.get('max_power_hp', 0)
             if max_power_hp > 0 and min_power_hp > max_power_hp:
                 return jsonify({
                     'success': False,
@@ -5691,14 +5733,25 @@ def api_events_pool():
                     'error': 'Не выбрано ни одной машины. Отметьте машины и сохраните пул.'
                 }), 400
 
+            # Missing keys keep the current value: partial saves from an old
+            # client or a background tab must not reset unrelated settings.
+            def current(key, default=None):
+                return data.get(key, current_cfg.get(key, default))
+
             # repair_mode is the single source of truth: the legacy
             # allow_repair flag in the request is ignored.
             repair_mode = _safe_choice(
-                data.get('repair_mode'), 'disq', EVENTS_REPAIR_MODES)
+                data.get('repair_mode'), current_cfg.get('repair_mode', 'disq'),
+                EVENTS_REPAIR_MODES)
             race_format = _safe_choice(
-                data.get('race_format'), 'sprint', EVENTS_RACE_FORMATS)
+                data.get('race_format'), current_cfg.get('race_format', 'sprint'),
+                EVENTS_RACE_FORMATS)
             powerup_mode = _safe_choice(
-                data.get('powerup_mode'), 'arcade', EVENTS_POWERUP_MODES)
+                data.get('powerup_mode'), current_cfg.get('powerup_mode', 'arcade'),
+                EVENTS_POWERUP_MODES)
+            if ('powerup_mode' not in data and 'powerups_enabled' in data
+                    and not _as_bool(data.get('powerups_enabled'), True)):
+                powerup_mode = 'off'
             cfg = {
                 'enabled_vanilla': enabled_vanilla,
                 'enabled_mods': enabled_mods,
@@ -5708,43 +5761,55 @@ def api_events_pool():
                 'min_power_hp': min_power_hp,
                 'max_power_hp': max_power_hp,
                 'allow_repair': repair_mode == 'allow',
-                'random_start': _as_bool(data.get('random_start'), True),
-                'bomzh_filter': _as_bool(data.get('bomzh_filter'), True),
+                'random_start': _as_bool(
+                    data.get('random_start'), current_cfg.get('random_start', True)),
+                'bomzh_filter': _as_bool(
+                    data.get('bomzh_filter'), current_cfg.get('bomzh_filter', True)),
                 'collision_mode': _safe_choice(
-                    data.get('collision_mode'), 'off', EVENTS_COLLISION_MODES),
-                'collision_both': _as_bool(data.get('collision_both'), True),
-                'cut_mode': _sanitize_fairness_mode(
-                    data.get('cut_mode', cfg.get('cut_mode', 'penalty'))),
-                'cut_penalty_sec': _sanitize_cut_penalty(
-                    data.get('cut_penalty_sec', cfg.get('cut_penalty_sec'))),
-                'cut_limit': _sanitize_cut_limit(
-                    data.get('cut_limit', cfg.get('cut_limit'))),
-                'drag_mode': _sanitize_fairness_mode(
-                    data.get('drag_mode', cfg.get('drag_mode', 'penalty'))),
-                'drag_penalty_sec': _sanitize_drag_penalty(
-                    data.get('drag_penalty_sec', cfg.get('drag_penalty_sec'))),
-                'drag_limit': _sanitize_drag_limit(
-                    data.get('drag_limit', cfg.get('drag_limit'))),
-                'reset_limit': _sanitize_reset_limit(data.get('reset_limit', 2)),
-                'countdown_sec': _safe_int(data.get('countdown_sec'), 10, 3, 30),
-                'finish_timeout_sec': _safe_int(data.get('finish_timeout_sec'), 45, 30, 120),
+                    data.get('collision_mode'),
+                    current_cfg.get('collision_mode', 'off'),
+                    EVENTS_COLLISION_MODES),
+                'collision_both': _as_bool(
+                    data.get('collision_both'), current_cfg.get('collision_both', True)),
+                'cut_mode': _sanitize_fairness_mode(current('cut_mode', 'penalty')),
+                'cut_penalty_sec': _sanitize_cut_penalty(current('cut_penalty_sec')),
+                'cut_limit': _sanitize_cut_limit(current('cut_limit')),
+                'drag_mode': _sanitize_fairness_mode(current('drag_mode', 'penalty')),
+                'drag_penalty_sec': _sanitize_drag_penalty(current('drag_penalty_sec')),
+                'drag_limit': _sanitize_drag_limit(current('drag_limit')),
+                'reset_limit': _sanitize_reset_limit(
+                    current('reset_limit', 2)),
+                'countdown_sec': _safe_int(
+                    current('countdown_sec', 10),
+                    current_cfg.get('countdown_sec', 10), 3, 30),
+                'finish_timeout_sec': _safe_int(
+                    current('finish_timeout_sec', 45),
+                    current_cfg.get('finish_timeout_sec', 45), 30, 120),
                 'powerups_enabled': powerup_mode != 'off',
                 'powerup_mode': powerup_mode,
-                'dnf_broken': _as_bool(data.get('dnf_broken'), True),
-                'checkpoints_enabled': _as_bool(data.get('checkpoints_enabled'), False),
+                'dnf_broken': _as_bool(
+                    data.get('dnf_broken'), current_cfg.get('dnf_broken', True)),
+                'checkpoints_enabled': _as_bool(
+                    data.get('checkpoints_enabled'),
+                    current_cfg.get('checkpoints_enabled', False)),
                 'ready_check_enabled': _as_bool(
-                    data.get('ready_check_enabled'), cfg.get('ready_check_enabled', False)),
-                'balance_enabled': _as_bool(data.get('balance_enabled'), True),
+                    data.get('ready_check_enabled'),
+                    current_cfg.get('ready_check_enabled', False)),
+                'balance_enabled': _as_bool(
+                    data.get('balance_enabled'),
+                    current_cfg.get('balance_enabled', True)),
                 'sabotage_target': _sanitize_sabotage_target(
-                    data.get('sabotage_target', 'top_self')),
+                    current('sabotage_target', 'top_self')),
                 'repair_mode': repair_mode,
                 'race_format': race_format,
-                'finish_radius': _safe_int(data.get('finish_radius'), 15, 5, 150),
+                'finish_radius': _safe_int(
+                    current('finish_radius', 15),
+                    current_cfg.get('finish_radius', 15), 5, 150),
                 'winter_tires_mode': _sanitize_winter_tires_mode(
-                    data.get('winter_tires_mode', cfg.get('winter_tires_mode'))),
+                    current('winter_tires_mode')),
                 'winter_maps': _sanitize_winter_maps(
-                    data.get('winter_maps', cfg.get('winter_maps'))),
-                'language': _sanitize_language(data.get('language', cfg.get('language'))),
+                    current('winter_maps')),
+                'language': _sanitize_language(current('language')),
             }
             if repair_mode == 'checkpoint':
                 # Rollback needs checkpoints; enable them together with the mode.
@@ -5824,6 +5889,7 @@ def api_events_pool():
             'pool_stats': pool_stats,
             'reset_limit': cfg['reset_limit'],
             'config': cfg,
+            'revision': _events_pool_revision(cfg),
             'warnings': warnings,
             'current_map': _events_current_map_path(),
             'winter_tires_active': winter_active,

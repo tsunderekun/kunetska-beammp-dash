@@ -152,6 +152,8 @@
           class="kl-mute"
           :class="{ 'kl-mute-off': musicMuted }"
           :title="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')"
+          :aria-label="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')"
+          :aria-pressed="musicMuted"
           @click="toggleMusicMute"
         >♪</button>
         <input
@@ -161,6 +163,8 @@
           max="100"
           step="1"
           :value="musicVolume"
+          :aria-label="t('Громкость гоночного саундтрека', 'Race soundtrack volume')"
+          :aria-valuetext="`${musicVolume}%`"
           @input="onMusicVolume"
         />
         <span class="kl-music-val">{{ musicVolume }}%</span>
@@ -267,7 +271,13 @@
               <div class="kr-title">{{ isDerby ? t('ИТОГИ ДЕРБИ', 'DERBY RESULTS') : t('ИТОГИ ЗАЕЗДА', 'RACE RESULTS') }}</div>
               <div class="kr-sub">{{ t('Место · Пилот · Результат', 'Place · Driver · Result') }}</div>
             </div>
-            <div class="kr-count" @click="dismissResult" style="cursor:pointer" :title="t('Закрыть', 'Close')">{{ players.length }} {{ t('пил.', 'drv.') }} · ✕</div>
+            <button
+              type="button"
+              class="kr-count"
+              :title="t('Закрыть', 'Close')"
+              :aria-label="t('Закрыть результаты', 'Close results')"
+              @click="dismissResult"
+            >{{ players.length }} {{ t('пил.', 'drv.') }} · ✕</button>
           </header>
 
           <div v-if="players.length" class="kr-table">
@@ -643,7 +653,13 @@
           <header class="kst-head">
             <span class="kst-dot"></span>
             <span class="kst-title">{{ t('НАСТРОЙКИ KE', 'KE SETTINGS') }}</span>
-            <button type="button" class="kst-close" :title="t('Закрыть', 'Close')" @click="closeSettings">✕</button>
+            <button
+              type="button"
+              class="kst-close"
+              :title="t('Закрыть', 'Close')"
+              :aria-label="t('Закрыть настройки', 'Close settings')"
+              @click="closeSettings"
+            >✕</button>
           </header>
 
           <div class="kst-row">
@@ -2331,7 +2347,8 @@ function abilityTitle(item) {
   const desc = abilityDesc(item.id)
   if (desc) parts.push(desc)
   const cooldown = Math.max(0, Math.round(toNumber(item.cooldown, 0)))
-  parts.push(`${t('Кулдаун', 'Cooldown')} ${cooldown} ${t('с', 's')}`)
+  // A zero cooldown means "no recharge": omit it instead of announcing 0 s.
+  if (cooldown > 0) parts.push(`${t('Кулдаун', 'Cooldown')} ${cooldown} ${t('с', 's')}`)
   parts.push(`Alt+${item.slot}`)
   if (item.remaining > 0) {
     parts.push(t(`перезарядка ${item.remaining} с`, `cooldown ${item.remaining} s`))
@@ -2378,8 +2395,11 @@ function applyAbilities(payload) {
     if (!abilityInfo(id)) continue
     const slot = Math.max(1, Math.min(5, Math.round(toNumber(entry.slot, list.length + 1))))
     const cooldown = Math.max(0, Math.min(3600, Math.round(toNumber(entry.cooldown, 0))))
-    const limit = cooldown > 0 ? cooldown : 3600
-    const remaining = Math.max(0, Math.min(limit, Math.round(toNumber(entry.remaining, 0))))
+    // No cooldown means the slot is always ready: drop any stale remaining
+    // value instead of clamping it to an hour-long virtual recharge.
+    const remaining = cooldown > 0
+      ? Math.max(0, Math.min(cooldown, Math.round(toNumber(entry.remaining, 0))))
+      : 0
     list.push({ id, slot, cooldown, remaining })
     if (list.length >= 5) break
   }
@@ -2872,12 +2892,16 @@ onMounted(() => {
   // preference the same way, before the first race can start.
   pushMarkersToLua()
   engineLua('ke_uiHudReady()')
-  // Esc closes the settings popover; it never touches game input otherwise.
+  // Esc closes local dismissible overlays; it never touches game input
+  // otherwise. The server-owned vote/ready dialogs (proposalOpen, mapVoteOpen,
+  // readyOpen) are deliberately not closed here: they stay pointer-transparent
+  // outside the panel, the server re-broadcasts them every second, and hiding
+  // them locally would remove the vote buttons while the vote keeps running.
   hudKeydownHandler = (event) => {
-    if (event.key === 'Escape') {
-      if (settingsOpen.value) closeSettings()
-      else if (mapPickerOpen.value) closeMapPicker()
-    }
+    if (event.key !== 'Escape') return
+    if (settingsOpen.value) closeSettings()
+    else if (mapPickerOpen.value) closeMapPicker()
+    else if (resultVisible.value) dismissResult()
   }
   document.addEventListener('keydown', hudKeydownHandler, true)
 })
@@ -3645,7 +3669,15 @@ onUnmounted(() => {
   text-transform: uppercase;
 }
 
-.kr-count { font-size: 0.8rem; color: rgba(233, 237, 243, 0.72); }
+.kr-count {
+  padding: 0;
+  border: none;
+  background: none;
+  color: rgba(233, 237, 243, 0.72);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
 
 .kr-table {
   flex: 1 1 auto;
@@ -5153,5 +5185,77 @@ onUnmounted(() => {
 .kst-fade-leave-to {
   opacity: 0;
   transform: translateY(-6px);
+}
+
+/* Keyboard focus ring for every interactive HUD control, including the
+   teleported panels which do not inherit the root styles. */
+.kl-gear:focus-visible,
+.kl-recover:focus-visible,
+.kl-propose:focus-visible,
+.kl-mute:focus-visible,
+.kl-music-range:focus-visible,
+.kl-music-hint:focus-visible,
+.kr-count:focus-visible,
+.kb-btn:focus-visible,
+.kl-ability:focus-visible,
+.krp-btn:focus-visible,
+.krm-option:focus-visible,
+.krc-btn:focus-visible,
+.kst-close:focus-visible,
+.kst-toggle:focus-visible,
+.kst-seg-btn:focus-visible,
+.kst-reset:focus-visible {
+  outline: 2px solid #ffb066;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kc-number,
+  .kru-ready,
+  .kmz-dot,
+  .kmz-value,
+  .kmz-bar-fill,
+  .krc-dot {
+    animation: none !important;
+  }
+
+  .klf-fade-enter-active,
+  .klf-fade-leave-active,
+  .ki-fade-enter-active,
+  .ki-fade-leave-active,
+  .kc-fade-enter-active,
+  .kc-fade-leave-active,
+  .kru-fade-enter-active,
+  .kru-fade-leave-active,
+  .kmz-fade-enter-active,
+  .kmz-fade-leave-active,
+  .kb-fade-enter-active,
+  .kb-fade-leave-active,
+  .krp-fade-enter-active,
+  .krp-fade-leave-active,
+  .krc-fade-enter-active,
+  .krc-fade-leave-active,
+  .kab-fade-enter-active,
+  .kab-fade-leave-active,
+  .kst-fade-enter-active,
+  .kst-fade-leave-active,
+  .kl-ability,
+  .kru-swatch,
+  .kb-bar-fill,
+  .krc-bar-fill,
+  .krc-btn,
+  .krp-btn,
+  .kl-propose,
+  .kl-gear,
+  .kl-recover,
+  .kl-mute,
+  .kl-music-hint,
+  .kst-close,
+  .kst-toggle,
+  .kst-seg-btn,
+  .kst-reset,
+  .kr-count {
+    transition: none !important;
+  }
 }
 </style>

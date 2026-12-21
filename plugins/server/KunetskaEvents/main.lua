@@ -173,6 +173,9 @@ local state = {
     evening_track_broadcast = nil,
     finish_order = {},      -- array of { name=..., time=..., place=..., resets=... }
     race_format = "sprint",
+    configured_format = "sprint", -- dashboard/settings format; race_format is the active race
+    results_finalized = false, -- final places/leaderboard written once per race
+    finish_seq_counter = 0, -- deterministic tie-breaker for equal finish times
     heat_final = nil,       -- { stage="heat|final|single", final_size, qualifiers, ... }
     race_id = nil,
     race_id_counter = 0,
@@ -928,12 +931,13 @@ local function loadSettings()
                 local n = tonumber(v)
                 if n then state.drag_limit = math.max(0, math.min(10, math.floor(n))) end
             elseif k == "race_format" then
+                local fmt = "sprint"
                 if v == "sprint" or v == "heat_final" or v == "drag" or v == "rally"
                     or v == "figure8" or v == "derby" then
-                    state.race_format = v
-                else
-                    state.race_format = "sprint"
+                    fmt = v
                 end
+                state.configured_format = fmt
+                state.race_format = fmt
             elseif k == "repair_mode" then state.repair_mode = v
             elseif k == "random_start" then state.random_start = (v == "1")
             elseif k == "bomzh_filter" then state.bomzh_filter = (v == "1")
@@ -1207,6 +1211,16 @@ local function formatTime(sec)
     local m = math.floor(sec / 60)
     local s = sec % 60
     return string.format("%d:%05.2f", m, s)
+end
+
+-- Unified signed time delta for penalties and time bonuses:
+-- "+10с" for a penalty, "бонус -5с" for a bonus, "0с" for zero.
+local function formatTimeDelta(sec)
+    local n = math.floor(tonumber(sec) or 0)
+    local unit = T("с", "s")
+    if n > 0 then return string.format("+%d%s", n, unit) end
+    if n < 0 then return T("бонус ", "bonus ") .. string.format("%d%s", n, unit) end
+    return "0" .. unit
 end
 
 
@@ -2222,7 +2236,9 @@ function ke_onReady(playerID, data)
     local count, total = recountReady()
     broadcastReadyCheck()
     writeStateJson()
-    if total > 0 and count == total then startPendingReadyRace() end
+    -- Same contract as finishReadyTimeout: a ready-check needs at least two
+    -- ready participants; a solo grid waits for the timeout and cancels.
+    if count == total and count >= 2 then startPendingReadyRace() end
 end
 
 local function finishReadyTimeout()
@@ -2257,6 +2273,7 @@ end
 local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby, opts)
     opts = opts or {}
     loadSettings()
+    state.race_format = state.configured_format or state.race_format or "sprint"
     if opts.raceFormat then state.race_format = opts.raceFormat end
     -- A start request left pending by a client/dashboard can arrive after a
     -- different event already took over. Never let it start a second race.
@@ -2329,8 +2346,13 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     end
     clearReadyCheck(false)
     state.phase = "idle"
-    if derby then state.race_format = "derby" end
-    if state.race_format == "derby" then derby = true end
+    if derby then
+        state.race_format = "derby"
+    elseif state.race_format == "derby" then
+        -- An explicit derby=false must reset a stale active derby format so
+        -- the next /race cannot inherit it.
+        state.race_format = "sprint"
+    end
     broadcastTime(-1)
     state.mode = derby and "derby" or "race"
     state.checkpoints_enabled = state.checkpoints_default or state.repair_mode == "checkpoint"
@@ -2356,6 +2378,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     if seedRaceBots then seedRaceBots() end
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.finish_order = {}
+    state.results_finalized = false
+    state.finish_seq_counter = 0
     if state.race_format ~= "rally" then state.rally_surface = nil end
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
     sendRallySurface(-1)
@@ -2398,11 +2422,14 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         return false
     end
 
-    if not derby and not skipFormatPick then
+    local configuredFormat = state.configured_format or state.race_format or "sprint"
+    local wantDerby = (derby == true) or (derby == nil and configuredFormat == "derby")
+    state.race_format = configuredFormat
+    if not wantDerby and not skipFormatPick then
         local order = pickOrder(players, state.race_selection)
         local pid = order[1]
         if not pid then return false end
-        if state.race_format == "drag" then
+        if configuredFormat == "drag" then
             state.pending_start_race = nil
             state.pending_random_race = nil
             state.pending_drag = {
@@ -2416,7 +2443,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             MP.TriggerClientEvent(pid, "ke_pick_drag", "")
             broadcast(T("Драг: ищу прямую дорогу на 1/4 мили...", "Drag: looking for a 1/4 mile straight road..."))
             return true
-        elseif state.race_format == "rally" then
+        elseif configuredFormat == "rally" then
             state.pending_start_race = nil
             state.pending_drag = nil
             math.randomseed(os.time() + tickCounter * 17 + (state.race_id_counter or 0))
@@ -2462,7 +2489,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         state.pending_start_race = {
             allow_repair = allowRepair,
             radius = radiusOverride,
-            derby = (derby == true) or state.race_format == "derby",
+            derby = wantDerby,
             asked_pid = pid,
             candidates = order,
             candidate_index = 1,
@@ -2472,7 +2499,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             string.format("%.2f|%.2f|%.2f|1000|4000", state.finish.x, state.finish.y, state.finish.z))
         return true
     else
-        return launchRaceWithStart(allowRepair, radiusOverride, nil, derby)
+        return launchRaceWithStart(allowRepair, radiusOverride, nil, wantDerby)
     end
 end
 
@@ -2548,6 +2575,99 @@ local function heatFinalBalanceOff()
     end
 end
 
+-- Final classification, race_finish events, /top stats and the final chat
+-- table are written once, when the race closes (all finished, timeout, stop).
+-- A finish only stores the time; provisional places are never persisted, so a
+-- later faster driver cannot leave a duplicate place/win behind. Bots are not
+-- classified in the human results.
+local function finalizeRaceResults(reason)
+    if state.results_finalized then return end
+    state.results_finalized = true
+    local isDerby = (state.mode == "derby") or (state.race_format == "derby")
+    local finished = {}
+    for pid, p in pairs(state.participants) do
+        p.place = nil
+        if p.finished and not p.disq then
+            finished[#finished + 1] = { pid = pid, p = p }
+        end
+    end
+    local function tieKey(item)
+        local p = item.p
+        local seq = tonumber(p.finish_seq) or 1e9
+        local npid = tonumber(item.pid)
+        return seq, npid or 1e9, tostring(p.name or ""), tostring(item.pid)
+    end
+    local function tieLess(a, b)
+        local sa, na, nama, ida = tieKey(a)
+        local sb, nb, namb, idb = tieKey(b)
+        if sa ~= sb then return sa < sb end
+        if na ~= nb then return na < nb end
+        if nama ~= namb then return nama < namb end
+        return ida < idb
+    end
+    if isDerby then
+        table.sort(finished, function(a, b)
+            local sa = tonumber(a.p.score) or ((tonumber(a.p.damage_points) or 0) + (tonumber(a.p.time_points) or 0) - (tonumber(a.p.repair_points) or 0))
+            local sb = tonumber(b.p.score) or ((tonumber(b.p.damage_points) or 0) + (tonumber(b.p.time_points) or 0) - (tonumber(b.p.repair_points) or 0))
+            if sa ~= sb then return sa > sb end
+            local ta, tb = tonumber(a.p.finish_time) or 1e9, tonumber(b.p.finish_time) or 1e9
+            if ta ~= tb then return ta < tb end
+            return tieLess(a, b)
+        end)
+    else
+        table.sort(finished, function(a, b)
+            local ta, tb = tonumber(a.p.finish_time) or 1e9, tonumber(b.p.finish_time) or 1e9
+            if ta ~= tb then return ta < tb end
+            return tieLess(a, b)
+        end)
+    end
+    local order = {}
+    for idx, item in ipairs(finished) do
+        local p = item.p
+        p.place = idx
+        local row = {
+            place = idx,
+            name = p.name,
+            time = p.finish_time,
+            resets = p.resets or 0,
+            penalty_sec = p.penalty_sec or 0,
+            score = p.score or 0,
+        }
+        if isDerby then
+            row.damage_points = p.damage_points or 0
+            row.time_points = p.time_points or 0
+            row.repair_points = p.repair_points or 0
+        end
+        order[idx] = row
+        logRaceFinish(item.pid, p)
+    end
+    state.finish_order = order
+    for _, bot in pairs(state.bots or {}) do bot.place = nil end
+    local hf = state.heat_final
+    local skipLeaderboard = isDerby or (hf ~= nil and hf.stage == "heat")
+    if not skipLeaderboard then
+        for idx, item in ipairs(finished) do
+            recordFinishInLeaderboard(item.p.name, idx, item.p.finish_time)
+        end
+    end
+    if #order > 0 then
+        local rows = {}
+        local lim = math.min(#order, 10)
+        for i = 1, lim do
+            local item = order[i]
+            local value
+            if isDerby then
+                value = string.format(T("%d очков", "%d points"), math.floor(tonumber(item.score) or 0))
+            else
+                value = formatTime(item.time or 0)
+            end
+            rows[#rows + 1] = string.format("%d. %s — %s", item.place, tostring(item.name or "?"), value)
+        end
+        broadcast(string.format(isDerby and T("Итоги дерби: %s", "Derby results: %s")
+            or T("Итоги заезда: %s", "Race results: %s"), table.concat(rows, " | ")))
+    end
+end
+
 local function announceHeatFinalWinner()
     local winner = state.finish_order and state.finish_order[1]
     if not winner or not winner.name then return end
@@ -2557,6 +2677,7 @@ end
 
 -- End the event after a logged final race (all finished or finish timeout).
 local function finishHeatFinalEvent(reason, message)
+    finalizeRaceResults(reason or "all_finished")
     logRaceEnd(reason or "all_finished")
     state.phase = "finished"
     clearFinishDeadline()
@@ -2592,6 +2713,7 @@ end
 local function finishHeatStage(reason)
     local hf = state.heat_final
     if not hf or hf.stage ~= "heat" then return false end
+    finalizeRaceResults(reason or "all_finished")
     logRaceEnd(reason or "all_finished")
     local rows = {}
     for pid, p in pairs(state.participants) do
@@ -2601,6 +2723,8 @@ local function finishHeatStage(reason)
         local fa = a.p.finished and not a.p.disq
         local fb = b.p.finished and not b.p.disq
         if fa and fb then
+            local pa, pb = tonumber(a.p.place), tonumber(b.p.place)
+            if pa and pb and pa ~= pb then return pa < pb end
             local ta = tonumber(a.p.finish_time) or 1e9
             local tb = tonumber(b.p.finish_time) or 1e9
             if ta ~= tb then return ta < tb end
@@ -2726,6 +2850,7 @@ local function stopRace(reason, reasonCode)
     local wasActive = (state.phase ~= "idle")
     local wasReady = (state.phase == "ready")
     if wasActive then
+        finalizeRaceResults(reasonCode == "timeout" and "timeout" or "stopped")
         logRaceEnd(reasonCode == "timeout" and "timeout" or "stopped")
     end
     clearReadyCheck(true, wasReady)
@@ -2790,6 +2915,7 @@ local function checkAllFinished()
             end
             return
         end
+        finalizeRaceResults("all_finished")
         logRaceEnd("all_finished")
         state.phase = "finished"
         clearFinishDeadline()
@@ -3570,7 +3696,7 @@ function ke_onSendPos(playerID, data)
         if pending and state.finish then
             broadcast(T("Случайный финиш не выбран — стартуем с текущей точкой.", "No random finish picked — starting from the current point."))
             startRace(pending.allow_repair, pending.radius, pending.random_start, pending.derby,
-                pending.skip_format_pick or state.race_format == "rally")
+                pending.skip_format_pick or (state.configured_format or state.race_format) == "rally")
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Клиент не смог выбрать точку финиша — отмена.", "[Kunetska] The client could not pick a finish point — cancelled."))
         end
@@ -3586,7 +3712,7 @@ function ke_onSendPos(playerID, data)
     if surface == "asphalt" or surface == "gravel" then
         state.rally_surface = surface
         if state.pending_random_race then state.pending_random_race.surface = surface end
-        if state.race_format == "rally" then sendRallySurface(-1) end
+        if (state.configured_format or state.race_format) == "rally" then sendRallySurface(-1) end
     end
     if not x or not y or not z then
         MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
@@ -3613,7 +3739,7 @@ function ke_onSendPos(playerID, data)
         local pr = state.pending_random_race
         state.pending_random_race = nil
         startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
-            pr.skip_format_pick or state.race_format == "rally")
+            pr.skip_format_pick or (state.configured_format or state.race_format) == "rally")
     end
 end
 
@@ -4350,7 +4476,7 @@ local function recordDragViolation(playerID, p, detail)
         p.disq = true
         p.dq_reason = "nodegrabber_drag"
         logIncident(playerID, "dq", "nodegrabber drag limit exceeded")
-        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Перетягивание машины (Ctrl)! Штраф +%d сек", "Pulling the car (Ctrl)! +%d sec penalty"), penaltySec))
+        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Перетягивание машины (Ctrl)! Штраф %s", "Pulling the car (Ctrl)! %s penalty"), formatTimeDelta(penaltySec)))
         MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: перетягивание машины (Ctrl)!", "Disqualified: pulling the car (Ctrl)!"))
         broadcast(string.format(T("%s дисквалифицирован за перетягивание машины (Ctrl), нарушений: %d!", "%s was disqualified for pulling the car (Ctrl), violations: %d!"), p.name, count))
         writeStateJson()
@@ -4358,8 +4484,8 @@ local function recordDragViolation(playerID, p, detail)
         checkAllFinished()
         return true
     end
-    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Перетягивание машины (Ctrl)! Штраф +%d сек", "Pulling the car (Ctrl)! +%d sec penalty"), penaltySec))
-    broadcast(string.format(T("%s тянет машину через Ctrl! Штраф +%d сек (всего штраф: +%dс, нарушение %s)", "%s is pulling the car with Ctrl! +%d sec penalty (total penalty: +%d s, violation %s)"), p.name, penaltySec, p.penalty_sec, limitText))
+    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Перетягивание машины (Ctrl)! Штраф %s", "Pulling the car (Ctrl)! %s penalty"), formatTimeDelta(penaltySec)))
+    broadcast(string.format(T("%s тянет машину через Ctrl! Штраф %s (всего штраф: %s, нарушение %s)", "%s is pulling the car with Ctrl! %s penalty (total penalty: %s, violation %s)"), p.name, formatTimeDelta(penaltySec), formatTimeDelta(p.penalty_sec), limitText))
     writeStateJson()
     return true
 end
@@ -4398,8 +4524,8 @@ function ke_onPosUpdate(playerID, data)
                 if cutPenaltyAllowed() then
                     local amount = applyCutPenalty(playerID, p, 1, detail)
                     if amount and amount > 0 and not p.disq then
-                        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Резкий скачок по маршруту! Штраф +%d сек", "Route jump! +%d sec penalty"), amount))
-                        broadcast(string.format(T("%s резко скачнул по маршруту! Штраф +%d сек (всего штраф: +%dс)", "%s jumped along the route! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+                        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Резкий скачок по маршруту! Штраф %s", "Route jump! %s penalty"), formatTimeDelta(amount)))
+                        broadcast(string.format(T("%s резко скачнул по маршруту! Штраф %s (всего штраф: %s)", "%s jumped along the route! %s penalty (total penalty: %s)"), p.name, formatTimeDelta(amount), formatTimeDelta(p.penalty_sec)))
                     end
                 else
                     logIncident(playerID, "cut", detail)
@@ -4428,8 +4554,8 @@ function ke_onOffroute(playerID, data)
     if cutPenaltyAllowed() then
         local amount = applyCutPenalty(playerID, p, 1, detail)
         if amount and amount > 0 and not p.disq then
-            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез вне трассы! Штраф +%d сек", "Off-route shortcut! +%d sec penalty"), amount))
-            broadcast(string.format(T("%s срезал вне трассы! Штраф +%d сек (всего штраф: +%dс)", "%s cut off-route! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез вне трассы! Штраф %s", "Off-route shortcut! %s penalty"), formatTimeDelta(amount)))
+            broadcast(string.format(T("%s срезал вне трассы! Штраф %s (всего штраф: %s)", "%s cut off-route! %s penalty (total penalty: %s)"), p.name, formatTimeDelta(amount), formatTimeDelta(p.penalty_sec)))
         end
         writeStateJson()
     else
@@ -4477,8 +4603,8 @@ function ke_onCheckpoint(playerID, data)
             if cutPenaltyAllowed() then
                 local amount = applyCutPenalty(playerID, p, skipped, detail)
                 if amount and amount > 0 and not p.disq then
-                    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф +%d сек", "Checkpoint skipped! +%d sec penalty"), amount))
-                    broadcast(string.format(T("%s пропустил чекпоинт! Штраф +%d сек (всего штраф: +%dс)", "%s skipped a checkpoint! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+                    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Пропущен чекпоинт! Штраф %s", "Checkpoint skipped! %s penalty"), formatTimeDelta(amount)))
+                    broadcast(string.format(T("%s пропустил чекпоинт! Штраф %s (всего штраф: %s)", "%s skipped a checkpoint! %s penalty (total penalty: %s)"), p.name, formatTimeDelta(amount), formatTimeDelta(p.penalty_sec)))
                 end
                 writeStateJson()
             else
@@ -4494,8 +4620,8 @@ function ke_onCheckpoint(playerID, data)
             if cutPenaltyAllowed() then
                 local amount = applyCutPenalty(playerID, p, 1, detail)
                 if amount and amount > 0 and not p.disq then
-                    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Слишком быстрый участок! Штраф +%d сек", "Sector too fast! +%d sec penalty"), amount))
-                    broadcast(string.format(T("%s проскочил участок слишком быстро! Штраф +%d сек (всего штраф: +%dс)", "%s went through a sector too fast! +%d sec penalty (total penalty: +%d s)"), p.name, amount, p.penalty_sec))
+                    MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Слишком быстрый участок! Штраф %s", "Sector too fast! %s penalty"), formatTimeDelta(amount)))
+                    broadcast(string.format(T("%s проскочил участок слишком быстро! Штраф %s (всего штраф: %s)", "%s went through a sector too fast! %s penalty (total penalty: %s)"), p.name, formatTimeDelta(amount), formatTimeDelta(p.penalty_sec)))
                 end
                 writeStateJson()
             else
@@ -4535,8 +4661,8 @@ function ke_onCut(playerID, data)
     if cutPenaltyAllowed() then
         local amount = applyCutPenalty(playerID, p, effective, detail)
         if amount and amount > 0 and not p.disq then
-            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез трассы! Штраф +%d сек", "Track cut! +%d sec penalty"), amount))
-            broadcast(string.format(T("%s срезал трассу (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s cut the track (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, passed, total, amount, p.penalty_sec))
+            MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Срез трассы! Штраф %s", "Track cut! %s penalty"), formatTimeDelta(amount)))
+            broadcast(string.format(T("%s срезал трассу (%d/%d)! Штраф %s (всего штраф: %s)", "%s cut the track (%d/%d)! %s penalty (total penalty: %s)"), p.name, passed, total, formatTimeDelta(amount), formatTimeDelta(p.penalty_sec)))
         end
         writeStateJson()
     else
@@ -4555,7 +4681,7 @@ function ke_onArrived(playerID, data)
         local winName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
         local loserPid = (playerID == duelState.p1) and duelState.p2 or duelState.p1
         local loseName = MP.GetPlayerName(loserPid) or T("Соперник", "Opponent")
-        recordFinishInLeaderboard(winName, 1, elapsed)
+        -- Duel wins stay out of /top: only group races feed the race leaderboard.
         MP.SendChatMessage(-1, string.format(T("[Дуэль 1x1] ПОБЕДА: %s обогнал %s за %s!", "[Duel 1x1] WIN: %s beat %s in %s!"), winName, loseName, formatTime(elapsed)))
         stopDuel(T("Победил " .. winName .. " (" .. formatTime(elapsed) .. ")!", "Winner: " .. winName .. " (" .. formatTime(elapsed) .. ")!"))
         return
@@ -4581,8 +4707,8 @@ function ke_onArrived(playerID, data)
         if allowAt(playerID, "ke_cut", 2) and effective > 0 then
             local amount = applyCutPenalty(playerID, p, effective, detail)
             if amount and amount > 0 and not p.disq then
-                MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф +%d сек", "Finish without checkpoints! +%d sec penalty"), amount))
-                broadcast(string.format(T("%s попытался финишировать без чекпоинтов (%d/%d)! Штраф +%d сек (всего штраф: +%dс)", "%s tried to finish without checkpoints (%d/%d)! +%d sec penalty (total penalty: +%d s)"), p.name, progress, total, amount, p.penalty_sec))
+                MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Финиш без чекпоинтов! Штраф %s", "Finish without checkpoints! %s penalty"), formatTimeDelta(amount)))
+                broadcast(string.format(T("%s попытался финишировать без чекпоинтов (%d/%d)! Штраф %s (всего штраф: %s)", "%s tried to finish without checkpoints (%d/%d)! %s penalty (total penalty: %s)"), p.name, progress, total, formatTimeDelta(amount), formatTimeDelta(p.penalty_sec)))
             end
         end
         if cutMode ~= "off" then
@@ -4598,41 +4724,16 @@ function ke_onArrived(playerID, data)
         local elapsed = math.max(1, os.time() - state.race_start_time)
         p.finished = true
         p.finish_time = elapsed
+        state.finish_seq_counter = (state.finish_seq_counter or 0) + 1
+        p.finish_seq = state.finish_seq_counter
         p.dist = 0
         -- Keep time points already collected from orbs; the finish window is
         -- an additive term, not the whole value.
         p.time_points = math.max(0, 300 - elapsed) + (p.time_points or 0)
         p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
-
-        local finishedList = {}
-        for pid, part in pairs(state.participants) do
-            if part.finished then
-                finishedList[#finishedList + 1] = { pid = pid, part = part }
-            end
-        end
-        table.sort(finishedList, function(a, b)
-            return (a.part.score or 0) > (b.part.score or 0)
-        end)
-
-        state.finish_order = {}
-        local myPlace = 1
-        for idx, item in ipairs(finishedList) do
-            item.part.place = idx
-            state.finish_order[idx] = {
-                place = idx,
-                name = item.part.name,
-                score = item.part.score or 0,
-                damage_points = item.part.damage_points or 0,
-                time_points = item.part.time_points or 0,
-                repair_points = item.part.repair_points or 0,
-            }
-            if item.pid == playerID then myPlace = idx end
-        end
-
-        p.place = myPlace
-        logRaceFinish(playerID, p)
-        broadcast(string.format(T("[ДЕРБИ] %s: %d очков (урон %d + время %d - ремонт %d), место %d.", "[DERBY] %s: %d points (damage %d + time %d - repairs %d), place %d."),
-            p.name, p.score, p.damage_points or 0, p.time_points or 0, p.repair_points or 0, myPlace))
+        -- Places and leaderboard are written once in finalizeRaceResults().
+        broadcast(string.format(T("[ДЕРБИ] %s: %d очков (урон %d + время %d - ремонт %d).", "[DERBY] %s: %d points (damage %d + time %d - repairs %d)."),
+            p.name, p.score, p.damage_points or 0, p.time_points or 0, p.repair_points or 0))
         maybeStartFinishDeadline()
         writeStateJson()
         checkAllFinished()
@@ -4647,56 +4748,18 @@ function ke_onArrived(playerID, data)
         return
     end
     local pen = p.penalty_sec or 0
-    local totalTime = math.max(1, rawElapsed + pen)
+    -- A time bonus must not push the result below the same floor used to
+    -- reject an impossibly short finish.
+    local totalTime = math.max(MIN_FINISH_SECONDS, rawElapsed + pen)
     p.finished = true
     p.finish_time = totalTime
+    state.finish_seq_counter = (state.finish_seq_counter or 0) + 1
+    p.finish_seq = state.finish_seq_counter
     p.dist = 0
-
-    -- Rebuild finish_order sorted by final adjusted time (with penalties & bonuses)
-    local finishedList = {}
-    for pid, part in pairs(state.participants) do
-        if part.finished then
-            finishedList[#finishedList + 1] = { pid = pid, part = part }
-        end
-    end
-    -- A bot that finished takes its place in the same order, so the final
-    -- announcement and the live table agree.
-    for id, bot in pairs(state.bots or {}) do
-        if bot.finished then
-            finishedList[#finishedList + 1] = { pid = -id, part = bot }
-        end
-    end
-    table.sort(finishedList, function(a, b)
-        return (a.part.finish_time or 999999) < (b.part.finish_time or 999999)
-    end)
-
-    state.finish_order = {}
-    local myPlace = 1
-    for idx, item in ipairs(finishedList) do
-        item.part.place = idx
-        state.finish_order[idx] = {
-            place = idx,
-            name = item.part.name,
-            time = item.part.finish_time,
-            resets = item.part.resets or 0,
-            penalty_sec = item.part.penalty_sec or 0,
-        }
-        if item.pid == playerID then
-            myPlace = idx
-        end
-    end
-
-    p.place = myPlace
-    logRaceFinish(playerID, p)
-    -- A heat is a qualifier, not an event win. Only the final/single race
-    -- updates the chat leaderboard, so one heat+final does not count as two
-    -- wins in /top.
-    if not (state.heat_final and state.heat_final.stage == "heat") then
-        recordFinishInLeaderboard(p.name, myPlace, totalTime)
-    end
-    local medal = (myPlace == 1 and T("1 МЕСТО", "1ST PLACE")) or (myPlace == 2 and T("2 место", "2nd place")) or (myPlace == 3 and T("3 место", "3rd place")) or (myPlace .. T(" место", "th place"))
-    local penTxt = pen > 0 and string.format(T(" (вкл. +%dс штраф)", " (incl. +%d s penalty)"), pen) or (pen < 0 and string.format(T(" (бонус %dс)", " (bonus %d s)"), pen) or "")
-    broadcast(string.format(T("%s: %s! Итог: %s%s", "%s: %s! Result: %s%s"), medal, p.name, formatTime(totalTime), penTxt))
+    local penTxt = pen ~= 0 and string.format(T(" (итого %s)", " (total %s)"), formatTimeDelta(pen)) or ""
+    -- Neutral finish notice: final places and wins are announced once at the
+    -- end, when the whole order is known.
+    broadcast(string.format(T("%s финишировал: %s%s", "%s finished: %s%s"), p.name, formatTime(totalTime), penTxt))
     maybeStartFinishDeadline()
     writeStateJson()
     checkAllFinished()
@@ -4791,7 +4854,12 @@ function ke_onPowerup(playerID, data)
             broadcast(string.format(T("[ДЕРБИ] %s подобрал бонус времени: +5 очков (время %d).", "[DERBY] %s picked a time bonus: +5 points (time %d)."),
                 p.name, p.time_points))
         else
-            p.penalty_sec = math.max(-30, (p.penalty_sec or 0) - 5)
+            local before = tonumber(p.penalty_sec) or 0
+            p.penalty_sec = math.max(-30, before - 5)
+            local applied = p.penalty_sec - before
+            broadcast(string.format(T("%s подобрал бонус времени: %s (итого штраф: %s).",
+                "%s picked a time bonus: %s (total penalty: %s)."),
+                p.name, formatTimeDelta(applied), formatTimeDelta(p.penalty_sec)))
         end
         writeStateJson()
     elseif kind == "derby_rage" then
@@ -5151,8 +5219,8 @@ function ke_onPlayerHit(playerID, data)
     elseif state.collision_mode == "penalty" then
         p.penalty_sec = (p.penalty_sec or 0) + 10
         logIncident(playerID, "contact", "collision penalty +10 sec")
-        MP.TriggerClientEvent(playerID, "ke_penalty", T("Столкновение с игроком! Штраф +10 сек", "Contact with a player! +10 sec penalty"))
-        broadcast(string.format(T("%s задел соперника! Штраф +10 сек (всего штраф: +%dс)", "%s touched a rival! +10 sec penalty (total penalty: +%d s)"), p.name, p.penalty_sec))
+        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Столкновение с игроком! Штраф %s", "Contact with a player! %s penalty"), formatTimeDelta(10)))
+        broadcast(string.format(T("%s задел соперника! Штраф %s (всего штраф: %s)", "%s touched a rival! %s penalty (total penalty: %s)"), p.name, formatTimeDelta(10), formatTimeDelta(p.penalty_sec)))
         writeStateJson()
     elseif state.collision_mode == "freeze" then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "2.5")
@@ -5218,8 +5286,8 @@ function ke_onVehicleEdited(playerID, vehID, data)
 
     if rmode == "penalty" then
         p.penalty_sec = (p.penalty_sec or 0) + 15
-        MP.TriggerClientEvent(playerID, "ke_penalty", T("Замена деталей! Штраф +15 сек", "Parts replaced! +15 sec penalty"))
-        broadcast(string.format(T("%s меняет детали: штраф +15 сек (всего +%dс).", "%s is changing parts: +15 sec penalty (total +%d s)."), p.name, p.penalty_sec))
+        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Замена деталей! Штраф %s", "Parts replaced! %s penalty"), formatTimeDelta(15)))
+        broadcast(string.format(T("%s меняет детали: штраф %s (всего %s).", "%s is changing parts: %s penalty (total %s)."), p.name, formatTimeDelta(15), formatTimeDelta(p.penalty_sec)))
         writeStateJson()
     elseif rmode == "freeze5" then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -5312,8 +5380,8 @@ function ke_onVehicleReset(playerID, vehID, data)
         checkAllFinished()
     elseif rmode == "penalty" then
         p.penalty_sec = (p.penalty_sec or 0) + 15
-        MP.TriggerClientEvent(playerID, "ke_penalty", T("Ремонт/ресет! Штраф +15 сек", "Repair/reset! +15 sec penalty"))
-        broadcast(string.format(T("%s починился! Штраф +15 сек (всего: +%dс)", "%s repaired! +15 sec penalty (total: +%d s)"), p.name, p.penalty_sec))
+        MP.TriggerClientEvent(playerID, "ke_penalty", string.format(T("Ремонт/ресет! Штраф %s", "Repair/reset! %s penalty"), formatTimeDelta(15)))
+        broadcast(string.format(T("%s починился! Штраф %s (всего: %s)", "%s repaired! %s penalty (total: %s)"), p.name, formatTimeDelta(15), formatTimeDelta(p.penalty_sec)))
         writeStateJson()
     elseif rmode == "freeze5" then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -5406,7 +5474,7 @@ function ke_onPlayerDisconnect(playerID)
             else
                 broadcastReadyCheck()
                 writeStateJson()
-                if readyCount == readyTotal then startPendingReadyRace() end
+                if readyCount == readyTotal and readyCount >= 2 then startPendingReadyRace() end
             end
         end
         writeStateJson()
@@ -5939,6 +6007,7 @@ local function processCommandLine(line)
         if format == "sprint" or format == "heat_final" or format == "drag"
             or format == "rally" or format == "derby" or format == "figure8" then
             if state.phase == "ready" then cancelPendingReady(T("Проверка готовности отменена: изменён формат заезда.", "Ready check cancelled: the race format changed.")) end
+            state.configured_format = format
             state.race_format = format
             if format ~= "rally" then state.rally_surface = nil end
             MP.TriggerClientEvent(-1, "ke_race_format", format)
@@ -6307,9 +6376,13 @@ sendStandings = function()
     for pid, p in pairs(state.participants) do
         list[#list + 1] = { pid = pid, p = p }
     end
-    -- Bots race on the owner's client but belong in the same table.
-    for id, bot in pairs(state.bots or {}) do
-        list[#list + 1] = { pid = -id, p = bot }
+    -- Bots race on the owner's client and stay visible in the live table, but
+    -- they are unranked and do not shift human places. The final results table
+    -- is human-only.
+    if state.phase ~= "finished" then
+        for id, bot in pairs(state.bots or {}) do
+            list[#list + 1] = { pid = -id, p = bot }
+        end
     end
 
     table.sort(list, function(a, b)
@@ -6350,8 +6423,9 @@ sendStandings = function()
     local placeCounter = 0
     for _, item in ipairs(list) do
         local p = item.p
+        local isBot = (tonumber(item.pid) or 0) < 0
         local place = 0
-        if not p.disq then
+        if not p.disq and not isBot then
             placeCounter = placeCounter + 1
             place = placeCounter
         end
@@ -6508,7 +6582,7 @@ function ke_onTick(playerID)
             if state.finish then
                 broadcast(T("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.", "The client did not answer the random finish pick — starting from the current point."))
                 startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
-                    pr.skip_format_pick or state.race_format == "rally")
+                    pr.skip_format_pick or (state.configured_format or state.race_format) == "rally")
             else
                 MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
             end

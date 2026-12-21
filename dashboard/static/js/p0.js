@@ -471,8 +471,11 @@
     if (!operator) return;
     var mod = live.moderation;
     var emptyWhitelist = mod && !mod.whitelist_enabled && (!Array.isArray(mod.whitelist) || !mod.whitelist.length);
-    $('p0-whitelist-toggle').textContent = p0T(mod && mod.whitelist_enabled ? 'Выключить whitelist' : 'Включить whitelist');
-    $('p0-whitelist-toggle').disabled = !admin || !mod || !!emptyWhitelist;
+    var whitelistToggle = $('p0-whitelist-toggle');
+    var whitelistLabel = p0T(mod && mod.whitelist_enabled ? 'Выключить whitelist' : 'Включить whitelist');
+    whitelistToggle.textContent = whitelistLabel;
+    whitelistToggle.setAttribute('aria-label', whitelistLabel);
+    whitelistToggle.disabled = !admin || !mod || !!emptyWhitelist;
     $('p0-whitelist-empty-hint').hidden = !emptyWhitelist;
     ['whitelist', 'bans', 'mutes'].forEach(function (kind) {
       var container = $(kind === 'bans' ? 'p0-ban-list' : kind === 'mutes' ? 'p0-mute-list' : 'p0-whitelist-list');
@@ -3793,7 +3796,7 @@
     var gameAdminsList = $('p0-game-admins-list');
     if (gameAdminsList) gameAdminsList.addEventListener('click', function (event) {
       var button = event.target.closest('[data-game-admin-id]');
-      if (button && window.confirm('Удалить BeamMP ID из списка?')) p0ChangeGameAdmin(button.dataset.gameAdminId, button, true);
+      if (button && window.confirm(p0T('Удалить BeamMP ID из списка?'))) p0ChangeGameAdmin(button.dataset.gameAdminId, button, true);
     });
     var gameAdminsOnline = $('p0-game-admins-add-online');
     if (gameAdminsOnline) gameAdminsOnline.addEventListener('click', function () {

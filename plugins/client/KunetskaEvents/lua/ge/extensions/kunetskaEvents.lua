@@ -2067,6 +2067,7 @@ local function launchCar(height)
         local vz = math.sqrt(2 * 9.81 * h)
         veh:applyClusterVelocityScaleAdd(refNode, 1.0, 0, 0, vz)
     end)
+    M._resetCrashSampler()
 end
 
 local function trampolineLaunch()
@@ -2085,6 +2086,7 @@ local function trampolineLaunch()
             dir.y * speed * math.cos(angle),
             speed * math.sin(angle))
     end)
+    M._resetCrashSampler()
 end
 
 local function breakPanels()
@@ -2342,6 +2344,8 @@ local function applyPowerup(pu)
                 end
             end
         end)
+        -- A boost impulse is not a crash.
+        M._resetCrashSampler()
     elseif pu.type == "shield" then
         shieldTimer = 10.0
         showToast(L("ЩИТ АКТИВИРОВАН!", "SHIELD ACTIVE!"),
@@ -2394,6 +2398,8 @@ local function applyPowerup(pu)
                 end
             end
         end)
+        -- Repair teleport/velocity restore must not look like a crash.
+        M._resetCrashSampler()
     elseif pu.type == "swap_car" then
         showToast(L("СВАП-РУЛЕТКА!", "CAR ROULETTE!"), L("Меняем твою тачку на случайную!", "Swapping your car for a random one!"), "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", "swap_car") end
@@ -2687,6 +2693,7 @@ local function onTargetDebuff(raw)
                 end
             end
         end)
+        M._resetCrashSampler()
     elseif kind == "freeze" then
         onFreezeTemp(dur ~= "" and dur or "2")
     elseif kind == "jump" then
@@ -4038,6 +4045,9 @@ clearMarkers = function()
     M._dynastyTrackEventId = nil
     M._repairDebounceAt = nil
     M._finishLockToastAt = nil
+    -- Stop/DNF/end-mission ends the finish attempt: the next finish sends
+    -- ke_arrived again.
+    M._arrivedSent = nil
     M._recoverReadyAt = nil
     M._recoverReqAt = nil
     M._recoverUntil = nil
@@ -5086,6 +5096,7 @@ local function doTeleportToGrid(tp)
             veh:setPositionRotation(targetPos.x, targetPos.y, targetPos.z + 0.8, rot.x, rot.y, rot.z, rot.w)
         end)
     end
+    M._resetCrashSampler(3.0)
     return true
 end
 
@@ -5112,13 +5123,13 @@ local function checkPlayerCollision(veh, dt)
 
     local dv = (vel - lastVel):length()
     lastVel = vec3(vel.x, vel.y, vel.z)
-    local spd = vel:length()
 
     local myId = veh:getID()
     local myPos = veh:getPosition()
     if not myPos then return end
 
     local hitId = nil
+    local hitRelSpeed = 0
     pcall(function()
         local hasObb = overlapsOBB_OBB and veh.getSpawnWorldOOBB
         local cnt = be:getObjectCount()
@@ -5156,6 +5167,7 @@ local function checkPlayerCollision(veh, dt)
 
                     if contact and relSpeed > 2.5 then
                         hitId = obj:getID()
+                        hitRelSpeed = relSpeed
                         break
                     end
                 end
@@ -5175,7 +5187,9 @@ local function checkPlayerCollision(veh, dt)
             end
         end)
         if TriggerServerEvent then
-            TriggerServerEvent("ke_player_hit", string.format("%.0f|%s", spd * 3.6,
+            -- Report relative closing speed, not the reporter's own speed:
+            -- shoving a standing rival at 10 km/h is not a 100 km/h ram.
+            TriggerServerEvent("ke_player_hit", string.format("%.0f|%s", hitRelSpeed * 3.6,
                 ownerPid and tostring(ownerPid) or "-1"))
         end
     end
@@ -5465,6 +5479,7 @@ local function resetRaceTransientState()
     activeDebuffs = {}
     shieldTimer = 0
     if M.hideAbilities then M.hideAbilities() end
+    M._arrivedSent = nil
     pendingRepairVel = nil
     pendingRepairTimer = 0
     pendingPotatoTp = nil
@@ -5566,8 +5581,9 @@ local function onPrepare(rawData)
     M._rouletteSpawnDeadline = nil
     M._repairDebounceAt = nil
     M._finishLockToastAt = nil
-    -- New race: allow one cut report again.
+    -- New race: allow one cut report and one ke_arrived again.
     M._cutReported = nil
+    M._arrivedSent = nil
     M._localDisq = nil
     if not M._mysteryBag or M._mysteryBagSeed ~= seed then
         -- Per-player random order: a shared race seed made every player's
@@ -5756,6 +5772,8 @@ local function onCountdown(val)
         end
         preStartFreeze = false
         setVehicleFreeze(false)
+        -- GO unfreezes the grid: a new race attempt may report its finish.
+        M._arrivedSent = nil
         playEventSound("go")
         raceActive = true
         raceGoTime = 0
@@ -5798,8 +5816,9 @@ local function onStop(reason)
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
-    -- Race over: the once-per-race cut report guard starts fresh next time.
+    -- Race over: the once-per-race cut report and finish guards start fresh.
     M._cutReported = nil
+    M._arrivedSent = nil
     M._localDisq = nil
     stopRaceMusic()
     hideRaceIntro()
@@ -5829,6 +5848,7 @@ end
 local function onDisq(reason)
     clearMarkers()
     M._localDisq = true
+    M._arrivedSent = nil
     stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
@@ -6156,6 +6176,7 @@ local function onPotatoBoom(msg)
             veh:applyClusterVelocityScaleAdd(refNode, 1.0, 0, 0, 9.0)
         end
     end)
+    M._resetCrashSampler()
 end
 
 -- Pick a road point near the arena boundary (just inside POTATO_MAX_DIST)
@@ -6643,6 +6664,7 @@ function M.onUpdate(dt)
                             rv.x, rv.y, rv.z))
                     end)
                 end
+                M._resetCrashSampler()
             end
         end
     end
@@ -6700,6 +6722,7 @@ function M.onUpdate(dt)
                     end
                 end
             end)
+            M._resetCrashSampler()
         end
     end
     updatePotato(dt)
@@ -6728,6 +6751,7 @@ function M.onUpdate(dt)
         -- Never leave a solo/offline player frozen forever if ke_stop is lost.
         finishFreeze = false
         M._finishFreezeUntil = nil
+        M._arrivedSent = nil
         setVehicleFreeze(false)
     end
     if pendingTeleport then
@@ -6836,6 +6860,8 @@ function M.onUpdate(dt)
             end
         end
     elseif pos:distance(finishPos) <= finishRadius then
+        -- One finish attempt = one ke_arrived and one freeze/result hand-off.
+        if localFinished then return end
         clearMarkers()
         localFinished = true
         if M._clearOffRoute then M._clearOffRoute() end
@@ -6847,8 +6873,11 @@ function M.onUpdate(dt)
         pushRaceResult(true)
         pushRaceCountdown(nil, false)
         -- Keep the soundtrack until the whole race ends (ke_stop).
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_arrived", "")
+        if not M._arrivedSent then
+            M._arrivedSent = true
+            if TriggerServerEvent then
+                TriggerServerEvent("ke_arrived", "")
+            end
         end
         return
     end
@@ -7113,6 +7142,7 @@ function M.useBoost()
         veh:applyClusterVelocityScaleAdd(refNode, 1.0,
             dir.x * impulse, dir.y * impulse, dir.z * 1.5)
     end)
+    M._resetCrashSampler()
     playEventSound("powerup")
     showToast(L("БУСТ!", "BOOST!"), L("БУСТ! Осталось ", "BOOST! Charges left: ") .. tostring(M._boostCharges), "success", 2.5)
     M._emitBoost()
@@ -7376,6 +7406,16 @@ function ke_map_vote_vote(vote)
 end
 M.ke_map_vote_vote = ke_map_vote_vote
 
+-- External velocity changes (boost/nitro, ramp, jump, repair, swap, teleport)
+-- must not be mistaken for a hard crash by the telemetry sampler.
+M._resetCrashSampler = function(cooldown)
+    prevSampleVel = nil
+    prevSampleSpeed = 0
+    crashSampleTimer = 0
+    local cd = tonumber(cooldown) or 1.5
+    if cd > (crashCooldown or 0) then crashCooldown = cd end
+end
+
 -- Shared cleanup after a server-driven repair/recovery teleport. Without it
 -- the route matcher keeps the pre-teleport segment and the crash sampler sees
 -- the teleport as an instant speed drop.
@@ -7387,10 +7427,7 @@ M._resetAfterTeleport = function(protectSec)
     updateTimer = 0
     lastVel = nil
     hitCooldown = 0
-    prevSampleVel = nil
-    prevSampleSpeed = 0
-    crashSampleTimer = 0
-    crashCooldown = math.max(crashCooldown or 0, 5.0)
+    M._resetCrashSampler(5.0)
     lastDistancePos = nil
     if M._clearOffRoute then M._clearOffRoute() end
     M._recoverUntil = os.clock() + (tonumber(protectSec) or 4)
@@ -7740,6 +7777,7 @@ function M.onClientEndMission()
         freezeReapplyTimer = 0
         setVehicleFreeze(false)
         localFinished = false
+        M._arrivedSent = nil
         hideRaceIntro()
         pushRaceCountdown(nil, false)
         pushRaceResult(false)

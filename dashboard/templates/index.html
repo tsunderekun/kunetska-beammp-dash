@@ -2212,7 +2212,7 @@
       position: fixed;
       top: 0; left: 0; right: 0; bottom: 0;
       background: rgba(0,0,0,0.75);
-      z-index: 999;
+      z-index: 1300;
       display: none;
       align-items: center;
       justify-content: center;
@@ -2529,7 +2529,7 @@
           </form>
           <details id="p0-moderation-details" hidden>
             <summary>Модерация</summary>
-            <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin"></button>
+            <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin" aria-label="Включить whitelist"></button>
             <div id="p0-whitelist-empty-hint" class="p0-note" hidden>Добавьте хотя бы одного игрока перед включением whitelist.</div>
             <label class="p0-field"><span>Поиск по спискам</span><input id="p0-moderation-filter" class="input-field" type="search"></label>
             <h3 class="p0-subhead">Whitelist <span id="p0-whitelist-count"></span></h3><div id="p0-whitelist-list" class="p0-users-list"></div>
@@ -3170,7 +3170,7 @@
               <button type="button" class="ev-preset-card" data-preset="hardcore" aria-pressed="false" onclick="selectRacePreset('hardcore')">
                 <span class="ev-preset-check" aria-hidden="true">✓</span>
                 <span class="ev-preset-title">Хардкор</span>
-                <span class="ev-preset-desc">Строгий заезд по чекпоинтам: ремонт запрещён, 1 ресет, столкновения +10 сек, срезы +15 сек с DQ на 2-м, Ctrl-драг +20 сек с DQ на 2-м, поломки выбивают.</span>
+                <span class="ev-preset-desc">Строгий заезд по чекпоинтам: без сфер, ремонт запрещён, 1 ресет, столкновения +10 сек, срезы +15 сек с DQ на 2-м, Ctrl-драг +20 сек с DQ на 2-м, отсчёт 5 сек, готовность перед стартом, поломки выбивают.</span>
               </button>
               <button type="button" class="ev-preset-card" data-preset="rally" aria-pressed="false" onclick="selectRacePreset('rally')">
                 <span class="ev-preset-check" aria-hidden="true">✓</span>
@@ -3180,7 +3180,7 @@
               <button type="button" class="ev-preset-card" data-preset="drag" aria-pressed="false" onclick="selectRacePreset('drag')">
                 <span class="ev-preset-check" aria-hidden="true">✓</span>
                 <span class="ev-preset-title">Драг</span>
-                <span class="ev-preset-desc">Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы и Ctrl-драг +20 сек с DQ на 3-м.</span>
+                <span class="ev-preset-desc">Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м.</span>
               </button>
               <button type="button" class="ev-preset-card" data-preset="heat_final" aria-pressed="false" onclick="selectRacePreset('heat_final')">
                 <span class="ev-preset-check" aria-hidden="true">✓</span>
@@ -3190,7 +3190,7 @@
               <button type="button" class="ev-preset-card" data-preset="custom" aria-pressed="false" onclick="selectRacePreset('custom')">
                 <span class="ev-preset-check" aria-hidden="true">✓</span>
                 <span class="ev-preset-title">Кастомные правила</span>
-                <span class="ev-preset-desc">Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, финиш и готовность.</span>
+                <span class="ev-preset-desc">Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, отсчёт, финиш, готовность, зимние шины и пул машин.</span>
               </button>
             </div>
           </div>
@@ -4318,7 +4318,7 @@
       <div class="modal-body">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <span style="font-size: 11px; color: var(--text-muted); font-family: var(--mono);" id="modalEditorPath">file</span>
-          <select id="modalFileSelect" class="input-field" style="width: auto; padding: 3px 8px; font-size: 11px;" onchange="loadPluginFile(this.value)">
+          <select id="modalFileSelect" class="input-field" aria-label="Файл плагина" style="width: auto; padding: 3px 8px; font-size: 11px;" onchange="loadPluginFile(this.value)">
           </select>
         </div>
         <textarea id="modalEditorContent" class="input-field" aria-label="Содержимое файла плагина" style="height: 380px; font-family: var(--mono); font-size: 12px; line-height: 1.4;"></textarea>
@@ -7817,7 +7817,7 @@
       setChecked('ev-balance', d.balance_enabled !== false);
       setChecked('ev-dnf-broken', d.dnf_broken !== false);
       setChecked('ev-checkpoints', !!d.checkpoints_enabled);
-      setChecked('ev-ready-check', d.ready_check_enabled !== false);
+      setChecked('ev-ready-check', !!d.ready_check_enabled);
       setValue('ev-collision-mode', d.collision_mode || 'off');
       setChecked('ev-collision-both', d.collision_both !== false);
       setValue('ev-countdown-sec', d.countdown_sec || 10);
@@ -7869,6 +7869,9 @@
       if (cfg.min_power_hp !== undefined) document.getElementById('ev-min-power').value = String(cfg.min_power_hp);
       if (cfg.max_power_hp !== undefined) document.getElementById('ev-max-power').value = String(cfg.max_power_hp);
       updatePoolCounter();
+      // The preset was already persisted by the server; its config supersedes
+      // the revision this tab loaded earlier.
+      if (evPoolData) evPoolData.revision = undefined;
       return Promise.resolve(saveEventsPool(true)).then(saved => {
         if (!saved) throw new Error('Настройки пресета не удалось сохранить');
         return ensureEventsPoolSaved();
@@ -8341,8 +8344,9 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool() })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
         });
+        if (d.revision !== undefined) evPoolData.revision = d.revision;
         evPoolData.pool_stats = d.pool_stats;
         evPoolData.pool_stale = false;
         const currentLanguage = (document.getElementById('ev-language') || {}).value;
@@ -8377,7 +8381,11 @@
           return await withBusy(btn, run);
         } catch (e) {
           // Never swallow a failed save, even for a background/debounced save.
-          toast(`Ошибка сохранения пула: ${e.message}`, 'error');
+          if (e && e.status === 409) {
+            toast('Настройки пула уже изменились в другой вкладке — данные перезагружены.', 'warning');
+          } else {
+            toast(`Ошибка сохранения пула: ${e.message}`, 'error');
+          }
           // Put the controls back on the values the server actually has.
           try { await fetchEventsPool(); } catch (_) { /* already toasted */ }
           return null;

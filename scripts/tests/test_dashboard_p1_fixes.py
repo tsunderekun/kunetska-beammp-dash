@@ -1,0 +1,138 @@
+"""Regression tests for the P1 dashboard UI fixes."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
+P0_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js')
+I18N_DIR = os.path.join(ROOT, 'dashboard', 'static', 'i18n')
+
+
+def read(path):
+    with open(path, encoding='utf-8') as handle:
+        return handle.read()
+
+
+def inline_script(html):
+    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+
+
+class ReadyCheckDefaultTests(unittest.TestCase):
+    def test_ready_check_reads_strict_boolean(self):
+        script = inline_script(read(INDEX_HTML))
+        self.assertIn(
+            "setChecked('ev-ready-check', !!d.ready_check_enabled);", script)
+        self.assertNotIn("setChecked('ev-ready-check', d.ready_check_enabled !== false)", script)
+
+    def test_missing_ready_check_is_unchecked_at_runtime(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required for the runtime check')
+        script = inline_script(read(INDEX_HTML))
+        start = script.index('function applyEventsPoolControls(d) {')
+        end = script.index('    function applyRacePresetFormConfig(cfg) {', start)
+        function_src = script[start:end]
+        harness = '\n'.join((
+            "var elements = { 'ev-ready-check': { checked: null } };",
+            "var document = { getElementById: function (id) { return elements[id] || null; },",
+            "  createElement: function () { return { options: [] }; } };",
+            'function updateRaceFormatNote() {}',
+            'function onFairnessModeChange() {}',
+            'function onWinterModeChange() {}',
+            'function applyRepairModeDependentControls() {}',
+            'function syncRacePresetCardFromControls() {}',
+            function_src,
+            "function assertChecked(expected, label) {",
+            "  if (elements['ev-ready-check'].checked !== expected) {",
+            "    throw new Error(label + ': got ' + elements['ev-ready-check'].checked);",
+            '  }',
+            '}',
+            "applyEventsPoolControls({}); assertChecked(false, 'missing');",
+            "applyEventsPoolControls({ ready_check_enabled: false }); assertChecked(false, 'false');",
+            "applyEventsPoolControls({ ready_check_enabled: true }); assertChecked(true, 'true');",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'check.js')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(harness)
+            result = subprocess.run([node, path], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+
+class I18nCoverageTests(unittest.TestCase):
+    def _load(self, name):
+        with open(os.path.join(I18N_DIR, name), encoding='utf-8') as handle:
+            return json.load(handle)
+
+    def test_all_p0_literal_keys_exist_in_en_and_ru(self):
+        en = self._load('en.json')
+        ru = self._load('ru.json')
+        self.assertEqual(set(en), set(ru))
+        for path in (P0_JS, INDEX_HTML):
+            text = read(path)
+            for match in re.finditer(r"p0(?:Preset)?T\(\s*(['\"])((?:\\.|(?!\1).)*)\1", text):
+                key = match.group(2)
+                with self.subTest(path=os.path.basename(path), key=key):
+                    self.assertIn(key, en)
+                    self.assertIn(key, ru)
+                    self.assertTrue(str(en[key]).strip())
+
+    def test_spheres_disabled_and_confirm_keys_are_translated(self):
+        en = self._load('en.json')
+        ru = self._load('ru.json')
+        for key in ('Выключены', 'Удалить BeamMP ID из списка?', 'Файл плагина'):
+            self.assertIn(key, en)
+            self.assertEqual(key, ru[key])
+        html = read(INDEX_HTML)
+        self.assertIn('id="fun-spheres-text">Выключены</div>', html)
+
+
+class PresetDescriptionTests(unittest.TestCase):
+    def test_preset_descriptions_match_fields(self):
+        html = read(INDEX_HTML)
+        drag = re.search(
+            r'<span class="ev-preset-desc">(Драг на 1/4 мили:[^<]+)</span>', html)
+        self.assertIsNotNone(drag)
+        self.assertIn('срезы +10 сек', drag.group(1))
+        self.assertNotIn('срезы и Ctrl-драг', drag.group(1))
+        hardcore = re.search(
+            r'<span class="ev-preset-desc">(Строгий заезд[^<]+)</span>', html)
+        self.assertIsNotNone(hardcore)
+        self.assertIn('без сфер', hardcore.group(1))
+        self.assertIn('отсчёт 5 сек', hardcore.group(1))
+        custom = re.search(
+            r'<span class="ev-preset-desc">(Свои параметры:[^<]+)</span>', html)
+        self.assertIsNotNone(custom)
+        self.assertIn('зимние шины', custom.group(1))
+
+
+class ModalAndA11yTests(unittest.TestCase):
+    def test_modal_overlay_above_mobile_sidebar(self):
+        html = read(INDEX_HTML)
+        modal = re.search(r'\.modal-overlay\s*\{([^}]*)\}', html)
+        self.assertIsNotNone(modal)
+        z = re.search(r'z-index:\s*(\d+)', modal.group(1))
+        self.assertIsNotNone(z)
+        self.assertGreater(int(z.group(1)), 1200)
+        self.assertIn('z-index: 1150;', html)
+        self.assertIn('z-index: 1200;', html)
+
+    def test_aria_labels_and_confirm_translation(self):
+        html = read(INDEX_HTML)
+        self.assertRegex(
+            html, r'<select id="modalFileSelect"[^>]*aria-label="Файл плагина"')
+        self.assertRegex(
+            html, r'<button[^>]*id="p0-whitelist-toggle"[^>]*aria-label="[^"]+"')
+        js = read(P0_JS)
+        self.assertIn("window.confirm(p0T('Удалить BeamMP ID из списка?'))", js)
+        self.assertIn("whitelistToggle.setAttribute('aria-label', whitelistLabel)", js)
+
+
+if __name__ == '__main__':
+    unittest.main()
