@@ -130,6 +130,10 @@ local function state_phase()
   return (readRuntime("state.json") or ""):match('"phase":"([^"]+)"') or ""
 end
 
+local function state_text()
+  return readRuntime("state.json") or ""
+end
+
 local function set_world(ids)
   players = {}
   vehicles = {}
@@ -615,37 +619,37 @@ report("random_target_can_pick_other_active",
     and chatAny("Player2"),
   tostring(randB and randB.pid))
 
--- 10. Derby: abilities allowed, derby armor blocks, cooldown untouched ------
+-- 10. Derby: abilities allowed, mid-race mode switch is deferred ------------
 set_world({ 0, 1 })
 local derbyStarted = start_derby("covet", "covet|passenger\n")
--- Derby armor comes from derby spheres; grant it in a sphere mode, then switch
--- back to abilities to check that armor blocks targeted class abilities.
+ke_onPosUpdate(0, "500")
+ke_onPosUpdate(1, "1000")
+-- Switching to a sphere mode during an active race must not desync clients:
+-- the current abilities mode stays active and sphere effects are rejected.
 send_cmd("SET_POWERUP_MODE|arcade")
+reset()
 ke_onPowerup(1, "derby_armor")
-send_cmd("SET_POWERUP_MODE|abilities")
-reset()
-ke_onUseAbility(0, "3")
-report("derby_armor_blocks_target_ability",
-  derbyStarted and hasEvent("ke_ability_denied", 0, "target_shielded")
-    and eventCount("ke_freeze_temp") == 0,
-  tostring(lastEventData("ke_ability_denied", 0)))
-reset()
-ke_onAbilityStateReq(0, "")
-report("derby_armor_block_keeps_cooldown_free",
-  roster_contains(lastEventData("ke_ability_roster", 0), "freeze_rival:55:0|"),
-  tostring(lastEventData("ke_ability_roster", 0)))
-
-advance(13)
+report("derby_mid_race_mode_switch_deferred",
+  derbyStarted and #events == 0 and #sent == 0
+    and state_text():find('"powerup_mode":"abilities"', 1, true) ~= nil,
+  string.format("events=%d sent=%d state=%s", #events, #sent, state_text()))
 reset()
 ke_onUseAbility(0, "3")
 local derbyFreeze = lastEvent("ke_freeze_temp")
-report("derby_ability_allowed_after_armor",
+report("derby_ability_allowed_after_deferred_switch",
   derbyFreeze ~= nil and derbyFreeze.pid == 1 and tostring(derbyFreeze.data) == "2"
     and roster_contains(lastEventData("ke_ability_roster", 0), "freeze_rival:55:55|"),
   string.format("pid=%s roster=%s", tostring(derbyFreeze and derbyFreeze.pid),
     tostring(lastEventData("ke_ability_roster", 0))))
 
--- 11. Drag / powerup_mode off / new mode names ------------------------------
+-- Once the race ends, the deferred mode is applied.
+ke_onChatMessage(0, players[0] or "Player0", "/stoprace")
+run_ticks(2)
+report("deferred_mode_applies_after_race",
+  state_phase() == "idle" and state_text():find('"powerup_mode":"arcade"', 1, true) ~= nil,
+  string.format("phase=%s state=%s", state_phase(), state_text()))
+
+-- 11. Drag / powerup_mode off / lobby switches / new mode names -------------
 set_world({ 0, 1 })
 local dragStarted = start_race("covet", "covet|passenger\n")
 send_cmd("SET_RACE_FORMAT|drag")
@@ -661,34 +665,49 @@ report("drag_disables_abilities",
   string.format("roster=%s denied=%s", tostring(dragRoster), tostring(lastEventData("ke_ability_denied", 0))))
 
 send_cmd("SET_RACE_FORMAT|sprint")
+ensure_idle()
 send_cmd("SET_POWERUP_MODE|off")
+run_ticks(2)
+report("lobby_powerup_mode_off",
+  state_text():find('"powerup_mode":"off"', 1, true) ~= nil, state_text())
+local offStarted = start_race("covet", "covet|passenger\n", { powerup_mode = "off" })
 reset()
 ke_onAbilityStateReq(0, "")
 local offRoster = lastEventData("ke_ability_roster", 0)
 reset()
 ke_onUseAbility(0, "1")
 report("powerup_mode_off_disables_abilities",
-  offRoster == "off" and hasEvent("ke_ability_denied", 0, "unavailable")
+  offStarted and offRoster == "off" and hasEvent("ke_ability_denied", 0, "unavailable")
     and eventCount("ke_ability_effect") == 0,
   string.format("roster=%s denied=%s", tostring(offRoster), tostring(lastEventData("ke_ability_denied", 0))))
 
 -- Sphere modes must keep the old pickups and must not expose class abilities.
+ensure_idle()
 send_cmd("SET_POWERUP_MODE|arcade")
+run_ticks(2)
+report("lobby_powerup_mode_arcade",
+  state_text():find('"powerup_mode":"arcade"', 1, true) ~= nil, state_text())
+local sphereStarted = start_race("covet", "covet|passenger\n", { powerup_mode = "arcade" })
 reset()
 ke_onAbilityStateReq(0, "")
 local sphereRoster = lastEventData("ke_ability_roster", 0)
 reset()
 ke_onUseAbility(0, "1")
 report("powerup_mode_spheres_disables_abilities",
-  sphereRoster == "off" and hasEvent("ke_ability_denied", 0, "unavailable")
+  sphereStarted and sphereRoster == "off" and hasEvent("ke_ability_denied", 0, "unavailable")
     and eventCount("ke_ability_effect") == 0,
   string.format("roster=%s denied=%s", tostring(sphereRoster), tostring(lastEventData("ke_ability_denied", 0))))
 
+ensure_idle()
 send_cmd("SET_POWERUP_MODE|abilities")
+run_ticks(2)
+report("lobby_powerup_mode_abilities",
+  state_text():find('"powerup_mode":"abilities"', 1, true) ~= nil, state_text())
+local abilitiesStarted = start_race("covet", "covet|passenger\n", { powerup_mode = "abilities" })
 reset()
 ke_onAbilityStateReq(0, "")
 report("powerup_mode_abilities_enables",
-  lastEventData("ke_ability_roster", 0) == PASSENGER_ROSTER,
+  abilitiesStarted and lastEventData("ke_ability_roster", 0) == PASSENGER_ROSTER,
   tostring(lastEventData("ke_ability_roster", 0)))
 
 -- The abilities mode from settings.txt enables class abilities.

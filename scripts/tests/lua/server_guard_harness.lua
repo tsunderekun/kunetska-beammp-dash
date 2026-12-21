@@ -105,15 +105,16 @@ chat(99, "/stoprace", false, "admin_isplayeradmin_true")
 chat(0, "/stoprace", true, "admin_isplayeradmin_false_overrides_list")
 MP.IsPlayerAdmin = nil
 
--- 2. Client flood gates: one announcement per player per second.
+-- 2. Client flood gates: crashes only count for an active racer; bad speeds
+-- are rejected before the throttle slot is consumed.
 sent = {}
 ke_onCrash(0, "100|0")
-report("crash_first_allowed", count_contains("[Авария]") == 1)
-ke_onCrash(0, "100|0")
-report("crash_second_throttled", count_contains("[Авария]") == 1)
-advance(1)
-ke_onCrash(0, "100|0")
-report("crash_after_second_allowed", count_contains("[Авария]") == 2)
+report("crash_ignored_outside_race", count_contains("[Авария]") == 0)
+ke_onCrash(0, "nan|0")
+ke_onCrash(0, "500|0")
+ke_onCrash(0, "-1|0")
+ke_onCrash(0, "abc|0")
+report("crash_invalid_ignored", count_contains("[Авария]") == 0)
 
 sent = {}
 ke_onRadarHit(0, "1|150")
@@ -194,6 +195,22 @@ local function event_count(name)
   for _, e in ipairs(events) do if e.event == name then n = n + 1 end end
   return n
 end
+-- Crash feed is accepted for active racers, throttled to one per second.
+sent = {}
+ke_onCrash(0, "nan|0")
+ke_onCrash(0, "500|0")
+ke_onCrash(0, "-1|0")
+ke_onCrash(0, "abc|0")
+report("crash_invalid_in_race_ignored", count_contains("[Авария]") == 0)
+ke_onCrash(0, "120|0")
+report("crash_first_allowed", count_contains("[Авария]") == 1)
+ke_onCrash(0, "120|0")
+report("crash_second_throttled", count_contains("[Авария]") == 1)
+advance(1)
+ke_onCrash(0, "120|0")
+report("crash_after_second_allowed", count_contains("[Авария]") == 2)
+ke_onCrash(5, "120|0") -- not a participant in the race
+report("crash_nonparticipant_ignored", count_contains("[Авария]") == 2)
 events = {}
 ke_onPowerupClaim(0, "near|shield|1|0|0")
 report("claim_near_granted", event_count("ke_powerup_granted") == 1)
@@ -205,21 +222,21 @@ ke_onPowerupClaim(0, "unknown|bogus|0|0|0")
 report("claim_unknown_denied", event_count("ke_powerup_denied") == 2)
 advance(2)
 ke_onPowerupClaim(0, "old|shield")
-report("claim_legacy_granted", event_count("ke_powerup_granted") == 2)
+report("claim_legacy_denied", event_count("ke_powerup_denied") == 3 and event_count("ke_powerup_granted") == 1)
 advance(2)
 ke_onPowerupClaim(0, "far|shield|0|0|0")
-report("claim_far_not_taken", event_count("ke_powerup_granted") == 3)
+report("claim_far_not_taken", event_count("ke_powerup_granted") == 2)
 advance(2)
 ke_onPowerupClaim(0, "bad|shield|nan|0|0")
-report("claim_malformed_denied", event_count("ke_powerup_denied") == 3)
+report("claim_malformed_denied", event_count("ke_powerup_denied") == 4)
 advance(2)
 vehicles[0] = { pos = { 24, 0, 0 }, vel = { 27.78, 0, 0 } }
 ke_onPowerupClaim(0, "lagged|shield|0|0|0")
-report("claim_fast_lag_granted", event_count("ke_powerup_granted") == 4)
+report("claim_fast_lag_granted", event_count("ke_powerup_granted") == 3)
 advance(2)
 vehicles[0] = nil
 ke_onPowerupClaim(0, "offline|shield|100|0|0")
-report("claim_unavailable_granted", event_count("ke_powerup_granted") == 5)
+report("claim_unavailable_granted", event_count("ke_powerup_granted") == 4)
 vehicles[0] = { pos = { 0, 0, 0 }, vel = { 10, 0, 0 } }
 ke_onPowerup(0, "unknown_effect")
 ke_onPowerup(0, "derby_time")

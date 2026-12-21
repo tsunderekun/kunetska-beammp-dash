@@ -274,6 +274,53 @@ KE_ABILITY_META = {
     trampoline = { cooldown = 90, name_ru = "Трамплин", name_en = "Trampoline", self_effect = "trampoline" },
 }
 
+KE_POWERUP_MODES = {
+    off = true,
+    arcade = true,
+    hardcore = true,
+    mixed = true,
+    mystery = true,
+    abilities = true,
+}
+
+function powerupModeAllowsSpheres(mode)
+    return mode == "arcade" or mode == "hardcore" or mode == "mixed" or mode == "mystery"
+end
+
+function powerupsAllowed()
+    return moduleFlags.powerups and powerupModeAllowsSpheres(state.powerup_mode)
+end
+
+function powerupModeLocked()
+    local phase = state.phase
+    return phase == "ready" or phase == "countdown" or phase == "racing" or phase == "intermission"
+end
+
+function applyPowerupMode(mode)
+    if not moduleFlags.powerups or not KE_POWERUP_MODES[mode] then mode = "off" end
+    local prev = state.powerup_mode
+    state.powerup_mode = mode
+    state.powerups_enabled = moduleFlags.powerups and mode ~= "off"
+    if prev ~= mode then
+        state.taken_powerups = moduleFlags.powerups and {} or nil
+        if prev == "abilities" then abilityOffToParticipants() end
+        if moduleFlags.powerups and powerupModeAllowsSpheres(prev) and not powerupModeAllowsSpheres(mode) then
+            for pid in pairs(MP.GetPlayers() or {}) do
+                MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+            end
+        end
+        for _, p in pairs(state.participants) do
+            p.shield_until = 0
+            p.ability_ready = {}
+            p.derby_armor_until = 0
+            p.free_repairs = 0
+            p.damage_mult = 1
+            p.damage_mult_until = 0
+        end
+    end
+    return prev ~= mode
+end
+
 KE_VEHICLE_CLASSES_FILE = runtimePath("vehicle_classes.txt", "vehicle_classes.txt")
 
 local function clearFinishDeadline()
@@ -907,6 +954,11 @@ local function loadSettings()
     state.drag_mode = "penalty"
     state.drag_penalty_sec = 20
     state.drag_limit = 3
+    if not powerupModeLocked() then
+        state.powerup_mode = moduleFlags.powerups and "arcade" or "off"
+        state.powerups_enabled = moduleFlags.powerups
+        state.pending_powerup_mode = nil
+    end
     local f = io.open(SETTINGS_FILE, "r")
     if not f then return end
     for line in f:lines() do
@@ -960,8 +1012,11 @@ local function loadSettings()
                 state.language = (v == "ru") and "ru" or "en"
             elseif k == "finish_radius" then state.finish_radius = tonumber(v) or state.finish_radius
             elseif k == "powerup_mode" then
-                state.powerup_mode = v
-                state.powerups_enabled = (v ~= "off")
+                if not powerupModeLocked() then
+                    local mode = KE_POWERUP_MODES[v] and v or "off"
+                    state.powerup_mode = moduleFlags.powerups and mode or "off"
+                    state.powerups_enabled = moduleFlags.powerups and state.powerup_mode ~= "off"
+                end
             elseif k == "balance_enabled" then
                 state.balance_enabled = (v == "1")
             elseif k == "sabotage_target" then
@@ -986,6 +1041,7 @@ local function loadSettings()
     if not moduleFlags.powerups then
         state.powerups_enabled = false
         state.powerup_mode = "off"
+        state.pending_powerup_mode = nil
         state.balance_enabled = false
         state.froam_enabled = false
         state.taken_powerups = nil
@@ -1486,17 +1542,22 @@ function ke_onRadarHit(playerID, data)
 end
 
 function ke_onCrash(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local spdStr, otherFlag = tostring(data or ""):match("([^|]*)|([^|]*)")
+    local spd = finiteNum(spdStr, 0, 450)
+    if not spd then return end
     -- One crash announcement per player per second.
     if not allowAt(playerID, "ke_crash", 1) then return end
-    local spdStr, otherFlag = tostring(data or ""):match("([^|]*)|([^|]*)")
-    local spd = tonumber(spdStr) or 0
-    local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    local pname = p.name or MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     local st = ensurePlayerStat(pname)
     if st then
         st.crashes = (st.crashes or 0) + 1
     end
+    local hitOther = tostring(otherFlag or ""):match("^%d+$") ~= nil
     local msg
-    if otherFlag and otherFlag ~= "" then
+    if hitOther then
         msg = string.format(T("%s впечатался в другого игрока на %.0f км/ч!", "%s slammed into another player at %.0f km/h!"), pname, spd)
     else
         msg = string.format(T("%s жёстко разложился на %.0f км/ч!", "%s crashed hard at %.0f km/h!"), pname, spd)
@@ -3750,9 +3811,10 @@ local STANDINGS_FRESH_SEC = 15
 -- derive it from the component counters; otherwise active derby players all
 -- look like 0 points between hits.
 local function standingsScore(p)
-    return (tonumber(p.damage_points) or 0)
+    local score = (tonumber(p.damage_points) or 0)
         + (tonumber(p.time_points) or 0)
         - (tonumber(p.repair_points) or 0)
+    return math.max(0, score)
 end
 
 -- Ordered standings used for leader/sabotage targeting:
@@ -4050,7 +4112,7 @@ end
 --   ke_balance payload: mode|level|gap|place
 --   ke_powerup_granted payload: "0|shield" (dummy id + shield kind)
 local function sendBalanceUpdates()
-    if not moduleFlags.powerups or not state.balance_enabled or state.phase ~= "racing" then return end
+    if not powerupsAllowed() or not state.balance_enabled or state.phase ~= "racing" then return end
     if state.race_format == "drag" then return end
     local active = {}
     for pid, p in pairs(state.participants) do
@@ -4389,8 +4451,9 @@ function ke_onRecoverReq(playerID, data)
     end
     p.recoveries = (p.recoveries or 0) + 1
     -- Client teleports back to the route/checkpoint; do not treat that jump
-    -- as a route cut or an impossibly fast sector.
-    p.ignore_reset_until = math.max(p.ignore_reset_until or 0, os.time() + 6)
+    -- as a route cut or an impossibly fast sector, but keep reset accounting
+    -- independent so a real reset after recovery is still counted.
+    p.ignore_route_until = math.max(p.ignore_route_until or 0, os.time() + 6)
     writeStateJson()
     MP.TriggerClientEvent(playerID, "ke_recover_ok", string.format("%d", p.recoveries))
 end
@@ -4516,6 +4579,7 @@ function ke_onPosUpdate(playerID, data)
             local dt = math.max(0, now - (p.last_pos_at or now))
             local drop = prev - d
             local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
+                or now < (p.ignore_route_until or 0)
             if not protected and drop > math.max(100, dt * 150) then
                 -- A forward teleport/pull along the route is a track cut, not
                 -- a Ctrl-drag. Accept the new distance after reporting it once
@@ -4614,6 +4678,7 @@ function ke_onCheckpoint(playerID, data)
     elseif p.cp_last_at and p.cp_last_dist and p.dist then
         local dt = now - p.cp_last_at
         local protected = now < (state.grace_until or 0) or now < (p.ignore_reset_until or 0)
+            or now < (p.ignore_route_until or 0)
         local moved = p.cp_last_dist - p.dist
         if not protected and dt >= 2 and moved > 0 and moved / dt > 150 then
             local detail = string.format("sector too fast %.0fm in %.0fs", moved, dt)
@@ -4675,7 +4740,9 @@ function ke_onArrived(playerID, data)
         local elapsed = os.time() - (duelState.start_time or 0)
         if elapsed < 3 then
             -- A duel cannot be won in three seconds: the finish point is wrong.
-            MP.SendChatMessage(playerID, T("[Дуэль] Слишком быстро — победа не засчитана, проверь точку финиша.", "[Duel] Too fast — win not counted, check the finish point."))
+            if allowAt(playerID, "ke_arrived_reject", 2) then
+                MP.SendChatMessage(playerID, T("[Дуэль] Слишком быстро — победа не засчитана, проверь точку финиша.", "[Duel] Too fast — win not counted, check the finish point."))
+            end
             return
         end
         local winName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -4689,6 +4756,7 @@ function ke_onArrived(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    local rejectNotice = allowAt(playerID, "ke_arrived_reject", 2)
 
     if cutPenaltyAllowed() and (p.cp_total or 0) > 0 and (p.cp_progress or 0) < p.cp_total then
         local progress = p.cp_progress or 0
@@ -4712,8 +4780,10 @@ function ke_onArrived(playerID, data)
             end
         end
         if cutMode ~= "off" then
-            MP.SendChatMessage(playerID, string.format(
-                T("Финиш отклонён: не пройдены чекпоинты (%d/%d)", "Finish rejected: checkpoints not passed (%d/%d)"), progress, total))
+            if rejectNotice then
+                MP.SendChatMessage(playerID, string.format(
+                    T("Финиш отклонён: не пройдены чекпоинты (%d/%d)", "Finish rejected: checkpoints not passed (%d/%d)"), progress, total))
+            end
             writeStateJson()
             return
         end
@@ -4730,7 +4800,7 @@ function ke_onArrived(playerID, data)
         -- Keep time points already collected from orbs; the finish window is
         -- an additive term, not the whole value.
         p.time_points = math.max(0, 300 - elapsed) + (p.time_points or 0)
-        p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
+        p.score = standingsScore(p)
         -- Places and leaderboard are written once in finalizeRaceResults().
         broadcast(string.format(T("[ДЕРБИ] %s: %d очков (урон %d + время %d - ремонт %d).", "[DERBY] %s: %d points (damage %d + time %d - repairs %d)."),
             p.name, p.score, p.damage_points or 0, p.time_points or 0, p.repair_points or 0))
@@ -4744,7 +4814,9 @@ function ke_onArrived(playerID, data)
     if rawElapsed < MIN_FINISH_SECONDS then
         -- The server clock cannot be forged; a sub-5s finish means the finish
         -- point is misplaced, so do not record a result.
-        MP.SendChatMessage(playerID, T("[Кунецка] Финиш слишком близко к старту — результат не записан.", "[Kunetska] The finish is too close to the start — result not recorded."))
+        if rejectNotice then
+            MP.SendChatMessage(playerID, T("[Кунецка] Финиш слишком близко к старту — результат не записан.", "[Kunetska] The finish is too close to the start — result not recorded."))
+        end
         return
     end
     local pen = p.penalty_sec or 0
@@ -4809,7 +4881,7 @@ function ke_onDnf(playerID, data)
 end
 
 function ke_onDebuffHit(playerID, data)
-    if not moduleFlags.powerups then return end
+    if not powerupsAllowed() then return end
     -- One trap announcement per player per second.
     if not allowAt(playerID, "ke_debuff_hit", 1) then return end
     if state.phase ~= "racing" then return end
@@ -4823,7 +4895,7 @@ end
 -- the effect so other players' mystery draws skip it instead of getting the
 -- same result in a row.
 function ke_onMysteryUsed(playerID, data)
-    if not moduleFlags.powerups then return end
+    if not powerupsAllowed() then return end
     if state.phase ~= "racing" then return end
     local kind = tostring(data or "")
     if kind == "" or kind == "mystery" or not integrity.powerups[kind] then return end
@@ -4832,16 +4904,19 @@ function ke_onMysteryUsed(playerID, data)
 end
 
 function ke_onPowerup(playerID, data)
-    if not moduleFlags.powerups then return end
-    if state.powerup_mode == "abilities" then return end
+    if not powerupsAllowed() then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
     local kind = tostring(data or "")
     if not integrity.effects[kind] or (integrity.effects[kind] == "derby" and state.mode ~= "derby") then return end
     local now = os.time()
-    -- Cheap anti-spam: one effect request per player per second.
-    if now - (p.last_powerup_at or 0) < 1 then return end
+    -- Cheap anti-spam: one effect request per player per second. Report the
+    -- dropped effect instead of silently desyncing the client's pickup.
+    if now - (p.last_powerup_at or 0) < 1 then
+        MP.SendChatMessage(playerID, T("[Кунецка] Слишком часто: эффект сферы не применён.", "[Kunetska] Too fast: the sphere effect was not applied."))
+        return
+    end
     p.last_powerup_at = now
     if kind == "shield" then
         -- Refresh, never shorten an already active shield.
@@ -4850,7 +4925,7 @@ function ke_onPowerup(playerID, data)
         if state.mode == "derby" then
             -- Derby has no final-time penalty; the orb is flat time points.
             p.time_points = math.min(90, (p.time_points or 0) + 5)
-            p.score = (p.damage_points or 0) + p.time_points - (p.repair_points or 0)
+            p.score = standingsScore(p)
             broadcast(string.format(T("[ДЕРБИ] %s подобрал бонус времени: +5 очков (время %d).", "[DERBY] %s picked a time bonus: +5 points (time %d)."),
                 p.name, p.time_points))
         else
@@ -5086,8 +5161,7 @@ function ke_onFreeRoamSabotage(playerID, data)
 end
 
 function ke_onPowerupClaim(playerID, data)
-    if not moduleFlags.powerups then return end
-    if state.powerup_mode == "abilities" then return end
+    if not powerupsAllowed() then return end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -5103,30 +5177,31 @@ function ke_onPowerupClaim(playerID, data)
         MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
         return
     end
-    if payload ~= id .. "|" .. kind then
-        local x, y, z = payload:match("^[^|]+|[^|]+|([^|]+)|([^|]+)|([^|]+)$")
-        x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
-        if not x or not y or not z then
+    -- Every claim must carry orb coordinates. The old "id|kind" shortcut
+    -- skipped distance verification and let a client claim any sphere.
+    local x, y, z = payload:match("^[^|]+|[^|]+|([^|]+)|([^|]+)|([^|]+)$")
+    x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
+    if not x or not y or not z then
+        MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
+        return
+    end
+    local distance, velocity = integrity.nearest(playerID, { x = x, y = y, z = z })
+    if distance then
+        local speedKmh = 0
+        if velocity then
+            speedKmh = math.sqrt(velocity.x^2 + velocity.y^2 + velocity.z^2) * 3.6
+        end
+        -- The server position lags the client by up to a second. Allow the
+        -- distance covered in that window, but cap it so a remote claim
+        -- still fails.
+        local limit = math.min(60, 8 + math.max(0, speedKmh) * 1.2)
+        if distance > limit then
             MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
             return
         end
-        local distance, velocity = integrity.nearest(playerID, { x = x, y = y, z = z })
-        if distance then
-            local speedKmh = 0
-            if velocity then
-                speedKmh = math.sqrt(velocity.x^2 + velocity.y^2 + velocity.z^2) * 3.6
-            end
-            -- The server position lags the client by up to a second. Allow the
-            -- distance covered in that window, but cap it so a remote claim
-            -- still fails.
-            local limit = math.min(60, 8 + math.max(0, speedKmh) * 1.2)
-            if distance > limit then
-                MP.TriggerClientEvent(playerID, "ke_powerup_denied", id)
-                return
-            end
-        end
     end
-    -- Legacy claims and unavailable position data cannot be verified.
+    -- Unavailable position data cannot be verified; grants still require the
+    -- sphere mode and a valid claim payload with coordinates.
     state.taken_powerups = state.taken_powerups or {}
     local claimCount = 0
     for _ in pairs(state.taken_powerups) do claimCount = claimCount + 1 end
@@ -5160,21 +5235,26 @@ function ke_onPlayerHit(playerID, data)
         -- Only a real, still-active, non-self participant is a valid target.
         if not tp or targetPid == playerID or tp.finished or tp.disq then return end
         local attackerPos, attackerVel = integrity.vehicle(playerID)
-        local targetPos = integrity.vehicle(targetPid)
+        local targetPos, targetVel = integrity.vehicle(targetPid)
         if attackerPos and targetPos then
             if integrity.distanceSquared(attackerPos, targetPos) > 144 then return end
         end
-        if attackerPos and attackerVel and targetPos then
-            speed = math.min(300, math.sqrt(attackerVel.x^2 + attackerVel.y^2 + attackerVel.z^2) * 3.6)
+        if attackerVel and targetVel then
+            -- Relative closing speed: shoving a slow rival is not a full-speed ram.
+            local dx = attackerVel.x - targetVel.x
+            local dy = attackerVel.y - targetVel.y
+            local dz = attackerVel.z - targetVel.z
+            speed = math.min(300, math.sqrt(dx^2 + dy^2 + dz^2) * 3.6)
         end
+        -- Align the minimum impact with the 20 km/h shield threshold; zero or
+        -- gentle contact scores nothing and does not burn cooldowns.
+        if speed < 20 then return end
         logIncident(playerID, "contact", string.format("derby contact at %.0f km/h", speed), targetPid)
         p.last_derby_hit_at = os.time()
         if os.time() < (tp.shield_until or 0) then
-            -- A real ram consumes the shield; a gentle nudge does not.
-            if speed >= 20 then
-                tp.shield_until = 0
-                tp.shield_absorbed = (tp.shield_absorbed or 0) + 1
-            end
+            -- A real ram consumes the shield.
+            tp.shield_until = 0
+            tp.shield_absorbed = (tp.shield_absorbed or 0) + 1
             MP.SendChatMessage(playerID, string.format(T("[ДЕРБИ] Щит %s выдержал удар — очков нет!", "[DERBY] The shield of %s took the hit — no points!"), tp.name))
             MP.TriggerClientEvent(playerID, "ke_shield_blocked", tp.name)
             MP.TriggerClientEvent(targetPid, "ke_shield_break", p.name)
@@ -5182,7 +5262,7 @@ function ke_onPlayerHit(playerID, data)
             writeStateJson()
             return
         end
-        local base = math.max(5, math.min(120, math.floor(speed * 0.4)))
+        local base = math.max(0, math.min(120, math.floor(speed * 0.4)))
         local mult = 1
         if p.damage_mult_until and os.time() < p.damage_mult_until then
             mult = p.damage_mult or 1.5
@@ -5239,6 +5319,27 @@ local function isRaceCarEvent(playerID, vehID)
     return true
 end
 
+function recordFairnessReset(playerID, p)
+    p.reset_limit_resets = (p.reset_limit_resets or 0) + 1
+    local count = p.reset_limit_resets
+    local limit = math.max(0, math.min(5, tonumber(state.reset_limit) or 2))
+    if limit > 0 and count > limit and not p.disq then
+        p.disq = true
+        p.dq_reason = p.dq_reason or "reset_limit"
+        logIncident(playerID, "dq", "reset limit exceeded")
+        MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: превышен лимит ресетов!", "Disqualified: reset limit exceeded!"))
+        MP.TriggerClientEvent(-1, "ke_fairness_reset", string.format("%d|%d|dq", count, limit))
+        broadcast(p.name .. T(" дисквалифицирован за превышение лимита ресетов!", " was disqualified for exceeding the reset limit!"))
+        writeStateJson()
+        if sendStandings then sendStandings() end
+        checkAllFinished()
+        return true
+    end
+    MP.TriggerClientEvent(playerID, "ke_fairness_reset", string.format("%d|%d|warn", count, limit))
+    writeStateJson()
+    return false
+end
+
 function ke_onVehicleEdited(playerID, vehID, data)
     -- A bot teleport arrives here as the owner's own edit; the client pings us
     -- right before it so the player is not sent to the last checkpoint.
@@ -5251,12 +5352,22 @@ function ke_onVehicleEdited(playerID, vehID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    local now = os.time()
+    -- Absorb the paired callback from a checkpoint return once.
+    if (p.repair_checkpoint_pending_until or 0) > 0 then
+        if now <= p.repair_checkpoint_pending_until then
+            p.repair_checkpoint_pending_until = 0
+            return
+        end
+        p.repair_checkpoint_pending_until = 0
+    end
     if state.mode == "derby" then
-        if os.time() < (p.ignore_reset_until or 0) then return end
+        if now < (p.ignore_reset_until or 0) then return end
         if (p.free_repairs or 0) > 0 then
             p.free_repairs = p.free_repairs - 1
             p.resets = (p.resets or 0) + 1
             p.score = standingsScore(p)
+            if recordFairnessReset(playerID, p) then return end
             broadcast(string.format(T("[ДЕРБИ] %s использовал бесплатный ремонт (осталось %d).", "[DERBY] %s used a free repair (%d left)."),
                 p.name, p.free_repairs))
             writeStateJson()
@@ -5264,20 +5375,21 @@ function ke_onVehicleEdited(playerID, vehID, data)
         end
         p.repair_points = (p.repair_points or 0) + 20
         p.resets = (p.resets or 0) + 1
-        p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
+        p.score = standingsScore(p)
+        if recordFairnessReset(playerID, p) then return end
         broadcast(string.format(T("[ДЕРБИ] %s меняет детали: -20 очков (ремонт %d).", "[DERBY] %s is changing parts: -20 points (repairs %d)."), p.name, p.repair_points))
         writeStateJson()
         return
     end
-    if os.time() < state.grace_until then return end
-    if os.time() < (p.ignore_reset_until or 0) then return end
+    if now < (state.grace_until or 0) then return end
+    if now < (p.ignore_reset_until or 0) then return end
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
     if rmode == "allow" then return end
     if rmode == "checkpoint" then
-        p.repair_checkpoint_pending_until = os.time() + 10
+        p.repair_checkpoint_pending_until = now + 3
         -- The client teleport back to the checkpoint must not read as a route
-        -- jump or fast sector; also absorbs the paired edit/reset event.
-        p.ignore_reset_until = math.max(p.ignore_reset_until or 0, os.time() + 6)
+        -- jump or fast sector. This window is separate from reset accounting.
+        p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 6)
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s полез менять детали — возврат на последний чекпоинт!", "%s went for repairs — back to the last checkpoint!"), p.name))
         writeStateJson()
@@ -5324,34 +5436,13 @@ function ke_onVehicleReset(playerID, vehID, data)
     if now < (state.grace_until or 0) then return end
     if now < (p.ignore_reset_until or 0) then return end
 
-    local function recordFairnessReset()
-        p.reset_limit_resets = (p.reset_limit_resets or 0) + 1
-        local count = p.reset_limit_resets
-        local limit = math.max(0, math.min(5, tonumber(state.reset_limit) or 2))
-        if limit > 0 and count > limit and not p.disq then
-            p.disq = true
-            p.dq_reason = p.dq_reason or "reset_limit"
-            logIncident(playerID, "dq", "reset limit exceeded")
-            MP.TriggerClientEvent(playerID, "ke_disq", T("Дисквалификация: превышен лимит ресетов!", "Disqualified: reset limit exceeded!"))
-            MP.TriggerClientEvent(-1, "ke_fairness_reset", string.format("%d|%d|dq", count, limit))
-            broadcast(p.name .. T(" дисквалифицирован за превышение лимита ресетов!", " was disqualified for exceeding the reset limit!"))
-            writeStateJson()
-            if sendStandings then sendStandings() end
-            checkAllFinished()
-            return true
-        end
-        MP.TriggerClientEvent(playerID, "ke_fairness_reset", string.format("%d|%d|warn", count, limit))
-        writeStateJson()
-        return false
-    end
-
     if state.mode == "derby" then
         logIncident(playerID, "reset", "vehicle reset/repair")
         if (p.free_repairs or 0) > 0 then
             p.free_repairs = p.free_repairs - 1
             p.resets = (p.resets or 0) + 1
             p.score = standingsScore(p)
-            if recordFairnessReset() then return end
+            if recordFairnessReset(playerID, p) then return end
             broadcast(string.format(T("[ДЕРБИ] %s использовал бесплатный ремонт (осталось %d).", "[DERBY] %s used a free repair (%d left)."),
                 p.name, p.free_repairs))
             writeStateJson()
@@ -5359,18 +5450,21 @@ function ke_onVehicleReset(playerID, vehID, data)
         end
         p.repair_points = (p.repair_points or 0) + 25
         p.resets = (p.resets or 0) + 1
-        p.score = (p.damage_points or 0) + (p.time_points or 0) - (p.repair_points or 0)
-        if recordFairnessReset() then return end
+        p.score = standingsScore(p)
+        if recordFairnessReset(playerID, p) then return end
         broadcast(string.format(T("[ДЕРБИ] %s починился: -25 очков (ремонт %d).", "[DERBY] %s repaired: -25 points (repairs %d)."), p.name, p.repair_points))
         writeStateJson()
         return
     end
 
-    if now < (state.grace_until or 0) then return end
-    p.resets = (p.resets or 0) + 1
-    if recordFairnessReset() then return end
-    logIncident(playerID, "reset", "vehicle reset/repair")
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if rmode == "allow" then
+        -- Allowed repair/reset must not consume the reset limit.
+        return
+    end
+    p.resets = (p.resets or 0) + 1
+    if recordFairnessReset(playerID, p) then return end
+    logIncident(playerID, "reset", "vehicle reset/repair")
     if rmode == "disq" then
         p.disq = true
         logIncident(playerID, "dq", "vehicle reset disqualification")
@@ -5387,8 +5481,8 @@ function ke_onVehicleReset(playerID, vehID, data)
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
         broadcast(string.format(T("%s починился и получил стопор на 5 сек!", "%s repaired and is frozen for 5 sec!"), p.name))
     elseif rmode == "checkpoint" then
-        p.repair_checkpoint_pending_until = os.time() + 10
-        p.ignore_reset_until = math.max(p.ignore_reset_until or 0, os.time() + 6)
+        p.repair_checkpoint_pending_until = now + 3
+        p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 6)
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s починился — возврат на последний чекпоинт!", "%s repaired — back to the last checkpoint!"), p.name))
         writeStateJson()
@@ -6149,8 +6243,23 @@ local function processCommandLine(line)
         if ft then state.finish_timeout_sec = clampFinishTimeout(ft) end
     elseif line:match("^SET_POWERUPS|([01])") then
         local pu = line:match("^SET_POWERUPS|([01])")
-        state.powerups_enabled = moduleFlags.powerups and (pu == "1")
-        state.powerup_mode = moduleFlags.powerups and ((pu == "1") and "arcade" or "off") or "off"
+        local target = "off"
+        if pu == "1" then
+            -- Keep the active enabled mode (e.g. abilities); only fall back to
+            -- arcade when powerups were completely off.
+            local current = state.powerup_mode
+            target = (current ~= "off" and KE_POWERUP_MODES[current] and current) or "arcade"
+        end
+        if moduleFlags.powerups then
+            if powerupModeLocked() then
+                state.pending_powerup_mode = target
+            else
+                state.pending_powerup_mode = nil
+                applyPowerupMode(target)
+            end
+        else
+            applyPowerupMode("off")
+        end
     elseif line:match("^SET_DNF_BROKEN|([01])") then
         state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
     elseif line:match("^SET_CHECKPOINTS|([01])") then
@@ -6189,9 +6298,19 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_POWERUP_MODE|(%a+)") then
         local pm = line:match("^SET_POWERUP_MODE|(%a+)")
-        if pm == "off" or pm == "arcade" or pm == "hardcore" or pm == "mixed" or pm == "mystery" or pm == "abilities" then
-            state.powerup_mode = moduleFlags.powerups and pm or "off"
-            state.powerups_enabled = moduleFlags.powerups and (pm ~= "off") or false
+        if KE_POWERUP_MODES[pm] then
+            if moduleFlags.powerups then
+                if powerupModeLocked() then
+                    -- Mid-event switches would desync spheres/abilities on
+                    -- clients; hold the new mode until the event ends.
+                    state.pending_powerup_mode = pm
+                else
+                    state.pending_powerup_mode = nil
+                    applyPowerupMode(pm)
+                end
+            else
+                applyPowerupMode("off")
+            end
         end
     elseif line:match("^SET_REPAIR_MODE|([%w_]+)") then
         local rm = line:match("^SET_REPAIR_MODE|([%w_]+)")
@@ -6465,6 +6584,11 @@ function ke_onTick(playerID)
     local callerPid = tonumber(playerID)
     if callerPid and callerPid > 0 then return end
     tickCounter = tickCounter + 1
+    if state.pending_powerup_mode and not powerupModeLocked() then
+        local pendingMode = state.pending_powerup_mode
+        state.pending_powerup_mode = nil
+        applyPowerupMode(pendingMode)
+    end
     if tickCounter % 2 == 0 then
         state.current_time = currentClockTime()
         writeStateJson()
