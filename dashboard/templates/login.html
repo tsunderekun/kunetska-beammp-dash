@@ -16,6 +16,7 @@
     })();
   </script>
   <title>Вход — Kunetska BeamMP</title>
+  {% if brand_logo_url %}<link rel="icon" id="brand-favicon" href="{{ brand_logo_url }}">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <style>
     :root {

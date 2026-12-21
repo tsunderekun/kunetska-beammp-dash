@@ -283,11 +283,13 @@ class BrandLogoApiTests(unittest.TestCase):
         html = before_index.get_data(as_text=True)
         self.assertIn('<div class="brand-icon" aria-hidden="true">', html)
         self.assertNotIn('<img class="brand-logo-img"', html)
+        self.assertNotIn('id="brand-favicon"', html)
         before_login = anon.get('/login')
         self.assertEqual(200, before_login.status_code)
         login_html = before_login.get_data(as_text=True)
         self.assertIn('<div class="brand-icon" aria-hidden="true">', login_html)
         self.assertNotIn('<img class="brand-logo-img"', login_html)
+        self.assertNotIn('id="brand-favicon"', login_html)
 
         body = self.upload(PNG_BYTES, 'logo.png', client=admin).get_json()
         url = body['logo_url']
@@ -299,9 +301,11 @@ class BrandLogoApiTests(unittest.TestCase):
         preview_start = after_index.index('id="p0-brand-logo-preview"')
         preview = after_index[preview_start:after_index.index('class="p0-logo-body"', preview_start)]
         self.assertIn('class="brand-logo-img"', preview)
+        self.assertIn('<link rel="icon" id="brand-favicon" href="%s">' % url, after_index)
         after_login = anon.get('/login').get_data(as_text=True)
         self.assertIn('<img class="brand-logo-img" src="%s" alt="">' % url, after_login)
         self.assertNotIn('<svg viewBox="0 0 24 24">', after_login)
+        self.assertIn('<link rel="icon" id="brand-favicon" href="%s">' % url, after_login)
 
 
 class BrandLogoUiAndCssTests(unittest.TestCase):
@@ -325,6 +329,14 @@ class BrandLogoUiAndCssTests(unittest.TestCase):
             self.assertIn(marker, card, marker)
         self.assertIn('id="dashboard-language"', card)
         self.assertIn('id="dashboard-theme"', card)
+
+    def test_custom_logo_is_synced_to_the_favicon(self):
+        self.assertIn('{% if brand_logo_url %}<link rel="icon" id="brand-favicon" href="{{ brand_logo_url }}">{% endif %}', self.index)
+        self.assertIn('{% if brand_logo_url %}<link rel="icon" id="brand-favicon" href="{{ brand_logo_url }}">{% endif %}', self.login)
+        self.assertIn('function setBrandFavicon(url)', self.index)
+        self.assertIn("setBrandFavicon(currentBrandLogoUrl);", self.index)
+        self.assertIn("link.rel = 'icon';", self.index)
+        self.assertIn("link.remove();", self.index)
 
     def test_brand_image_uses_shared_radius_tokens(self):
         layer = self.tokens[self.tokens.index('Radius layer'):]

@@ -64,6 +64,16 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIsNotNone(block)
         self.assertIn('white-space: nowrap', block.group(1))
 
+    def test_notifications_form_has_compact_wide_grid(self):
+        media = self.p0[self.p0.index('@media (min-width: 1360px)'):]
+        media = media[:media.index('#p0-notify-status')]
+        self.assertIn('#p0-notify-form {', media)
+        self.assertIn('display: grid', media)
+        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', media)
+        self.assertIn('#p0-notify-form > .p0-notify-core,', media)
+        self.assertIn('#p0-notify-form .p0-notify-events-grid { grid-template-columns: repeat(5, minmax(0, 1fr))', media)
+        self.assertIn('#p0-notify-form .p0-notify-grid--timings { grid-template-columns: repeat(2, minmax(0, 1fr))', media)
+
 
 if __name__ == '__main__':
     unittest.main()

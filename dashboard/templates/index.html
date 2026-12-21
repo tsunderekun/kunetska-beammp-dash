@@ -16,6 +16,7 @@
     })();
   </script>
   <title>BeamMP Server Control Panel</title>
+  {% if brand_logo_url %}<link rel="icon" id="brand-favicon" href="{{ brand_logo_url }}">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/p0.css') }}">
   <style>
@@ -9886,10 +9887,25 @@
       if (kind === 'ok') el.classList.add('is-ok');
       el.hidden = !message;
     }
+    function setBrandFavicon(url) {
+      let link = document.getElementById('brand-favicon');
+      if (url) {
+        if (!link) {
+          link = document.createElement('link');
+          link.rel = 'icon';
+          link.id = 'brand-favicon';
+          document.head.appendChild(link);
+        }
+        link.href = url;
+      } else if (link) {
+        link.remove();
+      }
+    }
     function applyBrandLogo(url) {
       currentBrandLogoUrl = url || '';
       setBrandIconContent(document.querySelector('.sidebar-brand .brand-icon'), currentBrandLogoUrl);
       setBrandIconContent(document.getElementById('p0-brand-logo-preview'), currentBrandLogoUrl);
+      setBrandFavicon(currentBrandLogoUrl);
       const resetBtn = document.getElementById('p0-brand-logo-reset');
       if (resetBtn) resetBtn.disabled = !currentBrandLogoUrl;
       const block = document.getElementById('p0-brand-logo-block');

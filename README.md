@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.1.86`: Races toolbar and badge layout fixes, theme-matched preset highlights, refreshed README screenshots, completed dashboard translations and the v1.1.84 themes, custom panel logo and integrity cache. What changed and how to update: [docs/en/releases/v1.1.86.md](docs/en/releases/v1.1.86.md).
+The current version is `v1.1.87`: A compact two-column notifications form on wide screens, the custom panel logo as a favicon, Races toolbar and badge layout fixes, completed dashboard translations, refreshed README screenshots and the v1.1.84 themes, custom panel logo and integrity cache. What changed and how to update: [docs/en/releases/v1.1.87.md](docs/en/releases/v1.1.87.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -50,7 +50,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.1.86](docs/en/releases/v1.1.86.md) | Dashboard translations, layout fixes, fresh screenshots |
+| [Release v1.1.87](docs/en/releases/v1.1.87.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots
