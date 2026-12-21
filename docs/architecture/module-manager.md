@@ -32,14 +32,15 @@
     "requires": [], "optional": false,
     "restart_policy": "server_restart",
     "settings": {"events_enabled": true},
-    "state_files": ["/tmp/kunetska_events_state.json", "/tmp/kunetska_events.ndjson"]
+    "state_files": ["runtime/state.json", "runtime/events.ndjson"]
   }, {
     "id": "race", "name": "Заезды", "version": "1.0.0",
     "server": true, "client": true, "enabled": true,
     "requires": [{"id": "core", "version": ">=1.0.0,<2.0.0"}],
-    "optional": true,
+    "optional": false,
     "restart_policy": "server_restart_and_client_reconnect",
-    "settings": {"finish_timeout": 30}, "state_files": []
+    "settings": {"finish_timeout": 30},
+    "state_files": ["active_pool.txt", "finish_point.txt", "runtime/state.json"]
   }]
 }
 ```
@@ -104,7 +105,7 @@ Health состояния: `ok`, `enabled`, `disabled`, `pending_restart`, `degr
 - Аварийный обрыв: восстановить previous revision по journal, иначе `recovery_required`; ручное решение не должно автоматически менять Lua bundle.
 - Клиентский ZIP: сейчас module health его версию и hash не сверяет, это делает карточка bundle отдельно. План — `degraded`/`version_mismatch` при несовпадении и запрет capability, требующей client support; восстанавливать штатный собранный ZIP целиком. Смешанные по-модульные client archives не поддерживаются.
 
-Compatibility mode: существующая одиночная установка `Resources/Server/KunetskaEvents` + `Resources/Client/KunetskaEvents.zip` представляется как `core` и все известные модули enabled. Так и сделано: manifest с default-on flags лёг поверх прежнего поведения, `settings.txt`, `active_pool.txt`, `finish_point.txt`, `fun_settings.txt`, `radars.txt`, `leaderboard.txt`, `/tmp/kunetska_events_state.json`, `/tmp/kunetska_events.ndjson` и SQLite история не тронуты. Откат возвращает прежний manifest/config; единственные BeamMP paths не меняются.
+Compatibility mode: существующая одиночная установка `Resources/Server/KunetskaEvents` + `Resources/Client/KunetskaEvents.zip` представляется как `core` и все известные модули enabled. Так и сделано: manifest с default-on flags лёг поверх прежнего поведения, `settings.txt`, `active_pool.txt`, `finish_point.txt`, `fun_settings.txt`, `radars.txt`, `leaderboard.txt`, `runtime/state.json`, `runtime/events.ndjson` и SQLite история не тронуты. Откат возвращает прежний manifest/config; единственные BeamMP paths не меняются.
 
 Физический split на отдельные BeamMP server resources/client zips — только будущая отдельная опция после стабильных contract tests и live BeamMP loading tests на целевой версии, включая порядок загрузки, пути, зависимости, клиентскую доставку и reconnect. Это не текущая архитектура и не prerequisite для логического разделения.
 

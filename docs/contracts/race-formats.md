@@ -21,7 +21,7 @@ Payload как в `incident`: `race_id`, `pid`, `name`, `kind="cut"`, `detail`, 
 
 ## NDJSON rotation
 
-- При размере `/tmp/kunetska_events.ndjson` больше 8 МБ сервер переименовывает его в `.1` и начинает новый.
+- При размере `Resources/Server/KunetskaEvents/runtime/events.ndjson` (legacy fallback `/tmp/kunetska_events.ndjson`) больше 8 МБ сервер переименовывает его в `.1` и начинает новый.
 - Dashboard уже умеет сбрасывать offset по identity файла; менять формат событий нельзя.
 - Ротацию делать только между заездами или в безопасный момент, чтобы не потерять `race_end`.
 

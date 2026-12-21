@@ -183,10 +183,12 @@ local state = {
     last_winner = nil,
     prepare_payloads = {},  -- [pid] = last ke_prepare payload for late-start recovery
     pending_random_race = nil,
+    pending_finish_pick = nil, -- [random finish only] picker retry state, no race launch
     pending_start_race = nil,
     pending_drag = nil,     -- [drag] awaiting a straight-road pick from a client
     rally_surface = nil,    -- [rally] "gravel" or "asphalt" chosen for this stage
     race_selection = nil,   -- [pid] = true from the dashboard, nil/* = all players
+    countdown_selection = nil, -- locked selected roster while countdown runs
     start_info = nil,       -- grid point/dir of the current race (for late joins)
     race_next_slot = 0,     -- next free grid slot index during countdown
     random_start = true,
@@ -507,8 +509,35 @@ function moderation.hasMute(pid)
     return nil
 end
 
+function keNormalizeRole(role)
+    if type(role) ~= "string" then return "" end
+    local r = role:lower()
+    r = r:gsub("^%s+", ""):gsub("%s+$", "")
+    if r == "adm" or r == "admin" then return "admin" end
+    if r == "mod" or r == "moderator" then return "moderator" end
+    if r == "owner" then return "owner" end
+    return r
+end
+
+function keAuthIdentifiers(name, identifiers)
+    local ids = type(identifiers) == "table" and identifiers or nil
+    if ids and next(ids) ~= nil then return ids end
+    if type(MP.GetPlayers) == "function" and type(MP.GetPlayerIdentifiers) == "function" then
+        local okPlayers, players = pcall(MP.GetPlayers)
+        if okPlayers and type(players) == "table" then
+            for pid, pname in pairs(players) do
+                if pname == name then
+                    local okIds, resolved = pcall(MP.GetPlayerIdentifiers, pid)
+                    if okIds and type(resolved) == "table" then return resolved end
+                end
+            end
+        end
+    end
+    return ids or {}
+end
+
 function ke_onPlayerAuth(name, role, isGuest, identifiers)
-    local ids = type(identifiers) == "table" and identifiers or {}
+    local ids = keAuthIdentifiers(name, identifiers)
     local f = io.open(PLUGIN_DIR .. "/moderation.json", "r")
     if not f then return 0 end
     local content = f:read("*a")
@@ -532,7 +561,7 @@ function ke_onPlayerAuth(name, role, isGuest, identifiers)
             end
         end
     end
-    local rank = type(role) == "string" and role:lower() or ""
+    local rank = keNormalizeRole(role)
     if data.whitelist_enabled == true and rank ~= "admin" and rank ~= "moderator" and rank ~= "owner" then
         if type(data.whitelist) == "table" then
             for _, entry in ipairs(data.whitelist) do
@@ -560,10 +589,13 @@ end
 local function raceResultsJson()
     local rows = {}
     for pid, p in pairs(state.participants or {}) do
+        local dnf = p.dnf == true
+        local disq = (p.disq == true) and not dnf
         rows[#rows + 1] = string.format(
-            '{"pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"disq":%s}',
+            '{"pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"dnf":%s,"disq":%s}',
             tonumber(pid) or 0, jsonEscape(p.name or ""), p.place and tostring(p.place) or "null",
-            tonumber(p.finish_time) or 0, tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0, tostring(p.disq == true))
+            tonumber(p.finish_time) or 0, tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0,
+            tostring(dnf), tostring(disq))
     end
     return table.concat(rows, ",")
 end
@@ -636,11 +668,14 @@ end
 
 local function logRaceFinish(pid, p)
     pcall(function()
+        local dnf = p.dnf == true
+        local disq = (p.disq == true) and not dnf
         logEvent("race_finish", string.format(
-            '{"race_id":"%s","pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"disq":false}',
+            '{"race_id":"%s","pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"dnf":%s,"disq":%s}',
             jsonEscape(state.race_id or ""), tonumber(pid) or 0, jsonEscape(p.name or ""),
             p.place and tostring(p.place) or "null", tonumber(p.finish_time) or 0,
-            tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0))
+            tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0,
+            tostring(dnf), tostring(disq)))
     end)
 end
 
@@ -771,10 +806,10 @@ writeStateJson = function()
         local plVal = p.place and tostring(p.place) or "null"
         local dqVal = (p.dq_reason and p.dq_reason ~= "") and ('"' .. jsonEscape(p.dq_reason) .. '"') or "null"
         partsArr[#partsArr + 1] = string.format(
-            '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dist":%s,' ..
+            '{"pid":%d,"name":"%s","finished":%s,"finish_time":%s,"place":%s,"resets":%d,"penalty_sec":%d,"disq":%s,"dnf":%s,"dist":%s,' ..
             '"damage_points":%d,"time_points":%d,"repair_points":%d,"score":%d,"hits":%d,' ..
             '"cut_count":%d,"cut_penalties":%d,"cp_progress":%d,"cp_total":%d,"drag_violations":%d,"recoveries":%d,"dq_reason":%s}',
-            pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), distVal,
+            pid, jsonEscape(p.name), tostring(p.finished), ftVal, plVal, p.resets or 0, p.penalty_sec or 0, tostring(p.disq), tostring(p.dnf == true), distVal,
             p.damage_points or 0, p.time_points or 0, p.repair_points or 0, p.score or 0, p.hits or 0,
             p.cut_count or 0, p.cut_penalties or 0, p.cp_progress or 0, p.cp_total or 0, p.drag_violations or 0, p.recoveries or 0, dqVal
         )
@@ -1780,8 +1815,13 @@ local function startPotato(durationSec)
     if state.phase == "ready" and cancelPendingReady then
         cancelPendingReady(T("Проверка готовности отменена: начинается Горячая картошка.", "Ready check cancelled: Hot Potato is starting."))
     end
+    if state.phase == "intermission" then
+        MP.SendChatMessage(-1, T("[Картошка] Сейчас пауза перед финалом — дождитесь финала.", "[Potato] The final is about to start — wait for the final."))
+        return false
+    end
     state.pending_start_race = nil
     state.pending_random_race = nil
+    state.pending_finish_pick = nil
     if closeProposal then closeProposal(nil, true) end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
         MP.SendChatMessage(-1, T("[Картошка] Сейчас идёт заезд — дождитесь финиша.", "[Potato] A race is running — wait for the finish."))
@@ -1792,6 +1832,11 @@ local function startPotato(durationSec)
         return false
     end
     if potatoState.active then return false end
+    if raceEventBusy() then
+        MP.SendChatMessage(-1, T("[Картошка] Сейчас идёт другой ивент — дождитесь окончания.", "[Potato] Another event is running — wait for it to end."))
+        return false
+    end
+    state.countdown_selection = nil
     local players = MP.GetPlayers()
     if not players then return false end
     local pids = {}
@@ -1901,7 +1946,9 @@ function ke_onDuelFinish(playerID, data)
     if playerID ~= duelState.p1 then return end
     state.pending_start_race = nil
     state.pending_random_race = nil
+    state.pending_finish_pick = nil
     state.race_selection = nil
+    state.countdown_selection = nil
     if closeProposal then closeProposal(nil, true) end
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
@@ -1950,7 +1997,7 @@ end
 
 -- True while any event owns the track/free roam. Used to reject overlapping
 -- launches from stale dashboard/chat requests.
-local function raceEventBusy()
+function raceEventBusy()
     return state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or state.phase == "intermission"
         or duelState.active or potatoState.active or state.pending_drag ~= nil
@@ -1969,6 +2016,8 @@ local function newRaceParticipant(pname)
         repair_checkpoint_pending_until = 0,
         penalty_sec = 0,
         disq = false,
+        dnf = false,
+        dq_reason = nil,
         dist = nil,
         damage_points = 0,
         time_points = 0,
@@ -2032,6 +2081,12 @@ addCountdownParticipant = function(playerID)
         MP.SendChatMessage(playerID, T("[Кунецка] Финал уже формируется — присоединиться нельзя, ты в свободном руме.", "[Kunetska] The final is being set up — you cannot join, stay in free roam."))
         return false
     end
+    -- A race launched for a dashboard selection keeps that roster locked for
+    -- the whole countdown: a late join must not sneak onto the grid.
+    if state.countdown_selection and not state.countdown_selection[playerID] then
+        MP.SendChatMessage(playerID, T("[Кунецка] Заезд идёт по выбранному составу — присоединиться нельзя, ты в свободном руме.", "[Kunetska] This race uses a selected roster — you cannot join, stay in free roam."))
+        return false
+    end
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     local slot = tonumber(state.race_next_slot) or 0
     state.race_next_slot = slot + 1
@@ -2091,7 +2146,9 @@ local function startRollOnly()
     state.finish_order = {}
     state.pending_start_race = nil
     state.pending_random_race = nil
+    state.pending_finish_pick = nil
     state.race_selection = nil
+    state.countdown_selection = nil
     state.start_info = nil
     state.race_next_slot = 0
     clearFinishDeadline()
@@ -2139,6 +2196,7 @@ cancelPendingReady = function(reason)
     state.participants = {}
     state.prepare_payloads = {}
     state.race_next_slot = 0
+    state.countdown_selection = nil
     if type(reason) == "string" and reason ~= "" then broadcast(reason) end
     writeStateJson()
 end
@@ -2326,6 +2384,7 @@ local function finishReadyTimeout()
         state.participants = {}
         state.prepare_payloads = {}
         state.race_next_slot = 0
+        state.countdown_selection = nil
         broadcast(T("Заезд отменён: к старту готовы меньше двух игроков.", "Race cancelled: fewer than two players are ready."))
         writeStateJson()
     end
@@ -2340,6 +2399,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     -- different event already took over. Never let it start a second race.
     state.pending_start_race = nil
     state.pending_random_race = nil
+    state.pending_finish_pick = nil
     state.pending_drag = nil
     if closeProposal then closeProposal(nil, true) end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
@@ -2375,6 +2435,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     -- below fails, so a stale list cannot affect a later event.
     local selected = state.race_selection
     state.race_selection = nil
+    state.countdown_selection = nil
     local anySelected = selected and next(selected) ~= nil
     if anySelected then
         local onlineSelected = 0
@@ -2445,6 +2506,11 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
     sendRallySurface(-1)
 
+    if anySelected then
+        local lockedSelection = {}
+        for pid in pairs(selected) do lockedSelection[pid] = true end
+        state.countdown_selection = lockedSelection
+    end
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
             state.participants[pid] = newRaceParticipant(pname)
@@ -2477,6 +2543,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         return false
     end
     if potatoState.active then stopPotato(T("Начинается заезд.", "The race is starting.")) end
+    state.pending_finish_pick = nil
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
@@ -2581,11 +2648,24 @@ function ke_onSendStart(playerID, data)
         launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
         return
     end
-    local x, y, z, dx, dy, dz, dist = raw:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)")
-    x, y, z = tonumber(x), tonumber(y), tonumber(z)
-    dx, dy = tonumber(dx) or 0, tonumber(dy) or 1
-    dist = tonumber(dist) or 0
-    if x and y and z then
+    local parts = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local x = finiteNum(parts[1], -1e6, 1e6)
+    local y = finiteNum(parts[2], -1e6, 1e6)
+    local z = finiteNum(parts[3], -1e6, 1e6)
+    local dx = finiteNum(parts[4], -100, 100)
+    local dy = finiteNum(parts[5], -100, 100)
+    local dist
+    if parts[7] ~= nil then
+        if not finiteNum(parts[6], -100, 100) then dx = nil end
+        dist = finiteNum(parts[7], 0.01, 1e6)
+    else
+        dist = finiteNum(parts[6], 0.01, 1e6)
+    end
+    if dx == 0 and dy == 0 then dx = nil end
+    if x and y and z and dx and dy and dist then
         launchRaceWithStart(pr.allow_repair, pr.radius, { x = x, y = y, z = z, dx = dx, dy = dy, dist = dist }, pr.derby)
     else
         launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby)
@@ -2928,6 +3008,7 @@ local function stopRace(reason, reasonCode)
     state.countdown_announced = {}
     state.pending_start_race = nil
     state.pending_random_race = nil
+    state.pending_finish_pick = nil
     state.pending_drag = nil
     if closeProposal then closeProposal(nil, true) end
     state.heat_final = nil
@@ -2935,6 +3016,7 @@ local function stopRace(reason, reasonCode)
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.prepare_payloads = {}
     state.race_selection = nil
+    state.countdown_selection = nil
     state.start_info = nil
     state.race_next_slot = 0
     state.finish_order = {}
@@ -3065,6 +3147,52 @@ local function tickFinishDeadline()
     stopRace(T("Время после первого финиша истекло.", "Finish deadline expired."), "timeout")
 end
 
+function keAdvanceFinishPick(reason)
+    local pr = state.pending_finish_pick
+    if not pr then return false end
+    local cands = pr.candidates
+    local idx = tonumber(pr.candidate_index) or 1
+    local players = MP.GetPlayers() or {}
+    while cands and idx < #cands do
+        idx = idx + 1
+        local nextPid = cands[idx]
+        if players[nextPid] then
+            pr.candidate_index = idx
+            pr.asked_pid = nextPid
+            pr.deadline = os.time() + 4
+            MP.TriggerClientEvent(nextPid, "ke_pick_random_finish",
+                string.format("%s|%d|%d", pr.request_mode or "auto",
+                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200))
+            return true
+        end
+    end
+    state.pending_finish_pick = nil
+    MP.SendChatMessage(-1, T("Клиент не ответил на выбор случайного финиша — финиш не изменён.", "No client answered the random finish pick — finish unchanged."))
+    return false
+end
+
+function keSanitizeFinishLabel(raw)
+    local s = tostring(raw or "")
+    s = s:gsub("[%c|]+", " ")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if #s <= 80 then return s end
+    local out = {}
+    local chars, i = 0, 1
+    while i <= #s and chars < 80 do
+        local b = s:byte(i)
+        local len = 1
+        if b >= 240 then len = 4
+        elseif b >= 224 then len = 3
+        elseif b >= 192 then len = 2 end
+        if i + len - 1 > #s then len = 1 end
+        out[#out + 1] = s:sub(i, i + len - 1)
+        chars = chars + 1
+        i = i + len
+    end
+    return (table.concat(out):gsub("%s+$", ""))
+end
+
 requestRandomFinish = function(targetPid, mode, minDist, maxDist)
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
@@ -3076,6 +3204,7 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
     local mx = tonumber(maxDist) or 3200
     local pending = state.pending_random_race
     if pending then
+        state.pending_finish_pick = nil
         local priority = nil
         if targetPid and players[targetPid] then
             priority = { [targetPid] = true }
@@ -3094,11 +3223,23 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
         MP.TriggerClientEvent(order[1], "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
         return true
     end
-    local pid = targetPid
-    if not pid or not players[pid] then
-        pid = pickOrder(players, nil)[1]
+    -- Finish-only selection: retry among candidates without launching a race.
+    local priority = state.race_selection
+    if targetPid and players[targetPid] then
+        priority = { [targetPid] = true }
     end
-    MP.TriggerClientEvent(pid, "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
+    local order = pickOrder(players, priority)
+    if #order == 0 then return false end
+    state.pending_finish_pick = {
+        asked_pid = order[1],
+        candidates = order,
+        candidate_index = 1,
+        deadline = os.time() + 4,
+        request_mode = m,
+        request_min = mn,
+        request_max = mx,
+    }
+    MP.TriggerClientEvent(order[1], "ke_pick_random_finish", string.format("%s|%d|%d", m, mn, mx))
     return true
 end
 
@@ -3202,6 +3343,7 @@ local function startProposalRace()
         broadcast(T("Голосование за заезд отменено: недостаточно игроков.", "Race vote cancelled: not enough players."))
         return false
     end
+    state.pending_finish_pick = nil
     state.pending_random_race = {
         allow_repair = state.allow_repair,
         radius = state.finish_radius,
@@ -3719,6 +3861,7 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
         state.random_start = (useRandomStart == true)
     end
 
+    state.pending_finish_pick = nil
     state.pending_random_race = {
         allow_repair = allowRepair,
         radius = tonumber(radius) or state.finish_radius or 15,
@@ -3739,13 +3882,14 @@ function ke_onSendPos(playerID, data)
         -- A picker reply that arrives after the event changed must not leave a
         -- pending launch behind.
         state.pending_random_race = nil
+        state.pending_finish_pick = nil
         MP.SendChatMessage(playerID, T("[Кунецка] Нельзя менять финиш во время заезда/старта.", "[Kunetska] You cannot move the finish during a race/start."))
         return
     end
     -- Only the player the server asked may answer the picker (same rule as
     -- ke_onSendStart): a stranger's reply must not move the finish or clear
     -- the pending launch.
-    local asked = state.pending_random_race
+    local asked = state.pending_random_race or state.pending_finish_pick
     if asked and asked.asked_pid and playerID ~= asked.asked_pid then
         MP.SendChatMessage(playerID, T("[Кунецка] Финиш сейчас выбирает другой игрок — подожди.", "[Kunetska] Another player is picking the finish — wait."))
         return
@@ -3753,11 +3897,15 @@ function ke_onSendPos(playerID, data)
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         local pending = state.pending_random_race
+        local finishPending = state.pending_finish_pick
         state.pending_random_race = nil
+        state.pending_finish_pick = nil
         if pending and state.finish then
             broadcast(T("Случайный финиш не выбран — стартуем с текущей точкой.", "No random finish picked — starting from the current point."))
             startRace(pending.allow_repair, pending.radius, pending.random_start, pending.derby,
                 pending.skip_format_pick or (state.configured_format or state.race_format) == "rally")
+        elseif finishPending then
+            MP.SendChatMessage(playerID, T("[Кунецка] Случайный финиш не выбран — финиш не изменён.", "[Kunetska] No random finish picked — finish unchanged."))
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Клиент не смог выбрать точку финиша — отмена.", "[Kunetska] The client could not pick a finish point — cancelled."))
         end
@@ -3768,7 +3916,7 @@ function ke_onSendPos(playerID, data)
         parts[#parts + 1] = token
     end
     local x, y, z = finiteNum(parts[1], -1e6, 1e6), finiteNum(parts[2], -1e6, 1e6), finiteNum(parts[3], -1e6, 1e6)
-    local label = parts[4] or ""
+    local label = keSanitizeFinishLabel(parts[4] or "")
     local surface = parts[5] and tostring(parts[5]):lower() or ""
     if surface == "asphalt" or surface == "gravel" then
         state.rally_surface = surface
@@ -3778,6 +3926,7 @@ function ke_onSendPos(playerID, data)
     if not x or not y or not z then
         MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
         state.pending_random_race = nil
+        state.pending_finish_pick = nil
         return
     end
     local r = (state.finish and state.finish.radius) or state.finish_radius or 15
@@ -3796,11 +3945,12 @@ function ke_onSendPos(playerID, data)
     saveFinishPoint()
     writeStateJson()
 
-    if state.pending_random_race then
-        local pr = state.pending_random_race
-        state.pending_random_race = nil
-        startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
-            pr.skip_format_pick or (state.configured_format or state.race_format) == "rally")
+    local racePending = state.pending_random_race
+    state.pending_random_race = nil
+    state.pending_finish_pick = nil
+    if racePending then
+        startRace(racePending.allow_repair, racePending.radius, racePending.random_start, racePending.derby,
+            racePending.skip_format_pick or (state.configured_format or state.race_format) == "rally")
     end
 end
 
@@ -4872,6 +5022,8 @@ function ke_onDnf(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
+    p.dnf = true
+    p.dq_reason = "dnf"
     p.disq = true
     -- History and NDJSON stay language-neutral: the stable code, not the text.
     logIncident(playerID, "dq", "DNF: " .. code)
@@ -5516,6 +5668,13 @@ function ke_onPlayerDisconnect(playerID)
         state.pending_random_race = nil
         MP.SendChatMessage(-1, T("[Кунецка] Клиент выбора финиша вышел — запуск отменён.", "[Kunetska] The player picking the finish left — launch cancelled."))
     end
+    if state.pending_finish_pick and state.pending_finish_pick.asked_pid == playerID then
+        keAdvanceFinishPick("disconnect")
+    end
+    if botRacer and botRacer.owner == playerID and botRacerClear then
+        botRacerClear("owner_left")
+        broadcast(T("Владелец бота вышел — бот убран.", "Bot owner left — bot removed."))
+    end
     -- Drop this player's vote from a running proposal and refresh the HUD.
     proposalProposeAt[playerID] = nil
     if state.proposal and state.proposal.active then
@@ -5619,9 +5778,9 @@ local function playerIsAdmin(pid)
     -- Older builds expose the backend role instead of MP.IsPlayerAdmin.
     if type(MP.GetPlayerRole) == "function" then
         local ok, role = pcall(MP.GetPlayerRole, pid)
-        if ok and type(role) == "string" then
-            role = role:upper()
-            if role == "ADM" or role == "ADMIN" or role == "OWNER" then return true end
+        if ok then
+            role = keNormalizeRole(role)
+            if role == "admin" or role == "owner" then return true end
         end
     end
     local ids, count = gameAdmins.load()
@@ -5873,6 +6032,7 @@ function ke_onChatMessage(playerID, playerName, message)
             return 1
         end
         state.pending_random_race = nil
+        state.pending_finish_pick = nil
         MP.TriggerClientEvent(playerID, "ke_req_pos", "")
         return 1
     elseif low == "/randomfinish" or low == "/rf" then
@@ -5881,6 +6041,7 @@ function ke_onChatMessage(playerID, playerName, message)
             return 1
         end
         state.pending_random_race = nil
+        state.pending_finish_pick = nil
         requestRandomFinish(playerID, "auto", 700, 3200)
         return 1
     elseif low == "/roll" then
@@ -5913,6 +6074,8 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low == "/dnf" or low == "/surrender" or low == "/leave" then
         if state.phase == "racing" and state.participants[playerID] and not state.participants[playerID].finished and not state.participants[playerID].disq then
+            state.participants[playerID].dnf = true
+            state.participants[playerID].dq_reason = "dnf"
             state.participants[playerID].disq = true
             logIncident(playerID, "dq", "player DNF")
             MP.TriggerClientEvent(playerID, "ke_disq", T("Вы сошли с дистанции!", "You retired from the race!"))
@@ -6181,6 +6344,7 @@ local function processCommandLine(line)
                 if state.finish then state.finish.radius = radNum end
             end
             state.pending_random_race = nil
+            state.pending_finish_pick = nil
             requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200)
         end
     elseif line:match("^SET_RANDOM_START|([01])") then
@@ -6713,6 +6877,11 @@ function ke_onTick(playerID)
         end
     end
 
+    if state.pending_finish_pick and state.pending_finish_pick.deadline
+        and os.time() > state.pending_finish_pick.deadline then
+        keAdvanceFinishPick("timeout")
+    end
+
     if state.pending_drag and state.pending_drag.deadline and os.time() > state.pending_drag.deadline then
         local pr = state.pending_drag
         local cands = pr.candidates
@@ -6794,6 +6963,7 @@ function ke_onTick(playerID)
                     stopRace(T("Все участники вышли.", "All participants left."), "stopped")
                 else
                     state.phase = "racing"
+                    state.countdown_selection = nil
                     broadcastTime(-1)
                     state.race_start_time = os.time()
                     state.grace_until = os.time() + 12

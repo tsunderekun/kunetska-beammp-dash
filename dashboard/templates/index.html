@@ -654,6 +654,7 @@
       color: #93c5fd;
       font-variant-numeric: tabular-nums;
     }
+    .tower-row--race[data-phase="ready"] .tower-val { color: #fbbf24; }
     .tower-row--race[data-phase="countdown"] .tower-val { color: #fbbf24; }
     .tower-row--race[data-phase="racing"] .tower-val { color: #4ade80; }
     .tower-row--race[data-phase="intermission"] .tower-val { color: #fbbf24; }
@@ -1501,6 +1502,7 @@
       padding: 16px 18px;
       margin-bottom: 12px;
     }
+    .ev-phase[data-phase="ready"] { border-left-color: var(--warning); }
     .ev-phase[data-phase="countdown"] { border-left-color: var(--warning); }
     .ev-phase[data-phase="racing"] { border-left-color: var(--success); }
     .ev-phase[data-phase="intermission"] { border-left-color: var(--warning); }
@@ -1521,6 +1523,7 @@
       letter-spacing: -0.3px;
       line-height: 1.2;
     }
+    .ev-phase[data-phase="ready"] .ev-phase-value { color: #fbbf24; }
     .ev-phase[data-phase="countdown"] .ev-phase-value { color: #fbbf24; }
     .ev-phase[data-phase="racing"] .ev-phase-value { color: #4ade80; }
     .ev-phase[data-phase="intermission"] .ev-phase-value { color: #fbbf24; }
@@ -4192,8 +4195,6 @@
         <div class="card p0-system-schedules">
           <div class="card-title">
             <span>Расписания</span>
-            <div class="p0-toolbar">
-            </div>
           </div>
           <form id="p0-schedule-form" class="p0-inline-form">
             <label class="p0-field">
@@ -4284,8 +4285,6 @@
         <div class="card p0-system-audit">
           <div class="card-title">
             <span>Аудит</span>
-            <div class="p0-toolbar">
-            </div>
           </div>
           <div class="table-container">
             <table>
@@ -4406,6 +4405,7 @@
     // Event phase vocabulary is shared by the Events screen and the status rail.
     const EVENT_PHASE_LABELS = {
       idle: 'Ожидание',
+      ready: 'Проверка готовности',
       countdown: 'Отсчёт перед стартом',
       racing: 'Идёт заезд',
       intermission: 'Пауза перед финалом',
@@ -4413,6 +4413,7 @@
     };
     const EVENT_PHASE_BADGES = {
       idle: 'Ожидание',
+      ready: 'Готовность',
       countdown: 'Отсчёт',
       racing: 'Заезд',
       intermission: 'Пауза',
@@ -4420,6 +4421,7 @@
     };
     const EVENT_PHASE_HINTS = {
       idle: 'Заезд не запущен',
+      ready: 'Подтвердите готовность в игре — отсчёт до старта',
       countdown: 'Приготовьтесь — старт скоро',
       racing: 'Гонка идёт',
       intermission: 'Отбор завершён, финал начнётся через несколько секунд',
@@ -4709,7 +4711,7 @@
       return serverAction(currentServerOnline ? 'restart' : 'start', btn);
     }
 
-    function updateStatusRace(race) {
+    function updateStatusRace(race, serverNow) {
       const row = document.getElementById('status-race-row');
       const phaseEl = document.getElementById('status-race-phase');
       const timerEl = document.getElementById('status-race-timer');
@@ -4720,7 +4722,19 @@
       row.dataset.phase = phase;
       phaseEl.textContent = EVENT_PHASE_LABELS[phase] || 'Ожидание';
 
-      if (phase === 'countdown') {
+      if (phase === 'ready') {
+        const deadline = Number(st.ready_deadline) || 0;
+        if (deadline > 0) {
+          const nowSec = Number(serverNow) > 0 ? Number(serverNow) : Date.now() / 1000;
+          timerEl.textContent = formatRaceClock(Math.max(0, Math.ceil(deadline - nowSec)));
+          timerEl.title = 'До старта';
+        } else {
+          const total = Number(st.ready_total) || 0;
+          timerEl.textContent = total > 0
+            ? `${Number(st.ready_count) || 0}/${total}` : '—';
+          timerEl.title = 'Проверка готовности';
+        }
+      } else if (phase === 'countdown') {
         timerEl.textContent = formatRaceClock(Math.ceil((Number(st.countdown) || 0) / 2));
         timerEl.title = 'До старта';
       } else if (phase === 'racing') {
@@ -4853,7 +4867,7 @@
           }
         }
 
-        updateStatusRace(d.race);
+        updateStatusRace(d.race, d.updated_at_ts);
 
         // Nav badges come from the global status poll, so they stay current
         // even when the Events/Fun tabs are not open.
@@ -6371,13 +6385,26 @@
 
     async function loadPluginFile(filename) {
       if (!currentEditingPlugin) return;
-      document.getElementById('modalEditorPath').innerText = `${currentEditingPlugin}/${filename}`;
+      const pathEl = document.getElementById('modalEditorPath');
+      const contentEl = document.getElementById('modalEditorContent');
+      if (pathEl) pathEl.innerText = `${currentEditingPlugin}/${filename}`;
       try {
         const res = await fetch(`/api/server-plugins/file?plugin=${encodeURIComponent(currentEditingPlugin)}&file=${encodeURIComponent(filename)}`);
-        const d = await res.json();
-        document.getElementById('modalEditorContent').value = d.content || '';
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || (d && d.error)) {
+          const msg = (d && d.error) || `HTTP ${res.status}`;
+          if (contentEl) contentEl.value = '';
+          if (pathEl) pathEl.innerText = `${currentEditingPlugin}/${filename} — ошибка загрузки: ${msg}`;
+          toast(`Ошибка загрузки файла плагина: ${msg}`, 'error');
+          return;
+        }
+        if (contentEl) contentEl.value = d.content || '';
       } catch (e) {
         console.error(e);
+        const msg = (e && e.message) || String(e);
+        if (contentEl) contentEl.value = '';
+        if (pathEl) pathEl.innerText = `${currentEditingPlugin}/${filename} — ошибка загрузки: ${msg}`;
+        toast(`Ошибка загрузки файла плагина: ${msg}`, 'error');
       }
     }
 
@@ -7255,7 +7282,8 @@
       const poolCount = Number(evControlState.poolCount) || 0;
       const phase = evControlState.phase || 'idle';
       const mode = evControlState.mode || 'race';
-      const phaseBusy = phase === 'countdown' || phase === 'racing' || phase === 'intermission';
+      const phaseBusy = phase === 'ready' || phase === 'countdown'
+        || phase === 'racing' || phase === 'intermission';
       const selectedMode = (document.getElementById('ev-start-mode') || {}).value || 'start_race';
       const selectedFormat = (document.getElementById('ev-race-format') || {}).value || 'sprint';
       const autoFinishFormat = selectedMode === 'start_race'
@@ -7274,7 +7302,8 @@
       const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && finishReady && !saving && !noParticipants;
       const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
       const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
-      const stopReady = online && (phase === 'countdown' || phase === 'racing' || phase === 'intermission')
+      const stopReady = online && (phase === 'ready' || phase === 'countdown'
+        || phase === 'racing' || phase === 'intermission')
         && (mode === 'race' || mode === 'derby');
 
       document.querySelectorAll('[data-ev-action]').forEach(btn => { btn.disabled = true; });
@@ -7337,7 +7366,10 @@
         else if (noParticipants) hint = 'Никто из игроков не выбран — отметьте хотя бы одного или нажмите «Все».';
         else if (participantsKnown && !evPlayersFresh) hint = 'Список игроков устарел — он обновится автоматически перед стартом.';
         else if (!finishReady) hint = 'Точка финиша не задана — выберите рандом-финиш или задайте финиш.';
-        else if (phaseBusy) hint = phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
+        else if (phaseBusy) {
+          hint = phase === 'ready' ? 'Идёт проверка готовности перед стартом.'
+            : phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
+        }
         hintEl.textContent = hint;
       }
     }
@@ -8420,7 +8452,8 @@
 
     async function triggerEventAction(action, btn) {
       const phase = evControlState.phase || 'idle';
-      const phaseBusy = phase === 'countdown' || phase === 'racing' || phase === 'intermission';
+      const phaseBusy = phase === 'ready' || phase === 'countdown'
+        || phase === 'racing' || phase === 'intermission';
       const poolActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto', 'roll_car'];
       const startActions = ['start_race', 'start_derby', 'start_random_race', 'start_random_derby', 'start_auto'];
       const finishActions = ['set_finish', 'random_finish'];
@@ -8451,7 +8484,8 @@
         }
       }
       if (action === 'stop_race') {
-        const stopReady = (phase === 'countdown' || phase === 'racing' || phase === 'intermission')
+        const stopReady = (phase === 'ready' || phase === 'countdown'
+          || phase === 'racing' || phase === 'intermission')
           && (evControlState.mode === 'race' || evControlState.mode === 'derby');
         if (!stopReady) {
           toast('Нет активного заезда или дерби', 'info');
@@ -8531,7 +8565,8 @@
 
     async function setFinishManual(btn) {
       const phase = evControlState.phase || 'idle';
-      if (phase === 'countdown' || phase === 'racing') {
+      if (phase === 'ready' || phase === 'countdown'
+          || phase === 'racing' || phase === 'intermission') {
         toast('Нельзя менять финиш во время заезда', 'warning');
         return;
       }
@@ -8708,19 +8743,36 @@
         const timerEl = document.getElementById('ev-phase-timer');
         const timerLabelEl = document.getElementById('ev-phase-timer-label');
         if (timerEl && timerLabelEl) {
-          if (phase === 'countdown') {
+          if (phase === 'ready') {
+            const deadline = Number(st.ready_deadline) || 0;
+            const readyCount = Number(st.ready_count) || 0;
+            const readyTotal = Number(st.ready_total) || 0;
+            const serverNowMs = Date.parse(d.server_time || '');
+            const nowSec = isFinite(serverNowMs) ? serverNowMs / 1000 : Date.now() / 1000;
+            timerLabelEl.textContent = readyTotal > 0
+              ? (window.ki18n ? window.ki18n.t('Готовы: {count}/{total}') : 'Готовы: {count}/{total}')
+                .replace('{count}', readyCount).replace('{total}', readyTotal)
+              : (window.ki18n ? window.ki18n.t('Проверка готовности') : 'Проверка готовности');
+            timerEl.textContent = deadline > 0
+              ? formatRaceClock(Math.max(0, Math.ceil(deadline - nowSec))) : '—';
+            timerEl.title = window.ki18n ? window.ki18n.t('До старта') : 'До старта';
+          } else if (phase === 'countdown') {
             const remaining = Math.max(0, Math.ceil((Number(st.countdown) || 0) / 2));
             timerLabelEl.textContent = 'До старта';
             timerEl.textContent = formatRaceClock(remaining);
+            timerEl.title = timerLabelEl.textContent;
           } else if (phase === 'racing') {
             timerLabelEl.textContent = 'Время заезда';
             timerEl.textContent = formatRaceClock(st.elapsed);
+            timerEl.title = timerLabelEl.textContent;
           } else if (phase === 'finished') {
             timerLabelEl.textContent = 'Заезд завершён';
             timerEl.textContent = st.elapsed ? formatRaceClock(st.elapsed) : '—';
+            timerEl.title = timerLabelEl.textContent;
           } else {
             timerLabelEl.textContent = 'Время';
             timerEl.textContent = '—';
+            timerEl.title = '';
           }
         }
 

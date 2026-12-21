@@ -1069,6 +1069,7 @@ M._pickupGlyphMap = {
     flat_tire = "tire", target_flat_tire = "tire",
     fire = "flame", target_fire = "flame", overheat = "flame", target_overheat = "flame",
     fuel_leak = "drop", target_fuel_leak = "drop", oil_burn = "drop", high_fuel = "drop",
+    refuel = "canister",
     misfire = "gear", target_misfire = "gear",
     break_panels = "warn", target_break_panels = "warn",
     cigarette = "star", disco = "star", confetti = "star", honk = "star", dynasty = "star",
@@ -1110,6 +1111,12 @@ M._pickupGlyphs = {
         {0,0.52,0.25,0.12}, {0.25,0.12,0.36,-0.12}, {0.36,-0.12,0.24,-0.4},
         {0.24,-0.4,0,-0.5}, {0,-0.5,-0.24,-0.4}, {-0.24,-0.4,-0.36,-0.12},
         {-0.36,-0.12,-0.25,0.12}, {-0.25,0.12,0,0.52},
+    },
+    -- Fuel canister: body outline, cap/handle and a cross mark.
+    canister = {
+        {-0.3,-0.4,0.3,-0.4}, {0.3,-0.4,0.3,0.3}, {0.3,0.3,-0.3,0.3}, {-0.3,0.3,-0.3,-0.4},
+        {-0.12,0.3,-0.12,0.46}, {-0.12,0.46,0.18,0.46}, {0.18,0.46,0.18,0.3},
+        {-0.12,-0.2,0.12,-0.2}, {0,-0.32,0,0.12},
     },
     flame = {
         {0,0.5,0.16,0.2}, {0.16,0.2,0.32,0}, {0.32,0,0.28,-0.28},
@@ -2715,7 +2722,7 @@ local function onTargetDebuff(raw)
         showToast(L("ОЧКИ ОТЖАТЫ!", "POINTS STOLEN!"), L("Соперник отжал у тебя " .. n .. " очков!", "A rival stole " .. n .. " points from you!"), "warning", 4)
     elseif kind == "fire" then
         local durSec = tonumber(dur)
-        if not durSec or durSec < 2 then durSec = FIRE_DURATION end
+        if not durSec or durSec <= 0 then durSec = FIRE_DURATION end
         fireTimeLeft = durSec
         setPlayerVehicleFire(true)
         notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.", "Someone set your car on fire! It burns out in " .. durSec .. " s."))
@@ -5813,6 +5820,10 @@ end
 
 local function onStop(reason)
     clearMarkers()
+    -- A stopped/cancelled race must not leave the owner's bot driving the old
+    -- AI path in the lobby. After the local player's finish the bot keeps
+    -- driving to its own finish (v1.1.46), so only halt non-finish stops.
+    if not localFinished and M._botHalt then M._botHalt() end
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
@@ -7769,6 +7780,7 @@ function M.onClientEndMission()
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         clearMarkers()
+        if M._botHalt then pcall(M._botHalt) end
         M._botClearAll()
         preStartFreeze = false
         finishFreeze = false

@@ -1570,9 +1570,16 @@
   }
 
   function p0PresetFairnessValue(mode, penalty, limit) {
-    mode = mode || 'penalty';
+    if (mode === undefined || mode === null || mode === '') return p0T('как в текущих правилах');
+    mode = String(mode);
     if (mode === 'off') return p0T('выкл');
-    var base = mode === 'disq' ? p0T('DQ') : p0PresetT('штраф +{n} с', { n: p0Num(penalty, 10) });
+    if (mode === 'disq') return p0T('DQ');
+    if (mode !== 'penalty') return p0T('как в текущих правилах');
+    if (penalty === undefined || penalty === null || penalty === ''
+        || limit === undefined || limit === null || limit === '') {
+      return p0T('как в текущих правилах');
+    }
+    var base = p0PresetT('штраф +{n} с', { n: p0Num(penalty, 10) });
     var count = p0Num(limit, 0);
     return base + ' · ' + (count > 0 ? p0PresetT('DQ на {n}', { n: count }) : p0T('без DQ'));
   }
@@ -2222,6 +2229,12 @@
       repair_mode: value('ev-repair-mode'),
       collision_mode: value('ev-collision-mode'),
       collision_both: checked('ev-collision-both'),
+      cut_mode: value('ev-cut-mode'),
+      cut_penalty_sec: Number(value('ev-cut-penalty')),
+      cut_limit: Number(value('ev-cut-limit')),
+      drag_mode: value('ev-drag-mode'),
+      drag_penalty_sec: Number(value('ev-drag-penalty')),
+      drag_limit: Number(value('ev-drag-limit')),
       reset_limit: Number(value('ev-reset-limit')),
       dnf_broken: checked('ev-dnf-broken'),
       balance_enabled: checked('ev-balance'),
@@ -3109,7 +3122,8 @@
         '</tr></thead><tbody>' + results.slice(0, 20).map(function (row) {
           var disq = p0Bool(p0Pick(row, ['disq', 'dq'], false));
           var dnf = p0Bool(p0Pick(row, ['dnf'], false));
-          var status = disq ? 'DQ' : dnf ? 'DNF' : 'Финиш';
+          // Older/mixed rows can carry both flags; a DNF stays a DNF.
+          var status = dnf ? 'DNF' : disq ? 'DQ' : 'Финиш';
           return '<tr>' +
             '<td class="p0-mono">' + p0Esc(p0Date(p0Pick(row, ['started_at', 'ts', 'ended_at'], null))) + '</td>' +
             '<td class="p0-mono"><span class="p0-truncate">' + p0Esc(p0Pick(row, ['race_id', 'id'], '—')) + '</span></td>' +

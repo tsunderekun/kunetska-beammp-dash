@@ -46,6 +46,13 @@ class ClientFixesTests(unittest.TestCase):
             'PASS crash_no_false_positive_trampoline',
             'PASS crash_no_false_positive_field_repair',
             'PASS player_hit_reports_relative_speed',
+            'PASS refuel_glyph_mapped',
+            'PASS target_fire_trusts_one_second',
+            'PASS target_fire_defaults_missing_duration',
+            'PASS bot_halts_on_race_stop',
+            'PASS bot_restarts_next_race',
+            'PASS bot_keeps_driving_after_local_finish',
+            'PASS bot_halts_and_clears_on_end_mission',
         )
         for name in expected:
             self.assertIn(name, self.text)
@@ -66,6 +73,12 @@ class ClientFixesTests(unittest.TestCase):
         self.assertIn('M._resetCrashSampler(5.0)', source)
         self.assertIn('hitRelSpeed * 3.6', source)
         self.assertNotIn('spd * 3.6', source)
+        # Refuel pictogram, positive target-fire duration, and safe bot halt.
+        self.assertIn('refuel = "canister"', source)
+        self.assertIn('canister = {', source)
+        self.assertIn('if not durSec or durSec <= 0 then durSec = FIRE_DURATION end', source)
+        self.assertNotIn('durSec < 2', source)
+        self.assertIn('if not localFinished and M._botHalt then M._botHalt() end', source)
 
     def test_player_hit_payload_format_unchanged(self):
         source = CLIENT.read_text(encoding='utf-8')

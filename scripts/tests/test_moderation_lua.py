@@ -67,7 +67,9 @@ class ModerationTests(unittest.TestCase):
     def test_no_file_and_missing_identifiers(self):
         self.assertEqual(self.auth(), 0)
         self.save(bans=[{"beammp": "123", "until": 0}], whitelist_enabled=False)
-        self.assertEqual(self.auth(), 0)
+        # Missing identifiers fall back to MP.GetPlayerIdentifiers by name.
+        self.assertEqual(self.auth(), "Banned: ")
+        self.assertEqual(self.lua.globals().ke_onPlayerAuth("Ghost", "user", False, None), 0)
 
     def test_bans_and_matching_precedence(self):
         self.save(bans=[{"beammp": "123", "ip": "192.0.2.1", "reason": "grief", "until": 0}])
@@ -85,9 +87,10 @@ class ModerationTests(unittest.TestCase):
         self.save(whitelist_enabled=False)
         self.assertEqual(self.auth(), 0)
         self.save(whitelist_enabled=True, whitelist=[{"beammp": "123"}])
-        self.assertEqual(self.auth(), "Whitelist only")
+        self.assertEqual(self.lua.globals().ke_onPlayerAuth("Ghost", "user", False, None), "Whitelist only")
+        self.assertEqual(self.auth(), 0)
         self.assertEqual(self.auth({"beammp": "123"}), 0)
-        for role in ("ADMIN", "Moderator", "owner"):
+        for role in ("ADMIN", "Moderator", "owner", "adm", "mod", "OWNER"):
             self.assertEqual(self.auth(role=role), 0)
         self.save(whitelist_enabled=True, bans=[{"beammp": "123", "until": 0, "reason": "x"}])
         self.assertEqual(self.auth({"beammp": "123"}, "admin"), "Banned: x")

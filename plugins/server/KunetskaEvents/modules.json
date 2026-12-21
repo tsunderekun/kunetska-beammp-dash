@@ -16,8 +16,8 @@
         "events_enabled": true
       },
       "state_files": [
-        "/tmp/kunetska_events_state.json",
-        "/tmp/kunetska_events.ndjson"
+        "runtime/state.json",
+        "runtime/events.ndjson"
       ]
     },
     {
@@ -34,7 +34,6 @@
         }
       ],
       "optional": false,
-      "note": "runtime gating not implemented yet",
       "restart_policy": "server_restart_and_client_reconnect",
       "settings": {
         "finish_timeout": 30
@@ -42,7 +41,7 @@
       "state_files": [
         "active_pool.txt",
         "finish_point.txt",
-        "/tmp/kunetska_events_state.json"
+        "runtime/state.json"
       ]
     },
     {
@@ -64,7 +63,7 @@
         "time_sync": true
       },
       "state_files": [
-        "/tmp/kunetska_events_state.json",
+        "runtime/state.json",
         "time_state.json"
       ]
     },
@@ -89,7 +88,7 @@
       },
       "state_files": [
         "fun_settings.txt",
-        "/tmp/kunetska_fun_state.json"
+        "runtime/fun_state.json"
       ]
     },
     {
@@ -127,7 +126,7 @@
         "ingest_enabled": true
       },
       "state_files": [
-        "/tmp/kunetska_events.ndjson",
+        "runtime/events.ndjson",
         "dashboard/data/kunetska.db"
       ]
     },
@@ -140,7 +139,6 @@
       "enabled": true,
       "requires": [],
       "optional": false,
-      "note": "runtime gating not implemented yet",
       "restart_policy": "dashboard_reload",
       "settings": {
         "rbac_enabled": true,

@@ -1775,6 +1775,10 @@ def _status_race_snapshot():
         'mode': 'race',
         'elapsed': 0,
         'countdown': 0,
+        'ready_count': 0,
+        'ready_total': 0,
+        'ready_deadline': 0,
+        'ready_required': 0,
         'participants_count': 0,
         'finish': None,
         'car_name': '',
@@ -1796,7 +1800,8 @@ def _status_race_snapshot():
     if isinstance(car_name, str):
         snapshot['car_name'] = car_name
 
-    for key in ('elapsed', 'countdown'):
+    for key in ('elapsed', 'countdown', 'ready_count', 'ready_total',
+                'ready_deadline', 'ready_required'):
         try:
             snapshot[key] = int(state.get(key) or 0)
         except (TypeError, ValueError):
@@ -3079,7 +3084,7 @@ def get_safe_plugin_file_path(plugin_name, relative_path):
         return None
     return full_path
 
-def extract_server_plugin_zip(zip_path, default_name):
+def extract_server_plugin_zip(zip_path, default_name, allow_protected=False):
     with zipfile.ZipFile(zip_path, 'r') as zf:
         namelist = [n for n in zf.namelist() if not n.endswith('/') and not n.startswith('__MACOSX')]
         if not namelist:
@@ -3099,7 +3104,7 @@ def extract_server_plugin_zip(zip_path, default_name):
                     plugin_name = parts[-2]
 
         plugin_name = safe_clean_filename(plugin_name) or safe_clean_filename(default_name)
-        if plugin_name.lower() == 'kunetskaevents':
+        if plugin_name.lower() == 'kunetskaevents' and not allow_protected:
             raise ValueError('KunetskaEvents is protected')
         dest_dir = os.path.join(SERVER_MODS_DIR, plugin_name)
 
@@ -3329,7 +3334,8 @@ def api_server_plugins_upload():
         os.close(tmp_fd)
         try:
             file.save(tmp_zip)
-            p_name = extract_server_plugin_zip(tmp_zip, p_name)
+            p_name = extract_server_plugin_zip(
+                tmp_zip, p_name, allow_protected=(role == 'admin'))
         except ValueError as exc:
             if scheduled:
                 cancel_server_restart(scheduled.get('token'))
@@ -6469,6 +6475,9 @@ def _consume_map_vote_request(request_path):
     return {'data': data}
 
 
+_MAP_VOTE_REQUEST_MAX_AGE_SECONDS = 60
+
+
 def process_map_vote_request(request_path=None):
     """Process at most one pending map_request.json.  Safe to call in tests.
 
@@ -6495,7 +6504,8 @@ def process_map_vote_request(request_path=None):
     vote_name = _map_vote_text(data.get('name'), 120)
     yes = _safe_int(data.get('yes'), 0, 0, 10000)
     total = _safe_int(data.get('total'), 0, 0, 10000)
-    created = _safe_int(data.get('created'), 0, 0, 4102444800)
+    raw_created = data.get('created')
+    created = _safe_int(raw_created, 0, 0, 4102444800)
     audit_base = {
         'id': request_id,
         'proposer': proposer,
@@ -6513,6 +6523,19 @@ def process_map_vote_request(request_path=None):
         detail = dict(audit_base, reason=reason)
         _map_vote_audit('map.vote_rejected', detail)
         return {'status': 'rejected', 'reason': reason}
+
+    if (raw_created is None or isinstance(raw_created, bool)
+            or (isinstance(raw_created, str) and not raw_created.strip())
+            or (isinstance(raw_created, (int, float)) and raw_created <= 0)
+            or created <= 0):
+        return reject('invalid_created', 'invalid or missing created timestamp')
+    now = int(time.time())
+    if created > now + _MAP_VOTE_REQUEST_MAX_AGE_SECONDS:
+        return reject('invalid_created', 'created timestamp is in the future')
+    age = now - created
+    if age > _MAP_VOTE_REQUEST_MAX_AGE_SECONDS:
+        return reject('stale_request', 'created %d seconds ago (limit %d)' % (
+            age, _MAP_VOTE_REQUEST_MAX_AGE_SECONDS))
 
     raw_map = data.get('map')
     if not isinstance(raw_map, str) or not _is_safe_map_path(raw_map):

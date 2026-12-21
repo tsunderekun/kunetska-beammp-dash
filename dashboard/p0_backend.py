@@ -43,6 +43,7 @@ _BUNDLE_LOCK = threading.RLock()
 _BUNDLE_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[a-f0-9]{8}$')
 _CALENDAR_RUN_LOCK = threading.Lock()
 _CALENDAR_START_PENDING_UNTIL = 0
+_CALENDAR_START_PENDING_SIGNATURE = None
 _CALENDAR_FORMATS = ('sprint', 'drag', 'rally', 'derby', 'heat_final')
 _CALENDAR_KINDS = ('race', 'free_roam', 'custom')
 _BUNDLE_FILES = {
@@ -2319,6 +2320,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
         'collision_both', 'dnf_broken', 'balance_enabled', 'powerup_mode',
         'ready_check_enabled',
+        'cut_mode', 'cut_penalty_sec', 'cut_limit',
+        'drag_mode', 'drag_penalty_sec', 'drag_limit',
         'reset_limit',
         'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
         'bomzh_filter', 'sabotage_target', 'enabled_mods', 'enabled_vanilla',
@@ -2333,19 +2336,49 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return None
 
+    def calendar_state_signature():
+        try:
+            stat = os.stat(events_state_path)
+            return (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return None
+
+    def clear_calendar_start_pending():
+        global _CALENDAR_START_PENDING_UNTIL, _CALENDAR_START_PENDING_SIGNATURE
+        _CALENDAR_START_PENDING_UNTIL = 0
+        _CALENDAR_START_PENDING_SIGNATURE = None
+
     def calendar_start_is_pending(now=None):
-        global _CALENDAR_START_PENDING_UNTIL
+        global _CALENDAR_START_PENDING_UNTIL, _CALENDAR_START_PENDING_SIGNATURE
         now = int(time.time()) if now is None else int(now)
+        if not _CALENDAR_START_PENDING_UNTIL:
+            return False
+        if _CALENDAR_START_PENDING_UNTIL <= now:
+            clear_calendar_start_pending()
+            return False
         phase = calendar_phase()
         if phase not in ('idle', 'finished'):
-            _CALENDAR_START_PENDING_UNTIL = 0
+            clear_calendar_start_pending()
             return False
-        if _CALENDAR_START_PENDING_UNTIL and _CALENDAR_START_PENDING_UNTIL <= now:
-            _CALENDAR_START_PENDING_UNTIL = 0
-        return _CALENDAR_START_PENDING_UNTIL > now
+        # The queued start may already have run (including a very short race
+        # that started and stopped between polls). A phase change or a rewrite
+        # of state.json while the phase is idle/finished means the pending
+        # transition has completed, so the queue flag must not keep rejecting
+        # Race now / calendar starts for the full two-minute window.
+        signature = _CALENDAR_START_PENDING_SIGNATURE
+        if isinstance(signature, tuple) and len(signature) == 2:
+            baseline_phase, baseline_stat = signature
+            if baseline_phase is not None and phase is not None and phase != baseline_phase:
+                clear_calendar_start_pending()
+                return False
+            current_stat = calendar_state_signature()
+            if baseline_stat is not None and current_stat is not None and current_stat != baseline_stat:
+                clear_calendar_start_pending()
+                return False
+        return True
 
     def calendar_apply_and_start(config, preset_id=None):
-        global _CALENDAR_START_PENDING_UNTIL
+        global _CALENDAR_START_PENDING_UNTIL, _CALENDAR_START_PENDING_SIGNATURE
         if apply_race_preset_config is None or start_event_action is None:
             return {'success': False, 'error': 'Race start is unavailable'}, 503
         result, status = apply_race_preset_config(config)
@@ -2359,6 +2392,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             return {'success': False, 'error': (start_result or {}).get('error', 'Race start failed'),
                     'applied': True, 'config': applied_config}, start_status
         _CALENDAR_START_PENDING_UNTIL = int(time.time()) + 120
+        _CALENDAR_START_PENDING_SIGNATURE = (calendar_phase(), calendar_state_signature())
         return {'success': True, 'queued': True, 'action': action,
                 'preset_id': preset_id, 'config': applied_config}, start_status
 
@@ -2494,6 +2528,16 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             config['reset_limit'] = reset_limit
         if 'race_format' in config and config['race_format'] not in _CALENDAR_FORMATS:
             raise ValueError('race_format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
+        for key in ('cut_mode', 'drag_mode'):
+            if key in config and config[key] not in ('off', 'penalty', 'disq'):
+                raise ValueError(f'{key} must be one of: off, penalty, disq')
+        for key, low, high in (
+                ('cut_penalty_sec', 5, 60), ('cut_limit', 0, 10),
+                ('drag_penalty_sec', 5, 120), ('drag_limit', 0, 10)):
+            if key in config and (isinstance(config[key], bool)
+                                  or not isinstance(config[key], int)
+                                  or not low <= config[key] <= high):
+                raise ValueError(f'{key} must be an integer between {low} and {high}')
         for key in ('enabled_mods', 'enabled_vanilla', 'vehicle_classes', 'transmissions'):
             if key in config and (not isinstance(config[key], list)
                                   or any(not isinstance(item, str) for item in config[key])):

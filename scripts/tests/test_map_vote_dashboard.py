@@ -7,6 +7,7 @@ POST /api/maps/set.
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -153,7 +154,7 @@ class MapVoteDashboardTests(unittest.TestCase):
             'proposer': 'PlayerOne',
             'yes': 3,
             'total': 3,
-            'created': 1700000000,
+            'created': int(time.time()),
         }
         payload.update(overrides)
         return payload
@@ -331,6 +332,49 @@ class MapVoteDashboardTests(unittest.TestCase):
                 self.assertEqual([], self.restarts)
                 self.clear_finish.assert_not_called()
                 self.assertEqual(['map.vote_rejected'], self.audit_actions())
+
+    def test_watcher_rejects_stale_and_invalid_created(self):
+        now = int(time.time())
+        stale = self.request_payload(
+            '/levels/mod_a/info.json', created=now - 61)
+        self.write_request(stale)
+        result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
+        self.assertEqual('rejected', result['status'])
+        self.assertEqual('stale_request', result['reason'])
+        self.assertFalse(os.path.exists(self.req_path))
+        self.assertEqual('/levels/east_coast_usa/info.json',
+                         self.config_map())
+        self.assertEqual([], self.restarts)
+        self.clear_finish.assert_not_called()
+        self.assertEqual(['map.vote_rejected'], self.audit_actions())
+        self.assertEqual('stale_request', self.audit.call_args.args[2]['reason'])
+
+        for bad in (None, 0, -5, 'not-a-number', True, '', now + 3600):
+            with self.subTest(created=bad):
+                self.audit.reset_mock()
+                payload = self.request_payload('/levels/mod_a/info.json')
+                if bad is None:
+                    payload.pop('created', None)
+                else:
+                    payload['created'] = bad
+                self.write_request(payload)
+                result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
+                self.assertEqual('rejected', result['status'])
+                self.assertEqual('invalid_created', result['reason'])
+                self.assertFalse(os.path.exists(self.req_path))
+                self.assertEqual('/levels/east_coast_usa/info.json',
+                                 self.config_map())
+                self.assertEqual([], self.restarts)
+                self.assertEqual(['map.vote_rejected'], self.audit_actions())
+                self.assertEqual('invalid_created',
+                                 self.audit.call_args.args[2]['reason'])
+
+    def test_watcher_accepts_fresh_created_window(self):
+        self.write_request(self.request_payload(
+            '/levels/mod_a/info.json', created=int(time.time()) - 30))
+        result = _REAL_PROCESS_MAP_VOTE_REQUEST(self.req_path)
+        self.assertEqual('changed', result['status'])
+        self.assertEqual('/levels/mod_a/info.json', self.config_map())
 
     def test_watcher_skips_when_map_is_already_current(self):
         self.write_request(self.request_payload(

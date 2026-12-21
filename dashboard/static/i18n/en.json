@@ -1045,5 +1045,22 @@
   "Укажите срок в минутах (от 1 до 52560000) или выберите «Навсегда».": "Enter a duration from 1 to 52560000 minutes or choose \"Permanent\".",
   "Выключены": "Disabled",
   "Удалить BeamMP ID из списка?": "Remove BeamMP ID from the list?",
-  "Файл плагина": "Plugin file"
+  "Файл плагина": "Plugin file",
+  "Проверка готовности": "Ready check",
+  "Отсчёт перед стартом": "Countdown before start",
+  "Пауза перед финалом": "Intermission before final",
+  "Финиш": "Finished",
+  "Готовность": "Ready",
+  "Отсчёт": "Countdown",
+  "Подтвердите готовность в игре — отсчёт до старта": "Confirm your readiness in game — countdown to start",
+  "Приготовьтесь — старт скоро": "Get ready — the start is coming",
+  "Отбор завершён, финал начнётся через несколько секунд": "Qualifying is over; the final starts in a few seconds",
+  "Заезд завершён": "Race finished",
+  "Идёт проверка готовности перед стартом.": "Ready check is running before the start.",
+  "Идёт отсчёт перед стартом.": "Countdown before the start is running.",
+  "Заезд уже идёт.": "A race is already running.",
+  "Готовы: {count}/{total}": "Ready: {count}/{total}",
+  "До старта": "Until start",
+  "Проверка готовности перед стартом": "Ready check before start",
+  "как в текущих правилах": "same as current rules"
 }

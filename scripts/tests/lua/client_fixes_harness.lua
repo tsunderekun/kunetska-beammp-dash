@@ -352,6 +352,86 @@ report("player_hit_reports_relative_speed",
   "prep=" .. tostring(colPrepOk) .. " hit=" .. tostring(hitData))
 M.ke_stop("")
 
+-- 4. Refuel pickup has a real pictogram instead of the star fallback.
+local refuelKey = M._pickupGlyphMap and M._pickupGlyphMap.refuel
+local refuelStrokes = refuelKey and M._pickupGlyphs and M._pickupGlyphs[refuelKey]
+report("refuel_glyph_mapped",
+  type(refuelKey) == "string" and refuelKey ~= "star"
+    and type(refuelStrokes) == "table" and #refuelStrokes >= 4,
+  "key=" .. tostring(refuelKey) .. " strokes=" .. tostring(refuelStrokes and #refuelStrokes))
+
+-- 5. Targeted fire trusts a positive duration (server sends fire|1 in a race);
+-- only a missing/non-positive duration falls back to FIRE_DURATION (10 s).
+local firePrepOk = prepareRace()
+M.ke_target_debuff("fire|1")
+local oneSecMsg = toasts[#toasts] and toasts[#toasts].msg or ""
+report("target_fire_trusts_one_second",
+  firePrepOk and oneSecMsg:find("1", 1, true) ~= nil and oneSecMsg:find("10", 1, true) == nil,
+  oneSecMsg)
+M.ke_target_debuff("fire")
+local defaultFireMsg = toasts[#toasts] and toasts[#toasts].msg or ""
+report("target_fire_defaults_missing_duration",
+  defaultFireMsg:find("10", 1, true) ~= nil, defaultFireMsg)
+M.ke_stop("")
+
+-- 6. Bots: race stop halts the owner's bot so it does not drive the old path
+-- in the lobby; a local finish keeps it driving (v1.1.46); the next race starts
+-- it again; leaving the map halts and clears it.
+local function commandCount(veh, needle)
+  local n = 0
+  for _, cmd in ipairs(veh._commands or {}) do
+    if tostring(cmd):find(needle, 1, true) then n = n + 1 end
+  end
+  return n
+end
+
+local botPrepOk = prepareRace()
+local bot = makeVehicle(4, 4, 0, 0, 0, 0)
+M._bots.mine[1] = bot
+M.ke_countdown("GO")
+local botStarted = commandCount(bot, "driveUsingPath") > 0
+M.ke_stop("stopped")
+local botHalted = commandCount(bot, 'ai.setMode("stop")') > 0
+report("bot_halts_on_race_stop",
+  botPrepOk and botStarted and botHalted,
+  "prep=" .. tostring(botPrepOk) .. " started=" .. tostring(botStarted)
+    .. " halted=" .. tostring(botHalted))
+
+local restartPrepOk = prepareRace()
+local beforeRestart = #(bot._commands or {})
+M.ke_countdown("GO")
+local droveAgain = false
+for i = beforeRestart + 1, #(bot._commands or {}) do
+  if tostring(bot._commands[i]):find("driveUsingPath", 1, true) then droveAgain = true end
+end
+report("bot_restarts_next_race", restartPrepOk and droveAgain,
+  "prep=" .. tostring(restartPrepOk) .. " droveAgain=" .. tostring(droveAgain))
+
+local finishBotPrepOk = prepareRace()
+local stopsBeforeFinish = commandCount(bot, 'ai.setMode("stop")')
+M.ke_countdown("GO")
+vehicle = makeVehicle(0, 1000, 0, 0, 0, 0)
+tick(0.1)
+tick(0.1)
+tick(0.1)
+tick(0.1)
+local finishedLocally = M._arrivedSent == true
+M.ke_stop("finished")
+local stopsAfterFinish = commandCount(bot, 'ai.setMode("stop")')
+report("bot_keeps_driving_after_local_finish",
+  finishBotPrepOk and finishedLocally and stopsAfterFinish == stopsBeforeFinish,
+  "prep=" .. tostring(finishBotPrepOk) .. " finished=" .. tostring(finishedLocally)
+    .. " stops=" .. tostring(stopsBeforeFinish) .. "->" .. tostring(stopsAfterFinish))
+
+local stopsBeforeEnd = commandCount(bot, 'ai.setMode("stop")')
+M.onClientEndMission()
+report("bot_halts_and_clears_on_end_mission",
+  commandCount(bot, 'ai.setMode("stop")') > stopsBeforeEnd and next(M._bots.mine) == nil,
+  "stops=" .. tostring(stopsBeforeEnd) .. "->" .. tostring(commandCount(bot, 'ai.setMode("stop")'))
+    .. " mine=" .. tostring(next(M._bots.mine)))
+M._bots.mine = {}
+M._bots.proxies = {}
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(logs, "\n")

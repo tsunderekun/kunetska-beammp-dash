@@ -4,7 +4,7 @@
 
 Commands are typed into the BeamMP chat.
 
-Modules, presets, the event calendar, time of day and the reset limit are configured in the dashboard, not in chat. The dashboard writes commands to `/tmp/kunetska_events_cmd.txt`, and the server reads the file every 500 ms. There are no chat commands for these settings.
+Modules, presets, the event calendar, time of day and the reset limit are configured in the dashboard, not in chat. The dashboard writes commands to `Resources/Server/KunetskaEvents/runtime/cmd.txt` (falling back to `/tmp/kunetska_events_cmd.txt` only if the runtime directory is unavailable), and the server reads the file every 500 ms. There are no chat commands for these settings.
 
 Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There is no separate chat command for it either.
 
