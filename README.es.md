@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versión](https://img.shields.io/badge/version-v1.5.1-3B82F6)](docs/en/releases/v1.5.1.md)
+[![Versión](https://img.shields.io/badge/version-v1.5.2-3B82F6)](docs/en/releases/v1.5.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.5.1` — versión de mantenimiento sobre v1.5.0: `p0_backend.py` dividido en módulos de dominio tras una fachada compatible, los instaladores abren el puerto del panel y las copias de Docker quedan en el volumen; grafo y docs actualizados. Cambios y actualización: [docs/en/releases/v1.5.1.md](docs/en/releases/v1.5.1.md).
+Versión actual: `v1.5.2` — parche sobre v1.5.1: los selectores de circuito y rally funcionan en mapas de parque automovilístico como Motorsports Playground, y la biblioteca de pistas se llena hasta el límite antes de rotar en lugar de repetir las mismas pistas. Cambios y actualización: [docs/en/releases/v1.5.2.md](docs/en/releases/v1.5.2.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -47,6 +47,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
+| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Selectores de circuito/rally en mapas de parque, llenado de la biblioteca de pistas |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | División del backend P0, fixes de instalador/Docker, limpieza del grafo |
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flotante, trazados con nombre, paleta del HUD, limpieza, capturas nuevas |
 

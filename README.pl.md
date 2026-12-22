@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Wersja](https://img.shields.io/badge/version-v1.5.1-3B82F6)](docs/en/releases/v1.5.1.md)
+[![Wersja](https://img.shields.io/badge/version-v1.5.2-3B82F6)](docs/en/releases/v1.5.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.5.1` — wydanie utrzymaniowe na bazie v1.5.0: `p0_backend.py` podzielony na moduły domenowe za fasadą zgodności, instalatory otwierają port panelu, a backupy Dockera trafiają do wolumenu; zaktualizowano graf i dokumentację. Zmiany i aktualizacja: [docs/en/releases/v1.5.1.md](docs/en/releases/v1.5.1.md).
+Bieżąca wersja: `v1.5.2` — poprawka na bazie v1.5.1: selektory toru i rajdu działają na mapach parków motorsportowych takich jak Motorsports Playground, a biblioteka tras zapełnia się do limitu przed rotacją, zamiast powtarzać te same trasy. Zmiany i aktualizacja: [docs/en/releases/v1.5.2.md](docs/en/releases/v1.5.2.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -47,6 +47,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
+| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Selektory toru/rajdu na mapach parków, zapełnianie biblioteki tras |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | Podział backendu P0, poprawki instalatora/Dockera, porządki w grafie |
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Pływający czat, nazwane trasy, paleta HUD, porządki, nowe zrzuty |
 

@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.1-3B82F6)](docs/en/releases/v1.5.1.md)
+[![Version](https://img.shields.io/badge/version-v1.5.2-3B82F6)](docs/en/releases/v1.5.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.5.1`: maintenance release on top of v1.5.0 — `p0_backend.py` is split into domain modules behind a compatibility facade, installers open the dashboard port and keep Docker backups in the volume, and the project graph and docs are updated. What changed and how to update: [docs/en/releases/v1.5.1.md](docs/en/releases/v1.5.1.md).
+The current version is `v1.5.2`: patch release on top of v1.5.1 — ring and rally pickers work on race-park maps such as Motorsports Playground, and the track library fills up to its limit before rotating instead of replaying the same tracks. What changed and how to update: [docs/en/releases/v1.5.2.md](docs/en/releases/v1.5.2.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -60,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Ring/rally pickers on race-park maps, track library fill |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | P0 backend split, installer/Docker fixes, graph cleanup |
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Floating chat, named tracks, HUD palette, cleanup, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |

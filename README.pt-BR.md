@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versão](https://img.shields.io/badge/version-v1.5.1-3B82F6)](docs/en/releases/v1.5.1.md)
+[![Versão](https://img.shields.io/badge/version-v1.5.2-3B82F6)](docs/en/releases/v1.5.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.5.1` — versão de manutenção sobre a v1.5.0: `p0_backend.py` dividido em módulos de domínio atrás de uma fachada compatível, instaladores abrem a porta do painel e backups do Docker ficam no volume; grafo e docs atualizados. Mudanças e atualização: [docs/en/releases/v1.5.1.md](docs/en/releases/v1.5.1.md).
+Versão atual: `v1.5.2` — patch sobre a v1.5.1: os seletores de circuito e rali funcionam em mapas de parque automotivo como Motorsports Playground, e a biblioteca de pistas enche até o limite antes de rotacionar em vez de repetir as mesmas pistas. Mudanças e atualização: [docs/en/releases/v1.5.2.md](docs/en/releases/v1.5.2.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -47,6 +47,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
+| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Seletores de circuito/rally em mapas de parque, preenchimento da biblioteca de pistas |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | Divisão do backend P0, correções de instalador/Docker, limpeza do grafo |
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flutuante, traçados nomeados, paleta do HUD, limpeza, capturas novas |
 
