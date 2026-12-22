@@ -1,4 +1,4 @@
-"""Chat composer and feed share the same card frame so headers align."""
+"""Game chat is a floating bottom-right widget, not a full sidebar tab."""
 
 import re
 import unittest
@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'app.css'
 TOKENS_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'tokens.css'
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
+APP_CORE = ROOT / 'dashboard' / 'static' / 'js' / 'app-core.js'
+APP_LOGS = ROOT / 'dashboard' / 'static' / 'js' / 'app-logs.js'
 
 
 class ChatLayoutTests(unittest.TestCase):
@@ -16,37 +18,79 @@ class ChatLayoutTests(unittest.TestCase):
         cls.app = APP_CSS.read_text(encoding='utf-8')
         cls.tokens = TOKENS_CSS.read_text(encoding='utf-8')
         cls.html = INDEX_HTML.read_text(encoding='utf-8')
+        cls.core = APP_CORE.read_text(encoding='utf-8')
+        cls.logs = APP_LOGS.read_text(encoding='utf-8')
 
-    def test_both_chat_columns_are_cards_with_headers_outside_content(self):
-        for sel in ('.chat-composer', '.chat-feed-panel'):
-            match = re.search(re.escape(sel) + r'\s*\{([^}]*)\}', self.app)
-            self.assertIsNotNone(match, sel)
-            block = match.group(1)
-            with self.subTest(sel=sel):
-                self.assertIn('background: var(--card-bg);', block)
-                self.assertIn('border: 1px solid var(--card-border);', block)
-                self.assertIn('padding: 18px 20px;', block)
+    def test_chat_lives_in_a_floating_widget_not_in_the_sidebar(self):
+        self.assertNotIn('id="nav-tab-chat"', self.html)
+        self.assertNotIn('id="pane-chat"', self.html)
+        for marker in (
+                'id="chatWidget"',
+                'id="chatWidgetPanel"',
+                'id="chatWidgetTitle"',
+                'id="chatFeed"',
+                'id="chatInput"',
+                'id="chatFab"',
+                'onclick="toggleChatWidget()"',
+                'id="chatCloseBtn"',
+                'onclick="closeChatWidget()"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.html)
 
-    def test_panel_heads_precede_content_in_both_columns(self):
-        composer = self.html[self.html.index('class="chat-composer"'):]
-        composer = composer[:composer.index('class="chat-feed-panel"')]
-        self.assertLess(
-            composer.index('class="panel-head"'),
-            composer.index('class="chat-compose-row"'))
-        feed = self.html[self.html.index('class="chat-feed-panel"'):]
-        feed = feed[:feed.index('</section>', self.html.index('class="chat-feed-panel"'))]
-        self.assertLess(
-            feed.index('class="panel-head"'),
-            feed.index('class="chat-feed-wrap"'))
+    def test_widget_panel_orders_header_feed_presets_and_input(self):
+        start = self.html.index('id="chatWidgetPanel"')
+        panel = self.html[start:self.html.index('id="chatFab"', start)]
+        order = ['class="chat-widget-head"', 'class="chat-feed-wrap"',
+                 'class="chat-widget-presets"', 'chat-widget-compose']
+        positions = [panel.index(marker) for marker in order]
+        self.assertEqual(sorted(positions), positions)
+        self.assertIn(' role="dialog"', panel)
+        self.assertIn(' hidden>', panel)
+        self.assertIn('id="chatRetryBtn"', panel)
+        self.assertIn('id="chatNewBtn"', panel)
+        self.assertIn('aria-label="Отправить" title="Отправить"', panel)
 
-    def test_theme_overrides_cover_feed_panel(self):
+    def test_widget_css_is_fixed_bottom_right_with_internal_feed_scroll(self):
+        widget = re.search(r'\.chat-widget\s*\{([^}]*)\}', self.app).group(1)
+        self.assertIn('position: fixed;', widget)
+        self.assertIn('right: 20px;', widget)
+        self.assertIn('bottom: 20px;', widget)
+        panel = re.search(r'\.chat-widget-panel\s*\{([^}]*)\}', self.app).group(1)
+        self.assertIn('display: flex;', panel)
+        self.assertIn('flex-direction: column;', panel)
+        self.assertIn('overflow: hidden;', panel)
+        self.assertRegex(self.app, r'\.chat-widget-panel\[hidden\]\s*\{\s*display:\s*none;\s*\}')
+        feed = re.search(r'\.chat-widget \.chat-feed\s*\{([^}]*)\}', self.app).group(1)
+        self.assertIn('flex: 1 1 auto;', feed)
+        self.assertIn('min-height: 0;', feed)
+        self.assertIn('.chat-widget-presets {\n      display: flex;', self.app)
+
+    def test_widget_is_available_on_every_tab_and_polls_while_open(self):
+        self.assertIn("if (tabId === 'chat') {", self.core)
+        self.assertIn("tabId = 'status';", self.core)
+        self.assertIn('if (typeof openChatWidget === \'function\') openChatWidget();', self.core)
+        self.assertIn('if (chatWidgetOpen) fetchChatFeed();', self.core)
+        self.assertIn('if (chatWidgetOpen) fetchChatFeed();', self.logs)
+        self.assertIn('let chatWidgetOpen = false;', self.core)
+        for fn in ('function openChatWidget()', 'function closeChatWidget()',
+                   'function toggleChatWidget()', 'function updateChatWidgetUi()'):
+            with self.subTest(fn=fn):
+                self.assertIn(fn, self.logs)
+        self.assertIn("event.key === 'Escape'", self.logs)
+
+    def test_mobile_fab_sits_above_quick_nav_and_theme_tokens_cover_panel(self):
+        mobile = self.app[self.app.index('@media (max-width: 900px)'):]
+        self.assertRegex(
+            mobile,
+            r'\.chat-widget\s*\{[^}]*bottom:\s*calc\(var\(--mobile-quicknav-height\)'
+            r'\s*\+\s*env\(safe-area-inset-bottom, 0px\)\s*\+\s*12px\);')
+        self.assertIn('.chat-widget-panel {\n        width: min(380px, calc(100vw - 24px));\n        height: min(62dvh, 520px);\n      }', mobile)
         self.assertGreaterEqual(
-            self.tokens.count('html[data-theme="liquid-glass"] .chat-feed-panel,'), 1)
+            self.tokens.count('html[data-theme="liquid-glass"] .chat-widget-panel,'), 1)
         self.assertIn(
-            'html[data-theme="material"] .chat-composer,\n'
-            'html[data-theme="material"] .chat-feed-panel {',
+            'html[data-theme="material"] .chat-widget-panel {',
             self.tokens)
-        self.assertIn('.chat-composer, .chat-feed-panel, .table-container', self.tokens)
+        self.assertIn('.chat-widget-panel, .table-container', self.tokens)
 
 
 if __name__ == '__main__':

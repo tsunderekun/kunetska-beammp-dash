@@ -109,10 +109,6 @@
         </button>
 
         <div class="nav-section-title" role="presentation">Управление</div>
-        <button type="button" class="nav-item" id="nav-tab-chat" role="tab" data-tab="chat" aria-selected="false" aria-controls="pane-chat" tabindex="-1" onclick="switchNavTab('chat')">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span data-i18n="nav.chat">Игровой чат</span>
-        </button>
         <button type="button" class="nav-item" id="nav-tab-logs" role="tab" data-tab="logs" aria-selected="false" aria-controls="pane-logs" tabindex="-1" onclick="switchNavTab('logs')">
           <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
           <span data-i18n="nav.logs">Консоль и логи</span>
@@ -709,44 +705,6 @@
                 <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка списка модов...</td></tr>
               </tbody>
             </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- ================= TAB: CHAT ================= -->
-      <section id="pane-chat" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-chat" aria-hidden="true">
-        <div class="chat-layout">
-          <div class="chat-composer">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Игровой чат</h2>
-                <div class="panel-sub">Сообщения уходят в чат сервера от имени сервера.</div>
-              </div>
-            </div>
-            <div class="chat-compose-row">
-              <input type="text" id="chatInput" maxlength="500" placeholder="Введите сообщение для игроков" aria-label="Сообщение в игровой чат" class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
-              <button class="btn btn-primary" onclick="sendChatMessage()">Отправить</button>
-            </div>
-            <div class="chat-presets">
-              <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')" title="Отправит только объявление в чат. Сервер не перезапускается.">Объявление: рестарт через 5 мин</button>
-              <button class="btn btn-sm" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')" title="Отправит только объявление в чат. Сервер не перезапускается.">Объявление: рестарт через 1 мин</button>
-              <button class="btn btn-sm" onclick="sendQuickChat('Добро пожаловать на сервер!')">Приветствие</button>
-            </div>
-            <p class="chat-preset-note">Быстрые кнопки только пишут текст в чат. Реальный рестарт — через расписание в «Системе» или питание на «Статусе».</p>
-          </div>
-
-          <div class="chat-feed-panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Лента чата</h2>
-                <div class="panel-sub" id="chatFeedMeta">загрузка server.log…</div>
-              </div>
-              <button class="btn btn-sm btn-icon" id="chatRetryBtn" type="button" hidden onclick="fetchChatFeed()" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
-            </div>
-            <div class="chat-feed-wrap">
-              <div class="terminal chat-feed" id="chatFeed" role="log" aria-live="polite" data-empty="1" data-empty-text="Загрузка сообщений из server.log…" data-i18n-skip></div>
-              <button class="chat-new-btn" id="chatNewBtn" type="button" hidden onclick="scrollChatToBottom()" aria-label="Новые сообщения" title="Новые сообщения"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></button>
-            </div>
           </div>
         </div>
       </section>
@@ -2102,6 +2060,38 @@
         </button>
       </nav>
     </main>
+  </div>
+
+  <!-- Floating game chat: available from any tab via the bottom-right button. -->
+  <div class="chat-widget" id="chatWidget">
+    <section class="chat-widget-panel" id="chatWidgetPanel" role="dialog" aria-modal="false" aria-labelledby="chatWidgetTitle" hidden>
+      <div class="chat-widget-head">
+        <div class="chat-widget-heading">
+          <h2 class="chat-widget-title" id="chatWidgetTitle">Игровой чат</h2>
+          <div class="chat-widget-meta" id="chatFeedMeta">загрузка server.log…</div>
+        </div>
+        <div class="chat-widget-tools">
+          <button class="btn btn-sm btn-icon" id="chatRetryBtn" type="button" hidden onclick="fetchChatFeed()" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
+          <button class="btn btn-sm btn-icon" id="chatCloseBtn" type="button" onclick="closeChatWidget()" aria-label="Свернуть чат" title="Свернуть чат"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+        </div>
+      </div>
+      <div class="chat-feed-wrap">
+        <div class="terminal chat-feed" id="chatFeed" role="log" aria-live="polite" data-empty="1" data-empty-text="Загрузка сообщений из server.log…" data-i18n-skip></div>
+        <button class="chat-new-btn" id="chatNewBtn" type="button" hidden onclick="scrollChatToBottom()" aria-label="Новые сообщения" title="Новые сообщения"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></button>
+      </div>
+      <div class="chat-widget-presets">
+        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')" title="Объявление в чат: рестарт через 5 минут. Сервер не перезапускается.">Рестарт 5 мин</button>
+        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')" title="Объявление в чат: рестарт через 1 минуту. Сервер не перезапускается.">Рестарт 1 мин</button>
+        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Добро пожаловать на сервер!')" title="Приветствие в игровой чат">Приветствие</button>
+      </div>
+      <div class="chat-compose-row chat-widget-compose">
+        <input type="text" id="chatInput" maxlength="500" placeholder="Введите сообщение для игроков" aria-label="Сообщение в игровой чат" class="input-field" onkeydown="if(event.key==='Enter') sendChatMessage()">
+        <button class="btn btn-primary btn-icon chat-send-btn" type="button" onclick="sendChatMessage()" aria-label="Отправить" title="Отправить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 2 11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
+      </div>
+    </section>
+    <button type="button" class="chat-fab" id="chatFab" aria-label="Открыть игровой чат" title="Игровой чат" aria-expanded="false" aria-controls="chatWidgetPanel" onclick="toggleChatWidget()">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    </button>
   </div>
 
   <!-- PLUGIN FILE EDITOR MODAL -->

@@ -49,6 +49,7 @@
     let chatFeedError = false;
     let chatFeedErrorAt = '';
     let chatForceScroll = false;
+    let chatWidgetOpen = false;
     const LOG_SEARCH_LINES = 150;
 
     // Mods State
@@ -199,6 +200,10 @@
     // Navigation Switcher
     function switchNavTab(tabId) {
       if (tabId === 'server-mods') tabId = 'modules';
+      if (tabId === 'chat') {
+        tabId = 'status';
+        if (typeof openChatWidget === 'function') openChatWidget();
+      }
       const targetNav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
       if (targetNav && targetNav.hidden) tabId = 'status';
       activeTab = tabId;
@@ -220,7 +225,6 @@
       if (tabId === 'maps') { fetchMaps(); }
       if (tabId === 'mods') { fetchMods(); }
       if (tabId === 'logs') { fetchLogs(); }
-      if (tabId === 'chat') { fetchChatFeed(); }
       if (tabId === 'config') { fetchConfig(); }
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); fetchEventsTracks(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
@@ -324,9 +328,9 @@
       if (!pageVisible()) return;
       updateStatus();
       restartCountdownSync();
+      if (chatWidgetOpen) fetchChatFeed();
       if (activeTab === 'status') fetchStatusLogs();
       else if (activeTab === 'logs') fetchLogs();
-      else if (activeTab === 'chat') fetchChatFeed();
       else if (activeTab === 'events') { fetchEventsStatus(); fetchEventsTracks(true); }
       else if (activeTab === 'telemetry') fetchTelemetryStats();
     }

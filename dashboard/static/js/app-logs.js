@@ -196,6 +196,50 @@
       });
     }
 
+    function updateChatWidgetUi() {
+      const panel = document.getElementById('chatWidgetPanel');
+      const fab = document.getElementById('chatFab');
+      if (panel) panel.hidden = !chatWidgetOpen;
+      if (fab) {
+        fab.classList.toggle('is-open', chatWidgetOpen);
+        fab.setAttribute('aria-expanded', chatWidgetOpen ? 'true' : 'false');
+        const label = chatWidgetOpen ? 'Свернуть игровой чат' : 'Открыть игровой чат';
+        fab.setAttribute('aria-label', label);
+        fab.title = chatWidgetOpen ? 'Свернуть чат' : 'Игровой чат';
+      }
+    }
+
+    function openChatWidget() {
+      chatWidgetOpen = true;
+      updateChatWidgetUi();
+      fetchChatFeed();
+      if (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) {
+        const inp = document.getElementById('chatInput');
+        if (inp) inp.focus();
+      }
+    }
+
+    function closeChatWidget() {
+      if (!chatWidgetOpen) return;
+      const panel = document.getElementById('chatWidgetPanel');
+      const focusInside = !!(panel && panel.contains(document.activeElement));
+      chatWidgetOpen = false;
+      updateChatWidgetUi();
+      if (focusInside) {
+        const fab = document.getElementById('chatFab');
+        if (fab) fab.focus();
+      }
+    }
+
+    function toggleChatWidget() {
+      if (chatWidgetOpen) closeChatWidget();
+      else openChatWidget();
+    }
+
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && chatWidgetOpen && !event.defaultPrevented) closeChatWidget();
+    });
+
     // Server.log chat line looks like:
     //   [10/12/2026 12:34:56] (1) "Nick" [CHAT] (1) <Nick> hello
     //   [10/12/2026 12:34:56] [CHAT] <Server> (to everyone) hello
@@ -352,8 +396,8 @@
         feed.dataset.empty = '1';
         feed.dataset.emptyText = window.ki18n ? window.ki18n.t(chatFeedError
           ? 'Нет связи с server.log. Панель повторит попытку автоматически.'
-          : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.')
-          : (chatFeedError ? 'Нет связи с server.log. Панель повторит попытку автоматически.' : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.');
+          : 'В server.log пока нет сообщений чата. Напишите первое сообщение ниже.')
+          : (chatFeedError ? 'Нет связи с server.log. Панель повторит попытку автоматически.' : 'В server.log пока нет сообщений чата. Напишите первое сообщение ниже.');
       }
 
       if (isFirst || chatForceScroll || nearBottom) {
@@ -500,7 +544,7 @@
       if (!pageVisible()) return;
       if (document.getElementById('pane-logs').classList.contains('active')) fetchLogs();
       if (document.getElementById('pane-status').classList.contains('active')) fetchStatusLogs();
-      if (document.getElementById('pane-chat').classList.contains('active')) fetchChatFeed();
+      if (chatWidgetOpen) fetchChatFeed();
     }, 2500);
 
     function echoConsoleCommand(cmd) {

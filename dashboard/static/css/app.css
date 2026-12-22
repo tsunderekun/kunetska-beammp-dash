@@ -784,46 +784,133 @@
       padding-top: 12px;
     }
 
-    /* ===== Chat: composer on the left, live feed on the right ===== */
-    .chat-layout {
-      display: grid;
-      grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-      gap: 18px;
-      align-items: start;
-    }
-    .chat-composer {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      padding: 18px 20px;
-    }
-    .chat-compose-row {
+    /* ===== Floating game chat (bottom-right popup) ===== */
+    .chat-widget {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 1100;
       display: flex;
-      gap: 8px;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 12px;
+      pointer-events: none;
     }
-    .chat-presets {
+    .chat-widget > * { pointer-events: auto; }
+    .chat-fab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      padding: 0;
+      border: 1px solid var(--action-border);
+      border-radius: var(--radius-panel);
+      background: var(--action-bg);
+      color: var(--action-text);
+      box-shadow: var(--shadow-floating);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    .chat-fab:hover { background: var(--action-bg-hover); border-color: var(--action-border-hover); }
+    .chat-fab:active { transform: translateY(1px); }
+    .chat-fab svg { display: block; pointer-events: none; }
+    .chat-fab.is-open { background: var(--action-bg-hover); border-color: var(--action-border-hover); }
+    .chat-widget-panel {
       display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 10px;
-    }
-    .chat-preset-note {
-      margin: 8px 0 0;
-      font-size: 11px;
-      line-height: 1.45;
-      color: var(--text-dim);
-    }
-    .chat-feed-panel {
+      flex-direction: column;
+      width: min(380px, calc(100vw - 32px));
+      height: min(520px, calc(100dvh - 120px));
+      min-height: 300px;
       min-width: 0;
       background: var(--card-bg);
       border: 1px solid var(--card-border);
-      padding: 18px 20px;
+      box-shadow: var(--shadow-modal);
+      overflow: hidden;
     }
-    .chat-feed-wrap { position: relative; }
-    .chat-feed {
-      height: min(62vh, 560px);
-      min-height: 300px;
-      font-size: 12px;
+    .chat-widget-panel[hidden] { display: none; }
+    .chat-widget-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 12px 10px 14px;
+      min-width: 0;
+    }
+    .chat-widget-heading { min-width: 0; }
+    .chat-widget-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: var(--text-heading);
+    }
+    .chat-widget-meta {
+      margin-top: 2px;
+      font-size: 11px;
+      line-height: 1.35;
+      color: var(--text-muted);
+      overflow-wrap: anywhere;
+    }
+    .chat-widget-tools {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: 0 0 auto;
+    }
+    .chat-widget .chat-feed-wrap {
+      position: relative;
+      display: flex;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .chat-widget .chat-feed {
+      flex: 1 1 auto;
+      height: auto;
+      min-height: 0;
       padding: 0;
+      font-size: 12px;
+      border: 1px solid var(--card-border);
+      border-left: 0;
+      border-right: 0;
+    }
+    .chat-widget-presets {
+      display: flex;
+      gap: 6px;
+      padding: 8px 12px 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .chat-widget-presets::-webkit-scrollbar { display: none; }
+    .chat-widget-presets .btn {
+      flex: 0 0 auto;
+      padding: 4px 8px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .chat-compose-row {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .chat-widget-compose {
+      padding: 8px 12px 12px;
+      min-width: 0;
+    }
+    .chat-widget-compose .input-field {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 36px;
+    }
+    .chat-widget-compose #chatInput {
+      width: 100%;
+      max-width: none;
+    }
+    .chat-widget-compose .btn.btn-icon.chat-send-btn {
+      flex: 0 0 auto;
+      width: 36px;
+      height: 36px;
+      min-width: 36px;
     }
     .chat-feed[data-empty="1"] {
       display: flex;
@@ -1898,11 +1985,6 @@
       white-space: nowrap;
     }
 
-    @media (max-width: 1100px) {
-      .chat-layout { grid-template-columns: 1fr; }
-      .chat-feed { height: min(56vh, 460px); }
-    }
-
     /* ===== Mobile shell ===== */
     .mobile-topbar { display: none; }
     .mobile-quicknav { display: none; }
@@ -2096,11 +2178,22 @@
       .log-line { overflow-wrap: anywhere; }
       .log-state { font-size: 13px; }
 
-      .chat-feed { height: 52vh; min-height: 240px; overflow-x: hidden; }
-      .chat-compose-row { align-items: stretch; }
-      .chat-compose-row .input-field { min-width: 0; min-height: 44px; }
-      .chat-compose-row .btn { min-height: 44px; }
-      .chat-presets .btn { min-height: 44px; }
+      .chat-widget {
+        right: 12px;
+        bottom: calc(var(--mobile-quicknav-height) + env(safe-area-inset-bottom, 0px) + 12px);
+      }
+      .chat-widget-panel {
+        width: min(380px, calc(100vw - 24px));
+        height: min(62dvh, 520px);
+      }
+      .chat-widget .chat-feed { overflow-x: hidden; }
+      .chat-widget-compose .input-field { min-width: 0; min-height: 44px; }
+      .chat-widget-compose .btn.btn-icon.chat-send-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+      }
 
       .time-hero {
         padding: 16px;
@@ -2247,8 +2340,6 @@
       .time-presets-grid { grid-template-columns: 1fr; }
       .tower-val { font-size: 22px; }
       .tower-note { font-size: 11px; }
-      .chat-compose-row { flex-direction: column; }
-      .chat-compose-row .btn { width: 100%; }
       .logs-composer { flex-direction: column; align-items: stretch; }
       .logs-composer .btn { width: 100%; }
       .ev-phase { padding: 14px; gap: 12px; }

@@ -278,8 +278,9 @@ class MobileScreenCssTests(unittest.TestCase):
         self.assertIn('.log-search { width: 100%; font-size: 16px; min-height: 44px; }', self.mobile)
         self.assertIn('.logs-composer { flex-direction: column; align-items: stretch; }', self.phone)
         self.assertIn('.logs-composer .btn { width: 100%; }', self.phone)
-        self.assertIn('.chat-compose-row .input-field { min-width: 0; min-height: 44px; }', self.mobile)
-        self.assertIn('.chat-compose-row .btn { min-height: 44px; }', self.mobile)
+        self.assertIn('.chat-widget {\n        right: 12px;\n        bottom: calc(var(--mobile-quicknav-height) + env(safe-area-inset-bottom, 0px) + 12px);\n      }', self.mobile)
+        self.assertIn('.chat-widget-compose .input-field { min-width: 0; min-height: 44px; }', self.mobile)
+        self.assertIn('.chat-widget-compose .btn.btn-icon.chat-send-btn {\n        width: 44px;\n        height: 44px;\n        min-width: 44px;\n        min-height: 44px;\n      }', self.mobile)
 
     def test_modals_fit_viewport_and_scroll_inside(self):
         self.assertIn('.modal-card {', self.mobile)
