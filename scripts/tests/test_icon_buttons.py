@@ -40,8 +40,6 @@ ICON_BUTTONS_BY_ID = {
     'chatRetryBtn': 'Повторить',
     'logPauseBtn': 'Пауза',
     'ev-tracks-refresh': 'Обновить',
-    'ev-tracks-purge-map': 'Очистить трассы карты',
-    'ev-tracks-purge-all': 'Очистить все трассы',
     'p0-calendar-refresh': 'Обновить',
     'tel-reset': 'Сбросить статистику',
     'configSecretToggle': 'Показать AuthKey',
@@ -153,6 +151,16 @@ class StaticIconButtonTests(unittest.TestCase):
         music_submit = self._by_id('music-submit')
         self.assertNotIn('btn-icon', music_submit)
         self.assertEqual('Загрузить', visible_text(music_submit))
+        # Two adjacent bulk track purges must keep visible labels: identical
+        # trash icons gave no way to tell "this map" from "all maps".
+        for button_id, text in (
+                ('ev-tracks-purge-map', 'Очистить трассы карты'),
+                ('ev-tracks-purge-all', 'Очистить все трассы')):
+            with self.subTest(id=button_id):
+                button = self._by_id(button_id)
+                self.assertNotIn('btn-icon', button)
+                self.assertIn('<svg', button)
+                self.assertEqual(text, visible_text(button))
         self.assertIn('>Открыть консоль<', self.html)
 
 
