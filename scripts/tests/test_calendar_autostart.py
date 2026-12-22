@@ -416,7 +416,8 @@ class CalendarAutoStartApiTests(unittest.TestCase):
 
 class CalendarAutoStartIntegrationTests(unittest.TestCase):
     def test_app_passes_fresh_online_count_to_p0(self):
-        app_source = read(APP_PY)
+        app_source = (read(APP_PY)
+                      + read(os.path.join(ROOT, 'dashboard', 'events_api.py')))
         self.assertIn('def _fresh_online_count():', app_source)
         self.assertIn('ids = _fresh_online_ids()', app_source)
         self.assertIn('return None if ids is None else len(ids)', app_source)

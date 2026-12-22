@@ -42,7 +42,7 @@ class GameAdminsTests(unittest.TestCase):
 
     def test_wiring(self):
         root = Path(__file__).resolve().parents[2]
-        app = (root / 'dashboard/app.py').read_text(encoding='utf-8')
+        app = (root / 'dashboard/panel_api.py').read_text(encoding='utf-8')
         lua = (root / 'plugins/server/KunetskaEvents/main.lua').read_text(encoding='utf-8')
         self.assertIn("@app.route('/api/p0/game-admins', methods=['GET', 'POST'])", app)
         self.assertIn("@app.route('/api/p0/game-admins/<admin_id>', methods=['DELETE'])", app)

@@ -36,7 +36,7 @@
 
 ### Dashboard
 
-- `dashboard/app.py`: `MODS_DIR`/`DISABLED_MODS_DIR` и `SERVER_MODS_DIR`/`DISABLED_SERVER_MODS_DIR`; `/api/mods/toggle` (2466) и `/api/server-plugins/toggle` (3168) переносят zip/директорию, затем обычно вызывают restart. Batch endpoints аналогично. Это переключатель ресурсов целиком, без проверки зависимостей/согласованности; изменения файлов не являются live unload.
+- `dashboard/server_control.py`/`dashboard/mods_api.py` (ранее `app.py`): `MODS_DIR`/`DISABLED_MODS_DIR` и `SERVER_MODS_DIR`/`DISABLED_SERVER_MODS_DIR`; `/api/mods/toggle` и `/api/server-plugins/toggle` переносят zip/директорию, затем обычно вызывают restart. Batch endpoints аналогично. Это переключатель ресурсов целиком, без проверки зависимостей/согласованности; изменения файлов не являются live unload.
 - `dashboard/p0_backend.py:_scan_manifest` (873) считает клиентские zip, SHA-256, размер, версию и `active/disabled`; база/ингест (`events_offset`, `events_file_identity`) зависит от стабильного `runtime/events.ndjson`. Backup в `_backup_create` (909) требует весь `Resources/Server` и текущий `settings.txt`.
 - Следствие: модули панели не равны Lua-плагинам. История и администрирование — функции dashboard/Python; сервер лишь публикует JSON/NDJSON/команды.
 
@@ -52,7 +52,7 @@
 | `powerups` | pickups, sabotage/debuff/shield/balance/boost; server `ke_onPowerup*`, `pickSabotageCandidates`, `sendBalanceUpdates`; client таблицы `powerups`, `POWERUP_META`, `applyPowerup`, `updatePowerups`, debuffs. `powerup_mode`, `balance_enabled`, `sabotage_target`; события `ke_powerup*`, `ke_balance`. | `core`; для pickups — `race`. Выключение сбрасывает pickups/debuffs/сферы, игнорирует claim/action, оставляет race корректным без powerups. Не выключать посреди эффекта без очистки. |
 | `hud` (клиент) | визуальные apps/мосты; начальный состав — нынешний `KunetskaLeaderboard/app.vue` целиком и его `Kunetska*` события, включая музыку/boost/proposal. Клиентские UI настройки, `app.json`, `modScript.lua`; action mapping — отдельная опция boost. | Клиентский `core` extension; race/time/powerups-события только отображаются. Безопасно скрыть app, но отключение app удаляет также музыку/proposal UI до более мелкого разбиения. Тогда серверные функции продолжают работать без визуализации. |
 | `history` | dashboard ingest SQLite и API `dashboard/p0_backend.py`, таблицы/offset, отображение истории в `index.html`/`p0.js`; источник — `events.ndjson`. | Не BeamMP-модуль; зависит от формата событий core/race. Можно выключить UI/ingest отдельно, не меняя серверный append-only журнал. Не удалять NDJSON и offset при отключении. |
-| `admin` | RBAC, аудит, backup/restore, расписания, mod manifest, plugin toggles в `dashboard/app.py`, `dashboard/p0_backend.py`. | Dashboard-only, файловые пути и PAM. Не зависит от `race`; безопасно отключается независимо. Включение/отключение самого server/client пакета остаётся админ-действием, но требует dependency validation и restart. |
+| `admin` | RBAC, аудит, backup/restore, расписания, mod manifest, plugin toggles в `dashboard/app.py`, `dashboard/server_control.py`, `dashboard/mods_api.py` и `dashboard/p0_backend.py`. | Dashboard-only, файловые пути и PAM. Не зависит от `race`; безопасно отключается независимо. Включение/отключение самого server/client пакета остаётся админ-действием, но требует dependency validation и restart. |
 
 На первом этапе не дробить HUD на `hud/music/boost`: физически они связаны одним app и Lua extension. В manifest можно описать capability отдельно для будущего выноса.
 
@@ -111,7 +111,7 @@
 ## Поэтапная миграция
 
 1. **Зафиксировать контракты, без поведения:** manifest schema, таблица событий/GUI hooks, mapping старых settings и тестовые golden payloads. Добавить в дизайн/API список владельцев. Артефакты остаются прежними.
-2. **Выделить безопасные листья:** dashboard `history` и `admin` уже разнесены в Python (`p0_backend.py` vs routes `app.py`); закрепить границы и тесты, не переносить state из Lua. В клиенте отделить документально HUD event contract, оставить один `app.vue`.
+2. **Выделить безопасные листья:** dashboard `history` и `admin` уже разнесены в Python (`p0_backend.py`, доменные `dashboard/*_api.py`/`server_control.py` vs точка входа `app.py`); закрепить границы и тесты, не переносить state из Lua. В клиенте отделить документально HUD event contract, оставить один `app.vue`.
 3. **Сборка без логических изменений:** разложить исходник по модулям с одним общим namespace/API, собрать прежний server/client entrypoint. Сравнить поведение/артефакты на тестовых сценариях, прогнать LuaJIT лимиты и client manifest. Если deterministic build невозможен — оставить один source-файл и не рисковать runtime loader.
 4. **Первый реальный toggle — optional powerups — сделан:** флаг default-on, preflight, очистка состояния и выключенные handlers есть; гонка в `powerup_mode=off` проходит. Старый settings по-прежнему читается. Rollback — предыдущий bundle + settings backup. Второй toggle, `history`, тоже сделан: он dashboard-only и гейтится без рестарта.
 5. Добавлять `time` или `hud` по одному после контрактных тестов и capability handshake. Race/core последними не делить; модель A рассматривать лишь после нескольких стабильных релизов B и проверки BeamMP.

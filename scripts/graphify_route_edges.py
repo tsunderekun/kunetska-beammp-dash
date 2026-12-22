@@ -7,8 +7,9 @@ panel UI hangs off the graph as weakly connected islands.
 
 This post-pass reads ``graphify-out/graph.json``, matches URL literals in
 ``dashboard/templates/index.html``, ``dashboard/static/js/app-*.js`` and
-``dashboard/static/js/p0.js`` against the routes parsed from
-``dashboard/app.py`` and adds one ``calls`` edge per
+``dashboard/static/js/p0.js`` against the routes parsed from ``dashboard/app.py``
+and the domain modules (``panel_api.py``, ``server_control.py``, ``mods_api.py``,
+``events_api.py``, ``track_api.py``, ``map_vote.py``) and adds one ``calls`` edge per
 (JS function, Flask handler) pair, then rebuilds communities, the report and
 the HTML view.
 
@@ -30,7 +31,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GRAPH_PATH = ROOT / 'graphify-out' / 'graph.json'
-APP_PY = ROOT / 'dashboard' / 'app.py'
+ROUTE_FILES = (
+    ROOT / 'dashboard' / 'app.py',
+    ROOT / 'dashboard' / 'panel_api.py',
+    ROOT / 'dashboard' / 'server_control.py',
+    ROOT / 'dashboard' / 'mods_api.py',
+    ROOT / 'dashboard' / 'events_api.py',
+    ROOT / 'dashboard' / 'track_api.py',
+    ROOT / 'dashboard' / 'map_vote.py',
+)
 JS_FILES = (
     'dashboard/templates/index.html',
     'dashboard/static/js/p0.js',
@@ -50,7 +59,7 @@ FUNCTION_PATTERNS = (
 
 
 def parse_routes(app_path):
-    """Return [(path, handler_name)] for every @app.route in app.py."""
+    """Return [(path, handler_name)] for every @app.route in one module."""
     lines = app_path.read_text(encoding='utf-8').splitlines()
     routes, pending = [], []
     for line in lines:
@@ -68,6 +77,34 @@ def parse_routes(app_path):
     return routes
 
 
+def parse_all_routes():
+    """Return [(path, handler_name, source_file_relative)] for all route modules."""
+    routes = []
+    for path in ROUTE_FILES:
+        if not path.exists():
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        for rule, handler in parse_routes(path):
+            routes.append((rule, handler, rel))
+    return routes
+
+
+def find_handler_node(by_file, rel_file, handler):
+    for node in by_file.get(rel_file, []):
+        label = str(node.get('label') or '').strip()
+        if label == handler or label.startswith(handler + '('):
+            return node
+    stem = Path(rel_file).stem
+    legacy = 'dashboard_app_' + handler.lower()
+    guessed = 'dashboard_%s_%s' % (stem, handler.lower())
+    for candidate in (guessed, legacy):
+        for nodes in by_file.values():
+            for node in nodes:
+                if node.get('id') == candidate:
+                    return node
+    return None
+
+
 def route_pattern(path):
     parts = []
     for part in path.split('/'):
@@ -79,14 +116,18 @@ def route_pattern(path):
 
 
 def compile_routes(routes):
-    return [(re.compile(route_pattern(path)), handler) for path, handler in routes]
+    compiled = []
+    for item in routes:
+        path, handler, rel_file = item
+        compiled.append((re.compile(route_pattern(path)), handler, rel_file))
+    return compiled
 
 
 def match_route(compiled, url):
     url = url.split('?')[0]
     if url.endswith('/') and len(url) > 1:
         url = url[:-1]
-    hits = [handler for regex, handler in compiled if regex.match(url)]
+    hits = [(handler, rel_file) for regex, handler, rel_file in compiled if regex.match(url)]
     if len(hits) == 1:
         return hits[0]
     return None
@@ -149,12 +190,14 @@ def collect_edges(graph, routes, dry_run=False):
                 continue
             for match in URL_RE.finditer(line):
                 url = match.group(1).split('${')[0]
-                handler = match_route(compiled, url)
-                if not handler:
+                match = match_route(compiled, url)
+                if not match:
                     continue
-                handler_id = 'dashboard_app_' + handler.lower()
-                if handler_id not in known_nodes:
+                handler, rel_file = match
+                handler_node = find_handler_node(by_file, rel_file, handler)
+                if not handler_node:
                     continue
+                handler_id = handler_node['id']
                 function = enclosing_function(lines, idx)
                 js_node = find_js_node(by_file, file, function, idx) if function else None
                 if not js_node:
@@ -249,7 +292,7 @@ def main():
         print('graphify-out/graph.json not found: run graphify first')
         return 1
     graph = json.loads(GRAPH_PATH.read_text(encoding='utf-8'))
-    routes = parse_routes(APP_PY)
+    routes = parse_all_routes()
     edges = collect_edges(graph, routes, dry_run=args.dry_run)
     print('routes parsed: %d | new edges: %d' % (len(routes), len(edges)))
     if args.dry_run or not edges:

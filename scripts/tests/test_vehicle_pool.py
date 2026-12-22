@@ -13,6 +13,7 @@ import zipfile
 from unittest import mock
 
 from dashboard import app as dashboard
+from dashboard import events_api
 
 PS_TO_HP = dashboard.PS_TO_HP
 
@@ -45,13 +46,18 @@ class VehiclePoolOverlayTests(unittest.TestCase):
             dashboard,
             MODS_DIR=self.mods_dir,
             DISABLED_MODS_DIR=self.disabled_dir,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cache_patcher = mock.patch.multiple(
+            events_api,
             _MOD_VEHICLES_CACHE={'signature': None, 'ts': 0.0, 'data': None,
                                  'vanilla_configs': {}},
             _EVENTS_CONFIG_CACHE={'signature': None, 'ts': 0.0, 'config': None,
                                   'vehicles': None},
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        cache_patcher.start()
+        self.addCleanup(cache_patcher.stop)
         for name, value in (
                 ('_load_vanilla_power_ps', self.vanilla_power),
                 ('_load_vanilla_transmission', self.vanilla_transmission)):

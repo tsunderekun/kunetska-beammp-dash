@@ -12,6 +12,7 @@ import zipfile
 from unittest import mock
 
 from dashboard import app as dashboard
+from dashboard import events_api
 from scripts.dashboard_assets import bundle_index
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,13 +36,18 @@ class VehicleClassesFileTests(unittest.TestCase):
             EVENTS_RUNTIME_DIR=self.runtime,
             MODS_DIR=self.mods_dir,
             DISABLED_MODS_DIR=self.disabled_dir,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cache_patcher = mock.patch.multiple(
+            events_api,
             _MOD_VEHICLES_CACHE={'signature': None, 'ts': 0.0, 'data': None,
                                  'vanilla_configs': {}},
             _EVENTS_CONFIG_CACHE={'signature': None, 'ts': 0.0, 'config': None,
                                   'vehicles': None},
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        cache_patcher.start()
+        self.addCleanup(cache_patcher.stop)
         self.path = os.path.join(self.runtime, 'vehicle_classes.txt')
 
     def lines(self):
@@ -255,6 +261,9 @@ class AbilityClassesPoolApiTests(unittest.TestCase):
                     EVENTS_ACTIVE_POOL_PATH=self.active_pool,
                     MODS_DIR=self.mods_dir,
                     DISABLED_MODS_DIR=self.disabled_dir,
+                ),
+                mock.patch.multiple(
+                    events_api,
                     _MOD_VEHICLES_CACHE={'signature': None, 'ts': 0.0,
                                          'data': None, 'vanilla_configs': {}},
                     _EVENTS_CONFIG_CACHE={'signature': None, 'ts': 0.0,

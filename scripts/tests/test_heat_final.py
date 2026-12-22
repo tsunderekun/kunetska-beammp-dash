@@ -100,7 +100,7 @@ class HeatFinalHarnessTests(unittest.TestCase):
 
 class HeatFinalDashboardTests(unittest.TestCase):
     def test_race_format_allowlist_accepts_heat_final(self):
-        source = (ROOT / 'dashboard' / 'app.py').read_text(encoding='utf-8')
+        source = (ROOT / 'dashboard' / 'events_api.py').read_text(encoding='utf-8')
         match = re.search(r'EVENTS_RACE_FORMATS\s*=\s*\(([^)]*)\)', source)
         self.assertIsNotNone(match)
         self.assertIn("'heat_final'", match.group(1))

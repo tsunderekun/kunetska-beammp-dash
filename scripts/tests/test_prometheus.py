@@ -111,7 +111,8 @@ class ModuleFlagTests(unittest.TestCase):
 
 class WiringTests(unittest.TestCase):
     def test_app_route_and_public_guard(self):
-        source = (ROOT / 'dashboard' / 'app.py').read_text(encoding='utf-8')
+        source = ((ROOT / 'dashboard' / 'app.py').read_text(encoding='utf-8')
+                  + (ROOT / 'dashboard' / 'panel_api.py').read_text(encoding='utf-8'))
         self.assertIn("@app.route('/metrics')", source)
         self.assertIn("if request.path == '/metrics':", source)
         self.assertIn('prometheus.render(', source)

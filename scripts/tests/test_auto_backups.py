@@ -14,6 +14,7 @@ from unittest import mock
 
 from dashboard import app as dashboard
 from dashboard import p0_backend
+from dashboard import server_control
 
 
 class FakeTimer:
@@ -176,10 +177,10 @@ class AutoBackupBeforeRestartTests(unittest.TestCase):
         self.addCleanup(self._release_restart)
 
     def _release_restart(self):
-        with dashboard._RESTART_LOCK:
-            dashboard._RESTART_JOB = None
-            dashboard._RESTART_TIMER = None
-            dashboard._RESTART_LAST_FAILURE = None
+        with server_control._RESTART_LOCK:
+            server_control._RESTART_JOB = None
+            server_control._RESTART_TIMER = None
+            server_control._RESTART_LAST_FAILURE = None
 
     def _auto_names(self):
         if not os.path.isdir(self.backups):
@@ -278,9 +279,9 @@ class AutoBackupBeforeRestartTests(unittest.TestCase):
         for _ in range(7):
             response = self.client.post('/api/server/restart-schedule', json={'reason': 'deploy'})
             self.assertEqual(200, response.status_code)
-            with dashboard._RESTART_LOCK:
-                dashboard._RESTART_JOB = None
-                dashboard._RESTART_TIMER = None
+            with server_control._RESTART_LOCK:
+                server_control._RESTART_JOB = None
+                server_control._RESTART_TIMER = None
         self.assertEqual(5, len(self._auto_names()))
 
 

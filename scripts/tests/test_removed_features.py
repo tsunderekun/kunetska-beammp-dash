@@ -34,6 +34,21 @@ def read(path):
     return Path(path).read_text(encoding='utf-8')
 
 
+DASHBOARD_PY = (
+    APP_PY,
+    ROOT / 'dashboard' / 'panel_api.py',
+    ROOT / 'dashboard' / 'server_control.py',
+    ROOT / 'dashboard' / 'mods_api.py',
+    ROOT / 'dashboard' / 'events_api.py',
+    ROOT / 'dashboard' / 'track_api.py',
+    ROOT / 'dashboard' / 'map_vote.py',
+)
+
+
+def read_dashboard():
+    return ''.join(read(path) for path in DASHBOARD_PY)
+
+
 class RemovedServerFeatureTests(unittest.TestCase):
     def setUp(self):
         self.server = read(SERVER)
@@ -147,7 +162,7 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
         self.assertIn('/accept', html)
 
     def test_dashboard_python_and_css_have_no_fun_layer(self):
-        app_py = read(APP_PY)
+        app_py = read_dashboard()
         for marker in (
             '/api/fun', 'api_fun_', 'FUN_CONFIG_PATH', 'FUN_SETTINGS_PATH',
             'FUN_STATE_PATH', 'FUN_DEFAULTS', '_sanitize_fun_config',
@@ -175,7 +190,7 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, html)
-        app_py = read(APP_PY)
+        app_py = read_dashboard()
         for marker in ('bot_start', 'bot_stop', 'BOT_START', 'BOT_STOP',
                        'botRacer', 'ke_bot_'):
             with self.subTest(marker=marker):
@@ -306,7 +321,7 @@ class RemovedRadarFeatureTests(unittest.TestCase):
         ).exists())
 
     def test_dashboard_has_no_radar_ui_or_api(self):
-        app_py = read(APP_PY)
+        app_py = read_dashboard()
         html = bundle_index()
         for name, text in (
             ('app.py', app_py), ('index.html', html),
@@ -413,7 +428,7 @@ class LegacyCompatibilityRemovalTests(unittest.TestCase):
     def setUp(self):
         self.server = read(SERVER)
         self.client = read(CLIENT)
-        self.app_py = read(APP_PY)
+        self.app_py = read_dashboard()
         self.html = bundle_index()
         self.p0_js = read(P0_JS)
 

@@ -128,7 +128,7 @@ IGNORED_ZIP_NAMES = {"kunetskaevents.zip", "kunetskamusic.zip"}
 IGNORED_ZIP_PREFIXES = ("kunetskawinter",)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DASHBOARD_APP = REPO_ROOT / "dashboard" / "app.py"
+DASHBOARD_APP = REPO_ROOT / "dashboard" / "events_api.py"
 
 
 class BuildError(RuntimeError):
@@ -938,7 +938,7 @@ def resolve_vehicles_dir(game_dir):
 
 
 def load_default_stock_models(app_py=None):
-    """Read ROULETTE_VANILLA_CARS from dashboard/app.py without importing it."""
+    """Read ROULETTE_VANILLA_CARS from dashboard/events_api.py without importing it."""
     path = Path(app_py) if app_py else DASHBOARD_APP
     try:
         source = path.read_text(encoding="utf-8")
@@ -2152,7 +2152,7 @@ def main(argv=None):
     parser.add_argument(
         "--stock-models", nargs="+", default=None,
         help="Comma/space separated stock model names (default: "
-             "dashboard/app.py ROULETTE_VANILLA_CARS)"
+             "dashboard/events_api.py ROULETTE_VANILLA_CARS)"
     )
     parser.add_argument(
         "--tire-overrides", default=None,

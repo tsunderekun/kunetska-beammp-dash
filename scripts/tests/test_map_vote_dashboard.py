@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from dashboard import app as dashboard
+from dashboard import map_vote
 
 _REAL_PROCESS_MAP_VOTE_REQUEST = dashboard.process_map_vote_request
 
@@ -529,7 +530,7 @@ class MapVoteDashboardTests(unittest.TestCase):
             return thread
 
         with mock.patch.multiple(
-                dashboard,
+                map_vote,
                 _map_vote_watch_thread=None,
                 threading=mock.Mock(Thread=make_thread,
                                     enumerate=lambda: [])):

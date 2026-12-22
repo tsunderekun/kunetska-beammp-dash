@@ -169,6 +169,8 @@ Viewer получает только чтение. Оператор ведёт �
 
 Разметка панели остаётся в `dashboard/templates/index.html`, там же только маленький inline-bootstrap с ролью из Jinja. Стили вынесены в `dashboard/static/css/app.css`, а логика — в classic-скрипты `dashboard/static/js/app-core.js`, `app-status.js`, `app-mods.js`, `app-logs.js`, `app-events.js`, `app-mobile.js` и `app-system.js`. Они подключаются по порядку в конце `body` и делят общую глобальную область видимости; `tokens.css`, `p0.css`, `i18n.js`, `p0.js` и опциональный `audio.js` остаются отдельными файлами.
 
+Python-часть разделена на доменные модули вокруг тонкой точки входа `dashboard/app.py`: guard/CSRF/заголовки/ошибки и общие пути остаются в ней, а маршруты и логика — в `panel_api.py` (вход, статус, метрики, логотип, уведомления), `server_control.py` (сервер, рестарт, время, карты, чат, логи, конфиг), `mods_api.py` (моды, плагины, превью), `events_api.py` (KunetskaEvents и телеметрия), `track_api.py` (библиотека трасс) и `map_vote.py` (голосование за карту). Модули регистрируют маршруты через `register(app, deps)`, а `dashboard.app` реэкспортирует их имена для прежних импортов и `mock.patch`. `deploy/install.sh` копирует все модули.
+
 ## Смотри также
 
 - [Установка и авторизация](installation.md)

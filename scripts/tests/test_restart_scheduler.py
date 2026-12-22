@@ -11,6 +11,7 @@ from unittest import mock
 with mock.patch('threading.Thread.start'):
     dashboard = importlib.import_module('dashboard.app')
     p0_backend = importlib.import_module('dashboard.p0_backend')
+    server_control = importlib.import_module('dashboard.server_control')
 
 
 class FakeTimer:
@@ -37,7 +38,7 @@ class FakeTimer:
 class RestartSchedulerTests(unittest.TestCase):
     def setUp(self):
         layout = mock.patch.multiple(
-            dashboard,
+            server_control,
             _RESTART_JOB=None,
             _RESTART_TIMER=None,
             _RESTART_LAST_FAILURE=None,
@@ -63,11 +64,11 @@ class RestartSchedulerTests(unittest.TestCase):
         self.addCleanup(self.backup.stop)
 
     def tearDown(self):
-        with dashboard._RESTART_LOCK:
-            job = dashboard._RESTART_JOB
-            dashboard._RESTART_JOB = None
-            dashboard._RESTART_TIMER = None
-            dashboard._RESTART_LAST_FAILURE = None
+        with server_control._RESTART_LOCK:
+            job = server_control._RESTART_JOB
+            server_control._RESTART_JOB = None
+            server_control._RESTART_TIMER = None
+            server_control._RESTART_LAST_FAILURE = None
         if job:
             for timer in FakeTimer.instances:
                 timer.cancelled = True
@@ -111,8 +112,8 @@ class RestartSchedulerTests(unittest.TestCase):
 
     def test_cancel_during_announce_does_not_start_a_timer(self):
         def announce(_message):
-            with dashboard._RESTART_LOCK:
-                token = dashboard._RESTART_JOB['token']
+            with server_control._RESTART_LOCK:
+                token = server_control._RESTART_JOB['token']
             dashboard.cancel_server_restart(token)
             return True
 
@@ -172,7 +173,7 @@ class RestartSchedulerTests(unittest.TestCase):
 class RestartRoutesTests(unittest.TestCase):
     def setUp(self):
         layout = mock.patch.multiple(
-            dashboard,
+            server_control,
             _RESTART_JOB=None,
             _RESTART_TIMER=None,
             _RESTART_LAST_FAILURE=None,
@@ -197,10 +198,10 @@ class RestartRoutesTests(unittest.TestCase):
             session['auth_type'] = 'local'
 
     def tearDown(self):
-        with dashboard._RESTART_LOCK:
-            dashboard._RESTART_JOB = None
-            dashboard._RESTART_TIMER = None
-            dashboard._RESTART_LAST_FAILURE = None
+        with server_control._RESTART_LOCK:
+            server_control._RESTART_JOB = None
+            server_control._RESTART_TIMER = None
+            server_control._RESTART_LAST_FAILURE = None
 
     def test_conflict_and_token_bound_cancel(self):
         first = self.client.post('/api/server/restart-schedule', json={'reason': 'test'})
@@ -224,8 +225,8 @@ class RestartRoutesTests(unittest.TestCase):
         self.assertIsNone(self.client.get('/api/server/restart-schedule').json['restart'])
 
     def test_get_reports_last_failure(self):
-        with dashboard._RESTART_LOCK:
-            dashboard._RESTART_LAST_FAILURE = {
+        with server_control._RESTART_LOCK:
+            server_control._RESTART_LAST_FAILURE = {
                 'token': 'deadbeef', 'reason': 'restart',
                 'error': 'systemctl failed', 'at': int(time.time()),
             }
