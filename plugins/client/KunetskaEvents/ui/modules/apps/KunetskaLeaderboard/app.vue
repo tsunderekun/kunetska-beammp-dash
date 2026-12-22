@@ -216,7 +216,7 @@
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
   <Teleport to="body">
     <Transition name="ki-fade">
-      <div v-if="hudPrefs.showOverlays && introVisible && intro" class="ki-overlay">
+      <div v-if="hudPrefs.showOverlays && introVisible && intro && !rouletteVisible" class="ki-overlay">
         <div class="ki-panel" :class="`kl-zoom-${hudPrefs.scale}`">
           <div class="ki-mode">{{ localizeModeLabel(intro.modeLabel) }}</div>
           <div class="ki-name">{{ intro.name }}</div>

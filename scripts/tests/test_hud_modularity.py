@@ -145,6 +145,9 @@ class HudModularityTests(unittest.TestCase):
         check_node_syntax(self)
 
     def test_template_still_wires_key_overlays(self):
+        # The car intro card must not sit behind the draw panel: the roulette
+        # reveals the same car, so show the intro only after it is gone.
+        self.assertIn('introVisible && intro && !rouletteVisible', self.assets.template)
         for marker in (
             'class="kl-root"',
             ':style="hudStyleVars"',
@@ -221,8 +224,7 @@ class HudBeamNgPaletteTests(unittest.TestCase):
 
     def test_panel_surfaces_are_neutral_black_with_opacity(self):
         for selector in (
-            '.kl-root', '.kl-ring', '.ki-panel', '.kr-panel', '.kru-panel',
-            '.kmz-panel', '.kb-panel', '.krp-panel', '.krc-panel', '.kst-panel',
+            '.kl-root', '.kl-ring', '.kmz-panel', '.kb-panel',
         ):
             with self.subTest(selector=selector):
                 block = self._block(selector)
@@ -231,6 +233,21 @@ class HudBeamNgPaletteTests(unittest.TestCase):
                 self.assertNotIn('rgb(16 20 27', block)
                 self.assertNotIn('rgb(9 11 15', block)
                 self.assertNotIn('rgb(10 12 16', block)
+
+    def test_modal_overlays_stay_opaque_at_low_hud_opacity(self):
+        # The opacity slider is for the compact HUD surfaces over the road.
+        # Results, roulette, intro, proposals, ready-check, settings popover
+        # and the sticky table header must not reveal the world/car or rows
+        # behind their text when the HUD is made translucent.
+        for selector in (
+            '.kl-head', '.ki-panel', '.kc-drag', '.kr-panel', '.kru-panel',
+            '.krp-panel', '.krc-panel', '.kst-panel',
+        ):
+            with self.subTest(selector=selector):
+                block = self._block(selector)
+                self.assertNotIn('var(--kl-hud-opacity', block)
+                self.assertIn('rgb(', block)
+                self.assertRegex(block, r'rgb\((?:0 0 0|20 20 20) / 0\.(?:8|9\d?)\b')
 
     def test_root_opacity_scales_the_black_surface(self):
         block = self._block('.kl-root')

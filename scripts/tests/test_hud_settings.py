@@ -132,17 +132,24 @@ class HudSettingsTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.vue)
 
-    def test_opacity_scales_the_panel_backgrounds_only(self):
-        # The variable scales the panel background alpha; the text and the
-        # buttons keep their own colours, so they stay readable.
+    def test_opacity_scales_only_in_game_hud_surfaces(self):
+        # The variable scales the compact HUD backgrounds over the world; the
+        # text and buttons keep their own colours, so they stay readable.
         self.assertIn('--kl-hud-opacity', self.style)
         self.assertIn('calc(0.78 * var(--kl-hud-opacity, 1))', self.style)
-        for panel in ('.kl-root', '.ki-panel', '.kr-panel', '.kru-panel',
-                      '.kmz-panel', '.kb-panel', '.krp-panel', '.krc-panel',
-                      '.kst-panel'):
+        for panel in ('.kl-root', '.kl-ring', '.kmz-panel', '.kb-panel'):
             self.assertIn(panel + ' {', self.style)
-        # The interactive slots keep their own background: they must stay
-        # clickable and readable at any transparency.
+        # Interactive overlays and the sticky header stay opaque even when the
+        # HUD slider is at 50%; otherwise the car/world or table rows show
+        # through the text.
+        for selector in ('.kl-head', '.ki-panel', '.kc-drag', '.kr-panel',
+                         '.kru-panel', '.krp-panel', '.krc-panel',
+                         '.kst-panel'):
+            self.assertIn(selector + ' {', self.style)
+            start = self.style.index(selector + ' {')
+            block = self.style[start:self.style.index('}', start) + 1]
+            self.assertNotIn('var(--kl-hud-opacity', block)
+            self.assertIn('rgb(', block)
         self.assertIn('.kl-ability {', self.style)
         self.assertNotIn('opacity: var(--kl-hud-opacity', self.style)
 
