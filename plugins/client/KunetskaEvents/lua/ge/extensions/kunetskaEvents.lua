@@ -7421,10 +7421,38 @@ local function onPrepare(rawData)
         racePath.lastPos = nil
         racePath.startAt = nil
         M._setFinishNormal(route, finishPos)
+        if M._raceFormatKey == "duel" then
+            -- The route planner may snap a mid-edge duel finish past a long
+            -- edge and return a reversed final tail. The explicit start->finish
+            -- direction from the server is authoritative: it keeps the start
+            -- behind the finish plane instead of triggering an instant finish.
+            local dn = vec3(dx, dy, 0)
+            if dn:length() < 0.01 then
+                dn = finishPos - sp
+                dn.z = 0
+            end
+            if dn:length() >= 0.01 then
+                dn:normalize()
+                racePath.finishNormal = dn
+                racePath.finishHalfWidth = 13
+                racePath.finishDz = 4.5
+            end
+        end
         M._routeIdx = 2
         racePath.grid = M._gridOptions(model, chosenCfg, M._raceFormatKey == "drag",
             be and be:getPlayerVehicle(0), nearestRoadHalfWidth(sp))
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
+        if M._raceFormatKey == "duel" then
+            local sd = vec3(dx, dy, 0)
+            if sd:length() < 0.01 then
+                sd = finishPos - sp
+                sd.z = 0
+            end
+            if sd:length() >= 0.01 then
+                sd:normalize()
+                startDir = sd
+            end
+        end
         if hasStart then
             pendingTeleport = {
                 pos = ringMode and finishPos or vec3(sx, sy, sz),

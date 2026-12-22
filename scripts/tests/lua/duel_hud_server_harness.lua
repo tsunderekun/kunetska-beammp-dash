@@ -496,23 +496,32 @@ report("duel_countdown_3_2_1_go_on_both_clients",
 -- ---------------------------------------------------------------------------
 -- 9. Racing: anti-cheat, winner, second arrival ignored, no /top pollution.
 -- ---------------------------------------------------------------------------
+-- A too-fast arrival means the finish plane is wrong; cancel the duel so it
+-- cannot block every event for 20 minutes while clients already marked finish.
+setup({ 0, 1 })
+to_duel_racing(0, 1)
+local topFile = read_file("Resources/Server/KunetskaEvents/leaderboard.txt")
 reset_logs()
 advance(1)
 ke_onArrived(0, "")
-local tooFast = chat_contains("Слишком быстро") and event_count("ke_stop") == 0
-advance(3)
+local tooFast = chat_contains("Слишком быстро") and event_count("ke_stop", 0) == 1
+  and event_count("ke_stop", 1) == 1 and not duel_active_json()
+-- A normal duel still declares the first finisher after the 3 sec guard.
+setup({ 0, 1 })
+to_duel_racing(0, 1)
+advance(5)
 reset_logs()
 ke_onArrived(1, "")
 local winOk = chat_contains("[Дуэль 1x1] ПОБЕДА") and chat_contains("Player1")
   and event_count("ke_stop", 0) == 1 and event_count("ke_stop", 1) == 1
   and not duel_active_json()
-local topFile = read_file("Resources/Server/KunetskaEvents/leaderboard.txt")
 reset_logs()
 ke_onArrived(0, "")
 local secondIgnored = event_count("ke_stop") == 0 and not chat_contains("ПОБЕДА")
 report("duel_racing_anticheat_win_and_no_top",
   tooFast and winOk and secondIgnored and topFile == read_file("Resources/Server/KunetskaEvents/leaderboard.txt"),
-  table.concat(sent, " | ") .. " active=" .. tostring(duel_active_json()))
+  "tooFast=" .. tostring(tooFast) .. " win=" .. tostring(winOk)
+    .. " " .. table.concat(sent, " | ") .. " active=" .. tostring(duel_active_json()))
 
 -- ---------------------------------------------------------------------------
 -- 10. Repair/reset freeze, DNF/chat surrender, disconnect, 20 min timeout.

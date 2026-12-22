@@ -355,6 +355,47 @@ report("duel_countdown_go_unfreezes_and_finish_plane_works",
     tostring(goShown), tostring(unfrozen), countSent("ke_arrived"),
     tostring(vehicle.freeze), countSent("ke_cp_total")))
 
+do
+  -- A mid-edge duel finish can make the route planner end with a reversed
+  -- tail; the finish plane must still follow the explicit start->finish
+  -- direction, not trigger on the grid car at the start.
+  local rp = core_groundMarkers.routePlanner
+  local originalSetup = rp.setupPathMulti
+  rp.setupPathMulti = function(self, points)
+    local a, b = points[1], points[2]
+    local path = {}
+    for i = 0, 20 do
+      local t = i / 20
+      path[#path + 1] = vec(a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t + 60 * t, a.z)
+    end
+    path[#path + 1] = vec(b.x, b.y, b.z)
+    self.path = path
+  end
+  resetLogs()
+  buildStraightRoad(650, 25, 0)
+  M.ke_race_format("duel")
+  vehicle = makeVehicle(5000, 5000, 0)
+  lastSafeTeleport = nil
+  duelPrepare(0, 0, 100, 0, 502.34)
+  tick(1.3)
+  resetLogs()
+  vehicle:setPos(0, 100, 0)
+  M.ke_countdown("3")
+  M.ke_countdown("2")
+  M.ke_countdown("1")
+  M.ke_countdown("GO")
+  tick(0.05)
+  local noEarlyFinish = countSent("ke_arrived") == 0
+  vehicle:setPos(0, 503.0, 0)
+  tick(0.05)
+  local finishAtPlane = countSent("ke_arrived") == 1
+  report("duel_finish_normal_uses_start_direction_not_reversed_tail",
+    noEarlyFinish and finishAtPlane,
+    string.format("early=%s finish=%d", tostring(noEarlyFinish), countSent("ke_arrived")))
+  rp.setupPathMulti = originalSetup
+end
+
 -- ---------------------------------------------------------------------------
 -- 4. Lua => HUD events and HUD => server bridges.
 -- ---------------------------------------------------------------------------

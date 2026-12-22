@@ -56,6 +56,7 @@ CLIENT_PASSES = (
     'duel_prepare_slot0_teleport_freeze_no_track_or_cp',
     'duel_prepare_slot1_teleport',
     'duel_countdown_go_unfreezes_and_finish_plane_works',
+    'duel_finish_normal_uses_start_direction_not_reversed_tail',
     'duel_client_event_payloads_to_hud',
     'duel_client_bridges_to_server',
     'duel_hud_ready_reemits_cached_invite',

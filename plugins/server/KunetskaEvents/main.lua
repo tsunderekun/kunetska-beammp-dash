@@ -4746,7 +4746,8 @@ function ke_propose_race(playerID, data)
         return
     end
     if duelState.active then
-        MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт другой ивент — предложение недоступно.", "[Kunetska] Another event is running — proposals are unavailable."))
+        MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт дуэль 1x1 — дождитесь окончания.",
+            "[Kunetska] A 1x1 duel is running — wait for it to end."))
         return
     end
     if state.map_vote and state.map_vote.active then
@@ -6397,10 +6398,13 @@ function ke_onArrived(playerID, data)
     if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
         local elapsed = os.time() - (duelState.start_time or 0)
         if elapsed < 3 then
-            -- A duel cannot be won in three seconds: the finish point is wrong.
-            if allowAt(playerID, "ke_arrived_reject", 2) then
-                MP.SendChatMessage(playerID, T("[Дуэль] Слишком быстро — победа не засчитана, проверь точку финиша.", "[Duel] Too fast — win not counted, check the finish point."))
-            end
+            -- A duel cannot be won in three seconds. The client has already
+            -- marked itself finished and cannot resend ke_arrived, so leaving
+            -- the duel active would block every event until the 20 min timeout.
+            local msg = T("Слишком быстро — точка финиша слишком близко, дуэль отменена.",
+                "Too fast — the finish point is too close, duel cancelled.")
+            MP.SendChatMessage(-1, T("[Дуэль 1x1] ", "[Duel 1x1] ") .. msg)
+            stopDuel(msg)
             return
         end
         local winName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -7832,7 +7836,13 @@ local function processCommandLine(line)
             or fmt == "ring" or fmt == "derby" or fmt == "heat_final") then
             if raceEventBusy() then
                 state.pending_random_race = nil
-                broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
+                if duelState.active then
+                    broadcast(T("Случайный финиш не выбран: идёт дуэль 1x1.",
+                        "No random finish picked: a 1x1 duel is running."))
+                else
+                    broadcast(T("Случайный финиш не выбран: идёт заезд/старт.",
+                        "No random finish picked: a race/start is running."))
+                end
             else
                 if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
                 state.pending_random_race = {
