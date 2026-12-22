@@ -1,0 +1,11 @@
+# Keep the architecture graph on current code and documentation.
+# Historical release notes and image preview/screenshot assets are not part
+# of the current codebase structure.
+docs/releases/
+docs/en/releases/
+docs/screenshots/
+docs/social-preview.png
+dashboard/static/map-previews/
+dashboard/static/stock-previews/
+dashboard/static/img/
+plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.png

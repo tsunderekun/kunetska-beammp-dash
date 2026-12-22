@@ -18,6 +18,11 @@ these edges when it re-extracts a changed file):
 
     python scripts/graphify_route_edges.py
     python scripts/graphify_route_edges.py --dry-run
+
+It also adds a few explicit links for nodes that the extractors leave
+isolated: requirement entries point at their imported package (or app.py for
+the vendored tomli), and isolated semantic notes in a document point back to
+the best-connected node of the same document.
 """
 
 import argparse
@@ -225,6 +230,80 @@ def collect_edges(graph, routes, dry_run=False):
     return edges
 
 
+def collect_manual_edges(graph):
+    """Link requirement entries and isolated doc notes to relevant nodes."""
+    by_id = {node['id']: node for node in graph['nodes']}
+    degree = Counter()
+    for edge in graph['links']:
+        degree[edge.get('source')] += 1
+        degree[edge.get('target')] += 1
+    existing = {(e.get('source'), e.get('target'), e.get('relation')) for e in graph['links']}
+    edges = []
+
+    def add(source, target, relation, reason):
+        if source == target or source not in by_id or target not in by_id:
+            return
+        key = (source, target, relation)
+        if key in existing:
+            return
+        existing.add(key)
+        node = by_id[source]
+        edges.append({
+            'source': source,
+            'target': target,
+            'relation': relation,
+            '_origin': 'manual_link',
+            'confidence': 'EXTRACTED',
+            'confidence_score': 1.0,
+            'source_file': node.get('source_file') or '',
+            'source_location': '',
+            'context': reason,
+        })
+
+    external_by_label = {
+        str(node.get('label') or '').lower(): node['id']
+        for node in graph['nodes']
+        if node.get('external')
+    }
+    for node in graph['nodes']:
+        if degree[node['id']] or node.get('source_file') != 'dashboard/requirements.txt':
+            continue
+        label = str(node.get('label') or '').lower()
+        target = external_by_label.get(label)
+        if not target and label == 'tomli':
+            target = 'dashboard_app' if 'dashboard_app' in by_id else None
+        if target:
+            add(node['id'], target, 'references',
+                'requirement dependency from dashboard/requirements.txt')
+
+    preferred_doc_hubs = {
+        'AGENTS.md': 'agents_project_overview',
+        'docs/README.md': 'docs_readme_english_index',
+    }
+    for node in graph['nodes']:
+        if degree[node['id']] or node.get('_origin') != 'semantic':
+            continue
+        source_file = node.get('source_file') or ''
+        if not source_file.endswith('.md'):
+            continue
+        preferred = preferred_doc_hubs.get(source_file)
+        peers = [
+            other for other in graph['nodes']
+            if other['id'] != node['id'] and other.get('source_file') == source_file
+            and degree[other['id']] > 0
+        ]
+        hub = None
+        if preferred and any(other['id'] == preferred for other in peers):
+            hub = by_id[preferred]
+        elif peers:
+            hub = max(peers, key=lambda other: degree[other['id']])
+        if hub:
+            add(node['id'], hub['id'], 'references',
+                'same-document hub: ' + source_file)
+
+    return edges
+
+
 def rebuild(graph, edges, use_graphify=True):
     """Add the edges to graph.json and re-cluster, re-label, re-report."""
     old_names = {node['id']: node.get('community_name') for node in graph['nodes']}
@@ -293,8 +372,11 @@ def main():
         return 1
     graph = json.loads(GRAPH_PATH.read_text(encoding='utf-8'))
     routes = parse_all_routes()
-    edges = collect_edges(graph, routes, dry_run=args.dry_run)
-    print('routes parsed: %d | new edges: %d' % (len(routes), len(edges)))
+    route_edges = collect_edges(graph, routes, dry_run=args.dry_run)
+    manual_edges = collect_manual_edges(graph)
+    edges = route_edges + manual_edges
+    print('routes parsed: %d | new route edges: %d | manual links: %d' % (
+        len(routes), len(route_edges), len(manual_edges)))
     if args.dry_run or not edges:
         return 0
     if args.no_rebuild:

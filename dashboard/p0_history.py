@@ -1,0 +1,380 @@
+"""P0 race history ingest, suspicion detection, player/season APIs."""
+import json
+import os
+import statistics
+import time
+
+from flask import jsonify, request, session
+
+try:
+    from . import p0_core as core
+except ImportError:
+    import p0_core as core
+
+
+SUSPICION_SHORT_FINISH_SECONDS = 5
+SUSPICION_HISTORY_LIMIT = 20
+SUSPICION_MIN_SAMPLES = 5
+SUSPICION_MEDIAN_RATIO = 0.5
+SUSPICION_MIN_PARTICIPANTS = 2
+SUSPICION_CUTS = 2
+SUSPICION_RESETS = 10
+
+
+def _refresh_player_stats(conn, pid):
+    row = conn.execute('''
+        SELECT COUNT(*) AS races,
+               SUM(CASE WHEN place=1 AND dnf=0 AND disq=0 THEN 1 ELSE 0 END) AS wins,
+               SUM(CASE WHEN place BETWEEN 1 AND 3 AND dnf=0 AND disq=0 THEN 1 ELSE 0 END) AS podiums,
+               MIN(CASE WHEN dnf=0 AND disq=0 AND finish_time>0 THEN finish_time END) AS best_time,
+               MIN(r.started_at) AS first_seen, MAX(COALESCE(r.ended_at,r.started_at)) AS last_seen,
+               MAX(rr.name) AS name
+          FROM race_results rr JOIN races r ON r.id=rr.race_id WHERE rr.pid=?
+    ''', (pid,)).fetchone()
+    join_leave = conn.execute('SELECT MIN(ts),MAX(ts),MAX(name) FROM player_presence WHERE pid=?', (pid,)).fetchone() if core._has_presence(conn) else None
+    first_seen = row['first_seen']
+    last_seen = row['last_seen']
+    name = row['name']
+    if join_leave:
+        first_seen = min([v for v in (first_seen, join_leave[0]) if v is not None], default=None)
+        last_seen = max([v for v in (last_seen, join_leave[1]) if v is not None], default=None)
+        name = name or join_leave[2]
+    conn.execute('''INSERT INTO players(pid,name,first_seen,last_seen,races,wins,podiums,best_time)
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(pid) DO UPDATE SET
+        name=COALESCE(excluded.name,players.name), first_seen=excluded.first_seen,
+        last_seen=excluded.last_seen,races=excluded.races,wins=excluded.wins,
+        podiums=excluded.podiums,best_time=excluded.best_time''',
+        (pid, name, first_seen, last_seen, row['races'] or 0, row['wins'] or 0,
+         row['podiums'] or 0, row['best_time']))
+
+
+def _upsert_result(conn, race_id, item):
+    if not isinstance(item, dict):
+        return None
+    pid = core._pid(item.get('pid'))
+    if pid is None:
+        return None
+    place = core._number(item.get('place'), None, True)
+    finish_time = core._number(item.get('time'), None)
+    penalty = core._number(item.get('penalty_sec'), 0) or 0
+    score = core._number(item.get('score'), 0, True) or 0
+    disq = 1 if item.get('disq') is True else 0
+    dnf = 1 if item.get('dnf') is True else 0
+    conn.execute('''INSERT INTO race_results(race_id,pid,name,place,finish_time,penalty_sec,score,disq,dnf)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(race_id,pid) DO UPDATE SET
+        name=excluded.name,place=excluded.place,finish_time=excluded.finish_time,
+        penalty_sec=excluded.penalty_sec,score=excluded.score,disq=excluded.disq,dnf=excluded.dnf''',
+        (race_id, pid, core._name(item.get('name'), str(pid)), place, finish_time, penalty, score, disq, dnf))
+    return pid
+
+
+def _update_suspicion(conn, race_id):
+    race = conn.execute('SELECT rowid, * FROM races WHERE id=?', (race_id,)).fetchone()
+    winner = conn.execute('''SELECT finish_time FROM race_results
+        WHERE race_id=? AND place=1 AND COALESCE(disq,0)=0 AND COALESCE(dnf,0)=0
+        ORDER BY id LIMIT 1''', (race_id,)).fetchone()
+    reasons = []
+    if winner:
+        finish = winner['finish_time'] or 0
+        if 0 < finish < SUSPICION_SHORT_FINISH_SECONDS:
+            reasons.append('short_finish')
+        participants = conn.execute('''SELECT COUNT(*) FROM (
+            SELECT pid FROM race_participants WHERE race_id=?
+            UNION SELECT pid FROM race_results WHERE race_id=? AND pid IS NOT NULL
+        )''', (race_id, race_id)).fetchone()[0]
+        if finish > 0 and participants >= SUSPICION_MIN_PARTICIPANTS and race['track'] and race['format']:
+            samples = conn.execute('''SELECT rr.finish_time FROM races r
+                JOIN race_results rr ON rr.race_id=r.id
+                WHERE r.id<>? AND r.track=? AND r.format=? AND r.ended_at IS NOT NULL
+                  AND (r.ended_at<? OR (r.ended_at=? AND r.rowid<?))
+                  AND rr.place=1 AND COALESCE(rr.disq,0)=0 AND COALESCE(rr.dnf,0)=0
+                  AND rr.finish_time>0
+                ORDER BY r.ended_at DESC, r.rowid DESC LIMIT ?''',
+                (race_id, race['track'], race['format'], race['ended_at'], race['ended_at'],
+                 race['rowid'], SUSPICION_HISTORY_LIMIT)).fetchall()
+            # statistics.median averages the two middle values for even samples.
+            if len(samples) >= SUSPICION_MIN_SAMPLES and finish < SUSPICION_MEDIAN_RATIO * statistics.median(row[0] for row in samples):
+                reasons.append('fast_vs_median')
+        counts = {row['kind']: row['count'] for row in conn.execute('''
+            SELECT kind,COUNT(*) AS count FROM incidents WHERE race_id=?
+            AND kind IN ('cut','reset') GROUP BY kind''', (race_id,))}
+        if counts.get('cut', 0) >= SUSPICION_CUTS:
+            reasons.append('many_cuts')
+        if counts.get('reset', 0) >= SUSPICION_RESETS:
+            reasons.append('many_resets')
+    conn.execute('UPDATE races SET suspicious=?,suspicion=? WHERE id=?',
+                 (int(bool(reasons)), ','.join(reasons), race_id))
+
+
+def _rebuild_season_points(conn, season_id):
+    conn.execute('DELETE FROM season_points WHERE season_id=?', (season_id,))
+    conn.execute('''INSERT INTO season_points(season_id,pid,points)
+        SELECT ?,rr.pid,COALESCE(SUM(rr.score),0)
+        FROM race_results rr JOIN races r ON r.id=rr.race_id
+        WHERE r.season_id=? AND rr.pid IS NOT NULL GROUP BY rr.pid''', (season_id, season_id))
+
+
+def _touch_player(conn, pid, name, ts):
+    conn.execute('''CREATE TABLE IF NOT EXISTS player_presence(
+        pid INTEGER NOT NULL, ts INTEGER NOT NULL, name TEXT)''')
+    conn.execute('INSERT INTO player_presence(pid,ts,name) VALUES(?,?,?)',
+                 (pid, ts, core._name(name, str(pid))))
+    row = conn.execute('SELECT MIN(ts),MAX(ts),MAX(name) FROM player_presence WHERE pid=?', (pid,)).fetchone()
+    conn.execute('''INSERT INTO players(pid,name,first_seen,last_seen) VALUES(?,?,?,?)
+        ON CONFLICT(pid) DO UPDATE SET name=excluded.name,first_seen=MIN(players.first_seen,excluded.first_seen),
+        last_seen=MAX(players.last_seen,excluded.last_seen)''',
+        (pid, core._name(name, str(pid)), row[0], row[1]))
+
+
+def _process_event(conn, event):
+    ts = core._number(event.get('ts'), int(time.time()), True)
+    kind = event.get('type')
+    data = event.get('data')
+    if not isinstance(data, dict):
+        return
+    if kind == 'race_start':
+        race_id = core._name(data.get('race_id'))
+        if not race_id:
+            return
+        active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
+        conn.execute('''INSERT INTO races(id,mode,format,car,track,started_at,season_id)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            mode=excluded.mode,format=excluded.format,car=excluded.car,track=excluded.track,
+            started_at=COALESCE(races.started_at,excluded.started_at),
+            season_id=COALESCE(races.season_id,excluded.season_id)''',
+            (race_id, core._name(data.get('mode')), core._name(data.get('format')),
+             core._name(data.get('car')), core._name(data.get('track')), ts,
+             active['id'] if active else None))
+        participants = data.get('participants')
+        if isinstance(participants, list):
+            for participant in participants:
+                if isinstance(participant, dict):
+                    pid = core._pid(participant.get('pid'))
+                    if pid is not None:
+                        _touch_player(conn, pid, participant.get('name'), ts)
+                        conn.execute('''INSERT INTO race_participants(race_id,pid,name) VALUES(?,?,?)
+                            ON CONFLICT(race_id,pid) DO UPDATE SET name=excluded.name''',
+                            (race_id, pid, core._name(participant.get('name'), str(pid))))
+    elif kind == 'race_finish':
+        race_id = core._name(data.get('race_id'))
+        if not race_id:
+            return
+        conn.execute('INSERT OR IGNORE INTO races(id,started_at) VALUES(?,?)', (race_id, ts))
+        pid = _upsert_result(conn, race_id, data)
+        if pid is not None:
+            _touch_player(conn, pid, data.get('name'), ts)
+            _refresh_player_stats(conn, pid)
+    elif kind == 'race_end':
+        race_id = core._name(data.get('race_id'))
+        if not race_id:
+            return
+        conn.execute('INSERT OR IGNORE INTO races(id,started_at) VALUES(?,?)', (race_id, ts))
+        conn.execute('UPDATE races SET ended_at=?,reason=? WHERE id=?',
+                     (ts, core._name(data.get('reason')), race_id))
+        results = data.get('results')
+        touched = set()
+        if isinstance(results, list):
+            for item in results:
+                pid = _upsert_result(conn, race_id, item)
+                if pid is not None:
+                    touched.add(pid)
+                    _touch_player(conn, pid, item.get('name'), ts)
+        _update_suspicion(conn, race_id)
+        for row in conn.execute('SELECT pid FROM race_results WHERE race_id=?', (race_id,)):
+            if row['pid'] is not None:
+                touched.add(row['pid'])
+        race = conn.execute('SELECT season_id FROM races WHERE id=?', (race_id,)).fetchone()
+        if race and race['season_id'] is not None:
+            _rebuild_season_points(conn, race['season_id'])
+        for pid in touched:
+            _refresh_player_stats(conn, pid)
+    elif kind == 'incident':
+        conn.execute('''INSERT INTO incidents(race_id,ts,pid,name,kind,detail,other_pid,other_name)
+            VALUES(?,?,?,?,?,?,?,?)''',
+            (core._name(data.get('race_id')) or None, ts, core._pid(data.get('pid')),
+             core._name(data.get('name')), core._name(data.get('kind')), core._name(data.get('detail')),
+             core._pid(data.get('other_pid')), core._name(data.get('other_name'))))
+        pid = core._pid(data.get('pid'))
+        if pid is not None:
+            _touch_player(conn, pid, data.get('name'), ts)
+    elif kind in ('player_join', 'player_leave'):
+        pid = core._pid(data.get('pid'))
+        if pid is not None:
+            _touch_player(conn, pid, data.get('name'), ts)
+
+
+def _ingest(db_path, events_path):
+    """Consume only complete lines, retaining an unfinished line's byte offset."""
+    if not os.path.isfile(events_path):
+        return {'read': 0, 'offset': None}
+    with core._DB_LOCK, core._connect(db_path) as conn:
+        offset = core._number(core._setting(conn, 'events_offset', '0'), 0, True) or 0
+        try:
+            size = os.path.getsize(events_path)
+            stat = os.stat(events_path)
+            identity = '%s:%s' % (stat.st_dev, stat.st_ino)
+            old_identity = core._setting(conn, 'events_file_identity')
+            marker = events_path + '.migrated'
+            if os.path.isfile(marker):
+                # A cross-filesystem copy changes inode; retain the last committed offset.
+                old_identity = identity
+                core._set_setting(conn, 'events_file_identity', identity)
+                conn.commit()
+                os.remove(marker)
+            if size < offset or (old_identity and old_identity != identity):
+                offset = 0
+        except OSError:
+            return {'read': 0, 'offset': offset}
+        processed = 0
+        try:
+            with open(events_path, 'rb') as source:
+                source.seek(offset)
+                while True:
+                    line_start = source.tell()
+                    raw = source.readline()
+                    if not raw:
+                        break
+                    if not raw.endswith(b'\n'):
+                        source.seek(line_start)
+                        break
+                    offset = source.tell()
+                    try:
+                        event = json.loads(raw.decode('utf-8'))
+                        if isinstance(event, dict) and isinstance(event.get('type'), str):
+                            _process_event(conn, event)
+                            processed += 1
+                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
+                        # Completed malformed records are skipped once, never retried.
+                        continue
+            core._set_setting(conn, 'events_offset', offset)
+            core._set_setting(conn, 'events_file_identity', identity)
+        except OSError:
+            return {'read': processed, 'offset': offset}
+        return {'read': processed, 'offset': offset}
+
+
+def register_history_routes(app, runtime):
+    db_path = runtime.db_path
+
+    @app.get('/api/p0/history')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_history():
+        limit = core._int_arg('limit', 50, 1, 200)
+        with core._connect(db_path) as conn:
+            races = [dict(row) for row in conn.execute(
+                'SELECT * FROM races ORDER BY COALESCE(ended_at,started_at) DESC LIMIT ?', (limit,))]
+            for race in races:
+                race['participants'] = [dict(row) for row in conn.execute(
+                    'SELECT pid,name FROM race_participants WHERE race_id=? ORDER BY name,pid',
+                    (race['id'],))]
+                race['participant_count'] = len(race['participants'])
+                race['results'] = [dict(row) for row in conn.execute(
+                    'SELECT pid,name,place,finish_time,penalty_sec,score,disq,dnf FROM race_results WHERE race_id=? ORDER BY place IS NULL,place',
+                    (race['id'],))]
+        return jsonify({'success': True, 'races': races})
+
+    @app.get('/api/p0/players')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_players():
+        limit = core._int_arg('limit', 100, 1, 500)
+        with core._connect(db_path) as conn:
+            players = [dict(row) for row in conn.execute(
+                'SELECT * FROM players ORDER BY wins DESC,podiums DESC,races DESC,name LIMIT ?', (limit,))]
+        return jsonify({'success': True, 'players': players})
+
+    @app.get('/api/p0/players/<int:pid>')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_player(pid):
+        with core._connect(db_path) as conn:
+            player = conn.execute('SELECT * FROM players WHERE pid=?', (pid,)).fetchone()
+            if not player:
+                return core._response_error('Player not found', 404)
+            results = [dict(row) for row in conn.execute('''SELECT rr.*,r.mode,r.format,r.track,r.started_at,r.ended_at
+                FROM race_results rr JOIN races r ON r.id=rr.race_id WHERE rr.pid=?
+                ORDER BY COALESCE(r.ended_at,r.started_at) DESC LIMIT 50''', (pid,))]
+            incidents = [dict(row) for row in conn.execute(
+                'SELECT * FROM incidents WHERE pid=? OR other_pid=? ORDER BY ts DESC LIMIT 100', (pid, pid))]
+        return jsonify({'success': True, 'player': dict(player), 'results': results, 'incidents': incidents})
+
+    @app.get('/api/p0/leaderboard')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_leaderboard():
+        season_id = request.args.get('season_id', type=int)
+        with core._connect(db_path) as conn:
+            if season_id is None:
+                active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
+                season_id = active['id'] if active else None
+            if season_id is None:
+                rows = conn.execute('SELECT pid,name,score AS points FROM players JOIN (SELECT pid,SUM(score) score FROM race_results GROUP BY pid) USING(pid) ORDER BY points DESC LIMIT 500')
+            else:
+                rows = conn.execute('''SELECT sp.pid,p.name,sp.points FROM season_points sp
+                    LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=? ORDER BY sp.points DESC,p.name LIMIT 500''', (season_id,))
+            leaderboard = [dict(row) for row in rows]
+        return jsonify({'success': True, 'season_id': season_id, 'leaderboard': leaderboard})
+
+    @app.get('/api/p0/seasons')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_seasons():
+        with core._connect(db_path) as conn:
+            seasons = [dict(row) for row in conn.execute('SELECT * FROM seasons ORDER BY starts_at DESC,id DESC')]
+        return jsonify({'success': True, 'seasons': seasons})
+
+    @app.post('/api/p0/seasons')
+    @runtime.p0_endpoint(mutate=True, requires_history=True)
+    def p0_season_create():
+        data = core._json_body()
+        name = core._name(data.get('name'))
+        if not name or len(name) > 100:
+            raise ValueError('Season name is required (maximum 100 characters)')
+        starts = core._number(data.get('starts_at'), int(time.time()), True)
+        ends = core._number(data.get('ends_at'), None, True)
+        if ends is not None and ends < starts:
+            raise ValueError('ends_at must not be before starts_at')
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            cur = conn.execute('INSERT INTO seasons(name,starts_at,ends_at) VALUES(?,?,?)', (name, starts, ends))
+            season_id = cur.lastrowid
+            core._audit(conn, session['user'], 'season.create', {'id': season_id, 'name': name})
+        return jsonify({'success': True, 'id': season_id}), 201
+
+    @app.post('/api/p0/seasons/<int:season_id>/activate')
+    @runtime.p0_endpoint(mutate=True, requires_history=True)
+    def p0_season_activate(season_id):
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            if not conn.execute('SELECT 1 FROM seasons WHERE id=?', (season_id,)).fetchone():
+                return core._response_error('Season not found', 404)
+            conn.execute('UPDATE seasons SET active=0')
+            conn.execute('UPDATE seasons SET active=1 WHERE id=?', (season_id,))
+            core._audit(conn, session['user'], 'season.activate', {'id': season_id})
+        return jsonify({'success': True, 'season_id': season_id})
+
+    @app.get('/api/p0/incidents')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_incidents():
+        limit = core._int_arg('limit', 100, 1, 500)
+        race_id = request.args.get('race_id')
+        with core._connect(db_path) as conn:
+            if race_id:
+                rows = conn.execute('SELECT * FROM incidents WHERE race_id=? ORDER BY ts DESC LIMIT ?', (race_id, limit))
+            else:
+                rows = conn.execute('SELECT * FROM incidents ORDER BY ts DESC LIMIT ?', (limit,))
+            incidents = [dict(row) for row in rows]
+        return jsonify({'success': True, 'incidents': incidents})
+
+    @app.get('/api/p0/incidents/timeline')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_incidents_timeline():
+        limit = core._int_arg('limit', 100, 1, 500)
+        race_id = request.args.get('race_id')
+        with core._connect(db_path) as conn:
+            query = '''SELECT i.ts,i.race_id,i.name AS player,i.kind,i.detail,
+                              COALESCE(i.other_name, CASE WHEN i.other_pid IS NOT NULL
+                                THEN CAST(i.other_pid AS TEXT) ELSE '' END) AS other_player,
+                              i.pid,i.other_pid,r.format,r.mode
+                         FROM incidents i LEFT JOIN races r ON r.id=i.race_id'''
+            if race_id:
+                rows = conn.execute(query + ' WHERE i.race_id=? ORDER BY i.ts DESC,i.id DESC LIMIT ?',
+                                    (race_id, limit))
+            else:
+                rows = conn.execute(query + ' ORDER BY i.ts DESC,i.id DESC LIMIT ?', (limit,))
+            timeline = [dict(row) for row in rows]
+        return jsonify({'success': True, 'timeline': timeline})

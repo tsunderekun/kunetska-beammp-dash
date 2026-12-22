@@ -81,7 +81,7 @@
 - `dashboard/events_api.py` — KunetskaEvents: каталог машин/классы, настройки пула, пресеты, запуск/действия, телеметрия.
 - `dashboard/track_api.py` — кэш трасс, публикация projection и API `/api/events/tracks`.
 - `dashboard/map_vote.py` — обработка `map_request.json` и фоновый watcher голосования за карту.
-- `dashboard/p0_backend.py` — SQLite, история/профили/сезоны, манифест модов, модули, бэкапы, расписания, RBAC, аудит.
+- `dashboard/p0_backend.py` — тонкий фасад совместимости (реэкспорт и проксирование monkeypatch); реализация разнесена по доменным `dashboard/p0_*.py`: `p0_core.py` (SQLite, RBAC, аудит), `p0_history.py`, `p0_analytics.py`, `p0_manifest.py`, `p0_backups.py`, `p0_modules.py`, `p0_calendar.py`, `p0_presets.py`, `p0_crash.py`, `p0_mods.py`, `p0_admin.py`, `p0_scheduler.py`, `p0_runtime.py`.
 - `dashboard/audio_module.py` — опциональный модуль музыки: Blueprint `/api/audio/*`, регистрация `AudioStore`, сборка `KunetskaMusic.zip`; выключается `KUNETSKA_AUDIO=0` или отсутствием файла.
 - `dashboard/audio_store.py` — локальная аудио-библиотека, манифест и сборка `KunetskaMusic.zip`.
 - `dashboard/prometheus.py` — `GET /metrics` в текстовом формате Prometheus, только агрегаты.

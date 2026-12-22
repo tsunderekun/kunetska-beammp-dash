@@ -106,7 +106,9 @@ class HeatFinalDashboardTests(unittest.TestCase):
         self.assertIn("'heat_final'", match.group(1))
 
     def test_p0_calendar_accepts_heat_final(self):
-        source = (ROOT / 'dashboard' / 'p0_backend.py').read_text(encoding='utf-8')
+        source = ''.join(
+            (ROOT / 'dashboard' / name).read_text(encoding='utf-8')
+            for name in ('p0_backend.py', 'p0_calendar.py'))
         match = re.search(r'_CALENDAR_FORMATS\s*=\s*\(([^)]*)\)', source)
         self.assertIsNotNone(match)
         self.assertIn("'heat_final'", match.group(1))
