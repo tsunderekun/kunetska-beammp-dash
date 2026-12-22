@@ -78,6 +78,9 @@
   };
   var metrics = { timer: null, pending: null, data: null, error: false };
   var modsUpdate = { state: 'idle', available: false };
+  var P0_ICON_TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
+  var P0_ICON_RESTORE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
+  var P0_ICON_REFRESH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
 
   /* ------------------------------------------------------------------ util */
 
@@ -537,9 +540,13 @@
         if (kind === 'mutes') expiry = '<div>' + p0Esc(p0T('Причина:')) + ' <span data-i18n-skip>' + p0Esc(entry.reason || '—') + '</span></div><div>' + p0Esc(p0T('Истекает:')) + ' <span data-i18n-skip>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</span></div><div>' + p0Esc(p0T('Автор:')) + ' <span data-i18n-skip>' + p0Esc(entry.by || '—') + '</span></div>';
         var action = kind === 'bans' ? 'unban' : kind === 'mutes' ? 'unmute' : 'remove';
         var label = kind === 'bans' ? 'Разбанить' : kind === 'mutes' ? 'Снять мут' : 'Удалить';
+        var actionDelete = label === 'Удалить';
+        var actionLabel = p0Esc(p0T(label));
+        var actionButton = '<button type="button" class="btn btn-sm' + (actionDelete ? ' btn-icon' : '') + '" data-p0-min-role="' + (kind === 'whitelist' ? 'admin' : 'operator') + '" data-live-action="' + action + '" data-index="' + i + '"' +
+          (actionDelete ? ' aria-label="' + actionLabel + '" title="' + actionLabel + '"' : '') + '>' + (actionDelete ? P0_ICON_TRASH : actionLabel) + '</button>';
         var badge = kind === 'whitelist' ? '' : ' <span class="p0-kind" data-kind="' + (entry.kind === 'beammp' ? 'beammp' : 'ip') + '"' + (entry.kind === 'ip' ? ' title="' + p0Esc(p0T('IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.')) + '"' : '') + '>' + p0Esc(p0T(entry.kind === 'beammp' ? 'BeamMP ID' : 'IP (ненадёжно)')) + '</span>';
         return '<div class="p0-user-row"><div class="p0-user-meta">' +
-          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'whitelist' ? (admin ? '<button type="button" class="btn btn-sm" data-p0-min-role="admin" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>' : '') : '<button type="button" class="btn btn-sm" data-p0-min-role="operator" data-live-action="' + action + '" data-index="' + i + '">' + p0Esc(p0T(label)) + '</button>') + '</div></div>';
+          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'whitelist' ? (admin ? actionButton : '') : actionButton) + '</div></div>';
       }).join('');
     });
     $('p0-identities').hidden = !admin;
@@ -868,6 +875,8 @@
       return;
     }
     var admin = state.roleKnown && state.role === 'admin';
+    var rollbackLabel = p0Esc(p0T('Откатить'));
+    var deleteLabel = p0Esc(p0T('Удалить'));
     body.innerHTML = state.bundleSnapshots.map(function (snapshot) {
       var id = String(snapshot.id || '');
       return '<tr><td class="p0-mono">' + p0Esc(id) + '</td>' +
@@ -875,10 +884,10 @@
         '<td class="p0-mono">' + p0Esc(snapshot.version || '—') + '</td>' +
         '<td class="p0-mono">' + p0Esc(p0Size(snapshot.size)) + '</td>' +
         '<td class="p0-actions">' +
-          '<button type="button" class="btn btn-sm" data-p0-action="bundle-rollback" data-id="' + p0Esc(id) + '"' +
-            (admin ? '' : ' disabled title="Откат доступен только admin"') + '>Откатить</button>' +
-          '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="bundle-delete" data-id="' + p0Esc(id) + '"' +
-            (admin ? '' : ' disabled title="Удаление доступно только admin"') + '>Удалить</button>' +
+          '<button type="button" class="btn btn-sm btn-icon" data-p0-action="bundle-rollback" data-id="' + p0Esc(id) + '"' +
+            (admin ? '' : ' disabled') + ' aria-label="' + rollbackLabel + '" title="' + (admin ? rollbackLabel : 'Откат доступен только admin') + '">' + P0_ICON_RESTORE + '</button>' +
+          '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="bundle-delete" data-id="' + p0Esc(id) + '"' +
+            (admin ? '' : ' disabled') + ' aria-label="' + deleteLabel + '" title="' + (admin ? deleteLabel : 'Удаление доступно только admin') + '">' + P0_ICON_TRASH + '</button>' +
         '</td></tr>';
     }).join('');
   }
@@ -1457,6 +1466,8 @@
     }
     body.innerHTML = backups.map(function (backup) {
       var name = p0Esc(backup.name);
+      var restoreLabel = p0Esc(p0T('Восстановить'));
+      var deleteLabel = p0Esc(p0T('Удалить'));
       var badge = backup.kind === 'auto'
         ? '<span class="p0-auto-badge" title="' + p0Esc(p0T('Автобэкап перед перезапуском')) + '">' +
           p0Esc(p0T('авто')) + '</span>'
@@ -1466,10 +1477,10 @@
         '<td class="p0-mono">' + p0Esc(p0Date(backup.createdAt)) + '</td>' +
         '<td class="p0-mono">' + p0Esc(p0Size(backup.size)) + '</td>' +
         '<td class="p0-actions">' +
-          '<button type="button" class="btn btn-sm" data-p0-action="restore-backup" data-name="' + name + '"' +
-            (canRestore ? '' : ' disabled title="Восстановление доступно только admin"') + '>Восстановить</button>' +
-          '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="delete-backup" data-name="' + name + '"' +
-            (canDelete ? '' : ' disabled title="Удаление доступно ролям operator и admin"') + '>Удалить</button>' +
+          '<button type="button" class="btn btn-sm btn-icon" data-p0-action="restore-backup" data-name="' + name + '"' +
+            (canRestore ? '' : ' disabled') + ' aria-label="' + restoreLabel + '" title="' + (canRestore ? restoreLabel : 'Восстановление доступно только admin') + '">' + P0_ICON_RESTORE + '</button>' +
+          '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="delete-backup" data-name="' + name + '"' +
+            (canDelete ? '' : ' disabled') + ' aria-label="' + deleteLabel + '" title="' + (canDelete ? deleteLabel : 'Удаление доступно ролям operator и admin') + '">' + P0_ICON_TRASH + '</button>' +
         '</td>' +
         '</tr>';
     }).join('');
@@ -1504,8 +1515,8 @@
         '<td class="p0-mono">' + p0Esc(next) + '</td>' +
         '<td>' + (task.enabled ? 'Активно' : 'Выключено') + '</td>' +
         '<td class="p0-actions">' +
-          '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="delete-schedule" data-id="' + id + '"' +
-            (canDelete ? '' : ' disabled title="Удаление доступно ролям operator и admin"') + '>Удалить</button>' +
+          '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="delete-schedule" data-id="' + id + '"' +
+            (canDelete ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + (canDelete ? p0Esc(p0T('Удалить')) : 'Удаление доступно ролям operator и admin') + '">' + P0_ICON_TRASH + '</button>' +
         '</td>' +
         '</tr>';
     }).join('');
@@ -1684,8 +1695,8 @@
         (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Применить')) + '</button>' +
       '<button type="button" class="btn btn-sm btn-primary" data-p0-action="preset-apply-start" data-id="' + id + '"' +
         ' title="' + p0Esc(operator ? startTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Запустить')) + '</button>' +
-      '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete" data-id="' + id + '"' +
-        (admin ? '' : ' disabled title="' + p0Esc(adminTitle) + '"') + '>' + p0Esc(p0T('Удалить')) + '</button>';
+      '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete" data-id="' + id + '"' +
+        (admin ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + (admin ? p0Esc(p0T('Удалить')) : p0Esc(adminTitle)) + '">' + P0_ICON_TRASH + '</button>';
     return '<article class="race-preset-card" data-preset-id="' + id + '">' +
       '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(preset.name || '—') + '</h3></div>' +
       '<div class="race-preset-meta">' + meta + '</div>' +
@@ -1941,7 +1952,7 @@
         (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Завершить')) + '</button>';
     }
     if (admin) {
-      actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="calendar-delete" data-id="' + id + '">' + p0Esc(p0T('Удалить')) + '</button>';
+      actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="calendar-delete" data-id="' + id + '" aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH + '</button>';
     }
     var description = item.description ? '<p class="p0-calendar-desc">' + p0Esc(item.description) + '</p>' : '';
     var errorHtml = item.error ? '<div class="p0-calendar-error">' + p0Esc(item.error) + '</div>' : '';
@@ -2457,7 +2468,7 @@
       var options = ACTIVE_ROLES.map(function (role) { return '<option value="' + role + '"' + (user.role === role ? ' selected' : '') + '>' + role + '</option>'; }).join('');
       return '<div class="p0-user-row" data-user-index="' + index + '"><div class="p0-user-meta"><strong data-i18n-skip>' + p0Esc(user.username) + '</strong> · ' + p0Esc(user.type) + ' · ' + p0Esc(p0T(user.enabled ? 'Активен' : 'Отключён')) + '<br><small>' + p0Esc(p0T('Создан')) + ': ' + p0Esc(p0Date(user.created_at)) + ' · ' + p0Esc(p0T('Обновлён')) + ': ' + p0Esc(p0Date(user.updated_at)) + '</small></div><div class="p0-user-actions">' +
         (local ? '<label>' + p0Esc(p0T('Роль')) + ' <select class="input-field" data-user-action="role">' + options + '</select></label>' +
-        '<button type="button" class="btn" data-user-action="password">' + p0Esc(p0T('Сменить пароль')) + '</button><button type="button" class="btn" data-user-action="enabled">' + p0Esc(p0T(user.enabled ? 'Отключить' : 'Включить')) + '</button><button type="button" class="btn" data-user-action="delete">' + p0Esc(p0T('Удалить')) + '</button>' : p0Esc(user.role)) + '</div></div>';
+        '<button type="button" class="btn" data-user-action="password">' + p0Esc(p0T('Сменить пароль')) + '</button><button type="button" class="btn" data-user-action="enabled">' + p0Esc(p0T(user.enabled ? 'Отключить' : 'Включить')) + '</button><button type="button" class="btn btn-icon" data-user-action="delete" aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH + '</button>' : p0Esc(user.role)) + '</div></div>';
     }).join('') || '<p>' + p0Esc(p0T('Нет пользователей')) + '</p>';
   }
 
@@ -2476,7 +2487,7 @@
     if (card.hidden) return Promise.resolve();
     return Promise.all([p0Api('/api/p0/game-admins'), p0Api('/api/players')]).then(function (values) {
       $('p0-game-admins-list').innerHTML = (values[0].admins || []).map(function (admin) {
-        return '<div class="p0-user-row"><div class="p0-user-meta">' + p0Esc(admin.id) + (admin.name ? ' · ' + p0Esc(admin.name) : '') + '</div><button type="button" class="btn" data-game-admin-id="' + p0Esc(admin.id) + '">Удалить</button></div>';
+        return '<div class="p0-user-row"><div class="p0-user-meta">' + p0Esc(admin.id) + (admin.name ? ' · ' + p0Esc(admin.name) : '') + '</div><button type="button" class="btn btn-icon" data-game-admin-id="' + p0Esc(admin.id) + '" aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH + '</button></div>';
       }).join('') || '<p>Список пуст</p>';
       var players = (values[1].players || []).filter(function (player) { return /^[0-9]{5,20}$/.test(String(player.beammp || '')); });
       $('p0-game-admins-online').innerHTML = '<option value="">' + (players.length ? 'Выберите игрока' : 'Нет игроков с BeamMP ID') + '</option>' + players.map(function (player) {
@@ -2685,7 +2696,7 @@
 
   function p0ModsErrorRow(text) {
     return '<tr class="p0-empty"><td colspan="5"><div>' + p0Esc(text) + '</div>' +
-      '<button type="button" class="btn btn-sm" data-p0-action="mods-retry">' + p0Esc(p0T('Повторить')) + '</button></td></tr>';
+      '<button type="button" class="btn btn-sm btn-icon" data-p0-action="mods-retry" aria-label="' + p0Esc(p0T('Повторить')) + '" title="' + p0Esc(p0T('Повторить')) + '">' + P0_ICON_REFRESH + '</button></td></tr>';
   }
 
   function p0ModsRevealTable() {

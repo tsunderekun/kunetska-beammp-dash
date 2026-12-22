@@ -1154,5 +1154,10 @@
   "Трасса скрыта лимитом": "Strecke durch das Limit ausgeblendet",
   "Удалить трассу": "Strecke loschen",
   "Команда запуска трассы отправлена": "Befehl zum Streckenstart gesendet",
-  "Не удалось запустить трассу": "Strecke konnte nicht gestartet werden"
+  "Не удалось запустить трассу": "Strecke konnte nicht gestartet werden",
+  "Продолжить": "Fortsetzen",
+  "Скрыть AuthKey": "AuthKey ausblenden",
+  "Новые сообщения": "Neue Nachrichten",
+  "Сбросить поиск": "Suche zurücksetzen",
+  "Закрыть профиль": "Profil schließen"
 }

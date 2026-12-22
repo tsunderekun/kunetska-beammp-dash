@@ -1154,5 +1154,10 @@
   "Трасса скрыта лимитом": "Circuit masque par la limite",
   "Удалить трассу": "Supprimer le circuit",
   "Команда запуска трассы отправлена": "Commande de lancement du circuit envoyee",
-  "Не удалось запустить трассу": "Impossible de demarrer le circuit"
+  "Не удалось запустить трассу": "Impossible de demarrer le circuit",
+  "Продолжить": "Reprendre",
+  "Скрыть AuthKey": "Masquer AuthKey",
+  "Новые сообщения": "Nouveaux messages",
+  "Сбросить поиск": "Effacer la recherche",
+  "Закрыть профиль": "Fermer le profil"
 }

@@ -315,6 +315,25 @@
       font-size: 11px;
     }
 
+    /* Icon-only actions: compact square controls with a 16px SVG glyph. */
+    .btn.btn-icon {
+      width: 28px;
+      height: 28px;
+      min-width: 28px;
+      min-height: 28px;
+      padding: 0;
+      flex: 0 0 28px;
+      gap: 0;
+      border-radius: var(--radius-small);
+    }
+    .btn-icon svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+      flex: none;
+      pointer-events: none;
+    }
+
     .btn:disabled,
     .btn[disabled] {
       opacity: 0.42;
@@ -734,17 +753,7 @@
     }
     .log-search-status.is-empty { color: var(--warning); }
     .log-search-status.is-match { color: var(--success-text); }
-    .log-search-reset {
-      padding: 0;
-      background: none;
-      border: 0;
-      color: var(--accent-text);
-      font: inherit;
-      text-decoration: underline;
-      cursor: pointer;
-    }
     .log-search-reset[hidden] { display: none; }
-    .log-search-reset:hover { color: var(--accent-text-hover); }
     .log-mode-hint {
       font-family: var(--font);
       font-size: 11px;
@@ -890,7 +899,12 @@
       right: 14px;
       bottom: 12px;
       z-index: 2;
-      padding: 8px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      padding: 0;
       background: var(--action-bg);
       border: 1px solid var(--action-border);
       color: var(--action-text);
@@ -900,6 +914,7 @@
       cursor: pointer;
       box-shadow: var(--shadow-floating);
     }
+    .chat-new-btn svg { display: block; width: 16px; height: 16px; pointer-events: none; }
     .chat-new-btn:hover { background: var(--action-bg-hover); }
     .chat-new-btn[hidden] { display: none; }
     .chat-divider {
@@ -2200,6 +2215,14 @@
       .btn.btn-ghost,
       .btn.btn-danger-ghost,
       .btn-sm { min-height: 44px; }
+      .btn.btn-icon {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        flex-basis: 44px;
+      }
+      .chat-new-btn { width: 44px; height: 44px; }
       .nav-item { min-height: 44px; }
       .filter-btn { min-height: 44px; }
       .input-field { min-height: 44px; }

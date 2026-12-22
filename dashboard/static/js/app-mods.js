@@ -191,13 +191,13 @@
           : (isProtected
             ? `<button class="btn btn-sm row-action row-action--wide" disabled title="${protectedTitle}">Системный</button>`
             : (isBackup
-              ? `<button class="btn btn-sm row-action row-action--wide" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа">Восстановить</button>`
+              ? `<button class="btn btn-sm row-action btn-icon" onclick="restoreBackup('${escapeJs(m.name)}', this)" title="Восстановить мод из бэкапа" aria-label="Восстановить ${escapeHtml(m.name)} из бэкапа"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>`
               : `<button class="btn btn-sm row-action row-action--wide" onclick="toggleSingleMod('${escapeJs(m.name)}', ${!isAct}, this)" title="${toggleLabel} мод" aria-label="${toggleLabel} ${escapeHtml(m.name)}">${toggleLabel}</button>`));
         const nameBadge = isProtected
           ? `<span class="ev-subtle" style="margin-left:6px; font-size:11px; color:var(--text-muted);" title="${protectedTitle}">системный</span>`
           : '';
         const deleteBtn = hasRole('admin')
-          ? `<button class="btn btn-sm row-action row-action--danger" onclick="deleteSingleMod('${escapeJs(m.name)}', this)" ${isProtected ? 'disabled' : ''} title="Удалить мод" aria-label="Удалить ${escapeHtml(m.name)}">Удалить</button>`
+          ? `<button class="btn btn-sm row-action row-action--danger btn-icon" onclick="deleteSingleMod('${escapeJs(m.name)}', this)" ${isProtected ? 'disabled' : ''} title="Удалить мод" aria-label="Удалить ${escapeHtml(m.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>`
           : '';
 
         return `
@@ -690,7 +690,7 @@
                   ${isAct ? 'Отключить' : 'Включить'}
                 </button>
                 <button class="btn btn-sm row-action" onclick="openPluginEditorModal('${escapeJs(p.name)}', this)" title="Открыть файлы плагина" aria-label="Открыть файлы ${escapeHtml(p.name)}">Файлы</button>
-                <button class="btn btn-sm row-action row-action--danger" ${protectedPlugin ? 'disabled' : ''} onclick="deleteServerPlugin('${escapeJs(p.name)}')" title="Удалить плагин" aria-label="Удалить ${escapeHtml(p.name)}">Удалить</button>
+                <button class="btn btn-sm row-action row-action--danger btn-icon" ${protectedPlugin ? 'disabled' : ''} onclick="deleteServerPlugin('${escapeJs(p.name)}')" title="Удалить плагин" aria-label="Удалить ${escapeHtml(p.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
               </div>
             </td>
           </tr>

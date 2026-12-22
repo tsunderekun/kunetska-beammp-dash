@@ -1105,6 +1105,7 @@
   .p0-notify-options { align-items: flex-start; flex-direction: column; gap: 8px; min-height: 0; }
   .p0-notify-events { padding: 8px 12px 12px; }
   .p0-notify-form > .p0-toolbar .btn { flex: 1 1 auto; }
+  .p0-notify-form > .p0-toolbar .btn.btn-icon { flex: 0 0 44px; }
 }
 /* Wide screens: two group columns (Generic/Discord, Telegram/Timings) so the
    whole form fits on one screen without scrolling. Auto-placement keeps the
@@ -1257,6 +1258,7 @@
 @media (max-width: 640px) {
   #pane-config .card-title, #pane-config .config-actions { align-items: stretch; flex-direction: column; }
   #pane-config .config-actions .btn { width: 100%; }
+  #pane-config .config-actions .btn.btn-icon { flex: 0 0 44px; width: 44px; }
 }
 .status-power-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .p0-metrics { min-width: 0; margin: 16px 0; }
@@ -1952,6 +1954,7 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   .race-preset-name-field { flex: 0 0 auto; width: 100%; max-width: none; }
   .race-preset-cards { grid-template-columns: 1fr; }
   .race-preset-actions .btn { flex: 1 1 auto; }
+  .race-preset-actions .btn.btn-icon { flex: 0 0 44px; width: 44px; }
   .p0-calendar-card { grid-template-columns: 1fr; gap: 10px; }
   .p0-calendar-date {
     flex-direction: row;
@@ -1965,6 +1968,7 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   .p0-calendar-end-time { margin-top: 0; }
   .p0-calendar-time-row { grid-template-columns: 1fr; }
   .p0-calendar-actions .btn { flex: 1 1 auto; }
+  .p0-calendar-actions .btn.btn-icon { flex: 0 0 44px; width: 44px; }
 }
 
 /* Mobile operator screens: touch targets and single-column controls --------- */
@@ -2020,10 +2024,12 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
     gap: 6px;
   }
   #pane-events .race-preset-actions .btn { width: 100%; }
+  #pane-events .race-preset-actions .btn.btn-icon { width: 44px; flex: 0 0 44px; }
   #pane-events .ev-action-buttons { flex-direction: column; align-items: stretch; }
   #pane-events .ev-action-buttons .btn { width: 100%; }
   #pane-events .ev-mini-actions { flex-direction: column; align-items: stretch; }
   #pane-events .ev-mini-actions .btn { width: 100%; }
+  #pane-events .ev-mini-actions .btn.btn-icon { width: 44px; flex: 0 0 44px; }
   #pane-events .ev-mods-language { flex-direction: column; }
   #pane-status .p0-ban-presets {
     display: grid;

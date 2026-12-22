@@ -9,6 +9,7 @@
   'use strict';
 
   var bound = false;
+  var MUSIC_TRASH_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
 
   function $(id) {
     return document.getElementById(id);
@@ -128,7 +129,7 @@
         var order = track.target === 'race' ? ' #' + (++raceOrder) : '';
         return '<tr><td><span class="p0-truncate" data-i18n-skip title="' + esc(track.title) + '">' + esc(track.title) + '</span></td>' +
           '<td><span>' + esc(labels[track.target] || track.target) + '</span>' + order + '</td><td>' + esc(size(track.size)) + '</td><td>' + esc(date(track.added_at)) + '</td>' +
-          '<td><button type="button" class="btn btn-sm btn-danger-ghost" data-p0-min-role="admin" data-music-delete="' + esc(track.id) + '">Удалить</button></td></tr>';
+          '<td><button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-min-role="admin" data-music-delete="' + esc(track.id) + '" aria-label="Удалить" title="Удалить">' + MUSIC_TRASH_ICON + '</button></td></tr>';
       }).join('') || '<tr class="p0-empty"><td colspan="5">Пока нет треков</td></tr>';
     }
     if (p0().applyRoleGating) p0().applyRoleGating();

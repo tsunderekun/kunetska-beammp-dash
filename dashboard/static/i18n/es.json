@@ -1154,5 +1154,10 @@
   "Трасса скрыта лимитом": "Pista oculta por el limite",
   "Удалить трассу": "Eliminar pista",
   "Команда запуска трассы отправлена": "Comando de inicio de pista enviado",
-  "Не удалось запустить трассу": "No se pudo iniciar la pista"
+  "Не удалось запустить трассу": "No se pudo iniciar la pista",
+  "Продолжить": "Reanudar",
+  "Скрыть AuthKey": "Ocultar AuthKey",
+  "Новые сообщения": "Mensajes nuevos",
+  "Сбросить поиск": "Borrar búsqueda",
+  "Закрыть профиль": "Cerrar perfil"
 }

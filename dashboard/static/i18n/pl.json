@@ -1154,5 +1154,10 @@
   "Трасса скрыта лимитом": "Trasa ukryta przez limit",
   "Удалить трассу": "Usun trase",
   "Команда запуска трассы отправлена": "Polecenie uruchomienia trasy wyslane",
-  "Не удалось запустить трассу": "Nie udalo sie uruchomic trasy"
+  "Не удалось запустить трассу": "Nie udalo sie uruchomic trasy",
+  "Продолжить": "Wznów",
+  "Скрыть AuthKey": "Ukryj AuthKey",
+  "Новые сообщения": "Nowe wiadomości",
+  "Сбросить поиск": "Wyczyść wyszukiwanie",
+  "Закрыть профиль": "Zamknij profil"
 }

@@ -39,7 +39,7 @@
             <span id="sidebar-server-addr">localhost:30814</span>
           </div>
         </div>
-        <button class="sidebar-toggle-btn" id="sidebar-toggle-btn" title="Свернуть/развернуть панель" onclick="toggleSidebar()">
+        <button class="sidebar-toggle-btn" id="sidebar-toggle-btn" title="Свернуть/развернуть панель" aria-label="Свернуть/развернуть панель" onclick="toggleSidebar()">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
       </div>
@@ -268,7 +268,7 @@
             <span>Модули KunetskaEvents</span>
             <div class="p0-toolbar">
               <span class="p0-total" id="p0-modules-revision">Реестр не загружен</span>
-              <button type="button" class="btn btn-sm" id="p0-modules-refresh">Обновить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-modules-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
           <div class="p0-warn" id="p0-modules-pending" role="status" hidden>
@@ -310,7 +310,7 @@
             <span>Серверные плагины (Resources/Server)<span id="server-plugins-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
             <div style="display: flex; gap: 8px;">
               <input type="file" id="serverPluginFileInput" accept=".zip,.lua" style="display: none;" onchange="uploadServerPlugin(this.files[0])">
-              <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">Загрузить плагин (.zip / .lua)</button>
+              <button class="btn btn-sm btn-primary btn-icon" onclick="document.getElementById('serverPluginFileInput').click()" aria-label="Загрузить плагин (.zip / .lua)" title="Загрузить плагин (.zip / .lua)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button>
             </div>
           </div>
 
@@ -320,7 +320,7 @@
 
           <p id="server-plugins-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
             <span id="server-plugins-note-text"></span>
-            <button type="button" class="btn btn-sm" id="server-plugins-retry" onclick="fetchServerPlugins()">Повторить</button>
+            <button type="button" class="btn btn-sm btn-icon" id="server-plugins-retry" onclick="fetchServerPlugins()" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
           </p>
 
           <div class="table-container">
@@ -485,7 +485,7 @@
               </select>
               <p id="map-disabled-note" class="ev-mini-note" style="display:none; margin:6px 0 0; color:var(--warning);"></p>
               <p id="map-load-note" class="p0-note" role="status"></p>
-              <button type="button" class="btn btn-sm" id="map-retry" onclick="fetchMaps()" hidden>Повторить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="map-retry" onclick="fetchMaps()" aria-label="Повторить" title="Повторить" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
 
               <details id="custom-map-details">
                 <summary>Другая карта по пути</summary>
@@ -513,13 +513,13 @@
             <span>Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;" data-admin-only>
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
-              <button class="btn btn-sm" onclick="document.getElementById('modSingleFileInput').click()">Загрузить .zip</button>
+              <button class="btn btn-sm btn-icon" onclick="document.getElementById('modSingleFileInput').click()" aria-label="Загрузить .zip" title="Загрузить .zip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button>
             </div>
           </div>
           <div id="mods-size-warning" class="p0-warn" hidden></div>
           <p id="mods-load-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
             <span id="mods-load-note-text"></span>
-            <button type="button" class="btn btn-sm" id="mods-retry" onclick="fetchMods()">Повторить</button>
+            <button type="button" class="btn btn-sm btn-icon" id="mods-retry" onclick="fetchMods()" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
           </p>
           <div class="p0-inline-form mods-updates">
             <strong>Обновления</strong>
@@ -528,10 +528,10 @@
             <span id="mods-update-badge" class="p0-kind" hidden>Доступно обновление</span>
             <span>Проверено: <span id="mods-update-checked" data-i18n-skip>—</span></span>
             <a id="mods-update-releases" target="_blank" rel="noopener noreferrer" hidden>Релизы</a>
-            <button type="button" id="mods-update-check" class="btn btn-sm" data-p0-min-role="operator" hidden>Проверить обновления</button>
+            <button type="button" id="mods-update-check" class="btn btn-sm btn-icon" data-p0-min-role="operator" aria-label="Проверить обновления" title="Проверить обновления" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             <div id="mods-update-note" class="p0-note" role="status" aria-live="polite" hidden></div>
           </div>
-          <div id="modUploadProgress" class="p0-note" hidden><span id="modUploadText"></span> <button type="button" class="btn btn-sm" onclick="cancelModUpload()">Отменить загрузку</button></div>
+          <div id="modUploadProgress" class="p0-note" hidden><span id="modUploadText"></span> <button type="button" class="btn btn-sm btn-icon" onclick="cancelModUpload()" aria-label="Отменить загрузку" title="Отменить загрузку"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
 
           <section id="audio-module-card" data-audio-module hidden>
             <details class="sync-tools" id="modsMusicTools">
@@ -539,7 +539,7 @@
               <div class="sync-body music-library">
                 <div class="music-header">
                   <div><span>Треков:</span> <span id="music-count">—</span> · <span>Размер:</span> <span id="music-size">—</span> · KunetskaMusic.zip: <span id="music-zip">—</span></div>
-                  <button type="button" class="btn btn-sm" id="music-rebuild" data-p0-min-role="operator">Пересобрать</button>
+                  <button type="button" class="btn btn-sm btn-icon" id="music-rebuild" data-p0-min-role="operator" aria-label="Пересобрать" title="Пересобрать"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
                 </div>
                 <form id="music-upload" class="p0-inline-form music-form">
                   <label class="p0-field"><span>Назначение</span><select id="music-target" class="input-field"><option value="race">Заезды</option><option value="night">Ночь</option><option value="dynasty">Династия</option><option value="mystery">Сфера ???</option></select></label>
@@ -550,7 +550,7 @@
                 <p class="p0-note">Треки заездов воспроизводятся в порядке загрузки.</p>
                 <div id="music-note" class="p0-note" role="status" aria-live="polite" hidden></div>
                 <div class="table-container music-table"><table><thead><tr><th>Название</th><th>Назначение</th><th>Размер</th><th>Добавлен</th><th>Действия</th></tr></thead><tbody id="music-tracks"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody></table></div>
-                <button type="button" id="music-clear" class="btn btn-sm btn-danger-ghost" data-p0-min-role="admin">Очистить библиотеку</button>
+                <button type="button" id="music-clear" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-min-role="admin" aria-label="Очистить библиотеку" title="Очистить библиотеку"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
               </div>
             </details>
           </section>
@@ -569,8 +569,8 @@
                 </div>
                 <div>
                   <input type="file" id="folderSyncInput" webkitdirectory directory multiple style="display: none;" onchange="onSyncFolderSelected(this.files)">
-                  <button class="btn btn-primary btn-sm" onclick="document.getElementById('folderSyncInput').click()">
-                    Выбрать папку на ПК
+                  <button class="btn btn-primary btn-sm btn-icon" onclick="document.getElementById('folderSyncInput').click()" aria-label="Выбрать папку на ПК" title="Выбрать папку на ПК">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                   </button>
                 </div>
               </div>
@@ -721,11 +721,11 @@
                 <h2 class="panel-title">Лента чата</h2>
                 <div class="panel-sub" id="chatFeedMeta">загрузка server.log…</div>
               </div>
-              <button class="btn btn-sm" id="chatRetryBtn" type="button" hidden onclick="fetchChatFeed()">Повторить</button>
+              <button class="btn btn-sm btn-icon" id="chatRetryBtn" type="button" hidden onclick="fetchChatFeed()" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
             </div>
             <div class="chat-feed-wrap">
               <div class="terminal chat-feed" id="chatFeed" role="log" aria-live="polite" data-empty="1" data-empty-text="Загрузка сообщений из server.log…" data-i18n-skip></div>
-              <button class="chat-new-btn" id="chatNewBtn" type="button" hidden onclick="scrollChatToBottom()">Новые сообщения ↓</button>
+              <button class="chat-new-btn" id="chatNewBtn" type="button" hidden onclick="scrollChatToBottom()" aria-label="Новые сообщения" title="Новые сообщения"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></button>
             </div>
           </div>
         </div>
@@ -747,12 +747,12 @@
                 <input type="search" id="logSearch" class="input-field log-search" placeholder="Поиск по последним 150 строкам" aria-label="Поиск по последним 150 строкам лога" oninput="onLogSearchInput(this.value)" onkeydown="if(event.key==='Escape') resetLogSearch()">
                 <div class="log-search-status" id="logSearchStatus" role="status" aria-live="polite">сканируются последние 150 строк</div>
               </div>
-              <button class="log-search-reset" id="logSearchReset" type="button" hidden onclick="resetLogSearch()">Сбросить</button>
+              <button class="log-search-reset btn btn-sm btn-icon" id="logSearchReset" type="button" hidden onclick="resetLogSearch()" aria-label="Сбросить поиск" title="Сбросить поиск"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
               <label class="log-check" id="autoScrollLabel" title="Прокручивает лог вниз при новых строках. На паузе не действует: обновление остановлено.">
                 <input type="checkbox" id="autoScroll" class="custom-check" checked> Автопрокрутка
               </label>
               <span class="log-mode-hint" id="logModeHint">только в LIVE</span>
-              <button class="btn btn-sm" id="logPauseBtn" onclick="toggleLogPause(this)">Пауза</button>
+              <button class="btn btn-sm btn-icon" id="logPauseBtn" onclick="toggleLogPause(this)" aria-label="Пауза" title="Пауза"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true" focusable="false"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
             </div>
           </div>
 
@@ -1141,7 +1141,7 @@
           <div class="card-title">
             <span>Библиотека трасс</span>
             <div class="ev-mini-actions">
-              <button class="btn btn-sm" id="ev-tracks-refresh" type="button" onclick="fetchEventsTracks(true)">Обновить</button>
+              <button class="btn btn-sm btn-icon" id="ev-tracks-refresh" type="button" onclick="fetchEventsTracks(true)" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
           <p class="ev-mini-note">Готовые маршруты текущей карты: сервер отдаёт их клиенту вместо новой генерации. Похожие трассы склеиваются, лимит действует на формат (для ралли — на покрытие); любимые и ручные не вытесняются.</p>
@@ -1175,8 +1175,8 @@
             <div class="ev-tracks-empty">Трассы загружаются…</div>
           </div>
           <div class="ev-tracks-purge" data-admin-only data-p0-min-role="admin">
-            <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-map" onclick="purgeEventTracks('map', this)">Очистить трассы карты</button>
-            <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-all" onclick="purgeEventTracks('all', this)">Очистить все трассы</button>
+            <button class="btn btn-sm btn-danger-ghost btn-icon" type="button" id="ev-tracks-purge-map" onclick="purgeEventTracks('map', this)" aria-label="Очистить трассы карты" title="Очистить трассы карты"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
+            <button class="btn btn-sm btn-danger-ghost btn-icon" type="button" id="ev-tracks-purge-all" onclick="purgeEventTracks('all', this)" aria-label="Очистить все трассы" title="Очистить все трассы"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
           </div>
         </div>
 
@@ -1370,7 +1370,7 @@
           <div class="card p0-calendar-list-card">
             <div class="p0-calendar-list-head">
               <div class="card-title" style="margin:0;"><span>События</span></div>
-              <button type="button" class="btn btn-sm" id="p0-calendar-refresh">Обновить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-calendar-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
             <div id="p0-calendar-list" class="p0-calendar-list" data-i18n-skip>
               <div class="p0-calendar-empty"><p>Пока ничего не запланировано. Создайте заезд, свободную езду или своё событие.</p></div>
@@ -1383,7 +1383,7 @@
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
             <span>Статистика вечера и номинации (в игре: /stats)</span>
-            <button id="tel-reset" class="btn btn-sm btn-danger-ghost" onclick="resetTelemetryStats(this)" disabled>Сбросить статистику</button>
+            <button id="tel-reset" class="btn btn-sm btn-danger-ghost btn-icon" onclick="resetTelemetryStats(this)" disabled aria-label="Сбросить статистику" title="Сбросить статистику"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
           </div>
           <p id="tel-updated" class="p0-note" role="status">Нет данных</p>
           <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
@@ -1402,12 +1402,12 @@
         <div class="card">
           <div class="card-title">
             <span>Редактор ServerConfig.toml</span>
-            <div class="config-actions"><button type="button" class="btn" onclick="toggleConfigSecret()" id="configSecretToggle" disabled>Показать AuthKey</button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезапустить (отсчёт 30 с)</button></div>
+            <div class="config-actions"><button type="button" class="btn btn-icon" onclick="toggleConfigSecret()" id="configSecretToggle" disabled aria-label="Показать AuthKey" title="Показать AuthKey"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезапустить (отсчёт 30 с)</button></div>
           </div>
           <div id="configDirty" class="p0-note" aria-live="polite">Загрузка конфигурации…</div>
           <div id="configLoadError" class="p0-note" role="alert" hidden>
             <span id="configLoadErrorText">Не удалось загрузить конфигурацию.</span>
-            <button type="button" class="btn btn-sm" id="configRetryBtn" onclick="fetchConfig(true)">Повторить</button>
+            <button type="button" class="btn btn-sm btn-icon" id="configRetryBtn" onclick="fetchConfig(true)" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
           </div>
           <textarea id="configTextarea" aria-label="ServerConfig.toml" class="input-field" oninput="updateConfigDirty()" placeholder="Загрузка конфигурации…" disabled style="height: 480px; font-family: var(--mono); font-size: 12px; line-height: 1.5;"></textarea>
         </div>
@@ -1427,7 +1427,7 @@
                   <option value="90">90 дней</option>
                 </select>
               </label>
-              <button type="button" class="btn btn-sm" id="p0-analytics-refresh">Обновить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-analytics-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
           <div class="p0-kpis" id="p0-analytics-kpis" aria-live="polite">
@@ -1539,7 +1539,7 @@
                 <option value="100">100</option>
                 <option value="200">200</option>
               </select>
-              <button type="button" class="btn btn-sm" id="p0-history-refresh">Обновить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-history-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
           <div class="table-container">
@@ -1566,7 +1566,7 @@
           <div class="card-title">
             <span>Игроки · всё время</span>
             <div class="p0-toolbar">
-              <button type="button" class="btn btn-sm" id="p0-players-refresh">Обновить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-players-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
           <div class="p0-hint">«Профиль» открывает карточку игрока: заезды, победы, подиумы, лучшее время, последние результаты и инциденты.</div>
@@ -1599,7 +1599,7 @@
               </select>
               <button type="button" class="btn btn-sm" id="p0-incident-feed" aria-pressed="true">Лента</button>
               <button type="button" class="btn btn-sm" id="p0-incident-table-mode" aria-pressed="false">Таблица</button>
-              <button type="button" class="btn btn-sm" id="p0-incident-refresh">Обновить</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-incident-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
           <div id="p0-incident-feed-view">
@@ -1643,7 +1643,7 @@
 
       <!-- ================= TAB: SYSTEM / MODS / BACKUPS / RBAC ================= -->
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
-        <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm" id="p0-system-refresh">Обновить всё</button></div>
+        <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm btn-icon" id="p0-system-refresh" aria-label="Обновить всё" title="Обновить всё"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></div>
         <div class="card p0-system-interface" id="p0-interface-card">
           <div class="card-title"><span data-i18n="Интерфейс">Интерфейс</span></div>
           <div class="p0-interface-grid">
@@ -1838,7 +1838,7 @@
               </div>
             </fieldset>
             <p class="p0-note p0-notify-events-note">Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.</p>
-            <div class="p0-toolbar"><button id="p0-notify-save" type="submit" class="btn btn-primary btn-sm" data-p0-min-role="admin" disabled>Сохранить</button><button id="p0-notify-test" type="button" class="btn btn-sm" data-p0-min-role="admin" disabled>Проверить</button></div>
+            <div class="p0-toolbar"><button id="p0-notify-save" type="submit" class="btn btn-primary btn-sm" data-p0-min-role="admin" disabled>Сохранить</button><button id="p0-notify-test" type="button" class="btn btn-sm btn-icon" data-p0-min-role="admin" disabled aria-label="Проверить" title="Проверить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button></div>
           </form>
           <div id="p0-notify-status" class="p0-note" data-i18n-skip></div><div id="p0-notify-error" class="p0-note is-error" data-i18n-skip></div><div id="p0-notify-note" class="p0-note" role="status" aria-live="polite" data-i18n-skip hidden></div>
         </div>
@@ -1847,8 +1847,8 @@
             <span>Клиентские моды и целостность</span>
             <div class="p0-toolbar">
               <span class="p0-total" id="p0-mods-total">—</span>
-              <button type="button" class="btn btn-sm" id="p0-mods-refresh" data-p0-min-role="operator">Пересчитать</button>
-              <button type="button" class="btn btn-sm btn-primary" id="p0-integrity-baseline" data-p0-min-role="admin">Обновить baseline</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-mods-refresh" data-p0-min-role="operator" aria-label="Пересчитать" title="Пересчитать"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+              <button type="button" class="btn btn-sm btn-primary btn-icon" id="p0-integrity-baseline" data-p0-min-role="admin" aria-label="Обновить baseline" title="Обновить baseline"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></button>
             </div>
           </div>
           <div class="p0-warn" id="p0-mods-warning" hidden></div>
@@ -1878,7 +1878,7 @@
             <span>Сбои сервера</span>
             <div class="p0-toolbar">
               <span class="status-badge" id="p0-crash-health" data-health="unknown">Проверка…</span>
-              <button type="button" class="btn btn-sm" id="p0-crash-scan" data-p0-min-role="operator">Сканировать</button>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-crash-scan" data-p0-min-role="operator" aria-label="Сканировать" title="Сканировать"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></button>
             </div>
           </div>
           <div class="p0-hint">Сигнатуры из Server.log и изменения состояния процесса за последние 10 минут. Снимки только читают исходные файлы; сервер автоматически не перезапускается.</div>
@@ -2089,7 +2089,7 @@
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalEditorTitle">
       <div class="modal-header">
         <span id="modalEditorTitle">Редактирование плагина</span>
-        <button type="button" class="btn btn-sm" onclick="closePluginEditorModal()" aria-label="Закрыть редактор плагина">Закрыть</button>
+        <button type="button" class="btn btn-sm btn-icon" onclick="closePluginEditorModal()" aria-label="Закрыть редактор плагина" title="Закрыть редактор плагина"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="modal-body">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -2111,7 +2111,7 @@
     <div class="modal-card p0-modal-lg" role="dialog" aria-modal="true" aria-labelledby="p0-profile-title">
       <div class="modal-header">
         <span id="p0-profile-title">Профиль игрока</span>
-        <button type="button" class="btn btn-sm" id="p0-profile-close">Закрыть</button>
+        <button type="button" class="btn btn-sm btn-icon" id="p0-profile-close" aria-label="Закрыть профиль" title="Закрыть профиль"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="modal-body p0-profile-body" id="p0-profile-body"></div>
     </div>

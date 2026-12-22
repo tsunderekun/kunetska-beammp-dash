@@ -1154,5 +1154,10 @@
   "Трасса скрыта лимитом": "Track is hidden by the limit",
   "Удалить трассу": "Delete track",
   "Команда запуска трассы отправлена": "Track launch command sent",
-  "Не удалось запустить трассу": "Could not start the track"
+  "Не удалось запустить трассу": "Could not start the track",
+  "Продолжить": "Resume",
+  "Скрыть AuthKey": "Hide AuthKey",
+  "Новые сообщения": "New messages",
+  "Сбросить поиск": "Clear search",
+  "Закрыть профиль": "Close profile"
 }
