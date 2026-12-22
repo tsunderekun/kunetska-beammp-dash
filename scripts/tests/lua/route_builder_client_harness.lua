@@ -199,6 +199,7 @@ local function reset()
   forcedRoute = nil
   M._blockedGraphCache = nil
   M._roadGraphCache = nil
+  M._ringAdjCache = nil
   M._zCache = nil
   M._barrierPtsCache = nil
   M._cpMeta = {}
@@ -447,6 +448,70 @@ report("ring_picker_chooses_loop_finish",
   okRingPick and ringPick and ringPick.name == "ke_send_pos"
     and ringOnLoop and ringRouteOk,
   tostring(errRingPick) .. " data=" .. tostring(ringPick and ringPick.data))
+end
+
+do
+-- Direct picker contract: dead-end stubs (degree 1) must not consume the
+-- ring retry budget. With 40 dead-end stubs and maxTries=1 the loop node must
+-- still be the candidate that is evaluated.
+reset()
+M.ke_race_format("ring")
+local loopProps = { { 200, 1100 }, { 450, 1100 }, { 450, 1350 }, { 200, 1350 } }
+for i, p in ipairs(loopProps) do addNode(i, p[1], p[2], 0, 4.0) end
+for i = 1, 4 do
+  local j = (i % 4) + 1
+  link(i, j, 1.0)
+  link(j, i, 1.0)
+end
+local stubItems = {}
+for i = 1, 40 do
+  local a, b = 100 + i, 1100 + i
+  local y = 800 + i * 30
+  addNode(a, 0, y, 0, 4.0)
+  addNode(b, 100, y, 0, 4.0)
+  link(a, b, 1.0)
+  link(b, a, 1.0)
+  stubItems[#stubItems + 1] = { id = a, pos = vec(0, y, 0), dist = 1000 }
+end
+stubItems[#stubItems + 1] = { id = 1, pos = vec(200, 1100, 0), dist = 1000 }
+local filterOk = true
+for _ = 1, 20 do
+  if not M._ringPickFromCandidates(stubItems, 1) then filterOk = false break end
+end
+report("ring_candidate_filter_skips_dead_ends", filterOk,
+  "valid loop candidate was skipped with maxTries=1")
+end
+
+do
+-- A compact circuit loop near the player lies entirely inside 700 m. It must
+-- still be considered even when a distant straight road fills the old
+-- 700-3200 m finish window.
+reset()
+M.ke_race_format("ring")
+vehicle = makeVehicle(100, 100, 0, 0, 1, 0)
+local nearLoop = { { 0, 0 }, { 200, 0 }, { 200, 200 }, { 0, 200 } }
+for i, p in ipairs(nearLoop) do addNode(i, p[1], p[2], 0, 4.0) end
+for i = 1, 4 do
+  local j = (i % 4) + 1
+  link(i, j, 1.0)
+  link(j, i, 1.0)
+end
+for i = 0, 6 do addNode(20 + i, 0, 900 + i * 100, 0, 4.0) end
+for i = 0, 5 do
+  link(20 + i, 21 + i, 1.0)
+  link(21 + i, 20 + i, 1.0)
+end
+sent = {}
+toasts = {}
+local okNear, errNear = pcall(M.ke_pick_random_finish, "ring|700|3200")
+local nearPick = lastSent()
+local nearParts = split(nearPick and nearPick.data)
+local nx, ny, nz = tonumber(nearParts[1]), tonumber(nearParts[2]), tonumber(nearParts[3])
+local nearOnLoop = nx and nx >= -10 and nx <= 210 and ny and ny >= -10 and ny <= 210
+local nearRouteOk = nx and ny and M._buildRingRoute(vec(nx, ny, nz or 0)) ~= nil
+report("ring_picker_finds_nearby_loop_before_window",
+  okNear and nearPick and nearPick.name == "ke_send_pos" and nearOnLoop and nearRouteOk,
+  tostring(errNear) .. " data=" .. tostring(nearPick and nearPick.data))
 end
 
 -- Ring unavailable in prepare: event to server, no route, no freeze, no synthetic.
@@ -781,6 +846,50 @@ local itemN = lastSent()
 report("drag_no_road_none", okN and itemN and itemN.name == "ke_send_drag" and itemN.data == "NONE",
   tostring(errN) .. " " .. tostring(itemN and itemN.data))
 
+do
+-- A mid-edge drag finish on one long optimized edge can make routePlanner
+-- return a reversed final tail. The explicit start->finish dx/dy must set the
+-- finish normal so the start grid is behind the plane, never an instant finish.
+reset()
+lineRoad(0, 0, 0, 1100, 25, 1.0)
+forcedRoute = { vec(0, 0, 0), vec(0, 900, 0), vec(0, 402, 0) }
+local dragDirOk, dragDirErr = prepareRace("drag", 0, 402, 0, 0, 0, 0,
+  { checkpoints = 0, route = forcedRoute })
+local dragNormal = M._racePath and M._racePath.finishNormal or nil
+local startBehind = dragDirOk and dragNormal and not M._finishCrossed(vec(0, 0, 0), false)
+local finishCrossed = dragDirOk and dragNormal and M._finishCrossed(vec(0, 402, 0), false)
+report("drag_finish_normal_uses_explicit_direction",
+  dragDirOk and dragNormal and dragNormal.y > 0.99 and startBehind and finishCrossed,
+  string.format("ok=%s err=%s ny=%s behind=%s cross=%s", tostring(dragDirOk),
+    tostring(dragDirErr), tostring(dragNormal and dragNormal.y),
+    tostring(startBehind), tostring(finishCrossed)))
+forcedRoute = nil
+end
+
+do
+-- One-way links only allow travel inNode -> outNode. The drag picker must
+-- follow the legal direction instead of choosing a reverse one-way run that
+-- makes routePlanner build a detour.
+reset()
+local owIds = lineRoad(0, 0, 0, 1100, 25, 1.0)
+for _, id in ipairs(owIds) do mapData.nodes[id].links = {} end
+for i = 1, #owIds - 1 do
+  local a, b = owIds[i], owIds[i + 1]
+  mapData.nodes[b].links[a] = { drivability = 1.0, oneWay = true,
+    inNode = b, outNode = a }
+end
+local okOW, errOW, dataOW, partsOW = pickDrag()
+local owSx, owSy = tonumber(partsOW[1]), tonumber(partsOW[2])
+local owFx, owFy = tonumber(partsOW[4]), tonumber(partsOW[5])
+local helperFwd = M._linkAllowsTravel({ oneWay = true, inNode = 2, outNode = 1 }, 2, 1)
+local helperRev = M._linkAllowsTravel({ oneWay = true, inNode = 2, outNode = 1 }, 1, 2)
+report("drag_picker_respects_one_way_direction",
+  okOW and dataOW ~= "NONE" and owSx and owSy and owFx and owFy
+    and owFy < owSy and helperFwd and not helperRev,
+  string.format("err=%s data=%s fwd=%s rev=%s", tostring(errOW), tostring(dataOW),
+    tostring(helperFwd), tostring(helperRev)))
+end
+
 -- ===========================================================================
 -- 6. Sprint / rally validation and surface mismatch
 -- ===========================================================================
@@ -815,6 +924,22 @@ report("rally_stage_accepted",
   okRally and countSent("ke_rally_unavailable") == 0 and countSent("ke_cp_total") == 1
     and tonumber(sentData("ke_cp_total")[1] or "0") >= 4,
   tostring(errRally) .. " ev=" .. countSent("ke_rally_unavailable") .. " cp=" .. tostring(sentData("ke_cp_total")[1]))
+
+-- River Highway gravel roads can have drivability 0.2. The runoff check used
+-- to require 0.35 and rejected every such rally with "runoff 0"; it must use
+-- the same drivable threshold as the gravel picker.
+lineRoad(0, 0, 0, 2000, 50, 0.2)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+sent = {}
+toasts = {}
+forcedRoute = nil
+local okRLow, errRLow = pcall(M.ke_prepare, preparePayload(0, 1600, 0, 0, 0, 0, { checkpoints = 1 }))
+report("rally_low_drivability_runoff_accepted",
+  okRLow and countSent("ke_rally_unavailable") == 0 and countSent("ke_cp_total") == 1,
+  tostring(errRLow) .. " ev=" .. countSent("ke_rally_unavailable")
+    .. " why=" .. tostring(sentData("ke_rally_unavailable")[1]))
 
 -- Rally shorter than 1.2 km is cancelled.
 lineRoad(0, 0, 0, 1200, 50, 0.4)

@@ -1658,6 +1658,16 @@ M._isOpenRoadLink = function(link, a, b, cg)
     return true
 end
 
+-- Map edges use inNode -> outNode as the legal direction for one-way roads
+-- (graphpath penalises traversal into inNode). Synthetic tests omit these
+-- fields and are treated as bidirectional.
+M._linkAllowsTravel = function(link, fromId, toId)
+    if not link or not link.oneWay then return true end
+    if link.inNode == nil or link.outNode == nil then return true end
+    return tostring(link.inNode) == tostring(fromId)
+        and tostring(link.outNode) == tostring(toId)
+end
+
 -- Build the actual road route start -> finish with the game's route planner.
 -- Returns {{pos=vec3, dist=meters}, ...}, totalLength.
 local function buildRoutePath(startPos, fPos)
@@ -3062,7 +3072,7 @@ local function countDrivableLinks(nodeId, cg, rg)
     if not rg then return 0 end
     for _, edge in ipairs(rg.adj[nodeId] or {}) do
         local link = edge.link
-        if link and (link.drivability or 0) >= 0.35
+        if link and (link.drivability or 0) >= 0.05
             and M._isOpenRoadLink(link, nodeId, edge.id, cg) then
             n = n + 1
         end
@@ -3492,9 +3502,9 @@ end
 
 M._buildRingRoute = function(finishPos, skipRefine)
     if not finishPos then return nil end
-    local nodes = nil
+    local nodes, mapData = nil, nil
     pcall(function()
-        local mapData = map and map.getMap and map.getMap()
+        mapData = map and map.getMap and map.getMap()
         if mapData then nodes = mapData.nodes end
     end)
     if not nodes or next(nodes) == nil then return nil end
@@ -3502,44 +3512,56 @@ M._buildRingRoute = function(finishPos, skipRefine)
     local cg = M._blockedGraph and M._blockedGraph() or nil
     local rg = M._roadGraph and M._roadGraph(mapData) or nil
     if not rg then return nil end
-    local adj, ids = {}, {}
     local function nodePos(id)
         local n = nodes[id]
         if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
         return nil
     end
-    for id, node in pairs(nodes) do
-        if node and node.pos and M._nodeAllowed(cg, id, node) and rg.adj[id] then
-            local p = nodePos(id)
-            local list = {}
-            for _, edge in ipairs(rg.adj[id]) do
-                local linkId, link = edge.id, edge.link
-                local tp = nodePos(linkId)
-                if tp and link and (tonumber(link.drivability) or 0) >= 0.35
-                    and M._isOpenRoadLink(link, id, linkId, cg) then
-                    local d = p:distance(tp)
-                    -- map.lua optimizeNodes collapses straight chains into
-                    -- long edges (race-park ovals have no junctions to split
-                    -- them). The chord follows the straight road, so keep it;
-                    -- _refinePolyline densifies only when routePlanner returns
-                    -- real intermediate points.
-                    if d > 0.5 and d <= 1000 then
-                        list[#list + 1] = { id = linkId, dist = d }
+    -- The filtered ring graph depends only on the map and blocked graph;
+    -- cache it so picker retries do not rebuild the whole adjacency each time.
+    local adjCache = M._ringAdjCache
+    local cacheKey = M._mapCacheKey(mapData) .. "|" .. tostring(rg.key or "")
+    local adj, ids
+    if adjCache and adjCache.key == cacheKey and adjCache.mapData == mapData
+        and adjCache.rgKey == rg.key and adjCache.cg == cg then
+        adj, ids = adjCache.adj, adjCache.ids
+    else
+        adj, ids = {}, {}
+        for id, node in pairs(nodes) do
+            if node and node.pos and M._nodeAllowed(cg, id, node) and rg.adj[id] then
+                local p = nodePos(id)
+                local list = {}
+                for _, edge in ipairs(rg.adj[id]) do
+                    local linkId, link = edge.id, edge.link
+                    local tp = nodePos(linkId)
+                    if tp and link and (tonumber(link.drivability) or 0) >= 0.35
+                        and M._isOpenRoadLink(link, id, linkId, cg) then
+                        local d = p:distance(tp)
+                        -- map.lua optimizeNodes collapses straight chains into
+                        -- long edges (race-park ovals have no junctions to split
+                        -- them). The chord follows the straight road, so keep it;
+                        -- _refinePolyline densifies only when routePlanner returns
+                        -- real intermediate points.
+                        if d > 0.5 and d <= 2000 then
+                            list[#list + 1] = { id = linkId, dist = d }
+                        end
                     end
                 end
-            end
-            if #list > 0 then
-                table.sort(list, function(a, b)
-                    if a.dist ~= b.dist then return a.dist < b.dist end
-                    return tostring(a.id) < tostring(b.id)
-                end)
-                adj[id] = list
-                ids[#ids + 1] = id
+                if #list > 0 then
+                    table.sort(list, function(a, b)
+                        if a.dist ~= b.dist then return a.dist < b.dist end
+                        return tostring(a.id) < tostring(b.id)
+                    end)
+                    adj[id] = list
+                    ids[#ids + 1] = id
+                end
             end
         end
+        table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
+        M._ringAdjCache = { key = cacheKey, mapData = mapData, rgKey = rg.key,
+            cg = cg, adj = adj, ids = ids }
     end
     if #ids == 0 then return nil end
-    table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
 
     -- Snap the finish onto the nearest drivable road edge within 20 m. The
     -- old _snapToRoad kept the point as soon as any same-level road was near,
@@ -3757,15 +3779,43 @@ end
 -- happens once per race instead of every frame.
 M._ringPickFromCandidates = function(items, maxTries)
     if type(items) ~= "table" then return nil end
-    local list = {}
+    local rg = M._roadGraph and M._roadGraph() or nil
+    local cg = M._blockedGraph and M._blockedGraph() or nil
+    local list, seen = {}, {}
     for i = 1, #items do
         local item = items[i]
-        if item and item.pos then list[#list + 1] = item end
+        if item and item.pos then
+            local key = item.id ~= nil and tostring(item.id)
+                or string.format("%.2f|%.2f", item.pos.x or 0, item.pos.y or 0)
+            if not seen[key] then
+                local keep = true
+                if rg and item.id ~= nil then
+                    local deg = 0
+                    for _, edge in ipairs(rg.adj[item.id] or {}) do
+                        local link = edge.link
+                        if link and (tonumber(link.drivability) or 0) >= 0.35
+                            and M._isOpenRoadLink(link, item.id, edge.id, cg) then
+                            deg = deg + 1
+                            if deg >= 2 then break end
+                        end
+                    end
+                    if deg < 2 then keep = false end
+                end
+                if keep then
+                    seen[key] = true
+                    list[#list + 1] = item
+                end
+            end
+        end
     end
     if #list == 0 then return nil end
-    local tries = math.max(1, math.min(#list, tonumber(maxTries) or 24))
-    for _ = 1, tries do
-        local item = table.remove(list, math.random(1, #list))
+    local tries = math.max(1, math.min(#list, tonumber(maxTries) or 128))
+    for i = #list, 2, -1 do
+        local j = math.random(1, i)
+        list[i], list[j] = list[j], list[i]
+    end
+    for i = 1, tries do
+        local item = list[i]
         local quick = M._buildRingRoute(item.pos, true)
         if quick then
             local full = M._buildRingRoute(quick.finishPos or item.pos)
@@ -3884,7 +3934,7 @@ M._runoffLength = function(fPos, normal, maxDist)
             local bestNb, bestDot, bestPos = nil, nil, nil
             for _, edge in ipairs(rg.adj[curId] or {}) do
                 local linkId, link = edge.id, edge.link
-                if linkId ~= prev and link and (tonumber(link.drivability) or 0) >= 0.35
+                if linkId ~= prev and link and (tonumber(link.drivability) or 0) >= 0.05
                     and M._isOpenRoadLink(link, curId, linkId, cg) then
                     local tp = posOf(linkId)
                     if tp then
@@ -3919,7 +3969,7 @@ M._runoffLength = function(fPos, normal, maxDist)
             for _, edge in ipairs(rg.adj[id]) do
                 local linkId, link = edge.id, edge.link
                 if tostring(id) < tostring(linkId)
-                    and link and (tonumber(link.drivability) or 0) >= 0.35
+                    and link and (tonumber(link.drivability) or 0) >= 0.05
                     and M._isOpenRoadLink(link, id, linkId, cg) then
                     local b = posOf(linkId)
                     if b then
@@ -4732,7 +4782,7 @@ M._roadStraightMetrics = function(nodeId, mapData, cg)
     for _, edge in ipairs(rg.adj[nodeId] or {}) do
         local nbId, link = edge.id, edge.link
         local driv = tonumber(link and link.drivability) or 0
-        if driv >= 0.35 and M._isOpenRoadLink(link, nodeId, nbId, cg) then
+        if driv >= 0.05 and M._isOpenRoadLink(link, nodeId, nbId, cg) then
             local nb = nodes[nbId]
             if nb and nb.pos and M._nodeAllowed(cg, nbId, nb) then
                 local dx, dy = nb.pos.x - x0, nb.pos.y - y0
@@ -4762,7 +4812,7 @@ M._roadStraightMetrics = function(nodeId, mapData, cg)
             for _, edge in ipairs(rg.adj[curId] or {}) do
                 local nbId, link = edge.id, edge.link
                 local driv = tonumber(link and link.drivability) or 0
-                if driv >= 0.35 and M._isOpenRoadLink(link, curId, nbId, cg) then
+                if driv >= 0.05 and M._isOpenRoadLink(link, curId, nbId, cg) then
                     local nb = nodes[nbId]
                     if nb and nb.pos and M._nodeAllowed(cg, nbId, nb) then
                         deg = deg + 1
@@ -5192,12 +5242,14 @@ local function onPickRandomFinish(rawData)
         local ringWanted = (M._raceFormatKey == "ring" or mode == "ring") and mode ~= "poi"
         local pick, kind = nil, nil
         if ringWanted then
-            local checked = M._pickAvoidFilter(roads, avoid, 180)
-            local straightPool = M._pickStraightRoad(checked, origin, false, mapData, cg)
-            local found = M._ringPickFromCandidates(straightPool, 24)
-            if not found and #checked > 0 then
-                found = M._ringPickFromCandidates(checked, 24)
-            end
+            -- Rings are often compact infield/circuit loops near the player
+            -- (closer than the usual 700 m finish window), while the only
+            -- 700-3200 m candidates may be distant drag strips or highways.
+            -- For a ring, search every drivable road node on the map.
+            local ringRoads = collectRoadCandidates(origin, 0, 1e9, true)
+            if #ringRoads == 0 then ringRoads = roads end
+            local checked = M._pickAvoidFilter(ringRoads, avoid, 180)
+            local found = M._ringPickFromCandidates(checked, 256)
             if found then
                 local item = found.item
                 pick = {
@@ -5492,7 +5544,9 @@ M.ke_pick_drag = function(rawData)
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
                         local nbPos = posOf(nbId)
-                        if nbPos then list[#list + 1] = { id = nbId, pos = nbPos, driv = driv } end
+                        if nbPos then
+                            list[#list + 1] = { id = nbId, pos = nbPos, driv = driv, link = link }
+                        end
                     end
                 end
                 table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
@@ -5625,7 +5679,7 @@ M.ke_pick_drag = function(rawData)
                         local first = startAdj[ai]
                         local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
                         local fl = flatLen(fdx, fdy)
-                        if fl > 0.5 then
+                        if fl > 0.5 and M._linkAllowsTravel(first.link, sid, first.id) then
                             local ux, uy = fdx / fl, fdy / fl
                             if preStartStraight(adj, sid, first.id, ux, uy) >= 20 then
                                 local pathPts = { startPos, first.pos }
@@ -5646,7 +5700,8 @@ M.ke_pick_drag = function(rawData)
                                     local bestNb, bestDot = nil, COS12
                                     for bi = 1, #curAdj do
                                         local nb = curAdj[bi]
-                                        if nb.id ~= prevId then
+                                        if nb.id ~= prevId
+                                            and M._linkAllowsTravel(nb.link, curId, nb.id) then
                                             local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
                                             local vl = flatLen(vx, vy)
                                             if vl > 0.5 then
@@ -7421,11 +7476,12 @@ local function onPrepare(rawData)
         racePath.lastPos = nil
         racePath.startAt = nil
         M._setFinishNormal(route, finishPos)
-        if M._raceFormatKey == "duel" then
-            -- The route planner may snap a mid-edge duel finish past a long
-            -- edge and return a reversed final tail. The explicit start->finish
-            -- direction from the server is authoritative: it keeps the start
-            -- behind the finish plane instead of triggering an instant finish.
+        if M._raceFormatKey == "duel" or M._raceFormatKey == "drag" then
+            -- The route planner may snap a mid-edge duel/drag finish past a
+            -- long edge and return a reversed final tail. The explicit
+            -- start->finish direction from the server is authoritative: it
+            -- keeps the start behind the finish plane instead of triggering
+            -- an instant finish right after GO.
             local dn = vec3(dx, dy, 0)
             if dn:length() < 0.01 then
                 dn = finishPos - sp
@@ -7442,7 +7498,7 @@ local function onPrepare(rawData)
         racePath.grid = M._gridOptions(model, chosenCfg, M._raceFormatKey == "drag",
             be and be:getPlayerVehicle(0), nearestRoadHalfWidth(sp))
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
-        if M._raceFormatKey == "duel" then
+        if M._raceFormatKey == "duel" or M._raceFormatKey == "drag" then
             local sd = vec3(dx, dy, 0)
             if sd:length() < 0.01 then
                 sd = finishPos - sp
@@ -8051,7 +8107,9 @@ M.ke_duel_pick_route = function(rawData)
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
                         local nbPos = posOf(nbId)
-                        if nbPos then list[#list + 1] = { id = nbId, pos = nbPos, driv = driv } end
+                        if nbPos then
+                            list[#list + 1] = { id = nbId, pos = nbPos, driv = driv, link = link }
+                        end
                     end
                 end
                 table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
@@ -8182,7 +8240,7 @@ M.ke_duel_pick_route = function(rawData)
                         local first = startAdj[ai]
                         local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
                         local fl = flatLen(fdx, fdy)
-                        if fl > 0.5 then
+                        if fl > 0.5 and M._linkAllowsTravel(first.link, sid, first.id) then
                             local ux, uy = fdx / fl, fdy / fl
                             if preStartStraight(adj, sid, first.id, ux, uy) >= 20 then
                                 local pathPts = { startPos, first.pos }
@@ -8203,7 +8261,8 @@ M.ke_duel_pick_route = function(rawData)
                                     local bestNb, bestDot = nil, COS12
                                     for bi = 1, #curAdj do
                                         local nb = curAdj[bi]
-                                        if nb.id ~= prevId then
+                                        if nb.id ~= prevId
+                                            and M._linkAllowsTravel(nb.link, curId, nb.id) then
                                             local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
                                             local vl = flatLen(vx, vy)
                                             if vl > 0.5 then
