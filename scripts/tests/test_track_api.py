@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 from dashboard import app as dashboard
@@ -628,19 +629,32 @@ class CurrentMapFilesTests(unittest.TestCase):
         self.assertTrue(dashboard.write_map_options())
         before = self.current_map_line().split('|')
         sig1 = before[2]
-        # A new active mod changes map_sig.
+        # A new map-affecting mod (zip with levels/) changes map_sig.
         zip_path = os.path.join(self.mods, 'MapMod.zip')
-        with open(zip_path, 'wb') as handle:
-            handle.write(b'zip-v1')
+
+        def write_zip(entries):
+            with zipfile.ZipFile(zip_path, 'w') as archive:
+                for name, content in entries.items():
+                    archive.writestr(name, content)
+
+        write_zip({'levels/mod_map/info.json': '{"name":"Mod Map"}'})
         self.assertTrue(dashboard.write_map_options())
         sig2 = self.current_map_line().split('|')[2]
         self.assertNotEqual(sig1, sig2)
         # Changing the archive content/size changes the signature again.
-        with open(zip_path, 'wb') as handle:
-            handle.write(b'zip-version-2')
+        write_zip({'levels/mod_map/info.json': '{"name":"Mod Map v2","extra":1}'})
         self.assertTrue(dashboard.write_map_options())
         sig3 = self.current_map_line().split('|')[2]
         self.assertNotEqual(sig2, sig3)
+
+        # Ordinary vehicle mods and our own Kunetska archives do not change
+        # map_sig: updating the client HUD must keep the track library visible.
+        with zipfile.ZipFile(os.path.join(self.mods, 'CarMod.zip'), 'w') as archive:
+            archive.writestr('vehicles/carmod/info.json', '{}')
+        with open(os.path.join(self.mods, 'KunetskaEvents.zip'), 'wb') as handle:
+            handle.write(b'new client hud zip')
+        self.assertTrue(dashboard.write_map_options())
+        self.assertEqual(sig3, self.current_map_line().split('|')[2])
 
         # A mod map's fingerprint depends on the map archive hash.
         self.mod_maps = [{
@@ -652,8 +666,7 @@ class CurrentMapFilesTests(unittest.TestCase):
         mod_line = self.current_map_line().split('|')
         self.assertEqual('/levels/mod_map/info.json', mod_line[0])
         self.assertNotEqual(before[1], mod_line[1])
-        with open(zip_path, 'wb') as handle:
-            handle.write(b'zip-version-3')
+        write_zip({'levels/mod_map/info.json': '{"name":"Mod Map v3","extra":2}'})
         self.assertTrue(dashboard.write_map_options())
         changed = self.current_map_line().split('|')
         self.assertNotEqual(mod_line[1], changed[1])
@@ -662,8 +675,8 @@ class CurrentMapFilesTests(unittest.TestCase):
     def test_watch_tick_publishes_mod_changes_and_map_change(self):
         self.assertTrue(dashboard.write_map_options())
         old_sig = self.current_map_line().split('|')[2]
-        with open(os.path.join(self.mods, 'ModA.zip'), 'wb') as handle:
-            handle.write(b'new mod')
+        with zipfile.ZipFile(os.path.join(self.mods, 'ModA.zip'), 'w') as archive:
+            archive.writestr('levels/mod_a/info.json', '{"name":"A"}')
         result = dashboard._track_watch_tick(runtime_dir=self.runtime,
                                              db_path=self.db)
         self.assertIn('published', result)

@@ -114,8 +114,42 @@ def _track_file_sha256(path):
     return value
 
 
+def _track_zip_has_levels(path):
+    """True when a client zip carries map/level files (cached by stat)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    mtime_ns = getattr(st, 'st_mtime_ns', int(st.st_mtime * 1000000000))
+    key = ('levels', os.path.abspath(path), st.st_size, mtime_ns)
+    with _TRACK_MAP_ID_LOCK:
+        cached = _TRACK_MAP_ID_CACHE.get(key)
+    if cached is not None:
+        return bool(cached)
+    value = False
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for name in archive.namelist():
+                if name.lower().startswith('levels/'):
+                    value = True
+                    break
+    except Exception:
+        value = False
+    with _TRACK_MAP_ID_LOCK:
+        if len(_TRACK_MAP_ID_CACHE) > 512:
+            _TRACK_MAP_ID_CACHE.clear()
+        _TRACK_MAP_ID_CACHE[key] = value
+    return value
+
+
 def _track_map_sig():
-    """Fingerprint of active client mods (name, size, mtime)."""
+    """Fingerprint of active map-affecting client mods (levels/ in the zip).
+
+    Client HUD, UI, vehicle, music and winter config zips do not change roads or
+    maps, so updating KunetskaEvents.zip or a car mod must not hide the whole
+    track library. A mod that ships levels/ still changes the signature and
+    isolates old routes on that map.
+    """
     entries = []
     try:
         names = sorted(os.listdir(_dep.MODS_DIR))
@@ -124,7 +158,13 @@ def _track_map_sig():
     for name in names:
         if not name.lower().endswith('.zip'):
             continue
+        # Our own client archives are updated on every release; their files
+        # never add levels/ and must not invalidate cached routes.
+        if name.lower().startswith('kunetska'):
+            continue
         path = os.path.join(_dep.MODS_DIR, name)
+        if not _track_zip_has_levels(path):
+            continue
         try:
             st = os.stat(path)
         except OSError:
@@ -134,7 +174,7 @@ def _track_map_sig():
     if not entries:
         entries = ['<none>']
     return hashlib.sha256(
-        ('ke-mods-v1\0' + '\n'.join(entries)).encode('utf-8')).hexdigest()[:16]
+        ('ke-mapmods-v1\0' + '\n'.join(entries)).encode('utf-8')).hexdigest()[:16]
 
 
 def _track_map_fp(map_path, mod_maps=None):
