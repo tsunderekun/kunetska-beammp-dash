@@ -1148,5 +1148,11 @@
   "Вернутся при увеличении лимита; из базы не удаляются.": "They return when the limit is raised; they are not deleted from the database.",
   "Ручная": "Manual",
   "Свернуть группу": "Collapse group",
-  "Развернуть группу": "Expand group"
+  "Развернуть группу": "Expand group",
+  "Запустить эту трассу": "Start this track",
+  "Трасса выключена": "Track is disabled",
+  "Трасса скрыта лимитом": "Track is hidden by the limit",
+  "Удалить трассу": "Delete track",
+  "Команда запуска трассы отправлена": "Track launch command sent",
+  "Не удалось запустить трассу": "Could not start the track"
 }

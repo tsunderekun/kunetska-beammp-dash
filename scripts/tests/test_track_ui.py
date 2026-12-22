@@ -46,6 +46,12 @@ KEYS = (
     'Грунт',
     'Снег',
     'Удалить трассу?',
+    'Удалить трассу',
+    'Запустить эту трассу',
+    'Трасса выключена',
+    'Трасса скрыта лимитом',
+    'Команда запуска трассы отправлена',
+    'Не удалось запустить трассу',
     'Очистить трассы этой карты?',
     'Очистить все трассы? Это действие нельзя отменить.',
 )
@@ -192,6 +198,53 @@ class TrackUiMarkupTests(unittest.TestCase):
                        'deleteEventTrack', 'purgeEventTracks'):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.html)
+
+    def test_track_run_and_icon_only_actions(self):
+        for marker in (
+                'async function runEventTrack(id, btn)',
+                'window.runEventTrack = runEventTrack',
+                '/api/events/tracks/${id}/run',
+                "evTrackTr('Команда запуска трассы отправлена'), 'success'",
+                "evTrackTr('Не удалось запустить трассу')",
+                'async function deleteEventTrack(id, btn)',
+                "onclick=\"deleteEventTrack(${trackId}, this)\"",
+                "onclick=\"runEventTrack(${trackId}, this)\"",
+                'data-track-action="run"',
+                'data-track-action="delete"',
+                'ev-track-icon-btn ev-track-play',
+                'ev-track-icon-btn ev-track-delete',
+                'aria-label="${escapeHtml(playTitle)}"',
+                'title="${escapeHtml(playTitle)}"',
+                'aria-label="${escapeHtml(delTitle)}"',
+                'title="${escapeHtml(delTitle)}"',
+                "evTrackTr('Запустить эту трассу')",
+                "evTrackTr('Трасса выключена')",
+                "evTrackTr('Трасса скрыта лимитом')",
+                "evTrackTr('Удалить трассу')",
+                'const playDisabled = !t.enabled || t.active === false || !!t.hidden_by_limit;',
+                "${playDisabled ? 'disabled ' : ''}",
+                'playIcon',
+                'deleteIcon',
+                '<svg viewBox="0 0 16 16"',
+                'withBusy(btn, async () => {',
+                "confirm(evTrackTr('Удалить трассу?'))",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.html)
+        css = self.css
+        block = css[css.index('/* Track library'):css.index('/* Calendar tab')]
+        self.assertIn('.ev-track-icon-btn {', block)
+        self.assertIn('.ev-track-icon-btn:hover:not(:disabled)', block)
+        self.assertIn('.ev-track-icon-btn:focus-visible', block)
+        self.assertIn('.ev-track-icon-btn:disabled', block)
+        self.assertIn('width: 26px; height: 26px', block)
+        self.assertIn('border-radius: var(--radius-small)', block)
+
+    def test_track_run_nav_prefers_icon_buttons_only_for_rows(self):
+        # Other panels keep their text buttons for now: only the track row
+        # swaps Delete for an icon while favourite stays an icon too.
+        self.assertNotIn('class="ev-track-delete">Удалить', self.html)
+        self.assertIn('ev-track-fav', self.html)
 
     def test_track_radii_follow_theme_tokens(self):
         block = self.css[self.css.index('/* Track library'):self.css.index('/* Calendar tab')]

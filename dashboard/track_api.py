@@ -447,6 +447,81 @@ def api_events_track_detail(track_id):
     return jsonify({'success': True, 'track': payload})
 
 
+@app.route('/api/events/tracks/<int:track_id>/run', methods=['POST'])
+def api_events_track_run(track_id):
+    denied = _track_operator_denied()
+    if denied:
+        return denied
+    try:
+        db_path = _dep._track_db_path()
+        current = _dep.track_library.get_track(db_path, track_id)
+    except Exception:
+        _dep.app.logger.exception('track lookup failed')
+        return jsonify({'success': False, 'error': 'Track library unavailable'}), 500
+    if not current:
+        return jsonify({'success': False, 'error': 'Track not found'}), 404
+    if not current.get('enabled'):
+        return jsonify({'success': False, 'error': 'Track is disabled',
+                        'code': 'track_disabled'}), 409
+    ctx = _dep._track_current_map_context()
+    if (current.get('map_path') != (ctx.get('map_path') or '')
+            or current.get('map_fp') != (ctx.get('map_fp') or '')
+            or current.get('map_sig') != (ctx.get('map_sig') or '')
+            or current.get('algo_version') != (ctx.get('algo') or '')):
+        return jsonify({'success': False,
+                        'error': 'Track belongs to another map context',
+                        'code': 'track_foreign_context'}), 409
+    fmt = str(current.get('format') or '').lower()
+    if fmt not in _dep.track_library.TRACK_FORMATS:
+        return jsonify({'success': False, 'error': 'Unsupported track format',
+                        'code': 'track_unsupported_format'}), 409
+    try:
+        rows = _dep.track_library.list_tracks(
+            db_path,
+            map_path=ctx.get('map_path') or '',
+            map_fp=ctx.get('map_fp') or '',
+            map_sig=ctx.get('map_sig') or '',
+            algo_version=ctx.get('algo') or '',
+            limit=2000)
+        cfg = _track_settings()
+        selected = _dep.track_library.select_projection_rows(
+            rows, _dep._sanitize_tracks_max(cfg.get('tracks_max')))
+        active_ids = {int(track['id']) for track in selected}
+    except Exception:
+        _dep.app.logger.exception('track projection check failed')
+        return jsonify({'success': False, 'error': 'Track library unavailable'}), 500
+    if track_id not in active_ids:
+        return jsonify({'success': False, 'error': 'Track is hidden by the limit',
+                        'code': 'track_hidden_by_limit'}), 409
+    _track_publish_context(force=True)
+    trk_path = os.path.join(_track_runtime_dir(), 'tracks', f'{track_id}.trk')
+    if not os.path.isfile(trk_path):
+        return jsonify({'success': False, 'error': 'Track projection is unavailable',
+                        'code': 'track_projection_missing'}), 409
+    try:
+        cfg, mod_vehicles = _dep.load_events_pool_config()
+        _dep.write_active_pool_file(cfg, mod_vehicles)
+    except Exception:
+        _dep.app.logger.exception('Failed to prepare active pool for track run')
+        return jsonify({'success': False, 'error': 'Failed to prepare race pool'}), 500
+    rep = '1' if cfg.get('allow_repair') else '0'
+    rad = _dep._safe_int(cfg.get('finish_radius'), 15, 1, 1000)
+    command = f"START_TRACK|{track_id}|{rep}|{rad}|1"
+    response = _dep._queue_events_command(command, track=current)
+    status = (response[1] if isinstance(response, tuple) and len(response) > 1
+              else getattr(response, 'status_code', 200))
+    if status == 200:
+        _track_audit('tracks.run', {
+            'id': track_id,
+            'format': fmt,
+            'surface': current.get('surface') or '',
+            'map_path': current.get('map_path') or '',
+            'name': current.get('name') or '',
+            'command': command,
+        })
+    return response
+
+
 @app.route('/api/events/tracks/<int:track_id>/favorite', methods=['POST'])
 def api_events_track_favorite(track_id):
     denied = _track_operator_denied()

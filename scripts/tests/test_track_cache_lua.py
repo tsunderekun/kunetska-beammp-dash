@@ -120,6 +120,12 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'generate_context_change_start_old_payload',
             'generate_heat_final_no_cache',
             'roll_race_track_empty',
+            'start_track_forces_library_id',
+            'start_track_uses_track_name_and_format',
+            'start_track_unknown_id_no_launch',
+            'start_track_does_not_stick_next_race',
+            'start_track_select_by_id_filters',
+            'start_track_works_in_generate_mode',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

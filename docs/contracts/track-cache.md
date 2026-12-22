@@ -254,11 +254,16 @@ ke_pick_random_start:   <x>|<y>|<z>|<min>|<max>|avoid=x1:y1;x2:y2;...
 | GET | `/api/events/tracks/<id>` | viewer+ | одна трасса с `route`/`checkpoints` |
 | POST | `/api/events/tracks/<id>/favorite` | operator+ | `{favorite: bool}` (или toggle без поля) |
 | POST | `/api/events/tracks/<id>/enabled` | operator+ | `{enabled: bool}` |
+| POST | `/api/events/tracks/<id>/run` | operator+ | принудительно запустить enabled-трассу текущей активной проекции: проверяет контекст карты, формат и лимит, пишет active pool и ставит в очередь `START_TRACK\|<id>\|<rep>\|<rad>\|1`; ответ `{success, queued, command, track}` |
 | DELETE | `/api/events/tracks/<id>` | operator+ | удалить трассу и её `track_seen` |
 | POST | `/api/events/tracks/ingest` | operator+ | ручной ingest `track_pending/` и `track_used.txt` |
 | POST | `/api/events/tracks/purge` | admin | `{scope: "map"\|"all", map?}` — очистка трасс карты/всех |
 
-Мутации пишут аудит (`tracks.favorite`, `tracks.enabled`, `tracks.delete`, `tracks.ingest`, `tracks.purge`) и пересобирают runtime-проекцию. Настройки `tracks_mode`/`tracks_max`/`tracks_dedupe` сохраняются существующим `POST /api/events/pool` (поля необязательные, отсутствующие сохраняют текущее значение) и попадают в `GET /api/events/pool` (топ-уровневые поля) и `settings.txt`. `tracks_max` — лимит на бакет, 10..100, по умолчанию 25; `tracks_dedupe` всегда `true`/`1`. В persisted-конфиг и `settings.txt` пишутся только новые значения `tracks_mode` (`library`/`generate`).
+Мутации пишут аудит (`tracks.favorite`, `tracks.enabled`, `tracks.run`, `tracks.delete`, `tracks.ingest`, `tracks.purge`) и пересобирают runtime-проекцию. `tracks.run` возвращает 404 для неизвестного id и 409 для выключенной трассы, чужого контекста карты, неподдерживаемого формата, скрытой лимитом трассы или отсутствующего серверного мода. Настройки `tracks_mode`/`tracks_max`/`tracks_dedupe` сохраняются существующим `POST /api/events/pool` (поля необязательные, отсутствующие сохраняют текущее значение) и попадают в `GET /api/events/pool` (топ-уровневые поля) и `settings.txt`. `tracks_max` — лимит на бакет, 10..100, по умолчанию 25; `tracks_dedupe` всегда `true`/`1`. В persisted-конфиг и `settings.txt` пишутся только новые значения `tracks_mode` (`library`/`generate`).
+
+### Принудительный запуск конкретной трассы
+
+Панель ставит в `runtime/cmd.txt` команду `START_TRACK|<id>|<rep>|<rad>|<rs>`. Сервер ищет строку ровно с этим `id` в `tracks_index.txt` текущего контекста (`KE_TRACK.rowById`/`selectById`), требует `enabled=1` и валидный `.trk` текущей карты, затем применяет его формат и имя (`state.finish.label`) и запускает заезд как обычный выбор из библиотеки: без ротации недавних и без ограничений `tracks_mode` (в `generate` принудительно выбранная трасса всё равно отправляется клиентам через `ke_track` и отмечается в `track_used.txt`). Для `heat_final` работает обычный сценарий отбора и финала с переиспользованием трассы. Id одноразовый: он сбрасывается при любом исходе и не влияет на следующий обычный старт. Неизвестный, выключенный, чужой или скрытый лимитом id не запускает заезд и даёт сообщение в чат.
 
 ## Что остаётся Lua-агенту
 

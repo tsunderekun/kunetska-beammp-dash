@@ -1148,5 +1148,11 @@
   "Вернутся при увеличении лимита; из базы не удаляются.": "Sie kehren zurück, wenn das Limit erhöht wird; sie werden nicht aus der Datenbank gelöscht.",
   "Ручная": "Manuell",
   "Свернуть группу": "Gruppe einklappen",
-  "Развернуть группу": "Gruppe ausklappen"
+  "Развернуть группу": "Gruppe ausklappen",
+  "Запустить эту трассу": "Diese Strecke starten",
+  "Трасса выключена": "Strecke ist deaktiviert",
+  "Трасса скрыта лимитом": "Strecke durch das Limit ausgeblendet",
+  "Удалить трассу": "Strecke loschen",
+  "Команда запуска трассы отправлена": "Befehl zum Streckenstart gesendet",
+  "Не удалось запустить трассу": "Strecke konnte nicht gestartet werden"
 }

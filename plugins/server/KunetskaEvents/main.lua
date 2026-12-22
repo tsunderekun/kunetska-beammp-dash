@@ -1999,6 +1999,30 @@ function KE_TRACK.loadLibraryTrack(ctx, row)
     return { record = record, parsed = parsed }
 end
 
+function KE_TRACK.rowById(ctx, id)
+    id = tonumber(id)
+    if not id or id <= 0 or id ~= math.floor(id) then return nil end
+    if not ctx or ctx.algo ~= "ke-route-v1" then return nil end
+    local rows = KE_TRACK.parseIndex(ctx)
+    for _, row in ipairs(rows) do
+        if row.id == id then return row end
+    end
+    return nil
+end
+
+-- Forced launch from the dashboard: pick exactly this enabled track of the
+-- current map projection, ignoring recent-rotation and tracks_mode.
+function KE_TRACK.selectById(ctx, id)
+    ctx = ctx or KE_TRACK.currentMap()
+    local row = KE_TRACK.rowById(ctx, id)
+    if not row or not row.enabled then return nil end
+    if row.format ~= "sprint" and row.format ~= "rally" and row.format ~= "ring"
+        and row.format ~= "drag" and row.format ~= "heat_final" then
+        return nil
+    end
+    return KE_TRACK.loadLibraryTrack(ctx, row)
+end
+
 function KE_TRACK.noteUsedId(id)
     id = tonumber(id)
     if not id or id <= 0 then return end
@@ -2397,8 +2421,10 @@ function KE_TRACK.sendNone(playerID, raceId)
 end
 
 function KE_TRACK.sendPrepareTrack(playerID, raceId)
-    -- `generate` mode never sends ke_track (no cached track, no submit context).
-    if (state.tracks_mode or "library") ~= "library" then return end
+    local forced = state.current_track and state.current_track.forced == true
+    -- `generate` mode never sends ke_track except for an explicit dashboard
+    -- pick: that cached track still has to reach clients before ke_prepare.
+    if (state.tracks_mode or "library") ~= "library" and not forced then return end
     local fmt = state.race_format or "sprint"
     if state.mode == "roll" or state.mode == "derby" or fmt == "derby" then
         return
@@ -3676,6 +3702,10 @@ end
 
 local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride)
     loadSettings()
+    -- The forced track id is one-shot: consume it before any early return so
+    -- it can never leak into the next normal race.
+    local forcedId = state.forced_track_id
+    state.forced_track_id = nil
     if duelState.active then
         broadcast(T("Сейчас идёт дуэль 1x1 — дождитесь её окончания.", "A 1x1 duel is running — wait for it to end."))
         return false
@@ -3689,6 +3719,23 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
         return false
+    end
+
+    if forcedId then
+        local ctx = KE_TRACK.currentMap()
+        local selection = ctx and KE_TRACK.selectById(ctx, forcedId) or nil
+        if not selection then
+            broadcast(T("Трасса не найдена в кэше текущей карты — запуск отменён.",
+                "Track not found in the current map cache — launch cancelled."))
+            return false
+        end
+        local fmt = selection.parsed.format
+        selection.record.forced = true
+        local startInfo = KE_TRACK.applySelection(selection, fmt)
+        local started = launchRaceWithStart(allowRepair, nil, startInfo, false,
+            { raceFormat = fmt })
+        if not started then state.pending_library_track = nil end
+        return started
     end
 
     local configuredFormat = formatOverride or state.configured_format or state.race_format or "sprint"
@@ -7803,6 +7850,22 @@ local function processCommandLine(line)
                 sel[tonumber(id)] = true
             end
             state.race_selection = next(sel) and sel or nil
+        end
+    elseif line:match("^START_TRACK|") then
+        local parts = {}
+        for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
+        local id = tonumber(parts[2])
+        if not id or id <= 0 or id ~= math.floor(id) then
+            broadcast(T("Неверный id трассы для запуска.", "Invalid track id for launch."))
+        else
+            local rep, rad, rs = parts[3], parts[4], parts[5]
+            local allowRep = (rep == "1") and true or ((rep == "0") and false or nil)
+            local radNum = tonumber(rad)
+            if radNum and radNum <= 0 then radNum = nil end
+            local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
+            state.forced_track_id = id
+            local started = startRace(allowRep, radNum, useRs)
+            if not started then state.forced_track_id = nil end
         end
     elseif line:match("^START_RACE") then
         local rep, rad, rs = line:match("^START_RACE|([01])|([%d%.]+)|?([01]?)")

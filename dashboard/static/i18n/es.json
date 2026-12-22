@@ -1148,5 +1148,11 @@
   "Вернутся при увеличении лимита; из базы не удаляются.": "Vuelven al aumentar el límite; no se eliminan de la base de datos.",
   "Ручная": "Manual",
   "Свернуть группу": "Contraer grupo",
-  "Развернуть группу": "Expandir grupo"
+  "Развернуть группу": "Expandir grupo",
+  "Запустить эту трассу": "Iniciar esta pista",
+  "Трасса выключена": "Pista desactivada",
+  "Трасса скрыта лимитом": "Pista oculta por el limite",
+  "Удалить трассу": "Eliminar pista",
+  "Команда запуска трассы отправлена": "Comando de inicio de pista enviado",
+  "Не удалось запустить трассу": "No se pudo iniciar la pista"
 }

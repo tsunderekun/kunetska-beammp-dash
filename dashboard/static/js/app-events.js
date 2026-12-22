@@ -870,13 +870,19 @@
       const canOp = evTrackCanOperate();
       const favTitle = evTrackTr('Избранное');
       const manualTitle = evTrackTr('Ручная');
-      const delTitle = evTrackTr('Удалить');
+      const runTitle = evTrackTr('Запустить эту трассу');
+      const runDisabledTitle = evTrackTr('Трасса выключена');
+      const runHiddenTitle = evTrackTr('Трасса скрыта лимитом');
+      const delTitle = evTrackTr('Удалить трассу');
       const hiddenLabel = evTrackTr('Скрыто лимитом:');
       const hiddenHint = evTrackTr('Вернутся при увеличении лимита; из базы не удаляются.');
       const collapseTitle = evTrackTr('Свернуть группу');
       const expandTitle = evTrackTr('Развернуть группу');
+      const playIcon = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M4.5 2.5v11l9-5.5z" fill="currentColor"/></svg>';
+      const deleteIcon = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
       const surfaceFor = t => String((t && t.surface) || 'asphalt').toLowerCase() || 'asphalt';
       const trackRowHtml = t => {
+        const trackId = Number(t.id);
         const fmtKey = EV_TRACK_FORMAT_LABELS[t.format] || t.format || '';
         const fmt = evTrackTr(fmtKey);
         const surfKey = EV_TRACK_SURFACE_LABELS[surfaceFor(t)] || surfaceFor(t);
@@ -885,11 +891,14 @@
         const name = t.name || (fmt + ' · ' + Math.round(length) + ' м');
         const isManual = String(t.source || '') === 'manual';
         const pinned = !!t.favorite || isManual;
+        const playDisabled = !t.enabled || t.active === false || !!t.hidden_by_limit;
+        const playTitle = !t.enabled ? runDisabledTitle
+          : (t.active === false || t.hidden_by_limit) ? runHiddenTitle : runTitle;
         const favButton = canOp
-          ? `<button class="ev-track-fav ${t.favorite ? 'is-on' : ''}" type="button" aria-pressed="${t.favorite ? 'true' : 'false'}" title="${escapeHtml(favTitle)}" onclick="setEventTrackFavorite(${Number(t.id)}, ${t.favorite ? 'false' : 'true'})">${t.favorite ? '★' : '☆'}</button>`
+          ? `<button class="ev-track-fav ${t.favorite ? 'is-on' : ''}" type="button" aria-pressed="${t.favorite ? 'true' : 'false'}" title="${escapeHtml(favTitle)}" onclick="setEventTrackFavorite(${trackId}, ${t.favorite ? 'false' : 'true'})">${t.favorite ? '★' : '☆'}</button>`
           : `<span class="ev-track-fav ${t.favorite ? 'is-on' : ''}" title="${escapeHtml(favTitle)}">${t.favorite ? '★' : '☆'}</span>`;
         const actions = canOp
-          ? `<label class="ev-check ev-track-enabled" title="${escapeHtml(evTrackTr('Вкл'))}"><input type="checkbox" class="custom-check" ${t.enabled ? 'checked' : ''} onchange="setEventTrackEnabled(${Number(t.id)}, this.checked)"><span>${escapeHtml(evTrackTr('Вкл'))}</span></label><button class="btn btn-sm btn-danger-ghost" type="button" onclick="deleteEventTrack(${Number(t.id)})">${escapeHtml(delTitle)}</button>`
+          ? `<label class="ev-check ev-track-enabled" title="${escapeHtml(evTrackTr('Вкл'))}"><input type="checkbox" class="custom-check" ${t.enabled ? 'checked' : ''} onchange="setEventTrackEnabled(${trackId}, this.checked)"><span>${escapeHtml(evTrackTr('Вкл'))}</span></label><button class="ev-track-icon-btn ev-track-play" type="button" data-track-action="run" aria-label="${escapeHtml(playTitle)}" title="${escapeHtml(playTitle)}" ${playDisabled ? 'disabled ' : ''}onclick="runEventTrack(${trackId}, this)">${playIcon}</button><button class="ev-track-icon-btn ev-track-delete" type="button" data-track-action="delete" aria-label="${escapeHtml(delTitle)}" title="${escapeHtml(delTitle)}" onclick="deleteEventTrack(${trackId}, this)">${deleteIcon}</button>`
           : '';
         return `<div class="ev-track-row ${t.enabled ? '' : 'is-disabled'} ${pinned ? 'is-pinned' : ''}" data-track-id="${Number(t.id)}">
           ${favButton}
@@ -1038,15 +1047,31 @@
         fetchEventsTracks(true);
       }
     }
-    async function deleteEventTrack(id) {
+    async function runEventTrack(id, btn) {
+      try {
+        await withBusy(btn, async () => {
+          await api(`/api/events/tracks/${id}/run`, {method: 'POST'});
+          toast(evTrackTr('Команда запуска трассы отправлена'), 'success');
+          await fetchEventsTracks(true);
+          if (typeof fetchEventsStatus === 'function') setTimeout(fetchEventsStatus, 600);
+        });
+      } catch (e) {
+        toast(`${evTrackTr('Не удалось запустить трассу')}: ${e.message}`, 'error');
+      }
+    }
+    window.runEventTrack = runEventTrack;
+    async function deleteEventTrack(id, btn) {
       if (!confirm(evTrackTr('Удалить трассу?'))) return;
       try {
-        await api(`/api/events/tracks/${id}`, {method: 'DELETE'});
-        await fetchEventsTracks(true);
+        await withBusy(btn, async () => {
+          await api(`/api/events/tracks/${id}`, {method: 'DELETE'});
+          await fetchEventsTracks(true);
+        });
       } catch (e) {
         toast(`Не удалось удалить трассу: ${e.message}`, 'error');
       }
     }
+    window.deleteEventTrack = deleteEventTrack;
     async function purgeEventTracks(scope, btn) {
       const message = scope === 'all'
         ? 'Очистить все трассы? Это действие нельзя отменить.'

@@ -1148,5 +1148,11 @@
   "Вернутся при увеличении лимита; из базы не удаляются.": "Elles reviennent lorsque la limite est augmentée ; elles ne sont pas supprimées de la base.",
   "Ручная": "Manuelle",
   "Свернуть группу": "Réduire le groupe",
-  "Развернуть группу": "Développer le groupe"
+  "Развернуть группу": "Développer le groupe",
+  "Запустить эту трассу": "Demarrer ce circuit",
+  "Трасса выключена": "Circuit desactive",
+  "Трасса скрыта лимитом": "Circuit masque par la limite",
+  "Удалить трассу": "Supprimer le circuit",
+  "Команда запуска трассы отправлена": "Commande de lancement du circuit envoyee",
+  "Не удалось запустить трассу": "Impossible de demarrer le circuit"
 }

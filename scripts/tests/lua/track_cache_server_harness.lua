@@ -1251,6 +1251,123 @@ report("roll_race_track_empty",
     and count_events("ke_race_track") >= 1,
   tostring(event_data("ke_race_track")))
 
+-- ---------------------------------------------------------------------------
+-- 10. Forced launch from the dashboard (`START_TRACK|<id>|...`):
+--     exact enabled track id, its format/name, generate mode still ships it,
+--     unknown ids do not start, and the forced id is one-shot.  State lives in
+--     a global table to stay under the chunk's Lua local-variable limit.
+-- ---------------------------------------------------------------------------
+forcedTest = {}
+stop_race()
+write_current_map()
+write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+advance(1)
+ke_onTick()
+forcedTest.ringText = make_track_text({
+  id = 401, format = "ring", surface = "asphalt", name = "Forced ring",
+  route = { { 0, 0, 0 }, { 250, 0, 0 }, { 250, 250, 0 }, { 0, 250, 0 } },
+  finish = { 0, 0, 0 }, start = { 0, 0, 0 },
+})
+forcedTest.normalText = make_track_text({
+  id = 402, format = "sprint", surface = "asphalt", name = "Normal favorite",
+  finish = { 0, 800, 0 }, start = { 0, 0, 0 },
+  route = { { 0, 0, 0 }, { 0, 400, 0 }, { 0, 800, 0 } },
+})
+forcedTest.genText = make_track_text({
+  id = 403, format = "sprint", surface = "asphalt", name = "Generate forced",
+  finish = { 0, 1200, 0 }, start = { 0, 0, 0 },
+  route = { { 0, 0, 0 }, { 0, 600, 0 }, { 0, 1200, 0 } },
+})
+write_track_file(401, forcedTest.ringText)
+write_track_file(402, forcedTest.normalText)
+write_track_file(403, forcedTest.genText)
+write_track_file(404, make_track_text({ id = 404, name = "Disabled forced" }))
+write_track_file(405, make_track_text({
+  id = 405, map_path = "/levels/italy/info.json", name = "Foreign forced",
+}))
+write_index({
+  { id = 401, format = "ring", surface = "asphalt", favorite = false, name = "Forced ring" },
+  { id = 402, format = "sprint", surface = "asphalt", favorite = true, name = "Normal favorite" },
+  { id = 403, format = "sprint", surface = "asphalt", favorite = false, name = "Generate forced" },
+  { id = 404, format = "sprint", surface = "asphalt", enabled = false, name = "Disabled forced" },
+  { id = 405, format = "sprint", surface = "asphalt", favorite = false, name = "Foreign forced" },
+})
+set_world({ 0, 1 })
+set_format("sprint", { random_start = true, mode = "library" })
+events = {}
+os.remove(runtime .. "track_used.txt")
+write_file(runtime .. "cmd.txt", "START_TRACK|401|0|15|1\n")
+advance(1)
+ke_onTick()
+forcedTest.prep = last_prepare_index(0)
+forcedTest.text, forcedTest.header = track_before_prepare(0, forcedTest.prep, state_race_id(), 401, "ring", "asphalt")
+report("start_track_forces_library_id",
+  forcedTest.prep ~= nil and forcedTest.header and tonumber(forcedTest.header[3]) == 401
+    and forcedTest.header[4] == "ring" and forcedTest.text == forcedTest.ringText
+    and read_used() == "401|" .. state_race_id() .. "|" .. tostring(fake_now) .. "\n",
+  tostring(forcedTest.header and forcedTest.header[3]) .. " used=" .. read_used())
+report("start_track_uses_track_name_and_format",
+  track_label_before_prepare(0) == "Forced ring"
+    and state_text():find('"label":"Forced ring"', 1, true) ~= nil
+    and count_events("ke_pick_random_finish") == 0,
+  tostring(track_label_before_prepare(0)) .. " state=" .. state_text())
+stop_race()
+
+events = {}
+write_file(runtime .. "cmd.txt", "START_TRACK|9999|0|15|1\n")
+advance(1)
+ke_onTick()
+forcedTest.unknownMsg = false
+for _, msg in ipairs(sent) do
+  if tostring(msg):find("не найдена", 1, true) then forcedTest.unknownMsg = true end
+end
+report("start_track_unknown_id_no_launch",
+  state_phase() ~= "countdown" and state_phase() ~= "racing"
+    and (last_prepare_index(0) or 0) == 0 and count_events("ke_track") == 0
+    and forcedTest.unknownMsg,
+  "phase=" .. state_phase() .. " track=" .. tostring(count_events("ke_track")))
+
+events = {}
+os.remove(runtime .. "track_used.txt")
+start_race()
+forcedTest.prep = last_prepare_index(0)
+forcedTest.text, forcedTest.header = track_before_prepare(0, forcedTest.prep, state_race_id(), 402, "sprint", "asphalt")
+report("start_track_does_not_stick_next_race",
+  forcedTest.prep ~= nil and forcedTest.header and tonumber(forcedTest.header[3]) == 402
+    and forcedTest.text == forcedTest.normalText
+    and read_used() == "402|" .. state_race_id() .. "|" .. tostring(fake_now) .. "\n",
+  tostring(forcedTest.header and forcedTest.header[3]) .. " used=" .. read_used())
+stop_race()
+
+forcedTest.ctx = KE_TRACK.currentMap()
+forcedTest.rows = {
+  disabled = KE_TRACK.selectById(forcedTest.ctx, 404),
+  foreign = KE_TRACK.selectById(forcedTest.ctx, 405),
+  missing = KE_TRACK.selectById(forcedTest.ctx, 9999),
+  disabledRow = KE_TRACK.rowById(forcedTest.ctx, 404),
+}
+report("start_track_select_by_id_filters",
+  forcedTest.rows.disabled == nil and forcedTest.rows.foreign == nil
+    and forcedTest.rows.missing == nil and forcedTest.rows.disabledRow ~= nil
+    and forcedTest.rows.disabledRow.enabled == false,
+  tostring(forcedTest.rows.disabled) .. "/" .. tostring(forcedTest.rows.foreign)
+    .. "/" .. tostring(forcedTest.rows.missing))
+
+set_format("sprint", { random_start = true, mode = "generate" })
+events = {}
+os.remove(runtime .. "track_used.txt")
+write_file(runtime .. "cmd.txt", "START_TRACK|403|0|15|1\n")
+advance(1)
+ke_onTick()
+forcedTest.prep = last_prepare_index(0)
+forcedTest.text, forcedTest.header = track_before_prepare(0, forcedTest.prep, state_race_id(), 403, "sprint", "asphalt")
+report("start_track_works_in_generate_mode",
+  forcedTest.prep ~= nil and forcedTest.header and tonumber(forcedTest.header[3]) == 403
+    and forcedTest.header[4] == "sprint" and forcedTest.text == forcedTest.genText
+    and track_label_before_prepare(0) == "Generate forced",
+  tostring(forcedTest.header and forcedTest.header[3]) .. " label=" .. tostring(track_label_before_prepare(0)))
+stop_race()
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

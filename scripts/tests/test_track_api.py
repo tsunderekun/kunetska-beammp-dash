@@ -823,5 +823,162 @@ class TrackPoolConfigTests(TrackApiBase):
             self.assertIn('tracks_dedupe=1\n', settings_text)
 
 
+class TrackRunEndpointTests(TrackApiBase):
+    def prepare_run_environment(self, mod_installed=True):
+        mods_dir = os.path.join(self.root, 'server_mods')
+        os.makedirs(mods_dir, exist_ok=True)
+        if mod_installed:
+            plugin_dir = os.path.join(mods_dir, 'KunetskaEvents')
+            os.makedirs(plugin_dir, exist_ok=True)
+            with open(os.path.join(plugin_dir, 'main.lua'), 'w',
+                      encoding='utf-8') as handle:
+                handle.write('-- test plugin\n')
+        self.cmd_path = os.path.join(self.root, 'cmd.txt')
+        self.active_pool = os.path.join(self.root, 'active_pool.txt')
+        cfg = dashboard._build_events_pool_config([])[0]
+        cfg['allow_repair'] = True
+        cfg['repair_mode'] = 'allow'
+        cfg['finish_radius'] = 18
+        self.run_cfg = cfg
+        patches = [
+            mock.patch.object(dashboard, 'SERVER_MODS_DIR', mods_dir),
+            mock.patch.object(dashboard, 'EVENTS_CMD_PATH', self.cmd_path),
+            mock.patch.object(dashboard, 'EVENTS_ACTIVE_POOL_PATH',
+                              self.active_pool),
+            mock.patch.object(dashboard, 'load_events_pool_config',
+                              side_effect=lambda: (dict(self.run_cfg), [])),
+            mock.patch.object(
+                dashboard, 'build_active_pool_entries',
+                return_value=(['pickup|Gavril D-Series|base'],
+                              {'active_count': 1})),
+            mock.patch.object(dashboard, 'write_vehicle_classes',
+                              return_value=True),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _audit_tracks_run(self):
+        return [call for call in self.audit.call_args_list
+                if len(call.args) > 1 and call.args[1] == 'tracks.run']
+
+    def test_run_rbac_and_command_pool_projection_audit(self):
+        self.prepare_run_environment()
+        for name in ('_queue_events_command', 'load_events_pool_config',
+                     'write_active_pool_file'):
+            self.assertTrue(callable(getattr(dashboard, name, None)), name)
+        track_id = tl.add_track(
+            self.db, make_track(straight_points(500), name='Run target'))['id']
+
+        viewer = self.login('viewer1')
+        self.audit.reset_mock()
+        denied = viewer.post('/api/events/tracks/%d/run' % track_id)
+        self.assertEqual(403, denied.status_code)
+        self.assertFalse(os.path.exists(self.cmd_path))
+        self.assertEqual([], self._audit_tracks_run())
+
+        operator = self.login('operator1')
+        missing = operator.post('/api/events/tracks/99999/run')
+        self.assertEqual(404, missing.status_code)
+        response = operator.post('/api/events/tracks/%d/run' % track_id)
+        self.assertEqual(200, response.status_code, response.get_json())
+        payload = response.get_json()
+        command = 'START_TRACK|%d|1|18|1' % track_id
+        self.assertTrue(payload['success'])
+        self.assertTrue(payload['queued'])
+        self.assertEqual(command, payload['command'])
+        self.assertEqual(track_id, payload['track']['id'])
+        self.assertEqual('Run target', payload['track']['name'])
+        self.assertEqual('sprint', payload['track']['format'])
+        with open(self.cmd_path, encoding='utf-8') as handle:
+            self.assertEqual(command + '\n', handle.read())
+        with open(self.active_pool, encoding='utf-8') as handle:
+            self.assertIn('pickup|Gavril D-Series|base\n', handle.read())
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('finish_radius=18\n', handle.read())
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.runtime, 'tracks', '%d.trk' % track_id)))
+        with open(os.path.join(self.runtime, 'tracks_index.txt'),
+                  encoding='utf-8') as handle:
+            self.assertIn('T|%d|sprint|asphalt|' % track_id, handle.read())
+        runs = self._audit_tracks_run()
+        self.assertEqual(1, len(runs))
+        detail = runs[0].args[2]
+        self.assertEqual(track_id, detail['id'])
+        self.assertEqual(command, detail['command'])
+        self.assertEqual('sprint', detail['format'])
+
+        # Admin is allowed too; repair/radius come from the active pool config.
+        self.run_cfg['allow_repair'] = False
+        self.run_cfg['repair_mode'] = 'disq'
+        self.run_cfg['finish_radius'] = 15
+        admin = self.login('admin1')
+        second = admin.post('/api/events/tracks/%d/run' % track_id)
+        self.assertEqual(200, second.status_code, second.get_json())
+        second_cmd = 'START_TRACK|%d|0|15|1' % track_id
+        self.assertEqual(second_cmd, second.get_json()['command'])
+        with open(self.cmd_path, encoding='utf-8') as handle:
+            self.assertEqual(command + '\n' + second_cmd + '\n', handle.read())
+        self.assertEqual(2, len(self._audit_tracks_run()))
+
+    def test_run_rejects_disabled_foreign_hidden_and_unsupported(self):
+        self.prepare_run_environment()
+        operator = self.login('operator1')
+        self.audit.reset_mock()
+
+        disabled = tl.add_track(
+            self.db, make_track(straight_points(500), name='Disabled'))['id']
+        tl.set_track_flags(self.db, disabled, enabled=False)
+        response = operator.post('/api/events/tracks/%d/run' % disabled)
+        self.assertEqual(409, response.status_code, response.get_json())
+        self.assertEqual('track_disabled', response.get_json()['code'])
+
+        foreign = tl.add_track(self.db, make_track(
+            straight_points(500), map_path=OTHER_MAP, name='Foreign'))['id']
+        response = operator.post('/api/events/tracks/%d/run' % foreign)
+        self.assertEqual(409, response.status_code, response.get_json())
+        self.assertEqual('track_foreign_context', response.get_json()['code'])
+
+        unsupported = tl.add_track(self.db, make_track(
+            straight_points(700), name='Bad format'), dedupe=False)['id']
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE tracks SET format='derby' WHERE id=?",
+                     (unsupported,))
+        conn.commit()
+        conn.close()
+        response = operator.post('/api/events/tracks/%d/run' % unsupported)
+        self.assertEqual(409, response.status_code, response.get_json())
+        self.assertEqual('track_unsupported_format',
+                         response.get_json()['code'])
+
+        self.set_pool(tracks_mode='library', tracks_max=10,
+                      tracks_dedupe=True)
+        ids = []
+        for index in range(11):
+            result = tl.add_track(self.db, make_track(
+                straight_points(500 + index * 120), race_id='h%d' % index,
+                name='Hidden %d' % index), dedupe=False)
+            ids.append(result['id'])
+        response = operator.post('/api/events/tracks/%d/run' % ids[-1])
+        self.assertEqual(409, response.status_code, response.get_json())
+        self.assertEqual('track_hidden_by_limit',
+                         response.get_json()['code'])
+        self.assertFalse(os.path.exists(self.cmd_path))
+        self.assertEqual([], self._audit_tracks_run())
+
+    def test_run_missing_mod_is_409_without_command_or_audit(self):
+        self.prepare_run_environment(mod_installed=False)
+        track_id = tl.add_track(
+            self.db, make_track(straight_points(500), name='No mod'))['id']
+        operator = self.login('operator1')
+        self.audit.reset_mock()
+        response = operator.post('/api/events/tracks/%d/run' % track_id)
+        self.assertEqual(409, response.status_code, response.get_json())
+        self.assertEqual('mod_missing', response.get_json()['code'])
+        self.assertIn('не установлен', response.get_json()['error'])
+        self.assertFalse(os.path.exists(self.cmd_path))
+        self.assertEqual([], self._audit_tracks_run())
+
+
 if __name__ == '__main__':
     unittest.main()

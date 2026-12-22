@@ -34,6 +34,8 @@ The server remembers the last 4 chosen ids and does not repeat them in `library`
 
 The cached track name goes into `state.finish.label`, then into `race_start` and `race_end` (the `track` field) and into the HUD: the server sends `ke_race_track` before `ke_prepare` (start, late join, recovery, `heat_final` final), on player join and on `ke_race_format_request`, and sends an empty string for duels and the roulette to clear the previous name. The HUD shows it in the intro, as a header chip and in the results table.
 
+In the dashboard "Track library" a specific track can be started with the Play button: `POST /api/events/tracks/<id>/run` (operator+) checks enabled, the current map context, a supported format and that the track is part of the active projection (not hidden by the limit), republishes the projection, writes the active pool and queues `START_TRACK|<id>|<rep>|<rad>|1`. The server takes exactly that id through `KE_TRACK.selectById` (no rotation or recent list; works in `generate` too), applies the track format and name, and sends `ke_track` and `ke_race_track`. An unknown, disabled or foreign id does not start a race; the id is one-shot and does not affect the next start. Details: [contracts/track-cache.md](../contracts/track-cache.md).
+
 ## Race formats
 
 The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.
