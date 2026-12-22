@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import bundle_index
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
@@ -329,8 +330,7 @@ class FairnessPoolApiTests(unittest.TestCase):
 
 class FairnessTemplateTests(unittest.TestCase):
     def test_template_has_fairness_controls_and_winter_controls(self):
-        with open(INDEX_HTML, encoding='utf-8') as handle:
-            html = handle.read()
+        html = bundle_index()
         for element_id in (
                 'ev-cut-mode', 'ev-cut-penalty', 'ev-cut-limit',
                 'ev-drag-mode', 'ev-drag-penalty', 'ev-drag-limit',

@@ -5,6 +5,8 @@ import os
 import re
 import unittest
 
+from scripts.dashboard_assets import bundle_index
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
@@ -18,7 +20,7 @@ def read(path):
 
 class ThemeLayoutFixTests(unittest.TestCase):
     def setUp(self):
-        self.index = read(INDEX)
+        self.index = bundle_index()
         self.p0 = read(P0_CSS)
         self.tokens = read(TOKENS)
 

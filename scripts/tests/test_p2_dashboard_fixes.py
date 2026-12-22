@@ -13,6 +13,7 @@ from flask import Flask
 
 from dashboard import app as dashboard
 from dashboard import p0_backend as backend
+from scripts.dashboard_assets import bundle_index, inline_script as _asset_inline_script
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
@@ -26,12 +27,12 @@ def read(path):
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 class ReadyPhaseUiTests(unittest.TestCase):
     def setUp(self):
-        self.html = read(INDEX_HTML)
+        self.html = bundle_index()
         self.script = inline_script(self.html)
 
     def test_phase_dictionaries_and_styles_include_ready(self):

@@ -167,6 +167,8 @@ Viewer получает только чтение. Оператор ведёт �
 
 Палитра, кнопки, бейджи, метры и формы собраны в `dashboard/static/css/tokens.css`. Новые элементы лучше делать на этих токенах, чтобы панель не расползалась по цветам. Скругления карточек, строк и бейджей берутся из переменных `--radius-panel`, `--radius-card`, `--radius-chip` и `--radius-small`: в полных темах блок «Библиотека трасс» скругляется вместе с остальными карточками, в Graphite и цветовых схемах остаётся прямым, а в BeamNG Legacy — почти прямым (0–2 px).
 
+Разметка панели остаётся в `dashboard/templates/index.html`, там же только маленький inline-bootstrap с ролью из Jinja. Стили вынесены в `dashboard/static/css/app.css`, а логика — в classic-скрипты `dashboard/static/js/app-core.js`, `app-status.js`, `app-mods.js`, `app-logs.js`, `app-events.js`, `app-mobile.js` и `app-system.js`. Они подключаются по порядку в конце `body` и делят общую глобальную область видимости; `tokens.css`, `p0.css`, `i18n.js`, `p0.js` и опциональный `audio.js` остаются отдельными файлами.
+
 ## Смотри также
 
 - [Установка и авторизация](installation.md)

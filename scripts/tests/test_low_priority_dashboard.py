@@ -7,6 +7,11 @@ import unittest
 from unittest import mock
 
 from dashboard import notify
+from scripts.dashboard_assets import (
+    bundle_index,
+    inline_script as _asset_inline_script,
+    inline_style,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
@@ -26,7 +31,7 @@ def read(path):
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 def hex_luminance(value):
@@ -226,8 +231,9 @@ class ExternalResourcesAndLoginTests(unittest.TestCase):
             self.assertNotRegex(text, r'<link[^>]+href=["\']https?://')
             self.assertNotRegex(text, r'<script[^>]+src=["\']https?://')
             self.assertNotRegex(text, r'@import\s+(?:url\()?["\']?https?://')
-        self.assertIn('--font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;', index_html)
-        self.assertIn('--mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;', index_html)
+        index_style = inline_style(index_html)
+        self.assertIn('--font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;', index_style)
+        self.assertIn('--mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;', index_style)
         self.assertIn('--font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;', login_html)
         self.assertIn('--mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;', login_html)
         css_dir = os.path.join(ROOT, 'dashboard', 'static', 'css')
@@ -273,7 +279,7 @@ class ProductionWsgiTests(unittest.TestCase):
 
 class TemplateEscapingTests(unittest.TestCase):
     def test_mtime_and_size_cells_are_escaped(self):
-        html = read(INDEX_HTML)
+        html = bundle_index()
         for marker in ('${escapeHtml(m.mtime)}', '${escapeHtml(item.size_str)}', '${escapeHtml(p.size_str)}'):
             self.assertIn(marker, html)
         for raw in ('${m.mtime}', '${p.size_str}', '<td style="color: #a1a1aa;">${item.size_str}</td>'):

@@ -168,6 +168,8 @@ The sidebar has a RU/EN switch. It translates only the navigation and the page t
 
 The palette, buttons, badges, meters and forms live in `dashboard/static/css/tokens.css`. New elements should use these tokens so the dashboard does not drift in color. Card, row and badge corners use `--radius-panel`, `--radius-card`, `--radius-chip` and `--radius-small`: the Track library card is rounded in the full themes, square in Graphite and the colour schemes, and nearly square (0–2 px) in BeamNG Legacy.
 
+The panel markup stays in `dashboard/templates/index.html`, with only a small inline bootstrap for the Jinja role value. Styles live in `dashboard/static/css/app.css`, and the logic is split into classic scripts: `dashboard/static/js/app-core.js`, `app-status.js`, `app-mods.js`, `app-logs.js`, `app-events.js`, `app-mobile.js` and `app-system.js`. They load in order at the end of `body` and share the global scope; `tokens.css`, `p0.css`, `i18n.js`, `p0.js` and the optional `audio.js` stay separate files.
+
 ## See also
 
 - [Installation and authorization](installation.md)

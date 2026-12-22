@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from scripts.dashboard_assets import bundle_index, inline_script as _asset_inline_script
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js')
@@ -20,7 +22,7 @@ def read(path):
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 class ReadyCheckDefaultTests(unittest.TestCase):
@@ -74,11 +76,14 @@ class I18nCoverageTests(unittest.TestCase):
         en = self._load('en.json')
         ru = self._load('ru.json')
         self.assertEqual(set(en), set(ru))
-        for path in (P0_JS, INDEX_HTML):
-            text = read(path)
+        sources = (
+            ('p0.js', read(P0_JS)),
+            ('index-app.js', inline_script(read(INDEX_HTML))),
+        )
+        for name, text in sources:
             for match in re.finditer(r"p0(?:Preset)?T\(\s*(['\"])((?:\\.|(?!\1).)*)\1", text):
                 key = match.group(2)
-                with self.subTest(path=os.path.basename(path), key=key):
+                with self.subTest(path=name, key=key):
                     self.assertIn(key, en)
                     self.assertIn(key, ru)
                     self.assertTrue(str(en[key]).strip())
@@ -89,7 +94,7 @@ class I18nCoverageTests(unittest.TestCase):
         for key in ('Удалить BeamMP ID из списка?', 'Файл плагина'):
             self.assertIn(key, en)
             self.assertEqual(key, ru[key])
-        html = read(INDEX_HTML)
+        html = bundle_index()
         self.assertNotIn('fun-spheres-text', html)
 
 
@@ -119,7 +124,7 @@ class PresetDescriptionTests(unittest.TestCase):
 
 class ModalAndA11yTests(unittest.TestCase):
     def test_modal_overlay_above_mobile_sidebar(self):
-        html = read(INDEX_HTML)
+        html = bundle_index()
         modal = re.search(r'\.modal-overlay\s*\{([^}]*)\}', html)
         self.assertIsNotNone(modal)
         z = re.search(r'z-index:\s*(\d+)', modal.group(1))

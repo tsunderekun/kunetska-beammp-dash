@@ -20,6 +20,13 @@ from pathlib import Path
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import (
+    app_script_files,
+    bootstrap_script,
+    bundle_index,
+    inline_script,
+    read_asset,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
@@ -311,7 +318,7 @@ class BrandLogoApiTests(unittest.TestCase):
 class BrandLogoUiAndCssTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.index = read(INDEX_HTML)
+        cls.index = bundle_index()
         cls.login = read(LOGIN_HTML)
         cls.tokens = read(TOKENS_CSS)
         cls.p0 = read(P0_CSS)
@@ -368,10 +375,15 @@ class BrandLogoUiAndCssTests(unittest.TestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('node is required')
-        index_script = self.index.split('<script>', 1)[1].split('</script>', 1)[0]
-        login_script = self.login.split('<script>', 1)[1].split('</script>', 1)[0]
+        raw_index = read(INDEX_HTML)
+        sources = {
+            'index-bootstrap.js': bootstrap_script(raw_index),
+            'login.js': inline_script(self.login),
+        }
+        for name in app_script_files(raw_index):
+            sources[Path(name).name] = read_asset(name)
         with tempfile.TemporaryDirectory() as tmp:
-            for name, source in (('index.js', index_script), ('login.js', login_script)):
+            for name, source in sources.items():
                 path = os.path.join(tmp, name)
                 Path(path).write_text(source, encoding='utf-8')
                 result = subprocess.run([node, '--check', path], capture_output=True, text=True)

@@ -79,10 +79,12 @@
 - `dashboard/audio_module.py` — опциональный модуль музыки: Blueprint `/api/audio/*`, регистрация `AudioStore`, сборка `KunetskaMusic.zip`; выключается `KUNETSKA_AUDIO=0` или отсутствием файла.
 - `dashboard/audio_store.py` — локальная аудио-библиотека, манифест и сборка `KunetskaMusic.zip`.
 - `dashboard/prometheus.py` — `GET /metrics` в текстовом формате Prometheus, только агрегаты.
-- `dashboard/templates/index.html` — панель.
+- `dashboard/templates/index.html` — разметка панели и маленький inline-bootstrap роли (`DASHBOARD_ROLE`).
 - `dashboard/templates/login.html` — вход.
 - `dashboard/static/css/tokens.css` — палитра и компоненты.
+- `dashboard/static/css/app.css` — стили панели, вынесенные из `index.html`.
 - `dashboard/static/js/p0.js` — вкладки «История» и «Система».
+- `dashboard/static/js/app-core.js`, `app-status.js`, `app-mods.js`, `app-logs.js`, `app-events.js`, `app-mobile.js`, `app-system.js` — логика панели; classic-скрипты подключаются по порядку в конце `index.html`.
 - `dashboard/static/js/audio.js` — опциональная карточка «Музыка заездов»; скрывается, если `/api/audio/tracks` отвечает 404.
 - `docs/contracts/p0.md` — интерфейсы P0.
 - `plugins/server/KunetskaEvents/main.lua` — серверный мод.
@@ -96,7 +98,7 @@
 - `deploy/install_beammp_server.sh` — установка BeamMP с нуля.
 - `scripts/verify_ui.py` — Playwright UI/a11y аудит.
 - `scripts/check_lua_limits.py` — лимиты LuaJIT и тесты.
-- `scripts/graphify_route_edges.py` — пост-проход к графу graphify: матчит URL из `index.html`/`p0.js` с `@app.route` в `app.py` и дорисовывает рёбра `calls` (JS-функция → Flask-обработчик). `graphify-out/` в `.gitignore`. Запускать после сборки графа и после `graphify --update`: `python scripts/graphify_route_edges.py`.
+- `scripts/graphify_route_edges.py` — пост-проход к графу graphify: матчит URL из `index.html`, `app-*.js` и `p0.js` с `@app.route` в `app.py` и дорисовывает рёбра `calls` (JS-функция → Flask-обработчик). `graphify-out/` в `.gitignore`. Запускать после сборки графа и после `graphify --update`: `python scripts/graphify_route_edges.py`.
 - `docs/` — документация. `docs/roadmap.md` — приоритеты.
 
 ## Проверки перед коммитом
@@ -104,7 +106,7 @@
 - Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
 - Серверные гейты без игры: `python -m unittest scripts.tests.test_server_guard_lua -v` — allowlist, роли, троттлинг, ранний финиш. Нужен `lupa` с Lua 5.3/5.4, иначе тест скипается.
 - Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py dashboard/audio_module.py`.
-- JS из `index.html` и `app.vue`: извлечь скрипт и прогнать `node --check`.
+- JS: `node --check` для bootstrap из `index.html`, каждого `dashboard/static/js/app-*.js`, `p0.js`, `i18n.js`, `audio.js` и скрипта `app.vue`. Тесты читают внешние ассеты через `scripts/dashboard_assets.py`.
 - JSON: `app.json`, `kunetska.json`, `keyboard_kunetska.diff`.
 - Ссылки в README и `docs/`: проверить, что локальные пути существуют.
 - `git diff --check` перед коммитом.

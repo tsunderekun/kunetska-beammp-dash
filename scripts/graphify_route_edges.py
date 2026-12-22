@@ -6,8 +6,9 @@ in a decorator (``@app.route('/api/logs')``). Without these edges the whole
 panel UI hangs off the graph as weakly connected islands.
 
 This post-pass reads ``graphify-out/graph.json``, matches URL literals in
-``dashboard/templates/index.html`` and ``dashboard/static/js/p0.js`` against the
-routes parsed from ``dashboard/app.py`` and adds one ``calls`` edge per
+``dashboard/templates/index.html``, ``dashboard/static/js/app-*.js`` and
+``dashboard/static/js/p0.js`` against the routes parsed from
+``dashboard/app.py`` and adds one ``calls`` edge per
 (JS function, Flask handler) pair, then rebuilds communities, the report and
 the HTML view.
 
@@ -33,6 +34,9 @@ APP_PY = ROOT / 'dashboard' / 'app.py'
 JS_FILES = (
     'dashboard/templates/index.html',
     'dashboard/static/js/p0.js',
+) + tuple(
+    'dashboard/static/js/%s' % path.name
+    for path in sorted((ROOT / 'dashboard' / 'static' / 'js').glob('app-*.js'))
 )
 
 ROUTE_RE = re.compile(r"@app\.route\(\s*['\"]([^'\"]+)['\"]")

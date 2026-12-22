@@ -10,6 +10,7 @@ from unittest import mock
 from flask import Flask
 
 from dashboard import p0_backend as backend
+from scripts.dashboard_assets import bundle_index
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
@@ -247,7 +248,7 @@ class RaceStartUiTests(unittest.TestCase):
         self.assertIn('window.applyRacePresetFormConfig(data.config)', body)
         self.assertNotIn('startRacePresetAction', body)
         self.assertNotIn('/api/p0/race-now', body)
-        html = read(INDEX_HTML)
+        html = bundle_index()
         self.assertNotIn('startRacePresetAction', html)
         start = html.index('function applyRacePresetFormConfig(cfg)')
         end = html.index('window.applyRacePresetFormConfig = applyRacePresetFormConfig;', start)

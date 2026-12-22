@@ -1,0 +1,802 @@
+    // ================= LIVE LOG RENDERING =================
+    // Incremental renderer: appends only new lines, keeps existing nodes intact so
+    // text selection survives polling, and caps the node count by trimming the top.
+    const logRenderState = new WeakMap();
+    let logQuery = '';
+
+    function logLineClass(line) {
+      let cls = 'log-line';
+      if (line.includes('[INFO]')) cls += ' log-info';
+      else if (line.includes('[LUA]')) cls += ' log-lua';
+      else if (line.includes('[CHAT]')) cls += ' log-chat';
+      else if (line.includes('[WARN]')) cls += ' log-warn';
+      else if (line.includes('[ERROR]')) cls += ' log-err';
+      return cls;
+    }
+
+    function appendLogLines(term, lines, maxNodes) {
+      if (!term) return;
+      const nextLines = Array.isArray(lines) ? lines.map(v => String(v)) : [];
+      const state = logRenderState.get(term) || { lines: [] };
+      const prevLines = state.lines;
+      const beforeTop = term.scrollTop;
+      const autoEl = document.getElementById('autoScroll');
+      const shouldStick = term.id === 'statusLogPreview' || !!(autoEl && autoEl.checked);
+
+      if (nextLines.length === 0) {
+        if (term.childElementCount > 0) term.textContent = '';
+        logRenderState.set(term, { lines: [] });
+        return;
+      }
+
+      // Find how much of the previous rolling window is still the start of the
+      // new window. Everything after that overlap is genuinely new.
+      let overlap = -1;
+      if (prevLines.length === 0 || term.childElementCount === 0) {
+        overlap = 0;
+      } else {
+        const maxK = Math.min(prevLines.length, nextLines.length);
+        for (let k = maxK; k >= 1 && overlap < 0; k--) {
+          let matches = true;
+          for (let i = 0; i < k; i++) {
+            if (prevLines[prevLines.length - k + i] !== nextLines[i]) {
+              matches = false;
+              break;
+            }
+          }
+          if (matches) overlap = k;
+        }
+      }
+
+      const needsRebuild = overlap <= 0
+        || (nextLines.length < prevLines.length && overlap === nextLines.length);
+      if (needsRebuild) {
+        term.textContent = '';
+        overlap = 0;
+      }
+
+      if (overlap < nextLines.length) {
+        const frag = document.createDocumentFragment();
+        for (let i = overlap; i < nextLines.length; i++) {
+          const row = document.createElement('div');
+          row.className = logLineClass(nextLines[i]);
+          row.textContent = nextLines[i];
+          frag.appendChild(row);
+        }
+        term.appendChild(frag);
+      }
+
+      let removedHeight = 0;
+      const cap = Math.max(1, Number(maxNodes) || 320);
+      while (term.childElementCount > cap && term.firstElementChild) {
+        removedHeight += term.firstElementChild.offsetHeight;
+        term.removeChild(term.firstElementChild);
+      }
+
+      if (shouldStick) {
+        term.scrollTop = term.scrollHeight;
+      } else if (needsRebuild) {
+        // Content was replaced wholesale; keep approximately the same pixel offset.
+        term.scrollTop = Math.min(beforeTop, term.scrollHeight);
+      } else if (removedHeight > 0) {
+        term.scrollTop = Math.max(0, beforeTop - removedHeight);
+      }
+
+      logRenderState.set(term, { lines: nextLines });
+
+      if (term.id === 'terminalLog' && logQuery) applyLogFilter(term);
+    }
+
+    function applyLogFilter(term) {
+      if (!term) return;
+      const q = logQuery.trim().toLowerCase();
+      const rows = Array.from(term.querySelectorAll('.log-line'));
+      const windowRows = rows.slice(-LOG_SEARCH_LINES);
+      const windowSet = new Set(windowRows);
+      let matches = 0;
+      rows.forEach(row => {
+        if (!windowSet.has(row)) {
+          row.hidden = !!q;
+          return;
+        }
+        const hit = !q || row.textContent.toLowerCase().includes(q);
+        row.hidden = !hit;
+        if (q && hit) matches += 1;
+      });
+      updateLogSearchStatus(q, matches, windowRows.length);
+    }
+
+    function updateLogSearchStatus(query, matches, scanned) {
+      const status = document.getElementById('logSearchStatus');
+      const reset = document.getElementById('logSearchReset');
+      if (!status) return;
+      status.classList.toggle('is-match', !!query && matches > 0);
+      status.classList.toggle('is-empty', !!query && matches === 0);
+      if (!query) {
+        status.textContent = `сканируются последние ${LOG_SEARCH_LINES} строк`;
+      } else if (matches > 0) {
+        status.textContent = `Найдено: ${matches} из ${scanned} строк`;
+      } else {
+        status.textContent = `Ничего не найдено среди последних ${scanned} строк`;
+      }
+      if (reset) reset.hidden = !query;
+    }
+
+    function onLogSearchInput(value) {
+      logQuery = value || '';
+      applyLogFilter(document.getElementById('terminalLog'));
+    }
+
+    function resetLogSearch() {
+      logQuery = '';
+      const input = document.getElementById('logSearch');
+      if (input) input.value = '';
+      applyLogFilter(document.getElementById('terminalLog'));
+      if (input) input.focus();
+    }
+
+    function setLogState(term, kind, text) {
+      if (!term) return;
+      let state = term.querySelector('.log-state');
+      if (!text) {
+        if (state) state.remove();
+        return;
+      }
+      if (!state) {
+        term.textContent = '';
+        state = document.createElement('div');
+        state.className = 'log-state';
+        term.appendChild(state);
+      }
+      state.dataset.kind = kind || 'info';
+      state.textContent = text;
+    }
+
+    function setLogLive(badgeId, textId, state) {
+      const badge = document.getElementById(badgeId);
+      const text = document.getElementById(textId);
+      const isError = state === 'error';
+      const isPaused = state === 'paused';
+      if (badge) {
+        badge.classList.toggle('is-paused', isPaused);
+        badge.classList.toggle('is-error', isError);
+      }
+      if (text) text.textContent = isError ? 'НЕТ СВЯЗИ' : isPaused ? 'ПАУЗА' : 'LIVE';
+    }
+
+    function setLogUpdated(elId) {
+      const el = document.getElementById(elId);
+      if (el) {
+        el.textContent = 'обновлено в ' + new Date().toLocaleTimeString('ru-RU', {
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+      }
+    }
+
+    // ================= STATUS LOGS & CHAT =================
+    async function fetchStatusLogs() {
+      try {
+        const d = await api('/api/logs?lines=20');
+        appendLogLines(document.getElementById('statusLogPreview'), (d.lines || []).slice(-14), 30);
+        setLogLive('statusLogState', 'statusLogStateText', 'live');
+        setLogUpdated('statusLogUpdated');
+      } catch (e) {
+        setLogLive('statusLogState', 'statusLogStateText', 'error');
+        console.error(e);
+      }
+    }
+
+    function chatClock() {
+      return new Date().toLocaleTimeString('ru-RU', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+    }
+
+    // Server.log chat line looks like:
+    //   [10/12/2026 12:34:56] (1) "Nick" [CHAT] (1) <Nick> hello
+    //   [10/12/2026 12:34:56] [CHAT] <Server> (to everyone) hello
+    // Keep the parser tolerant: older servers and skins write slightly different
+    // context prefixes, but the payload is always after [CHAT].
+    function parseChatLine(line) {
+      const raw = String(line || '');
+      const mark = raw.indexOf('[CHAT]');
+      if (mark === -1) return null;
+      const prefix = raw.slice(0, mark);
+      const rest = raw.slice(mark + 6).trim();
+      if (!rest) return null;
+
+      const timeMatch = prefix.match(/\b(\d{2}:\d{2}:\d{2})\b/);
+      const time = timeMatch ? timeMatch[1] : '';
+      let author = '';
+      let text = rest;
+      let system = false;
+      let pid = '';
+      let match;
+
+      if ((match = rest.match(/^\((\d+)\)\s*<([^>]*)>\s*([\s\S]*)$/))) {
+        pid = match[1];
+        author = match[2].trim();
+        text = match[3].trim();
+      } else if ((match = rest.match(/^\((\d+)\)\s*"([^"]*)"\s*([\s\S]*)$/))) {
+        pid = match[1];
+        author = match[2].trim();
+        text = match[3].trim();
+      } else if ((match = rest.match(/^<([^>]*)>\s*(?:\(([^)]*)\))?\s*([\s\S]*)$/))) {
+        author = match[1].trim();
+        text = (match[3] || '').trim();
+        system = true;
+      } else if ((match = rest.match(/^\[([^\]]+)\]\s*:?\s*([\s\S]*)$/))) {
+        author = match[1].trim();
+        text = match[2].trim();
+      } else if ((match = rest.match(/^([^:<>]{1,48}):\s*([\s\S]*)$/))) {
+        author = match[1].trim();
+        text = match[2].trim();
+      }
+
+      if (!text) return null;
+      if (!author) {
+        author = 'Сервер';
+        system = true;
+      }
+      if (/^(server|сервер|system|система|кунецка)$/i.test(author)) {
+        author = 'Сервер';
+        system = true;
+      }
+      return { author, text, time, system, own: false, pid };
+    }
+
+    function matchPendingChat(entry) {
+      if (!entry || !entry.system) return;
+      const now = Date.now();
+      for (let i = chatSent.length - 1; i >= 0; i--) {
+        const pending = chatSent[i];
+        if (pending.text === entry.text && now - pending.at < 120000) {
+          entry.own = true;
+          chatSent.splice(i, 1);
+          return;
+        }
+      }
+    }
+
+    function chatItemNode(entry, pending) {
+      const item = document.createElement('div');
+      item.className = 'chat-item'
+        + (entry.system ? ' is-system' : '')
+        + (entry.own ? ' is-own' : '')
+        + (pending ? ' is-pending' : '');
+
+      const meta = document.createElement('div');
+      meta.className = 'chat-item-meta';
+
+      const author = document.createElement('span');
+      author.className = 'chat-author';
+      author.textContent = entry.own ? 'Вы' : entry.author;
+      meta.appendChild(author);
+
+      if (entry.system || entry.own) {
+        const badge = document.createElement('span');
+        badge.className = 'chat-badge';
+        badge.textContent = entry.own ? 'с панели' : 'система';
+        meta.appendChild(badge);
+      }
+
+      if (entry.time) {
+        const time = document.createElement('span');
+        time.className = 'chat-time';
+        time.textContent = entry.time;
+        meta.appendChild(time);
+      }
+      item.appendChild(meta);
+
+      const text = document.createElement('div');
+      text.className = 'chat-text';
+      text.textContent = entry.text;
+      item.appendChild(text);
+      return item;
+    }
+
+    function updateChatNewButton() {
+      const feed = document.getElementById('chatFeed');
+      const btn = document.getElementById('chatNewBtn');
+      if (!feed || !btn) return;
+      const away = feed.dataset.empty !== '1'
+        && feed.scrollHeight - feed.scrollTop - feed.clientHeight > 48;
+      btn.hidden = !away;
+    }
+
+    function scrollChatToBottom() {
+      const feed = document.getElementById('chatFeed');
+      if (!feed) return;
+      feed.scrollTop = feed.scrollHeight;
+      const btn = document.getElementById('chatNewBtn');
+      if (btn) btn.hidden = true;
+    }
+
+    function renderChatFeed() {
+      const feed = document.getElementById('chatFeed');
+      if (!feed) return;
+
+      const sig = JSON.stringify({
+        incoming: chatIncoming.map(e => [e.time, e.author, e.text, e.own, e.system]),
+        sent: chatSent.map(e => [e.time, e.text, e.at]),
+        error: chatFeedError
+      });
+      if (feed.dataset.renderSig === sig) return;
+      feed.dataset.renderSig = sig;
+
+      const entries = chatIncoming.concat(chatSent.map(e => ({
+        author: 'Сервер', text: e.text, time: e.time, system: true, own: true
+      })));
+      const isFirst = feed.dataset.rendered !== '1';
+      const beforeScroll = feed.scrollTop;
+      const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 48;
+
+      feed.textContent = '';
+      if (entries.length) {
+        const frag = document.createDocumentFragment();
+        chatIncoming.forEach(entry => frag.appendChild(chatItemNode(entry, false)));
+        if (chatSent.length) {
+          const divider = document.createElement('div');
+          divider.className = 'chat-divider';
+          divider.textContent = 'Отправлено с панели';
+          frag.appendChild(divider);
+          chatSent.forEach(entry => frag.appendChild(chatItemNode(entry, true)));
+        }
+        feed.appendChild(frag);
+        feed.dataset.empty = '0';
+      } else {
+        feed.dataset.empty = '1';
+        feed.dataset.emptyText = window.ki18n ? window.ki18n.t(chatFeedError
+          ? 'Нет связи с server.log. Панель повторит попытку автоматически.'
+          : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.')
+          : (chatFeedError ? 'Нет связи с server.log. Панель повторит попытку автоматически.' : 'В server.log пока нет сообщений чата. Напишите первое сообщение слева.');
+      }
+
+      if (isFirst || chatForceScroll || nearBottom) {
+        feed.scrollTop = feed.scrollHeight;
+      } else {
+        feed.scrollTop = Math.min(beforeScroll, Math.max(0, feed.scrollHeight - feed.clientHeight));
+      }
+      chatForceScroll = false;
+      feed.dataset.rendered = '1';
+      updateChatNewButton();
+
+      const meta = document.getElementById('chatFeedMeta');
+      const retry = document.getElementById('chatRetryBtn');
+      if (retry) retry.hidden = !chatFeedError;
+      if (meta) {
+        if (chatFeedError) {
+          meta.textContent = `нет связи с server.log${chatFeedErrorAt ? ' · попытка в ' + chatFeedErrorAt : ''}`;
+        } else if (entries.length) {
+          meta.textContent = `сообщений: ${entries.length} · последние из server.log`;
+        } else {
+          meta.textContent = 'server.log · сообщений чата нет';
+        }
+      }
+    }
+
+    async function fetchChatFeed() {
+      if (chatFeedInFlight) return;
+      chatFeedInFlight = true;
+      try {
+        const d = await api('/api/logs?lines=200');
+        const parsed = (d.lines || [])
+          .map(parseChatLine)
+          .filter(Boolean);
+        parsed.forEach(matchPendingChat);
+        chatIncoming = parsed.slice(-60);
+        chatFeedError = false;
+        chatFeedErrorAt = '';
+        renderChatFeed();
+      } catch (e) {
+        chatFeedError = true;
+        chatFeedErrorAt = chatClock();
+        renderChatFeed();
+        // Keep the last good feed on screen while the server is unreachable.
+      } finally {
+        chatFeedInFlight = false;
+      }
+    }
+
+    async function sendChatMessage() {
+      const inp = document.getElementById('chatInput');
+      // Newlines/control chars would allow a second server command; keep the
+      // payload on one line and within the backend limit.
+      const msg = String(inp.value || '')
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      if (!msg) return;
+      if (msg.length > 500) {
+        toast('Сообщение длиннее 500 символов — сократите его', 'warning');
+        return;
+      }
+      try {
+        await api('/api/chat', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({message: msg})
+        });
+        chatSent.push({text: msg, time: chatClock(), at: Date.now()});
+        if (chatSent.length > 50) chatSent.shift();
+        chatForceScroll = true;
+        renderChatFeed();
+        toast('Сообщение отправлено в чат', 'success');
+        inp.value = '';
+      } catch (e) {
+        toast(`Ошибка отправки: ${e.message}`, 'error');
+      }
+    }
+
+    const chatFeedScrollEl = document.getElementById('chatFeed');
+    if (chatFeedScrollEl) chatFeedScrollEl.addEventListener('scroll', updateChatNewButton, {passive: true});
+
+    function sendQuickChat(msg) {
+      document.getElementById('chatInput').value = msg;
+      sendChatMessage();
+    }
+
+    // Full console and log stream.
+    let logsInFlight = false;
+    let logsPaused = false;
+    const consoleHistory = [];
+    let consoleHistoryIndex = 0;
+    let consoleHistoryDraft = '';
+
+    function updateLogModeUi() {
+      const auto = document.getElementById('autoScroll');
+      const label = document.getElementById('autoScrollLabel');
+      const hint = document.getElementById('logModeHint');
+      if (auto) auto.disabled = logsPaused;
+      if (label) label.classList.toggle('is-disabled', logsPaused);
+      if (hint) hint.textContent = logsPaused ? 'пауза: обновление остановлено' : 'только в LIVE';
+    }
+
+    function toggleLogPause(btn) {
+      logsPaused = !logsPaused;
+      if (btn) btn.textContent = logsPaused ? 'Продолжить' : 'Пауза';
+      setLogLive('logStateBadge', 'logStateText', logsPaused ? 'paused' : 'live');
+      updateLogModeUi();
+      if (!logsPaused) fetchLogs();
+    }
+
+    async function fetchLogs() {
+      if (logsPaused || logsInFlight) return;
+      logsInFlight = true;
+      const term = document.getElementById('terminalLog');
+      try {
+        const d = await api('/api/logs?lines=150');
+        const lines = d.lines || [];
+        setLogState(term, '', '');
+        appendLogLines(term, lines, 320);
+        if (lines.length === 0) {
+          setLogState(term, 'empty', 'В server.log пока нет строк. Лог появится, когда сервер начнёт писать вывод.');
+        }
+        if (logQuery) applyLogFilter(term);
+        setLogLive('logStateBadge', 'logStateText', 'live');
+        setLogUpdated('logUpdatedAt');
+      } catch (e) {
+        setLogLive('logStateBadge', 'logStateText', 'error');
+        if (term && !term.querySelector('.log-line')) {
+          setLogState(term, 'error', 'Нет связи с server.log. Проверьте, что сервер запущен и файл лога доступен.');
+        }
+        console.error(e);
+      } finally {
+        logsInFlight = false;
+      }
+    }
+
+    setInterval(() => {
+      if (!pageVisible()) return;
+      if (document.getElementById('pane-logs').classList.contains('active')) fetchLogs();
+      if (document.getElementById('pane-status').classList.contains('active')) fetchStatusLogs();
+      if (document.getElementById('pane-chat').classList.contains('active')) fetchChatFeed();
+    }, 2500);
+
+    function echoConsoleCommand(cmd) {
+      const term = document.getElementById('terminalLog');
+      if (!term) return;
+      setLogState(term, '', '');
+      const row = document.createElement('div');
+      row.className = 'log-line log-cmd';
+      row.textContent = '› ' + cmd;
+      term.appendChild(row);
+      while (term.childElementCount > 320 && term.firstElementChild) {
+        term.removeChild(term.firstElementChild);
+      }
+      term.scrollTop = term.scrollHeight;
+      if (logQuery) applyLogFilter(term);
+    }
+
+    function recallConsoleHistory(direction) {
+      const inp = document.getElementById('consoleCmdInput');
+      if (!inp || !consoleHistory.length) return;
+      if (consoleHistoryIndex === consoleHistory.length) {
+        consoleHistoryDraft = inp.value;
+      }
+      consoleHistoryIndex = Math.min(
+        consoleHistory.length,
+        Math.max(0, consoleHistoryIndex + direction)
+      );
+      inp.value = consoleHistoryIndex === consoleHistory.length
+        ? consoleHistoryDraft
+        : consoleHistory[consoleHistoryIndex];
+      const end = inp.value.length;
+      inp.setSelectionRange(end, end);
+    }
+
+    function onConsoleKeydown(event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        sendConsoleCmd();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        recallConsoleHistory(-1);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        recallConsoleHistory(1);
+      }
+    }
+
+    async function sendConsoleCmd() {
+      const inp = document.getElementById('consoleCmdInput');
+      const cmd = inp.value.trim();
+      if (!cmd) return;
+      try {
+        await api('/api/console', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({command: cmd})
+        });
+        if (!consoleHistory.length || consoleHistory[consoleHistory.length - 1] !== cmd) {
+          consoleHistory.push(cmd);
+          if (consoleHistory.length > 50) consoleHistory.shift();
+        }
+        consoleHistoryIndex = consoleHistory.length;
+        consoleHistoryDraft = '';
+        echoConsoleCommand(cmd);
+        toast(`Команда "${cmd}" отправлена`, 'info');
+        inp.value = '';
+        setTimeout(fetchLogs, 500);
+      } catch (e) {
+        toast(`Ошибка отправки команды: ${e.message}`, 'error');
+      }
+    }
+
+    async function confirmRestart(message) {
+      let count = 'неизвестно';
+      try {
+        const status = await api('/api/status');
+        if (Number.isFinite(Number(status.players))) count = String(status.players);
+      } catch (_) {}
+      return confirm(`${message}\n\nСервер перезапустится после 30-секундного отсчёта, игроки отключатся. Отменить можно в панели. Сейчас игроков: ${count}.`);
+    }
+
+    // Destructive confirmations use a real dialog so Cancel can hold focus.
+    let destructiveConfirmResolve = null;
+    let destructiveConfirmReturnFocus = null;
+
+    function confirmDestructive(title, text, okLabel) {
+      const modal = document.getElementById('destructiveConfirmModal');
+      if (!modal) return Promise.resolve(false);
+      if (destructiveConfirmResolve) {
+        const previous = destructiveConfirmResolve;
+        destructiveConfirmResolve = null;
+        previous(false);
+      }
+      const titleEl = document.getElementById('destructive-confirm-title');
+      const textEl = document.getElementById('destructive-confirm-text');
+      const ok = document.getElementById('destructive-confirm-ok');
+      const cancel = document.getElementById('destructive-confirm-cancel');
+      if (titleEl) titleEl.textContent = title || 'Подтверждение';
+      if (textEl) textEl.textContent = text || '';
+      if (ok) ok.textContent = okLabel || 'Удалить';
+      destructiveConfirmReturnFocus = document.activeElement;
+      modal.style.display = 'flex';
+      // Safe default: Cancel keeps focus; delete needs a deliberate move.
+      if (cancel) cancel.focus();
+      else if (ok) ok.focus();
+      return new Promise(resolve => { destructiveConfirmResolve = resolve; });
+    }
+
+    function closeDestructiveConfirm(result) {
+      const modal = document.getElementById('destructiveConfirmModal');
+      if (modal) modal.style.display = 'none';
+      const returnTo = destructiveConfirmReturnFocus;
+      destructiveConfirmReturnFocus = null;
+      if (returnTo && document.contains(returnTo) && typeof returnTo.focus === 'function') {
+        returnTo.focus();
+      }
+      const resolve = destructiveConfirmResolve;
+      destructiveConfirmResolve = null;
+      if (resolve) resolve(!!result);
+    }
+
+    async function confirmDeletion(options) {
+      let text = options.text || '';
+      if (options.restart) {
+        let count = 'неизвестно';
+        try {
+          const status = await api('/api/status');
+          if (Number.isFinite(Number(status.players))) count = String(status.players);
+        } catch (_) {}
+        text += `\n\nСервер перезапустится после 30-секундного отсчёта — отменить можно в панели. Игроки отключатся. Сейчас игроков: ${count}.`;
+      }
+      return confirmDestructive(options.title, text, options.okLabel);
+    }
+
+    function trapDestructiveConfirmFocus(event) {
+      const modal = document.getElementById('destructiveConfirmModal');
+      if (!modal) return;
+      const focusable = Array.from(modal.querySelectorAll(
+        'button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+      )).filter(el => el.getClientRects().length > 0);
+      if (!focusable.length) {
+        if (!modal.contains(document.activeElement) && typeof modal.focus === 'function') {
+          event.preventDefault();
+          modal.focus();
+        }
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!active || !modal.contains(active) || active === modal) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    // Config
+    let configLoaded = null;
+    let configLoadError = '';
+    let configSecretShown = false;
+    let configSecretSource = '';
+    const configMask = '********';
+    function maskConfig(content) {
+      return content.replace(/^(\s*AuthKey\s*=\s*)(["'])([^\r\n]*?)\2/gm, (line, prefix, quote) => prefix + quote + configMask + quote);
+    }
+    function configActual() {
+      const value = document.getElementById('configTextarea').value;
+      if (configSecretShown || configLoaded === null) return value;
+      const original = configSecretSource.match(/^\s*AuthKey\s*=\s*(["'])([^\r\n]*?)\1/gm) || [];
+      let i = 0;
+      return value.replace(/^(\s*AuthKey\s*=\s*)(["'])\*{8}\2/gm, match => original[i++] || match);
+    }
+    function updateConfigDirty() {
+      const dirtyEl = document.getElementById('configDirty');
+      const saveBtn = document.getElementById('configSaveBtn');
+      const cancelBtn = document.getElementById('configCancelBtn');
+      const loaded = configLoaded !== null;
+      const dirty = loaded && configActual() !== configLoaded;
+      if (dirtyEl) {
+        dirtyEl.textContent = !loaded
+          ? (configLoadError ? 'Конфигурация не загружена. Нажмите «Повторить».' : 'Загрузка конфигурации…')
+          : (dirty ? 'Есть несохранённые изменения' : 'Нет изменений');
+      }
+      if (saveBtn) {
+        saveBtn.disabled = !loaded || !dirty;
+        saveBtn.title = !loaded
+          ? 'Конфигурация ещё не загружена'
+          : (dirty ? 'Сохранить файл и перезагрузить сервер' : 'Нет изменений для сохранения');
+      }
+      if (cancelBtn) cancelBtn.disabled = !loaded || !dirty;
+    }
+    function cancelConfigEdits() {
+      if (configLoaded === null) return;
+      configSecretSource = configLoaded;
+      document.getElementById('configTextarea').value = configSecretShown ? configLoaded : maskConfig(configLoaded);
+      updateConfigDirty();
+    }
+    function toggleConfigSecret() {
+      if (configLoaded === null) return;
+      const value = configActual();
+      configSecretSource = value;
+      configSecretShown = !configSecretShown;
+      document.getElementById('configTextarea').value = configSecretShown ? value : maskConfig(value);
+      document.getElementById('configSecretToggle').textContent = configSecretShown ? 'Скрыть AuthKey' : 'Показать AuthKey';
+      updateConfigDirty();
+    }
+    async function fetchConfig(force) {
+      if (!force && configLoaded !== null) return;
+      const area = document.getElementById('configTextarea');
+      if (!area) return;
+      const errBox = document.getElementById('configLoadError');
+      const errText = document.getElementById('configLoadErrorText');
+      const retryBtn = document.getElementById('configRetryBtn');
+      const secretBtn = document.getElementById('configSecretToggle');
+      const cancelBtn = document.getElementById('configCancelBtn');
+      const saveBtn = document.getElementById('configSaveBtn');
+      const dirtyEl = document.getElementById('configDirty');
+      configLoadError = '';
+      if (errBox) errBox.hidden = true;
+      area.disabled = true;
+      area.setAttribute('aria-busy', 'true');
+      if (secretBtn) secretBtn.disabled = true;
+      if (cancelBtn) cancelBtn.disabled = true;
+      if (saveBtn) saveBtn.disabled = true;
+      if (retryBtn) retryBtn.disabled = true;
+      if (dirtyEl) dirtyEl.textContent = 'Загрузка конфигурации…';
+      try {
+        const d = await api('/api/config');
+        configLoaded = d.content;
+        area.disabled = false;
+        area.removeAttribute('aria-busy');
+        if (secretBtn) secretBtn.disabled = false;
+        cancelConfigEdits();
+      } catch (e) {
+        configLoadError = e.message || 'неизвестная ошибка';
+        area.removeAttribute('aria-busy');
+        if (errBox) errBox.hidden = false;
+        if (errText) errText.textContent = `Не удалось загрузить конфигурацию: ${configLoadError}`;
+        updateConfigDirty();
+      } finally {
+        if (retryBtn) retryBtn.disabled = false;
+      }
+    }
+
+    async function saveConfig(btn) {
+      if (configLoaded === null) {
+        toast('Конфигурация ещё не загружена — сохранение недоступно', 'error');
+        return;
+      }
+      const content = configActual();
+      if (content === configLoaded) {
+        toast('Нет изменений для сохранения', 'info');
+        return;
+      }
+      if (restartCountdownActive()) {
+        toast('Идёт отсчёт перезапуска. Дождитесь его или отмените в баннере.', 'warning');
+        return;
+      }
+      if (!await confirmRestart('Сохранить конфигурацию и перезагрузить сервер?')) return;
+      await withBusy(btn, async () => {
+        toast('Сохранение конфигурации...', 'info');
+        try {
+          const d = await api('/api/config', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({content, restart: true}),
+            timeout: 30000
+          });
+          configLoaded = content;
+          configSecretSource = content;
+          if (d && d.restart) restartCountdownApply(d.restart);
+          toast('Конфигурация сохранена. Отсчёт перезапуска: 30 секунд.', 'success');
+        } catch (e) {
+          if (e && e.data && e.data.code === 'restart_scheduled') {
+            restartCountdownSync();
+            toast('Перезапуск уже запланирован — конфигурация не сохранена.', 'warning');
+            return;
+          }
+          toast(`Ошибка сохранения: ${e.message}`, 'error');
+        }
+      });
+      // withBusy restores the pre-save disabled state; re-apply the real one.
+      updateConfigDirty();
+    }
+
+    function escapeHtml(text) {
+      return String(text ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+    function escapeJs(text) {
+      // Safe inside an HTML attribute that contains a JS string literal.
+      return JSON.stringify(String(text ?? ''))
+        .slice(1, -1)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+    }
+

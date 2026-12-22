@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import inline_script as _asset_inline_script
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
@@ -36,7 +37,7 @@ def read_text(path):
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 class RepairSettingsSanitizerTests(unittest.TestCase):

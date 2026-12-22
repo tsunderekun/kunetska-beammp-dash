@@ -13,6 +13,7 @@ from flask import Flask
 
 from dashboard import app as dashboard
 from dashboard import p0_backend as backend
+from scripts.dashboard_assets import bundle_index
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'ring_server_harness.lua'
@@ -153,7 +154,7 @@ class RingDashboardConstantsTests(unittest.TestCase):
         self.assertEqual(4, dashboard._sanitize_ring_laps('4'))
 
     def test_ui_markup_and_locales(self):
-        html = INDEX_HTML.read_text(encoding='utf-8')
+        html = bundle_index()
         self.assertIn('<option value="ring">Кольцо</option>', html)
         self.assertEqual(2, html.count('<option value="ring">Кольцо</option>'))
         self.assertIn('id="ev-ring-laps"', html)

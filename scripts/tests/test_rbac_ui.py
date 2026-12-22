@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import inline_style
 
 ROLES = {'admin1': 'admin', 'operator1': 'operator', 'viewer1': 'viewer'}
 
@@ -52,7 +53,7 @@ class RoleUiTests(unittest.TestCase):
                 self.assertIn('data-dashboard-role="%s"' % role, html)
                 # The CSS rule that hides [data-admin-only] for non-admins.
                 self.assertIn('body:not([data-dashboard-role="admin"]) [data-admin-only]',
-                              html)
+                              inline_style(html))
 
     def test_admin_only_sections_are_marked(self):
         html = self._render('admin')

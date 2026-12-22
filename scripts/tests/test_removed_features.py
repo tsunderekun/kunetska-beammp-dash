@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import bundle_index
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
@@ -20,6 +21,7 @@ APP_PY = ROOT / 'dashboard' / 'app.py'
 P0_JS = ROOT / 'dashboard' / 'static' / 'js' / 'p0.js'
 P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
 TOKENS_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'tokens.css'
+APP_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'app.css'
 I18N_DIR = ROOT / 'dashboard' / 'static' / 'i18n'
 SERVER = ROOT / 'plugins' / 'server' / 'KunetskaEvents' / 'main.lua'
 MODULES = ROOT / 'plugins' / 'server' / 'KunetskaEvents' / 'modules.json'
@@ -126,7 +128,7 @@ class RemovedClientFeatureTests(unittest.TestCase):
 
 class RemovedDashboardFeatureTests(unittest.TestCase):
     def test_dashboard_template_has_no_fun_tab_or_potato_controls(self):
-        html = read(INDEX_HTML)
+        html = bundle_index()
         for marker in (
             'nav-tab-fun', 'nav-fun-badge', 'data-tab="fun"',
             "switchNavTab('fun')", 'pane-fun', 'nav.fun', 'fetchFunStatus',
@@ -157,13 +159,13 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, app_py)
         self.assertNotIn('/api/fun', read(P0_JS))
-        for css_path in (P0_CSS, TOKENS_CSS):
+        for css_path in (P0_CSS, TOKENS_CSS, APP_CSS):
             css = read(css_path)
             self.assertNotIn('.fun-', css)
             self.assertNotIn('#pane-fun', css)
 
     def test_dashboard_bot_racer_removed(self):
-        html = read(INDEX_HTML)
+        html = bundle_index()
         for marker in (
             'ev-bot-', 'ev-bot-hint', 'ev-bot-start-btn', 'ev-bot-stop-btn',
             'bot_start', 'bot_stop', 'BOT_START', 'BOT_STOP',
@@ -233,8 +235,8 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
         for marker in ('/api/p0/race-now', 'p0_race_now', 'race.now'):
             with self.subTest(file='p0_backend.py', marker=marker):
                 self.assertNotIn(marker, backend_src)
-        for name, path in (('index.html', INDEX_HTML), ('p0.js', P0_JS)):
-            text = read(path)
+        for name, path in (('index.html', None), ('p0.js', P0_JS)):
+            text = bundle_index() if path is None else read(path)
             for marker in ('p0-race-now-note', 'race-now', 'p0RaceNowById',
                            'preset-run', 'На сервере'):
                 with self.subTest(file=name, marker=marker):
@@ -305,7 +307,7 @@ class RemovedRadarFeatureTests(unittest.TestCase):
 
     def test_dashboard_has_no_radar_ui_or_api(self):
         app_py = read(APP_PY)
-        html = read(INDEX_HTML)
+        html = bundle_index()
         for name, text in (
             ('app.py', app_py), ('index.html', html),
             ('p0.js', read(P0_JS)), ('p0.css', read(P0_CSS)),
@@ -412,7 +414,7 @@ class LegacyCompatibilityRemovalTests(unittest.TestCase):
         self.server = read(SERVER)
         self.client = read(CLIENT)
         self.app_py = read(APP_PY)
-        self.html = read(INDEX_HTML)
+        self.html = bundle_index()
         self.p0_js = read(P0_JS)
 
     def test_server_legacy_commands_and_short_payloads_are_gone(self):

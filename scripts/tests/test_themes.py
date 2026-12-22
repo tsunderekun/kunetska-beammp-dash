@@ -11,6 +11,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.dashboard_assets import (
+    app_script_files,
+    bootstrap_script,
+    bundle_index,
+    inline_script,
+    inline_style as _asset_inline_style,
+    read_asset,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
 LOGIN_HTML = ROOT / 'dashboard' / 'templates' / 'login.html'
@@ -46,7 +55,7 @@ def read(path):
 
 
 def inline_style(html):
-    return html.split('<style>', 1)[1].split('</style>', 1)[0]
+    return _asset_inline_style(html)
 
 
 def head_html(html):
@@ -208,7 +217,7 @@ def effective_surface(tokens, theme, surface_name):
 class ThemeStructureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.index = read(INDEX_HTML)
+        cls.index = bundle_index()
         cls.login = read(LOGIN_HTML)
         cls.tokens = read(TOKENS_CSS)
         cls.p0 = read(P0_CSS)
@@ -482,7 +491,7 @@ class ThemeStructureTests(unittest.TestCase):
 class ThemeBootAndSelectorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.index = read(INDEX_HTML)
+        cls.index = bundle_index()
         cls.login = read(LOGIN_HTML)
         cls.index_head = head_html(cls.index)
         cls.login_head = head_html(cls.login)
@@ -630,11 +639,13 @@ class ThemeScriptSyntaxTests(unittest.TestCase):
         login_boot = login_boot[:login_boot.index('</script>')]
         sources = {
             'index-boot.js': boot,
-            'index-inline.js': index.split('<script>', 1)[1].split('</script>', 1)[0],
+            'index-bootstrap.js': bootstrap_script(index),
             'login-boot.js': login_boot,
-            'login-inline.js': login.split('<script>', 1)[1].split('</script>', 1)[0],
+            'login-inline.js': inline_script(login),
             'p0.js': read(P0_JS),
         }
+        for name in app_script_files(index):
+            sources[Path(name).name] = read_asset(name)
         with tempfile.TemporaryDirectory(prefix='ke-themes-') as tmp:
             for name, source in sources.items():
                 with self.subTest(file=name):

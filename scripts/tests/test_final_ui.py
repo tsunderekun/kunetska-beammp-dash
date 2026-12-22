@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.dashboard_assets import bundle_index
+
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
 VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
@@ -30,7 +32,7 @@ def extract_js_function(source, name):
 class DestructiveConfirmFocusTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = INDEX_HTML.read_text(encoding='utf-8')
+        cls.html = bundle_index()
         cls.script = cls.html.split('<script>', 1)[1].split('</script>', 1)[0]
         cls.trap = extract_js_function(cls.script, 'trapDestructiveConfirmFocus')
 
@@ -201,7 +203,7 @@ class ScriptSyntaxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.vue = VUE.read_text(encoding='utf-8')
-        cls.html = INDEX_HTML.read_text(encoding='utf-8')
+        cls.html = bundle_index()
         cls.vue_script = cls.vue.split('<script setup>', 1)[1].split('</script>', 1)[0]
         cls.html_script = cls.html.split('<script>', 1)[1].split('</script>', 1)[0]
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import bundle_index
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
@@ -32,7 +33,7 @@ FORBIDDEN_UI_VALUES = (
 
 class AutoFinishUiTests(unittest.TestCase):
     def setUp(self):
-        self.html = INDEX_HTML.read_text(encoding='utf-8')
+        self.html = bundle_index()
         self.p0 = P0_JS.read_text(encoding='utf-8')
 
     def test_manual_finish_and_start_controls_are_removed(self):

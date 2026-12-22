@@ -3,6 +3,8 @@ import json
 import unittest
 from pathlib import Path
 
+from scripts.dashboard_assets import bundle_index
+
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
 P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
@@ -52,7 +54,7 @@ KEYS = (
 class TrackUiMarkupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = INDEX_HTML.read_text(encoding='utf-8')
+        cls.html = bundle_index()
         cls.css = P0_CSS.read_text(encoding='utf-8')
 
     def test_tracks_section_and_controls(self):

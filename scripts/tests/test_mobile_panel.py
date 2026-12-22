@@ -11,6 +11,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.dashboard_assets import (
+    app_script_files,
+    bootstrap_script,
+    inline_script as _asset_inline_script,
+    inline_style as _asset_inline_style,
+    read_asset,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
 P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
@@ -34,11 +42,11 @@ def read(path):
 
 
 def inline_style(html):
-    return html.split('<style>', 1)[1].split('</style>', 1)[0]
+    return _asset_inline_style(html)
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 def media_blocks(css, width):
@@ -145,7 +153,7 @@ class QuickNavStyleTests(unittest.TestCase):
         block = self.mobile[self.mobile.index('.mobile-quicknav {'):]
         block = block[:block.index('}')]
         z_index = int(re.search(r'z-index:\s*(\d+)', block).group(1))
-        scrim_z = int(re.search(r'\.sidebar-scrim\s*\{[^}]*z-index:\s*(\d+)', self.html, re.S).group(1))
+        scrim_z = int(re.search(r'\.sidebar-scrim\s*\{[^}]*z-index:\s*(\d+)', self.style, re.S).group(1))
         self.assertLess(z_index, scrim_z)
         self.assertIn('body.drawer-open .mobile-quicknav { visibility: hidden; }', self.mobile)
 
@@ -280,7 +288,7 @@ class MobileScreenCssTests(unittest.TestCase):
         self.assertIn('#destructiveConfirmModal .modal-card { max-width: calc(100vw - 24px) !important; }', self.mobile)
         self.assertIn('#pluginEditorModal #modalFileSelect { width: 100% !important; }', self.mobile)
         self.assertIn('#pluginEditorModal #modalEditorContent {', self.mobile)
-        self.assertRegex(self.html, r'\.modal-body\s*\{[^}]*overflow-y:\s*auto;')
+        self.assertRegex(self.style, r'\.modal-body\s*\{[^}]*overflow-y:\s*auto;')
 
     def test_toasts_and_restart_banner_sit_above_quick_nav(self):
         self.assertRegex(
@@ -327,7 +335,9 @@ class MobileAssetIntegrityTests(unittest.TestCase):
         if not node:
             self.skipTest('node is required')
         html = read(INDEX_HTML)
-        sources = {'p0.js': read(P0_JS), 'index-inline.js': inline_script(html)}
+        sources = {'p0.js': read(P0_JS), 'index-bootstrap.js': bootstrap_script(html)}
+        for name in app_script_files(html):
+            sources[Path(name).name] = read_asset(name)
         with tempfile.TemporaryDirectory(prefix='ke-mobile-') as tmp:
             for name, source in sources.items():
                 with self.subTest(file=name):

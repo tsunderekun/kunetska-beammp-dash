@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from dashboard import p0_backend as backend
+from scripts.dashboard_assets import bundle_index
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'heat_final_harness.lua'
@@ -111,7 +112,7 @@ class HeatFinalDashboardTests(unittest.TestCase):
         self.assertIn("'heat_final'", match.group(1))
 
     def test_dashboard_exposes_heat_final_option(self):
-        html = (ROOT / 'dashboard' / 'templates' / 'index.html').read_text(encoding='utf-8')
+        html = bundle_index()
         self.assertIn('<option value="heat_final">', html)
         self.assertIn('ev-race-format-note', html)
         self.assertIn("case 'heat_final'", html)

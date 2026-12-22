@@ -12,6 +12,7 @@ import zipfile
 from unittest import mock
 
 from dashboard import app as dashboard
+from scripts.dashboard_assets import bundle_index
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
@@ -335,8 +336,7 @@ class AbilityClassesPoolApiTests(unittest.TestCase):
 
 class AbilityUiTests(unittest.TestCase):
     def read_index(self):
-        with open(INDEX_HTML, encoding='utf-8') as handle:
-            return handle.read()
+        return bundle_index()
 
     def load_i18n(self, name):
         with open(os.path.join(I18N_DIR, name), encoding='utf-8') as handle:

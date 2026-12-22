@@ -6,6 +6,8 @@ import os
 import re
 import unittest
 
+from scripts.dashboard_assets import inline_script as _asset_inline_script
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js')
@@ -19,7 +21,7 @@ def read(path):
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 class CalendarMarkupTests(unittest.TestCase):

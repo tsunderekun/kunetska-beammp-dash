@@ -7,6 +7,8 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 
+from scripts.dashboard_assets import app_script_files, bootstrap_script, read_asset
+
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
 P0_CSS = ROOT / 'dashboard' / 'static' / 'css' / 'p0.css'
@@ -382,8 +384,9 @@ class NotifyLayoutScriptTests(unittest.TestCase):
         if not node:
             self.skipTest('node is required')
         html = read(INDEX_HTML)
-        inline = html.split('<script>', 1)[1].split('</script>', 1)[0]
-        sources = {'index-inline.js': inline, 'p0.js': read(P0_JS)}
+        sources = {'index-bootstrap.js': bootstrap_script(html), 'p0.js': read(P0_JS)}
+        for name in app_script_files(html):
+            sources[Path(name).name] = read_asset(name)
         with tempfile.TemporaryDirectory(prefix='ke-notify-layout-') as tmp:
             for name, source in sources.items():
                 with self.subTest(file=name):

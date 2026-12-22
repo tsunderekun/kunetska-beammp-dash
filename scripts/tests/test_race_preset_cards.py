@@ -5,6 +5,8 @@ import os
 import re
 import unittest
 
+from scripts.dashboard_assets import inline_script as _asset_inline_script
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
@@ -159,7 +161,7 @@ def read_index():
 
 
 def inline_script(html):
-    return html.split('<script>', 1)[1].split('</script>', 1)[0]
+    return _asset_inline_script(html)
 
 
 def parse_preset_fields(script, preset_id):
