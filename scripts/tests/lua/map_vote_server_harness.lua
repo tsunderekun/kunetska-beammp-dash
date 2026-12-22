@@ -1,7 +1,7 @@
 -- Loads the real server plugin with a mock BeamMP API and exercises the
 -- player-proposed map change vote (HUD protocol + runtime/map_request.json)
 -- without a game client. Run from a temporary directory that contains
--- Resources/Server/KunetskaEvents/{main.lua,admins.txt,radars.txt,
+-- Resources/Server/KunetskaEvents/{main.lua,admins.txt,
 -- finish_point.txt,settings.txt} and an empty runtime/ directory.
 local fake_now = 1000000
 os.time = function() return fake_now end

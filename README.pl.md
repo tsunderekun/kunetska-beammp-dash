@@ -33,10 +33,10 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 |---|---|
 | [Instalacja](docs/en/installation.md) | Wymagania, instalacja, PAM, zmienne środowiskowe, aktualizacja |
 | [Docker](docs/en/docker.md) | BeamMP i panel w jednym kontenerze |
-| [Panel webowy](docs/en/dashboard.md) | Status, zasilanie, logi, czat, mapy, czas, mody, radary |
+| [Panel webowy](docs/en/dashboard.md) | Status, zasilanie, logi, czat, mapy, czas, mody, telemetria |
 | [Wyścigi, derby i sfery](docs/en/events.md) | Tryby, pula aut, checkpointy, meta, naprawa, sfery, minigry |
 | [Mod klienta i HUD](docs/en/client-mod.md) | Leaderboard, muzyka, boost, głosowanie, LuaJIT |
-| [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów, radarów i minigier |
+| [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
 | [Release v1.4.0](docs/en/releases/v1.4.0.md) | Poprawki układu, presety w kolorze motywu, nowe zrzuty |

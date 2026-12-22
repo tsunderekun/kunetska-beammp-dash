@@ -30,7 +30,6 @@ class ServerGuardLuaTests(unittest.TestCase):
         (plugin / 'runtime').mkdir(parents=True)
         shutil.copy(ROOT / 'plugins' / 'server' / 'KunetskaEvents' / 'main.lua', plugin / 'main.lua')
         (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
-        (plugin / 'radars.txt').write_text('1|Test camera|0|0|0|15|0|\n', encoding='utf-8')
         (plugin / 'finish_point.txt').write_text('0.00|0.00|0.00|15.0|test\n', encoding='utf-8')
         # The Lua harness asserts Russian chat text; pin the language explicitly
         # because the mod defaults to English now.
@@ -45,7 +44,6 @@ class ServerGuardLuaTests(unittest.TestCase):
             text = str(runtime.globals().results_text)
             failures = int(runtime.globals().results_fail)
             self.assertIn('PASS admin_listed_owner', text)
-            self.assertIn('PASS radar_first_allowed', text)
             self.assertIn('PASS early_finish_rejected', text)
             self.assertIn('PASS normal_finish_recorded', text)
             self.assertIn('PASS tick_runtime_state_written', text)
@@ -62,7 +60,8 @@ class ServerGuardLuaTests(unittest.TestCase):
             self.assertIn('PASS derby_server_speed', text)
             self.assertIn('PASS derby_far_no_score', text)
             self.assertIn('PASS derby_fallback_clamped', text)
-            self.assertGreaterEqual(text.count('PASS '), 35, text)
+            self.assertIn('PASS telemetry_stats_written', text)
+            self.assertGreaterEqual(text.count('PASS '), 30, text)
             self.assertEqual(0, failures, text)
             self.assertNotIn('FAIL', text)
         finally:

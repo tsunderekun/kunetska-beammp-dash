@@ -1,6 +1,6 @@
 -- Loads the real server plugin with a mock BeamMP API and exercises the
 -- player-facing guards without a game client. Run from a temporary directory
--- that contains Resources/Server/KunetskaEvents/{main.lua,admins.txt,radars.txt}.
+-- that contains Resources/Server/KunetskaEvents/{main.lua,admins.txt}.
 local fake_now = 1000000
 os.time = function() return fake_now end
 local function advance(seconds) fake_now = fake_now + seconds end
@@ -43,6 +43,8 @@ io.open = function(path, ...)
 end
 os.rename = function(source, target)
   if source:match("^/tmp/kunetska_") then return nil end
+  -- POSIX rename() replaces the target; Windows rename() does not.
+  os.remove(target)
   return real_rename(source, target)
 end
 dofile("Resources/Server/KunetskaEvents/main.lua")
@@ -82,8 +84,7 @@ local function chat(pid, command, expect_denied, label)
     string.format("denied=%s expected=%s err=%s", tostring(denied), tostring(expect_denied), tostring(err)))
 end
 
--- 1. Admin allowlist and role resolution. /stoprace is gated and does not
--- mutate the radar list used by the throttle tests below.
+-- 1. Admin allowlist and role resolution. /stoprace is gated and sends ke_stop.
 chat(0, "/stoprace", false, "admin_listed_owner")
 chat(99, "/stoprace", true, "admin_unlisted_player")
 identities[77] = nil
@@ -116,30 +117,7 @@ ke_onCrash(0, "-1|0")
 ke_onCrash(0, "abc|0")
 report("crash_invalid_ignored", count_contains("[Авария]") == 0)
 
-sent = {}
-ke_onRadarHit(0, "1|150")
-report("radar_first_allowed", count_contains("[Камера]") == 1)
-ke_onRadarHit(0, "1|151")
-report("radar_second_throttled", count_contains("[Камера]") == 1)
-advance(1)
-ke_onRadarHit(0, "1|152")
-report("radar_after_second_allowed", count_contains("[Камера]") == 2)
-
--- 3. The client radar-placement event is admin gated.
-os.remove(runtime .. "radar_stats.json")
-ke_onAddRadarPos(99, "intruder|10|10|10")
-ke_onAddRadarPos(0, "allowed|20|20|20")
-local stats = io.open(runtime .. "radar_stats.json", "r")
-if stats then
-  local content = stats:read("*all")
-  stats:close()
-  report("radar_client_event_denied", not content:find("intruder", 1, true))
-  report("radar_client_event_allowed", content:find("allowed", 1, true) ~= nil)
-else
-  report("radar_stats_written", false, "missing runtime/radar_stats.json")
-end
-
--- 4. A client cannot drive the timer; the nil/0 call can.
+-- 3. Client crash feed is throttled and client timer cannot be driven.
 os.remove(runtime .. "state.json")
 ke_onTick(1)
 report("tick_client_call_ignored", io.open(runtime .. "state.json") == nil)
@@ -254,6 +232,23 @@ report("derby_far_no_score", count_contains("очков") == 0)
 vehicles[99] = nil
 ke_onPlayerHit(0, "300|99")
 report("derby_fallback_clamped", count_contains("+72 очков") == 1)
+
+-- Telemetry stats keep session stats and the crash feed without radar fields.
+ke_onTick()
+local statsFile = io.open(runtime .. "telemetry_stats.json", "r")
+if statsFile then
+  local content = statsFile:read("*all")
+  statsFile:close()
+  report("telemetry_stats_written",
+    content:find('"stats"', 1, true) ~= nil
+      and content:find('"feed"', 1, true) ~= nil
+      and content:find('"crashes"', 1, true) ~= nil
+      and content:find('"radar', 1, true) == nil
+      and content:find('"radars"', 1, true) == nil,
+    content)
+else
+  report("telemetry_stats_written", false, "missing runtime/telemetry_stats.json")
+end
 
 results_text = table.concat(lines, "\n")
 results_fail = failures

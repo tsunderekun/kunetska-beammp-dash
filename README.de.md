@@ -33,10 +33,10 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 |---|---|
 | [Installation](docs/en/installation.md) | Voraussetzungen, Installation, PAM, Umgebungsvariablen, Update |
 | [Docker](docs/en/docker.md) | BeamMP und Dashboard in einem Container |
-| [Web-Dashboard](docs/en/dashboard.md) | Status, Energie, Logs, Chat, Karten, Zeit, Mods, Radars |
+| [Web-Dashboard](docs/en/dashboard.md) | Status, Energie, Logs, Chat, Karten, Zeit, Mods, Telemetrie |
 | [Rennen, Derby und Sphären](docs/en/events.md) | Modi, Fuhrpark, Checkpoints, Ziel, Reparatur, Sphären, Mini-Spiele |
 | [Client-Mod und HUD](docs/en/client-mod.md) | Leaderboard, Musik, Boost, Abstimmung, LuaJIT |
-| [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen, Radars und Mini-Spiele |
+| [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
 | [Release v1.4.0](docs/en/releases/v1.4.0.md) | Layout-Fixes, Presets im Theme-Akzent, frische Screenshots |

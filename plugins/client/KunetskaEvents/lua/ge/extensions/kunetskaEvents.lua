@@ -183,7 +183,6 @@ local SOUND_FILES = {
     countdown = "art/sound/ke_beep.wav",
     go        = "art/sound/ke_go.wav",
     finish    = "art/sound/ke_finish.wav",
-    radar     = "art/sound/ke_radar.wav",
     penalty   = "art/sound/ke_alert.wav",
     disq      = "art/sound/ke_alert.wav",
     crash     = "art/sound/ke_alert.wav",
@@ -197,7 +196,6 @@ local SOUND_FALLBACK_EVENTS = {
     countdown = "event:UI_Countdown1",
     go        = "event:UI_CountdownGo",
     finish    = "event:UI_Checkpoint",
-    radar     = "event:>UI>Career>Speedcam_Snapshot",
     penalty   = "event:>UI>Career>Buy_02",
     disq      = "event:>UI>Career>Buy_02",
     crash     = "event:>UI>Career>Buy_02",
@@ -7617,34 +7615,11 @@ local function onReqPos()
 end
 
 
--- ================= RADARS, TELEMETRY & CRASH KILL-FEED =================
-local radars = {}
-local radarCooldowns = {}
+-- ================= TELEMETRY & CRASH KILL-FEED =================
 local telTimer = 0
 local lastTelPos = nil
 local accDistMeters = 0
 local maxSpeedPeriod = 0
-
-local function onRadarsSync(rawData)
-    -- A new radar set may reuse ids, so stale cooldowns would silence a camera
-    -- the player has never tripped in this list.
-    radars = {}
-    radarCooldowns = {}
-    if type(rawData) ~= "string" or rawData == "" then return end
-    for entry in rawData:gmatch("([^|]+)") do
-        local id, name, x, y, z, rad = entry:match("([^;]+);([^;]*);([^;]+);([^;]+);([^;]+);([^;]+)")
-        x, y, z, rad = tonumber(x), tonumber(y), tonumber(z), tonumber(rad)
-        if id and x and y and z then
-            radars[#radars + 1] = {
-                id = id,
-                name = (name ~= "" and name or (L("Камера #", "Camera #") .. id)),
-                pos = vec3(x, y, z),
-                top = vec3(x, y, z + 8),
-                radius = rad or 18
-            }
-        end
-    end
-end
 
 -- ================= LIVE STANDINGS HUD =================
 local function onStandings(rawData)
@@ -7711,19 +7686,7 @@ local function onStandings(rawData)
     end)
 end
 
-local function onReqRadarPos(radarName)
-    local veh = be and be:getPlayerVehicle(0)
-    if not veh then
-        showMsg(L("Сядь в машину, чтобы поставить радар!", "Get in a car to place a radar!"), 4)
-        return
-    end
-    local pos = veh:getPosition()
-    if pos and TriggerServerEvent then
-        TriggerServerEvent("ke_add_radar_pos", string.format("%s|%.2f|%.2f|%.2f", tostring(radarName or L("Камера", "Camera")), pos.x, pos.y, pos.z))
-    end
-end
-
-local function updateRadarsAndTelemetry(dt)
+local function updateTelemetry(dt)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then
         lastTelPos = nil
@@ -7777,20 +7740,6 @@ local function updateRadarsAndTelemetry(dt)
         end
     end
     lastTelPos = vec3(pos.x, pos.y, pos.z)
-
-    -- Radars check
-    for _, r in ipairs(radars) do
-        local cd = radarCooldowns[r.id] or 0
-        if cd > 0 then
-            radarCooldowns[r.id] = cd - dt
-        elseif speedKmh >= 60 and pos:distance(r.pos) <= r.radius then
-            radarCooldowns[r.id] = 10.0
-            playEventSound("radar")
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_radar_hit", string.format("%s|%.0f", r.id, speedKmh))
-            end
-        end
-    end
 
     -- Hard crash detection (outside teleport / freeze / cooldown)
     if crashCooldown > 0 then
@@ -8277,8 +8226,6 @@ function M.onPreRender(dt)
     if not debugDrawer then return end
     pcall(function()
         M._drawColors = M._drawColors or {
-            radarDistance = 700,
-            radar = ColorF(0.96, 0.62, 0.04, 0.35),
             textBackground = ColorI(0, 0, 0, 190),
             powerupText = ColorF(1, 1, 1, 1),
             powerupBackground = ColorI(0, 0, 0, 180),
@@ -8287,11 +8234,6 @@ function M.onPreRender(dt)
         local colors = M._drawColors
         local veh = be and be:getPlayerVehicle(0)
         local vp = veh and veh:getPosition()
-        for _, r in ipairs(radars) do
-            if not vp or vp:distance(r.pos) <= colors.radarDistance then
-                debugDrawer:drawCylinder(r.pos, r.top, 0.35, colors.radar)
-            end
-        end
 
         if raceActive then
             for _, pu in ipairs(powerups) do
@@ -8558,7 +8500,7 @@ function M.onUpdate(dt)
         if preStartFreeze then setVehicleFreeze(true) end
         teleportTimer = 0
     end
-    updateRadarsAndTelemetry(dt)
+    updateTelemetry(dt)
     updateNightTrack(dt)
     M._timeSyncTick()
     updateLeaderboardHud(dt)
@@ -9904,7 +9846,7 @@ function M.onClientStartMission()
 end
 
 -- Leaving the level during ke_prepare or the countdown used to keep the start
--- freeze (reapplied every 0.5 s), race telemetry, radars, markers and music
+-- freeze (reapplied every 0.5 s), race telemetry, markers and music
 -- alive into the next mission. Tear everything down here.
 function M.onClientEndMission()
     local ok, err = pcall(function()
@@ -9937,8 +9879,6 @@ function M.onClientEndMission()
         if M.hideAbilities then M.hideAbilities() end
         stopRaceMusic()
         if M._stopMysterySound then M._stopMysterySound() end
-        radars = {}
-        radarCooldowns = {}
         -- Next mission asks the server for its own time of day.
         local st = M._timeState
         if st then st.synced, st.retries, st.retryAt = false, 0, 0 end
@@ -10307,9 +10247,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_pick_random_start", onPickRandomStart)
         addSafeHandler("ke_pick_drag", M.ke_pick_drag)
         addSafeHandler("ke_mystery_penalty", M.ke_mystery_penalty)
-        addSafeHandler("ke_radars_sync", onRadarsSync)
         addSafeHandler("ke_standings", onStandings)
-        addSafeHandler("ke_req_radar_pos", onReqRadarPos)
         addSafeHandler("ke_sound", onSound)
         addSafeHandler("ke_freeze_temp", onFreezeTemp)
         addSafeHandler("ke_target_debuff", onTargetDebuff)
@@ -10368,9 +10306,7 @@ M.ke_penalty = onPenalty
 M.ke_req_pos = onReqPos
 M.ke_pick_random_finish = onPickRandomFinish
 M.ke_pick_random_start = onPickRandomStart
-M.ke_radars_sync = onRadarsSync
 M.ke_standings = onStandings
-M.ke_req_radar_pos = onReqRadarPos
 M.ke_sound = onSound
 M.ke_freeze_temp = onFreezeTemp
 M.ke_target_debuff = onTargetDebuff

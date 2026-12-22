@@ -96,7 +96,6 @@ class AbilityServerLuaTests(unittest.TestCase):
         (plugin / 'runtime').mkdir(parents=True)
         shutil.copy(ROOT / 'plugins' / 'server' / 'KunetskaEvents' / 'main.lua', plugin / 'main.lua')
         (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
-        (plugin / 'radars.txt').write_text('1|Test camera|0|0|0|15|0|\n', encoding='utf-8')
         (plugin / 'finish_point.txt').write_text('0.00|0.00|0.00|15.0|test\n', encoding='utf-8')
         # random_start is consulted by startRace before launchRaceWithStart
         # calls loadSettings(), so the initial file must pin it to 0 as well.

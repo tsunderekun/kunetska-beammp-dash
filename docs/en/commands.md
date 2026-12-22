@@ -24,7 +24,7 @@ Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There i
 
 ## Admin commands
 
-The check applies to `/stoprace`, `/randomfinish`, `/rf`, `/auto`, `/derby`, `/addradar*` and `/delradar*`. `/race` and `/setfinish` remain available to everyone.
+The check applies to `/stoprace`, `/randomfinish`, `/rf`, `/auto` and `/derby`. `/race` and `/setfinish` remain available to everyone.
 
 Manage BeamMP IDs in the dashboard under System → Access → Game permissions. When the list is nonempty, these commands are available to listed IDs and the `ADM`, `ADMIN`, and `OWNER` roles. While it is empty, other players have a 5-second cooldown per command. If the server provides `MP.IsPlayerAdmin`, its answer takes precedence.
 
@@ -36,14 +36,6 @@ Manage BeamMP IDs in the dashboard under System → Access → Game permissions.
 | `/top all` | Sends the leaderboard to all players |
 | `/stats` | Shows session statistics |
 | `/rhelp` | Shows help for event commands |
-
-## Radars
-
-| Command | What it does |
-|---|---|
-| `/addradar Name` | Places a speed camera at the current position |
-| `/delradar ID` | Deletes a radar by number |
-| `/radars` | Shows the radar list and records |
 
 ## Duels
 

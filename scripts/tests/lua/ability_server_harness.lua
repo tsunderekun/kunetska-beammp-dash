@@ -1,7 +1,7 @@
 -- Loads the real server plugin with a mock BeamMP API and exercises the
 -- class-based vehicle abilities (ke_use_ability / ke_ability_state_req).
 -- Run from a temporary directory that contains
--- Resources/Server/KunetskaEvents/{main.lua,admins.txt,radars.txt,
+-- Resources/Server/KunetskaEvents/{main.lua,admins.txt,
 -- finish_point.txt,settings.txt} and a writable runtime/ directory.
 local fake_now = 1000000
 os.time = function() return fake_now end

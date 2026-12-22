@@ -54,7 +54,7 @@ local function migrateRuntime(name, old)
 end
 for _, pair in ipairs({
     {"state.json", "events_state.json"}, {"players.json", "players.json"},
-    {"radar_stats.json", "radar_stats.json"},
+    {"telemetry_stats.json", "telemetry_stats.json"},
     {"night.txt", "night.txt"}, {"evening.txt", "evening.txt"},
     {"events.ndjson", "events.ndjson"}, {"events.ndjson.1", "events.ndjson.1"},
 }) do migrateRuntime(pair[1], pair[2]) end
@@ -62,8 +62,7 @@ local MODULE_FLAGS_FILE = PLUGIN_DIR .. "/modules.runtime"
 local POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
 local SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
 local LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
-local RADARS_FILE = PLUGIN_DIR .. "/radars.txt"
-local RADAR_STATS_FILE = runtimePath("radar_stats.json", "radar_stats.json")
+local TELEMETRY_STATS_FILE = runtimePath("telemetry_stats.json", "telemetry_stats.json")
 local CMD_FILE   = runtimePath("cmd.txt", "events_cmd.txt")
 local STATE_FILE = runtimePath("state.json", "events_state.json")
 local EVENTS_LOG_FILE = runtimePath("events.ndjson", "events.ndjson")
@@ -1347,13 +1346,11 @@ local function sendLeaderboardToChat(targetPid)
 end
 
 
--- ================= RADARS, CRASH KILL-FEED & SESSION STATS =================
-local radarsList = {}
-local nextRadarId = 1
-local sessionStats = {} -- [playerName] = { name=..., dist_m=0, max_speed=0, crashes=0, radar_hits=0 }
+-- ================= CRASH KILL-FEED & SESSION STATS =================
+local sessionStats = {} -- [playerName] = { name=..., dist_m=0, max_speed=0, crashes=0 }
 local eventFeed = {}    -- array of { ts=..., type=..., text=... } (max 30)
 
--- Assigned further down, but the radar event registered here needs it.
+-- Assigned further down, before ke_onChatMessage uses it.
 local guardAdminCommand
 
 -- Per-player flood gate for client-triggered broadcast events: one packet per
@@ -1368,61 +1365,8 @@ local function allowAt(playerID, key, seconds)
     return true
 end
 
--- Radar stats are rewritten on the tick instead of once per event.
-local radarStatsDirty = false
-
-local function loadRadars()
-    radarsList = {}
-    local maxId = 0
-    local f = io.open(RADARS_FILE, "r")
-    if f then
-        for line in f:lines() do
-            line = line:gsub("\r", "")
-            if line ~= "" and not line:match("^#") then
-                local parts = {}
-                for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
-                local id = tonumber(parts[1])
-                local name = parts[2]
-                local x, y, z = tonumber(parts[3]), tonumber(parts[4]), tonumber(parts[5])
-                local rad = tonumber(parts[6]) or 18
-                local bspd = tonumber(parts[7]) or 0
-                local bplr = parts[8] or ""
-                if id and x and y and z then
-                    radarsList[#radarsList + 1] = {
-                        id = id, name = (name ~= "" and name or (T("Камера #", "Camera #") .. id)),
-                        x = x, y = y, z = z, radius = rad,
-                        best_speed = bspd, best_player = bplr
-                    }
-                    if id > maxId then maxId = id end
-                end
-            end
-        end
-        f:close()
-    end
-    nextRadarId = maxId + 1
-end
-
-local function saveRadars()
-    local f = io.open(RADARS_FILE, "w")
-    if not f then return end
-    for _, r in ipairs(radarsList) do
-        f:write(string.format("%d|%s|%.2f|%.2f|%.2f|%.1f|%.0f|%s\n",
-            r.id, tostring(r.name):gsub("[|\r\n]", " "), finiteNum(r.x) or 0, finiteNum(r.y) or 0,
-            finiteNum(r.z) or 0, finiteNum(r.radius) or 0, finiteNum(r.best_speed) or 0,
-            tostring(r.best_player or ""):gsub("[|\r\n]", " ")))
-    end
-    f:close()
-end
-
-local function syncRadarsToClients(targetPid)
-    local chunks = {}
-    for _, r in ipairs(radarsList) do
-        local safeName = tostring(r.name):gsub("[;|\r\n]", " ")
-        chunks[#chunks + 1] = string.format("%d;%s;%.2f;%.2f;%.2f;%.1f", r.id, safeName,
-            finiteNum(r.x) or 0, finiteNum(r.y) or 0, finiteNum(r.z) or 0, finiteNum(r.radius) or 0)
-    end
-    MP.TriggerClientEvent(targetPid or -1, "ke_radars_sync", table.concat(chunks, "|"))
-end
+-- Telemetry stats are rewritten on the tick instead of once per event.
+local telemetryStatsDirty = false
 
 local function pushFeed(evType, text)
     local ts = os.date("%H:%M:%S")
@@ -1435,31 +1379,22 @@ end
 local function ensurePlayerStat(name)
     if not name or name == "" then return nil end
     if not sessionStats[name] then
-        sessionStats[name] = { name = name, dist_m = 0, max_speed = 0, crashes = 0, radar_hits = 0 }
+        sessionStats[name] = { name = name, dist_m = 0, max_speed = 0, crashes = 0 }
     end
     return sessionStats[name]
 end
 
-local function writeRadarStatsJson()
-    local tmp = tmpPathFor(RADAR_STATS_FILE)
+local function writeTelemetryStatsJson()
+    local tmp = tmpPathFor(TELEMETRY_STATS_FILE)
     if not tmp then return end
     local f = io.open(tmp, "w")
     if not f then return end
 
-    local rArr = {}
-    for _, r in ipairs(radarsList) do
-        rArr[#rArr + 1] = string.format(
-            '{"id":%d,"name":"%s","x":%.2f,"y":%.2f,"z":%.2f,"radius":%.1f,"best_speed":%.0f,"best_player":"%s"}',
-            r.id, jsonEscape(r.name), finiteNum(r.x) or 0, finiteNum(r.y) or 0, finiteNum(r.z) or 0,
-            finiteNum(r.radius) or 0, finiteNum(r.best_speed) or 0, jsonEscape(r.best_player or "")
-        )
-    end
-
     local sArr = {}
     for _, s in pairs(sessionStats) do
         sArr[#sArr + 1] = string.format(
-            '{"name":"%s","dist_km":%.2f,"max_speed":%.0f,"crashes":%d,"radar_hits":%d}',
-            jsonEscape(s.name), (finiteNum(s.dist_m) or 0) / 1000.0, finiteNum(s.max_speed) or 0, s.crashes or 0, s.radar_hits or 0
+            '{"name":"%s","dist_km":%.2f,"max_speed":%.0f,"crashes":%d}',
+            jsonEscape(s.name), (finiteNum(s.dist_m) or 0) / 1000.0, finiteNum(s.max_speed) or 0, s.crashes or 0
         )
     end
 
@@ -1471,66 +1406,10 @@ local function writeRadarStatsJson()
         )
     end
 
-    f:write(string.format('{"radars":[%s],"stats":[%s],"feed":[%s]}',
-        table.concat(rArr, ","), table.concat(sArr, ","), table.concat(fArr, ",")))
+    f:write(string.format('{"stats":[%s],"feed":[%s]}',
+        table.concat(sArr, ","), table.concat(fArr, ",")))
     f:close()
-    os.rename(tmp, RADAR_STATS_FILE)
-end
-
-function ke_onAddRadarPos(playerID, data)
-    -- The /addradar chat command is admin-gated; this client event must be too.
-    if not guardAdminCommand(playerID, "addradar") then return end
-    if #radarsList >= 100 then
-        MP.SendChatMessage(playerID, T("[Радар] Лимит камер (100) достигнут — удали лишнюю через /delradar.", "[Radar] Camera limit (100) reached — delete one with /delradar."))
-        return
-    end
-    local name, x, y, z = tostring(data or ""):match("([^|]*)|([^|]+)|([^|]+)|([^|]+)")
-    x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
-    if not x or not y or not z then return end
-    -- Same field hygiene as saveRadars/syncRadarsToClients, plus a length cap.
-    local rName = moderation.clean(name):sub(1, 40)
-    if rName == "" then rName = T("Камера #", "Camera #") .. nextRadarId end
-    local r = { id = nextRadarId, name = rName, x = x, y = y, z = z, radius = 18, best_speed = 0, best_player = "" }
-    nextRadarId = nextRadarId + 1
-    radarsList[#radarsList + 1] = r
-    saveRadars()
-    syncRadarsToClients(-1)
-    writeRadarStatsJson()
-    MP.SendChatMessage(-1, string.format(T("[Радар] Установлена камера #%d «%s» (%.1f, %.1f, %.1f).", "[Radar] Camera #%d [%s] placed (%.1f, %.1f, %.1f)."), r.id, r.name, x, y, z))
-end
-
-function ke_onRadarHit(playerID, data)
-    -- One camera announcement per player per second.
-    if not allowAt(playerID, "ke_radar_hit", 1) then return end
-    local idStr, spdStr = tostring(data or ""):match("([^|]+)|([^|]+)")
-    local id = tonumber(idStr)
-    local spd = tonumber(spdStr)
-    -- Ignore corrupt physics spikes (spawn/reset can report absurd velocity).
-    -- A bad frame must not become a permanent camera record.
-    if not id or not spd or spd ~= spd or spd < 0 or spd > 1000 then return end
-    local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-    local st = ensurePlayerStat(pname)
-    if st then
-        st.radar_hits = (st.radar_hits or 0) + 1
-        if spd > (st.max_speed or 0) then st.max_speed = spd end
-    end
-
-    for _, r in ipairs(radarsList) do
-        if r.id == id then
-            local recTag = ""
-            if spd > (r.best_speed or 0) then
-                r.best_speed = spd
-                r.best_player = pname
-                saveRadars()
-                recTag = T(" [НОВЫЙ РЕКОРД КАМЕРЫ!]", " [NEW CAMERA RECORD!]")
-            end
-            local msg = string.format(T("%s пролетел камеру «%s» на %.0f км/ч!%s", "%s flew past camera [%s] at %.0f km/h!%s"), pname, r.name, spd, recTag)
-            MP.SendChatMessage(-1, T("[Камера] ", "[Camera] ") .. msg)
-            pushFeed("radar", msg)
-            radarStatsDirty = true
-            return
-        end
-    end
+    os.rename(tmp, TELEMETRY_STATS_FILE)
 end
 
 function ke_onCrash(playerID, data)
@@ -1557,7 +1436,7 @@ function ke_onCrash(playerID, data)
     MP.TriggerClientEvent(playerID, "ke_sound", "crash")
     MP.SendChatMessage(-1, T("[Авария] ", "[Crash] ") .. msg)
     pushFeed("crash", msg)
-    radarStatsDirty = true
+    telemetryStatsDirty = true
 end
 
 function ke_onTelemetry(playerID, data)
@@ -2686,7 +2565,6 @@ function ke_onPlayerJoin(playerID)
     broadcastTime(playerID)
     if state.race_format then MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format) end
     sendRallySurface(playerID)
-    syncRadarsToClients(playerID)
     -- Late joiners need the race seed to hear the same shuffled playlist.
     if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
         MP.TriggerClientEvent(playerID, "ke_music_seed", tostring(state.car_seed))
@@ -3379,8 +3257,7 @@ local function startRollOnly()
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast(T("Рулетка крутанулась! Всем выпало ведро: ", "Roulette spun! Everyone gets the same car: ") .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
     loadSettings()
-    loadRadars()
-    writeRadarStatsJson()
+    writeTelemetryStatsJson()
     writeStateJson()
     return true
 end
@@ -7513,7 +7390,7 @@ guardAdminCommand = function(pid, command)
         return false
     end
     -- No rank source on this build: same 5 s per-command cooldown as before the
-    -- hardening, instead of denying /stoprace, /addradar and friends outright.
+    -- hardening, instead of denying /stoprace and friends outright.
     if not allowAt(pid, "admin:" .. tostring(command), 5) then
         MP.SendChatMessage(pid, T("[Кунецка] Не так часто — подожди пару секунд.", "[Kunetska] Not so fast — wait a couple of seconds."))
         return false
@@ -7555,7 +7432,7 @@ function ke_onChatMessage(playerID, playerName, message)
     -- client for its position and moves a checkpoint, so the owner must not be
     -- hard-blocked when BeamMP reports no rank. Destructive commands above
     -- keep the admin check.
-    if adminCommands[low] or low:match("^/addradar") or low:match("^/delradar") then
+    if adminCommands[low] then
         local key = low:match("^/[%w]+") or low
         if not guardAdminCommand(playerID, key) then return 1 end
     end
@@ -7624,35 +7501,6 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low == "/stoprace" then
         stopRace(T("Заезд остановлен игроком ", "Race stopped by player ") .. tostring(playerName), "stopped")
-        return 1
-    elseif low:match("^/addradar") then
-        local rName = msg:match("^/[Aa][Dd][Dd][Rr][Aa][Dd][Aa][Rr]%s+(.+)$") or ""
-        MP.TriggerClientEvent(playerID, "ke_req_radar_pos", rName)
-        return 1
-    elseif low:match("^/delradar%s+%d+") then
-        local delId = tonumber(low:match("^/delradar%s+(%d+)"))
-        for i, r in ipairs(radarsList) do
-            if r.id == delId then
-                table.remove(radarsList, i)
-                saveRadars()
-                syncRadarsToClients(-1)
-                writeRadarStatsJson()
-                MP.SendChatMessage(-1, string.format(T("[Радар] Камера #%d удалена.", "[Radar] Camera #%d removed."), delId))
-                return 1
-            end
-        end
-        MP.SendChatMessage(playerID, T("[Радар] Камера с таким ID не найдена.", "[Radar] No camera with that ID."))
-        return 1
-    elseif low == "/radars" then
-        if #radarsList == 0 then
-            MP.SendChatMessage(playerID, T("[Радар] Камер пока нет. Поставить: /addradar Название", "[Radar] No cameras yet. Add one: /addradar Name"))
-        else
-            MP.SendChatMessage(playerID, T("[Радары скорости]", "[Speed cameras]"))
-            for _, r in ipairs(radarsList) do
-                local rec = (r.best_speed and r.best_speed > 0) and string.format(T("рекорд: %s (%.0f км/ч)", "record: %s (%.0f km/h)"), r.best_player, r.best_speed) or T("рекордов нет", "no records")
-                MP.SendChatMessage(playerID, string.format("#%d %s — %s", r.id, r.name, rec))
-            end
-        end
         return 1
     elseif low:match("^/duel%s+(.+)$") then
         local targetQ = msg:match("^/[Dd][Uu][Ee][Ll]%s+(.+)$")
@@ -7852,34 +7700,10 @@ local function processCommandLine(line)
     elseif line:match("^SET_WINTER_TIRES|[01]$") then
         state.winter_tires = (line:match("^SET_WINTER_TIRES|([01])$") == "1")
         writeStateJson()
-    elseif line:match("^ADD_RADAR|") then
-        local parts = {}
-        for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
-        local rName = parts[2] ~= "" and parts[2] or (T("Камера #", "Camera #") .. nextRadarId)
-        local x, y, z, rad = tonumber(parts[3]), tonumber(parts[4]), tonumber(parts[5]), tonumber(parts[6]) or 18
-        if x and y and z then
-            local r = { id = nextRadarId, name = rName, x = x, y = y, z = z, radius = rad, best_speed = 0, best_player = "" }
-            nextRadarId = nextRadarId + 1
-            radarsList[#radarsList + 1] = r
-            saveRadars()
-            syncRadarsToClients(-1)
-            writeRadarStatsJson()
-        end
-    elseif line:match("^DEL_RADAR|(%d+)") then
-        local delId = tonumber(line:match("^DEL_RADAR|(%d+)"))
-        for i, r in ipairs(radarsList) do
-            if r.id == delId then
-                table.remove(radarsList, i)
-                saveRadars()
-                syncRadarsToClients(-1)
-                writeRadarStatsJson()
-                break
-            end
-        end
     elseif line == "RESET_STATS" then
         sessionStats = {}
         eventFeed = {}
-        writeRadarStatsJson()
+        writeTelemetryStatsJson()
     elseif line:match("^SET_COLLISION_MODE|(%a+)") then
         local cm = line:match("^SET_COLLISION_MODE|(%a+)")
         if cm == "off" or cm == "penalty" or cm == "disq" or cm == "freeze" then state.collision_mode = cm end
@@ -8239,11 +8063,11 @@ function ke_onTick(playerID)
     tickEveningEvent()
     tickEveningTrackBroadcast()
     if tickCounter % 4 == 0 then writePlayersJson() end
-    -- Crash/radar events only mark the stats dirty; the 5 s write also flushes
-    -- the session stats that telemetry updates quietly.
-    if radarStatsDirty or tickCounter % 10 == 0 then
-        radarStatsDirty = false
-        writeRadarStatsJson()
+    -- Crash events mark the stats dirty; the 5 s write also flushes the
+    -- session stats that telemetry updates quietly.
+    if telemetryStatsDirty or tickCounter % 10 == 0 then
+        telemetryStatsDirty = false
+        writeTelemetryStatsJson()
     end
 
     -- Check dashboard command file every 500ms. Rename first so a command
@@ -8544,7 +8368,6 @@ function ke_onInit()
     loadFinishPoint()
     loadTimeState()
     loadTimedEventsState()
-    loadRadars()
     -- A command file left over from the previous process must not replay.
     os.remove(CMD_FILE)
     os.remove(CMD_FILE .. ".processing")
@@ -8580,8 +8403,6 @@ function ke_onInit()
     MP.RegisterEvent("ke_duel_challenge", "ke_onDuelChallenge")
     MP.RegisterEvent("ke_duel_respond", "ke_onDuelRespond")
     MP.RegisterEvent("ke_duel_cancel", "ke_onDuelCancel")
-    MP.RegisterEvent("ke_add_radar_pos", "ke_onAddRadarPos")
-    MP.RegisterEvent("ke_radar_hit", "ke_onRadarHit")
     MP.RegisterEvent("ke_crash", "ke_onCrash")
     MP.RegisterEvent("ke_telemetry", "ke_onTelemetry")
     MP.RegisterEvent("ke_time_report", "ke_onTimeReport")

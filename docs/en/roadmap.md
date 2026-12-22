@@ -87,6 +87,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 ## Ideas
 
 - **Player track ratings.** After a race players rate the track with like, dislike or skip. This is separate from the operator "Pin" flag: the rating is a soft weight in rotation (smoothed, with exploration for new tracks) and does not cancel no-repeat rotation; only race participants vote, skip is an abstention, votes live in SQLite and show in the dashboard. For freshly generated tracks the vote is linked after ingest by `race_id`, or only library tracks are rated.
+- **Speed Trap / Speed Zone.** A future challenge within tracks: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
 
 ## What we do not do
 

@@ -33,10 +33,10 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 |---|---|
 | [Instalação](docs/en/installation.md) | Requisitos, instalação, PAM, variáveis de ambiente, atualização |
 | [Docker](docs/en/docker.md) | BeamMP e o painel em um contêiner |
-| [Painel web](docs/en/dashboard.md) | Status, energia, logs, chat, mapas, hora, mods, radares |
+| [Painel web](docs/en/dashboard.md) | Status, energia, logs, chat, mapas, hora, mods, telemetria |
 | [Corridas, derby e esferas](docs/en/events.md) | Modos, frota, checkpoints, chegada, reparo, esferas, minijogos |
 | [Mod de cliente e HUD](docs/en/client-mod.md) | Leaderboard, música, boost, votação, LuaJIT |
-| [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas, radares e minijogos |
+| [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
 | [Release v1.4.0](docs/en/releases/v1.4.0.md) | Correções de layout, presets com a cor do tema, capturas novas |

@@ -150,9 +150,9 @@ The “Race music” card in the mods tab is a local library. It accepts `.ogg` 
 
 No audio ships with the repository. The night and dynasty effects work without a track; the race HUD shows `♪ нет треков` instead of a broken player.
 
-## Radars and statistics
+## Telemetry and statistics
 
-The radar tab stores speed cameras and records. A crash kill-feed and statistics are shown separately: mileage, top speed, crash count.
+The Telemetry tab shows session statistics and nominations: mileage, top speed and crash count, plus a crash kill-feed. In game `/stats` returns the same data.
 
 ## Mobile version
 

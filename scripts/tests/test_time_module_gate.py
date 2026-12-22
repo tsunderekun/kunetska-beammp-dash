@@ -33,7 +33,6 @@ class TimeModuleGateTests(unittest.TestCase):
                     plugin / 'main.lua')
         (plugin / 'modules.runtime').write_text('time=0\n', encoding='utf-8')
         (plugin / 'admins.txt').write_text('111111\n', encoding='utf-8')
-        (plugin / 'radars.txt').write_text('', encoding='utf-8')
         (plugin / 'settings.txt').write_text('language=ru\n', encoding='utf-8')
         future = 9999999999
         (plugin / 'runtime' / 'night.txt').write_text(

@@ -550,19 +550,22 @@ MP.GetPlayerRole = function(pid)
   if pid == 1 then return "adm" end
   return nil
 end
-ke_onChatMessage(1, "Player1", "/delradar 999")
-local admAllowed = chat_contains("не найдена")
+ke_onChatMessage(1, "Player1", "/stoprace")
+local admAllowed = event_count("ke_stop") == 1
+  and not chat_contains("только администраторам")
 MP.GetPlayerRole = function(pid)
   if pid == 1 then return "OWNER" end
   return nil
 end
 reset_logs()
-ke_onChatMessage(1, "Player1", "/delradar 999")
-local ownerAllowed = chat_contains("не найдена")
+ke_onChatMessage(1, "Player1", "/stoprace")
+local ownerAllowed = event_count("ke_stop") == 1
+  and not chat_contains("только администраторам")
 MP.GetPlayerRole = nil
 reset_logs()
-ke_onChatMessage(1, "Player1", "/delradar 999")
-local plainDenied = chat_contains("только администраторам")
+ke_onChatMessage(1, "Player1", "/stoprace")
+local plainDenied = event_count("ke_stop") == 0
+  and chat_contains("только администраторам")
 report("admin_role_normalized",
   admAllowed and ownerAllowed and plainDenied,
   string.format("adm=%s owner=%s denied=%s", tostring(admAllowed), tostring(ownerAllowed), tostring(plainDenied)))

@@ -14,7 +14,7 @@ English documentation is canonical. The Russian docs are the original source; ot
 
 ## What is inside
 
-- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, radars, statistics and Prometheus `/metrics`. Ten themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern and BeamNG Legacy), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
+- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, telemetry, statistics and Prometheus `/metrics`. Ten themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern and BeamNG Legacy), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
 - Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync, mini-games.
 - Client mod: HUD leaderboard, ring lap timer and best lap, HUD opacity and ability-bar position, race music, boost charges, race voting, sounds and markers.
 
@@ -43,10 +43,10 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 |---|---|
 | [Installation](docs/en/installation.md) | Requirements, install, PAM, environment variables, update |
 | [Docker](docs/en/docker.md) | BeamMP and the dashboard in one container |
-| [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, themes, logo, radars |
+| [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, themes, logo, telemetry |
 | [Races, derby and spheres](docs/en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
 | [Client mod and HUD](docs/en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
-| [In-game commands](docs/en/commands.md) | Chat commands for races, radars and mini-games |
+| [In-game commands](docs/en/commands.md) | Chat commands for races and mini-games |
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |

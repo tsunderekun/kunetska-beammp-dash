@@ -1,8 +1,10 @@
-"""Static and functional guards for the removed hot-potato and fun-tab features.
+"""Static and functional guards for removed features.
 
 Hot potato and the free-roam "Pranks" layer (auto spheres, quick prank actions,
-/api/fun/*) were removed from the project. Duels 1x1, race spheres/abilities,
-the ??? mystery mode and the calendar free_roam kind must stay intact.
+/api/fun/*), the bot racer experiment, and the separate speed-radar subsystem
+were removed from the project. Duels 1x1, race spheres/abilities, telemetry
+and session statistics, the ??? mystery mode and the calendar free_roam kind
+must stay intact.
 """
 
 import json
@@ -245,6 +247,142 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
                 for token in ('бот-соперник', 'добавить бота', 'убрать бота', 'ботов нет'):
                     with self.subTest(locale=code, key=key, token=token):
                         self.assertNotIn(token, key.lower())
+
+
+class RemovedRadarFeatureTests(unittest.TestCase):
+    def test_server_has_no_radar_subsystem_but_keeps_telemetry_stats(self):
+        server = read(SERVER)
+        for marker in (
+            'radar', 'Radar', 'RADAR', '/addradar', '/delradar', '/radars',
+            'ADD_RADAR', 'DEL_RADAR', 'ke_onAddRadarPos', 'ke_onRadarHit',
+            'ke_radars_sync', 'ke_req_radar_pos', 'radars.txt',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, server)
+        for marker in (
+            'sessionStats', 'eventFeed', 'writeTelemetryStatsJson',
+            'ke_onTelemetry', 'ke_onCrash', 'ke_telemetry', 'ke_crash',
+            'RESET_STATS', '/stats', 'telemetry_stats.json',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, server)
+
+    def test_client_has_no_radar_subsystem_but_keeps_telemetry(self):
+        client = read(CLIENT)
+        self.assertNotIn('radar', client.lower())
+        for marker in (
+            'updateTelemetry', 'ke_crash', 'ke_telemetry',
+            'M._resetCrashSampler',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, client)
+        self.assertFalse((
+            ROOT / 'plugins' / 'client' / 'KunetskaEvents' /
+            'art' / 'sound' / 'ke_radar.wav'
+        ).exists())
+
+    def test_dashboard_has_no_radar_ui_or_api(self):
+        app_py = read(APP_PY)
+        html = read(INDEX_HTML)
+        for name, text in (
+            ('app.py', app_py), ('index.html', html),
+            ('p0.js', read(P0_JS)), ('p0.css', read(P0_CSS)),
+        ):
+            with self.subTest(file=name):
+                self.assertNotIn('radar', text.lower())
+                self.assertNotIn('радар', text.lower())
+        for marker in (
+            "'/api/telemetry/stats'", 'reset_stats',
+            'telemetry_stats.json',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, app_py)
+        for marker in ('add_radar', 'del_radar', 'ADD_RADAR', 'DEL_RADAR'):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, app_py)
+        for marker in ('Телеметрия', 'tel-feed-list', 'resetTelemetryStats'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, html)
+        for marker in (
+            'tel-radars-list', 'tel-radar-name', 'tel-add',
+            'addRadarManual', 'deleteRadar',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, html)
+
+    def test_i18n_has_no_radar_keys(self):
+        for code in LOCALES:
+            data = json.loads(read(I18N_DIR / (code + '.json')))
+            for key, value in data.items():
+                lowered = (key + ' ' + value).lower()
+                for token in ('радар', 'radar', '/addradar'):
+                    with self.subTest(locale=code, key=key, token=token):
+                        self.assertNotIn(token, lowered)
+            self.assertIn('Телеметрия', data)
+            self.assertIn('Килл-фид аварий', data)
+
+    def test_active_docs_have_no_radars(self):
+        docs = [
+            ROOT / 'AGENTS.md',
+            ROOT / 'README.md', ROOT / 'README.ru.md', ROOT / 'README.de.md',
+            ROOT / 'README.es.md', ROOT / 'README.fr.md', ROOT / 'README.pl.md',
+            ROOT / 'README.pt-BR.md', ROOT / 'docs' / 'README.md',
+        ] + [
+            ROOT / 'docs' / name for name in (
+                'events.md', 'client-mod.md', 'commands.md', 'dashboard.md',
+                'roadmap.md',
+            )
+        ] + [
+            ROOT / 'docs' / 'en' / name for name in (
+                'events.md', 'client-mod.md', 'commands.md', 'dashboard.md',
+                'roadmap.md',
+            )
+        ] + [
+            ROOT / 'docs' / 'architecture' / name for name in (
+                'modules.md', 'module-manager.md',
+            )
+        ]
+        for path in docs:
+            text = read(path)
+            for marker in ('radar', 'радар'):
+                with self.subTest(path=str(path.relative_to(ROOT)), marker=marker):
+                    self.assertNotIn(marker, text.lower())
+
+    def test_telemetry_endpoints_keep_stats_and_reject_radar_actions(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'telemetry_stats.json'
+            path.write_text(json.dumps({
+                'stats': [{'name': 'Player1', 'dist_km': 1.5,
+                           'max_speed': 120, 'crashes': 2}],
+                'feed': [{'ts': '12:00:00', 'type': 'crash',
+                          'text': 'Player1 crashed'}],
+            }), encoding='utf-8')
+            with mock.patch.object(dashboard, 'local_user_exists', return_value=False), \
+                 mock.patch.object(dashboard, 'user_role', side_effect=lambda user: user), \
+                 mock.patch.object(dashboard, 'TELEMETRY_STATS_PATH', str(path)), \
+                 mock.patch.object(dashboard, 'send_events_cmd') as send_mock:
+                app = dashboard.app
+                app.config['TESTING'] = True
+                client = app.test_client()
+                with client.session_transaction() as session:
+                    session['user'] = 'admin'
+                response = client.get('/api/telemetry/stats')
+                self.assertEqual(200, response.status_code)
+                data = response.get_json()
+                self.assertEqual(1, len(data['stats']))
+                self.assertEqual(1, len(data['feed']))
+                self.assertNotIn('radars', data)
+                for action in ('add_radar', 'del_radar'):
+                    with self.subTest(action=action):
+                        response = client.post(
+                            '/api/telemetry/action', json={'action': action})
+                        self.assertEqual(400, response.status_code)
+                send_mock.assert_not_called()
+                response = client.post(
+                    '/api/telemetry/action', json={'action': 'reset_stats'})
+                self.assertEqual(200, response.status_code)
+                send_mock.assert_called_once_with('RESET_STATS')
 
 
 if __name__ == '__main__':

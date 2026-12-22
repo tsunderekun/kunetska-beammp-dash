@@ -39,7 +39,7 @@ class ModuleFlagsTests(unittest.TestCase):
     def test_client_guards(self):
         self.assertIn('addSafeHandler("ke_modules", M.ke_modules)', self.client)
         self.assertIn('modulesHud', self.client.split('local function queueLeaderboardHud', 1)[1].split('local function updateLeaderboardHud', 1)[0])
-        self.assertIn('modulesHud', self.client.split('local function onStandings', 1)[1].split('local function onReqRadarPos', 1)[0])
+        self.assertIn('modulesHud', self.client.split('local function onStandings', 1)[1].split('local function updateTelemetry', 1)[0])
 
 
 if __name__ == '__main__':

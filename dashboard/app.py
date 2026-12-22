@@ -6763,14 +6763,14 @@ def api_events_action():
 
 
 
-RADAR_STATS_PATH = _events_runtime_path('radar_stats.json', 'radar_stats.json')
+TELEMETRY_STATS_PATH = _events_runtime_path('telemetry_stats.json', 'telemetry_stats.json')
 
 @app.route('/api/telemetry/stats')
 def api_telemetry_stats():
-    data = {'radars': [], 'stats': [], 'feed': []}
-    if os.path.exists(RADAR_STATS_PATH):
+    data = {'stats': [], 'feed': []}
+    if os.path.exists(TELEMETRY_STATS_PATH):
         try:
-            with open(RADAR_STATS_PATH, 'r', encoding='utf-8') as f:
+            with open(TELEMETRY_STATS_PATH, 'r', encoding='utf-8') as f:
                 data = json.load(f)
         except Exception:
             pass
@@ -6782,30 +6782,7 @@ def api_telemetry_action():
     if error:
         return error
     action = data.get('action', '')
-    if action == 'add_radar':
-        name = re.sub(r'[\r\n\t|]+', ' ', str(data.get('name', ''))).strip()[:64] or 'Камера'
-        try:
-            x = float(data.get('x', 0))
-            y = float(data.get('y', 0))
-            z = float(data.get('z', 0))
-            rad = float(data.get('radius', 18))
-        except (TypeError, ValueError, OverflowError):
-            return jsonify({'error': 'Invalid coordinates or radius'}), 400
-        if not all(math.isfinite(v) for v in (x, y, z, rad)) or rad < 1 or rad > 1000:
-            return jsonify({'error': 'Invalid coordinates or radius'}), 400
-        try:
-            send_events_cmd(f"ADD_RADAR|{name}|{x}|{y}|{z}|{rad}")
-        except Exception:
-            app.logger.exception('Failed to queue radar command')
-            return jsonify({'error': 'Failed to queue command'}), 500
-        return jsonify({'success': True})
-    elif action == 'del_radar':
-        rid = _safe_int(data.get('id'), None)
-        if rid is None or rid < 0 or rid > 2147483647:
-            return jsonify({'error': 'Invalid radar id'}), 400
-        send_events_cmd(f"DEL_RADAR|{rid}")
-        return jsonify({'success': True})
-    elif action == 'reset_stats':
+    if action == 'reset_stats':
         send_events_cmd("RESET_STATS")
         return jsonify({'success': True})
     return jsonify({'error': 'Unknown action'}), 400

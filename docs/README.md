@@ -19,10 +19,10 @@ English docs are canonical. Russian files at the current paths are the original 
 | Document | What it covers |
 |---|---|
 | [Installation](en/installation.md) | Requirements, install, PAM, environment variables, update |
-| [Web dashboard](en/dashboard.md) | Status, power, logs, chat, maps, time, mods, radars |
+| [Web dashboard](en/dashboard.md) | Status, power, logs, chat, maps, time, mods, telemetry |
 | [Races, derby and spheres](en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
 | [Client mod and HUD](en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
-| [In-game commands](en/commands.md) | Chat commands for races, radars and mini-games |
+| [In-game commands](en/commands.md) | Chat commands for races and mini-games |
 | [Notifications](en/notifications.md) | Generic webhook, Discord, Telegram, race fields, proxy and limits |
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
@@ -34,10 +34,10 @@ English docs are canonical. Russian files at the current paths are the original 
 | Документ | О чём |
 |---|---|
 | [Установка](installation.md) | Требования, установка, PAM, переменные окружения, обновление |
-| [Веб-панель](dashboard.md) | Статус, питание, логи, чат, карты, время, моды, радары |
+| [Веб-панель](dashboard.md) | Статус, питание, логи, чат, карты, время, моды, телеметрия |
 | [Заезды, дерби и сферы](events.md) | Режимы, пул машин, чекпоинты, финиш, ремонт, сферы, мини-игры |
 | [Клиентский мод и HUD](client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
-| [Команды в игре](commands.md) | Чат-команды заездов, радаров и мини-игр |
+| [Команды в игре](commands.md) | Чат-команды заездов и мини-игр |
 | [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, поля заезда, прокси и лимиты |
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |

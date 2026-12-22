@@ -2536,7 +2536,7 @@
         </button>
         <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-          <span data-i18n="nav.telemetry">Радары и Стата</span>
+          <span data-i18n="nav.telemetry">Телеметрия</span>
         </button>
 
         <div class="nav-section-title" role="presentation">Статистика</div>
@@ -3846,26 +3846,11 @@
           <div id="tel-stats-table" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
         </div>
 
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:16px; align-items:start;">
-          <div class="card">
-            <div class="card-title">
-              <span>Радары скорости (в игре: /addradar Название)</span>
-            </div>
-            <p class="p0-note">Для ручного добавления укажите X, Y, Z позиции игрока в игре. Или установите радар на текущей позиции командой <code>/addradar Название</code>.</p>
-            <form style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;" onsubmit="event.preventDefault(); addRadarManual(document.getElementById('tel-add'))">
-              <input type="text" id="tel-radar-name" aria-label="Название радара" placeholder="Название камеры" class="input-field" style="flex:1; min-width:130px; padding:5px 8px; font-size:12px;">
-              <input type="text" id="tel-radar-xyz" aria-label="Координаты радара" placeholder="X, Y, Z" class="input-field" style="width:150px; padding:5px 8px; font-size:12px;">
-              <button id="tel-add" type="submit" class="btn btn-primary btn-sm" disabled>+ Добавить</button>
-            </form>
-            <div id="tel-radars-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+        <div class="card">
+          <div class="card-title">
+            <span>Килл-фид аварий</span>
           </div>
-
-          <div class="card">
-            <div class="card-title">
-              <span>Килл-фид аварий и пролётов</span>
-            </div>
-            <div id="tel-feed-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
-          </div>
+          <div id="tel-feed-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
         </div>
       </section>
 
@@ -9619,16 +9604,13 @@
     });
 
 
-    // ================= RADARS & TELEMETRY =================
+    // ================= TELEMETRY =================
     function renderTelemetryAvailability() {
       const available = !currentServerStale && currentServerOnline && !telemetryStale;
       const note = document.getElementById('tel-updated');
       if (note) note.textContent = (window.ki18n ? window.ki18n.t(currentServerStale ? 'Нет связи · данные устарели' : !currentServerOnline ? 'Сервер не в сети' : telemetryStale ? 'Данные устарели' : 'Данные актуальны') : 'Данные актуальны') + (telemetryUpdated ? ' · ' + (window.ki18n ? window.ki18n.t('обновлено в {value}') : 'обновлено в {value}').replace('{value}', telemetryUpdated) : '');
-      ['tel-reset', 'tel-add'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el && el.dataset.busy !== '1') el.disabled = !available;
-      });
-      document.querySelectorAll('#tel-radars-list button').forEach(el => { if (el.dataset.busy !== '1') el.disabled = !available; });
+      const resetBtn = document.getElementById('tel-reset');
+      if (resetBtn && resetBtn.dataset.busy !== '1') resetBtn.disabled = !available;
     }
 
     async function fetchTelemetryStats() {
@@ -9636,12 +9618,10 @@
         const res = await fetch('/api/telemetry/stats');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
-        const available = !currentServerStale && currentServerOnline;
         telemetryUpdated = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
         telemetryStale = false;
         renderTelemetryAvailability();
         const stats = d.stats || [];
-        const radars = d.radars || [];
         const feed = d.feed || [];
 
         const nomEl = document.getElementById('tel-nominations');
@@ -9675,23 +9655,6 @@
           `).join('');
         }
 
-        const rEl = document.getElementById('tel-radars-list');
-        if (radars.length === 0) {
-          rEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">' + escapeHtml(window.ki18n.t('Камер пока нет. В игре напиши:')) + ' <code>' + escapeHtml(window.ki18n.t('/addradar Название')) + '</code></div>';
-        } else {
-          rEl.innerHTML = radars.map(r => `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:var(--tint); border-radius:var(--radius-card);">
-              <div>
-                <div style="font-weight:600;">#${r.id} ${escapeHtml(r.name)}</div>
-                <div style="font-size:11px; color:var(--text-muted); font-family:var(--mono);">
-                  ${r.best_speed > 0 ? `${escapeHtml(window.ki18n.t('Рекорд:'))} ${escapeHtml(r.best_player)} (${r.best_speed} ${escapeHtml(window.ki18n.t('км/ч'))})` : escapeHtml(window.ki18n.t('Рекордов пока нет'))}
-                </div>
-              </div>
-              <button class="btn btn-sm btn-danger" aria-label="${escapeHtml(window.ki18n.t('Удалить радар'))} ${escapeHtml(r.name)}" onclick="deleteRadar(${r.id}, this)" ${available ? '' : 'disabled'}>✕</button>
-            </div>
-          `).join('');
-        }
-
         const fEl = document.getElementById('tel-feed-list');
         if (feed.length === 0) {
           fEl.innerHTML = '<div style="color:var(--text-muted);">' + escapeHtml(window.ki18n.t('Событий пока нет')) + '</div>';
@@ -9706,43 +9669,6 @@
         telemetryStale = true;
         renderTelemetryAvailability();
       }
-    }
-
-    async function addRadarManual(btn) {
-      const name = document.getElementById('tel-radar-name').value.trim() || 'Камера';
-      const parts = document.getElementById('tel-radar-xyz').value.trim().split(/[\s,;]+/).map(Number);
-      if (parts.length < 3 || parts.some(isNaN)) {
-        toast('Введи X, Y, Z (или поставь в игре через /addradar)', 'error');
-        return;
-      }
-      return withBusy(btn, async () => {
-        try {
-          await api('/api/telemetry/action', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action: 'add_radar', name, x: parts[0], y: parts[1], z: parts[2], radius: 18 })
-          });
-          toast('Радар добавлен!', 'success');
-          setTimeout(fetchTelemetryStats, 500);
-        } catch (e) {
-          toast(`Ошибка добавления радара: ${e.message}`, 'error');
-        }
-      });
-    }
-
-    async function deleteRadar(id, btn) {
-      return withBusy(btn, async () => {
-        try {
-          await api('/api/telemetry/action', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action: 'del_radar', id })
-          });
-          setTimeout(fetchTelemetryStats, 400);
-        } catch (e) {
-          toast(`Ошибка удаления радара: ${e.message}`, 'error');
-        }
-      });
     }
 
     async function resetTelemetryStats(btn) {
