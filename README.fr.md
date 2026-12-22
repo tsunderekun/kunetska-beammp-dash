@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/en/releases/v1.5.0.md)
+[![Version](https://img.shields.io/badge/version-v1.5.1-3B82F6)](docs/en/releases/v1.5.1.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.5.0` — chat de jeu flottant en bas à droite, noms uniques pour les tracés avec lancement individuel, palette BeamNG du HUD, nettoyage des fonctions héritées, notifications Discord/Telegram lisibles et captures actualisées. Changements et mise à jour : [docs/en/releases/v1.5.0.md](docs/en/releases/v1.5.0.md).
+Version actuelle : `v1.5.1` — version de maintenance au-dessus de v1.5.0 : `p0_backend.py` découpé en modules métier derrière une façade compatible, les installateurs ouvrent le port du panneau et les sauvegardes Docker restent dans le volume, graphe et docs mis à jour. Changements et mise à jour : [docs/en/releases/v1.5.1.md](docs/en/releases/v1.5.1.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -47,6 +47,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
+| [Release v1.5.1](docs/en/releases/v1.5.1.md) | Découpage du backend P0, correctifs installateur/Docker, nettoyage du graphe |
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flottant, tracés nommés, palette du HUD, nettoyage, nouvelles captures |
 
 ## Important
