@@ -220,9 +220,9 @@ The shield blocks sabotage and leader stop for 10 seconds. The first ram on a sh
 
 ### Night and "Dynasty"
 
-In a race the night sphere spawns in hardcore, mixed and "???". Through the server time sync it turns on night for 20–30 seconds and restores the previous time. The server syncs the launch of the local `ke_night` track at 100% volume for every player; without the track installed, the time-of-day effect runs silently. If the `time` module is off, the server time effect does not run.
+In a race the night sphere spawns in hardcore, mixed and "???". Through the server time sync it turns on night for 20–30 seconds and restores the previous time. The server syncs the launch of the local `ke_night` track at 100% volume for every player; without the track installed, the time-of-day effect runs silently. During a temporary time event the map's `DynamicLights`/`MissionLights` groups stay off so maps with hundreds of lights do not crush FPS; the sky and clock still change. If the `time` module is off, the server time effect does not run.
 
-In a race the "Dynasty" sphere spawns in arcade, mixed and "???". It turns on evening (18:30) for 22 seconds and, if the local `ke_dynasty` track is installed, plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. With the `time` module off, the effect does not run.
+In a race the "Dynasty" sphere spawns in arcade, mixed and "???". It turns on evening (18:30) for 22 seconds and, if the local `ke_dynasty` track is installed, plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. During a temporary time event the client suppresses the map's `DynamicLights`/`MissionLights` groups: race parks have hundreds of shadow-casting lights there that crush FPS, while the sky and clock still change. With the `time` module off, the effect does not run.
 
 ## Duels and votes
 

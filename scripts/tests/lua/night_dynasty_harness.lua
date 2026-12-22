@@ -122,6 +122,62 @@ report("mystery_dynasty_uses_mystery_token",
 
 M._mysteryDraw, M._playMysterySound, M._markMysteryUsed = oldDraw, oldSound, oldMark
 
+-- Dynasty time change must not leave hundreds of map dynamic lights enabled.
+do
+  local lightState = {}
+  local lightObjects = {}
+  for i = 1, 3 do
+    local id = 100 + i
+    lightState[id] = true
+    lightObjects[id] = {
+      obj = {
+        setLightEnabled = function(self, enabled) lightState[id] = enabled end,
+        isSubClassOf = function(self, cls) return cls == "LightBase" end,
+      },
+    }
+  end
+  scenetree.DynamicLights = {
+    obj = {
+      getCount = function() return 3 end,
+      idAt = function(self, i) return 101 + i end,
+    },
+  }
+  scenetree.MissionLights = {
+    obj = {
+      getCount = function() return 1 end,
+      idAt = function(self, i) return 102 end,
+    },
+  }
+  scenetree.findObjectById = function(id) return lightObjects[id] end
+  local realClock = os.clock
+  local fakeClock = 1000
+  os.clock = function() return fakeClock end
+  M._eventMapLightsQueue = nil
+  M._eventMapLightsEventId = nil
+  M.onDynastyTrack("22|evt-d-test")
+  local scheduled = M._eventMapLightsQueue ~= nil and #M._eventMapLightsQueue == 2
+  -- Simulate mainLevel.lua enabling the map light groups right after time change.
+  for id = 101, 103 do lightState[id] = true end
+  fakeClock = fakeClock + 0.3
+  M._tickEventMapLights()
+  local firstOk = true
+  for id = 101, 103 do if lightState[id] ~= false then firstOk = false end end
+  -- If the map re-enables once more (slow frame), the second pass catches it.
+  for id = 101, 103 do lightState[id] = true end
+  fakeClock = fakeClock + 0.7
+  M._tickEventMapLights()
+  local secondOk = true
+  for id = 101, 103 do if lightState[id] ~= false then secondOk = false end end
+  -- Retries with the same event id must not restart the suppression queue.
+  M.onDynastyTrack("21|evt-d-test")
+  local noReschedule = M._eventMapLightsQueue ~= nil and #M._eventMapLightsQueue == 0
+  report("event_map_lights_suppressed",
+    scheduled and firstOk and secondOk and noReschedule,
+    string.format("sched=%s first=%s second=%s retry=%s", tostring(scheduled),
+      tostring(firstOk), tostring(secondOk), tostring(noReschedule)))
+  os.clock = realClock
+end
+
 results_text = table.concat(results, "\n")
 results_fail = failures
 prints_text = table.concat(prints, "\n")

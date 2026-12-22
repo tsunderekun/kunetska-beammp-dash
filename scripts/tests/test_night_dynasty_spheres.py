@@ -22,6 +22,7 @@ REQUIRED_PASSES = (
     'race_dynasty_forwards_claim_token',
     'mystery_night_uses_mystery_token',
     'mystery_dynasty_uses_mystery_token',
+    'event_map_lights_suppressed',
 )
 
 

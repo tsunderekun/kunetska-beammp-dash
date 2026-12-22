@@ -371,6 +371,53 @@ local function updateNightTrack(dt)
     if nightTrackTimeLeft <= 0 then stopNightTrack() end
 end
 
+-- Custom maps toggle their whole DynamicLights/MissionLights groups from
+-- mainLevel.lua at evening/night. Race parks can have hundreds of shadow-
+-- casting lights there (Motorsports Playground: 797), which destroys FPS for
+-- the 22-second Dynasty event. Let the sky/time change happen, then switch the
+-- map light groups back off a couple of times after mainLevel.lua has reacted.
+M._eventMapLightsQueue = nil
+M._eventMapLightsEventId = nil
+M._scheduleEventMapLightsOff = function(eventId)
+    if eventId and eventId ~= "" then
+        if M._eventMapLightsEventId == eventId then return end
+        M._eventMapLightsEventId = eventId
+    end
+    local now = os.clock()
+    M._eventMapLightsQueue = { now + 0.25, now + 0.9 }
+end
+M._suppressEventMapLights = function()
+    pcall(function()
+        if not (scenetree and scenetree.findObjectById) then return end
+        for _, groupName in ipairs({ "DynamicLights", "MissionLights" }) do
+            local group = scenetree[groupName]
+            if group and group.obj and group.obj.getCount and group.obj.idAt then
+                local count = tonumber(group.obj:getCount()) or 0
+                for i = 0, count - 1 do
+                    local id = group.obj:idAt(i)
+                    local obj = id and scenetree.findObjectById(id)
+                    local light = obj and obj.obj
+                    if light and light.setLightEnabled
+                        and (not light.isSubClassOf or light:isSubClassOf("LightBase")) then
+                        pcall(function() light:setLightEnabled(false) end)
+                    end
+                end
+            end
+        end
+    end)
+end
+M._tickEventMapLights = function()
+    local queue = M._eventMapLightsQueue
+    if not queue or #queue == 0 then return end
+    local now = os.clock()
+    local due = false
+    while #queue > 0 and now >= queue[1] do
+        table.remove(queue, 1)
+        due = true
+    end
+    if due then M._suppressEventMapLights() end
+end
+
 local function onNightTrack(raw)
     -- Packet: duration|eventId. Retries from the server share the id and must
     -- not restart the track for players who already received it. Night and
@@ -383,6 +430,7 @@ local function onNightTrack(raw)
         return
     end
     nightTrackEventId = (eventId ~= "" and eventId) or nil
+    M._scheduleEventMapLightsOff(eventId)
     startNightTrack(duration)
 end
 
@@ -788,6 +836,7 @@ function M.onDynastyTrack(raw)
         return
     end
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
+    M._scheduleEventMapLightsOff(eventId)
     if startNightTrack(duration, M._dynastyTrackFiles) then
         showToast(L("ДИНАСТИЯ", "DYNASTY"), L("Вечер на трассе...", "Evening on the track..."), "info", 4)
     end
@@ -8694,6 +8743,7 @@ function M.onUpdate(dt)
     end
     updateTelemetry(dt)
     updateNightTrack(dt)
+    M._tickEventMapLights()
     M._timeSyncTick()
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
