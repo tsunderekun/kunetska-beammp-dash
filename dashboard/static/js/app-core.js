@@ -198,6 +198,7 @@
 
     // Navigation Switcher
     function switchNavTab(tabId) {
+      if (tabId === 'server-mods') tabId = 'modules';
       const targetNav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
       if (targetNav && targetNav.hidden) tabId = 'status';
       activeTab = tabId;
@@ -218,7 +219,6 @@
       if (tabId === 'status') { fetchStatusLogs(); }
       if (tabId === 'maps') { fetchMaps(); }
       if (tabId === 'mods') { fetchMods(); }
-      if (tabId === 'server-mods') { fetchServerPlugins(); }
       if (tabId === 'logs') { fetchLogs(); }
       if (tabId === 'chat') { fetchChatFeed(); }
       if (tabId === 'config') { fetchConfig(); }
@@ -228,7 +228,10 @@
         if (tabId === 'calendar' && window.P0) { window.P0.onShowCalendar(); }
         if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
        if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
-       if (tabId === 'modules' && window.P0) { window.P0.onShowModules(); }
+       if (tabId === 'modules') {
+         if (window.P0) { window.P0.onShowModules(); }
+         if (typeof hasRole === 'function' && hasRole('admin')) { fetchServerPlugins(); }
+       }
 
       updateMobileTopbarTitle(tabId);
       updateMobileQuickNav(tabId);
@@ -520,9 +523,8 @@
           eventBadge.textContent = EVENT_PHASE_BADGES[phase] || 'Ожидание';
         }
 
-        // Mod and plugin counts live in the sidebar badges only.
+        // Mod count lives in the sidebar badge only.
         document.getElementById('nav-mods-count').innerText = d.active_mods_count || 0;
-        document.getElementById('nav-server-mods-count').innerText = d.active_server_mods || 0;
 
         // Hardware vitals are owned by the compact sidebar bars.
         const sbCpuText = document.getElementById('sb-cpu-text');

@@ -155,7 +155,7 @@ Before updating, make a backup and a bundle snapshot on the "System and access" 
 
 The installer restarts the dashboard itself and leaves `data/`, `backups/` and `.dashboard_secret` alone. `beammp` must be restarted so the server picks up the new mod and the new `modules.runtime`. After a client zip update, players must reconnect or they keep the old HUD.
 
-`install.sh` keeps the module enablement from the previous `modules.json` and rebuilds `modules.runtime`. If there was no manifest yet, it is created with default flags. After an update, check the "Modules" tab: if the set needs to change, flip the flags and restart `beammp`.
+`install.sh` keeps the module enablement from the previous `modules.json` and rebuilds `modules.runtime`. If there was no manifest yet, it is created with default flags. After an update, check the "Modules & plugins" tab: if the set needs to change, flip the flags and restart `beammp`.
 
 ## Backup and rollback
 

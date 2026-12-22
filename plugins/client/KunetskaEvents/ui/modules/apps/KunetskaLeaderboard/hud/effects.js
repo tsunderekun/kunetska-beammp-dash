@@ -8,7 +8,7 @@ const rouletteStage = ref(0)
 const rouletteDone = ref(false)
 const rouletteModel = ref('')
 const rouletteConfig = ref('')
-const rouletteColor = ref('#3fa9f5')
+const rouletteColor = ref('#ff6600')
 
 const mysteryVisible = ref(false)
 const mysteryLabel = ref('???')
@@ -33,9 +33,9 @@ const rouletteColorLabel = computed(() => String(rouletteColor.value || '').toUp
 // Twelve vivid colours for the colour reel. The final colour is appended when
 // it is not already part of this palette so the reel can settle on it.
 const ROULETTE_COLORS = [
-  '#3fa9f5', '#ff4d6d', '#ffb020', '#37d67a',
+  '#ff6600', '#ff4d6d', '#ffa64d', '#37d67a',
   '#9b5de5', '#00c2a8', '#ff7a00', '#e63946',
-  '#4cc9f0', '#f72585', '#b5e61d', '#ffd166',
+  '#4cc9f0', '#f72585', '#b5e61d', '#ff8533',
 ]
 
 // The Lua client re-sends the same roulette payload ~0.8 s after the first
@@ -48,7 +48,7 @@ function normalizeRouletteColor(value) {
   const withoutHash = /^([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text)
   if (withHash) return text.toLowerCase()
   if (withoutHash) return `#${text}`.toLowerCase()
-  return '#3fa9f5'
+  return '#ff6600'
 }
 
 function rouletteItems(list, finalValue) {

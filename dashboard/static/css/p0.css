@@ -1201,18 +1201,18 @@
 
 /* Mods and server plugins become cards on narrow screens. */
 @media (max-width: 760px) {
-  #pane-mods .table-container, #pane-server-mods .table-container { overflow-x: visible; }
-  #pane-mods .table-container table, #pane-server-mods .table-container table { display: block; width: 100%; min-width: 0; }
-  #pane-mods thead, #pane-server-mods thead { display: none; }
+  #pane-mods .table-container, #server-plugins-card .table-container { overflow-x: visible; }
+  #pane-mods .table-container table, #server-plugins-card .table-container table { display: block; width: 100%; min-width: 0; }
+  #pane-mods thead, #server-plugins-card thead { display: none; }
   #pane-mods tbody, #pane-mods tr, #pane-mods td,
-  #pane-server-mods tbody, #pane-server-mods tr, #pane-server-mods td { display: block; min-width: 0; }
-  #pane-mods tbody > tr, #pane-server-mods tbody > tr {
+  #server-plugins-card tbody, #server-plugins-card tr, #server-plugins-card td { display: block; min-width: 0; }
+  #pane-mods tbody > tr, #server-plugins-card tbody > tr {
     margin-bottom: 8px;
     padding: 10px;
     border: 1px solid var(--rc-border-subtle);
     background: var(--rc-surface-inset);
   }
-  #pane-mods tbody > tr > td, #pane-server-mods tbody > tr > td {
+  #pane-mods tbody > tr > td, #server-plugins-card tbody > tr > td {
     padding: 2px 0;
     text-align: left;
     white-space: normal;
@@ -1223,31 +1223,31 @@
   #pane-mods tbody > tr > td:nth-child(2) img { width: 32px; height: 32px; }
   #pane-mods tbody > tr > td:nth-child(3) { display: inline-block; max-width: calc(100% - 96px); vertical-align: middle; }
   #pane-mods tbody > tr > td:nth-child(7),
-  #pane-server-mods tbody > tr > td:nth-child(4) { margin-top: 6px; }
-  #pane-mods .row-actions, #pane-server-mods .row-actions { justify-content: flex-start; flex-wrap: wrap; margin-top: 8px; }
-  #pane-mods .row-action, #pane-server-mods .row-action { min-width: 0; white-space: normal; }
+  #server-plugins-card tbody > tr > td:nth-child(4) { margin-top: 6px; }
+  #pane-mods .row-actions, #server-plugins-card .row-actions { justify-content: flex-start; flex-wrap: wrap; margin-top: 8px; }
+  #pane-mods .row-action, #server-plugins-card .row-action { min-width: 0; white-space: normal; }
   #pane-mods tbody[data-p0-mobile] > tr > td::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr > td::before {
+  #server-plugins-card tbody[data-p0-mobile] > tr > td::before {
     margin-right: 5px;
     color: var(--rc-text-muted);
     font-family: var(--rc-font-mono);
     font-size: 10px;
   }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(1)::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr > td:nth-child(1)::before { content: var(--p0-l1, ''); }
+  #server-plugins-card tbody[data-p0-mobile] > tr > td:nth-child(1)::before { content: var(--p0-l1, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(2)::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr > td:nth-child(2)::before { content: var(--p0-l2, ''); }
+  #server-plugins-card tbody[data-p0-mobile] > tr > td:nth-child(2)::before { content: var(--p0-l2, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(3)::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr > td:nth-child(3)::before { content: var(--p0-l3, ''); }
+  #server-plugins-card tbody[data-p0-mobile] > tr > td:nth-child(3)::before { content: var(--p0-l3, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(4)::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr > td:nth-child(4)::before { content: var(--p0-l4, ''); }
+  #server-plugins-card tbody[data-p0-mobile] > tr > td:nth-child(4)::before { content: var(--p0-l4, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(5)::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr > td:nth-child(5)::before { content: var(--p0-l5, ''); }
+  #server-plugins-card tbody[data-p0-mobile] > tr > td:nth-child(5)::before { content: var(--p0-l5, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(6)::before { content: var(--p0-l6, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(7)::before { content: var(--p0-l7, ''); }
   #pane-mods tbody[data-p0-mobile] > tr > td:nth-child(8)::before { content: var(--p0-l8, ''); }
   #pane-mods tbody[data-p0-mobile] > tr.p0-empty > td::before,
-  #pane-server-mods tbody[data-p0-mobile] > tr.p0-empty > td::before { content: none; }
+  #server-plugins-card tbody[data-p0-mobile] > tr.p0-empty > td::before { content: none; }
 }
 
 /* Scoped refinements for the operational tabs. */

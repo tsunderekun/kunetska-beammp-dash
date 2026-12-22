@@ -2110,7 +2110,7 @@
       .table-container table { min-width: 560px; }
       #pane-mods .table-container { width: 100%; max-width: 100%; }
       #pane-mods .table-container table { min-width: 900px; }
-      #pane-server-mods .table-container table { min-width: 820px; }
+      #server-plugins-card .table-container table { min-width: 0; }
 
       #pane-events { min-width: 0; }
       #pane-events > * { min-width: 0; }

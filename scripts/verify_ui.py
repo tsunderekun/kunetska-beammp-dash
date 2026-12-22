@@ -8,7 +8,7 @@ Fixes the usual pitfalls of the first Gemini draft:
     logout) from real console / HTTP errors
   * audits each viewport independently and exits non-zero on hard failures
   * audits every dashboard tab (Status, Time, Maps, Events, Telemetry, Mods,
-    Server mods, Chat, Logs, Config) by calling switchNavTab() in the page,
+    Modules & plugins, Chat, Logs, Config) by calling switchNavTab() in the page,
     so hidden mobile drawer items are never clicked
   * audits accessibility on every tab: duplicate ids (hard), interactive
     elements without an accessible name, form controls without a label,
@@ -51,7 +51,7 @@ FALLBACK_TABS = (
     "events",
     "telemetry",
     "mods",
-    "server-mods",
+    "modules",
     "chat",
     "logs",
     "config",

@@ -10,9 +10,9 @@
   border: 1px solid rgba(255, 255, 255, 0.09);
   /* --kl-hud-opacity scales the panel background only: the text and the
      buttons keep their full contrast at any transparency. */
-  background: rgb(10 12 16 / calc(0.78 * var(--kl-hud-opacity, 1)));
+  background: rgb(0 0 0 / calc(0.78 * var(--kl-hud-opacity, 1)));
   backdrop-filter: blur(6px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   font-size: 0.82rem;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
@@ -49,12 +49,12 @@
   font-weight: 700;
   font-size: 0.9rem;
   letter-spacing: 0.06em;
-  color: #ff9b3d;
+  color: #ff6600;
   white-space: nowrap;
 }
 
 .kl-mode-derby .kl-mode {
-  color: #ff5f5f;
+  color: #ff5c5c;
 }
 
 .kl-phase {
@@ -71,10 +71,10 @@
 .kl-format {
   flex: 0 0 auto;
   padding: 0.02rem 0.28rem;
-  border: 1px solid rgba(255, 155, 61, 0.45);
+  border: 1px solid rgba(255, 102, 0, 0.45);
   border-radius: 3px;
-  background: rgba(255, 155, 61, 0.12);
-  color: #ffb066;
+  background: rgba(255, 102, 0, 0.12);
+  color: #ffa64d;
   font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.07em;
@@ -83,19 +83,19 @@
 }
 
 .kl-mode-derby .kl-format {
-  border-color: rgba(255, 95, 95, 0.45);
-  background: rgba(255, 95, 95, 0.12);
-  color: #ff8c8c;
+  border-color: rgba(255, 92, 92, 0.45);
+  background: rgba(255, 92, 92, 0.12);
+  color: #ff9a9a;
 }
 
 /* Fairness reset counter: compact chip in the header chips row. */
 .kl-resets {
   flex: 0 0 auto;
   padding: 0.02rem 0.28rem;
-  border: 1px solid rgba(255, 210, 90, 0.45);
+  border: 1px solid rgba(255, 102, 0, 0.45);
   border-radius: 3px;
-  background: rgba(255, 210, 90, 0.1);
-  color: #ffd25a;
+  background: rgba(255, 102, 0, 0.1);
+  color: #ff8533;
   font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -105,9 +105,9 @@
 }
 
 .kl-resets-hot {
-  border-color: rgba(255, 95, 95, 0.6);
-  background: rgba(255, 95, 95, 0.16);
-  color: #ff8c8c;
+  border-color: rgba(255, 92, 92, 0.6);
+  background: rgba(255, 92, 92, 0.16);
+  color: #ff9a9a;
 }
 
 /* Fairness notice: one in-flow line under the header. pointer-events: none
@@ -116,10 +116,10 @@
   flex: 0 0 auto;
   margin-top: 0.2rem;
   padding: 0.18rem 0.3rem;
-  border-left: 3px solid #ffd25a;
+  border-left: 3px solid #ff8533;
   border-radius: 3px;
-  background: rgba(60, 46, 8, 0.82);
-  color: #ffe6a3;
+  background: rgba(0, 0, 0, 0.82);
+  color: #ffbca0;
   font-size: 0.66rem;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -129,8 +129,8 @@
 }
 
 .kl-fairness-dq {
-  border-left-color: #ff5f5f;
-  background: rgba(72, 12, 12, 0.88);
+  border-left-color: #ff5c5c;
+  background: rgba(0, 0, 0, 0.86);
   color: #ffb3b3;
 }
 
@@ -154,15 +154,15 @@
   gap: 0.12rem;
   margin-top: 0.25rem;
   padding: 0.24rem 0.38rem;
-  border-left: 3px solid #ff9b3d;
+  border-left: 3px solid #ff6600;
   border-radius: 3px;
-  background: rgb(40 24 8 / calc(0.62 * var(--kl-hud-opacity, 1)));
+  background: rgb(0 0 0 / calc(0.62 * var(--kl-hud-opacity, 1)));
   pointer-events: none;
 }
 
 .kl-ring-done {
-  border-left-color: #4be38a;
-  background: rgb(10 34 20 / calc(0.66 * var(--kl-hud-opacity, 1)));
+  border-left-color: #5fd68a;
+  background: rgb(0 0 0 / calc(0.66 * var(--kl-hud-opacity, 1)));
 }
 
 .kl-ring-main {
@@ -177,21 +177,21 @@
   font-size: 0.66rem;
   font-weight: 700;
   letter-spacing: 0.07em;
-  color: #ffb066;
+  color: #ffa64d;
   white-space: nowrap;
 }
 
 .kl-ring-done .kl-ring-lap {
-  color: #8ff0b4;
+  color: #8fe8ad;
 }
 
 .kl-ring-fin {
   flex: 0 0 auto;
   padding: 0 0.22rem;
-  border: 1px solid rgba(75, 227, 138, 0.5);
+  border: 1px solid rgba(95, 214, 138, 0.5);
   border-radius: 3px;
-  background: rgba(75, 227, 138, 0.14);
-  color: #8ff0b4;
+  background: rgba(95, 214, 138, 0.14);
+  color: #8fe8ad;
   font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -221,7 +221,7 @@
 }
 
 .kl-ring-best-val {
-  color: #ffd46a;
+  color: #ff8533;
   font-weight: 700;
 }
 
@@ -274,7 +274,7 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: rgb(10 12 16 / calc(0.94 * var(--kl-hud-opacity, 1)));
+  background: rgb(0 0 0 / calc(0.94 * var(--kl-hud-opacity, 1)));
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding-top: 0.15rem;
   padding-bottom: 0.15rem;
@@ -321,11 +321,11 @@
 }
 
 .kl-finish-mark {
-  color: #4be38a;
+  color: #5fd68a;
 }
 
 .kl-disq-mark {
-  color: #ff5f5f;
+  color: #ff5c5c;
 }
 
 .kl-dist,
@@ -342,13 +342,13 @@
 }
 
 .kl-pen-active {
-  color: #ff8a4a;
+  color: #ff8533;
   font-weight: 700;
 }
 
 .kl-score {
   font-weight: 700;
-  color: #ffd46a;
+  color: #ff8533;
 }
 
 .kl-detail {
@@ -363,32 +363,32 @@
 }
 
 .kl-row.kl-top-1 {
-  border-left-color: #ffd24a;
-  background: linear-gradient(90deg, rgba(255, 210, 74, 0.16), rgba(255, 210, 74, 0.02) 70%);
+  border-left-color: #ff6600;
+  background: linear-gradient(90deg, rgba(255, 102, 0, 0.16), rgba(255, 102, 0, 0.02) 70%);
 }
 
 .kl-row.kl-top-1 .kl-place {
-  color: #ffd24a;
+  color: #ff6600;
   font-weight: 700;
 }
 
 .kl-row.kl-top-2 {
-  border-left-color: #cdd3da;
-  background: linear-gradient(90deg, rgba(205, 211, 218, 0.13), rgba(205, 211, 218, 0.02) 70%);
+  border-left-color: #c8c8c8;
+  background: linear-gradient(90deg, rgba(200, 200, 200, 0.13), rgba(200, 200, 200, 0.02) 70%);
 }
 
 .kl-row.kl-top-2 .kl-place {
-  color: #dfe5ec;
+  color: #e0e0e0;
   font-weight: 700;
 }
 
 .kl-row.kl-top-3 {
-  border-left-color: #d08a4e;
-  background: linear-gradient(90deg, rgba(208, 138, 78, 0.14), rgba(208, 138, 78, 0.02) 70%);
+  border-left-color: #c47a3a;
+  background: linear-gradient(90deg, rgba(196, 122, 58, 0.14), rgba(196, 122, 58, 0.02) 70%);
 }
 
 .kl-row.kl-top-3 .kl-place {
-  color: #e2a06b;
+  color: #e5a66b;
   font-weight: 700;
 }
 
@@ -401,7 +401,7 @@
 }
 
 .kl-finished .kl-place {
-  color: #4be38a;
+  color: #5fd68a;
 }
 
 .kl-empty {
@@ -443,10 +443,10 @@
   flex: 0 0 auto;
   margin: 0 0.15rem 0.35rem;
   padding: 0.45rem 0.5rem;
-  border: 1px solid rgba(255, 155, 61, 0.5);
+  border: 1px solid rgba(255, 102, 0, 0.5);
   border-radius: 7px;
-  background: linear-gradient(180deg, rgba(255, 155, 61, 0.2), rgba(255, 155, 61, 0.1));
-  color: #ffd46a;
+  background: linear-gradient(180deg, rgba(255, 102, 0, 0.2), rgba(255, 102, 0, 0.1));
+  color: #ff8533;
   font: inherit;
   font-weight: 800;
   font-size: 0.72rem;
@@ -458,8 +458,8 @@
 }
 
 .kl-propose:hover:not(:disabled) {
-  background: rgba(255, 155, 61, 0.28);
-  box-shadow: 0 0 14px rgba(255, 155, 61, 0.3);
+  background: rgba(255, 102, 0, 0.28);
+  box-shadow: 0 0 14px rgba(255, 102, 0, 0.3);
 }
 
 .kl-propose:disabled {
@@ -506,7 +506,7 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
-  color: #ff9b3d;
+  color: #ff6600;
   font-size: 0.9rem;
   line-height: 1;
   cursor: pointer;
@@ -532,7 +532,7 @@
   height: 14px;
   margin: 0;
   cursor: pointer;
-  accent-color: #ff9b3d;
+  accent-color: #ff6600;
 }
 
 .kl-music-val {
@@ -550,7 +550,7 @@
   padding: 0;
   border: none;
   background: none;
-  color: #ff9b3d;
+  color: #ff6600;
   font: inherit;
   font-size: 0.6rem;
   line-height: 1.2;
@@ -595,7 +595,7 @@
   padding: 1.2rem 2.2rem 1.4rem;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgb(10 12 16 / calc(0.86 * var(--kl-hud-opacity, 1)));
+  background: rgb(0 0 0 / calc(0.86 * var(--kl-hud-opacity, 1)));
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(8px);
   text-align: center;
@@ -605,7 +605,7 @@
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.22em;
-  color: #ff9b3d;
+  color: #ff6600;
   text-transform: uppercase;
 }
 
@@ -618,7 +618,7 @@
 }
 
 .ki-class {
-  --ki-color: #7a8797;
+  --ki-color: #808080;
   display: inline-flex;
   align-items: stretch;
   overflow: hidden;
@@ -646,7 +646,7 @@
   align-items: center;
   padding: 0.35rem 1rem;
   background: #ffffff;
-  color: #12151a;
+  color: #141414;
   font-size: 1.35rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -654,16 +654,16 @@
 }
 
 .ki-class-d { --ki-color: #4aa3df; }
-.ki-class-c { --ki-color: #d9a916; }
-.ki-class-b { --ki-color: #f2994a; }
-.ki-class-a { --ki-color: #eb5757; }
+.ki-class-c { --ki-color: #b8b8b8; }
+.ki-class-b { --ki-color: #ff6600; }
+.ki-class-a { --ki-color: #ff5c5c; }
 .ki-class-s1 { --ki-color: #bb6bd9; }
 .ki-class-s2 { --ki-color: #2d9cdb; }
-.ki-class-x { --ki-color: #6fcf97; }
-.ki-class-unknown { --ki-color: #4b5563; }
+.ki-class-x { --ki-color: #5fd68a; }
+.ki-class-unknown { --ki-color: #555555; }
 
-.ki-class-c .ki-class-letter { color: #1a1608; }
-.ki-class-x .ki-class-letter { color: #0f2417; }
+.ki-class-c .ki-class-letter { color: #141414; }
+.ki-class-x .ki-class-letter { color: #0c1a12; }
 
 .ki-fade-enter-active,
 .ki-fade-leave-active {
@@ -695,23 +695,23 @@
   font-weight: 900;
   line-height: 1;
   color: #ffffff;
-  text-shadow: 0 0 34px rgba(255, 155, 61, 0.85), 0 8px 30px rgba(0, 0, 0, 0.7);
+  text-shadow: 0 0 34px rgba(255, 102, 0, 0.85), 0 8px 30px rgba(0, 0, 0, 0.7);
   animation: kc-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
 
 .kc-number.kc-go {
-  color: #6fcf97;
+  color: #5fd68a;
   font-size: clamp(5rem, 18vw, 13rem);
   letter-spacing: 0.04em;
-  text-shadow: 0 0 44px rgba(111, 207, 151, 0.95), 0 8px 30px rgba(0, 0, 0, 0.7);
+  text-shadow: 0 0 44px rgba(95, 214, 138, 0.95), 0 8px 30px rgba(0, 0, 0, 0.7);
 }
 
 .kc-drag {
   padding: 0.12rem 0.5rem;
-  border: 1px solid rgba(255, 155, 61, 0.5);
+  border: 1px solid rgba(255, 102, 0, 0.5);
   border-radius: 4px;
-  background: rgb(10 12 16 / calc(0.6 * var(--kl-hud-opacity, 1)));
-  color: #ffb066;
+  background: rgb(0 0 0 / calc(0.6 * var(--kl-hud-opacity, 1)));
+  color: #ffa64d;
   font-size: 1rem;
   font-weight: 800;
   letter-spacing: 0.18em;
@@ -752,12 +752,12 @@
   padding: 1.1rem 1.4rem 1rem;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgb(10 12 16 / calc(0.92 * var(--kl-hud-opacity, 1)));
+  background: rgb(0 0 0 / calc(0.92 * var(--kl-hud-opacity, 1)));
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(10px);
   pointer-events: auto;
   /* Teleported content does not inherit .kl-root's colour. */
-  color: #e9edf3;
+  color: #f0f0f0;
 }
 
 .kr-head {
@@ -773,14 +773,14 @@
   font-size: 1.5rem;
   font-weight: 800;
   letter-spacing: 0.06em;
-  color: #ff9b3d;
+  color: #ff6600;
 }
 
 .kr-sub {
   margin-top: 0.15rem;
   font-size: 0.72rem;
   letter-spacing: 0.08em;
-  color: rgba(233, 237, 243, 0.72);
+  color: rgba(255, 255, 255, 0.72);
   text-transform: uppercase;
 }
 
@@ -788,7 +788,7 @@
   padding: 0;
   border: none;
   background: none;
-  color: rgba(233, 237, 243, 0.72);
+  color: rgba(255, 255, 255, 0.72);
   font: inherit;
   font-size: 0.8rem;
   cursor: pointer;
@@ -817,23 +817,23 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: rgba(10, 12, 16, 0.98);
+  background: rgba(0, 0, 0, 0.98);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 0.68rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(233, 237, 243, 0.72);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .kr-th > span { text-align: center; }
 
 .kr-row:nth-child(odd) { background: rgba(255, 255, 255, 0.025); }
-.kr-row.kr-th { background: rgba(10, 12, 16, 0.98); }
+.kr-row.kr-th { background: rgba(0, 0, 0, 0.98); }
 
 .kr-place {
   text-align: center;
   font-variant-numeric: tabular-nums;
-  color: rgba(233, 237, 243, 0.82);
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .kr-name {
@@ -845,13 +845,13 @@
 }
 
 .kr-mark { margin-left: 0.35rem; font-size: 0.85rem; }
-.kr-ok { color: #4be38a; }
-.kr-bad { color: #ff5f5f; }
+.kr-ok { color: #5fd68a; }
+.kr-bad { color: #ff5c5c; }
 
 .kr-score {
   text-align: right;
   font-weight: 700;
-  color: #ffd46a;
+  color: #ff8533;
   font-variant-numeric: tabular-nums;
 }
 
@@ -860,19 +860,19 @@
   font-variant-numeric: tabular-nums;
 }
 
-.kr-pen { color: #ff8a4a; font-weight: 700; }
+.kr-pen { color: #ff8533; font-weight: 700; }
 
 .kr-row.kl-top-1 {
-  border-left-color: #ffd24a;
-  background: linear-gradient(90deg, rgba(255, 210, 74, 0.16), rgba(255, 210, 74, 0.02) 70%);
+  border-left-color: #ff6600;
+  background: linear-gradient(90deg, rgba(255, 102, 0, 0.16), rgba(255, 102, 0, 0.02) 70%);
 }
 .kr-row.kl-top-2 {
-  border-left-color: #cdd3da;
-  background: linear-gradient(90deg, rgba(205, 211, 218, 0.13), rgba(205, 211, 218, 0.02) 70%);
+  border-left-color: #c8c8c8;
+  background: linear-gradient(90deg, rgba(200, 200, 200, 0.13), rgba(200, 200, 200, 0.02) 70%);
 }
 .kr-row.kl-top-3 {
-  border-left-color: #d08a4e;
-  background: linear-gradient(90deg, rgba(208, 138, 78, 0.14), rgba(208, 138, 78, 0.02) 70%);
+  border-left-color: #c47a3a;
+  background: linear-gradient(90deg, rgba(196, 122, 58, 0.14), rgba(196, 122, 58, 0.02) 70%);
 }
 
 .kr-empty {
@@ -890,7 +890,7 @@
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   text-align: center;
   font-size: 0.82rem;
-  color: rgba(233, 237, 243, 0.72);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 /* ===== Pre-race roulette: model → config → colour ===== */
@@ -903,7 +903,7 @@
   justify-content: center;
   padding: 3vh 3vw;
   pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(8, 10, 14, 0.32) 0%, rgba(4, 6, 9, 0.82) 78%);
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0.82) 78%);
 }
 
 .kru-panel {
@@ -912,11 +912,11 @@
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: linear-gradient(180deg,
-    rgb(16 20 27 / calc(0.94 * var(--kl-hud-opacity, 1))),
-    rgb(9 11 15 / calc(0.94 * var(--kl-hud-opacity, 1))));
+    rgb(20 20 20 / calc(0.94 * var(--kl-hud-opacity, 1))),
+    rgb(0 0 0 / calc(0.94 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(10px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   user-select: none;
 }
@@ -935,15 +935,15 @@
   font-size: 1.25rem;
   font-weight: 800;
   letter-spacing: 0.24em;
-  color: #ff9b3d;
-  text-shadow: 0 0 18px rgba(255, 155, 61, 0.35);
+  color: #ff6600;
+  text-shadow: 0 0 18px rgba(255, 102, 0, 0.35);
 }
 
 .kru-sub {
   font-size: 0.64rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(233, 237, 243, 0.55);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .kru-stages {
@@ -968,26 +968,26 @@
 
 .kru-stage.kru-done {
   opacity: 0.95;
-  border-color: rgba(111, 207, 151, 0.35);
-  background: rgba(111, 207, 151, 0.06);
+  border-color: rgba(95, 214, 138, 0.35);
+  background: rgba(95, 214, 138, 0.06);
 }
 
 .kru-stage.kru-active {
   opacity: 1;
-  border-color: rgba(255, 155, 61, 0.65);
-  background: linear-gradient(90deg, rgba(255, 155, 61, 0.14), rgba(255, 155, 61, 0.03));
-  box-shadow: 0 0 0 1px rgba(255, 155, 61, 0.12), 0 8px 28px rgba(255, 155, 61, 0.12);
+  border-color: rgba(255, 102, 0, 0.65);
+  background: linear-gradient(90deg, rgba(255, 102, 0, 0.14), rgba(255, 102, 0, 0.03));
+  box-shadow: 0 0 0 1px rgba(255, 102, 0, 0.12), 0 8px 28px rgba(255, 102, 0, 0.12);
 }
 
 .kru-label {
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.14em;
-  color: rgba(233, 237, 243, 0.6);
+  color: rgba(255, 255, 255, 0.6);
 }
 
-.kru-stage.kru-active .kru-label { color: #ff9b3d; }
-.kru-stage.kru-done .kru-label { color: #6fcf97; }
+.kru-stage.kru-active .kru-label { color: #ff6600; }
+.kru-stage.kru-done .kru-label { color: #5fd68a; }
 
 .kru-value {
   min-width: 0;
@@ -1023,12 +1023,12 @@
 .kru-ready {
   margin-top: 0.85rem;
   padding-top: 0.7rem;
-  border-top: 1px solid rgba(111, 207, 151, 0.25);
+  border-top: 1px solid rgba(95, 214, 138, 0.25);
   text-align: center;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.28em;
-  color: #6fcf97;
+  color: #5fd68a;
   animation: kru-ready-pulse 0.9s ease-in-out infinite;
 }
 
@@ -1061,13 +1061,13 @@
   width: 13rem;
   padding: 0.55rem 0.7rem 0.6rem;
   border-radius: 10px;
-  border: 1px solid rgba(255, 155, 61, 0.35);
+  border: 1px solid rgba(255, 102, 0, 0.35);
   background: linear-gradient(180deg,
-    rgb(16 20 27 / calc(0.92 * var(--kl-hud-opacity, 1))),
-    rgb(9 11 15 / calc(0.92 * var(--kl-hud-opacity, 1))));
+    rgb(20 20 20 / calc(0.92 * var(--kl-hud-opacity, 1))),
+    rgb(0 0 0 / calc(0.92 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   pointer-events: none;
   user-select: none;
@@ -1080,7 +1080,7 @@
   font-size: 0.6rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: rgba(233, 237, 243, 0.62);
+  color: rgba(255, 255, 255, 0.62);
   white-space: nowrap;
 }
 
@@ -1089,8 +1089,8 @@
   width: 0.4rem;
   height: 0.4rem;
   border-radius: 50%;
-  background: #ff9b3d;
-  box-shadow: 0 0 8px rgba(255, 155, 61, 0.9);
+  background: #ff6600;
+  box-shadow: 0 0 8px rgba(255, 102, 0, 0.9);
   animation: kmz-pulse 1s ease-in-out infinite;
 }
 
@@ -1101,8 +1101,8 @@
   height: 2.1rem;
   overflow: hidden;
   border-radius: 7px;
-  border: 1px solid rgba(255, 155, 61, 0.28);
-  background: rgba(255, 155, 61, 0.07);
+  border: 1px solid rgba(255, 102, 0, 0.28);
+  background: rgba(255, 102, 0, 0.07);
 }
 
 .kmz-value {
@@ -1110,8 +1110,8 @@
   font-weight: 800;
   letter-spacing: 0.1em;
   white-space: nowrap;
-  color: #ffd46a;
-  text-shadow: 0 0 14px rgba(255, 155, 61, 0.45);
+  color: #ff8533;
+  text-shadow: 0 0 14px rgba(255, 102, 0, 0.45);
   animation: kmz-tick 0.16s ease-out;
 }
 
@@ -1128,7 +1128,7 @@
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #ff9b3d, #ffd46a);
+  background: linear-gradient(90deg, #ff6600, #ff8533);
   transform-origin: left center;
   animation-name: kmz-progress;
   animation-timing-function: linear;
@@ -1174,13 +1174,13 @@
   width: 9.4rem;
   padding: 0.45rem 0.55rem 0.5rem;
   border-radius: 10px;
-  border: 1px solid rgba(255, 155, 61, 0.3);
+  border: 1px solid rgba(255, 102, 0, 0.3);
   background: linear-gradient(180deg,
-    rgb(16 20 27 / calc(0.92 * var(--kl-hud-opacity, 1))),
-    rgb(9 11 15 / calc(0.92 * var(--kl-hud-opacity, 1))));
+    rgb(20 20 20 / calc(0.92 * var(--kl-hud-opacity, 1))),
+    rgb(0 0 0 / calc(0.92 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   pointer-events: none;
   user-select: none;
@@ -1192,10 +1192,10 @@
   justify-content: space-between;
   gap: 0.4rem;
   padding: 0.3rem 0.45rem;
-  border: 1px solid rgba(255, 155, 61, 0.42);
+  border: 1px solid rgba(255, 102, 0, 0.42);
   border-radius: 7px;
-  background: rgba(255, 155, 61, 0.1);
-  color: #ffd46a;
+  background: rgba(255, 102, 0, 0.1);
+  color: #ff8533;
   font: inherit;
   font-weight: 800;
   font-size: 0.8rem;
@@ -1205,7 +1205,7 @@
 }
 
 .kb-btn:hover:not(:disabled) {
-  background: rgba(255, 155, 61, 0.2);
+  background: rgba(255, 102, 0, 0.2);
 }
 
 .kb-btn:disabled {
@@ -1214,7 +1214,7 @@
 }
 
 .kb-ready .kb-btn {
-  box-shadow: 0 0 12px rgba(255, 155, 61, 0.35);
+  box-shadow: 0 0 12px rgba(255, 102, 0, 0.35);
 }
 
 .kb-count {
@@ -1235,8 +1235,8 @@
 }
 
 .kb-pip-on {
-  background: linear-gradient(90deg, #ff9b3d, #ffd46a);
-  box-shadow: 0 0 8px rgba(255, 155, 61, 0.55);
+  background: linear-gradient(90deg, #ff6600, #ff8533);
+  box-shadow: 0 0 8px rgba(255, 102, 0, 0.55);
 }
 
 .kb-bar {
@@ -1251,14 +1251,14 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #3fa9f5, #ff9b3d);
+  background: linear-gradient(90deg, #ff6600, #ff8533);
   transition: width 0.18s linear;
 }
 
 .kb-meta {
   font-size: 0.6rem;
   letter-spacing: 0.08em;
-  color: rgba(233, 237, 243, 0.5);
+  color: rgba(255, 255, 255, 0.5);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -1293,13 +1293,13 @@
   width: 17rem;
   padding: 0.7rem 0.85rem 0.8rem;
   border-radius: 10px;
-  border: 1px solid rgba(255, 155, 61, 0.45);
+  border: 1px solid rgba(255, 102, 0, 0.45);
   background: linear-gradient(180deg,
-    rgb(16 20 27 / calc(0.95 * var(--kl-hud-opacity, 1))),
-    rgb(9 11 15 / calc(0.96 * var(--kl-hud-opacity, 1))));
+    rgb(20 20 20 / calc(0.95 * var(--kl-hud-opacity, 1))),
+    rgb(0 0 0 / calc(0.96 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   pointer-events: auto;
   user-select: none;
@@ -1312,7 +1312,7 @@
   font-size: 0.62rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(233, 237, 243, 0.68);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 .krp-dot {
@@ -1320,28 +1320,28 @@
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 50%;
-  background: #ff9b3d;
-  box-shadow: 0 0 8px rgba(255, 155, 61, 0.9);
+  background: #ff6600;
+  box-shadow: 0 0 8px rgba(255, 102, 0, 0.9);
 }
 
 .krp-from {
   font-size: 0.74rem;
   line-height: 1.35;
-  color: rgba(233, 237, 243, 0.8);
+  color: rgba(255, 255, 255, 0.8);
 }
 
 .krp-name {
   font-weight: 800;
-  color: #ffd46a;
+  color: #ff8533;
 }
 
 .krp-format {
   align-self: center;
   padding: 0.24rem 0.45rem;
-  border: 1px solid rgba(255, 155, 61, 0.38);
+  border: 1px solid rgba(255, 102, 0, 0.38);
   border-radius: 6px;
-  background: rgba(255, 155, 61, 0.1);
-  color: #ffd46a;
+  background: rgba(255, 102, 0, 0.1);
+  color: #ff8533;
   font-size: 0.74rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -1361,13 +1361,13 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: #ffffff;
-  text-shadow: 0 0 16px rgba(255, 155, 61, 0.45);
+  text-shadow: 0 0 16px rgba(255, 102, 0, 0.45);
 }
 
 .krp-unit {
   font-size: 0.62rem;
   letter-spacing: 0.1em;
-  color: rgba(233, 237, 243, 0.5);
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .krp-counts {
@@ -1379,11 +1379,11 @@
 }
 
 .krp-yes-count {
-  color: #57d98a;
+  color: #5fd68a;
 }
 
 .krp-no-count {
-  color: #ff7a7a;
+  color: #ff5c5c;
 }
 
 .krp-actions {
@@ -1405,25 +1405,25 @@
 }
 
 .krp-btn-yes {
-  border: 1px solid rgba(87, 217, 138, 0.55);
-  background: rgba(87, 217, 138, 0.14);
-  color: #8ff0b4;
+  border: 1px solid rgba(95, 214, 138, 0.55);
+  background: rgba(95, 214, 138, 0.14);
+  color: #8fe8ad;
 }
 
 .krp-btn-yes:hover:not(:disabled) {
-  background: rgba(87, 217, 138, 0.26);
-  box-shadow: 0 0 12px rgba(87, 217, 138, 0.3);
+  background: rgba(95, 214, 138, 0.26);
+  box-shadow: 0 0 12px rgba(95, 214, 138, 0.3);
 }
 
 .krp-btn-no {
-  border: 1px solid rgba(255, 122, 122, 0.5);
-  background: rgba(255, 122, 122, 0.12);
-  color: #ffa8a8;
+  border: 1px solid rgba(255, 92, 92, 0.5);
+  background: rgba(255, 92, 92, 0.12);
+  color: #ff9a9a;
 }
 
 .krp-btn-no:hover:not(:disabled) {
-  background: rgba(255, 122, 122, 0.24);
-  box-shadow: 0 0 12px rgba(255, 122, 122, 0.28);
+  background: rgba(255, 92, 92, 0.24);
+  box-shadow: 0 0 12px rgba(255, 92, 92, 0.28);
 }
 
 .krp-btn:disabled {
@@ -1445,12 +1445,12 @@
 /* ===== Player-proposed map change ===== */
 .krm-panel {
   width: min(18rem, 86vw);
-  border-color: rgba(255, 155, 61, 0.5);
+  border-color: rgba(255, 102, 0, 0.5);
 }
 
 .krm-current {
   font-size: 0.64rem;
-  color: rgba(233, 237, 243, 0.58);
+  color: rgba(255, 255, 255, 0.58);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1466,9 +1466,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.22rem;
-  border: 1px solid rgba(255, 155, 61, 0.45);
+  border: 1px solid rgba(255, 102, 0, 0.45);
   border-radius: 7px;
-  background: rgba(9, 11, 15, 0.92);
+  background: rgba(0, 0, 0, 0.92);
   pointer-events: auto;
 }
 
@@ -1483,7 +1483,7 @@
   border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
-  color: #e9edf3;
+  color: #f0f0f0;
   font: inherit;
   font-size: 0.7rem;
   text-align: left;
@@ -1492,17 +1492,17 @@
 }
 
 .krm-option:hover {
-  background: rgba(255, 155, 61, 0.12);
+  background: rgba(255, 102, 0, 0.12);
 }
 
 .krm-option-active {
-  border-color: rgba(255, 155, 61, 0.75);
-  background: rgba(255, 155, 61, 0.18);
-  color: #ffd46a;
+  border-color: rgba(255, 102, 0, 0.75);
+  background: rgba(255, 102, 0, 0.18);
+  color: #ff8533;
 }
 
 .krm-option-current .krm-option-meta {
-  color: rgba(255, 212, 106, 0.85);
+  color: rgba(255, 133, 51, 0.85);
 }
 
 .krm-option-name {
@@ -1515,7 +1515,7 @@
 .krm-option-meta {
   flex: 0 0 auto;
   font-size: 0.6rem;
-  color: rgba(233, 237, 243, 0.5);
+  color: rgba(255, 255, 255, 0.5);
   white-space: nowrap;
 }
 
@@ -1523,7 +1523,7 @@
   padding: 0.2rem 0;
   text-align: center;
   font-size: 0.68rem;
-  color: rgba(233, 237, 243, 0.55);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .krm-actions {
@@ -1540,7 +1540,7 @@
   flex: 1 1 4.5rem;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.06);
-  color: rgba(233, 237, 243, 0.82);
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .krm-btn-cancel:hover:not(:disabled) {
@@ -1549,20 +1549,20 @@
 
 .krm-btn-go {
   flex: 2 1 8rem;
-  border: 1px solid rgba(255, 155, 61, 0.55);
-  background: rgba(255, 155, 61, 0.16);
-  color: #ffd46a;
+  border: 1px solid rgba(255, 102, 0, 0.55);
+  background: rgba(255, 102, 0, 0.16);
+  color: #ff8533;
 }
 
 .krm-btn-go:hover:not(:disabled) {
-  background: rgba(255, 155, 61, 0.28);
-  box-shadow: 0 0 12px rgba(255, 155, 61, 0.28);
+  background: rgba(255, 102, 0, 0.28);
+  box-shadow: 0 0 12px rgba(255, 102, 0, 0.28);
 }
 
 /* ===== Race proposal type picker ===== */
 .krmf-panel {
   width: min(20rem, 88vw);
-  border-color: rgba(255, 155, 61, 0.5);
+  border-color: rgba(255, 102, 0, 0.5);
 }
 
 .krmf-list {
@@ -1575,9 +1575,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.22rem;
-  border: 1px solid rgba(255, 155, 61, 0.45);
+  border: 1px solid rgba(255, 102, 0, 0.45);
   border-radius: 7px;
-  background: rgba(9, 11, 15, 0.92);
+  background: rgba(0, 0, 0, 0.92);
   pointer-events: auto;
 }
 
@@ -1592,7 +1592,7 @@
   border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
-  color: #e9edf3;
+  color: #f0f0f0;
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -1601,13 +1601,13 @@
 }
 
 .krmf-option:hover {
-  background: rgba(255, 155, 61, 0.12);
+  background: rgba(255, 102, 0, 0.12);
 }
 
 .krmf-option-active {
-  border-color: rgba(255, 155, 61, 0.75);
-  background: rgba(255, 155, 61, 0.18);
-  color: #ffd46a;
+  border-color: rgba(255, 102, 0, 0.75);
+  background: rgba(255, 102, 0, 0.18);
+  color: #ff8533;
 }
 
 .krmf-option-name {
@@ -1617,11 +1617,11 @@
 
 .krmf-option-desc {
   font-size: 0.62rem;
-  color: rgba(233, 237, 243, 0.55);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .krmf-option-active .krmf-option-desc {
-  color: rgba(255, 212, 106, 0.85);
+  color: rgba(255, 133, 51, 0.85);
 }
 
 .krmf-actions {
@@ -1635,17 +1635,17 @@
 /* ===== 1x1 duel HUD (picker, waiting, invite) ===== */
 .kduel-panel {
   width: min(20rem, 88vw);
-  border-color: rgba(255, 155, 61, 0.5);
+  border-color: rgba(255, 102, 0, 0.5);
 }
 
 .kduel-invite {
-  border-color: rgba(255, 122, 122, 0.55);
+  border-color: rgba(255, 92, 92, 0.55);
 }
 
 .kduel-sub {
   font-size: 0.66rem;
   line-height: 1.35;
-  color: rgba(233, 237, 243, 0.68);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 .kduel-list {
@@ -1658,9 +1658,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.22rem;
-  border: 1px solid rgba(255, 155, 61, 0.35);
+  border: 1px solid rgba(255, 102, 0, 0.35);
   border-radius: 7px;
-  background: rgba(9, 11, 15, 0.92);
+  background: rgba(0, 0, 0, 0.92);
   pointer-events: auto;
   user-select: none;
 }
@@ -1672,7 +1672,7 @@
   border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
-  color: #e9edf3;
+  color: #f0f0f0;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 700;
@@ -1683,13 +1683,13 @@
 }
 
 .kduel-option:hover {
-  background: rgba(255, 155, 61, 0.12);
+  background: rgba(255, 102, 0, 0.12);
 }
 
 .kduel-option.krm-option-active {
-  border-color: rgba(255, 155, 61, 0.75);
-  background: rgba(255, 155, 61, 0.18);
-  color: #ffd46a;
+  border-color: rgba(255, 102, 0, 0.75);
+  background: rgba(255, 102, 0, 0.18);
+  color: #ff8533;
 }
 
 .kduel-actions {
@@ -1707,14 +1707,14 @@
 /* ===== Map vote (100% agreement) ===== */
 .krmv-panel {
   width: min(19rem, 86vw);
-  border-color: rgba(255, 155, 61, 0.55);
+  border-color: rgba(255, 102, 0, 0.55);
 }
 
 .krmv-target {
   text-align: center;
   font-size: 0.84rem;
   font-weight: 800;
-  color: #ffd46a;
+  color: #ff8533;
   overflow-wrap: anywhere;
 }
 
@@ -1724,36 +1724,36 @@
 }
 
 .krmv-online {
-  color: rgba(233, 237, 243, 0.78);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .krmv-rule {
   text-align: center;
   padding: 0.28rem 0.35rem;
-  border: 1px solid rgba(255, 155, 61, 0.28);
+  border: 1px solid rgba(255, 102, 0, 0.28);
   border-radius: 6px;
-  background: rgba(255, 155, 61, 0.08);
+  background: rgba(255, 102, 0, 0.08);
   font-size: 0.68rem;
   font-weight: 700;
-  color: #ffd46a;
+  color: #ff8533;
   font-variant-numeric: tabular-nums;
 }
 
 .krmv-hint {
   text-align: center;
   font-size: 0.6rem;
-  color: rgba(233, 237, 243, 0.45);
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .krp-btn-yes.krp-btn-on {
-  background: rgba(87, 217, 138, 0.34);
-  box-shadow: inset 0 0 0 1px rgba(87, 217, 138, 0.8), 0 0 12px rgba(87, 217, 138, 0.3);
+  background: rgba(95, 214, 138, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(95, 214, 138, 0.8), 0 0 12px rgba(95, 214, 138, 0.3);
   color: #d9ffe8;
 }
 
 .krp-btn-no.krp-btn-on {
-  background: rgba(255, 122, 122, 0.32);
-  box-shadow: inset 0 0 0 1px rgba(255, 122, 122, 0.8), 0 0 12px rgba(255, 122, 122, 0.28);
+  background: rgba(255, 92, 92, 0.32);
+  box-shadow: inset 0 0 0 1px rgba(255, 92, 92, 0.8), 0 0 12px rgba(255, 92, 92, 0.28);
   color: #ffe0e0;
 }
 
@@ -1778,13 +1778,13 @@
   width: 17rem;
   padding: 0.7rem 0.85rem 0.8rem;
   border-radius: 10px;
-  border: 1px solid rgba(87, 217, 138, 0.45);
+  border: 1px solid rgba(95, 214, 138, 0.45);
   background: linear-gradient(180deg,
-    rgb(16 20 27 / calc(0.95 * var(--kl-hud-opacity, 1))),
-    rgb(9 11 15 / calc(0.96 * var(--kl-hud-opacity, 1))));
+    rgb(20 20 20 / calc(0.95 * var(--kl-hud-opacity, 1))),
+    rgb(0 0 0 / calc(0.96 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(8px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   pointer-events: auto;
   user-select: none;
@@ -1797,7 +1797,7 @@
   font-size: 0.62rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(233, 237, 243, 0.68);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 .krc-dot {
@@ -1805,8 +1805,8 @@
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 50%;
-  background: #57d98a;
-  box-shadow: 0 0 8px rgba(87, 217, 138, 0.9);
+  background: #5fd68a;
+  box-shadow: 0 0 8px rgba(95, 214, 138, 0.9);
   animation: krc-pulse 1s ease-in-out infinite;
 }
 
@@ -1822,26 +1822,26 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: #ffffff;
-  text-shadow: 0 0 16px rgba(87, 217, 138, 0.4);
+  text-shadow: 0 0 16px rgba(95, 214, 138, 0.4);
 }
 
 .krc-unit {
   font-size: 0.62rem;
   letter-spacing: 0.1em;
-  color: rgba(233, 237, 243, 0.5);
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .krc-count {
   text-align: center;
   font-size: 0.74rem;
   letter-spacing: 0.04em;
-  color: rgba(233, 237, 243, 0.8);
+  color: rgba(255, 255, 255, 0.8);
   font-variant-numeric: tabular-nums;
 }
 
 .krc-count strong {
   font-weight: 800;
-  color: #8ff0b4;
+  color: #8fe8ad;
 }
 
 .krc-bar {
@@ -1856,7 +1856,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #57d98a, #ffd46a);
+  background: linear-gradient(90deg, #5fd68a, #ff8533);
   transition: width 0.4s linear;
 }
 
@@ -1879,46 +1879,46 @@
 }
 
 .krc-btn-yes {
-  border: 1px solid rgba(87, 217, 138, 0.55);
-  background: rgba(87, 217, 138, 0.14);
-  color: #8ff0b4;
+  border: 1px solid rgba(95, 214, 138, 0.55);
+  background: rgba(95, 214, 138, 0.14);
+  color: #8fe8ad;
 }
 
 .krc-btn-yes:hover {
-  background: rgba(87, 217, 138, 0.26);
+  background: rgba(95, 214, 138, 0.26);
 }
 
 .krc-btn-no {
-  border: 1px solid rgba(255, 122, 122, 0.5);
-  background: rgba(255, 122, 122, 0.12);
-  color: #ffa8a8;
+  border: 1px solid rgba(255, 92, 92, 0.5);
+  background: rgba(255, 92, 92, 0.12);
+  color: #ff9a9a;
 }
 
 .krc-btn-no:hover {
-  background: rgba(255, 122, 122, 0.24);
+  background: rgba(255, 92, 92, 0.24);
 }
 
 /* Selected vote: filled, so a player can see their current answer at a glance
    and still switch it until the timer runs out. */
 .krc-btn-on.krc-btn-yes {
-  background: #57d98a;
-  border-color: #8ff0b4;
+  background: #5fd68a;
+  border-color: #8fe8ad;
   color: #0c1a12;
-  box-shadow: 0 0 14px rgba(87, 217, 138, 0.4);
+  box-shadow: 0 0 14px rgba(95, 214, 138, 0.4);
 }
 
 .krc-btn-on.krc-btn-no {
-  background: #ff7a7a;
-  border-color: #ffb0b0;
+  background: #ff5c5c;
+  border-color: #ffb3b3;
   color: #1c0c0c;
-  box-shadow: 0 0 14px rgba(255, 122, 122, 0.35);
+  box-shadow: 0 0 14px rgba(255, 92, 92, 0.35);
 }
 
 .krc-meta {
   text-align: center;
   font-size: 0.6rem;
   letter-spacing: 0.08em;
-  color: rgba(233, 237, 243, 0.42);
+  color: rgba(255, 255, 255, 0.42);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1992,13 +1992,13 @@
 
 .kl-gear:hover {
   background: rgba(255, 255, 255, 0.14);
-  color: #ffd46a;
+  color: #ff8533;
 }
 
 .kl-gear-on {
-  border-color: rgba(255, 155, 61, 0.6);
-  background: rgba(255, 155, 61, 0.18);
-  color: #ffd46a;
+  border-color: rgba(255, 102, 0, 0.6);
+  background: rgba(255, 102, 0, 0.18);
+  color: #ff8533;
 }
 
 /* Stuck recovery button in the header: only shown while racing. */
@@ -2009,10 +2009,10 @@
   flex: 0 0 auto;
   margin-left: auto;
   padding: 0.18rem 0.42rem;
-  border: 1px solid rgba(255, 155, 61, 0.55);
+  border: 1px solid rgba(255, 102, 0, 0.55);
   border-radius: 4px;
-  background: rgba(255, 155, 61, 0.16);
-  color: #ffd46a;
+  background: rgba(255, 102, 0, 0.16);
+  color: #ff8533;
   font: inherit;
   font-size: 0.62rem;
   font-weight: 700;
@@ -2024,8 +2024,8 @@
 }
 
 .kl-recover:hover:not(:disabled) {
-  background: rgba(255, 155, 61, 0.28);
-  color: #fff0c2;
+  background: rgba(255, 102, 0, 0.28);
+  color: #ffd4c3;
 }
 
 .kl-recover:disabled {
@@ -2211,8 +2211,8 @@
   padding: 0;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.35);
-  background: linear-gradient(180deg, rgba(18, 22, 30, 0.86), rgba(8, 10, 14, 0.9));
-  color: #eef2f8;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.86), rgba(0, 0, 0, 0.9));
+  color: #f0f0f0;
   font: inherit;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   cursor: pointer;
@@ -2221,13 +2221,13 @@
 }
 
 .kl-ability-buff {
-  border-color: rgba(92, 196, 255, 0.72);
-  background: linear-gradient(180deg, rgba(24, 58, 84, 0.88), rgba(9, 18, 28, 0.92));
+  border-color: rgba(255, 102, 0, 0.72);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.92));
 }
 
 .kl-ability-attack {
-  border-color: rgba(255, 106, 94, 0.72);
-  background: linear-gradient(180deg, rgba(84, 30, 28, 0.88), rgba(28, 10, 10, 0.92));
+  border-color: rgba(255, 92, 92, 0.72);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.92));
 }
 
 .kl-ability:hover:not(:disabled) {
@@ -2251,16 +2251,16 @@
   justify-content: center;
   width: 2.1rem;
   height: 2.1rem;
-  color: #f2f6fb;
+  color: #ffffff;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
 }
 
 .kl-ability-buff .kl-ability-icon {
-  color: #9fe0ff;
+  color: #ffa64d;
 }
 
 .kl-ability-attack .kl-ability-icon {
-  color: #ffb1a6;
+  color: #ff9a9a;
 }
 
 .kl-ability-svg {
@@ -2289,7 +2289,7 @@
   align-items: center;
   justify-content: center;
   border-radius: inherit;
-  background: rgba(4, 6, 10, 0.72);
+  background: rgba(0, 0, 0, 0.72);
 }
 
 .kl-ability-secs {
@@ -2364,13 +2364,13 @@
   overflow-y: auto;
   padding: 0.7rem 0.8rem 0.75rem;
   border-radius: 10px;
-  border: 1px solid rgba(255, 155, 61, 0.42);
+  border: 1px solid rgba(255, 102, 0, 0.42);
   background: linear-gradient(180deg,
-    rgb(16 20 27 / calc(0.96 * var(--kl-hud-opacity, 1))),
-    rgb(9 11 15 / calc(0.97 * var(--kl-hud-opacity, 1))));
+    rgb(20 20 20 / calc(0.96 * var(--kl-hud-opacity, 1))),
+    rgb(0 0 0 / calc(0.97 * var(--kl-hud-opacity, 1))));
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   backdrop-filter: blur(9px);
-  color: #e9edf3;
+  color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   pointer-events: auto;
   user-select: none;
@@ -2384,7 +2384,7 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 0.64rem;
   letter-spacing: 0.13em;
-  color: rgba(233, 237, 243, 0.72);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .kst-dot {
@@ -2392,8 +2392,8 @@
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 50%;
-  background: #ff9b3d;
-  box-shadow: 0 0 8px rgba(255, 155, 61, 0.9);
+  background: #ff6600;
+  box-shadow: 0 0 8px rgba(255, 102, 0, 0.9);
 }
 
 .kst-title {
@@ -2434,7 +2434,7 @@
 .kst-label {
   font-size: 0.66rem;
   letter-spacing: 0.03em;
-  color: rgba(233, 237, 243, 0.78);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .kst-toggle {
@@ -2444,7 +2444,7 @@
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.05);
-  color: rgba(233, 237, 243, 0.5);
+  color: rgba(255, 255, 255, 0.5);
   font: inherit;
   font-size: 0.6rem;
   font-weight: 700;
@@ -2457,9 +2457,9 @@
 }
 
 .kst-toggle-on {
-  border-color: rgba(87, 217, 138, 0.55);
-  background: rgba(87, 217, 138, 0.16);
-  color: #8ff0b4;
+  border-color: rgba(95, 214, 138, 0.55);
+  background: rgba(95, 214, 138, 0.16);
+  color: #8fe8ad;
 }
 
 .kst-group {
@@ -2489,7 +2489,7 @@
   min-width: 0;
   height: 1.1rem;
   margin: 0;
-  accent-color: #ff9b3d;
+  accent-color: #ff6600;
   cursor: pointer;
 }
 
@@ -2500,7 +2500,7 @@
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.03em;
-  color: rgba(233, 237, 243, 0.72);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .kst-seg-btn {
@@ -2509,7 +2509,7 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.05);
-  color: rgba(233, 237, 243, 0.6);
+  color: rgba(255, 255, 255, 0.6);
   font: inherit;
   font-size: 0.6rem;
   font-weight: 700;
@@ -2522,9 +2522,9 @@
 }
 
 .kst-seg-on {
-  border-color: rgba(255, 155, 61, 0.6);
-  background: rgba(255, 155, 61, 0.18);
-  color: #ffd46a;
+  border-color: rgba(255, 102, 0, 0.6);
+  background: rgba(255, 102, 0, 0.18);
+  color: #ff8533;
 }
 
 .kst-foot {
@@ -2539,10 +2539,10 @@
 
 .kst-reset {
   padding: 0.24rem 0.4rem;
-  border: 1px solid rgba(255, 122, 122, 0.4);
+  border: 1px solid rgba(255, 92, 92, 0.4);
   border-radius: 5px;
-  background: rgba(255, 122, 122, 0.08);
-  color: #ffa8a8;
+  background: rgba(255, 92, 92, 0.08);
+  color: #ff9a9a;
   font: inherit;
   font-size: 0.6rem;
   letter-spacing: 0.04em;
@@ -2550,12 +2550,12 @@
 }
 
 .kst-reset:hover {
-  background: rgba(255, 122, 122, 0.18);
+  background: rgba(255, 92, 92, 0.18);
 }
 
 .kst-hint {
   font-size: 0.6rem;
-  color: rgba(233, 237, 243, 0.4);
+  color: rgba(255, 255, 255, 0.4);
 }
 
 .kst-fade-enter-active,
@@ -2590,7 +2590,7 @@
 .kst-seg-btn:focus-visible,
 .kst-range:focus-visible,
 .kst-reset:focus-visible {
-  outline: 2px solid #ffb066;
+  outline: 2px solid #ffa64d;
   outline-offset: 2px;
 }
 

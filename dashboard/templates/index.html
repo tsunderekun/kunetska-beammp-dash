@@ -98,7 +98,7 @@
 
         <button type="button" class="nav-item" id="nav-tab-modules" role="tab" data-tab="modules" aria-selected="false" aria-controls="pane-modules" tabindex="-1" onclick="switchNavTab('modules')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="5"/></svg>
-          <span data-i18n="nav.modules">Модули</span>
+          <span data-i18n="nav.modules">Модули и плагины</span>
         </button>
 
         <div class="nav-section-title" role="presentation">Контент и моды</div>
@@ -106,11 +106,6 @@
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
           <span data-i18n="nav.mods">Клиентские моды</span>
           <span class="nav-badge" id="nav-mods-count">0</span>
-        </button>
-        <button type="button" class="nav-item" id="nav-tab-server-mods" role="tab" data-tab="server-mods" aria-selected="false" aria-controls="pane-server-mods" tabindex="-1" onclick="switchNavTab('server-mods')">
-          <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
-          <span data-i18n="nav.server-mods">Серверные плагины</span>
-          <span class="nav-badge" id="nav-server-mods-count">—</span>
         </button>
 
         <div class="nav-section-title" role="presentation">Управление</div>
@@ -309,6 +304,41 @@
           </div>
           <div class="p0-note" id="p0-modules-presets-note" role="status" aria-live="polite"></div>
           <div class="p0-hint">Операции меняют только флаги в modules.json и modules.runtime. Серверные модули применяются после рестарта, история — сразу в панели.</div>
+        </div>
+        <div class="card" id="server-plugins-card" data-admin-only>
+          <div class="card-title">
+            <span>Серверные плагины (Resources/Server)<span id="server-plugins-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
+            <div style="display: flex; gap: 8px;">
+              <input type="file" id="serverPluginFileInput" accept=".zip,.lua" style="display: none;" onchange="uploadServerPlugin(this.files[0])">
+              <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">Загрузить плагин (.zip / .lua)</button>
+            </div>
+          </div>
+
+          <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">
+            Серверные моды выполняются на стороне сервера BeamMP (Lua 5.3) и управляют синхронизацией времени, музыкой, командами и игровым процессом.
+          </div>
+
+          <p id="server-plugins-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
+            <span id="server-plugins-note-text"></span>
+            <button type="button" class="btn btn-sm" id="server-plugins-retry" onclick="fetchServerPlugins()">Повторить</button>
+          </p>
+
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Имя плагина</th>
+                  <th>Описание</th>
+                  <th style="width: 110px;">Размер</th>
+                  <th style="width: 110px;">Статус</th>
+                  <th style="width: 300px; text-align: right;">Управление</th>
+                </tr>
+              </thead>
+              <tbody id="serverPluginsTableBody">
+                <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка серверных плагинов...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -657,45 +687,6 @@
               </thead>
               <tbody id="modsTableBody">
                 <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка списка модов...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- ================= TAB: SERVER PLUGINS ================= -->
-      <section id="pane-server-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-server-mods" aria-hidden="true" data-admin-only>
-        <div class="card">
-          <div class="card-title">
-            <span>Серверные плагины (Resources/Server)<span id="server-plugins-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
-            <div style="display: flex; gap: 8px;">
-              <input type="file" id="serverPluginFileInput" accept=".zip,.lua" style="display: none;" onchange="uploadServerPlugin(this.files[0])">
-              <button class="btn btn-sm btn-primary" onclick="document.getElementById('serverPluginFileInput').click()">Загрузить плагин (.zip / .lua)</button>
-            </div>
-          </div>
-
-          <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">
-            Серверные моды выполняются на стороне сервера BeamMP (Lua 5.3) и управляют синхронизацией времени, музыкой, командами и игровым процессом.
-          </div>
-
-          <p id="server-plugins-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
-            <span id="server-plugins-note-text"></span>
-            <button type="button" class="btn btn-sm" id="server-plugins-retry" onclick="fetchServerPlugins()">Повторить</button>
-          </p>
-
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>Имя плагина</th>
-                  <th>Описание</th>
-                  <th style="width: 110px;">Размер</th>
-                  <th style="width: 110px;">Статус</th>
-                  <th style="width: 300px; text-align: right;">Управление</th>
-                </tr>
-              </thead>
-              <tbody id="serverPluginsTableBody">
-                <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Загрузка серверных плагинов...</td></tr>
               </tbody>
             </table>
           </div>
@@ -2187,7 +2178,7 @@
     // are hidden here so operator never lands on an empty section.
     function applyRoleGating() {
       if (hasRole('admin')) return;
-      ['nav-tab-config', 'nav-tab-server-mods'].forEach(id => {
+      ['nav-tab-config'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.hidden = true;
       });

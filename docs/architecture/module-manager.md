@@ -4,7 +4,7 @@
 
 ## Статус реализации
 
-Вкладка «Модули», API `/api/p0/modules` и запись манифеста работают. Реализованы: список и детали модуля, `enable` / `disable`, `bulk`, пресеты (`/api/p0/modules/presets`, сохранение и применение), health, аудит в SQLite, статус `pending_restart`.
+Вкладка «Модули и плагины» (реестр модулей + админ-карточка серверных плагинов), API `/api/p0/modules` и запись манифеста работают. Реализованы: список и детали модуля, `enable` / `disable`, `bulk`, пресеты (`/api/p0/modules/presets`, сохранение и применение), health, аудит в SQLite, статус `pending_restart`.
 
 - `powerups` переключается и применяется после рестарта BeamMP.
 - `history` гейтится сразу, без рестарта: ingest останавливается, History-эндпоинты дают 409.
@@ -90,7 +90,7 @@ Health состояния: `ok`, `enabled`, `disabled`, `pending_restart`, `degr
 
 ## UI
 
-Вкладка «Модули» уже есть в навигации `dashboard/templates/index.html`. Список показывает имя/ID, server/client capability, версию, желаемый флаг, health и затрагиваемые настройки. Раскрытие показывает граф `requires`/`optional`, активных dependents и состояние bundle. Admin видит toggle, bulk и presets; operator/viewer — read-only.
+Вкладка «Модули и плагины» есть в навигации `dashboard/templates/index.html`. Список модулей показывает имя/ID, server/client capability, версию, желаемый флаг, health и затрагиваемые настройки. Раскрытие показывает граф `requires`/`optional`, активных dependents и состояние bundle. Admin видит toggle, bulk, presets и карточку серверных плагинов; operator/viewer — read-only без карточки плагинов.
 
 Реализовано: подтверждение через диалог, баннер «Ожидает перезапуска», чтение health и ошибок. Пока нет отдельного diff-предпросмотра и истории последнего изменения в карточке модуля. Client reconnect показывать только если изменён client bundle; сейчас toggle его не меняет. Для `degraded`, `version_mismatch`, `manifest_error`, `recovery_required` дать конкретную причину и следующий безопасный шаг; опасные toggles блокировать.
 

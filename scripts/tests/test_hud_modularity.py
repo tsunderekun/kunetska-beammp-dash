@@ -167,5 +167,83 @@ class HudModularityTests(unittest.TestCase):
                 self.assertIn(marker, self.assets.template)
 
 
+class HudBeamNgPaletteTests(unittest.TestCase):
+    """The HUD follows BeamNG's in-game palette: black surfaces, neutral text,
+    BeamNG orange accent (#ff6600) and restrained green/red status colours."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.assets = hud_assets()
+        cls.style = cls.assets.style
+        cls.script = cls.assets.script
+        cls.vue = cls.assets.vue
+
+    def _block(self, selector):
+        start = self.style.index(selector + ' {')
+        end = self.style.index('}', start)
+        return self.style[start:end + 1]
+
+    def test_old_blue_black_blue_gray_and_gold_palette_is_gone(self):
+        for token in (
+            'rgb(10 12 16', 'rgb(16 20 27', 'rgb(9 11 15',
+            'rgba(10, 12, 16', 'rgba(9, 11, 15', 'rgba(18, 22, 30',
+            'rgba(24, 58, 84', 'rgba(4, 6, 10', 'rgba(8, 10, 14',
+            '#0a0c10', '#12151a', '#e9edf3', 'rgba(233, 237, 243',
+            '#ff9b3d', 'rgba(255, 155, 61', '#ffb066', '#ff8a4a',
+            '#ffd46a', '#ffd25a', '#ffd24a', '#ffe6a3', '#fff0c2',
+            'rgba(255, 210,', 'rgba(255, 212,',
+            '#3fa9f5', '#ffb020', '#ffd166', '#d9a916',
+            '#4be38a', '#57d98a', '#6fcf97', '#8ff0b4',
+            '#ff5f5f', '#ff7a7a', '#ff8c8c', '#ffa8a8', '#ffb1a6',
+            '#d08a4e', '#cdd3da', '#dfe5ec',
+        ):
+            with self.subTest(token=token):
+                self.assertNotIn(token, self.vue)
+
+    def test_beamng_orange_accent_and_neutral_ink(self):
+        for marker in (
+            '#ff6600',
+            'rgba(255, 102, 0,',
+            'color: #f0f0f0;',
+            'color: #ffffff;',
+            'outline: 2px solid #ffa64d;',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.style)
+
+    def test_status_colours_use_restrained_green_and_red(self):
+        for marker in (
+            '#5fd68a', '#8fe8ad', 'rgba(95, 214, 138,',
+            '#ff5c5c', '#ff9a9a', 'rgba(255, 92, 92,',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.style)
+
+    def test_panel_surfaces_are_neutral_black_with_opacity(self):
+        for selector in (
+            '.kl-root', '.kl-ring', '.ki-panel', '.kr-panel', '.kru-panel',
+            '.kmz-panel', '.kb-panel', '.krp-panel', '.krc-panel', '.kst-panel',
+        ):
+            with self.subTest(selector=selector):
+                block = self._block(selector)
+                self.assertIn('rgb(0 0 0 /', block)
+                self.assertIn('var(--kl-hud-opacity', block)
+                self.assertNotIn('rgb(16 20 27', block)
+                self.assertNotIn('rgb(9 11 15', block)
+                self.assertNotIn('rgb(10 12 16', block)
+
+    def test_root_opacity_scales_the_black_surface(self):
+        block = self._block('.kl-root')
+        self.assertIn(
+            'background: rgb(0 0 0 / calc(0.78 * var(--kl-hud-opacity, 1)));',
+            block)
+        self.assertIn('color: #f0f0f0;', block)
+
+    def test_hud_js_fallback_colours_match_the_theme(self):
+        self.assertIn("const rouletteColor = ref('#ff6600')", self.script)
+        self.assertIn("return '#ff6600'", self.script)
+        self.assertNotIn('#3fa9f5', self.script)
+
+
 if __name__ == '__main__':
     unittest.main()

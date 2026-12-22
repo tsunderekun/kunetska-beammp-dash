@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from dashboard import app as dashboard
-from scripts.dashboard_assets import inline_style
+from scripts.dashboard_assets import bootstrap_script, inline_style
 
 ROLES = {'admin1': 'admin', 'operator1': 'operator', 'viewer1': 'viewer'}
 
@@ -40,11 +40,28 @@ class RoleUiTests(unittest.TestCase):
 
     def test_admin_sees_every_management_tab(self):
         html = self._render('admin')
-        for tab in ('nav-tab-config', 'nav-tab-server-mods', 'nav-tab-mods'):
+        for tab in ('nav-tab-config', 'nav-tab-modules', 'nav-tab-mods'):
             with self.subTest(tab=tab):
                 self.assertIn('id="%s"' % tab, html)
+        self.assertIn('id="server-plugins-card"', html)
         self.assertIn('id="p0-notify-card"', html)
         self.assertIn('id="p0-bundle-card"', html)
+
+    def test_modules_tab_stays_available_and_plugins_are_admin_only(self):
+        html = self._render('admin')
+        self.assertIn('id="nav-tab-modules"', html)
+        self.assertNotIn('id="nav-tab-server-mods"', html)
+        self.assertNotIn('id="pane-server-mods"', html)
+        for role in ('operator', 'viewer'):
+            with self.subTest(role=role):
+                html = self._render(role)
+                self.assertIn('id="nav-tab-modules"', html)
+                self.assertIn('id="pane-modules"', html)
+                # The plugins card is rendered inside the modules pane and
+                # hidden for non-admins by the [data-admin-only] CSS rule.
+                pane = html[html.index('id="pane-modules"'):html.index('id="pane-time"')]
+                self.assertIn('id="server-plugins-card" data-admin-only', pane)
+                self.assertIn('id="p0-modules-body"', pane)
 
     def test_operator_and_viewer_get_the_admin_role_marker(self):
         for role in ('operator', 'viewer'):
@@ -54,6 +71,12 @@ class RoleUiTests(unittest.TestCase):
                 # The CSS rule that hides [data-admin-only] for non-admins.
                 self.assertIn('body:not([data-dashboard-role="admin"]) [data-admin-only]',
                               inline_style(html))
+                # Only the config tab is removed from the nav for lower roles;
+                # modules and presets stay available in the merged tab.
+                gate = bootstrap_script(html).split('function applyRoleGating()', 1)[1].split('\n    }', 1)[0]
+                self.assertIn("'nav-tab-config'", gate)
+                self.assertNotIn('nav-tab-server-mods', gate)
+                self.assertNotIn('nav-tab-modules', gate)
 
     def test_admin_only_sections_are_marked(self):
         html = self._render('admin')

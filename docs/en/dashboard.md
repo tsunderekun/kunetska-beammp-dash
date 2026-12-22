@@ -84,9 +84,9 @@ The same place enables a ready-check before the start: 30 seconds to confirm, pl
 
 The full description of modes, formats, rules and spheres is in [events.md](events.md).
 
-## Modules
+## Modules and plugins
 
-The "Modules" tab shows the `KunetskaEvents` registry: dependencies, versions, state and restart policy. `powerups`, `history`, `time` and `hud` can be disabled; `race` and `admin` remain on.
+The "Modules & plugins" tab shows the `KunetskaEvents` registry (dependencies, versions, state and restart policy) and module presets; below that, admin-only, is the `Resources/Server` server plugins card with upload, enable, edit and delete. There is no separate "Server plugins" tab. `powerups`, `history`, `time` and `hud` can be disabled; `race` and `admin` remain on.
 
 A toggle writes `modules.json` and `modules.runtime`. `powerups`, `time` and `hud` apply after a BeamMP restart and client reconnect; `history` applies immediately: ingest stops, History endpoints return 409, data and offset are kept. The flag contract is in [contracts/modules-runtime.md](../contracts/modules-runtime.md).
 
