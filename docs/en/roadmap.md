@@ -2,9 +2,9 @@
 
 # Roadmap
 
-Updated: 2026-12-21.
+Updated: 2026-12-22.
 
-Release `v1.4.0`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.4.0.md](releases/v1.4.0.md).
+Release `v1.5.0`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.5.0.md](releases/v1.5.0.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -74,7 +74,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - [x] "System": groups "State / Releases and files / Access", merged mods and integrity.
 - [x] "Status / Time / Maps / Telemetry / Jokes": P0 time, power, error/retry, stale/offline.
 - [x] "Mods / Plugins / Config": select-all, core protection, TOML validation, backup, restart confirmation.
-- [x] "Chat / Logs / Login": message parsing, search and history, PAM/allowlist, mobile sizes.
+- [x] "Chat / Logs / Login": floating chat widget on every tab, message parsing, search and history, PAM/allowlist, mobile sizes.
 
 ## P3 — at the very end
 

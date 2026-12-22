@@ -146,7 +146,7 @@ The from-scratch installer reads a few more variables:
 ```bash
 cd beammp-suite
 git fetch --tags
-git checkout v1.4.0
+git checkout v1.5.0
 bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```

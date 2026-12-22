@@ -2,11 +2,19 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
+[![Version](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/en/releases/v1.5.0.md)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
+![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
+![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
+![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
+[![License](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time, mods, themes and a custom panel logo. The mod adds tracks, checkpoints, mini-games and a HUD leaderboard.
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.4.0`: 1×1 duels in the HUD with player selection, a flat straight route and a 3-2-1-GO countdown, and removal of Hot Potato and the dashboard Fun/free-roam prank layer, on top of the v1.3.0 per-format track limits and two track modes. What changed and how to update: [docs/en/releases/v1.4.0.md](docs/en/releases/v1.4.0.md).
+The current version is `v1.5.0`: game chat is a floating bottom-right widget, cached tracks get unique automotive names and can be launched individually, the HUD matches the BeamNG palette and keeps the finish hidden until the checkpoints are passed, and the legacy bots, speed cameras and old commands are gone. Notifications now render as readable Discord embeds and Telegram HTML, music is an optional panel module, and the audit and client-mod tables scroll inside their cards. What changed and how to update: [docs/en/releases/v1.5.0.md](docs/en/releases/v1.5.0.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -52,7 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.4.0](docs/en/releases/v1.4.0.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
+| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Floating chat, named tracks, HUD palette, cleanup, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots
@@ -69,13 +77,13 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 |---|---|
 | ![System](docs/screenshots/system.png) | ![Time](docs/screenshots/time.png) |
 
-| Mods | Status on a phone |
+| Mods | Chat |
 |---|---|
-| ![Mods](docs/screenshots/mods.png) | ![Mobile status](docs/screenshots/status-mobile.png) |
+| ![Mods](docs/screenshots/mods.png) | ![Chat](docs/screenshots/chat.png) |
 
-| Races on a phone | History on a phone |
-|---|---|
-| ![Races on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
+| Status on a phone | Races on a phone | History on a phone |
+|---|---|---|
+| ![Mobile status](docs/screenshots/status-mobile.png) | ![Races on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
 
 | Ocean | Liquid Glass | Material You 3 |
 |---|---|---|

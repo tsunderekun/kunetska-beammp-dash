@@ -2,11 +2,19 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
+[![Versão](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/en/releases/v1.5.0.md)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
+![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
+![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
+![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
+[![Licença](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, derby e esferas. O painel mostra status, energia, logs, chat, mapas, hora e mods. O mod adiciona traçados, checkpoints, minijogos e um leaderboard no HUD.
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.4.0` — correções de layout da barra de corridas e dos selos de estado, destaque dos presets na cor do tema, capturas do README atualizadas e os temas, logo próprio e cache de integridade do `v1.1.84`. Mudanças e atualização: [docs/en/releases/v1.4.0.md](docs/en/releases/v1.4.0.md).
+Versão atual: `v1.5.0` — chat flutuante no canto inferior direito, nomes únicos para traçados com início individual, paleta BeamNG do HUD, limpeza de recursos legados, notificações legíveis de Discord/Telegram e capturas atualizadas. Mudanças e atualização: [docs/en/releases/v1.5.0.md](docs/en/releases/v1.5.0.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -39,7 +47,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
-| [Release v1.4.0](docs/en/releases/v1.4.0.md) | Correções de layout, presets com a cor do tema, capturas novas |
+| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flutuante, traçados nomeados, paleta do HUD, limpeza, capturas novas |
 
 ## Importante
 

@@ -64,7 +64,7 @@ The log renders append-only so scrolling is not disturbed. Search runs over the 
 
 ## Chat
 
-The chat tab collects `[CHAT]` lines from `Server.log`, splits them into author, time and text, and lets you send messages and announcements as the server. Messages sent from the dashboard are not duplicated.
+Chat is a floating widget rather than a separate tab: the button in the bottom-right corner opens a compact popup on any screen. It collects `[CHAT]` lines from `Server.log`, splits them into author, time and text, offers quick announcement chips and lets you send messages and announcements as the server. Messages sent from the dashboard are not duplicated. The popup closes with its minimize button, the floating button again or `Esc`; while it is open the feed refreshes every 2.5 seconds, and on phones the button sits above the bottom navigation.
 
 ## Events
 
@@ -106,7 +106,7 @@ History is read from SQLite. Incidents come from the server NDJSON log, so conta
 
 ## System and access
 
-The "System and access" tab is split into three groups: "State", "Releases and files", "Access". The first has failures, backups and restart/backup schedules. The second has bundle versions, snapshot/rollback and a shared table of client mods with integrity. The third has `admin` / `operator` / `viewer` roles and audit.
+The "System and access" tab is split into three groups: "State", "Releases and files", "Access". The first has failures, backups and restart/backup schedules. The second has bundle versions, snapshot/rollback and a shared table of client mods with integrity; the mod table and the audit trail scroll inside their cards with a sticky header instead of stretching the whole tab. The third has `admin` / `operator` / `viewer` roles and audit.
 
 Under Access → Game permissions, a dashboard admin can enter a BeamMP ID or select an online player. The list is stored in `Resources/Server/KunetskaEvents/admins.txt`, one ID per line; changes apply without restarting the server. An empty list leaves the command cooldown in place instead of denying commands.
 
@@ -158,17 +158,19 @@ The Telemetry tab shows session statistics and nominations: mileage, top speed a
 
 ## Mobile version
 
-At 900px and below the sidebar moves off-screen and opens from the top menu button or the bottom “More” button. A fixed top bar shows the section name and server status, and a bottom quick nav offers Status, Races, Logs and More; the active tab stays highlighted when a section is picked from the drawer too. The bottom nav respects `env(safe-area-inset-bottom)`, content gets bottom padding, and toasts and the restart banner sit above it.
+At 900px and below the sidebar moves off-screen and opens from the top menu button or the bottom “More” button. A fixed top bar shows the section name and server status, and a bottom quick nav offers Status, Races, Logs and More; the active tab stays highlighted when a section is picked from the drawer too. The bottom nav respects `env(safe-area-inset-bottom)`, content gets bottom padding, and toasts, the chat button and the restart banner sit above it.
 
 Status collapses to one column: the status rail, metrics and player list wrap, and long addresses and names break inside their cards. Races stack settings and rules in one column, preset cards and the vehicle pool go one per row, and action buttons stay at least 44px. Logs fill the height between the top bar and the bottom nav, long lines wrap inside the terminal, and the command field and send button stay reachable. Inputs and selects use 16px text so iOS does not zoom the page, modals are constrained to the viewport and scroll inside. Tables turn into cards or scroll inside their own container on narrow screens.
 
-The sidebar has a RU/EN switch. It translates only the navigation and the page title, and the choice is saved in the browser. Forms, tables, HUD and server messages still stay in Russian.
+The interface language is chosen in System → Interface as described above; it applies to navigation, the main screens and their dynamic labels, while server text, logs, HUD and user-entered content are not translated.
 
 ## Styling
 
 The palette, buttons, badges, meters and forms live in `dashboard/static/css/tokens.css`. New elements should use these tokens so the dashboard does not drift in color. Card, row and badge corners use `--radius-panel`, `--radius-card`, `--radius-chip` and `--radius-small`: the Track library card is rounded in the full themes, square in Graphite and the colour schemes, and nearly square (0–2 px) in BeamNG Legacy.
 
 Secondary actions in cards and rows (refresh and retry, closing modals, clearing and deleting, showing AuthKey) use compact icon-only `.btn.btn-icon` controls: a 16px inline SVG in `currentColor`, a translated `title` and `aria-label`, and a 44×44px touch target on mobile. Confirm dialogs, save, launch and form upload actions stay text buttons.
+
+The floating chat is part of the same panel chrome and uses the card tokens; its panel is listed with the other cards in `tokens.css` so Liquid Glass and Material theme it too. The audit trail and the client-mod list are fixed-height scroll areas inside their cards.
 
 The panel markup stays in `dashboard/templates/index.html`, with only a small inline bootstrap for the Jinja role value. Styles live in `dashboard/static/css/app.css`, and the logic is split into classic scripts: `dashboard/static/js/app-core.js`, `app-status.js`, `app-mods.js`, `app-logs.js`, `app-events.js`, `app-mobile.js` and `app-system.js`. They load in order at the end of `body` and share the global scope; `tokens.css`, `p0.css`, `i18n.js`, `p0.js` and the optional `audio.js` stay separate files.
 

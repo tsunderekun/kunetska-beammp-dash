@@ -2,11 +2,19 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
+[![Версия](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/releases/v1.5.0.md)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
+![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
+![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
+![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
+[![Лицензия](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 Панель управления BeamMP-сервером на Flask и моды `KunetskaEvents` для заездов, дерби и сфер. Панель держит статус, питание, логи, чат, карты, время, моды, темы и свой логотип. Мод добавляет трассы, чекпоинты, мини-игры и HUD-лидерборд.
 
 Панель рассчитана на локальную сеть и закрыта входом: системные аккаунты через Linux PAM плюс необязательные локальные пользователи панели с ролями. Порт `8080` наружу публиковать не нужно.
 
-Текущая версия — `v1.4.0`: дуэли 1×1 в HUD с выбором игрока, ровным прямым маршрутом и отсчётом 3-2-1-GO, а также удаление «Горячей картошки» и вкладки «Приколы» со слоем свободного рума, поверх лимитов по форматам и двух режимов трасс `v1.3.0`. Что изменилось и как обновляться — в [docs/releases/v1.4.0.md](docs/releases/v1.4.0.md).
+Текущая версия — `v1.5.0`: игровой чат стал плавающим окном в правом нижнем углу, кэшированные трассы получают уникальные автомобильные имена и запускаются по одной, HUD переведён на палитру BeamNG и держит финиш скрытым до прохождения чекпоинтов, а legacy-боты, камеры скорости и старые команды удалены. Уведомления теперь человекочитаемые (Discord embeds и Telegram HTML), музыка вынесена в опциональный модуль панели, а таблицы аудита и клиентских модов скроллятся внутри карточек. Что изменилось и как обновляться — в [docs/releases/v1.5.0.md](docs/releases/v1.5.0.md).
 
 Английская документация — каноническая. Русские файлы в `docs/` — исходники; остальные языки — переводы сообщества.
 
@@ -52,7 +60,7 @@ sudo systemctl restart beammp
 | [UI-аудит](docs/ui-audit.md) | Playwright-проверка вёрстки и доступности |
 | [Архитектура](docs/architecture/modules.md) | Модули, границы и toggle-модель |
 | [Планы](docs/roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
-| [Релиз v1.4.0](docs/releases/v1.4.0.md) | Компактная форма уведомлений, favicon, переводы, свежие скриншоты |
+| [Релиз v1.5.0](docs/releases/v1.5.0.md) | Плавающий чат, именованные трассы, палитра HUD, чистка, свежие скриншоты |
 | [Анкета настроек](docs/friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Скриншоты
@@ -69,13 +77,13 @@ sudo systemctl restart beammp
 |---|---|
 | ![Система](docs/screenshots/system.png) | ![Время](docs/screenshots/time.png) |
 
-| Моды | Статус на телефоне |
+| Моды | Чат |
 |---|---|
-| ![Моды](docs/screenshots/mods.png) | ![Мобильный статус](docs/screenshots/status-mobile.png) |
+| ![Моды](docs/screenshots/mods.png) | ![Чат](docs/screenshots/chat.png) |
 
-| Заезды на телефоне | История на телефоне |
-|---|---|
-| ![Заезды на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
+| Статус на телефоне | Заезды на телефоне | История на телефоне |
+|---|---|---|
+| ![Мобильный статус](docs/screenshots/status-mobile.png) | ![Заезды на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
 
 | Океан | Liquid Glass | Material You 3 |
 |---|---|---|

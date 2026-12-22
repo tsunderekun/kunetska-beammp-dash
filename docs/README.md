@@ -27,7 +27,8 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
-| [Release v1.4.0](en/releases/v1.4.0.md) | Layout fixes, theme-matched presets, fresh screenshots |
+| [Release v1.5.0](en/releases/v1.5.0.md) | Floating chat, named tracks, HUD palette, cleanup, fresh screenshots |
+| [Release v1.4.0](en/releases/v1.4.0.md) | HUD duels, removal of Hot Potato and the Fun tab |
 
 ## Russian
 
@@ -42,7 +43,8 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Релиз v1.4.0](releases/v1.4.0.md) | Правки вёрстки, пресеты под тему, свежие скриншоты |
+| [Релиз v1.5.0](releases/v1.5.0.md) | Плавающий чат, именованные трассы, палитра HUD, чистка, свежие скриншоты |
+| [Релиз v1.4.0](releases/v1.4.0.md) | HUD-дуэли, удаление «Горячей картошки» и вкладки «Приколы» |
 | [Анкета настроек](friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
 ## Architecture and contracts
@@ -62,6 +64,9 @@ Design notes are Russian only:
 
 ## Earlier releases
 
+- [v1.3.0, English](en/releases/v1.3.0.md) · [v1.3.0, Russian](releases/v1.3.0.md)
+- [v1.2.1, English](en/releases/v1.2.1.md) · [v1.2.1, Russian](releases/v1.2.1.md)
+- [v1.2.0, English](en/releases/v1.2.0.md) · [v1.2.0, Russian](releases/v1.2.0.md)
 - [v1.1.21, English](en/releases/v1.1.21.md) · [v1.1.21, Russian](releases/v1.1.21.md)
 - [v1.1.20, English](en/releases/v1.1.20.md) · [v1.1.20, Russian](releases/v1.1.20.md)
 - [v1.1.19, English](en/releases/v1.1.19.md) · [v1.1.19, Russian](releases/v1.1.19.md)

@@ -2,11 +2,19 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
+[![Wersja](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/en/releases/v1.5.0.md)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
+![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
+![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
+![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
+[![Licencja](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sfer. Panel pokazuje status, zasilanie, logi, czat, mapy, czas i mody. Mod dodaje trasy, checkpointy, minigry i leaderboard w HUD.
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.4.0` — poprawki układu paska wyścigów i plakietek stanu, podświetlenie presetów w kolorze motywu, odświeżone zrzuty README oraz motywy, własne logo i pamięć integralności z `v1.1.84`. Zmiany i aktualizacja: [docs/en/releases/v1.4.0.md](docs/en/releases/v1.4.0.md).
+Bieżąca wersja: `v1.5.0` — pływający czat w prawym dolnym rogu, unikalne nazwy tras z osobistym uruchamianiem, paleta BeamNG w HUD, porządki w funkcjach legacy, czytelne powiadomienia Discord/Telegram i odświeżone zrzuty. Zmiany i aktualizacja: [docs/en/releases/v1.5.0.md](docs/en/releases/v1.5.0.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -39,7 +47,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.4.0](docs/en/releases/v1.4.0.md) | Poprawki układu, presety w kolorze motywu, nowe zrzuty |
+| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Pływający czat, nazwane trasy, paleta HUD, porządki, nowe zrzuty |
 
 ## Ważne
 

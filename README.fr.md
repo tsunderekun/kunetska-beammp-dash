@@ -2,11 +2,19 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
+[![Version](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/en/releases/v1.5.0.md)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
+![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
+![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
+![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
+[![Licence](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pour les courses, le derby et les sphères. Le tableau de bord affiche l'état, l'alimentation, les logs, le chat, les cartes, l'heure et les mods. Le mod ajoute des tracés, des checkpoints, des mini-jeux et un leaderboard dans le HUD.
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.4.0` — corrections de mise en page de la barre Courses et des badges d'état, surbrillance des préréglages assortie au thème, captures README actualisées, ainsi que les thèmes, le logo personnalisé et le cache d'intégrité de `v1.1.84`. Changements et mise à jour : [docs/en/releases/v1.4.0.md](docs/en/releases/v1.4.0.md).
+Version actuelle : `v1.5.0` — chat de jeu flottant en bas à droite, noms uniques pour les tracés avec lancement individuel, palette BeamNG du HUD, nettoyage des fonctions héritées, notifications Discord/Telegram lisibles et captures actualisées. Changements et mise à jour : [docs/en/releases/v1.5.0.md](docs/en/releases/v1.5.0.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -39,7 +47,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.4.0](docs/en/releases/v1.4.0.md) | Corrections de mise en page, préréglages à la couleur du thème, nouvelles captures |
+| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flottant, tracés nommés, palette du HUD, nettoyage, nouvelles captures |
 
 ## Important
 

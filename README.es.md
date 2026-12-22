@@ -2,11 +2,19 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
+[![Versión](https://img.shields.io/badge/version-v1.5.0-3B82F6)](docs/en/releases/v1.5.0.md)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
+![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
+![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
+![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
+[![Licencia](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras, derbi y esferas. El panel muestra estado, energía, logs, chat, mapas, hora y mods. El mod añade trazados, checkpoints, minijuegos y un leaderboard en el HUD.
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.4.0` — correcciones de maquetación de la barra de carreras y las insignias de estado, resaltado de presets acorde al tema, capturas de README actualizadas y las novedades de `v1.1.84`: temas, logo propio y caché de integridad. Cambios y actualización: [docs/en/releases/v1.4.0.md](docs/en/releases/v1.4.0.md).
+Versión actual: `v1.5.0` — chat flotante abajo a la derecha, nombres únicos para trazados con inicio individual, paleta BeamNG del HUD, limpieza de funciones heredadas, notificaciones legibles de Discord/Telegram y capturas actualizadas. Cambios y actualización: [docs/en/releases/v1.5.0.md](docs/en/releases/v1.5.0.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -39,7 +47,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
-| [Release v1.4.0](docs/en/releases/v1.4.0.md) | Correcciones de maquetación, presets con el acento del tema, capturas nuevas |
+| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flotante, trazados con nombre, paleta del HUD, limpieza, capturas nuevas |
 
 ## Importante
 
