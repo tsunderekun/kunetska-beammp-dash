@@ -918,6 +918,17 @@
 .p0-group-access { order: 8; }
 .p0-system-roles { order: 9; }
 .p0-system-audit { order: 10; }
+/* The audit trail can hold hundreds of entries; keep it inside its card
+   with its own vertical scroll instead of stretching the whole System tab. */
+.p0-system-audit .table-container {
+  max-height: min(58vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+#pane-system .p0-system-audit .table-container { overflow-x: auto; }
+.p0-system-audit thead th { position: sticky; top: 0; z-index: 1; }
 /* Notifications form ------------------------------------------------------ */
 .p0-system-notify { order: 4; min-width: 0; }
 .p0-notify-form {
