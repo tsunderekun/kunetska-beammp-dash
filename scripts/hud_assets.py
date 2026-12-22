@@ -1,9 +1,12 @@
-"""Resolve KunetskaLeaderboard HUD assets split across JS modules and SCSS partials.
+"""Resolve KunetskaLeaderboard HUD assets split across files.
 
 `app.vue` stays the single SFC entry: `<template>`, `<script setup>` with relative
-ESM imports under `hud/`, and `<style scoped lang="scss">` importing partials
-under `styles/`. Static tests read the combined script/style/whole bundle through
-these helpers, and node syntax checks run per real module file.
+ESM imports under `hud/`, and one `<style scoped lang="scss" src="./styles/app.scss">`
+block. The stylesheet stays a single file on purpose: BeamNG's runtime only prefetches
+SCSS files from its own file index, so `@import`/`@use` of mod-local SCSS partials
+does not resolve from a client-mod UI app. Static tests read the combined
+script/style/whole bundle through these helpers, and node syntax checks run per real
+module file.
 """
 import re
 import shutil
@@ -18,8 +21,8 @@ HUD_DIR = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
 APP_VUE = HUD_DIR / 'app.vue'
 
 _SCRIPT_RE = re.compile(r'<script setup>([\s\S]*?)</script>')
-_STYLE_RE = re.compile(
-    r'<style\s+scoped\s+lang="scss">([\s\S]*?)</style>')
+_STYLE_RE = re.compile(r'<style\b([^>]*)>([\s\S]*?)</style>')
+_STYLE_SRC_RE = re.compile(r"""\bsrc\s*=\s*["']([^"']+)["']""")
 _JS_IMPORT_RE = re.compile(
     r"""^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""", re.M)
 _SCSS_IMPORT_RE = re.compile(
@@ -71,18 +74,24 @@ def _collect_style_imports(source, base_dir, seen):
 
 def _split_sfc(app_vue):
     script_match = _SCRIPT_RE.search(app_vue)
-    style_match = _STYLE_RE.search(app_vue)
-    if not script_match or not style_match:
+    style_matches = list(_STYLE_RE.finditer(app_vue))
+    if not script_match or len(style_matches) != 1:
         raise ValueError(f'{APP_VUE} needs one script setup and one scoped scss style')
+    style_match = style_matches[0]
+    attrs = style_match.group(1)
+    if 'scoped' not in attrs or 'scss' not in attrs:
+        raise ValueError(f'{APP_VUE} style block must be scoped lang="scss"')
+    src_match = _STYLE_SRC_RE.search(attrs)
+    style_src = src_match.group(1) if src_match else None
     template_start = app_vue.index('<template>') + len('<template>')
     template_end = app_vue.rindex('</template>', 0, script_match.start())
     template = app_vue[template_start:template_end].strip('\n')
-    return template, script_match.group(1), style_match.group(1)
+    return template, script_match.group(1), style_match.group(2), style_src
 
 
 def hud_assets(app_vue=None):
     app_vue = read(APP_VUE) if app_vue is None else app_vue
-    template, app_script, style_block = _split_sfc(app_vue)
+    template, app_script, style_block, style_src = _split_sfc(app_vue)
     seen_js = set()
     modules = list(_collect_js_imports(app_script, HUD_DIR, seen_js))
     module_sources = [(str(path.relative_to(HUD_DIR)).replace('\\', '/'),
@@ -92,8 +101,17 @@ def hud_assets(app_vue=None):
         ('app.vue:<script setup>', app_script)])
 
     seen_style = set()
-    style_files = list(_collect_style_imports(style_block, HUD_DIR, seen_style))
-    style = ''.join(read(path) for path in style_files)
+    if style_src:
+        target = _resolve_relative(style_src, HUD_DIR)
+        if target is None:
+            raise ValueError(f'style src must be relative: {style_src!r}')
+        style_files = [target]
+        seen_style.add(target)
+        style_files.extend(_collect_style_imports(read(target), target.parent, seen_style))
+        style = ''.join(read(path) for path in style_files)
+    else:
+        style_files = list(_collect_style_imports(style_block, HUD_DIR, seen_style))
+        style = style_block or ''.join(read(path) for path in style_files)
 
     vue = '\n'.join([app_vue] + [source for _, source in module_sources] +
                     [style])

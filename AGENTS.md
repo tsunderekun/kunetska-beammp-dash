@@ -97,13 +97,13 @@
 - `plugins/server/KunetskaEvents/modules.json` — реестр модулей.
 - `plugins/server/KunetskaEvents/modules.runtime` — runtime-флаги для Lua (генерируется панелью).
 - `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` — клиентская логика.
-- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/` — HUD: `app.vue` (шаблон и сборка), `hud/*.js` (настройки, музыка, эффекты, способности, кольцо, лобби, результаты, заезды), `styles/*.scss` (партиалы стилей).
+- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/` — HUD: `app.vue` (шаблон и сборка), `hud/*.js` (настройки, музыка, эффекты, способности, кольцо, лобби, результаты, заезды), `styles/app.scss` (один самодостаточный стиль через `<style src>`; `@import`/`@use` модовых SCSS-партиалов рантайм BeamNG не подхватывает, потому что индексирует только `/ui/ui-vue/src/`).
 - `plugins/client/KunetskaEvents/settings/inputmaps/keyboard_kunetska.diff` — биндинг буста.
 - `plugins/client/KunetskaEvents/lua/ge/extensions/core/input/actions/kunetska.json` — действие `kunetska_boost`.
 - `deploy/install.sh` — установка панели и модов.
 - `deploy/install_beammp_server.sh` — установка BeamMP с нуля.
 - `scripts/verify_ui.py` — Playwright UI/a11y аудит.
-- `scripts/hud_assets.py` — собирает шаблон, скрипт и стили HUD из `app.vue` и относительных `hud/*.js` / `styles/*.scss` для тестов.
+- `scripts/hud_assets.py` — собирает шаблон, скрипт и стили HUD из `app.vue`, относительных `hud/*.js` и `styles/app.scss` для тестов.
 - `scripts/check_lua_limits.py` — лимиты LuaJIT и тесты.
 - `scripts/graphify_route_edges.py` — пост-проход к графу graphify: матчит URL из `index.html`, `app-*.js` и `p0.js` с `@app.route` в `dashboard/app.py` и доменных `dashboard/*.py` и дорисовывает рёбра `calls` (JS-функция → Flask-обработчик). `graphify-out/` в `.gitignore`. Запускать после сборки графа и после `graphify --update`: `python scripts/graphify_route_edges.py`.
 - `docs/` — документация. `docs/roadmap.md` — приоритеты.

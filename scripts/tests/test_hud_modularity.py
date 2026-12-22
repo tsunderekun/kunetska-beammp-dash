@@ -1,9 +1,12 @@
 """KunetskaLeaderboard HUD stays split into a compact SFC plus local modules.
 
 `app.vue` keeps the template and wiring, logic lives in relative ESM modules
-under `hud/`, styles in Swift/SCSS partials under `styles/`. Everything is
-packed recursively from the client mod zip, so relative imports must resolve
-inside that folder and no `@/` alias is used for our own files.
+under `hud/`, styles in one `styles/app.scss` loaded through the style `src`
+attribute. BeamNG's runtime only prefetches SCSS files from its own file index,
+so mod-local SCSS `@import`/`@use` partials do not resolve; keep the stylesheet
+self-contained. Everything is packed recursively from the client mod zip, so
+relative imports must resolve inside that folder and no `@/` alias is used for
+our own files.
 """
 
 import re
@@ -54,7 +57,9 @@ class HudModularityTests(unittest.TestCase):
         self.assertLessEqual(len(lines), 1500, 'app.vue grew back into a monolith')
         self.assertEqual(1, self.app.count('<script setup>'))
         self.assertEqual(1, self.app.count('</script>'))
-        self.assertEqual(1, self.app.count('<style scoped lang="scss">'))
+        self.assertEqual(
+            1, self.app.count('<style scoped lang="scss" src="./styles/app.scss"></style>'))
+        self.assertEqual(1, self.app.count('<style'))
         self.assertEqual(1, self.app.count('</style>'))
         self.assertLessEqual(len(self.assets.template.splitlines()), 1050)
 
@@ -69,12 +74,12 @@ class HudModularityTests(unittest.TestCase):
         absolute = {spec for spec in imports if not spec.startswith('.')}
         self.assertEqual({'vue', '@/services/events', '@/bridge'}, absolute)
 
-        style = self.app.split('<style scoped lang="scss">', 1)[1]
-        style_imports = STYLE_IMPORT_RE.findall(style)
-        self.assertGreaterEqual(len(style_imports), 3)
-        for spec in style_imports:
-            self.assertTrue(spec.startswith('./'), spec)
-            self.assertTrue((HUD_DIR / spec).is_file(), spec)
+        # Single external stylesheet, no mod-local SCSS imports (not resolvable
+        # by the BeamNG runtime file index for mod UI apps).
+        self.assertEqual(1, len(self.assets.style_files))
+        self.assertEqual(HUD_DIR / 'styles' / 'app.scss', self.assets.style_files[0])
+        self.assertEqual([], STYLE_IMPORT_RE.findall(self.app))
+        self.assertEqual([], STYLE_IMPORT_RE.findall(self.assets.style))
 
     def test_every_module_is_wired_and_small(self):
         modules = list((HUD_DIR / 'hud').glob('*.js'))
@@ -91,17 +96,15 @@ class HudModularityTests(unittest.TestCase):
                 for spec in IMPORT_RE.findall(source):
                     self.assertTrue(spec.startswith('./') or spec == 'vue', spec)
 
-    def test_style_partials_cover_every_section(self):
+    def test_style_sheet_covers_every_section(self):
         style_files = list((HUD_DIR / 'styles').glob('*.scss'))
-        self.assertEqual(len(style_files), len(self.assets.style_files))
+        self.assertEqual([HUD_DIR / 'styles' / 'app.scss'], style_files)
         self.assertEqual(set(style_files), set(self.assets.style_files))
-        for path in style_files:
-            with self.subTest(partial=path.name):
-                source = read(path)
-                self.assertGreater(len(source.splitlines()), 0)
-                self.assertLessEqual(len(source.splitlines()), 900)
-                self.assertNotIn('@/', source)
-                self.assertEqual([], STYLE_IMPORT_RE.findall(source))
+        source = read(style_files[0])
+        self.assertGreater(len(source.splitlines()), 0)
+        self.assertLessEqual(len(source.splitlines()), 3000)
+        self.assertNotIn('@/', source)
+        self.assertEqual([], STYLE_IMPORT_RE.findall(source))
         for marker in STYLE_SECTIONS:
             with self.subTest(section=marker):
                 self.assertIn(marker, self.assets.style)

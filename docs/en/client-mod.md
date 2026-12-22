@@ -8,7 +8,7 @@ The client `KunetskaEvents` is installed for players in `Resources/Client/Kunets
 
 - `scripts/KunetskaEvents/modScript.lua` — entry point.
 - `lua/ge/extensions/kunetskaEvents.lua` — main logic.
-- `ui/modules/apps/KunetskaLeaderboard/` — HUD app: `app.vue`, `hud/*.js`, `styles/*.scss`.
+- `ui/modules/apps/KunetskaLeaderboard/` — HUD app: `app.vue`, `hud/*.js`, `styles/app.scss`.
 - `art/sound/` — sounds and optional race music.
 - `settings/inputmaps/keyboard_kunetska.diff` — boost binding.
 - `lua/ge/extensions/core/input/actions/kunetska.json` — the `kunetska_boost` action.
@@ -17,7 +17,7 @@ The client `KunetskaEvents` is installed for players in `Resources/Client/Kunets
 
 The `KunetskaLeaderboard` app shows place, derby points or distance, time and penalty in a race. It updates once per second; distance is measured along the route, not in a straight line.
 
-The HUD is split inside the app folder: `app.vue` keeps the template and imports relative `hud/*.js` modules (settings, music, roulette and mystery, boost and recovery, abilities, ring, lobby, duels, results, races) plus SCSS partials under `styles/*.scss`. The client zip build packs the whole `ui` folder.
+The HUD is split inside the app folder: `app.vue` keeps the template and imports relative `hud/*.js` modules (settings, music, roulette and mystery, boost and recovery, abilities, ring, lobby, duels, results, races) plus one stylesheet at `styles/app.scss` loaded via `<style scoped lang="scss" src>`. Do not split styles into SCSS partials with `@import`/`@use`: BeamNG compiles mod UI SCSS with dart-sass but only prefetches SCSS files from its own file index (`/ui/ui-vue/src/`), so imports of mod-local partials do not resolve. The client zip build packs the whole `ui` folder.
 
 The format chip, the ready-check window and the reset counter live in it too. These are separate `Kunetska*` events inside one app; there is no separate app per badge.
 

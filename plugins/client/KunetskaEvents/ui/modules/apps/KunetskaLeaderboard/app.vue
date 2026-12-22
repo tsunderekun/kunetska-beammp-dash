@@ -1275,9 +1275,4 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped lang="scss">
-@import './styles/base.scss';
-@import './styles/overlays.scss';
-@import './styles/panels.scss';
-@import './styles/controls.scss';
-</style>
+<style scoped lang="scss" src="./styles/app.scss"></style>

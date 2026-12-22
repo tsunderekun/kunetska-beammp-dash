@@ -108,8 +108,10 @@ class HudAccessibilityTests(unittest.TestCase):
     def test_single_script_and_style_blocks(self):
         self.assertEqual(1, self.app_vue.count('<script setup>'))
         self.assertEqual(1, self.app_vue.count('</script>'))
-        self.assertEqual(1, self.app_vue.count('<style scoped lang="scss">'))
-        self.assertEqual(1, self.app_vue.count('</style>'))
+        self.assertEqual(
+            '<style scoped lang="scss" src="./styles/app.scss"></style>',
+            self.app_vue[self.app_vue.index('<style'):self.app_vue.index('</style>') + len('</style>')],
+        )
 
 
 if __name__ == '__main__':
