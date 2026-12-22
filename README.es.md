@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versión](https://img.shields.io/badge/version-v1.5.7-3B82F6)](docs/en/releases/v1.5.7.md)
+[![Versión](https://img.shields.io/badge/version-v1.5.8-3B82F6)](docs/en/releases/v1.5.8.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.5.7` — parche sobre v1.5.6: la primera pista de circuito enviada se comparte con todos los clientes y la ventana de progreso de checkpoints se amplía para alta velocidad. Cambios y actualización: [docs/en/releases/v1.5.7.md](docs/en/releases/v1.5.7.md).
+Versión actual: `v1.5.8` — parche sobre v1.5.7: Dynasty/noche ya no activa cientos de luces dinámicas del mapa y la pista de Dynasty se iguala en volumen a la de noche. Cambios y actualización: [docs/en/releases/v1.5.8.md](docs/en/releases/v1.5.8.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -47,6 +47,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
+| [Release v1.5.8](docs/en/releases/v1.5.8.md) | FPS de Dynasty y volumen de pistas de evento |
 | [Release v1.5.7](docs/en/releases/v1.5.7.md) | Ruta de circuito compartida y checkpoints fiables |
 | [Release v1.5.6](docs/en/releases/v1.5.6.md) | Checkpoints de circuito desde la salida en parrilla |
 | [Release v1.5.5](docs/en/releases/v1.5.5.md) | Dirección de meta en drag, runoff de rally y selector de circuito |

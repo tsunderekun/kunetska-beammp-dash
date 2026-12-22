@@ -27,6 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
+| [Release v1.5.8](en/releases/v1.5.8.md) | Dynasty FPS and event track loudness |
 | [Release v1.5.7](en/releases/v1.5.7.md) | Shared ring route and reliable checkpoints |
 | [Release v1.5.6](en/releases/v1.5.6.md) | Ring checkpoints from the grid start |
 | [Release v1.5.5](en/releases/v1.5.5.md) | Drag finish direction, rally runoff and ring picker fixes |
@@ -50,6 +51,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
+| [Релиз v1.5.8](releases/v1.5.8.md) | FPS «Династии» и громкость ночных треков |
 | [Релиз v1.5.7](releases/v1.5.7.md) | Общий маршрут кольца и надёжные чекпоинты |
 | [Релиз v1.5.6](releases/v1.5.6.md) | Чекпоинты кольца со старта с решётки |
 | [Релиз v1.5.5](releases/v1.5.5.md) | Направление финиша драга, выкат ралли и поиск кольца |

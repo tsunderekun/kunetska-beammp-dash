@@ -4,7 +4,7 @@
 
 Updated: 2026-12-22.
 
-Release `v1.5.7`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.5.7.md](releases/v1.5.7.md).
+Release `v1.5.8`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.5.8.md](releases/v1.5.8.md).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
