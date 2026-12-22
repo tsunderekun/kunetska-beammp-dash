@@ -226,6 +226,28 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
                     response = client.post('/api/events/action', json={'action': action})
                     self.assertEqual(400, response.status_code)
 
+    def test_race_now_endpoint_and_server_button_are_removed(self):
+        rules = {rule.rule for rule in dashboard.app.url_map.iter_rules()}
+        self.assertNotIn('/api/p0/race-now', rules)
+        backend_src = read(ROOT / 'dashboard' / 'p0_backend.py')
+        for marker in ('/api/p0/race-now', 'p0_race_now', 'race.now'):
+            with self.subTest(file='p0_backend.py', marker=marker):
+                self.assertNotIn(marker, backend_src)
+        for name, path in (('index.html', INDEX_HTML), ('p0.js', P0_JS)):
+            text = read(path)
+            for marker in ('p0-race-now-note', 'race-now', 'p0RaceNowById',
+                           'preset-run', 'На сервере'):
+                with self.subTest(file=name, marker=marker):
+                    self.assertNotIn(marker, text)
+        for code in LOCALES:
+            data = json.loads(read(I18N_DIR / (code + '.json')))
+            for key in ('На сервере',
+                        'Отправить сценарий на сервер для немедленного запуска',
+                        'Настройки применены, команда старта поставлена в очередь.',
+                        'Команда старта отправлена на сервер'):
+                with self.subTest(locale=code, key=key):
+                    self.assertNotIn(key, data)
+
     def test_fun_routes_are_not_registered(self):
         rules = {rule.rule for rule in dashboard.app.url_map.iter_rules()}
         self.assertFalse(any(rule.startswith('/api/fun') for rule in rules))

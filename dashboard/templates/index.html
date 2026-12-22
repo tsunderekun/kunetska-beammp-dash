@@ -3653,7 +3653,7 @@
           <div id="race-preset-cards" class="race-preset-cards" data-i18n-skip>
             <div class="race-preset-empty">Сохранённых сценариев пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий сценарий“.</div>
           </div>
-          <p id="race-presets-note" class="p0-note" hidden></p><p id="p0-race-now-note" class="p0-note" hidden></p>
+          <p id="race-presets-note" class="p0-note" hidden></p>
         </div>
 
         <div class="card" style="margin-bottom: 16px;">
@@ -8234,19 +8234,12 @@
       if (cfg.min_power_hp !== undefined) document.getElementById('ev-min-power').value = String(cfg.min_power_hp);
       if (cfg.max_power_hp !== undefined) document.getElementById('ev-max-power').value = String(cfg.max_power_hp);
       updatePoolCounter();
-      // The preset was already persisted by the server; its config supersedes
-      // the revision this tab loaded earlier.
+      // The preset was already persisted by the server; mirror its config in
+      // the form and reload the server projection instead of saving twice.
       if (evPoolData) evPoolData.revision = undefined;
-      return Promise.resolve(saveEventsPool(true)).then(saved => {
-        if (!saved) throw new Error('Настройки пресета не удалось сохранить');
-        return ensureEventsPoolSaved();
-      });
+      fetchEventsPool();
     }
     window.applyRacePresetFormConfig = applyRacePresetFormConfig;
-    window.startRacePresetAction = () => {
-      updateEventStartLabel();
-      return startSelectedEventMode(document.getElementById('ev-start-btn'));
-    };
 
     function renderPoolDataWarnings(d) {
       const el = document.getElementById('ev-data-warning');

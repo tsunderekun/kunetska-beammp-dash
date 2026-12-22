@@ -77,8 +77,9 @@ class CalendarMarkupTests(unittest.TestCase):
                 'Готовые конфиги выше меняют только правила.',
                 'id="race-preset-name-input"', 'id="race-preset-save"',
                 'id="race-preset-cards"', 'id="race-presets-note"',
-                'id="p0-race-now-note"', 'data-p0-min-role="operator"'):
+                'data-p0-min-role="operator"'):
             self.assertIn(marker, events_pane)
+        self.assertNotIn('id="p0-race-now-note"', self.html)
         self.assertNotIn('id="race-preset-select"', self.html)
         for old_id in ('race-preset-apply', 'race-preset-apply-start',
                        'race-preset-delete', 'p0-race-now'):
@@ -102,7 +103,7 @@ class CalendarScriptTests(unittest.TestCase):
     def test_calendar_and_preset_functions_exist(self):
         for marker in (
                 'function p0RenderRacePresets()', 'function p0RenderRacePresetCard(',
-                'function p0ApplyRacePresetById(', 'function p0RaceNowById(',
+                'function p0ApplyRacePresetById(',
                 'function p0DeleteRacePresetById(', 'function p0SaveRacePreset(button)',
                 'function p0CalendarKindChanged()', 'function p0CalendarPresetChanged()',
                 'function p0OnShowCalendar()', 'onShowCalendar: p0OnShowCalendar',
@@ -111,6 +112,7 @@ class CalendarScriptTests(unittest.TestCase):
                 'function p0RenderCalendar(events)', 'function p0CreateCalendarEvent(form)',
                 'function p0CalendarAction(action, id, button)'):
             self.assertIn(marker, self.script)
+        self.assertNotIn('function p0RaceNowById(', self.script)
 
     def test_calendar_renders_into_new_list(self):
         self.assertIn("var root = $('p0-calendar-list');", self.script)
@@ -126,16 +128,24 @@ class CalendarScriptTests(unittest.TestCase):
             self.assertIn(marker, self.script)
 
     def test_delegated_preset_actions_are_handled(self):
-        for action in ('preset-apply', 'preset-apply-start', 'preset-run', 'preset-delete'):
+        for action in ('preset-apply', 'preset-apply-start', 'preset-delete'):
             self.assertIn("action === '%s'" % action, self.script)
+        self.assertNotIn("action === 'preset-run'", self.script)
         self.assertIn("data-p0-action=\"preset-apply\"", self.script)
         self.assertIn("data-p0-action=\"preset-apply-start\"", self.script)
-        self.assertIn("data-p0-action=\"preset-run\"", self.script)
+        self.assertNotIn("data-p0-action=\"preset-run\"", self.script)
         self.assertIn("data-p0-action=\"preset-delete\"", self.script)
         self.assertIn("p0ApplyRacePresetById(el.getAttribute('data-id'), false, el)", self.script)
         self.assertIn("p0ApplyRacePresetById(el.getAttribute('data-id'), true, el)", self.script)
-        self.assertIn("p0RaceNowById(el.getAttribute('data-id'), el)", self.script)
+        self.assertNotIn("p0RaceNowById(el.getAttribute('data-id'), el)", self.script)
         self.assertIn("p0DeleteRacePresetById(el.getAttribute('data-id'), el)", self.script)
+        card_start = self.script.index('function p0RenderRacePresetCard(')
+        card_end = self.script.index('function p0RenderRacePresets(', card_start)
+        card = self.script[card_start:card_end]
+        self.assertIn("p0T('Применить')", card)
+        self.assertIn("p0T('Запустить')", card)
+        self.assertNotIn('preset-run', card)
+        self.assertNotIn('На сервере', card)
 
     def test_create_calendar_event_payload_matches_contract(self):
         start = self.script.index('function p0CreateCalendarEvent(form)')

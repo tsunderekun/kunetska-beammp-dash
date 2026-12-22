@@ -1679,14 +1679,11 @@
     var opTitle = p0T('Нужна роль operator');
     var adminTitle = p0T('Нужна роль admin');
     var startTitle = p0T('Применить настройки и запустить выбранный режим');
-    var runTitle = p0T('Отправить сценарий на сервер для немедленного запуска');
     var actions = '' +
       '<button type="button" class="btn btn-sm" data-p0-action="preset-apply" data-id="' + id + '"' +
         (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Применить')) + '</button>' +
       '<button type="button" class="btn btn-sm btn-primary" data-p0-action="preset-apply-start" data-id="' + id + '"' +
         ' title="' + p0Esc(operator ? startTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Запустить')) + '</button>' +
-      '<button type="button" class="btn btn-sm" data-p0-action="preset-run" data-id="' + id + '"' +
-        ' title="' + p0Esc(operator ? runTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('На сервере')) + '</button>' +
       '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete" data-id="' + id + '"' +
         (admin ? '' : ' disabled title="' + p0Esc(adminTitle) + '"') + '>' + p0Esc(p0T('Удалить')) + '</button>';
     return '<article class="race-preset-card" data-preset-id="' + id + '">' +
@@ -1753,38 +1750,24 @@
   function p0ApplyRacePresetById(id, start, button) {
     if (!p0Can('operator')) { p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error'); return; }
     if (!id) { p0Toast(p0T('Выберите пресет'), 'warning'); return; }
-    // Derby is a race format now: starting a scenario always uses start_race
-    // and the server takes the format from the applied config.
-    var startAction = 'start_race';
     var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
+    // Start applies the scenario and queues the race in one backend call; the
+    // form then mirrors the returned config without saving it a second time.
+    var path = '/api/p0/presets/' + encodeURIComponent(id) + (start ? '/start' : '/apply');
     p0Busy(button, function () {
-      return p0Api('/api/p0/presets/' + encodeURIComponent(id) + '/apply', p0JsonBody({}))
-        .then(function (data) {
-          var applied = data.config && typeof window.applyRacePresetFormConfig === 'function'
-            ? window.applyRacePresetFormConfig(data.config) : null;
-          return Promise.resolve(applied).then(function () {
-            var name = (data.preset && data.preset.name) || (preset && preset.name) || '';
-            if (start && typeof window.startRacePresetAction === 'function') {
-              if (name) p0Toast(p0PresetT('Сценарий «{name}» применён', { name: name }), 'success');
-              return window.startRacePresetAction(startAction);
-            }
-            p0Toast(name ? p0PresetT('Сценарий «{name}» применён', { name: name }) : p0T('Сценарий применён'), 'success');
-          });
-        }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение сценария', true); });
-    });
-  }
-
-  function p0RaceNowById(id, button) {
-    if (!p0Can('operator')) return;
-    if (!id) {
-      p0SetNote('p0-race-now-note', p0T('Выберите пресет'), 'warn');
-      return;
-    }
-    p0Busy(button, function () {
-      return p0Api('/api/p0/race-now', p0JsonBody({ preset_id: Number(id) })).then(function () {
-        p0SetNote('p0-race-now-note', p0T('Настройки применены, команда старта поставлена в очередь.'), 'ok');
-        p0Toast(p0T('Команда старта отправлена на сервер'), 'success');
-      }).catch(function (err) { p0Fail('p0-race-now-note', err, 'Race now', true); });
+      return p0Api(path, p0JsonBody({})).then(function (data) {
+        if (data.config && typeof window.applyRacePresetFormConfig === 'function') {
+          window.applyRacePresetFormConfig(data.config);
+        }
+        var name = (data.preset && data.preset.name) || (preset && preset.name) || '';
+        var applied = name ? p0PresetT('Сценарий «{name}» применён', { name: name }) : p0T('Сценарий применён');
+        if (start) {
+          p0SetNote('race-presets-note', p0T('Команда старта поставлена в очередь.'), 'ok');
+        } else {
+          p0SetNote('race-presets-note', applied, 'ok');
+        }
+        p0Toast(applied, 'success');
+      }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение сценария', true); });
     });
   }
 
@@ -4313,8 +4296,6 @@
         p0ApplyRacePresetById(el.getAttribute('data-id'), false, el);
       } else if (action === 'preset-apply-start') {
         p0ApplyRacePresetById(el.getAttribute('data-id'), true, el);
-      } else if (action === 'preset-run') {
-        p0RaceNowById(el.getAttribute('data-id'), el);
       } else if (action === 'preset-delete') {
         p0DeleteRacePresetById(el.getAttribute('data-id'), el);
       } else if (action === 'restore-backup') {

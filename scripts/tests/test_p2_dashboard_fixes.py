@@ -333,15 +333,15 @@ class CalendarPendingTests(unittest.TestCase):
         self.assertEqual(200, first.status_code, first.json)
 
         # Still pending until the server reflects the queued start.
-        busy = self.client.post('/api/p0/race-now', json={'preset_id': preset['id']})
+        busy = self.client.post('/api/p0/presets/%d/start' % preset['id'], json={})
         self.assertEqual(409, busy.status_code, busy.json)
         self.assertIn('queued', busy.json['error'])
 
         # A short race starts and stops between polls: state.json changes but
-        # returns to idle. The queue flag must clear so Race now is not 409.
+        # returns to idle. The queue flag must clear so a scenario start is not 409.
         self._set_phase('racing', elapsed=0)
         self._set_phase('idle')
-        rerun = self.client.post('/api/p0/race-now', json={'preset_id': preset['id']})
+        rerun = self.client.post('/api/p0/presets/%d/start' % preset['id'], json={})
         self.assertEqual(200, rerun.status_code, rerun.json)
         self.assertTrue(rerun.json['queued'])
 

@@ -50,7 +50,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## P2 — later
 
-- [x] **"Race now".** A "preset + start" button with a phase check.
+- [x] **Single scenario start.** A scenario's Start button applies its settings and queues the race with a phase check; calendar runs and auto-start use the same path.
 - [x] **Event calendar.** SQLite table, scheduler, chat announcement, missed/error events. Opt-in race auto-start per event with 2+ players online.
 - [x] **Analytics v1.** Sessions, 7/30 retention, incidents per race, win rate, formats, leaders, clean races. Without new tables and instrumentation.
 - [x] **Incident timeline.** Time, `race_id`, player, kind, details. Without video.

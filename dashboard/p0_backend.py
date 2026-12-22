@@ -2571,7 +2571,7 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         # that started and stopped between polls). A phase change or a rewrite
         # of state.json while the phase is idle/finished means the pending
         # transition has completed, so the queue flag must not keep rejecting
-        # Race now / calendar starts for the full two-minute window.
+        # scenario and calendar starts for the full two-minute window.
         signature = _CALENDAR_START_PENDING_SIGNATURE
         if isinstance(signature, tuple) and len(signature) == 2:
             baseline_phase, baseline_stat = signature
@@ -2794,22 +2794,27 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
             _audit(conn, session['user'], 'race.preset.delete', {'id': preset_id, 'name': row['name']})
         return jsonify({'success': True, 'id': preset_id})
 
+    def race_preset_config_by_id(preset_id):
+        with _connect(db_path) as conn:
+            row = conn.execute('SELECT name,config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+        if not row:
+            return None, None, _response_error('Preset not found', 404)
+        try:
+            config = json.loads(row['config'])
+        except (TypeError, json.JSONDecodeError):
+            return None, None, _response_error('Preset config is invalid', 422)
+        if not isinstance(config, dict) or set(config) - race_preset_fields:
+            return None, None, _response_error('Preset config is invalid', 422)
+        return row, config, None
+
     @app.post('/api/p0/presets/<int:preset_id>/apply')
     @p0_endpoint(mutate=True)
     def p0_race_preset_apply(preset_id):
         if apply_race_preset_config is None:
             return _response_error('Race preset apply is unavailable', 503)
-        data = _json_body()
-        with _connect(db_path) as conn:
-            row = conn.execute('SELECT name,config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
-        if not row:
-            return _response_error('Preset not found', 404)
-        try:
-            config = json.loads(row['config'])
-        except (TypeError, json.JSONDecodeError):
-            return _response_error('Preset config is invalid', 422)
-        if not isinstance(config, dict) or set(config) - race_preset_fields:
-            return _response_error('Preset config is invalid', 422)
+        row, config, error = race_preset_config_by_id(preset_id)
+        if error:
+            return error
         result, status = apply_race_preset_config(config)
         with _DB_LOCK, _connect(db_path) as conn:
             _audit(conn, session['user'], 'race.preset.apply', {
@@ -2822,48 +2827,38 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
         return jsonify({'success': True, 'preset': {'id': preset_id, 'name': row['name'],
             'config': config}, 'config': result.get('config', config)}), status
 
-    @app.post('/api/p0/race-now')
+    @app.post('/api/p0/presets/<int:preset_id>/start')
     @p0_endpoint(mutate=True)
-    def p0_race_now():
-        data = _json_body()
-        preset_id = data.get('preset_id')
-        if preset_id is not None:
-            preset_id = _number(preset_id, None, True)
-            if preset_id is None or preset_id < 1:
-                raise ValueError('preset_id must be a positive integer')
-            with _connect(db_path) as conn:
-                preset = conn.execute('SELECT name,config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
-            if not preset:
-                return _response_error('Preset not found', 404)
-            try:
-                config = json.loads(preset['config'])
-            except (TypeError, json.JSONDecodeError):
-                return _response_error('Preset config is invalid', 422)
-        else:
-            config = data.get('config')
-        if not isinstance(config, dict) or set(config) - race_preset_fields:
-            return _response_error('A valid preset_id or config object is required', 400)
+    def p0_race_preset_start(preset_id):
+        if apply_race_preset_config is None or start_event_action is None:
+            return _response_error('Race start is unavailable', 503)
+        row, config, error = race_preset_config_by_id(preset_id)
+        if error:
+            return error
         race_format = config.get('race_format', 'sprint')
         if race_format not in _CALENDAR_FORMATS:
             return _response_error('race_format must be one of: ' + ', '.join(_CALENDAR_FORMATS), 400)
+        username = session['user']
         if not _CALENDAR_RUN_LOCK.acquire(blocking=False):
-            result = {'success': False, 'error': 'Another event is being started'}
             with _DB_LOCK, _connect(db_path) as conn:
-                _audit(conn, session['user'], 'race.now', {'preset_id': preset_id, 'result': 'busy'})
-            return jsonify(result), 409
+                _audit(conn, username, 'race.preset.start',
+                       {'id': preset_id, 'name': row['name'], 'result': 'busy'})
+            return jsonify({'success': False, 'error': 'Another event is being started'}), 409
         try:
             phase = calendar_phase()
             pending_start = calendar_start_is_pending()
             if phase not in ('idle', 'finished') or pending_start:
-                result = {'success': False, 'error': ('A race start is already queued' if pending_start else
-                    'A race is already active (phase: %s)' % (phase or 'unknown'))}
+                message = ('A race start is already queued' if pending_start else
+                    'A race is already active (phase: %s)' % (phase or 'unknown'))
                 with _DB_LOCK, _connect(db_path) as conn:
-                    _audit(conn, session['user'], 'race.now', {'preset_id': preset_id, 'result': 'busy', 'phase': phase})
-                return jsonify(result), 409
+                    _audit(conn, username, 'race.preset.start',
+                           {'id': preset_id, 'name': row['name'], 'result': 'busy', 'phase': phase})
+                return jsonify({'success': False, 'error': message}), 409
             result, status = calendar_apply_and_start(config, preset_id)
             with _DB_LOCK, _connect(db_path) as conn:
-                _audit(conn, session['user'], 'race.now', {'preset_id': preset_id,
-                    'format': race_format, 'result': 'queued' if status < 400 else 'failed',
+                _audit(conn, username, 'race.preset.start', {
+                    'id': preset_id, 'name': row['name'], 'format': race_format,
+                    'result': 'queued' if status < 400 else 'failed',
                     'error': result.get('error')})
             return jsonify(result), status
         finally:
