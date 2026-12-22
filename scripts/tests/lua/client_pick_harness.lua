@@ -702,37 +702,7 @@ local nativeModule = M._markerModule()
 report("markers_missing_module_falls_back",
   nativeModule == nil and M._markerState.failed == true, tostring(nativeModule))
 
--- 19. Bot racers: control packets are parsed without a 3D world and a bot tick
--- with no bots is a no-op instead of an error.
-reset()
-M.ke_bots("clear")
-M.ke_bots("proxy|1|etk800|")
-M.ke_bots("respawn|1|etk800|")
-M.ke_bot_state("1|0|0|0|0|0|0|1")
-M._botTick(0.1)
-report("bots_control_packets_safe",
-  next(M._bots.mine) == nil and next(M._bots.proxies) == nil,
-  countLogs("bot: no spawn position"))
--- The race lifecycle hooks must be no-ops without bots.
-M._botToGrid()
-M._botGo()
-M._botHalt()
-report("bots_lifecycle_without_bots", next(M._bots.mine) == nil, "mine not empty")
--- The teleport ping tells the server to ignore the bot's reset/edit events.
-sent = {}
-M._botTeleportPing()
-report("bots_teleport_ping", sent[1] ~= nil and sent[1].name == "ke_bot_tp",
-  sent[1] and sent[1].name)
--- Standings/sphere helpers are no-ops without a world or a race.
-M._botPickup(nil)
-M._botReport()
-M._botApplySphere(nil, "boost")
-report("bots_standings_helpers_safe", true, "")
--- No race route: the path builder and the nearest-point search answer nil.
-report("bots_path_without_route", M._botPath() == nil and M._botNearest(nil, vec3(0, 0, 0)) == nil,
-  tostring(M._botPath()))
-
--- 20. Mystery bag: consecutive draws never repeat and joke effects are gone.
+-- 19. Mystery bag: consecutive draws never repeat and joke effects are gone.
 reset()
 M._mysteryBag = nil
 M._mysteryRecent = {}

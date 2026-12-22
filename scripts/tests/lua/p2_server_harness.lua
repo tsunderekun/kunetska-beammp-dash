@@ -1,5 +1,5 @@
 -- P2-Server regression harness: DNF vs DQ results, random finish picker
--- retry, picker payload validation, bot owner disconnect, removed potato commands during
+-- retry, picker payload validation, removed potato commands during
 -- heat_final intermission, auth roles/identifiers, countdown selection lock.
 -- Run from a temporary directory with Resources/Server/KunetskaEvents/
 -- {main.lua,admins.txt,finish_point.txt,active_pool.txt,settings.txt} and a
@@ -460,44 +460,7 @@ report("send_pos_invalid_coords_rejected",
   string.format("before=%s nan=%s inf=%s after=%s", beforeBad, afterNan, afterInf, finish_label()))
 
 -- ---------------------------------------------------------------------------
--- 4. Bot owner disconnect clears bot racer/standings; STOP/START still work.
--- ---------------------------------------------------------------------------
-prepare_race({ 0, 1 }, { format = "sprint" })
-send_cmd("BOT_START|0")
-local botStarted = state_text():find('"bot":{', 1, true) ~= nil
-ke_onChatMessage(0, "Player0", "/race")
-local botRaceOk = to_racing(40)
-run_ticks(2)
-local standingsWithBot = last_event_data("ke_standings") or ""
-local botInStandings = standingsWithBot:find("БОТ", 1, true) ~= nil
-  or standingsWithBot:find("BOT ", 1, true) ~= nil
-reset_logs()
-players[0] = nil
-ke_onPlayerDisconnect(0)
-local botCleared = state_text():find('"bot":null', 1, true) ~= nil
-  and last_event_data("ke_bots") == "clear"
-advance(2)
-ke_onTick()
-local standingsAfter = last_event_data("ke_standings") or ""
-local botGoneFromStandings = standingsAfter:find("БОТ", 1, true) == nil
-  and standingsAfter:find("BOT ", 1, true) == nil
-report("bot_cleared_when_owner_disconnects",
-  botStarted and botRaceOk and botInStandings and botCleared and botGoneFromStandings,
-  string.format("started=%s race=%s inStandings=%s cleared=%s gone=%s bot=%s",
-    tostring(botStarted), tostring(botRaceOk), tostring(botInStandings),
-    tostring(botCleared), tostring(botGoneFromStandings), state_text()))
-
-reset_logs()
-send_cmd("BOT_START|1")
-local newBotOk = state_text():find('"bot":{', 1, true) ~= nil
-  and state_text():find('"owner":"Player1"', 1, true) ~= nil
-send_cmd("BOT_STOP")
-local stoppedOk = state_text():find('"bot":null', 1, true) ~= nil
-report("bot_new_start_and_stop_still_work", newBotOk and stoppedOk,
-  string.format("new=%s stopped=%s state=%s", tostring(newBotOk), tostring(stoppedOk), state_text()))
-
--- ---------------------------------------------------------------------------
--- 5. Removed hot-potato commands are no-ops during heat_final intermission.
+-- 4. Removed hot-potato commands are no-ops during heat_final intermission.
 -- ---------------------------------------------------------------------------
 prepare_race({ 0, 1, 2, 3 }, { format = "heat_final" })
 ke_onChatMessage(0, "Player0", "/race")

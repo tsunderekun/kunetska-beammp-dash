@@ -11,7 +11,6 @@ I18N_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'i18n.js')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
 LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
 KEYS = (
-    'Бот-соперник', 'Добавить бота', 'Убрать бота', 'Ботов нет',
     'Язык мода (чат и клиентские сообщения KE)',
     'Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.',
     'Обычный заезд по текущим правилам.', 'тяжёлая', 'Хит+финал',
@@ -54,7 +53,6 @@ class I18nGapTests(unittest.TestCase):
         en = json.loads(read(os.path.join(I18N, 'en.json')))
         self.assertEqual('Mod language (KE chat and client messages)',
                          en['Язык мода (чат и клиентские сообщения KE)'])
-        self.assertEqual('Bot rival', en['Бот-соперник'])
         self.assertEqual('All players selected ({value}).', en['Выбраны все игроки ({value}).'])
         self.assertEqual('{value} free', en['{value} свободно'])
 

@@ -21,7 +21,6 @@ REQUIRED_PASSES = (
     'stop_finalizes_partial_finishers',
     'finish_equal_time_tie_breaker',
     'finish_equal_time_tie_breaker_reversed',
-    'bots_do_not_shift_human_places',
     'derby_starts_as_derby',
     'derby_does_not_leak_into_race',
     'ready_single_player_does_not_start',
@@ -94,7 +93,7 @@ class P1S1ServerLuaTests(unittest.TestCase):
             shutil.rmtree(cls.temp, ignore_errors=True)
 
     def test_finish_and_leaderboard(self):
-        for name in REQUIRED_PASSES[:12]:
+        for name in REQUIRED_PASSES[:11]:
             self.assertIn('PASS ' + name, self.text)
 
     def test_derby_format_does_not_leak(self):

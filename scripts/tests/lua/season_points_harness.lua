@@ -1,6 +1,6 @@
 -- Loads the real server plugin with a mock BeamMP API and covers season points
 -- for non-derby races: 10/8/6/4/2/1 by place plus +1 finish bonus, 0 for
--- DNF/DQ and non-finishers, unchanged derby scoring, bots excluded, and
+-- DNF/DQ and non-finishers, unchanged derby scoring, and
 -- heat_final scoring only on the final (or on the heat when it stands alone).
 -- Run from a temporary directory with Resources/Server/KunetskaEvents/
 -- {main.lua,admins.txt,finish_point.txt,active_pool.txt,settings.txt} and a
@@ -301,37 +301,7 @@ report("dnf_dq_score_zero",
   "end=" .. dnfEnd .. " state=" .. state_text())
 
 -- ---------------------------------------------------------------------------
--- 3. Bots finish alongside humans but never enter results or points.
--- ---------------------------------------------------------------------------
-setup({ race_format = "sprint" }, { 0, 1, 2 })
-ke_onChatMessage(0, "Player0", "/kebot")
-start_race_cmd("/race")
-local botStarted = to_racing()
-advance(6)
-ke_onBotFinished(0, "1")
-advance(1)
-for pid = 0, 2 do
-  ke_onArrived(pid, "")
-  advance(1)
-end
-local botEnd = last_line("race_end")
-local botFrags = 0
-for _ in botEnd:gmatch('"pid":') do botFrags = botFrags + 1 end
-report("bots_not_scored_or_ranked",
-  botStarted and state_phase() == "finished"
-    and part_num(0, "score") == 11 and part_num(1, "score") == 9
-    and part_num(2, "score") == 7
-    and botFrags == 3
-    and not botEnd:find("БОТ", 1, true)
-    and not botEnd:find("BOT ", 1, true)
-    and line_count("race_finish") == 3
-    and finish_order_text():find('{"place":1,"name":"Player0"', 1, true) ~= nil,
-  "end=" .. botEnd)
-ke_onChatMessage(0, "Player0", "/kebotstop")
-stop_race()
-
--- ---------------------------------------------------------------------------
--- 4. Derby keeps its damage + time - repair formula.
+-- 3. Derby keeps its damage + time - repair formula.
 -- ---------------------------------------------------------------------------
 setup({ race_format = "sprint" }, { 0, 1 })
 start_race_cmd("/derby")

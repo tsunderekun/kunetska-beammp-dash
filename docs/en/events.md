@@ -97,7 +97,7 @@ Data comes from `info_<config>.json`. If a car has no power data, the maximum fi
 
 There is no manual finish control in the dashboard: on every race or derby start the server requests a random finish on a straight road. If a launch starts without a saved point (fresh install, map change), the server picks a random finish first and then the shared random start; a ring starts at the picked finish, drag and rally pick their own road. The finish point survives a server restart; `/setfinish` and `/randomfinish` remain legacy commands for manual overrides.
 
-A random start is placed 1–4 km from the finish. Cars line up in a 2×N grid (first row 5.5 m behind the line, row gap 8 m, 11.5 m for vehicles longer than 5.5 m, lateral ±2.2 m, ±2.5 m for drag; one column on a narrow road) and face the forward tangent of the first real route segment, not the finish. On a ring the rows follow the loop tail; the bot uses the same layout and starts after six player slots. A slot is checked against road segments: if it misses the road, the lateral offset is reduced or the row is shifted toward the line. A 3–30 second countdown runs before the start; its length is set in the dashboard.
+A random start is placed 1–4 km from the finish. Cars line up in a 2×N grid (first row 5.5 m behind the line, row gap 8 m, 11.5 m for vehicles longer than 5.5 m, lateral ±2.2 m, ±2.5 m for drag; one column on a narrow road) and face the forward tangent of the first real route segment, not the finish. On a ring the rows follow the loop tail. A slot is checked against road segments: if it misses the road, the lateral offset is reduced or the row is shifted toward the line. A 3–30 second countdown runs before the start; its length is set in the dashboard.
 
 Spawn on the grid, recovery and a checkpoint/start return after repair place the car along the route tangent forward (along the loop for a ring, the first edge at the start, the stored CP direction at a checkpoint), not toward the finish. Without a route yet (lobby, free roam, derby) the fallback is the car or road heading.
 
@@ -177,7 +177,7 @@ When the engine, driveshaft or half-shafts break completely, the player is elimi
 
 ## Race points
 
-In a non-derby race, finishers receive season points by place: 1st — 10, 2nd — 8, 3rd — 6, 4th — 4, 5th — 2, 6th — 1, plus 1 finish point each. From 7th place on only the 1 finish point is awarded. DNF and disqualification score 0, bots are not classified. The points go into race history and are summed in the season table.
+In a non-derby race, finishers receive season points by place: 1st — 10, 2nd — 8, 3rd — 6, 4th — 4, 5th — 2, 6th — 1, plus 1 finish point each. From 7th place on only the 1 finish point is awarded. DNF and disqualification score 0. The points go into race history and are summed in the season table.
 
 ## Derby
 

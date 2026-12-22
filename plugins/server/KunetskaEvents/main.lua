@@ -842,16 +842,10 @@ writeStateJson = function()
 
     local currentTime = currentClockTime()
     state.current_time = currentTime
-    local botJson = "null"
-    if botRacer and botRacer.owner then
-        botJson = string.format('{"active":true,"owner":"%s","model":"%s","count":%d,"id":%d}',
-            jsonEscape(botRacer.name or ""), jsonEscape(botRacer.model or ""),
-            tonumber(botRacer.count) or 0, tonumber(botRacer.nextId) or 0)
-    end
     local payload = string.format(
         '{"phase":"%s","mode":"%s","duel_active":%s,"race_id":"%s","race_format":"%s","ring_laps":%d,"rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","free_mech_repair":%s,"auto_dnf_delay":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
-            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
+            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         tostring(state.duel_active == true),
@@ -888,8 +882,7 @@ writeStateJson = function()
         tonumber(state.ready_count) or 0,
         tonumber(state.ready_total) or 0,
         tonumber(state.ready_deadline) or 0,
-        tonumber(state.ready_required) or 0,
-        botJson
+        tonumber(state.ready_required) or 0
     )
     f:write(payload)
     f:close()
@@ -3717,9 +3710,6 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.car_seed = seed
     state.start_info = startInfo or nil
     if KE_TRACK and KE_TRACK.noteGeneratedRace then KE_TRACK.noteGeneratedRace(opts) end
-    -- The bot must race the same car as the players: a bot added in the lobby
-    -- still holds the previous race's model.
-    if botRacerRefresh then botRacerRefresh(model, cfg) end
     local cdSec = math.max(3, math.min(30, tonumber(state.countdown_sec) or 10))
     state.countdown_left = 0
     state.countdown_announced = {}
@@ -3728,7 +3718,6 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     clearFinishDeadline()
     state.participants = {}
     state.prepare_payloads = {}
-    if seedRaceBots then seedRaceBots() end
     if moduleFlags.powerups then state.taken_powerups = {} end
     state.finish_order = {}
     state.results_finalized = false
@@ -4024,8 +4013,7 @@ end
 -- Final classification, race_finish events, /top stats and the final chat
 -- table are written once, when the race closes (all finished, timeout, stop).
 -- A finish only stores the time; provisional places are never persisted, so a
--- later faster driver cannot leave a duplicate place/win behind. Bots are not
--- classified in the human results.
+-- later faster driver cannot leave a duplicate place/win behind.
 local function finalizeRaceResults(reason)
     if state.results_finalized then return end
     state.results_finalized = true
@@ -4108,7 +4096,6 @@ local function finalizeRaceResults(reason)
         logRaceFinish(item.pid, p)
     end
     state.finish_order = order
-    for _, bot in pairs(state.bots or {}) do bot.place = nil end
     local skipLeaderboard = isDerby or (hf ~= nil and hf.stage == "heat")
     if not skipLeaderboard then
         for idx, item in ipairs(finished) do
@@ -7108,9 +7095,9 @@ function ke_onPlayerHit(playerID, data)
     end
 end
 
--- BeamMP attributes every local vehicle to its owner: a bot teleport (or an
--- extra car) arrives as the player's own reset/edit and used to send them back
--- to the last checkpoint. Only the race car, "<pid>-0", counts.
+-- BeamMP attributes every local vehicle to its owner: an extra car arrives as
+-- the player's own reset/edit and used to send them back to the last
+-- checkpoint. Only the race car, "<pid>-0", counts.
 local function isRaceCarEvent(playerID, vehID)
     local id = tostring(vehID or "")
     if id:match("^%d+%-%d+$") then
@@ -7200,9 +7187,6 @@ function mechanicalBreakRepairFree(playerID, p)
 end
 
 function ke_onVehicleEdited(playerID, vehID, data)
-    -- A bot teleport arrives here as the owner's own edit; the client pings us
-    -- right before it so the player is not sent to the last checkpoint.
-    if botRacer and botRacer.owner == playerID and os.time() < (botRacer.ignoreUntil or 0) then return end
     if not isRaceCarEvent(playerID, vehID) then return end
     if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -7281,7 +7265,6 @@ function ke_onVehicleEdited(playerID, vehID, data)
 end
 
 function ke_onVehicleReset(playerID, vehID, data)
-    if botRacer and botRacer.owner == playerID and os.time() < (botRacer.ignoreUntil or 0) then return end
     if not isRaceCarEvent(playerID, vehID) then return end
     if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -7391,10 +7374,6 @@ function ke_onPlayerDisconnect(playerID)
     end
     if state.pending_finish_pick and state.pending_finish_pick.asked_pid == playerID then
         keAdvanceFinishPick("disconnect")
-    end
-    if botRacer and botRacer.owner == playerID and botRacerClear then
-        botRacerClear("owner_left")
-        broadcast(T("Владелец бота вышел — бот убран.", "Bot owner left — bot removed."))
     end
     -- Drop this player's vote from a running proposal and refresh the HUD.
     proposalProposeAt[playerID] = nil
@@ -7542,183 +7521,6 @@ guardAdminCommand = function(pid, command)
     return true
 end
 
--- Bots are not players, so they live in their own table and are merged into
--- the standings and the final order. Seeded at race start from the bot list.
-seedRaceBots = function()
-    state.bots = {}
-    if not botRacer.owner or (botRacer.count or 0) <= 0 then return end
-    for i = 1, botRacer.count do
-        local id = (botRacer.nextId or 0) - (botRacer.count - i)
-        if id > 0 then
-            state.bots[id] = {
-                name = T("БОТ ", "BOT ") .. tostring(i),
-                dist = 1e9,
-                finished = false,
-                finish_time = nil,
-                disq = false,
-                score = 0,
-                damage_points = 0,
-                time_points = 0,
-                repair_points = 0,
-                penalty_sec = 0,
-                resets = 0,
-            }
-        end
-    end
-end
-
--- The owner reports how far each bot still has to go, and when it crosses the
--- finish line. Both are rate-limited by being owner-only.
-function ke_onBotProgress(playerID, data)
-    if not botRacer.owner or playerID ~= botRacer.owner then return end
-    local id, dist = tostring(data or ""):match("^(%d+)|([%d%.]+)$")
-    id, dist = tonumber(id), tonumber(dist)
-    if not id or not dist then return end
-    local bot = state.bots and state.bots[id]
-    if not bot then return end
-    bot.dist = dist
-end
-
-function ke_onBotFinished(playerID, data)
-    if not botRacer.owner or playerID ~= botRacer.owner then return end
-    local id = tonumber(tostring(data or ""):match("^(%d+)"))
-    if not id then return end
-    local bot = state.bots and state.bots[id]
-    if not bot or bot.finished then return end
-    if state.phase ~= "racing" then return end
-    local rawElapsed = os.time() - (state.race_start_time or os.time())
-    if rawElapsed < MIN_FINISH_SECONDS then return end
-    bot.finished = true
-    bot.finish_time = math.max(1, rawElapsed)
-    bot.dist = 0
-    broadcast(string.format(T("%s финишировал: %s", "%s finished: %s"), bot.name, formatTime(bot.finish_time)))
-    writeStateJson()
-end
-
--- ================= BOT RACERS (visible AI) =================
--- BeamMP syncs player vehicles only: an AI car exists on one machine. That
--- player is the "owner": their client drives the bots with the game's AI and
--- broadcasts their transforms; every other client shows frozen proxies.
--- Collisions with a proxy are local-only, so a bot can be passed through.
-botRacer = { owner = nil, model = nil, cfg = nil, name = nil, lastState = 0, nextId = 0, count = 0 }
-BOT_RACER_MAX = 3
-
-botRacerBroadcast = function(payload)
-    for pid in pairs(MP.GetPlayers() or {}) do
-        MP.TriggerClientEvent(pid, "ke_bots", payload)
-    end
-end
-
-botRacerClear = function(reason)
-    local owner = botRacer.owner
-    botRacer.owner = nil
-    botRacer.model = nil
-    botRacer.cfg = nil
-    botRacer.name = nil
-    botRacer.lastState = 0
-    botRacer.count = 0
-    botRacer.ignoreUntil = 0
-    state.bots = {}
-    botRacerBroadcast("clear")
-    writeStateJson()
-    return owner
-end
-
--- Race car changed: respawn every bot for the owner and every proxy so they
--- drive the same model as the players.
-botRacerRefresh = function(model, cfg)
-    if not botRacer.owner or (botRacer.count or 0) <= 0 then return end
-    if type(model) ~= "string" or model == "" then return end
-    if type(cfg) ~= "string" or cfg == "__random__" then cfg = "" end
-    if botRacer.model == model and botRacer.cfg == cfg then return end
-    botRacer.model = model
-    botRacer.cfg = cfg
-    for i = 1, botRacer.count do
-        botRacerBroadcast(string.format("respawn|%d|%s|%s", botRacer.nextId - i + 1, model, cfg))
-    end
-    writeStateJson()
-end
-
--- Add one more bot for this owner. Bot ids are global and monotonic, so the
--- owner and the proxies always agree on which car is which.
-botRacerStart = function(playerID)
-    if botRacer.owner and botRacer.owner ~= playerID then
-        botRacerClear("switch")
-    end
-    if (botRacer.count or 0) >= BOT_RACER_MAX then
-        MP.SendChatMessage(playerID, string.format(
-            T("[Кунецка] Больше нельзя: максимум %d бота в заезде.", "[Kunetska] Not more: the limit is %d bots per race."),
-            BOT_RACER_MAX))
-        return false
-    end
-    local model = state.car_model
-    if type(model) ~= "string" or model == "" then model = "etk800" end
-    local cfg = state.car_config
-    if type(cfg) ~= "string" or cfg == "" or cfg == "__random__" then cfg = "" end
-    botRacer.owner = playerID
-    botRacer.model = model
-    botRacer.cfg = cfg
-    botRacer.name = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-    botRacer.nextId = (botRacer.nextId or 0) + 1
-    botRacer.count = (botRacer.count or 0) + 1
-    local id = botRacer.nextId
-    local payload = string.format("proxy|%d|%s|%s", id, model, cfg)
-    for pid in pairs(MP.GetPlayers() or {}) do
-        if pid ~= playerID then
-            MP.TriggerClientEvent(pid, "ke_bots", payload)
-        end
-    end
-    MP.TriggerClientEvent(playerID, "ke_bots", string.format("owner|%d|%s|%s", id, model, cfg))
-    broadcast(string.format(T("Бот-соперник добавлен: %s (у %s теперь %d).", "Bot racer added: %s (%s now has %d)."),
-        tostring(model), botRacer.name, botRacer.count))
-    writeStateJson()
-    return true
-end
-
-function ke_onBotStart(playerID, data)
-    if not guardAdminCommand(playerID, "kebot") then return end
-    botRacerStart(playerID)
-end
-
-function ke_onBotStop(playerID, data)
-    if not guardAdminCommand(playerID, "kebotstop") then return end
-    if botRacerClear("stopped") then
-        broadcast(T("Бот-соперник убран.", "Bot racer removed."))
-    end
-end
-
--- The owner could not spawn the car (no free slot, missing model). Do not keep
--- a "bot is active" state that the panel would show as working.
-function ke_onBotFail(playerID, data)
-    if not botRacer.owner or playerID ~= botRacer.owner then return end
-    botRacerClear("spawn failed")
-    broadcast(T("Бот не добавлен: ведущий не смог создать машину.", "No bot added: the owner could not spawn the car."))
-end
-
--- Transform relay. The owner is the only accepted source and the rate is
--- capped, so a client cannot flood every peer through the server.
-function ke_onBotState(playerID, data)
-    if not botRacer.owner or playerID ~= botRacer.owner then return end
-    local text = tostring(data or "")
-    if text == "" or #text > 220 then return end
-    local now = os.clock()
-    if now - (botRacer.lastState or 0) < 0.05 then return end
-    botRacer.lastState = now
-    for pid in pairs(MP.GetPlayers() or {}) do
-        if pid ~= playerID then
-            MP.TriggerClientEvent(pid, "ke_bot_state", text)
-        end
-    end
-end
-
--- The owner's client pings this right before it teleports a bot. BeamMP reports
--- that teleport as the player's own vehicle event, so the server ignores those
--- for a few seconds.
-function ke_onBotTeleport(playerID, data)
-    if not botRacer.owner or playerID ~= botRacer.owner then return end
-    botRacer.ignoreUntil = os.time() + 4
-end
-
 function ke_onChatMessage(playerID, playerName, message)
     local mute = moderation.hasMute(playerID)
     if mute then
@@ -7748,7 +7550,6 @@ function ke_onChatMessage(playerID, playerName, message)
     local adminCommands = {
         ["/stoprace"] = true, ["/randomfinish"] = true,
         ["/rf"] = true, ["/auto"] = true, ["/derby"] = true,
-        ["/kebot"] = true, ["/kebotstop"] = true,
     }
     -- /setfinish is deliberately available to everyone: it only asks the
     -- client for its position and moves a checkpoint, so the owner must not be
@@ -7823,16 +7624,6 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low == "/stoprace" then
         stopRace(T("Заезд остановлен игроком ", "Race stopped by player ") .. tostring(playerName), "stopped")
-        return 1
-    elseif low == "/kebot" then
-        botRacerStart(playerID)
-        return 1
-    elseif low == "/kebotstop" then
-        if botRacerClear("stopped") then
-            broadcast(T("Бот-соперник убран.", "Bot racer removed."))
-        else
-            MP.SendChatMessage(playerID, T("[Кунецка] Бота сейчас нет.", "[Kunetska] There is no bot right now."))
-        end
         return 1
     elseif low:match("^/addradar") then
         local rName = msg:match("^/[Aa][Dd][Dd][Rr][Aa][Dd][Aa][Rr]%s+(.+)$") or ""
@@ -8306,32 +8097,6 @@ local function processCommandLine(line)
         broadcast(T("Точка финиша сброшена: карта сменилась. Поставь новую — /randomfinish или /setfinish.",
                     "Finish point cleared: the map changed. Pick a new one — /randomfinish or /setfinish."))
         writeStateJson()
-    elseif line == "BOT_START" then
-        -- Dashboard path: the panel has no player context, so the owner is a
-        -- participant that is still online, else the first online player.
-        local players = MP.GetPlayers() or {}
-        local pid = nil
-        for p in pairs(state.participants or {}) do
-            if players[p] then pid = p; break end
-        end
-        if not pid then pid = next(players) end
-        if pid then
-            botRacerStart(pid)
-        else
-            broadcast(T("Бот не добавлен: на сервере нет игроков.", "No bot added: no players online."))
-        end
-    elseif line:match("^BOT_START|(%d+)$") then
-        local pid = tonumber(line:match("^BOT_START|(%d+)$"))
-        local players = MP.GetPlayers() or {}
-        if pid and players[pid] then
-            botRacerStart(pid)
-        else
-            broadcast(T("Бот не добавлен: игрок не в сети.", "No bot added: that player is offline."))
-        end
-    elseif line == "BOT_STOP" then
-        if botRacerClear("stopped") then
-            broadcast(T("Бот-соперник убран.", "Bot racer removed."))
-        end
     elseif line:match("^SET_REPAIR|([01])") then
         local rep = line:match("^SET_REPAIR|([01])")
         state.allow_repair = (rep == "1")
@@ -8378,14 +8143,6 @@ sendStandings = function()
     for pid, p in pairs(state.participants) do
         list[#list + 1] = { pid = pid, p = p }
     end
-    -- Bots race on the owner's client and stay visible in the live table, but
-    -- they are unranked and do not shift human places. The final results table
-    -- is human-only.
-    if state.phase ~= "finished" then
-        for id, bot in pairs(state.bots or {}) do
-            list[#list + 1] = { pid = -id, p = bot }
-        end
-    end
 
     table.sort(list, function(a, b)
         local pa, pb = a.p, b.p
@@ -8425,9 +8182,8 @@ sendStandings = function()
     local placeCounter = 0
     for _, item in ipairs(list) do
         local p = item.p
-        local isBot = (tonumber(item.pid) or 0) < 0
         local place = 0
-        if not p.disq and not isBot then
+        if not p.disq then
             placeCounter = placeCounter + 1
             place = placeCounter
         end
@@ -8849,13 +8605,6 @@ function ke_onInit()
     MP.RegisterEvent("ke_propose_map", "ke_propose_map")
     MP.RegisterEvent("ke_vote_map", "ke_vote_map")
     MP.RegisterEvent("ke_tick", "ke_onTick")
-MP.RegisterEvent("ke_bot_start", "ke_onBotStart")
-MP.RegisterEvent("ke_bot_stop", "ke_onBotStop")
-MP.RegisterEvent("ke_bot_state", "ke_onBotState")
-MP.RegisterEvent("ke_bot_fail", "ke_onBotFail")
-MP.RegisterEvent("ke_bot_tp", "ke_onBotTeleport")
-MP.RegisterEvent("ke_bot_progress", "ke_onBotProgress")
-MP.RegisterEvent("ke_bot_finished", "ke_onBotFinished")
     MP.CreateEventTimer("ke_tick", 500)
     broadcastTime(-1)
     writeStateJson()

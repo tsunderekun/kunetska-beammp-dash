@@ -61,6 +61,19 @@ class RemovedServerFeatureTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.server)
 
+    def test_bot_racer_removed_from_server(self):
+        for marker in (
+            'botRacer', 'BOT_RACER_MAX', 'seedRaceBots', 'state.bots',
+            'BOT RACERS', 'ke_onBotStart', 'ke_onBotStop', 'ke_onBotState',
+            'ke_onBotFail', 'ke_onBotTeleport', 'ke_onBotProgress',
+            'ke_onBotFinished', 'ke_bot_start', 'ke_bot_stop', 'ke_bot_state',
+            'ke_bot_fail', 'ke_bot_tp', 'ke_bot_progress', 'ke_bot_finished',
+            'BOT_START', 'BOT_STOP', '/kebot', '/kebotstop', '"bot":',
+            'Бот-соперник', 'Ботов нет', 'бот убран', 'бота сейчас нет',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, self.server)
+
     def test_module_manifest_drops_fun_state_files(self):
         modules = {m['id']: m for m in json.loads(read(MODULES))['modules']}
         self.assertEqual([], modules['powerups']['state_files'])
@@ -78,6 +91,20 @@ class RemovedClientFeatureTests(unittest.TestCase):
             'potato', 'Potato', 'POTATO', 'freeRoam', 'froam', 'ke_froam',
             'ke_fun_action', 'ke_potato', 'confetti_all', 'disco_all',
             'jump_all', 'FREE-ROAM FUN SPHERES',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, self.client)
+
+    def test_bot_racer_removed_from_client(self):
+        for marker in (
+            'BOT RACERS', 'M._bots', '_botLog', '_botTeleportPing',
+            '_botClearAll', '_botPath', '_botNearest', '_botSpawnSpot',
+            '_botSpawn', '_botGridSlot', '_botGridPos', '_botDrive',
+            '_botWatch', 'ke_bots', 'ke_bot_state', '_botApplySphere',
+            '_botPickup', '_routeRemaining', '_botReport', '_botGo',
+            '_botHalt', '_botToGrid', '_botTick', 'ke_bot_tp',
+            'ke_bot_progress', 'ke_bot_finished', 'ke_bot_fail',
+            'ke_bot_start', 'ke_bot_stop',
         ):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, self.client)
@@ -133,6 +160,57 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
             self.assertNotIn('.fun-', css)
             self.assertNotIn('#pane-fun', css)
 
+    def test_dashboard_bot_racer_removed(self):
+        html = read(INDEX_HTML)
+        for marker in (
+            'ev-bot-', 'ev-bot-hint', 'ev-bot-start-btn', 'ev-bot-stop-btn',
+            'bot_start', 'bot_stop', 'BOT_START', 'BOT_STOP',
+            'ev-action-group--bot', '--bot-on-text', 'ev-bot-on',
+            'Бот-соперник', 'Добавить бота', 'Убрать бота', 'Ботов нет',
+            'botHint', 'st.bot',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, html)
+        app_py = read(APP_PY)
+        for marker in ('bot_start', 'bot_stop', 'BOT_START', 'BOT_STOP',
+                       'botRacer', 'ke_bot_'):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, app_py)
+        for css_path in (TOKENS_CSS,):
+            css = read(css_path)
+            self.assertNotIn('--bot-on-text', css)
+
+    def test_docs_have_no_bot_racer(self):
+        docs = [
+            ROOT / 'AGENTS.md',
+            ROOT / 'README.md', ROOT / 'README.ru.md', ROOT / 'README.de.md',
+            ROOT / 'README.es.md', ROOT / 'README.fr.md', ROOT / 'README.pl.md',
+            ROOT / 'README.pt-BR.md',
+        ] + [
+            ROOT / 'docs' / name for name in (
+                'events.md', 'client-mod.md', 'commands.md', 'dashboard.md',
+                'roadmap.md', 'contracts/race-formats.md',
+            )
+        ] + [
+            ROOT / 'docs' / 'en' / name for name in (
+                'events.md', 'client-mod.md', 'commands.md', 'dashboard.md',
+                'roadmap.md',
+            )
+        ]
+        markers = (
+            'botRacer', 'ke_bot', '_bot', 'BOT_START', 'BOT_STOP', '/kebot',
+            'Бот-соперник', 'Добавить бота', 'Убрать бота', 'Ботов нет',
+            'после шести слотов', 'after six player slots',
+            'боты в зачёт', 'bots are not classified',
+            'сферы, бот', 'spheres, bot',
+            'Бот использует ту же', 'the bot uses the same',
+        )
+        for path in docs:
+            text = read(path)
+            for marker in markers:
+                with self.subTest(path=str(path.relative_to(ROOT)), marker=marker):
+                    self.assertNotIn(marker, text)
+
     def test_removed_action_endpoint_rejects_potato_actions(self):
         with mock.patch.object(dashboard, 'local_user_exists', return_value=False), \
              mock.patch.object(dashboard, 'user_role', side_effect=lambda user: user):
@@ -141,7 +219,7 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
             client = app.test_client()
             with client.session_transaction() as session:
                 session['user'] = 'admin'
-            for action in ('start_potato', 'stop_potato'):
+            for action in ('start_potato', 'stop_potato', 'bot_start', 'bot_stop'):
                 with self.subTest(action=action):
                     response = client.post('/api/events/action', json={'action': action})
                     self.assertEqual(400, response.status_code)
@@ -163,6 +241,10 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
             # Calendar free_roam and race spheres keys stay.
             self.assertIn('Свободная езда', data)
             self.assertIn('Сферы на трассе', data)
+            for key in data:
+                for token in ('бот-соперник', 'добавить бота', 'убрать бота', 'ботов нет'):
+                    with self.subTest(locale=code, key=key, token=token):
+                        self.assertNotIn(token, key.lower())
 
 
 if __name__ == '__main__':

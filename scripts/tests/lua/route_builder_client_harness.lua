@@ -443,7 +443,7 @@ report("sprint_finish_plane",
   tostring(spErr))
 
 -- ===========================================================================
--- 3. Grid slots, direction, long vehicle, narrow road and bot unification
+-- 3. Grid slots, direction, long vehicle and narrow road.
 -- ===========================================================================
 local g = M._gridOptions("covet", "base", false, nil, 4.0)
 local l0, b0 = M._gridSlot(0, g)
@@ -476,16 +476,6 @@ report("grid_narrow_single_column_and_drag_lateral",
     and gDrag.lateral == 2.5 and gDrag.twoColumns == true and math.abs(dl0 + 2.5) < 1e-6
     and gDragNarrow.twoColumns == false,
   string.format("narrow2=%s dragLat=%.1f", tostring(gNarrow.twoColumns), gDrag.lateral))
-
-local gBot = M._gridOptions("covet", "base", false, nil, 4.0)
-local bl1, bb1 = M._botGridSlot(1, gBot)
-local bl2, bb2 = M._botGridSlot(2, gBot)
-local bl3, bb3 = M._botGridSlot(3, gBot)
-report("grid_bot_uses_same_layout_after_players",
-  math.abs(bl1 + 2.2) < 1e-6 and math.abs(bl2 - 2.2) < 1e-6
-    and math.abs(bb1 - 29.5) < 1e-6 and math.abs(bb2 - 29.5) < 1e-6
-    and math.abs(bb3 - 37.5) < 1e-6 and bb1 > b5,
-  string.format("bot1=%.1f@%.1f bot3=%.1f@%.1f", bl1, bb1, bl3, bb3))
 
 -- Ring grid teleport direction follows the real loop edge and the slot tail.
 buildLoopMap(200, 200, 50)

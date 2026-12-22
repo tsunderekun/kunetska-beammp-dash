@@ -6753,20 +6753,6 @@ def api_events_action():
     if action == 'stop_race':
         return _queue_events_command("STOP_RACE")
 
-    if action == 'bot_start':
-        # The plugin picks the owner (a participant, else the first online
-        # player): the panel has no per-player context for the bot.
-        pid = data.get('pid')
-        if pid not in (None, ''):
-            pid = _int_action_param(data, 'pid', -1)
-            if pid is None or pid < 0:
-                return _events_bad_param_response('player id')
-            return _queue_events_command(f"BOT_START|{pid}")
-        return _queue_events_command("BOT_START")
-
-    if action == 'bot_stop':
-        return _queue_events_command("BOT_STOP")
-
     if action == 'dnf_player':
         pid = _int_action_param(data, 'pid', -1)
         if pid is None or pid < 0:

@@ -240,8 +240,6 @@ local function resetAll()
   M._cpMeta = {}
   M._ringActive = false
   M._pickupDecks = nil
-  M._botToGrid = nil
-  M._botGo = nil
   clearCounts()
 end
 
@@ -496,16 +494,13 @@ report("context_header_parts_zero",
   tostring(M._track.race_id))
 
 -- ---------------------------------------------------------------------------
--- 2. Cached sprint: route/CP/finish plane/grid/powerups/bot without builders.
+-- 2. Cached sprint: route/CP/finish plane/grid/powerups without builders.
 -- ---------------------------------------------------------------------------
 resetAll()
 lineRoad(0, -100, 0, 1100, 25)
 M.ke_race_format("sprint")
 send_track("race-cached", 5, "sprint", "asphalt", sprintText, { chunkSize = 25 })
 clearCounts()
-local botToGrid, botGo = 0, 0
-M._botToGrid = function() botToGrid = botToGrid + 1 end
-M._botGo = function() botGo = botGo + 1 end
 local okC, errC = doPrepare("sprint", 0, 1000, 0, 0, 0, 0,
   { checkpoints = 1, slot = 0, powerup = "arcade" })
 local routeC = M._racePath.route
@@ -533,19 +528,20 @@ report("cached_sprint_finish_plane",
   tostring(normalC and (normalC.x .. "," .. normalC.y)))
 vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
 M.onUpdate(1.3)
-report("cached_sprint_grid_and_bot_hooks",
+report("cached_sprint_grid_and_decks",
   lastSafeTeleport ~= nil and math.abs(lastSafeTeleport.pos.y + 5.5) < 0.3
     and math.abs(math.abs(lastSafeTeleport.pos.x) - 2.2) < 0.3
     and lastQuatDir ~= nil and math.abs(lastQuatDir.y - 1) < 0.05
-    and botToGrid == 1 and M._pickupDecks ~= nil,
-  string.format("tp=%s,%s dir=%s,%s bot=%d decks=%s",
+    and M._pickupDecks ~= nil,
+  string.format("tp=%s,%s dir=%s,%s decks=%s",
     lastSafeTeleport and lastSafeTeleport.pos.x or -1,
     lastSafeTeleport and lastSafeTeleport.pos.y or -1,
     lastQuatDir and lastQuatDir.x or 0, lastQuatDir and lastQuatDir.y or 0,
-    botToGrid, tostring(M._pickupDecks ~= nil)))
+    tostring(M._pickupDecks ~= nil)))
 M.ke_countdown("GO")
-report("cached_sprint_bot_go_and_cp_trigger",
-  botGo == 1 and countSent("ke_cp_total") == 1, "botGo=" .. tostring(botGo))
+report("cached_sprint_go_and_cp_trigger",
+  countSent("ke_cp_total") == 1,
+  "cp_total=" .. tostring(countSent("ke_cp_total")))
 -- CP trigger through the cached route.
 local cp1 = metaC[1]
 sent = {}

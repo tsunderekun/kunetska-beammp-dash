@@ -17,7 +17,6 @@ REQUIRED_PASSES = (
     'race_points_finish_order',
     'race_points_race_finish_events',
     'dnf_dq_score_zero',
-    'bots_not_scored_or_ranked',
     'derby_keeps_existing_formula',
     'heat_stage_scores_zero',
     'final_stage_awards_points',

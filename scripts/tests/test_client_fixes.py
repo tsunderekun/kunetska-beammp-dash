@@ -50,10 +50,6 @@ class ClientFixesTests(unittest.TestCase):
             'PASS target_fire_trusts_one_second',
             'PASS target_fire_defaults_missing_duration',
             'PASS target_debuff_does_not_echo_server_announcement',
-            'PASS bot_halts_on_race_stop',
-            'PASS bot_restarts_next_race',
-            'PASS bot_keeps_driving_after_local_finish',
-            'PASS bot_halts_and_clears_on_end_mission',
             'PASS powerup_granted_token_forwarded',
             'PASS powerup_tokens_forwarded_all_branches',
             'PASS legacy_grant_without_token_local_boost',
@@ -85,12 +81,11 @@ class ClientFixesTests(unittest.TestCase):
         self.assertIn('M._resetCrashSampler(5.0)', source)
         self.assertIn('hitRelSpeed * 3.6', source)
         self.assertNotIn('spd * 3.6', source)
-        # Refuel pictogram, positive target-fire duration, and safe bot halt.
+        # Refuel pictogram and positive target-fire duration.
         self.assertIn('refuel = "canister"', source)
         self.assertIn('canister = {', source)
         self.assertIn('if not durSec or durSec <= 0 then durSec = FIRE_DURATION end', source)
         self.assertNotIn('durSec < 2', source)
-        self.assertIn('if not localFinished and M._botHalt then M._botHalt() end', source)
         # Target sabotage does not echo the server's own chat announcement.
         self.assertIn('if TriggerServerEvent and not noReport then', source)
         self.assertIn('applyTimedDebuff(kind, L("ТЕБЕ ПОДЛОЖИЛИ: ", "SABOTAGE: "), tonumber(dur), true)',

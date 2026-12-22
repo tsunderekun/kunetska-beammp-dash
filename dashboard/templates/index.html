@@ -1659,8 +1659,6 @@
       color: var(--warning-text);
     }
     .ev-action-hint:empty { display: none; }
-    /* The bot line is a status readout, not a warning. */
-    .ev-action-hint.ev-bot-on { color: var(--bot-on-text); }
     .ev-mini-note {
       margin-top: 2px;
       font-size: 11px;
@@ -2304,7 +2302,6 @@
         border-left: 0;
         width: 100%;
       }
-      .ev-action-group--bot { width: 100%; }
       .ev-action-group--stop .ev-action-buttons,
       .ev-action-group--stop .ev-stop-btn {
         width: 100%;
@@ -3275,14 +3272,6 @@
                 <div class="ev-action-buttons">
                   <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
                 </div>
-              </div>
-              <div class="ev-action-group ev-action-group--bot">
-                <div class="ev-action-label">Бот-соперник</div>
-                <div class="ev-action-buttons">
-                  <button class="btn" id="ev-bot-start-btn" data-ev-action onclick="triggerEventAction('bot_start', this)" title="AI-машина проедет по маршруту заезда. Ведёт её клиент участника.">Добавить бота</button>
-                  <button class="btn" id="ev-bot-stop-btn" data-ev-action onclick="triggerEventAction('bot_stop', this)" title="Убрать бота у всех игроков">Убрать бота</button>
-                </div>
-                <p class="ev-action-hint" id="ev-bot-hint" aria-live="polite">Ботов нет</p>
               </div>
             </div>
           </div>
@@ -7644,12 +7633,6 @@
       setControl(stopBtn, !stopReady, stopReady ? 'Остановить текущий заезд или дерби' : 'Нет активного заезда или дерби');
       if (stopBtn) stopBtn.classList.toggle('is-danger', stopReady);
 
-      // The bot runs on a player's client; the plugin picks the owner.
-      const botStartBtn = document.getElementById('ev-bot-start-btn');
-      setControl(botStartBtn, !online, online ? 'AI-машина проедет по маршруту заезда' : 'Сервер не в сети');
-      const botStopBtn = document.getElementById('ev-bot-stop-btn');
-      setControl(botStopBtn, !online, online ? 'Убрать бота у всех игроков' : 'Сервер не в сети');
-
       const savePool = document.getElementById('ev-save-pool-btn');
       setControl(savePool, !poolLoaded || saving);
 
@@ -9361,17 +9344,6 @@
         evControlState.mode = st.mode || 'race';
         evControlState.finish = st.finish || null;
         applyEventsControlState();
-
-        const bot = st.bot || null;
-        const botHint = document.getElementById('ev-bot-hint');
-        if (botHint) {
-          const active = !!(bot && bot.active);
-          const count = Number(bot && bot.count) || 0;
-          botHint.textContent = active
-            ? `Ботов: ${count} · ${bot.model || 'машина'} · ведёт ${bot.owner || '—'}`
-            : 'Ботов нет';
-          botHint.classList.toggle('ev-bot-on', active);
-        }
 
         const nowMs = Date.now();
         if (!evPlayersFresh || nowMs - evPlayersFetchAt > 5000) {

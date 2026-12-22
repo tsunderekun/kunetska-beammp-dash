@@ -54,7 +54,6 @@ class LowPriorityLuaStaticTests(unittest.TestCase):
 
     def test_server_vehicle_edit_diag_print_removed(self):
         self.assertNotIn('vehicle edit id: ', self.server)
-        self.assertNotIn('botRacer.vehDiag', self.server)
         self.assertIn('function ke_onVehicleEdited(playerID, vehID, data)', self.server)
         self.assertIn('if not isRaceCarEvent(playerID, vehID) then return end', self.server)
 

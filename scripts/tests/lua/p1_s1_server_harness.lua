@@ -388,35 +388,7 @@ report("finish_equal_time_tie_breaker_reversed",
   state_text())
 
 -- ---------------------------------------------------------------------------
--- 5. Bots do not distort human places or the race leaderboard.
--- ---------------------------------------------------------------------------
-setup({ random_start = 0 }, { 0, 1 })
-ke_onChatMessage(0, "Player0", "/kebot")
-start_race_cmd("/race")
-local botStarted = to_racing()
-advance(6)
-ke_onBotFinished(0, "1")
-advance(1)
-ke_onArrived(1, "")
-advance(1)
-local tableMark = #sent
-ke_onArrived(0, "")
-local botText = state_text()
-report("bots_do_not_shift_human_places",
-  botStarted and state_phase() == "finished"
-    and botText:find('"finish_order":[{"place":1,"name":"Player1"', 1, true) ~= nil
-    and botText:find('{"place":2,"name":"Player0"', 1, true) ~= nil
-    and botText:find('"name":"БОТ', 1, true) == nil
-    and part_num(1, "place") == 1 and part_num(0, "place") == 2
-    and lb_entry("Player1") and lb_entry("Player1").wins == 1
-    and lb_entry("Player1").finishes == 1
-    and lb_entry("Player0") and lb_entry("Player0").wins == 0
-    and not chat_contains("БОТ", tableMark),
-  botText .. " | " .. table.concat(sent, " | "))
-ke_onChatMessage(0, "Player0", "/kebotstop")
-
--- ---------------------------------------------------------------------------
--- 6. /derby does not leak into the next /race, including random start.
+-- 5. /derby does not leak into the next /race, including random start.
 -- ---------------------------------------------------------------------------
 setup({ random_start = 1, race_format = "sprint" }, { 0, 1 })
 reset_logs()

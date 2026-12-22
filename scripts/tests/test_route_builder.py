@@ -58,7 +58,6 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'grid_default_rows_and_lateral',
             'grid_long_vehicle_gap',
             'grid_narrow_single_column_and_drag_lateral',
-            'grid_bot_uses_same_layout_after_players',
             'grid_ring_direction_and_tail',
             'grid_sprint_straight_back',
             'grid_narrow_road_center_line',

@@ -344,7 +344,6 @@
   --success-border: rgba(var(--success-rgb), 0.3);
   --success-border-32: rgba(var(--success-rgb), 0.32);
   --success-border-40: rgba(var(--success-rgb), 0.4);
-  --bot-on-text: #7ad9a3;
 
   --danger-text: #f87171;
   --danger-text-soft: #fca5a5;
@@ -476,7 +475,6 @@ html[data-theme="ocean"] {
   --btn-danger-border: #fb7185;
   --btn-danger-hover: #9f1239;
   --success-text: #5eead4;
-  --bot-on-text: #5eead4;
   --danger-text: #fda4af;
   --danger-text-soft: #fecdd3;
   --warning-text: #fde68a;
@@ -609,7 +607,6 @@ html[data-theme="emerald"] {
   --btn-danger-border: #f87171;
   --btn-danger-hover: #991b1b;
   --success-text: #86efac;
-  --bot-on-text: #86efac;
   --danger-text: #fda4af;
   --danger-text-soft: #fecdd3;
   --warning-text: #fde68a;
@@ -742,7 +739,6 @@ html[data-theme="motorsport"] {
   --btn-danger-border: #ef4444;
   --btn-danger-hover: #991b1b;
   --success-text: #4ade80;
-  --bot-on-text: #7ad9a3;
   --danger-text: #fca5a5;
   --danger-text-soft: #fecaca;
   --warning-text: #fbbf24;
@@ -875,7 +871,6 @@ html[data-theme="violet"] {
   --btn-danger-border: #fb7185;
   --btn-danger-hover: #9f1239;
   --success-text: #4ade80;
-  --bot-on-text: #7ad9a3;
   --danger-text: #fda4af;
   --danger-text-soft: #fecdd3;
   --warning-text: #fbbf24;
@@ -1043,7 +1038,6 @@ html[data-theme="liquid-glass"] {
   --btn-danger-border: #fb7185;
   --btn-danger-hover: #9f1239;
   --success-text: #5eead4;
-  --bot-on-text: #5eead4;
   --danger-text: #fda4af;
   --danger-text-soft: #fecdd3;
   --warning-text: #fde68a;
@@ -1481,7 +1475,6 @@ html[data-theme="material"] {
   --btn-danger-border: #f2b8b5;
   --btn-danger-hover: #8c1d18;
   --success-text: #8fe3a8;
-  --bot-on-text: #8fe3a8;
   --danger-text: #f2b8b5;
   --danger-text-soft: #f9dedc;
   --warning-text: #ffd76a;
@@ -1871,7 +1864,6 @@ html[data-theme="beamng-classic"] {
   --btn-danger-border: #ff8a8a;
   --btn-danger-hover: #991b1b;
   --success-text: #6ee7a0;
-  --bot-on-text: #7ad9a3;
   --danger-text: #ff8a8a;
   --danger-text-soft: #ffc4c4;
   --warning-text: #fbbf24;
@@ -2124,7 +2116,6 @@ html[data-theme="beamng-modern"] {
   --btn-danger-border: #ff8a8a;
   --btn-danger-hover: #993a34;
   --success-text: #6ee7a0;
-  --bot-on-text: #7ad9a3;
   --danger-text: #ff8a8a;
   --danger-text-soft: #ffc4c4;
   --warning-text: #fbbf24;
@@ -2434,7 +2425,6 @@ html[data-theme="beamng-legacy"] {
   --btn-danger-border: #8f1d17;
   --btn-danger-hover: #8f1d17;
   --success-text: #166534;
-  --bot-on-text: #166534;
   --danger-text: #b3261e;
   --danger-text-soft: #8f1d17;
   --warning-text: #8a4b00;
