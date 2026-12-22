@@ -534,10 +534,10 @@
         return ['name', 'beammp', 'ip', 'reason'].some(function (key) { return String(row.entry[key] || '').toLowerCase().indexOf(query) >= 0; });
       });
       $(kind === 'bans' ? 'p0-ban-count' : kind === 'mutes' ? 'p0-mute-count' : 'p0-whitelist-count').textContent = p0T('{n} из {m}').replace('{n}', rows.length).replace('{m}', allRows.length);
-      container.innerHTML = !mod ? p0Esc(p0T('Нет данных')) : !rows.length ? p0Esc(p0T('Список пуст')) : rows.map(function (entry, i) {
+      container.innerHTML = !mod ? '<div class="p0-moderation-empty">' + p0Esc(p0T('Нет данных')) + '</div>' : !rows.length ? '<div class="p0-moderation-empty">' + p0Esc(p0T('Список пуст')) + '</div>' : rows.map(function (entry, i) {
         i = entry.index; entry = entry.entry;
-        var expiry = kind === 'bans' ? '<div>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</div>' : '';
-        if (kind === 'mutes') expiry = '<div>' + p0Esc(p0T('Причина:')) + ' <span data-i18n-skip>' + p0Esc(entry.reason || '—') + '</span></div><div>' + p0Esc(p0T('Истекает:')) + ' <span data-i18n-skip>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</span></div><div>' + p0Esc(p0T('Автор:')) + ' <span data-i18n-skip>' + p0Esc(entry.by || '—') + '</span></div>';
+        var expiry = kind === 'bans' ? '<div class="p0-moderation-detail">' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</div>' : '';
+        if (kind === 'mutes') expiry = '<div class="p0-moderation-detail">' + p0Esc(p0T('Причина:')) + ' <span data-i18n-skip>' + p0Esc(entry.reason || '—') + '</span></div><div class="p0-moderation-detail">' + p0Esc(p0T('Истекает:')) + ' <span data-i18n-skip>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</span></div><div class="p0-moderation-detail">' + p0Esc(p0T('Автор:')) + ' <span data-i18n-skip>' + p0Esc(entry.by || '—') + '</span></div>';
         var action = kind === 'bans' ? 'unban' : kind === 'mutes' ? 'unmute' : 'remove';
         var label = kind === 'bans' ? 'Разбанить' : kind === 'mutes' ? 'Снять мут' : 'Удалить';
         var actionDelete = label === 'Удалить';
@@ -545,8 +545,10 @@
         var actionButton = '<button type="button" class="btn btn-sm' + (actionDelete ? ' btn-icon' : '') + '" data-p0-min-role="' + (kind === 'whitelist' ? 'admin' : 'operator') + '" data-live-action="' + action + '" data-index="' + i + '"' +
           (actionDelete ? ' aria-label="' + actionLabel + '" title="' + actionLabel + '"' : '') + '>' + (actionDelete ? P0_ICON_TRASH : actionLabel) + '</button>';
         var badge = kind === 'whitelist' ? '' : ' <span class="p0-kind" data-kind="' + (entry.kind === 'beammp' ? 'beammp' : 'ip') + '"' + (entry.kind === 'ip' ? ' title="' + p0Esc(p0T('IP-бан ненадёжен: за NAT один адрес могут разделять разные игроки.')) + '"' : '') + '>' + p0Esc(p0T(entry.kind === 'beammp' ? 'BeamMP ID' : 'IP (ненадёжно)')) + '</span>';
-        return '<div class="p0-user-row"><div class="p0-user-meta">' +
-          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div><div class="p0-user-actions">' + (kind === 'whitelist' ? (admin ? actionButton : '') : actionButton) + '</div></div>';
+        return '<div class="p0-user-row p0-moderation-row"><div class="p0-user-meta">' +
+          '<div class="p0-moderation-row-head"><button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(entry.beammp || '') + '" data-ip="' + p0Esc(admin ? (entry.ip || '') : '') + '" data-name="' + p0Esc(entry.name || '') + '">' + p0Esc(entry.name || '—') + '</button>' + badge + '</div>' +
+          '<div class="p0-dim p0-moderation-ids">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div>' +
+          '<div class="p0-user-actions">' + (kind === 'whitelist' ? (admin ? actionButton : '') : actionButton) + '</div></div>';
       }).join('');
     });
     $('p0-identities').hidden = !admin;
@@ -588,12 +590,12 @@
       if (state.role !== 'admin' || query !== $('p0-identities-search').value) return;
       live.identitiesLoaded = true;
       $('p0-identities-list').innerHTML = (data.identities || []).map(function (e) {
-        return '<div class="p0-user-row" data-i18n-skip>' +
-          '<button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(e.beammp || '') + '" data-ip="' + p0Esc(e.ip || '') + '" data-name="' + p0Esc(e.name || '') + '">' + p0Esc(e.name || '—') + '</button>' +
-          '<span>' + [e.beammp || '—', e.ip || '—', p0Date(e.last_seen)].map(p0Esc).join(' · ') + '</span></div>';
-      }).join('') || p0Esc(p0T('Список пуст'));
+        return '<div class="p0-user-row p0-moderation-row p0-identity-row" data-i18n-skip>' +
+          '<div class="p0-user-meta"><button type="button" class="p0-link" data-p0-action="player-card" data-beammp="' + p0Esc(e.beammp || '') + '" data-ip="' + p0Esc(e.ip || '') + '" data-name="' + p0Esc(e.name || '') + '">' + p0Esc(e.name || '—') + '</button>' +
+          '<span class="p0-dim p0-moderation-ids">' + [e.beammp || '—', e.ip || '—', p0Date(e.last_seen)].map(p0Esc).join(' · ') + '</span></div></div>';
+      }).join('') || '<div class="p0-moderation-empty">' + p0Esc(p0T('Список пуст')) + '</div>';
       $('p0-identities-shared').innerHTML = (data.shared || []).map(function (group) {
-        return '<div class="p0-note is-warn">' + p0Esc(p0T('Общий IP:')) + ' ' + p0Esc(group.ip) + ' — ' + group.identities.map(function (e) { return p0Esc((e.name || '—') + ' (' + e.beammp + ')'); }).join(', ') + '</div>';
+        return '<div class="p0-note is-warn p0-moderation-shared">' + p0Esc(p0T('Общий IP:')) + ' ' + p0Esc(group.ip) + ' — ' + group.identities.map(function (e) { return p0Esc((e.name || '—') + ' (' + e.beammp + ')'); }).join(', ') + '</div>';
       }).join('');
     }).catch(function (err) { p0SetNote('p0-moderation-note', p0T('Ошибка модерации') + ': ' + p0Error(err), 'error'); });
   }

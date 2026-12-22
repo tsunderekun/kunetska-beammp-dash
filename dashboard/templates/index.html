@@ -231,19 +231,39 @@
             <button type="submit" class="btn btn-sm" data-p0-min-role="operator">Подтвердить бан</button>
             <button type="button" class="btn btn-sm" id="p0-ban-cancel">Отмена</button>
           </form>
-          <details id="p0-moderation-details" hidden>
-            <summary>Модерация</summary>
-            <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin" aria-label="Включить whitelist"></button>
-            <div id="p0-whitelist-empty-hint" class="p0-note" hidden>Добавьте хотя бы одного игрока перед включением whitelist.</div>
-            <label class="p0-field"><span>Поиск по спискам</span><input id="p0-moderation-filter" class="input-field" type="search"></label>
-            <h3 class="p0-subhead">Whitelist <span id="p0-whitelist-count"></span></h3><div id="p0-whitelist-list" class="p0-users-list"></div>
-            <h3 class="p0-subhead">Баны <span id="p0-ban-count"></span></h3><div id="p0-ban-list" class="p0-users-list"></div>
-            <h3 class="p0-subhead">Муты <span id="p0-mute-count"></span></h3><div id="p0-mute-list" class="p0-users-list"></div>
-            <section id="p0-identities" hidden>
-              <h3 class="p0-subhead">История идентификаторов</h3>
-              <label class="p0-field"><span>Поиск идентификаторов</span><input id="p0-identities-search" class="input-field" type="search"></label>
-              <div id="p0-identities-shared"></div><div id="p0-identities-list" class="p0-users-list"></div>
-            </section>
+          <details id="p0-moderation-details" class="p0-moderation" hidden>
+            <summary class="p0-moderation-summary">
+              <span>Модерация</span>
+              <span class="p0-moderation-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="p0-moderation-body">
+              <div class="p0-moderation-bar">
+                <div class="p0-moderation-mode">
+                  <button type="button" class="btn btn-sm" id="p0-whitelist-toggle" data-p0-min-role="admin" aria-label="Включить whitelist"></button>
+                  <div id="p0-whitelist-empty-hint" class="p0-note" hidden>Добавьте хотя бы одного игрока перед включением whitelist.</div>
+                </div>
+                <label class="p0-field p0-moderation-search"><span>Поиск по спискам</span><input id="p0-moderation-filter" class="input-field" type="search"></label>
+              </div>
+              <div class="p0-moderation-grid">
+                <section class="p0-moderation-panel">
+                  <div class="p0-moderation-head"><h3 class="p0-subhead">Whitelist</h3><span id="p0-whitelist-count" class="p0-moderation-count"></span></div>
+                  <div id="p0-whitelist-list" class="p0-users-list"></div>
+                </section>
+                <section class="p0-moderation-panel">
+                  <div class="p0-moderation-head"><h3 class="p0-subhead">Баны</h3><span id="p0-ban-count" class="p0-moderation-count"></span></div>
+                  <div id="p0-ban-list" class="p0-users-list"></div>
+                </section>
+                <section class="p0-moderation-panel">
+                  <div class="p0-moderation-head"><h3 class="p0-subhead">Муты</h3><span id="p0-mute-count" class="p0-moderation-count"></span></div>
+                  <div id="p0-mute-list" class="p0-users-list"></div>
+                </section>
+              </div>
+              <section id="p0-identities" class="p0-moderation-panel p0-moderation-identities" hidden>
+                <div class="p0-moderation-head"><h3 class="p0-subhead">История идентификаторов</h3></div>
+                <label class="p0-field p0-moderation-search"><span>Поиск идентификаторов</span><input id="p0-identities-search" class="input-field" type="search"></label>
+                <div id="p0-identities-shared" class="p0-identities-shared"></div><div id="p0-identities-list" class="p0-users-list"></div>
+              </section>
+            </div>
           </details>
           <div class="p0-note" id="p0-moderation-note" role="status" aria-live="polite" hidden></div>
         </div>
