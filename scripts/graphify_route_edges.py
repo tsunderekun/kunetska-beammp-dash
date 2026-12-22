@@ -7,11 +7,12 @@ panel UI hangs off the graph as weakly connected islands.
 
 This post-pass reads ``graphify-out/graph.json``, matches URL literals in
 ``dashboard/templates/index.html``, ``dashboard/static/js/app-*.js`` and
-``dashboard/static/js/p0.js`` against the routes parsed from ``dashboard/app.py``
-and the domain modules (``panel_api.py``, ``server_control.py``, ``mods_api.py``,
-``events_api.py``, ``track_api.py``, ``map_vote.py``) and adds one ``calls`` edge per
-(JS function, Flask handler) pair, then rebuilds communities, the report and
-the HTML view.
+``dashboard/static/js/p0.js`` against the routes parsed from ``dashboard/app.py``,
+the API domain modules (``panel_api.py``, ``server_control.py``, ``mods_api.py``,
+``events_api.py``, ``track_api.py``, ``map_vote.py``) and every ``p0_*.py``
+domain module (``@app.route`` and ``@app.get/post/put/patch/delete``) and adds
+one ``calls`` edge per (JS function, Flask handler) pair, then rebuilds
+communities, the report and the HTML view.
 
 Run it after a graphify build (or after ``graphify --update``, which may drop
 these edges when it re-extracts a changed file):
@@ -44,7 +45,7 @@ ROUTE_FILES = (
     ROOT / 'dashboard' / 'events_api.py',
     ROOT / 'dashboard' / 'track_api.py',
     ROOT / 'dashboard' / 'map_vote.py',
-)
+) + tuple(sorted((ROOT / 'dashboard').glob('p0_*.py')))
 JS_FILES = (
     'dashboard/templates/index.html',
     'dashboard/static/js/p0.js',
@@ -53,7 +54,8 @@ JS_FILES = (
     for path in sorted((ROOT / 'dashboard' / 'static' / 'js').glob('app-*.js'))
 )
 
-ROUTE_RE = re.compile(r"@app\.route\(\s*['\"]([^'\"]+)['\"]")
+ROUTE_RE = re.compile(
+    r"@(?:[\w.]+\.)?app\.(?:route|get|post|put|patch|delete)\(\s*['\"]([^'\"]+)['\"]")
 DEF_RE = re.compile(r'^\s*def\s+(\w+)\s*\(')
 URL_RE = re.compile(r"""['"`](/api/[^'"`\s]*?)['"`]""")
 FUNCTION_PATTERNS = (

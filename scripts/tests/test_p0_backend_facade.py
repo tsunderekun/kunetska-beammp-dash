@@ -118,6 +118,24 @@ class P0BackendFacadeTests(unittest.TestCase):
         self.assertIs(p0_backend.create_auto_backup, p0_backups.create_auto_backup)
         self.assertIs(p0_backend.database_path, p0_core.database_path)
 
+    def test_graph_route_postpass_sees_split_p0_routes(self):
+        import importlib.util
+        script = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            'scripts', 'graphify_route_edges.py')
+        spec = importlib.util.spec_from_file_location('graphify_route_edges', script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        routes = {(path, handler) for path, handler, _ in module.parse_all_routes()}
+        for expected in (
+                ('/api/p0/users', 'p0_users'),
+                ('/api/p0/rbac', 'p0_rbac'),
+                ('/api/p0/modules', 'p0_modules'),
+                ('/api/p0/calendar', 'p0_calendar_list'),
+                ('/api/p0/history', 'p0_history')):
+            with self.subTest(route=expected):
+                self.assertIn(expected, routes)
+
     def test_all_p0_routes_are_registered(self):
         with tempfile.TemporaryDirectory() as temp:
             env = mock.patch.dict(os.environ, {
