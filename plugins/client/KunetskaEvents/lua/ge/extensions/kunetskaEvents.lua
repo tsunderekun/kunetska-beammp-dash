@@ -4190,7 +4190,13 @@ M._markerSync = function(force)
         M._markerDrop("cp")
     end
 
-    local finishKey = finishPos and string.format("%.1f|%.1f|%.1f|%.1f",
+    -- Do not show the finish arch while checkpoints remain in a point-to-point
+    -- race: a valid route can pass near the finish area earlier, and a green
+    -- finish gate there reads as "finish the race now". Ring keeps its shared
+    -- start/finish gate; checkpoint-less races show the finish immediately.
+    local showFinish = finishPos ~= nil and (not raceActive or M._ringActive
+        or not checkpointsEnabled or currentCpIdx > #checkpoints)
+    local finishKey = showFinish and string.format("%.1f|%.1f|%.1f|%.1f",
         finishPos.x, finishPos.y, finishPos.z, finishRadius or 0) or nil
     if finishKey then
         if finishKey ~= st.finishKey then
@@ -8700,26 +8706,8 @@ function M.onUpdate(dt)
                 return
             end
         end
-    elseif checkpointsEnabled and currentCpIdx <= #checkpoints then
-        if M._finishZone(pos) and racePath.finishLockedAt <= 0 then
-            racePath.finishLockedAt = 4
-            -- The lock re-arms every 4 s while the driver sits in the finish
-            -- zone; the toast itself is capped to once per 6 s.
-            if not M._finishLockToastAt or os.clock() - M._finishLockToastAt >= 6 then
-                M._finishLockToastAt = os.clock()
-                showToast(L("ФИНИШ ЗАКРЫТ", "FINISH LOCKED"), L(string.format("Пройдено %d из %d чекпоинтов", currentCpIdx - 1, #checkpoints), string.format("Passed %d of %d checkpoints", currentCpIdx - 1, #checkpoints)), "warning", 4)
-            end
-            -- Checkpoints live only on the client, so the server cannot see a
-            -- blocked finish on its own. Report it once per race; the guard is
-            -- reset in onPrepare/onStop, not by the 4 s finish lock.
-            if not M._cutReported then
-                M._cutReported = true
-                if TriggerServerEvent then
-                    TriggerServerEvent("ke_cut", tostring(currentCpIdx) .. "|" .. tostring(#checkpoints))
-                end
-            end
-        end
-    elseif M._finishCrossed(pos, false) then
+    elseif (not checkpointsEnabled or currentCpIdx > #checkpoints)
+        and M._finishCrossed(pos, false) then
         -- One finish attempt = one ke_arrived and one freeze/result hand-off.
         if localFinished then return end
         clearMarkers()

@@ -71,7 +71,7 @@ The shared generator uses `clamp(round(length/200), 3..8)` checkpoints for a rin
 
 When checkpoints are enabled, after generating them the client sends `ke_cp_total` (`#checkpoints`, or `0`), and after every actual pass it sends `ke_cp` with the payload `index|total`. The server stores progress: a gap writes a `cut` incident and gives a `+10 sec` penalty per missed checkpoint (capped at `+60 sec` per event). Passing a checkpoint resets the client's duplicate `ke_cut` guard.
 
-A separate `ke_cut` is sent on a finish attempt with unpassed checkpoints; the server rejects such a finish using `cp_total` and penalizes `missing × 10 sec` (cap 60, 2 second cooldown).
+While unpassed checkpoints remain in sprint/rally, the client hides the green finish gate (a valid route may pass near the finish area early) and ignores the finish zone: crossing the finish before the last CP does not complete the race, does not show "finish closed" and sends no `ke_cut`/penalty. The finish gate appears after the last checkpoint, and `ke_arrived` is sent only after all CPs. The server still rejects `ke_arrived` with incomplete `cp_progress` and accepts `ke_cut` if a client sends it.
 
 During a race the client checks `extensions.core_nodegrabberGamepad.state.grabbing` only for its own vehicle (`state.vehId` must match the player's vehicle id): grabbing a node with Ctrl + LMB for more than ~0.25 seconds or moving the car by ~1.5 m sends `ke_nodegrab`, forcibly releases the node via `be.nodeGrabber:onMouseButton(false)` and shows a warning. With `drag_mode=off` the check is disabled and the node is not released. Outside an active race the check sends nothing.
 

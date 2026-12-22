@@ -1253,6 +1253,97 @@ end
 end
 extraRules()
 
+-- ===========================================================================
+-- 7. Early finish zone / finish gate during a checkpoint race.
+-- A route can legitimately pass near the final finish early; the finish gate
+-- must stay hidden until every checkpoint is passed, and entering the finish
+-- area early must not penalize the driver or report a cut.
+-- ===========================================================================
+do
+  reset()
+  lineRoad(0, 0, 1000, 0, 20, 1.0)
+  local created = {}
+  local dropped = {}
+  M._markerState = { checked = true, module = {} }
+  M._markerModule = function() return true end
+  M._markerCreate = function(kind)
+    local marker = {
+      kind = kind,
+      setToCheckpoint = function() end,
+      setMode = function() end,
+      clearMarkers = function() end,
+      update = function() end,
+    }
+    created[#created + 1] = { kind = kind }
+    return marker
+  end
+  M._markerApply = function() end
+  M._markerDrop = function(key)
+    dropped[#dropped + 1] = key
+    M._markerState[key] = nil
+    M._markerState[key .. "Key"] = nil
+  end
+  local ok = prepareRace("sprint", 1000, 0, 0, 0, 0, 0, { checkpoints = 1 })
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  local cpCount = #M._cpMeta
+  created = {}
+  M._markerSync(true)
+  local finishBefore = 0
+  for _, item in ipairs(created) do
+    if item.kind == "ringMarker" then finishBefore = finishBefore + 1 end
+  end
+  report("finish_marker_hidden_until_last_checkpoint",
+    ok and cpCount > 0 and M._markerState.finish == nil and finishBefore == 0
+      and countSent("ke_cp_total") == 1,
+    string.format("prep=%s cp=%d finishState=%s finishMarkers=%d total=%d",
+      tostring(ok), cpCount, tostring(M._markerState.finish), finishBefore, countSent("ke_cp_total")))
+
+  -- Drive along the route; the finish arch appears only after all checkpoints.
+  local route = M._racePath and M._racePath.route or {}
+  local function driveStraight(step)
+    for i = 2, #route do
+      local a, b = route[i - 1].pos, route[i].pos
+      local dx, dy = b.x - a.x, b.y - a.y
+      local dist = math.sqrt(dx * dx + dy * dy)
+      local n = math.max(1, math.ceil(dist / step))
+      for k = 1, n do
+        local t = k / n
+        vehicle = makeVehicle(a.x + dx * t, a.y + dy * t, a.z, 0, 0, 0)
+        M.onUpdate(0.05)
+      end
+      if countSent("ke_cp") >= cpCount then break end
+    end
+  end
+  driveStraight(4)
+  created = {}
+  M._markerSync(true)
+  local finishAfter = 0
+  for _, item in ipairs(created) do
+    if item.kind == "ringMarker" then finishAfter = finishAfter + 1 end
+  end
+  report("finish_marker_shown_after_last_checkpoint",
+    countSent("ke_cp") == cpCount and M._markerState.finish ~= nil,
+    string.format("cp=%d/%d finishState=%s finishMarkers=%d",
+      countSent("ke_cp"), cpCount, tostring(M._markerState.finish), finishAfter))
+
+  -- A fresh checkpoint race: entering the finish zone early sends no cut and
+  -- no arrived, and shows no "finish locked" warning.
+  reset()
+  lineRoad(0, 0, 1000, 0, 20, 1.0)
+  M._markerState = { checked = true, module = {} }
+  local prepOk2 = prepareRace("sprint", 1000, 0, 0, 0, 0, 0, { checkpoints = 1 })
+  M.ke_countdown("GO")
+  M.onUpdate(0.05)
+  vehicle = makeVehicle(1000, 0, 0, 0, 0, 0)
+  M.onUpdate(0.1)
+  M.onUpdate(0.1)
+  report("finish_zone_early_does_not_penalize",
+    prepOk2 and countSent("ke_cut") == 0 and countSent("ke_arrived") == 0
+      and not hasToast("ФИНИШ ЗАКРЫТ") and not hasToast("FINISH LOCKED"),
+    string.format("cut=%d arrived=%d toast=%s", countSent("ke_cut"), countSent("ke_arrived"), tostring(hasToast("ФИНИШ ЗАКРЫТ"))))
+end
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(logs, "\n")
