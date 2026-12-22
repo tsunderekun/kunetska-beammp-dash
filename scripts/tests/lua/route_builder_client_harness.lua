@@ -1284,6 +1284,9 @@ do
     M._markerState[key .. "Key"] = nil
   end
   local ok = prepareRace("sprint", 1000, 0, 0, 0, 0, 0, { checkpoints = 1 })
+  local hiddenInCountdown = not M._finishMarkerVisible()
+  M._markerSync(true)
+  hiddenInCountdown = hiddenInCountdown and M._markerState.finish == nil
   M.ke_countdown("GO")
   M.onUpdate(0.05)
   local cpCount = #M._cpMeta
@@ -1294,10 +1297,12 @@ do
     if item.kind == "ringMarker" then finishBefore = finishBefore + 1 end
   end
   report("finish_marker_hidden_until_last_checkpoint",
-    ok and cpCount > 0 and M._markerState.finish == nil and finishBefore == 0
+    ok and cpCount > 0 and hiddenInCountdown and M._markerState.finish == nil
+      and finishBefore == 0 and not M._finishMarkerVisible()
       and countSent("ke_cp_total") == 1,
-    string.format("prep=%s cp=%d finishState=%s finishMarkers=%d total=%d",
-      tostring(ok), cpCount, tostring(M._markerState.finish), finishBefore, countSent("ke_cp_total")))
+    string.format("prep=%s cp=%d countdownHidden=%s finishState=%s finishMarkers=%d visible=%s total=%d",
+      tostring(ok), cpCount, tostring(hiddenInCountdown), tostring(M._markerState.finish),
+      finishBefore, tostring(M._finishMarkerVisible()), countSent("ke_cp_total")))
 
   -- Drive along the route; the finish arch appears only after all checkpoints.
   local route = M._racePath and M._racePath.route or {}
@@ -1323,9 +1328,11 @@ do
     if item.kind == "ringMarker" then finishAfter = finishAfter + 1 end
   end
   report("finish_marker_shown_after_last_checkpoint",
-    countSent("ke_cp") == cpCount and M._markerState.finish ~= nil,
-    string.format("cp=%d/%d finishState=%s finishMarkers=%d",
-      countSent("ke_cp"), cpCount, tostring(M._markerState.finish), finishAfter))
+    countSent("ke_cp") == cpCount and M._markerState.finish ~= nil
+      and M._finishMarkerVisible(),
+    string.format("cp=%d/%d finishState=%s finishMarkers=%d visible=%s",
+      countSent("ke_cp"), cpCount, tostring(M._markerState.finish), finishAfter,
+      tostring(M._finishMarkerVisible())))
 
   -- A fresh checkpoint race: entering the finish zone early sends no cut and
   -- no arrived, and shows no "finish locked" warning.

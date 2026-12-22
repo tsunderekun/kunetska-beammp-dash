@@ -4154,6 +4154,15 @@ M._markerWanted = function()
     return raceActive or finishPos ~= nil
 end
 
+-- The finish gate/beam is visible only when no checkpoints remain in a
+-- point-to-point race (including countdown/prepare, not just racing). Ring
+-- shares start/finish; checkpoint-less formats show the finish immediately.
+M._finishMarkerVisible = function()
+    if not finishPos then return false end
+    if M._ringActive or not checkpointsEnabled then return true end
+    return currentCpIdx > #checkpoints
+end
+
 M._markerSync = function(force)
     local st = M._markerState
     if not M._markerWanted() then
@@ -4190,12 +4199,7 @@ M._markerSync = function(force)
         M._markerDrop("cp")
     end
 
-    -- Do not show the finish arch while checkpoints remain in a point-to-point
-    -- race: a valid route can pass near the finish area earlier, and a green
-    -- finish gate there reads as "finish the race now". Ring keeps its shared
-    -- start/finish gate; checkpoint-less races show the finish immediately.
-    local showFinish = finishPos ~= nil and (not raceActive or M._ringActive
-        or not checkpointsEnabled or currentCpIdx > #checkpoints)
+    local showFinish = M._finishMarkerVisible()
     local finishKey = showFinish and string.format("%.1f|%.1f|%.1f|%.1f",
         finishPos.x, finishPos.y, finishPos.z, finishRadius or 0) or nil
     if finishKey then
@@ -8252,7 +8256,7 @@ function M.onPreRender(dt)
             debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), L(string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), string.format("CHECKPOINT %d/%d", currentCpIdx, #checkpoints)), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
         end
 
-        if finishPos and not ms.finish then
+        if M._finishMarkerVisible() and not ms.finish then
             local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
             debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
             debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
