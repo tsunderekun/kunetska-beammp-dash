@@ -64,6 +64,7 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
         for name in (
             'library_no_pickers',
             'library_track_before_prepare_all',
+            'library_race_track_before_prepare',
             'library_prepare_finish_start',
             'library_track_used',
             'library_finish_point_saved',
@@ -91,9 +92,11 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'generate_no_ke_track',
             'generate_ignores_library',
             'late_join_track_before_prepare',
+            'late_join_race_track_before_prepare',
             'recovery_track_before_prepare',
             'heat_uses_library_track',
             'heat_final_reuses_heat_track',
+            'heat_final_race_track_stage_label',
             'heat_final_not_prepared_for_eliminated',
             'heat_final_track_used_reported',
             'library_rotates_fresh_tracks',
@@ -116,6 +119,7 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'generate_context_change_clears_recent_generated',
             'generate_context_change_start_old_payload',
             'generate_heat_final_no_cache',
+            'roll_race_track_empty',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
@@ -196,6 +200,12 @@ class TrackCacheClientHarnessTests(unittest.TestCase):
             'prepare_without_header_clears_context_no_submit',
             'malformed_context_header_no_submit',
             'submit_multi_chunk_limits',
+            'race_track_event_sanitized',
+            'race_track_event_capped',
+            'race_track_reemitted_on_hud_ready',
+            'race_track_in_standings',
+            'race_track_in_intro',
+            'race_track_cleared_on_stop',
             'ke_track_handler_available',
         ):
             self.assertIn('PASS ' + name, self.text)

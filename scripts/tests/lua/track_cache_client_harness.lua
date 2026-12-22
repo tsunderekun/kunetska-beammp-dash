@@ -918,11 +918,62 @@ report("submit_multi_chunk_limits",
     maxChunk, tostring(bigH), tostring(bigParsed ~= nil)))
 
 -- ---------------------------------------------------------------------------
--- 9. Handler surface.
+-- 9. Track name: ke_race_track sanitize/cap, HUD events, intro/standings,
+--    re-emit on ke_uiHudReady and clear on stop.
+-- ---------------------------------------------------------------------------
+local function lastGui(name)
+  for i = #guiEvents, 1, -1 do
+    if guiEvents[i].name == name then return guiEvents[i].payload end
+  end
+  return nil
+end
+
+resetAll()
+guiEvents = {}
+M.ke_race_track("  Jitsi | Like\r\n Name  ")
+local trackEv = lastGui("KunetskaRaceTrack")
+report("race_track_event_sanitized",
+  M._raceTrackLabel == "Jitsi Like Name" and trackEv ~= nil and trackEv.name == "Jitsi Like Name",
+  tostring(M._raceTrackLabel) .. "/" .. tostring(trackEv and trackEv.name))
+M.ke_race_track(string.rep("x", 95))
+report("race_track_event_capped", #M._raceTrackLabel == 80, tostring(#M._raceTrackLabel))
+M.ke_race_track("Utah loop")
+guiEvents = {}
+M.ke_uiHudReady()
+local hudReadyTrack = lastGui("KunetskaRaceTrack")
+report("race_track_reemitted_on_hud_ready",
+  hudReadyTrack ~= nil and hudReadyTrack.name == "Utah loop",
+  tostring(hudReadyTrack and hudReadyTrack.name))
+guiEvents = {}
+M.ke_standings("race|racing|1|7")
+local standings = lastGui("KunetskaLeaderboard")
+report("race_track_in_standings",
+  standings ~= nil and standings.track == "Utah loop",
+  tostring(standings and standings.track))
+
+resetAll()
+lineRoad(0, -100, 0, 1100, 25)
+M.ke_race_track("Utah loop")
+doPrepare("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
+local intro = lastGui("KunetskaRaceIntro")
+report("race_track_in_intro", intro ~= nil and intro.track == "Utah loop",
+  tostring(intro and intro.track))
+
+guiEvents = {}
+M.ke_stop("")
+local stoppedTrack = lastGui("KunetskaRaceTrack")
+report("race_track_cleared_on_stop",
+  M._raceTrackLabel == "" and stoppedTrack ~= nil and stoppedTrack.name == "",
+  tostring(M._raceTrackLabel) .. "/" .. tostring(stoppedTrack and stoppedTrack.name))
+M.ke_race_track("")
+
+-- ---------------------------------------------------------------------------
+-- 10. Handler surface.
 -- ---------------------------------------------------------------------------
 report("ke_track_handler_available",
   type(M.ke_track) == "function" and type(M._track) == "table"
-    and type(M._trackTakeForPrepare) == "function",
+    and type(M._trackTakeForPrepare) == "function"
+    and type(M.ke_race_track) == "function",
   type(M.ke_track))
 
 _G.results_text = table.concat(results, "\n")

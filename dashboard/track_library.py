@@ -210,6 +210,8 @@ def ensure_schema(db_path):
         conn = _connect(db_path)
         try:
             init_track_tables(conn)
+            backfill_track_names(conn)
+            conn.commit()
         finally:
             conn.close()
 
@@ -624,6 +626,61 @@ def _sanitize_field(value, limit=80):
     return _clean_text(value, limit)
 
 
+TRACK_NAME_ADJECTIVES = (
+    'Angry', 'Black', 'Bold', 'Brave', 'Bright', 'Burnt', 'Carbon', 'Chrome',
+    'Copper', 'Crimson', 'Dusty', 'Fast', 'Fierce', 'Fresh', 'Golden', 'Iron',
+    'Loud', 'Low', 'Lucky', 'Midnight', 'Neon', 'Quiet', 'Rapid', 'Red',
+    'Roaring', 'Rusty', 'Shiny', 'Silver', 'Slick', 'Smooth', 'Solar',
+    'Steady', 'Swift', 'Thunder', 'Turbo', 'Wide', 'Wild',
+)
+TRACK_NAME_NOUNS = (
+    'Apex', 'Asphalt', 'Axle', 'Boost', 'Brake', 'Bumper', 'Carburetor',
+    'Chassis', 'Circuit', 'Clutch', 'Cockpit', 'Differential', 'Drift',
+    'Drivetrain', 'Engine', 'Exhaust', 'Gear', 'Gravel', 'Grid',
+    'Intercooler', 'Lane', 'Nitro', 'Oversteer', 'Piston', 'Pit', 'Rally',
+    'Ramp', 'Redline', 'Rev', 'Rotor', 'Shift', 'Spoiler', 'Throttle',
+    'Tire', 'Torque', 'Valve', 'Wheel',
+)
+
+
+def generate_track_name(used_names=None):
+    """Return a unique automotive-theme ``Adjective Noun`` name (max 80 chars)."""
+    used = {str(name).strip().lower() for name in (used_names or ())
+            if str(name).strip()}
+    candidate = ''
+    for _attempt in range(64):
+        candidate = _sanitize_field(
+            '%s %s' % (secrets.choice(TRACK_NAME_ADJECTIVES),
+                       secrets.choice(TRACK_NAME_NOUNS)), 80)
+        if candidate.lower() not in used:
+            return candidate
+    base = candidate or 'Track'
+    suffix = 2
+    while True:
+        tail = ' %d' % suffix
+        name = _sanitize_field(base[:80 - len(tail)] + tail, 80)
+        if name.lower() not in used:
+            return name
+        suffix += 1
+
+
+def backfill_track_names(conn):
+    """Give existing rows with an empty ``name`` unique generated names."""
+    empty = conn.execute(
+        "SELECT id FROM tracks WHERE name IS NULL OR trim(name)='' ORDER BY id"
+    ).fetchall()
+    if not empty:
+        return 0
+    used = {str(row[0]).strip().lower()
+            for row in conn.execute('SELECT name FROM tracks')
+            if row[0] and str(row[0]).strip()}
+    for row in empty:
+        name = generate_track_name(used)
+        used.add(name.lower())
+        conn.execute('UPDATE tracks SET name=? WHERE id=?', (name, row[0]))
+    return len(empty)
+
+
 def format_trk(track, track_id=None):
     """Serialize a normalized track dictionary to the ``.trk`` v1 format."""
     route = track.get('route') or []
@@ -990,6 +1047,12 @@ def add_track(db_path, track, dedupe=True, source='pending'):
         alias_id = int(alias[1]['id']) if alias else None
         similarity = round(float(alias[2]['similarity']), 4) if alias else None
         reversed_flag = 1 if (alias and alias[2]['reversed']) else 0
+        name = _clean_text(track.get('name'), 80)
+        if not name:
+            used_names = {str(r[0]).strip().lower()
+                          for r in conn.execute('SELECT name FROM tracks')
+                          if r[0] and str(r[0]).strip()}
+            name = generate_track_name(used_names)
         cursor = conn.execute(
             'INSERT INTO tracks(map_path,map_fp,map_sig,algo_version,format,surface,'
             'name,finish_x,finish_y,finish_z,start_x,start_y,start_z,radius,length,'
@@ -998,7 +1061,7 @@ def add_track(db_path, track, dedupe=True, source='pending'):
             'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             (
                 bucket[0], bucket[1], bucket[2], bucket[3], bucket[4], bucket[5],
-                track.get('name') or '',
+                name,
                 float(track['finish'][0]), float(track['finish'][1]),
                 float(track['finish'][2]),
                 float(track['start'][0]), float(track['start'][1]),
@@ -1401,8 +1464,16 @@ def build_runtime_projection(db_path, runtime_dir, map_path='', map_fp='',
                 (map_path, map_fp, map_sig, algo)).fetchall()
     selected = select_projection_rows(rows, tracks_max)
     keep_ids = set()
+    names = {}
+    used_names = set()
     for row in selected:
         track = _track_from_row(row)
+        name = _sanitize_field(track.get('name'), 80)
+        if not name:
+            name = generate_track_name(used_names)
+        track['name'] = name
+        used_names.add(name.lower())
+        names[int(track['id'])] = name
         text = format_trk(track, track_id=track['id'])
         _atomic_write_text(os.path.join(tracks_dir, '%d.trk' % int(track['id'])), text)
         keep_ids.add(int(track['id']))
@@ -1410,7 +1481,7 @@ def build_runtime_projection(db_path, runtime_dir, map_path='', map_fp='',
                                     _sanitize_field(map_fp, 64),
                                     _sanitize_field(map_sig, 64))]
     for row in selected:
-        name = _sanitize_field(row['name'], 80)
+        name = names.get(int(row['id']), '')
         last_used = int(row['last_used_at']) if row['last_used_at'] is not None else 0
         lines.append('T|%d|%s|%s|%.2f|%d|%d|%d|%d|%s' % (
             int(row['id']),

@@ -3,6 +3,7 @@ export function createRace(core, state, deps) {
   const {
     mode, phase, elapsed, players, intro, introVisible,
     countdown, countdownVisible, resultVisible, isCountdownGo, normalizePlayer,
+    applyRaceTrack,
   } = state
   const { rouletteVisible, hideRoulette, mysteryVisible, hideMystery, resetRouletteReplayState } = deps.effects
   const { armResultAutoHide, isResultActive, RESULT_AUTOHIDE_MS, RESULT_FINISH_MS } = deps.result
@@ -24,6 +25,7 @@ function applyStandings(data) {
   mode.value = typeof data.mode === 'string' && data.mode !== '' ? data.mode : 'race'
   phase.value = typeof data.phase === 'string' && data.phase !== '' ? data.phase : 'idle'
   elapsed.value = Math.max(0, Math.trunc(toNumber(data.elapsed, 0)))
+  if (Object.prototype.hasOwnProperty.call(data, 'track')) applyRaceTrack(data.track)
   const list = Array.isArray(data.players) ? data.players : []
   players.value = list.map(normalizePlayer)
 
@@ -109,6 +111,7 @@ function applyStandings(data) {
 
 function applyIntro(payload) {
   if (!payload || typeof payload !== 'object') return
+  if (Object.prototype.hasOwnProperty.call(payload, 'track')) applyRaceTrack(payload.track)
   if (payload.show === false) {
     introVisible.value = false
     return

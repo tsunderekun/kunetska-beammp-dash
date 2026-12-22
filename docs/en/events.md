@@ -32,6 +32,8 @@ The server remembers the last 4 chosen ids and does not repeat them in `library`
 
 `heat_final` reuses the heat track in the final, `derby` is not cached, and `drag`/`rally`/`ring` use the same format and surface buckets. If no suitable track exists or the file is broken and the bucket still has room, the server sends a context-only header, the client builds the route locally as before and sends `ke_track_submit`; with a full bucket and no enabled tracks no header is sent and local generation writes nothing. Broken, repeated or foreign submissions never break the race. The `.trk` v1 protocol and modes are in [contracts/track-cache.md](../contracts/track-cache.md).
 
+The cached track name goes into `state.finish.label`, then into `race_start` and `race_end` (the `track` field) and into the HUD: the server sends `ke_race_track` before `ke_prepare` (start, late join, recovery, `heat_final` final), on player join and on `ke_race_format_request`, and sends an empty string for duels and the roulette to clear the previous name. The HUD shows it in the intro, as a header chip and in the results table.
+
 ## Race formats
 
 The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.

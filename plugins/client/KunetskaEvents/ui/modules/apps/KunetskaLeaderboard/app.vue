@@ -29,7 +29,7 @@
         </div>
       </div>
       <div
-        v-if="(!isCompact && ((formatLabel && formatLabel !== modeLabel) || fairnessLimit > 0 || fairnessViolationText)) || phase === 'racing'"
+        v-if="(!isCompact && ((formatLabel && formatLabel !== modeLabel) || trackName || fairnessLimit > 0 || fairnessViolationText)) || phase === 'racing'"
         class="kl-head-extra"
       >
         <div class="kl-chips">
@@ -38,6 +38,11 @@
             class="kl-format"
             :title="t(`Формат заезда: ${formatLabel}`, `Race format: ${formatLabel}`)"
           >{{ formatLabel }}</span>
+          <span
+            v-if="trackName"
+            class="kl-track"
+            :title="t(`Трасса: ${trackName}`, `Track: ${trackName}`)"
+          >{{ trackName }}</span>
           <span
             v-if="fairnessLimit > 0"
             class="kl-resets"
@@ -220,6 +225,7 @@
         <div class="ki-panel" :class="`kl-zoom-${hudPrefs.scale}`">
           <div class="ki-mode">{{ localizeModeLabel(intro.modeLabel) }}</div>
           <div class="ki-name">{{ intro.name }}</div>
+          <div v-if="trackName" class="ki-track" :title="trackName">{{ trackName }}</div>
           <div class="ki-class" :class="`ki-class-${intro.classKey}`">
             <span class="ki-class-letter">{{ intro.classLabel }}</span>
             <span class="ki-class-power">{{ intro.hp != null ? t(`${intro.hp} л.с.`, `${intro.hp} hp`) : t('мощность ?', 'power ?') }}</span>
@@ -309,6 +315,7 @@
               @click="dismissResult"
             >{{ players.length }} {{ t('пил.', 'drv.') }} · ✕</button>
           </header>
+          <div v-if="trackName" class="kr-track" :title="trackName">{{ trackName }}</div>
 
           <div v-if="players.length" class="kr-table">
             <div class="kr-row kr-th" :class="rowModeClass">
@@ -1076,9 +1083,9 @@ const { hudPrefs, settingsOpen, isCompact, t, hudStyleVars, opacityPercent, abil
   applyUiCommand, applyUiSync, localizeModeLabel, engineLua } = core
 
 const { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, countdown,
-  countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, phaseLabel,
-  emptyLabel, proposeVisible, isCountdownGo, dragCountdown, resultFooter, applyRaceFormat, fmtTime,
-  fmtDist, fmtScore, fmtPenalty, rowClass } = state
+  countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, trackName, phaseLabel,
+  emptyLabel, proposeVisible, isCountdownGo, dragCountdown, resultFooter, applyRaceFormat,
+  applyRaceTrack, fmtTime, fmtDist, fmtScore, fmtPenalty, rowClass } = state
 
 const { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, resetMusicRetries,
   loadMusicState, onMusicHintClick, onMusicVolume, toggleMusicMute, applyMusicEvent, initRaceMusic,
@@ -1144,6 +1151,7 @@ onMounted(() => {
   events.on('KunetskaDuelStatus', applyDuelStatus)
   events.on('KunetskaAbilities', applyAbilities)
   events.on('KunetskaRaceFormat', applyRaceFormat)
+  events.on('KunetskaRaceTrack', applyRaceTrack)
   events.on('KunetskaRing', applyRing)
   events.on('KunetskaFairnessReset', applyFairnessReset)
   events.on('KunetskaFairnessViolation', applyFairnessViolation)
@@ -1228,6 +1236,7 @@ onUnmounted(() => {
   events.off('KunetskaDuelStatus', applyDuelStatus)
   events.off('KunetskaAbilities', applyAbilities)
   events.off('KunetskaRaceFormat', applyRaceFormat)
+  events.off('KunetskaRaceTrack', applyRaceTrack)
   events.off('KunetskaRing', applyRing)
   events.off('KunetskaFairnessReset', applyFairnessReset)
   events.off('KunetskaFairnessViolation', applyFairnessViolation)

@@ -39,6 +39,7 @@ SERVER_PASSES = (
     'duel_invalid_routes_stop_cleanly',
     'duel_route_only_from_challenger',
     'duel_valid_route_builds_shared_grid_prepare',
+    'duel_race_track_cleared',
     'duel_countdown_3_2_1_go_on_both_clients',
     'duel_racing_anticheat_win_and_no_top',
     'duel_repair_and_reset_freeze_5s',

@@ -601,11 +601,14 @@ local function raceResultsJson()
     return table.concat(rows, ",")
 end
 
+local raceTrackLabel
+
 local function logRaceEnd(reason)
     if not state.race_logged_active then return end
     pcall(function()
-        logEvent("race_end", string.format('{"race_id":"%s","reason":"%s","results":[%s]}',
-            jsonEscape(state.race_id or ""), jsonEscape(reason or "stopped"), raceResultsJson()))
+        logEvent("race_end", string.format('{"race_id":"%s","reason":"%s","track":"%s","results":[%s]}',
+            jsonEscape(state.race_id or ""), jsonEscape(reason or "stopped"),
+            jsonEscape(raceTrackLabel()), raceResultsJson()))
     end)
     state.race_logged_active = false
     -- The end record has now landed beside its start. Rotation is safe after
@@ -633,7 +636,7 @@ end
 -- the stage so the history table and notifications can tell them apart
 -- without a schema change; the optional stage field keeps the raw event
 -- self-describing for future ingest work.
-local function raceTrackLabel()
+raceTrackLabel = function()
     local label = state.finish and state.finish.label or ""
     local stage = state.heat_final and state.heat_final.stage
     if stage == "heat" then
@@ -1479,6 +1482,26 @@ local function sendRallySurface(playerID)
     local value = ""
     if state.race_format == "rally" then value = state.rally_surface or "gravel" end
     MP.TriggerClientEvent(playerID or -1, "ke_rally_surface", value)
+end
+
+-- Track name for the HUD intro, header and results. Empty outside a race and
+-- in duels/roll so the client clears a stale name; forceRace lets the launch
+-- path announce the name before the countdown phase is set.
+local function raceTrackHudLabel(forceRace)
+    if state.duel_active or state.mode == "roll" then return "" end
+    local phase = state.phase
+    if not forceRace and phase ~= "ready" and phase ~= "countdown"
+        and phase ~= "racing" and phase ~= "finished" then
+        return ""
+    end
+    local label = tostring(raceTrackLabel() or "")
+    label = label:gsub("[|%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if #label > 80 then label = label:sub(1, 80) end
+    return label
+end
+
+local function sendRaceTrack(playerID, forceRace)
+    MP.TriggerClientEvent(playerID or -1, "ke_race_track", raceTrackHudLabel(forceRace))
 end
 
 -- Deterministic picker order: selected participants first, then all online
@@ -2564,6 +2587,7 @@ function ke_onPlayerJoin(playerID)
     broadcastTime(playerID)
     if state.race_format then MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format) end
     sendRallySurface(playerID)
+    sendRaceTrack(playerID)
     -- Late joiners need the race seed to hear the same shuffled playlist.
     if (state.phase == "countdown" or state.phase == "racing") and state.car_seed then
         MP.TriggerClientEvent(playerID, "ke_music_seed", tostring(state.car_seed))
@@ -2628,6 +2652,7 @@ end
 function ke_onRaceFormatRequest(playerID, data)
     MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
     sendRallySurface(playerID)
+    sendRaceTrack(playerID)
 end
 
 local function sendSessionStatsToChat(targetPid)
@@ -3009,6 +3034,8 @@ function ke_onDuelFinish(playerID, data)
     sendLanguage(duelState.p2)
     MP.TriggerClientEvent(duelState.p1, "ke_race_format", "duel")
     MP.TriggerClientEvent(duelState.p2, "ke_race_format", "duel")
+    sendRaceTrack(duelState.p1)
+    sendRaceTrack(duelState.p2)
     MP.TriggerClientEvent(duelState.p1, "ke_prepare", p1Payload)
     MP.TriggerClientEvent(duelState.p2, "ke_prepare", p2Payload)
 
@@ -3204,6 +3231,7 @@ addCountdownParticipant = function(playerID)
     sendModuleFlags(playerID)
     sendRallySurface(playerID)
     MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
+    sendRaceTrack(playerID)
     if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(playerID, state.race_id) end
     MP.TriggerClientEvent(playerID, "ke_prepare", payload)
     state.prepare_payloads[playerID] = payload
@@ -3269,6 +3297,7 @@ local function startRollOnly()
     -- Language first: ke_prepare can immediately surface HUD text, and the
     -- client should already have the right locale when it does.
     sendLanguage(-1)
+    sendRaceTrack(-1)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast(T("Рулетка крутанулась! Всем выпало ведро: ", "Roulette spun! Everyone gets the same car: ") .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
     loadSettings()
@@ -3398,6 +3427,7 @@ startPendingReadyRace = function()
         MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(state.car_model, state.car_config, pending.cdSec))
         sendLanguage(pid)
         MP.TriggerClientEvent(pid, "ke_race_format", state.race_format or "sprint")
+        sendRaceTrack(pid)
         if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         state.prepare_payloads[pid] = payload
@@ -3640,6 +3670,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     else
         state.heat_final = nil
     end
+    sendRaceTrack(-1, true)
     return beginReadyCheck(startInfo, cdSec, opts.skipReady, opts.startByPid)
 end
 
@@ -8196,6 +8227,7 @@ function ke_onTick(playerID)
                         -- Empty roulette data forces an immediate car spawn.
                         sendModuleFlags(pid)
                         MP.TriggerClientEvent(pid, "ke_roulette", "||0")
+                        sendRaceTrack(pid)
                         if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
                         MP.TriggerClientEvent(pid, "ke_prepare", payload)
                         MP.SendChatMessage(pid, T("[Кунецка] Поздний старт: машина выдана, поехали через 2 сек!", "[Kunetska] Late start: car granted, go in 2 sec!"))

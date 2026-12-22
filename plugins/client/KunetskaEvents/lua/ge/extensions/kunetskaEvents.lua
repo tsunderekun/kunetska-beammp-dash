@@ -6194,6 +6194,7 @@ local function updateLeaderboardHud(dt)
         hudAuto.pending = false
         -- The app may have mounted after ke_prepare; re-send the intro now.
         if raceIntroVisible and pushRaceIntro then pushRaceIntro() end
+        if M._emitRaceTrack then M._emitRaceTrack() end
     elseif hudAuto.tries >= 12 then
         hudAuto.pending = false
         hudAuto.failed = true -- ~6 s max, then stop scanning layouts this race
@@ -6264,6 +6265,7 @@ end
 function ke_uiHudReady()
     M.ui.hudReady = true
     M._emitLanguage()
+    M._emitRaceTrack()
     if M.ui.pendingLang then
         -- The app pushed its localStorage language a moment ago; the /ke
         -- choice wins and also becomes the app's saved preference.
@@ -6338,6 +6340,7 @@ pushRaceIntro = function()
                 classKey = raceIntro.classKey,
                 classLabel = raceIntro.classLabel,
                 modeLabel = raceIntro.modeLabel,
+                track = M._raceTrackLabel or "",
             })
         else
             guihooks.trigger("KunetskaRaceIntro", { show = false })
@@ -7571,8 +7574,10 @@ local function onStop(reason)
     -- ke_stop ends any phase that could still own a ready-check panel.
     if M._hideReadyCheck then M._hideReadyCheck() end
     -- Keep the final standings on screen if the local player had finished;
-    -- only clear them when the race stops before that.
+    -- only clear them when the race stops before that. The track name stays
+    -- for the finished-results overlay and is replaced by the next race.
     if not localFinished then
+        if M._setRaceTrackLabel then M._setRaceTrackLabel("") end
         pushRaceResult(false)
     end
     if reason and reason ~= "" then
@@ -7652,6 +7657,7 @@ local function onStandings(rawData)
     if data.phase == "countdown" or data.phase == "racing" then
         queueLeaderboardHud()
     end
+    data.track = M._raceTrackLabel or ""
     if data.phase == "racing" or data.phase == "finished" then
         hideRaceIntro()
     end
@@ -9879,6 +9885,29 @@ M.RACE_FORMAT_LABELS_EN = {
 }
 M._raceFormatKey = ""
 M._rallySurface = nil
+-- Track name shown in the HUD intro, header and results; ke_race_track
+-- overwrites it per race (empty in duels/roll).
+M._raceTrackLabel = ""
+
+M._emitRaceTrack = function()
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRaceTrack", { name = M._raceTrackLabel or "" })
+        end
+    end)
+end
+
+M._setRaceTrackLabel = function(raw)
+    local label = tostring(raw or "")
+    label = label:gsub("[|%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if #label > 80 then label = label:sub(1, 80) end
+    M._raceTrackLabel = label
+    M._emitRaceTrack()
+end
+
+function M.ke_race_track(raw)
+    M._setRaceTrackLabel(raw)
+end
 
 M._emitRaceFormat = function(raw)
     local text = tostring(raw or ""):lower():match("^([^|%s]*)") or ""
@@ -10247,6 +10276,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_ability_denied", M.onAbilityDenied)
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
+        addSafeHandler("ke_race_track", M.ke_race_track)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
         addSafeHandler("ke_track", M.ke_track)
         addSafeHandler("ke_lap", M.ke_lap)

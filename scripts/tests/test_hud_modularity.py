@@ -153,6 +153,9 @@ class HudModularityTests(unittest.TestCase):
             ':style="hudStyleVars"',
             'class="kl-ring"',
             'class="ki-overlay"',
+            'class="ki-track"',
+            'class="kl-track"',
+            'class="kr-track"',
             'class="kru-overlay"',
             'class="kr-overlay"',
             'class="kmz-panel"',
@@ -168,6 +171,40 @@ class HudModularityTests(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.assets.template)
+
+    def test_race_track_name_wiring(self):
+        script = self.assets.script
+        for marker in (
+            "const trackName = ref('')",
+            'function applyRaceTrack(payload)',
+            "events.on('KunetskaRaceTrack', applyRaceTrack)",
+            "events.off('KunetskaRaceTrack', applyRaceTrack)",
+            'applyRaceTrack(data.track)',
+            'applyRaceTrack(payload.track)',
+            'trackName, phaseLabel',
+        ):
+            with self.subTest(script=marker):
+                self.assertIn(marker, script)
+        template = self.assets.template
+        for marker in (
+            'v-if="trackName"',
+            '{{ trackName }}',
+            'class="ki-track"',
+            'class="kl-track"',
+            'class="kr-track"',
+        ):
+            with self.subTest(template=marker):
+                self.assertIn(marker, template)
+        # Track names are plain text, never rendered as raw HTML.
+        self.assertNotIn('v-html', template)
+        for marker in (
+            '.ki-track {',
+            '.kl-track {',
+            '.kr-track {',
+            '.kl-compact .kl-track,',
+        ):
+            with self.subTest(style=marker):
+                self.assertIn(marker, self.assets.style)
 
 
 class HudBeamNgPaletteTests(unittest.TestCase):

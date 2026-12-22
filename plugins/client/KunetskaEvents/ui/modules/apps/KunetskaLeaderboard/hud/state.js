@@ -20,6 +20,10 @@ const resultVisible = ref(false)
 // no format arrived or the payload was unknown: the header chip stays hidden.
 const raceFormat = ref('')
 
+// Race track name, pushed by Lua through KunetskaRaceTrack (or carried by the
+// intro/standings payloads). Empty means the race has no cached track name.
+const trackName = ref('')
+
 const isDerby = computed(() => mode.value === 'derby')
 const rowModeClass = computed(() => (isDerby.value ? 'derby' : 'race'))
 
@@ -99,6 +103,19 @@ function applyRaceFormat(payload) {
   raceFormat.value = Object.prototype.hasOwnProperty.call(FORMAT_LABELS, key) ? key : ''
 }
 
+/* ===== Race track name ===== */
+// Payload from Lua: { name } or a plain string. Trim, collapse spaces, cap at
+// 80 characters; an empty value hides the name everywhere.
+function applyRaceTrack(payload) {
+  const raw = payload && typeof payload === 'object' ? payload.name : payload
+  const text = String(raw ?? '')
+    .replace(/[|\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+  trackName.value = text
+}
+
 function fmtTime(sec) {
   const total = Math.max(0, Math.trunc(toNumber(sec, 0)))
   const m = Math.floor(total / 60)
@@ -132,8 +149,8 @@ function rowClass(p) {
 }
 
   return { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, countdown,
-    countdownVisible, resultVisible, raceFormat, isDerby, rowModeClass, modeLabel,
+    countdownVisible, resultVisible, raceFormat, trackName, isDerby, rowModeClass, modeLabel,
     FORMAT_LABELS, formatLabel, phaseLabel, emptyLabel, proposeVisible, isCountdownGo,
-    dragCountdown, resultFooter, normalizePlayer, applyRaceFormat, fmtTime, fmtDist, fmtScore,
+    dragCountdown, resultFooter, normalizePlayer, applyRaceFormat, applyRaceTrack, fmtTime, fmtDist, fmtScore,
     fmtPenalty, rowClass }
 }

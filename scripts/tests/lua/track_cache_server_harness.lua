@@ -313,6 +313,17 @@ local function last_prepare_index(pid)
   return idx
 end
 
+local function track_label_before_prepare(pid)
+  local idx = last_prepare_index(pid)
+  if not idx then return nil end
+  for i = idx - 1, 1, -1 do
+    local ev = events[i]
+    if ev.pid == pid and ev.event == "ke_race_track" then return tostring(ev.data or "") end
+    if ev.pid == pid and ev.event == "ke_prepare" then break end
+  end
+  return nil
+end
+
 local function submit_text(pid, race_id, text, opts)
   opts = opts or {}
   local body = text:gsub("\r", "")
@@ -376,6 +387,10 @@ report("library_track_before_prepare_all",
   libPrep0 ~= nil and libPrep1 ~= nil and t0 == sprintText and t1 == sprintText
     and h0 and h1 and h0[2] == h1[2] and h0[2] == state_race_id(),
   "prep=" .. tostring(libPrep0) .. "/" .. tostring(libPrep1) .. " h0=" .. tostring(h0 and h0[3]) .. " h1=" .. tostring(h1 and h1[3]))
+report("library_race_track_before_prepare",
+  track_label_before_prepare(0) == "Favorite sprint"
+    and track_label_before_prepare(1) == "Favorite sprint",
+  tostring(track_label_before_prepare(0)) .. "/" .. tostring(track_label_before_prepare(1)))
 report("library_prepare_finish_start",
   libParts0 ~= nil and tonumber(libParts0[5]) == 0 and tonumber(libParts0[6]) == 400
     and tonumber(libParts0[8]) == 15
@@ -759,6 +774,9 @@ local lateChosen, lateHeader = track_before_prepare(2, latePrep, lateRaceId, 80,
 report("late_join_track_before_prepare",
   latePrep ~= nil and lateHeader and tonumber(lateHeader[3]) == 80 and lateChosen == lateText,
   "prep=" .. tostring(latePrep) .. " track=" .. tostring(lateHeader and lateHeader[3]))
+report("late_join_race_track_before_prepare",
+  track_label_before_prepare(2) == "Late join sprint",
+  tostring(track_label_before_prepare(2)))
 
 local recoveryMark = #events + 1
 run_ticks(14)
@@ -848,6 +866,10 @@ report("heat_final_reuses_heat_track",
     .. " ids=" .. tostring(heatRaceId) .. "->" .. tostring(finalRaceId)
     .. " prep=" .. tostring(finalPrep0 ~= nil) .. "/" .. tostring(finalPrep1 ~= nil)
     .. " track=" .. tostring(fHeader0 and fHeader0[3]))
+report("heat_final_race_track_stage_label",
+  track_label_before_prepare(0) == "Heat track · финал"
+    and track_label_before_prepare(1) == "Heat track · финал",
+  tostring(track_label_before_prepare(0)) .. "/" .. tostring(track_label_before_prepare(1)))
 report("heat_final_not_prepared_for_eliminated",
   count_events("ke_prepare") == 2,
   "prepares=" .. tostring(count_events("ke_prepare")))
@@ -1220,6 +1242,14 @@ report("generate_heat_final_no_cache",
     .. " finalTrack=" .. count_events("ke_track") .. " prep=" .. count_events("ke_prepare")
     .. " ids=" .. tostring(heatGenRaceId) .. "->" .. tostring(finalGenRaceId))
 stop_race()
+
+-- Roll clears the track name on every client; the HUD hides the previous name.
+events = {}
+ke_onChatMessage(0, "Player0", "/roll")
+report("roll_race_track_empty",
+  last_event("ke_race_track") ~= nil and event_data("ke_race_track") == ""
+    and count_events("ke_race_track") >= 1,
+  tostring(event_data("ke_race_track")))
 
 results_text = table.concat(lines, "\n")
 results_fail = failures

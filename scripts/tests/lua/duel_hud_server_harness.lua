@@ -463,6 +463,9 @@ report("duel_valid_route_builds_shared_grid_prepare",
   "p0=" .. table.concat(p0, "|") .. " p1=" .. table.concat(p1, "|")
     .. " roulette=" .. tostring(event_count("ke_roulette"))
     .. " finish=" .. tostring(finishLabelBefore) .. "->" .. tostring(finish_label()))
+report("duel_race_track_cleared",
+  event_count("ke_race_track", 0, "") == 1 and event_count("ke_race_track", 1, "") == 1,
+  tostring(event_count("ke_race_track", 0, "")) .. "/" .. tostring(event_count("ke_race_track", 1, "")))
 
 -- ---------------------------------------------------------------------------
 -- 8. Countdown 3-2-1-GO on both clients; arrivals ignored before GO.

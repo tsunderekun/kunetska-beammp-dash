@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS tracks (
   algo_version TEXT NOT NULL DEFAULT 'ke-route-v1',
   format TEXT NOT NULL,
   surface TEXT NOT NULL DEFAULT 'asphalt',
-  name TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',        -- отображаемое имя, см. ниже
   finish_x REAL NOT NULL DEFAULT 0,
   finish_y REAL NOT NULL DEFAULT 0,
   finish_z REAL NOT NULL DEFAULT 0,
@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS track_seen (
 `format` — `sprint`, `rally`, `drag`, `ring`, `heat_final`. `derby` трассу не кэширует.
 `surface` — `asphalt`, `gravel`, `mixed`, `dirt`, `snow`. Для `rally` клиент/сервер пишет `gravel` или `asphalt` (как `ke_rally_surface`).
 
+`name` — человеческое имя трассы (до 80 символов, без `|`/`~`/управляющих). Если в `.trk` (`NAME|...`) или в `add_track` имя не задано, панель генерирует Jitsi-style `Adjective Noun` в автомобильной тематике (английские прилагательное и существительное, например `Midnight Apex`, `Rusty Piston`, `Chrome Drift`), уникальное в пределах таблицы без учёта регистра; при коллизии берётся другой вариант, после 64 попыток — числовой суффикс ` 2`, ` 3`, … Заданное имя сохраняется, дедупликация существующую трассу не переименовывает. Старые строки с пустым `name` добираются в `ensure_schema` (`backfill_track_names`); при следующем старте панели имена получат все трассы без ручной миграции. Имя попадает в `NAME|` файла `.trk` и в 10-е поле `T|...`; в проекции пустое имя тоже заменяется сгенерированным. Сервер использует имя как `label` финиша (`state.finish.label`), поэтому оно видно в событиях и истории заездов.
+
 `map_fp` и `map_sig` — 16 hex-символов (SHA-256 префикс), их считает панель и публикует в `current_map.txt`:
 
 - `map_fp`: для стоковой карты — `sha256("ke-map-v1\0<map_path>\0stock\0")[:16]`; для модовой карты — `sha256("ke-map-v1\0<map_path>\0mod\0<sha256 zip-архива карты>")[:16]`;
@@ -84,7 +86,7 @@ MAP_SIG|<hex 8..64>|
 ALGO|ke-route-v1|
 FORMAT|sprint|rally|drag|ring|heat_final|
 SURFACE|asphalt|gravel|mixed|dirt|snow|
-NAME|<до 80 символов, может быть пустым>|
+NAME|<до 80 символов; пустое при ingest заменяется сгенерированным>|
 FINISH|x|y|z|
 START|x|y|z|
 RADIUS|<2..150, по умолчанию 15>|
@@ -139,7 +141,8 @@ T|<id>|<format>|<surface>|<length>|<favorite 0/1>|<enabled 0/1>|<times_used>|<la
 - в `tracks_index.txt` попадают **только активные** строки: выбранные по лимиту бакета плюс все `favorite=1` и `source=manual`. Скрытые лимитом строки не попадают ни в индекс, ни в `tracks/<id>.trk`;
 - сервер выбирает только `enabled=1` (и только из строк с нужным `format`/`surface`); сервер помнит кольцо последних 4 использованных id (обновляется при выборе/старте заезда) и исключает их, пока есть другие кандидаты; если все кандидаты недавние — выбирается самый давний. `favorite=1` имеет приоритет только среди не-recent трасс. Это работает даже если панель ещё не обновила `last_used_at` в индексе: две трассы чередуются.
 - лимит `tracks_max` — **на бакет** (карта + формат; для `rally` — карта + `rally` + `surface`), по умолчанию 25, допустимый диапазон 10..100 (старые значения >100 клампятся к 100, отсутствующее — к 25). Строки с `favorite=1` и `source=manual` сохраняются всегда и могут превышать лимит; остальные обычные строки сортируются по текущему приоритету (сначала включённые и чаще/свежее использованные, затем по id) и лишние сверх лимита в бакет скрываются из проекции. Скрытие не удаляет строки из SQLite: при увеличении лимита они возвращаются в индекс и `tracks/<id>.trk`, при уменьшении ничего не удаляется из БД. Для `rally` у `gravel` и `asphalt` независимые лимиты;
-- `last_used_epoch` — unix seconds, `0` если трасса ещё не выбиралась.
+- `last_used_epoch` — unix seconds, `0` если трасса ещё не выбиралась;
+- `name` — имя трассы из `tracks.name` (непустое: при пустом значении подставляется сгенерированное).
 
 ### `tracks/<id>.trk`
 
