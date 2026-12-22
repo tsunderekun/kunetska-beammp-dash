@@ -31,7 +31,7 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 ## What install.sh does
 
 1. Installs the packages `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Copies the dashboard to `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, `game_admins.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, `prometheus.py`, templates, static files (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` and previews), `vendor/tomli` for Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` and `scripts/verify_ui.py`.
+2. Copies the dashboard to `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_module.py`, `audio_store.py`, `game_admins.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, `prometheus.py`, templates, static files (`tokens.css`, `p0.css`, `p0.js`, `audio.js`, `i18n.js`, `i18n/*.json` and previews), `vendor/tomli` for Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` and `scripts/verify_ui.py`.
 3. Creates a virtual environment with `--system-site-packages` so the system `python3-pam` is visible, then installs the dependencies.
 4. Copies the server mod to `Resources/Server/KunetskaEvents/`: `main.lua` and `modules.json`. The installer does not create `modules.runtime`: the dashboard writes it.
 5. Builds the client zip from `scripts`, `lua`, `art`, `ui` and `settings` into `Resources/Client/KunetskaEvents.zip`. No audio is bundled. A separate `KunetskaMusic.zip` is built by the dashboard when tracks are uploaded. If prebuilt `KunetskaWinter*.zip` files are present in `plugins/client/winter/`, the installer copies them to `Resources/Client/` and removes the old `KunetskaWinterMods.zip` and stale `KunetskaWinterMod_*.zip`; these packs are not stored in git and are built locally with `scripts/build_winter_packs.py` (see `plugins/client/winter/README.md`).
@@ -39,6 +39,8 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 7. Creates and starts `beammp-dashboard.service`.
 
 `app.py` serves the panel through Waitress when the package is installed. It is listed in `requirements.txt`, so `install.sh` and Docker install it with Flask. Without Waitress the built-in Flask server is used. `DASHBOARD_THREADS` sets the number of Waitress threads and defaults to 8.
+
+`audio_module.py`, `audio_store.py` and `static/js/audio.js` are an optional music module. If `audio_module.py` is not copied (or `KUNETSKA_AUDIO=0` is set in `beammp-dashboard.service`), the panel and the rest of the API keep working, `/api/audio/*` returns 404, and the “Race music” card stays hidden.
 
 If `dashboard/vanilla_transmission.json` was not copied, the installer warns: the transmission filter then accepts every config.
 
@@ -124,6 +126,7 @@ Panel-only accounts are a second door, not a replacement for PAM. Keep the Linux
 | `DASHBOARD_TRUSTED_PROXIES` | empty | Proxies trusted in `X-Forwarded-For` |
 | `KUNETSKA_DB_PATH` | `DASHBOARD_DIR/data/kunetska.db` | SQLite file with history and dashboard settings |
 | `KUNETSKA_BACKUPS_DIR` | `DASHBOARD_DIR/backups` | Server backup directory |
+| `KUNETSKA_AUDIO` | `1` | Optional music module; `0` disables `/api/audio/*` and the music card |
 
 The from-scratch installer reads a few more variables:
 

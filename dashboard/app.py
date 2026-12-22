@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from email.utils import formatdate
 from urllib.parse import urlparse, urlencode
 from flask import Flask, render_template, request, jsonify, send_from_directory, Response, session, redirect, url_for
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, NotFound
 
 try:
     from . import mod_versions
@@ -303,24 +303,29 @@ def _pam_authenticate(username, password):
 
 @app.before_request
 def dashboard_guard():
+    # Missing API routes (for example a disabled optional module) answer 404
+    # even for anonymous clients instead of turning into 401.
+    if request.path.startswith('/api/') and isinstance(request.routing_exception, NotFound):
+        return None
     # CSRF: reject cross-origin browser mutations. Auth is still required below.
     if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
         origin = request.headers.get('Origin')
         if origin:
             try:
                 if urlparse(origin).netloc != request.host:
-                    if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
-                        return jsonify({'success': False, 'error': 'Cross-origin request rejected', 'code': 'cross_origin'}), 403
                     if request.path.startswith('/api/p0/'):
                         return jsonify({'success': False, 'error': 'Cross-origin request rejected',
                                         'code': 'cross_origin', 'details': {}}), 403
+                    if request.path.startswith('/api/'):
+                        return jsonify({'success': False, 'error': 'Cross-origin request rejected',
+                                        'code': 'cross_origin'}), 403
                     return jsonify({'error': 'Cross-origin request rejected'}), 403
             except Exception:
-                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
-                    return jsonify({'success': False, 'error': 'Bad Origin', 'code': 'cross_origin'}), 403
                 if request.path.startswith('/api/p0/'):
                     return jsonify({'success': False, 'error': 'Bad Origin',
                                     'code': 'cross_origin', 'details': {}}), 403
+                if request.path.startswith('/api/'):
+                    return jsonify({'success': False, 'error': 'Bad Origin', 'code': 'cross_origin'}), 403
                 return jsonify({'error': 'Bad Origin'}), 403
 
     if request.endpoint in ('login', 'static', 'brand_logo'):
@@ -342,19 +347,16 @@ def dashboard_guard():
                 and not request.path.startswith('/api/p0/')):
             if not role_at_least(user_role(username), 'operator'):
                 message = 'Operator or admin role required'
-                if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
-                    return jsonify({'success': False, 'error': message, 'code': 'forbidden'}), 403
                 if request.path.startswith('/api/'):
-                    return jsonify({'success': False, 'error': message}), 403
+                    return jsonify({'success': False, 'error': message, 'code': 'forbidden'}), 403
                 return message, 403
         return None
     if request.path.startswith('/api/'):
-        if request.path.startswith(('/api/audio/', '/api/moderation', '/api/players', '/api/notify/')):
-            return jsonify({'success': False, 'error': 'Unauthorized', 'code': 'unauthorized'}), 401
         if request.path.startswith('/api/p0/'):
             return jsonify({'success': False, 'error': 'Unauthorized',
                             'code': 'unauthorized', 'details': {}}), 401
-        return jsonify({'error': 'Unauthorized', 'login': url_for('login')}), 401
+        return jsonify({'success': False, 'error': 'Unauthorized', 'code': 'unauthorized',
+                        'login': url_for('login')}), 401
     return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
 
 
@@ -390,21 +392,20 @@ def dashboard_error_handler(exc):
     if isinstance(exc, HTTPException):
         code = exc.code or 500
         if request.path.startswith('/api/'):
-            if request.path.startswith(('/api/audio/', '/api/notify/')):
-                return jsonify({'success': False, 'error': exc.description or exc.name, 'code': 'http_error'}), code
             if request.path.startswith('/api/p0/'):
                 return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error',
                                 'code': 'http_error', 'details': {}}), code
-            return jsonify({'error': exc.description or exc.name or 'HTTP error'}), code
+            return jsonify({'success': False, 'error': exc.description or exc.name or 'HTTP error',
+                            'code': 'http_error'}), code
         return exc
     try:
         app.logger.exception('Unhandled exception on %s %s', request.method, request.path)
     except Exception:
         pass
-    if request.path.startswith(('/api/audio/', '/api/notify/')):
-        return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error'}), 500
     if request.path.startswith('/api/p0/'):
         return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error', 'details': {}}), 500
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'error': 'Internal server error', 'code': 'internal_error'}), 500
     return jsonify({'error': 'Internal server error'}), 500
 
 BEAMMP_DIR = os.environ.get('BEAMMP_DIR', os.path.expanduser('~/beammp'))
@@ -2181,7 +2182,8 @@ def logout():
 def index():
     return render_template('index.html', current_user=session.get('user', ''),
                            current_role=current_role(),
-                           brand_logo_url=_brand_logo_url())
+                           brand_logo_url=_brand_logo_url(),
+                           audio_module_enabled=AUDIO_MODULE_ENABLED)
 
 def _status_race_snapshot():
     """Compact, read-only view of the KunetskaEvents state for /api/status.
@@ -7538,118 +7540,29 @@ def api_notify():
     audit_action(session.get('user'), 'notify.settings', {'updated': True})
     return jsonify(success=True, settings=settings, status=notifier.status())
 
+AUDIO_MODULE_ENABLED = False
 try:
-    from .audio_store import AudioStore, AudioError
+    from . import audio_module as _audio_module
 except ImportError:
-    from audio_store import AudioStore, AudioError
-
-audio_store = AudioStore(os.path.join(_DASHBOARD_DIR, 'data', 'audio'), MODS_DIR)
-
-
-def _audio_error(exc):
-    return jsonify({'success': False, 'error': str(exc), 'code': exc.code}), exc.status
-
-
-def _audio_json():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise AudioError('Expected a JSON object', 'invalid_request')
-    return data
-
-
-def _audio_admin():
-    if not role_allows('admin'):
-        raise AudioError('Admin role required', 'forbidden', 403)
-
-
-def _audio_schedule(value):
-    """Reserve the shared countdown for an interactive audio mutation."""
-    if not _as_bool(value):
-        return None, None
-    return _begin_interactive_restart('restart')
-
-
-@app.route('/api/audio/tracks', methods=['GET', 'POST'])
-def api_audio_tracks():
     try:
-        if request.method == 'GET':
-            return jsonify(success=True, **audio_store.list())
-        upload = request.files.get('file')
-        if upload is None or not upload.filename:
-            raise AudioError('File is required', 'missing_file')
-        scheduled, conflict = _audio_schedule(request.form.get('restart'))
-        if conflict:
-            return conflict
-        try:
-            record, result = audio_store.add(upload.stream, upload.filename, request.form.get('target'),
-                                             request.form.get('title', ''), _as_bool(request.form.get('replace')))
-        except Exception:
-            if scheduled:
-                cancel_server_restart(scheduled.get('token'))
-            raise
-        return jsonify(success=True, track=record, empty=result['empty'],
-                       restart_required=result['changed'], restart=scheduled)
-    except AudioError as exc:
-        return _audio_error(exc)
+        import audio_module as _audio_module
+    except ImportError:
+        _audio_module = None
+        app.logger.warning('Audio module unavailable; music API is disabled')
 
-
-@app.post('/api/audio/tracks/delete')
-def api_audio_delete():
-    try:
-        _audio_admin()
-        data = _audio_json()
-        scheduled, conflict = _audio_schedule(data.get('restart'))
-        if conflict:
-            return conflict
-        try:
-            result = audio_store.delete(data.get('id'))
-        except Exception:
-            if scheduled:
-                cancel_server_restart(scheduled.get('token'))
-            raise
-        return jsonify(success=True, empty=result['empty'], restart=scheduled)
-    except AudioError as exc:
-        return _audio_error(exc)
-
-
-@app.post('/api/audio/library/rebuild')
-def api_audio_rebuild():
-    try:
-        data = _audio_json() if request.data else {}
-        scheduled, conflict = _audio_schedule(data.get('restart'))
-        if conflict:
-            return conflict
-        try:
-            result = audio_store.rebuild()
-        except Exception:
-            if scheduled:
-                cancel_server_restart(scheduled.get('token'))
-            raise
-        return jsonify(success=True, empty=result['empty'], zip=result['zip'],
-                       restart_required=result['changed'], restart=scheduled)
-    except AudioError as exc:
-        return _audio_error(exc)
-
-
-@app.post('/api/audio/library/clear')
-def api_audio_clear():
-    try:
-        _audio_admin()
-        data = _audio_json()
-        if data.get('confirm') != 'clear':
-            raise AudioError('Confirmation must be clear', 'confirmation_required')
-        scheduled, conflict = _audio_schedule(data.get('restart'))
-        if conflict:
-            return conflict
-        try:
-            result = audio_store.clear()
-        except Exception:
-            if scheduled:
-                cancel_server_restart(scheduled.get('token'))
-            raise
-        return jsonify(success=True, empty=result['empty'], restart=scheduled)
-    except AudioError as exc:
-        return _audio_error(exc)
+if _audio_module is not None:
+    if _audio_module.audio_module_enabled():
+        _audio_module.register_audio_module(
+            app,
+            dashboard_dir=_DASHBOARD_DIR,
+            mods_dir=MODS_DIR,
+            role_allows=lambda minimum: role_allows(minimum),
+            begin_interactive_restart=lambda reason: _begin_interactive_restart(reason),
+            cancel_server_restart=lambda token=None: cancel_server_restart(token),
+            as_bool=_as_bool)
+        AUDIO_MODULE_ENABLED = True
+    else:
+        app.logger.info('Audio module disabled by %s', _audio_module.ENV_FLAG)
 
 
 try:

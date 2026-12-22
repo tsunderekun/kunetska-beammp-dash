@@ -76,11 +76,14 @@
 
 - `dashboard/app.py` — Flask backend, API, PAM, файловый мост.
 - `dashboard/p0_backend.py` — SQLite, история/профили/сезоны, манифест модов, модули, бэкапы, расписания, RBAC, аудит.
+- `dashboard/audio_module.py` — опциональный модуль музыки: Blueprint `/api/audio/*`, регистрация `AudioStore`, сборка `KunetskaMusic.zip`; выключается `KUNETSKA_AUDIO=0` или отсутствием файла.
+- `dashboard/audio_store.py` — локальная аудио-библиотека, манифест и сборка `KunetskaMusic.zip`.
 - `dashboard/prometheus.py` — `GET /metrics` в текстовом формате Prometheus, только агрегаты.
 - `dashboard/templates/index.html` — панель.
 - `dashboard/templates/login.html` — вход.
 - `dashboard/static/css/tokens.css` — палитра и компоненты.
 - `dashboard/static/js/p0.js` — вкладки «История» и «Система».
+- `dashboard/static/js/audio.js` — опциональная карточка «Музыка заездов»; скрывается, если `/api/audio/tracks` отвечает 404.
 - `docs/contracts/p0.md` — интерфейсы P0.
 - `plugins/server/KunetskaEvents/main.lua` — серверный мод.
 - `plugins/server/KunetskaEvents/modules.json` — реестр модулей.
@@ -100,7 +103,7 @@
 
 - Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
 - Серверные гейты без игры: `python -m unittest scripts.tests.test_server_guard_lua -v` — allowlist, роли, троттлинг, ранний финиш. Нужен `lupa` с Lua 5.3/5.4, иначе тест скипается.
-- Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py`.
+- Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py dashboard/audio_module.py`.
 - JS из `index.html` и `app.vue`: извлечь скрипт и прогнать `node --check`.
 - JSON: `app.json`, `kunetska.json`, `keyboard_kunetska.diff`.
 - Ссылки в README и `docs/`: проверить, что локальные пути существуют.
@@ -141,6 +144,7 @@
 - Runtime-файлы KunetskaEvents лежат в `Resources/Server/KunetskaEvents/runtime` (0700), не в `/tmp`; старые файлы мигрируют при старте.
 - ChronosMP удалён с live: `ChronosMP.zip`, `Server_Disabled/ChronosMP` и запись в `mods.json` убраны, сервер грузит 9 модов. В панели `chronosmp.zip` больше не protected, фильтры и legacy-ключ `chronos` убраны.
 - На live уведомления идут напрямую из панели в Discord и Telegram одновременно (схема `targets`); локальный релей удалён. Токены только в `dashboard/data/`, не в git.
+- Музыка вынесена в опциональный модуль панели: `dashboard/audio_module.py` (Blueprint `/api/audio/*`) и `dashboard/static/js/audio.js` (карточка «Музыка заездов»); ядро `app.py` без `audio_module.py` или при `KUNETSKA_AUDIO=0` работает, `/api/audio/*` отвечает 404, карточка скрыта. `audio_store.py` и сборка `KunetskaMusic.zip` остались за модулем; RBAC прежний: чтение — любой вошедший, загрузка/пересборка — `operator`, удаление/очистка — `admin`.
 
 ## Приоритеты
 

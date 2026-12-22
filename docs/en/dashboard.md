@@ -140,6 +140,8 @@ The mod list also shows `version`, `author` and `title` from `info.json` when th
 
 ### Local music
 
+Music lives in an optional panel module: `dashboard/audio_module.py` registers the `/api/audio/*` blueprint and `dashboard/static/js/audio.js` drives the card. The module is enabled by default and `deploy/install.sh` copies both files. If `audio_module.py` is not installed or `KUNETSKA_AUDIO=0` is set in the panel environment, the core panel and the rest of the API keep working, `/api/audio/*` returns 404, and the “Race music” card stays hidden. `KunetskaMusic.zip` is still built by the module from `audio_store.py`.
+
 The “Race music” card in the mods tab is a local library. It accepts `.ogg` and `.mp3` files, up to 60 MB each and 400 MB total. Tracks are stored in `dashboard/data/audio/` and packed into a separate client mod, `Resources/Client/KunetskaMusic.zip`.
 
 - `Заезды` becomes `art/sound/race/race_NN.<ext>`; the playlist plays in upload order.

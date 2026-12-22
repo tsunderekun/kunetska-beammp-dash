@@ -2952,25 +2952,27 @@
           </div>
           <div id="modUploadProgress" class="p0-note" hidden><span id="modUploadText"></span> <button type="button" class="btn btn-sm" onclick="cancelModUpload()">Отменить загрузку</button></div>
 
-          <details class="sync-tools" id="modsMusicTools">
-            <summary><span>Музыка заездов</span><span class="sync-summary-hint">локальная библиотека и музыкальный архив</span></summary>
-            <div class="sync-body music-library">
-              <div class="music-header">
-                <div><span>Треков:</span> <span id="music-count">—</span> · <span>Размер:</span> <span id="music-size">—</span> · KunetskaMusic.zip: <span id="music-zip">—</span></div>
-                <button type="button" class="btn btn-sm" id="music-rebuild" data-p0-min-role="operator">Пересобрать</button>
+          <section id="audio-module-card" data-audio-module hidden>
+            <details class="sync-tools" id="modsMusicTools">
+              <summary><span>Музыка заездов</span><span class="sync-summary-hint">локальная библиотека и музыкальный архив</span></summary>
+              <div class="sync-body music-library">
+                <div class="music-header">
+                  <div><span>Треков:</span> <span id="music-count">—</span> · <span>Размер:</span> <span id="music-size">—</span> · KunetskaMusic.zip: <span id="music-zip">—</span></div>
+                  <button type="button" class="btn btn-sm" id="music-rebuild" data-p0-min-role="operator">Пересобрать</button>
+                </div>
+                <form id="music-upload" class="p0-inline-form music-form">
+                  <label class="p0-field"><span>Назначение</span><select id="music-target" class="input-field"><option value="race">Заезды</option><option value="night">Ночь</option><option value="dynasty">Династия</option><option value="mystery">Сфера ???</option></select></label>
+                  <label class="p0-field"><span>Файл</span><input id="music-file" class="input-field" type="file" accept=".ogg,.mp3,audio/ogg,audio/mpeg" required></label>
+                  <label class="p0-field"><span>Название (необязательно)</span><input id="music-title" class="input-field" type="text"></label>
+                  <button type="submit" id="music-submit" class="btn btn-primary btn-sm" data-p0-min-role="operator">Загрузить</button>
+                </form>
+                <p class="p0-note">Треки заездов воспроизводятся в порядке загрузки.</p>
+                <div id="music-note" class="p0-note" role="status" aria-live="polite" hidden></div>
+                <div class="table-container music-table"><table><thead><tr><th>Название</th><th>Назначение</th><th>Размер</th><th>Добавлен</th><th>Действия</th></tr></thead><tbody id="music-tracks"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody></table></div>
+                <button type="button" id="music-clear" class="btn btn-sm btn-danger-ghost" data-p0-min-role="admin">Очистить библиотеку</button>
               </div>
-              <form id="music-upload" class="p0-inline-form music-form">
-                <label class="p0-field"><span>Назначение</span><select id="music-target" class="input-field"><option value="race">Заезды</option><option value="night">Ночь</option><option value="dynasty">Династия</option><option value="mystery">Сфера ???</option></select></label>
-                <label class="p0-field"><span>Файл</span><input id="music-file" class="input-field" type="file" accept=".ogg,.mp3,audio/ogg,audio/mpeg" required></label>
-                <label class="p0-field"><span>Название (необязательно)</span><input id="music-title" class="input-field" type="text"></label>
-                <button type="submit" id="music-submit" class="btn btn-primary btn-sm" data-p0-min-role="operator">Загрузить</button>
-              </form>
-              <p class="p0-note">Треки заездов воспроизводятся в порядке загрузки.</p>
-              <div id="music-note" class="p0-note" role="status" aria-live="polite" hidden></div>
-              <div class="table-container music-table"><table><thead><tr><th>Название</th><th>Назначение</th><th>Размер</th><th>Добавлен</th><th>Действия</th></tr></thead><tbody id="music-tracks"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody></table></div>
-              <button type="button" id="music-clear" class="btn btn-sm btn-danger-ghost" data-p0-min-role="admin">Очистить библиотеку</button>
-            </div>
-          </details>
+            </details>
+          </section>
 
           <!-- Folder Sync: collapsed toolbar, all controls preserved -->
           <details class="sync-tools" id="modsSyncTools" data-admin-only>
@@ -9905,5 +9907,6 @@
   </script>
   <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script src="{{ url_for('static', filename='js/p0.js') }}"></script>
+  {% if audio_module_enabled is not defined or audio_module_enabled %}<script src="{{ url_for('static', filename='js/audio.js') }}"></script>{% endif %}
 </body>
 </html>

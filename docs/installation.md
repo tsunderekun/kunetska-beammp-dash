@@ -31,7 +31,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 ## Что делает install.sh
 
 1. Ставит пакеты `python3`, `python3-venv`, `python3-pip`, `python3-pam`, `zip`, `screen`.
-2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_store.py`, `game_admins.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, `prometheus.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js`, `i18n.js`, `i18n/*.json` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
+2. Копирует панель в `DASHBOARD_DIR`: `app.py`, `p0_backend.py`, `audio_module.py`, `audio_store.py`, `game_admins.py`, `moderation.py`, `notify.py`, `proxy.py`, `metrics.py`, `mod_versions.py`, `prometheus.py`, шаблоны, статику (`tokens.css`, `p0.css`, `p0.js`, `audio.js`, `i18n.js`, `i18n/*.json` и превью), `vendor/tomli` для Python 3.10, `requirements.txt`, `vanilla_power_ps.json`, `vanilla_transmission.json` и `scripts/verify_ui.py`.
 3. Создаёт виртуальное окружение с `--system-site-packages`, чтобы был виден системный `python3-pam`, и ставит зависимости.
 4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
 5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`. Аудио туда не входит. Отдельный `KunetskaMusic.zip` собирает панель, когда в неё загружают треки. Если в `plugins/client/winter/` лежат собранные `KunetskaWinter*.zip`, установщик копирует их в `Resources/Client/` и убирает устаревший `KunetskaWinterMods.zip` и лишние `KunetskaWinterMod_*.zip`; в git эти паки не хранятся, их собирают скриптом `scripts/build_winter_packs.py` (см. `plugins/client/winter/README.md`).
@@ -39,6 +39,8 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 7. Создаёт и запускает `beammp-dashboard.service`.
 
 `app.py` запускает панель через Waitress, если пакет установлен: он входит в `requirements.txt`, поэтому `install.sh` и Docker ставят его вместе с Flask. Без Waitress используется встроенный сервер Flask. Число потоков Waitress задаёт `DASHBOARD_THREADS`, по умолчанию 8.
+
+`audio_module.py`, `audio_store.py` и `static/js/audio.js` — опциональный музыкальный модуль. Если не копировать `audio_module.py` (или выставить `KUNETSKA_AUDIO=0` в `beammp-dashboard.service`), панель и остальные API работают, `/api/audio/*` отвечает 404, карточка «Музыка заездов» скрыта.
 
 Если `dashboard/vanilla_transmission.json` не скопировался, установщик предупредит: фильтр коробок передач в этом случае пропускает все конфиги.
 
@@ -124,6 +126,7 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 | `DASHBOARD_TRUSTED_PROXIES` | пусто | Прокси, которым можно верить в `X-Forwarded-For` |
 | `KUNETSKA_DB_PATH` | `DASHBOARD_DIR/data/kunetska.db` | Файл SQLite с историей и настройками панели |
 | `KUNETSKA_BACKUPS_DIR` | `DASHBOARD_DIR/backups` | Папка серверных бэкапов |
+| `KUNETSKA_AUDIO` | `1` | Опциональный музыкальный модуль; `0` отключает `/api/audio/*` и карточку музыки |
 
 Установщик с нуля читает ещё несколько переменных:
 

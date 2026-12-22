@@ -4320,102 +4320,6 @@
 
   /* ------------------------------------------------------------- lifecycle */
 
-  /* Music library uses its own fetch so structured conflict codes are retained. */
-  function musicRequest(path, options) {
-    return fetch(path, Object.assign({ credentials: 'same-origin' }, options || {})).then(function (response) {
-      return response.json().then(function (data) {
-        if (!response.ok || !data.success) {
-          var error = new Error(data.error || ('HTTP ' + response.status));
-          error.status = response.status; error.code = data.code;
-          throw error;
-        }
-        return data;
-      });
-    });
-  }
-
-  function musicNote(text, error) {
-    p0SetNote('music-note', text, error ? 'error' : '');
-    if (window.applyTranslations) window.applyTranslations($('music-note'));
-  }
-
-  function musicLoad() {
-    return musicRequest('/api/audio/tracks').then(function (data) {
-      $('music-count').textContent = data.totals.count;
-      $('music-size').textContent = data.totals.size_str;
-      $('music-zip').textContent = data.zip.exists ? 'собран' : 'нет';
-      var labels = { race: 'Заезды', night: 'Ночь', dynasty: 'Династия', mystery: 'Сфера ???' };
-      var tracks = data.tracks.slice().sort(function (a, b) {
-        return String(a.added_at).localeCompare(String(b.added_at)) || String(a.id).localeCompare(String(b.id));
-      });
-      var raceOrder = 0;
-      $('music-tracks').innerHTML = tracks.map(function (track) {
-        var order = track.target === 'race' ? ' #' + (++raceOrder) : '';
-        return '<tr><td><span class="p0-truncate" data-i18n-skip title="' + p0Esc(track.title) + '">' + p0Esc(track.title) + '</span></td>' +
-          '<td><span>' + p0Esc(labels[track.target] || track.target) + '</span>' + order + '</td><td>' + p0Esc(p0Size(track.size)) + '</td><td>' + p0Esc(p0Date(track.added_at)) + '</td>' +
-          '<td><button type="button" class="btn btn-sm btn-danger-ghost" data-p0-min-role="admin" data-music-delete="' + p0Esc(track.id) + '">Удалить</button></td></tr>';
-      }).join('') || '<tr class="p0-empty"><td colspan="5">Пока нет треков</td></tr>';
-      p0ApplyRoleGating();
-      if (window.applyTranslations) window.applyTranslations($('modsMusicTools'));
-    }).catch(function (err) { musicNote(err.message, true); throw err; });
-  }
-
-  function musicMutate(path, payload, button, note) {
-    musicNote('');
-    return p0Busy(button, function () {
-      return musicRequest(path, p0JsonBody(payload)).then(function () {
-        return musicLoad().then(function () { if (note) musicNote('Игрокам нужен reconnect, чтобы получить новый музыкальный zip.'); });
-      }).catch(function (err) { musicNote(err.message, true); });
-    });
-  }
-
-  function musicInit() {
-    var details = $('modsMusicTools');
-    if (!details) return;
-    details.addEventListener('toggle', function () { if (details.open) musicLoad().catch(function () {}); });
-    $('music-upload').addEventListener('submit', function (event) {
-      event.preventDefault();
-      var file = $('music-file').files[0], target = $('music-target').value, title = $('music-title').value;
-      if (!file) { musicNote('Выберите файл.', true); return; }
-      if (!/\.(ogg|mp3)$/i.test(file.name)) { musicNote('Допустимы только файлы .ogg и .mp3.', true); return; }
-      if (file.size > 60 * 1024 * 1024) { musicNote('Файл больше 60 МБ.', true); return; }
-      var button = $('music-submit');
-      function upload(replace) {
-        var form = new FormData();
-        form.append('file', file); form.append('target', target); form.append('title', title);
-        if (replace) form.append('replace', '1');
-        return musicRequest('/api/audio/tracks', { method: 'POST', body: form }).catch(function (err) {
-          if (err.status === 409 && err.code === 'target_exists' && !replace) {
-            if (window.confirm(p0T('Трек для этого слота уже есть. Заменить?'))) return upload(true);
-            return null;
-          }
-          throw err;
-        });
-      }
-      musicNote('');
-      p0Busy(button, function () {
-        button.textContent = 'Загрузка…';
-        if (window.applyTranslations) window.applyTranslations(button);
-        return upload(false).then(function (result) {
-          if (!result) return;
-          $('music-upload').reset();
-          return musicLoad().then(function () { musicNote('Игрокам нужен reconnect, чтобы получить новый музыкальный zip.'); });
-        }).catch(function (err) { musicNote(err.message, true); }).then(function () {
-          button.textContent = 'Загрузить';
-          if (window.applyTranslations) window.applyTranslations(button);
-        });
-      });
-    });
-    $('music-rebuild').addEventListener('click', function () { musicMutate('/api/audio/library/rebuild', {}, this, true); });
-    $('music-clear').addEventListener('click', function () {
-      if (window.confirm(p0T('Удалить все треки и музыкальный архив? Это действие нельзя отменить.'))) musicMutate('/api/audio/library/clear', { confirm: 'clear' }, this, false);
-    });
-    $('music-tracks').addEventListener('click', function (event) {
-      var button = event.target.closest('[data-music-delete]');
-      if (button && window.confirm(p0T('Удалить этот трек?'))) musicMutate('/api/audio/tracks/delete', { id: button.getAttribute('data-music-delete') }, button, false);
-    });
-  }
-
   function p0OnShowHistory() {
     if (!state.historyModuleEnabled) {
       p0ApplyHistoryModuleState();
@@ -4575,7 +4479,6 @@
     $('mods-update-check').addEventListener('click', p0CheckModUpdates);
     p0UpdateBadgeState(modsUpdate.state);
     p0NotifyInit();
-    musicInit();
     p0LiveInit();
     p0ApplyRoleGating();
     p0LoadRbac();
@@ -4591,6 +4494,14 @@
     openProfile: p0OpenProfile,
     refreshRole: p0LoadRbac,
     checkModUpdates: p0CheckModUpdates,
+    applyRoleGating: p0ApplyRoleGating,
+    t: p0T,
+    esc: p0Esc,
+    size: p0Size,
+    date: p0Date,
+    setNote: p0SetNote,
+    busy: p0Busy,
+    jsonBody: p0JsonBody,
     _state: state
   };
 
