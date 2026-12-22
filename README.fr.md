@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.3-3B82F6)](docs/en/releases/v1.5.3.md)
+[![Version](https://img.shields.io/badge/version-v1.5.4-3B82F6)](docs/en/releases/v1.5.4.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.5.3` — correctif au-dessus de v1.5.2 : le graphe routier du client normalise les liens unilatéraux des cartes BeamNG, pour que circuit et rallye fonctionnent sur les vraies cartes. Changements et mise à jour : [docs/en/releases/v1.5.3.md](docs/en/releases/v1.5.3.md).
+Version actuelle : `v1.5.4` — correctif au-dessus de v1.5.3 : les plans d'arrivée des duels suivent la direction explicite départ → arrivée, et un arrivée trop rapide annule le duel au lieu de bloquer les événements pendant 20 minutes. Changements et mise à jour : [docs/en/releases/v1.5.4.md](docs/en/releases/v1.5.4.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -47,6 +47,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
+| [Release v1.5.4](docs/en/releases/v1.5.4.md) | Direction d'arrivée en duel et correctif de duel bloqué |
 | [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalisation des graphes de carte unilatéraux pour circuit/rallye |
 | [Release v1.5.2](docs/en/releases/v1.5.2.md) | Sélecteurs circuit/rallye sur cartes de parc, remplissage de la bibliothèque de pistes |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | Découpage du backend P0, correctifs installateur/Docker, nettoyage du graphe |

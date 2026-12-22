@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versión](https://img.shields.io/badge/version-v1.5.3-3B82F6)](docs/en/releases/v1.5.3.md)
+[![Versión](https://img.shields.io/badge/version-v1.5.4-3B82F6)](docs/en/releases/v1.5.4.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.5.3` — parche sobre v1.5.2: el grafo de carreteras del cliente normaliza los enlaces unilaterales de los mapas de BeamNG, para que circuito y rally funcionen en mapas reales. Cambios y actualización: [docs/en/releases/v1.5.3.md](docs/en/releases/v1.5.3.md).
+Versión actual: `v1.5.4` — parche sobre v1.5.3: los planos de meta del duelo siguen la dirección explícita de salida a meta, y una llegada demasiado rápida cancela el duelo en lugar de bloquear los eventos durante 20 minutos. Cambios y actualización: [docs/en/releases/v1.5.4.md](docs/en/releases/v1.5.4.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -47,6 +47,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
+| [Release v1.5.4](docs/en/releases/v1.5.4.md) | Dirección de meta en duelo y fix de duelo colgado |
 | [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalización de grafos de mapa unilaterales para circuito/rally |
 | [Release v1.5.2](docs/en/releases/v1.5.2.md) | Selectores de circuito/rally en mapas de parque, llenado de la biblioteca de pistas |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | División del backend P0, fixes de instalador/Docker, limpieza del grafo |
