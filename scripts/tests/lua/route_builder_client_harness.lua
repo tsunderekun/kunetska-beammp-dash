@@ -562,8 +562,8 @@ if #meta > 0 then
     M._checkpointHit(1, forward, m.routeDist) == true
       and M._checkpointHit(1, behind, m.routeDist) == false
       and M._checkpointHit(1, far, m.routeDist) == false
-      and M._checkpointHit(1, forward, m.routeDist + 70) == false
-      and M._checkpointHit(1, forward, m.routeDist - 70) == false,
+      and M._checkpointHit(1, forward, m.routeDist + 140) == false
+      and M._checkpointHit(1, forward, m.routeDist - 140) == false,
     string.format("d=%.1f", m.routeDist))
 end
 

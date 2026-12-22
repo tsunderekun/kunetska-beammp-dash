@@ -134,6 +134,7 @@ class RingClientHarnessTests(unittest.TestCase):
             'ring_final_lap_finishes_locally',
             'ring_distance_monotonic_across_laps',
             'ring_compact_loop_checkpoints_from_grid',
+            'ring_checkpoint_accepts_lagged_progress',
             'ring_laps_payload_parse',
             'ring_server_lap_event',
             'ring_ordinary_format_not_active',

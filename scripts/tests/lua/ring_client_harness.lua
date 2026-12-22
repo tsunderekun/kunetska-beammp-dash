@@ -367,6 +367,18 @@ do
       tostring(cpTotal), lapSent))
 end
 
+do
+  -- A ring checkpoint must tolerate progress samples lagging by more than
+  -- 60 m at speed; the radius+direction gate still prevents wrong-branch hits.
+  buildSquareMap()
+  prepareRing(2)
+  local meta1 = M._cpMeta and M._cpMeta[1]
+  local hit = meta1 and M._checkpointHit(1, meta1.pos, meta1.routeDist - 100) or false
+  report("ring_checkpoint_accepts_lagged_progress", hit == true,
+    "hit=" .. tostring(hit) .. " meta=" .. tostring(meta1 ~= nil))
+  M.ke_stop("")
+end
+
 -- 5. ring_laps parsing from parts[26]: valid 3/5, clamp 2..5.
 prepareRing(3)
 local defaultLaps = M._ringLaps

@@ -1402,6 +1402,49 @@ report("start_track_works_in_generate_mode",
   tostring(forcedTest.header and forcedTest.header[3]) .. " label=" .. tostring(track_label_before_prepare(0)))
 stop_race()
 
+-- Fresh ring generation: the first submitted ring route is broadcast to all
+-- clients (pid -1) during the countdown as the shared geometry.
+write_index({})
+set_format("ring", { random_start = true, mode = "library" })
+events = {}
+start_race()
+local ringGenPick = last_event("ke_pick_random_finish")
+if ringGenPick then ke_onSendPos(ringGenPick.pid, "0.00|0.00|0.00|ring test|asphalt") end
+local ringGenRaceId = state_race_id()
+local ringGenTrack = make_track_text({
+  id = 0, format = "ring", surface = "asphalt", name = "Ring shared",
+  route = { { 0, 0, 0 }, { 250, 0, 0 }, { 250, 250, 0 }, { 0, 250, 0 } },
+  finish = { 0, 0, 0 }, start = { 0, 0, 0 },
+  checkpoints = { { 1, 250, 0, 0 } },
+})
+local ringGenBefore = #events
+submit_text(0, ringGenRaceId, ringGenTrack)
+local bcast = {}
+for i = ringGenBefore + 1, #events do
+  if events[i].event == "ke_track" and events[i].pid == -1 then bcast[#bcast + 1] = events[i] end
+end
+local bcastText, bcastHeader = assemble_track_from_events(bcast)
+report("ring_submit_broadcasts_shared_track",
+  ringGenPick ~= nil and state_phase() == "countdown" and bcastHeader ~= nil
+    and bcastHeader[2] == ringGenRaceId and bcastHeader[4] == "ring"
+    and bcastText ~= nil and bcastText:find("NAME|Ring shared", 1, true) ~= nil,
+  "phase=" .. state_phase() .. " header=" .. tostring(bcastHeader and bcastHeader[2])
+    .. " len=" .. tostring(bcastText and #bcastText))
+local ringGenAfter = #events
+submit_text(1, ringGenRaceId, make_track_text({
+  id = 0, format = "ring", surface = "asphalt", name = "Second ring",
+  route = { { 0, 0, 0 }, { 300, 0, 0 }, { 300, 200, 0 }, { 0, 200, 0 } },
+  finish = { 0, 0, 0 }, start = { 0, 0, 0 },
+  checkpoints = { { 1, 300, 0, 0 } },
+}))
+local secondBroadcast = false
+for i = ringGenAfter + 1, #events do
+  if events[i].event == "ke_track" and events[i].pid == -1 then secondBroadcast = true end
+end
+report("ring_second_submit_no_rebroadcast", not secondBroadcast,
+  "second_broadcast=" .. tostring(secondBroadcast))
+stop_race()
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

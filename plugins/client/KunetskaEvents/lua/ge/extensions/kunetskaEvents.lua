@@ -4021,7 +4021,12 @@ M._checkpointHit = function(idx, pos, progressOverride)
     local at = progressOverride
     if at == nil then at = racePath.lastAt end
     if at ~= nil and meta.routeDist then
-        if math.abs(at - meta.routeDist) > 60 then return false end
+        -- Route progress is refreshed every 0.5 s, so at ring speeds (and
+        -- with frame hitches) it can lag behind the checkpoint plane. Keep a
+        -- tighter window on linears and a wider one on rings, where the
+        -- radius+direction check already prevents taking another branch.
+        local tol = M._ringActive and 120 or 60
+        if math.abs(at - meta.routeDist) > tol then return false end
     end
     return true
 end
@@ -6819,11 +6824,18 @@ function M.ke_track(raw)
         parsed.track_id = incoming.track_id
         parsed.canonical = canonical
         M._track.ready = parsed
+        if parsed.format == "ring" and not raceActive
+            and M._preparedRaceId == rid and M._applyLiveRingTrack
+            and M._applyLiveRingTrack(parsed) then
+            M._track.ready = nil
+            M._track.active = parsed
+            M._track.submitDoneRaceId = rid
+        end
         return
     end
 end
 
-M._trackValidateForPrepare = function(track, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius)
+M._trackValidateForPrepare = function(track, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius, posTol)
     if not track then return false end
     if track.algo ~= "ke-route-v1" then return false end
     local mapped = (track.format == "heat_final") and "heatfinal" or track.format
@@ -6833,12 +6845,13 @@ M._trackValidateForPrepare = function(track, fmtKey, fx, fy, fz, sx, sy, sz, has
     end
     local curMap = M._trackMapPath()
     if not curMap or curMap ~= track.map_path then return false end
+    local tol = tonumber(posTol) or 2.0
     local dx, dy, dz = track.finish.x - fx, track.finish.y - fy, track.finish.z - fz
-    if math.sqrt(dx * dx + dy * dy + dz * dz) > 2.0 then return false end
+    if math.sqrt(dx * dx + dy * dy + dz * dz) > tol then return false end
     if math.abs((tonumber(radius) or 15) - track.radius) > 1.0 then return false end
     if not hasStart then return false end
     local ex, ey, ez = track.start.x - sx, track.start.y - sy, track.start.z - sz
-    if math.sqrt(ex * ex + ey * ey + ez * ez) > 2.0 then return false end
+    if math.sqrt(ex * ex + ey * ey + ez * ez) > tol then return false end
     return true
 end
 
@@ -6908,6 +6921,56 @@ M._trackApply = function(track)
     end
     currentCpIdx = 1
     return route, total
+end
+
+-- Apply the server-authoritative ring route while the countdown is running.
+-- Fresh ring races may build different local loops around the same finish;
+-- the first submitted track is broadcast to everyone and replaces the local
+-- geometry/checkpoints before GO.
+M._applyLiveRingTrack = function(track)
+    if not track or track.format ~= "ring" then return false end
+    if raceActive or not finishPos then return false end
+    if type(track.finish) ~= "table" or type(track.start) ~= "table" then return false end
+    local expected = M._preparedFinish
+    local ex = expected and expected.x or finishPos.x
+    local ey = expected and expected.y or finishPos.y
+    local ez = expected and expected.z or finishPos.z
+    local er = expected and expected.radius or finishRadius
+    if not M._trackValidateForPrepare(track, "ring", ex, ey, ez,
+        track.start.x, track.start.y, track.start.z, true, er, 120) then
+        return false
+    end
+    local route, total = M._trackApply(track)
+    if not route or not total or total <= 0 then return false end
+    finishPos = vec3(track.finish.x, track.finish.y, track.finish.z)
+    finishRadius = tonumber(track.radius) or finishRadius
+    local sp = vec3(track.start.x, track.start.y, track.start.z)
+    racePath.route = route
+    racePath.len = total
+    racePath.startPos = sp
+    racePath.finishLockedAt = 0
+    racePath.lastAt = 0
+    racePath.lastPos = vec3(sp.x, sp.y, sp.z)
+    racePath.startAt = nil
+    M._routeIdx = 2
+    M._routeOffset = nil
+    checkpointsEnabled = true
+    if #checkpoints == 0 then M._generateRingCheckpoints(route, total) end
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_cp_total", tostring(#checkpoints))
+    end
+    M._setFinishNormal(route, finishPos)
+    local startDir = routeForwardDirection(sp, finishPos, route, 0, 1)
+    if pendingTeleport then
+        pendingTeleport.pos = vec3(finishPos.x, finishPos.y, finishPos.z)
+        pendingTeleport.routeDir = startDir
+        pendingTeleport.gridOpts = racePath.grid
+        pendingTeleport.force = true
+        teleportTimer = 0.4
+        teleportElapsed = 0
+    end
+    updateActiveGpsTarget()
+    return true
 end
 
 M._trackMakeSubmit = function(raceId, fmtKey, route, routeLen, sp, finishPos, finishRadius)
@@ -7121,6 +7184,7 @@ local function onPrepare(rawData)
     local fy = tonumber(parts[6]) or 0
     local fz = tonumber(parts[7]) or 0
     local radius = tonumber(parts[8]) or 15
+    M._preparedFinish = { x = fx, y = fy, z = fz, radius = radius }
     local mode = parts[10] or "race"
 
     local hasStart = (parts[11] == "1")
@@ -7557,6 +7621,7 @@ local function onPrepare(rawData)
         if not cachedOk and fmtKey ~= "duel" then
             M._trackMaybeSubmit(fmtKey, route, routeLen, sp, finishPos, finishRadius)
         end
+        M._preparedRaceId = (M._track and M._track.race_id) or nil
         updateActiveGpsTarget()
         preStartFreeze = true
         setVehicleFreeze(true)

@@ -240,6 +240,7 @@ local function resetAll()
   M._barrierPtsCache = nil
   M._cpMeta = {}
   M._ringActive = false
+  M._preparedRaceId = nil
   M._pickupDecks = nil
   clearCounts()
 end
@@ -967,6 +968,50 @@ report("race_track_cleared_on_stop",
   M._raceTrackLabel == "" and stoppedTrack ~= nil and stoppedTrack.name == "",
   tostring(M._raceTrackLabel) .. "/" .. tostring(stoppedTrack and stoppedTrack.name))
 M.ke_race_track("")
+
+-- ---------------------------------------------------------------------------
+-- 9b. Fresh ring broadcast: apply the authoritative track during countdown.
+-- ---------------------------------------------------------------------------
+resetAll()
+mapData.nodes = {}
+local liveLoop = {
+  { -50, 0 }, { 0, 0 }, { 50, 0 }, { 100, 0 }, { 150, 0 },
+  { 150, 50 }, { 150, 100 }, { 150, 150 }, { 150, 200 },
+  { 100, 200 }, { 50, 200 }, { 0, 200 }, { -50, 200 },
+  { -50, 150 }, { -50, 100 }, { -50, 50 },
+}
+for i, p in ipairs(liveLoop) do addNode(i, p[1], p[2], 0, 4.0) end
+for i = 1, #liveLoop do
+  local j = (i % #liveLoop) + 1
+  link(i, j, 1.0); link(j, i, 1.0)
+end
+M.ke_race_format("ring")
+send_none("race-live", "ring", "asphalt")
+local okLive, errLive = doPrepare("ring", 0, 0, 0, 0, 0, 0, { checkpoints = 1, ringLaps = 2 })
+local localLen = M._racePath.len or 0
+sent = {}
+send_track("race-live", 0, "ring", "asphalt", ringText, { chunkSize = 25 })
+local liveMeta = M._cpMeta or {}
+local liveOk = okLive and math.abs(localLen - 800) < 2
+  and math.abs((M._racePath.len or 0) - 1000) < 1
+  and #liveMeta == 3
+  and math.abs(liveMeta[1].pos.x - 250) < 0.1
+  and math.abs(liveMeta[2].pos.y - 250) < 0.1
+  and M._track.active ~= nil and M._track.ready == nil
+  and M._track.submitDoneRaceId == "race-live"
+  and countSent("ke_cp_total") >= 1
+report("ring_broadcast_applies_authoritative_route", liveOk,
+  string.format("err=%s localLen=%.1f liveLen=%.1f meta=%d", tostring(errLive),
+    localLen, M._racePath.len or -1, #liveMeta))
+-- The grid must follow the authoritative loop tail (not the old local one).
+vehicle = makeVehicle(0, -5, 0, 0, 0, 0)
+M.onUpdate(0.5)
+report("ring_broadcast_reteleports_grid",
+  lastSafeTeleport ~= nil and math.abs(lastSafeTeleport.pos.y - 5.5) < 0.6
+    and math.abs(lastSafeTeleport.pos.x) <= 2.6,
+  string.format("pos=%s,%s", lastSafeTeleport and lastSafeTeleport.pos.x or -1,
+    lastSafeTeleport and lastSafeTeleport.pos.y or -1))
+M._trackReset()
 
 -- ---------------------------------------------------------------------------
 -- 10. Handler surface.

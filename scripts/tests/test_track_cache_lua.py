@@ -126,6 +126,8 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'start_track_does_not_stick_next_race',
             'start_track_select_by_id_filters',
             'start_track_works_in_generate_mode',
+            'ring_submit_broadcasts_shared_track',
+            'ring_second_submit_no_rebroadcast',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
@@ -212,6 +214,8 @@ class TrackCacheClientHarnessTests(unittest.TestCase):
             'race_track_in_standings',
             'race_track_in_intro',
             'race_track_cleared_on_stop',
+            'ring_broadcast_applies_authoritative_route',
+            'ring_broadcast_reteleports_grid',
             'ke_track_handler_available',
         ):
             self.assertIn('PASS ' + name, self.text)

@@ -2350,6 +2350,7 @@ function KE_TRACK.beginRace(opts)
     local raceId = tostring(state.race_id or "")
     state.track_assemblies = {}
     state.track_submit_done = {}
+    state.ring_track_broadcast = nil
     if opts.stage == "final" then
         local rec = state.current_track
         state.pending_library_track = nil
@@ -2378,6 +2379,7 @@ function KE_TRACK.clearRace()
     state.pending_library_track = nil
     state.track_assemblies = {}
     state.track_submit_done = {}
+    state.ring_track_broadcast = nil
 end
 
 function KE_TRACK.sendRecord(playerID, record, raceId)
@@ -2564,10 +2566,19 @@ function KE_TRACK.onSubmit(playerID, data)
         local record = KE_TRACK.makeRecord(recordParsed, outText, 0, "submit", raceId)
         if record then
             local cur = state.current_track
-            if cur and cur.race_id == raceId and cur.source == "library" then
+            local sharedLibrary = cur and cur.race_id == raceId and cur.source == "library"
+            if sharedLibrary then
                 -- Library track stays the shared geometry for late joiners/final.
             else
                 state.current_track = record
+            end
+            -- Ring routes can differ between locally built clients even with
+            -- the same finish point. The first submitted ring track becomes
+            -- the authoritative route for everyone during the countdown.
+            if fmt == "ring" and state.phase == "countdown" and not sharedLibrary
+                and not state.ring_track_broadcast then
+                state.ring_track_broadcast = raceId
+                KE_TRACK.sendRecord(-1, record, raceId)
             end
         end
         return
