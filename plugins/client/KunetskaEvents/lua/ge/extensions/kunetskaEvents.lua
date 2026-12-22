@@ -7495,6 +7495,14 @@ local function onPrepare(rawData)
             end
         end
         M._routeIdx = 2
+        if ringMode then
+            -- The grid sits behind the start line on the closing segment of
+            -- the loop. Anchor route matching at the start (distance 0) so the
+            -- first update cannot latch onto the end of the route and skip the
+            -- first checkpoints on a compact loop.
+            racePath.lastAt = 0
+            racePath.lastPos = vec3(sp.x, sp.y, sp.z)
+        end
         racePath.grid = M._gridOptions(model, chosenCfg, M._raceFormatKey == "drag",
             be and be:getPlayerVehicle(0), nearestRoadHalfWidth(sp))
         local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
@@ -7625,6 +7633,14 @@ local function onCountdown(val)
         nextDebuffDistance = 1000 + math.random(0, 400)
         updateActiveGpsTarget()
         if M._ringActive then
+            -- Re-anchor ring progress at the start line on GO. The grid is
+            -- behind the line on the closing segment, and the next segment
+            -- must be the outgoing first leg of the lap.
+            racePath.lastAt = 0
+            local startP = racePath.startPos
+                or (racePath.route and racePath.route[1] and racePath.route[1].pos)
+            racePath.lastPos = startP and vec3(startP.x, startP.y, startP.z) or nil
+            M._routeIdx = 2
             local ringTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
             local ringLapNow = math.max(1, math.min(ringTotal, math.floor(tonumber(M._ringLap) or 1)))
             M._ringLapStart = os.clock()

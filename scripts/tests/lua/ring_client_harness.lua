@@ -164,12 +164,12 @@ local function buildSquareMap()
   end
 end
 
-local function prepareRing(laps)
+local function prepareRing(laps, fx, fy, fz)
   local fields = {
     "covet", "base", "1", "Covet",
-    "0", "0", "0", "15",
+    string.format("%.2f", fx or 0), string.format("%.2f", fy or 0), string.format("%.2f", fz or 0), "15",
     "0", "race", "1",
-    "0", "0", "0", "0", "1",
+    string.format("%.2f", fx or 0), string.format("%.2f", fy or 0), string.format("%.2f", fz or 0), "0", "1",
     "0", "1", "off", "off", "0", "1", "disq", "10", "1",
   }
   if laps ~= nil then fields[#fields + 1] = tostring(laps) end
@@ -178,7 +178,7 @@ local function prepareRing(laps)
   toasts = {}
   messages = {}
   lastSafeTeleport = nil
-  vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
+  vehicle = makeVehicle(fx or 0, fy or 0, fz or 0, 0, 0, 0)
   local ok, err = pcall(M.ke_prepare, table.concat(fields, "|"))
   return ok, err
 end
@@ -314,6 +314,58 @@ local function monotonicCheck()
 end
 local monoOk, monoDetail = monotonicCheck()
 report("ring_distance_monotonic_across_laps", monoOk, monoDetail)
+
+do
+  -- Compact circuit: the grid sits behind the finish line on the closing
+  -- segment, and the parallel sides are only 100 m apart. Route matching must
+  -- start at distance 0 (not latch onto the end of the loop), otherwise the
+  -- first checkpoints get rejected by the route-progress window.
+  mapData.nodes = {}
+  local pts = {}
+  for x = 0, 100, 25 do pts[#pts + 1] = { x, 0 } end
+  for y = 25, 300, 25 do pts[#pts + 1] = { 100, y } end
+  for x = 75, 0, -25 do pts[#pts + 1] = { x, 300 } end
+  for y = 275, 25, -25 do pts[#pts + 1] = { 0, y } end
+  for i, p in ipairs(pts) do addNode(i, p[1], p[2], 0) end
+  for i = 1, #pts do
+    local j = (i % #pts) + 1
+    link(i, j, 1.0)
+    link(j, i, 1.0)
+  end
+  local cpOk, cpErr = prepareRing(2, 50, 0, 0)
+  local route = M._racePath and M._racePath.route or nil
+  local startPos = route and route[1] and route[1].pos or nil
+  local nextPos = route and route[2] and route[2].pos or nil
+  local dir = nil
+  if startPos and nextPos then
+    dir = vec(nextPos.x - startPos.x, nextPos.y - startPos.y, 0)
+    if dir:length() > 0.01 then dir:normalize() end
+  end
+  local gridPos = nil
+  if startPos and dir then
+    local lateral, back = M._gridSlot(0, M._racePath.grid or {})
+    gridPos = M._gridPoint(startPos, dir, lateral, back)
+  end
+  sent = {}
+  toasts = {}
+  messages = {}
+  M.ke_countdown("GO")
+  local gridFramesOk = gridPos ~= nil
+  if gridPos then
+    for _ = 1, 12 do
+      vehicle = makeVehicle(gridPos.x, gridPos.y, gridPos.z, 0, 0, 0)
+      M.onUpdate(0.05)
+    end
+  end
+  local driveOk = route ~= nil
+  if route then driveLoop(route, 4) end
+  local cpSent = countSent("ke_cp")
+  local lapSent = countSent("ke_lap")
+  report("ring_compact_loop_checkpoints_from_grid",
+    cpOk and gridFramesOk and driveOk and cpTotal ~= nil and cpSent == cpTotal and lapSent == 1,
+    tostring(cpErr) .. string.format(" grid=%s cp=%d/%s lap=%d", tostring(gridFramesOk), cpSent,
+      tostring(cpTotal), lapSent))
+end
 
 -- 5. ring_laps parsing from parts[26]: valid 3/5, clamp 2..5.
 prepareRing(3)
