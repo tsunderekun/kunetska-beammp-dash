@@ -316,7 +316,7 @@ stop_race()
 -- 4. Derby: a ghosted player neither scores ram points nor can be rammed for
 -- points during the 5 s recovery window; after expiry the hit scores.
 setup("derby", false, { 0, 1 }, "repair_mode=disq\n")
-ke_onChatMessage(0, players[0] or "Player0", "/derby")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
 local derbyOk = to_racing(40)
 advance(10)
 vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }

@@ -303,8 +303,8 @@ report("dnf_dq_score_zero",
 -- ---------------------------------------------------------------------------
 -- 3. Derby keeps its damage + time - repair formula.
 -- ---------------------------------------------------------------------------
-setup({ race_format = "sprint" }, { 0, 1 })
-start_race_cmd("/derby")
+setup({ race_format = "derby" }, { 0, 1 })
+start_race_cmd("/race")
 local derbyStarted = to_racing()
 advance(10)
 vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 10, y = 0, z = 0 } }

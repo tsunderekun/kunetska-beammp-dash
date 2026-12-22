@@ -331,7 +331,7 @@ report("recover_works_in_drag_format",
 stop_race()
 
 setup("derby", false, { 0, 99 })
-ke_onChatMessage(0, players[0] or "Player0", "/derby")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
 local derbyOk = to_racing(40)
 advance(6)
 reset_logs()

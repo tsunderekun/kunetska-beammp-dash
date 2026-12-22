@@ -146,9 +146,8 @@ local function prepareRing(laps)
     "0", "0", "0", "15",
     "0", "race", "1",
     "0", "0", "0", "0", "1",
-    "0", "1", "off", "off", "0", "1", "disq", "10", "1",
+    "0", "1", "off", "off", "0", "1", "disq", "10", "1", tostring(laps or 3),
   }
-  if laps ~= nil then fields[#fields + 1] = tostring(laps) end
   M.ke_race_format("ring")
   vehicle = makeVehicle(0, 0, 0)
   M.ke_prepare(table.concat(fields, "|"))
@@ -160,7 +159,7 @@ local function prepareSprint()
     "0", "0", "0", "15",
     "0", "race", "1",
     "0", "0", "0", "0", "1",
-    "0", "1", "off", "off", "0", "1", "disq", "10", "1",
+    "0", "1", "off", "off", "0", "1", "disq", "10", "1", "3",
   }
   M.ke_race_format("sprint")
   vehicle = makeVehicle(0, 0, 0)

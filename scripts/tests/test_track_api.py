@@ -322,7 +322,7 @@ class TrackIngestAndProjectionTests(TrackApiBase):
             '/api/events/tracks?map=all&format=rally').get_json()
         self.assertEqual([], by_format['tracks'])
         self.assertEqual(400, self.client.get(
-            '/api/events/tracks?format=figure8').status_code)
+            '/api/events/tracks?format=derby').status_code)
         self.assertEqual(400, self.client.get(
             '/api/events/tracks?surface=lava').status_code)
         self.assertEqual(400, self.client.get(
@@ -393,7 +393,7 @@ class TrackIngestAndProjectionTests(TrackApiBase):
 
     def test_projection_limit_keeps_favorites_and_manual(self):
         self.login('operator1')
-        self.set_pool(tracks_mode='prefer_library', tracks_max=10,
+        self.set_pool(tracks_mode='library', tracks_max=10,
                       tracks_dedupe=True)
         ids = []
         for index in range(12):
@@ -514,7 +514,7 @@ class TrackIngestAndProjectionTests(TrackApiBase):
 
     def test_generate_mode_ignores_pending_and_library_always_dedupes(self):
         self.login('operator1')
-        self.set_pool(tracks_mode='off', tracks_max=500, tracks_dedupe=False)
+        self.set_pool(tracks_mode='generate', tracks_max=500, tracks_dedupe=False)
         payload = self.client.get('/api/events/tracks').get_json()
         self.assertEqual('generate', payload['mode'])
         self.assertEqual(100, payload['max'])
@@ -529,8 +529,8 @@ class TrackIngestAndProjectionTests(TrackApiBase):
         self.assertEqual(1, body['ignored'])
         self.assertFalse(os.path.exists(path))
         self.assertEqual([], self.db_rows())
-        # Legacy library modes map to library and ingest normally.
-        self.set_pool(tracks_mode='collect', tracks_max=25, tracks_dedupe=False)
+        # Old mode names fall back to library and ingest normally.
+        self.set_pool(tracks_mode='off', tracks_max=25, tracks_dedupe=False)
         payload = self.client.get('/api/events/tracks').get_json()
         self.assertEqual('library', payload['mode'])
         self.write_pending('r2.trk', make_track(
@@ -693,16 +693,13 @@ class TrackPoolConfigTests(TrackApiBase):
         self.assertEqual('library', cfg['tracks_mode'])
         self.assertEqual(25, cfg['tracks_max'])
         self.assertIs(True, cfg['tracks_dedupe'])
-        # Legacy modes map to the two new values; dedupe is always on.
-        for legacy, expected in (('prefer_library', 'library'),
-                                 ('collect', 'library'),
-                                 ('random', 'library'),
-                                 ('off', 'generate')):
+        # Old modes fall back to library; dedupe is always on.
+        for legacy in ('prefer_library', 'collect', 'random', 'off'):
             with self.subTest(legacy=legacy):
                 self.set_pool(tracks_mode=legacy, tracks_max=25,
                               tracks_dedupe=False)
                 cfg, _ = dashboard._build_events_pool_config([])
-                self.assertEqual(expected, cfg['tracks_mode'])
+                self.assertEqual('library', cfg['tracks_mode'])
                 self.assertEqual(25, cfg['tracks_max'])
                 self.assertIs(True, cfg['tracks_dedupe'])
         # Old limits > 100 clamp to 100; 25/100 stay; missing uses 25.
@@ -732,10 +729,10 @@ class TrackPoolConfigTests(TrackApiBase):
         })
         with open(self.settings, encoding='utf-8') as handle:
             lines = handle.read().splitlines()
-        self.assertIn('tracks_mode=generate', lines)
+        self.assertIn('tracks_mode=library', lines)
         self.assertIn('tracks_max=100', lines)
         self.assertIn('tracks_dedupe=1', lines)
-        self.assertEqual('generate', dashboard._sanitize_tracks_mode(' OFF '))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode(' OFF '))
         self.assertEqual('library', dashboard._sanitize_tracks_mode(' collect '))
         self.assertEqual('library', dashboard._sanitize_tracks_mode('prefer_library'))
         self.assertEqual('generate', dashboard._sanitize_tracks_mode('generate'))

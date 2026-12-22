@@ -1,6 +1,6 @@
 -- Final-Lua server harness: single-use powerup claim tokens protect
 -- ke_powerup, all server sphere effects work with a valid token, and
--- ke_prepare carries the exact repair mode as an optional 23rd field.
+-- ke_prepare carries the exact repair mode in the required 23rd field.
 -- Run from a temporary directory with Resources/Server/KunetskaEvents/
 -- {main.lua,admins.txt,finish_point.txt,active_pool.txt,settings.txt} and a
 -- writable runtime/ directory.
@@ -453,7 +453,7 @@ stop_race()
 -- 4. Derby-mode effects work with a valid token: derby_time, derby_rage
 -- (x1.5 ram score), derby_repair (free repair), derby_armor, shield block.
 -- ---------------------------------------------------------------------------
-local derbyStarted = start_race({ 0, 1 }, { format = "derby", powerup_mode = "arcade" }, "/derby")
+local derbyStarted = start_race({ 0, 1 }, { format = "derby", powerup_mode = "arcade" }, "/race")
 vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
 vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
 advance(13)
@@ -511,7 +511,7 @@ report("shield_token_blocks_derby_hit",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 5. ke_prepare carries repair_mode as optional field 23 for every mode.
+-- 5. ke_prepare carries repair_mode in field 23 and the full 26-field payload.
 -- ---------------------------------------------------------------------------
 local repairModes = { "allow", "penalty", "freeze5", "checkpoint", "disq" }
 local repairPayloadOk, repairFail = true, ""
@@ -523,7 +523,7 @@ for _, mode in ipairs(repairModes) do
     parts[#parts + 1] = token
   end
   local wantFlag = (mode == "allow") and "1" or "0"
-  if not started or #parts < 23 or parts[23] ~= mode or parts[9] ~= wantFlag then
+  if not started or #parts < 26 or parts[23] ~= mode or parts[9] ~= wantFlag then
     repairPayloadOk = false
     repairFail = string.format("mode=%s started=%s parts=%d f9=%s f23=%s raw=%s",
       tostring(mode), tostring(started), #parts, tostring(parts[9]),

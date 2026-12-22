@@ -5814,7 +5814,7 @@
           toast('Карта успешно установлена!', 'success');
         }
         if (d.finish_cleared) {
-          toast('Точка финиша сброшена: она была с прежней карты. Поставь новую — /randomfinish или /setfinish.', 'warning');
+          toast('Точка финиша сброшена: она была с прежней карты. Сервер выберет новую автоматически.', 'warning');
         }
         fetchMaps();
         setTimeout(updateStatus, 1500);
@@ -8150,9 +8150,8 @@
         el.value = text;
       };
       const repairMode = d.repair_mode || (d.allow_repair ? 'allow' : 'disq');
-      const raceFormats = ['sprint', 'drag', 'rally', 'ring', 'heat_final'];
-      // Older persisted values (for example figure8) are not exposed as
-      // choices and fall back to the safe default in the form.
+      const raceFormats = ['sprint', 'drag', 'rally', 'ring', 'derby', 'heat_final'];
+      // Unknown persisted values fall back to sprint in the form.
       setValue('ev-race-format', raceFormats.includes(d.race_format) ? d.race_format : 'sprint');
       const ringLapsRaw = Number(d.ring_laps);
       const ringLaps = Number.isInteger(ringLapsRaw) && ringLapsRaw >= 2 && ringLapsRaw <= 5 ? ringLapsRaw : 3;
@@ -8199,7 +8198,7 @@
       if (d.tracks_mode !== undefined) {
         const trackMode = ['library', 'generate'].includes(d.tracks_mode)
           ? d.tracks_mode
-          : (d.tracks_mode === 'off' ? 'generate' : 'library');
+          : 'library';
         setValue('ev-tracks-mode', trackMode);
       }
       if (d.tracks_max !== undefined) {

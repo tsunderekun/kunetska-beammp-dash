@@ -12,7 +12,7 @@ The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. 
 
 - [x] **Own time sync instead of ChronosMP.** Server clock with `base_todo/base_epoch/day_length/frozen`, freeze/unfreeze, day length 900/1800/7200/86400, sync on join and map change, persistence. The client sets the time, `play` and `dayLength`. ChronosMP is removed from the core.
 - [x] **SQLite + profiles + seasons + history.** Race history, PB, player profiles, season tables and incidents in the dashboard. There is no separate public site yet.
-- [x] **Race formats.** `sprint`, `rally`, `ring`, `drag`, `derby` and `heat_final` (heat + final) work. `figure8` is excluded from the backlog.
+- [x] **Race formats.** `sprint`, `rally`, `ring`, `drag`, `derby` and `heat_final` (heat + final) work.
 - [x] **Incident log.** Contact, reset, DQ and cut are written to NDJSON and SQLite. Cut is based on a client signal on a finish attempt without checkpoints, once per race.
 - [x] **Mod manifest.** SHA-256, size, version, status and total volume. No third-party mod manager.
 - [x] **Backups, restore, cron, RBAC, audit.** Backups are verified, restore copies through a temporary directory, restart/backup schedules, roles `admin`/`operator`/`viewer`.
@@ -65,7 +65,6 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - **Auto `.rpl`.** The `core_replay` API in MP is not verified; postponed.
 - **Gating `admin`.** Turning off RBAC/audit gives lockout and lost traces. Only subfeatures as separate capabilities.
 - **Gating `hud` before capability split.** Right now it is leaderboard + music + result + proposal + boost in one app; turning it off removes everything.
-- **Figure 8.** Removed from the backlog: the server does not know the map geometry, and manual checkpoints for a single format are not worth it. Old `figure8` values safely fall back to a normal race.
 
 ## UI dashboard
 

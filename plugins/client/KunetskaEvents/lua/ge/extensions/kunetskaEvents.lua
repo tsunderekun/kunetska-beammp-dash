@@ -6989,7 +6989,7 @@ M._trackMaybeSubmit = function(fmtKey, route, routeLen, sp, finishPos, finishRad
     local raceId = M._track.race_id
     if type(raceId) ~= "string" or not raceId:match("^[%w_%.%-]+$") then return end
     if M._track.submitDoneRaceId == raceId then return end
-    if not fmtKey or fmtKey == "" or fmtKey == "derby" or fmtKey == "figure8" then return end
+    if not fmtKey or fmtKey == "" or fmtKey == "derby" then return end
     local text, lines = M._trackMakeSubmit(raceId, fmtKey, route, routeLen, sp, finishPos, finishRadius)
     if not text then return end
     if M._trackSendSubmit(raceId, text, lines) then
@@ -7004,7 +7004,7 @@ local function onPrepare(rawData)
         parts[#parts + 1] = token
     end
     local model = parts[1]
-    if not model or model == "" or #parts < 10 then return end
+    if not model or model == "" or #parts < 26 then return end
     -- Duels never use the cached track library: drop any previous race context
     -- and build the short straight route locally from the prepare payload.
     if M._raceFormatKey == "duel" then
@@ -7030,7 +7030,6 @@ local function onPrepare(rawData)
     local fy = tonumber(parts[6]) or 0
     local fz = tonumber(parts[7]) or 0
     local radius = tonumber(parts[8]) or 15
-    local allowRepair = (parts[9] == "1")
     local mode = parts[10] or "race"
 
     local hasStart = (parts[11] == "1")
@@ -7049,17 +7048,16 @@ local function onPrepare(rawData)
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
     checkpointsEnabled = (parts[22] == "1")
-    -- Optional parts[24]/[25] carry the auto-DNF delay and whether a complete
-    -- mechanical breakdown makes the next repair free. Older payloads omit
-    -- them and keep the defaults: 10 s delay, free repair enabled.
-    local rawAutoDnf = tostring(parts[24] or ""):lower()
+    -- Required parts[24]/[25] carry the auto-DNF delay and whether a complete
+    -- mechanical breakdown makes the next repair free.
+    local rawAutoDnf = tostring(parts[24]):lower()
     if rawAutoDnf ~= "0" and rawAutoDnf ~= "5" and rawAutoDnf ~= "10"
         and rawAutoDnf ~= "15" and rawAutoDnf ~= "off" then
         rawAutoDnf = "10"
     end
     M._autoDnfDelay = rawAutoDnf
     M._freeMechRepair = (parts[25] ~= "0")
-    -- Optional parts[26]: total laps for the ring format (2..5, default 3).
+    -- Required part 26: total laps for the ring format (2..5).
     local ringLapsRaw = tonumber(parts[26])
     local ringLaps = ringLapsRaw and math.max(2, math.min(5, math.floor(ringLapsRaw))) or 3
     local ringMode = (M._raceFormatKey == "ring")
@@ -7447,10 +7445,9 @@ local function onPrepare(rawData)
             clearPowerups()
         end
         playEventSound("prepare")
-        -- Optional parts[23] carries the exact repair mode (allow|penalty|
-        -- freeze5|checkpoint|disq); older servers omit it, so fall back to
-        -- the allowRepair flag as before.
-        local repairMode = parts[23] or ""
+        -- Required part 23: exact repair mode (allow|penalty|freeze5|
+        -- checkpoint|disq).
+        local repairMode = parts[23]
         local repTxt
         if repairMode == "allow" then
             repTxt = L("Ремонт разрешён", "Repairs allowed")
@@ -7460,10 +7457,8 @@ local function onPrepare(rawData)
             repTxt = L("Ремонт разрешён, но заморозит на 5 сек", "Repairs allowed, but will freeze you for 5 sec")
         elseif repairMode == "checkpoint" then
             repTxt = L("Ремонт вернёт на последний чекпоинт", "Repairs will return you to the last checkpoint")
-        elseif repairMode == "disq" then
-            repTxt = L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
         else
-            repTxt = allowRepair and L("Ремонт разрешён", "Repairs allowed") or L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
+            repTxt = L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
         end
         if ringMode then
             showMsg(L("Кольцо! Кругов: ", "Ring! Laps: ") .. tostring(ringLaps) .. " | " .. repTxt, 5)
@@ -7599,21 +7594,6 @@ local function onPenalty(reason)
     playEventSound("penalty")
     showToast(L("ШТРАФ!", "PENALTY!"), tostring(reason or L("Столкновение с игроком!", "Collision with a player!")), "warning", 5)
 end
-
-local function onReqPos()
-    local veh = be and be:getPlayerVehicle(0)
-    if not veh then
-        showMsg(L("Сядь в машину, чтобы поставить финиш!", "Get in a car to place the finish!"), 4)
-        return
-    end
-    local pos = veh:getPosition()
-    if pos and TriggerServerEvent then
-        -- Keep the "вручную" token: the server uses it to tell a manual finish
-        -- from a random pick, so this label is protocol, not UI copy.
-        TriggerServerEvent("ke_send_pos", string.format("%.2f|%.2f|%.2f|вручную", pos.x, pos.y, pos.z))
-    end
-end
-
 
 -- ================= TELEMETRY & CRASH KILL-FEED =================
 local telTimer = 0
@@ -9050,6 +9030,7 @@ M.ke_use_boost = ke_use_boost
 -- Protocol: client -> ke_propose_race|format (or empty for random),
 -- ke_vote_race|1 / ke_vote_race|0.
 -- Inbound ke_race_proposal: "show|proposer|seconds|yes|no|format" or "hide"/"0".
+-- The six-field show payload is required; shorter or invalid payloads are hidden.
 M._PROPOSAL_FORMATS = {
     random = true,
     sprint = true,
@@ -9093,13 +9074,16 @@ function M.onRaceProposal(raw)
         for token in (text .. "|"):gmatch("([^|]*)|") do
             parts[#parts + 1] = token
         end
-        if (parts[1] or "") == "show" then
-            show = true
-            proposer = tostring(parts[2] or "")
-            seconds = tonumber(parts[3]) or 0
-            yes = tonumber(parts[4]) or 0
-            no = tonumber(parts[5]) or 0
-            format = M._normalizeProposalFormat(parts[6]) or "random"
+        if (parts[1] or "") == "show" and #parts >= 6 then
+            local parsedFormat = M._normalizeProposalFormat(parts[6])
+            if parsedFormat then
+                show = true
+                proposer = tostring(parts[2] or "")
+                seconds = tonumber(parts[3]) or 0
+                yes = tonumber(parts[4]) or 0
+                no = tonumber(parts[5]) or 0
+                format = parsedFormat
+            end
         end
     end)
     if not ok then show = false end
@@ -9887,7 +9871,7 @@ function M.onClientEndMission()
 end
 
 -- ================= RACE FORMAT HUD =================
--- ke_race_format payload is one of sprint|heat_final|drag|rally|ring|derby|figure8.
+-- ke_race_format payload is one of sprint|heat_final|drag|rally|ring|derby.
 -- Unknown payloads clear the label instead of showing garbage.
 M.RACE_FORMAT_LABELS = {
     sprint = "СПРИНТ",
@@ -9896,7 +9880,6 @@ M.RACE_FORMAT_LABELS = {
     rally = "РАЛЛИ",
     ring = "КОЛЬЦО",
     derby = "ДЕРБИ",
-    figure8 = "ВОСЬМЁРКА",
 }
 M.RACE_FORMAT_LABELS_EN = {
     sprint = "SPRINT",
@@ -9905,14 +9888,13 @@ M.RACE_FORMAT_LABELS_EN = {
     rally = "RALLY",
     ring = "RING",
     derby = "DERBY",
-    figure8 = "FIGURE 8",
 }
 M._raceFormatKey = ""
 M._rallySurface = nil
 
 M._emitRaceFormat = function(raw)
     local text = tostring(raw or ""):lower():match("^([^|%s]*)") or ""
-    -- heat_final -> heatfinal, figure-8 -> figure8, sprint -> sprint
+    -- heat_final -> heatfinal, sprint -> sprint
     local key = text:gsub("[^%w]", "")
     local label = M.RACE_FORMAT_LABELS[key]
     local labelEn = M.RACE_FORMAT_LABELS_EN[key]
@@ -10242,7 +10224,6 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_stop", onStop)
         addSafeHandler("ke_disq", onDisq)
         addSafeHandler("ke_penalty", onPenalty)
-        addSafeHandler("ke_req_pos", onReqPos)
         addSafeHandler("ke_pick_random_finish", onPickRandomFinish)
         addSafeHandler("ke_pick_random_start", onPickRandomStart)
         addSafeHandler("ke_pick_drag", M.ke_pick_drag)
@@ -10303,7 +10284,6 @@ M.ke_countdown = onCountdown
 M.ke_stop = onStop
 M.ke_disq = onDisq
 M.ke_penalty = onPenalty
-M.ke_req_pos = onReqPos
 M.ke_pick_random_finish = onPickRandomFinish
 M.ke_pick_random_start = onPickRandomStart
 M.ke_standings = onStandings

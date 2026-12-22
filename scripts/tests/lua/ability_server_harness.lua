@@ -214,6 +214,8 @@ end
 
 local function start_derby(model, classLine, opts)
   ensure_idle()
+  opts = opts or {}
+  opts.format = "derby"
   write_settings(opts)
   write_pool(model .. "|Test Car|base\n")
   if classLine == false then
@@ -222,7 +224,7 @@ local function start_derby(model, classLine, opts)
     write_classes(classLine)
   end
   reset()
-  ke_onChatMessage(0, players[0] or "Player0", "/derby")
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
   run_ticks(8)
   return state_phase() == "racing"
 end

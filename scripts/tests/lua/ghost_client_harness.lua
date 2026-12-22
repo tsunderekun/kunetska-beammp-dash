@@ -238,7 +238,7 @@ local function prepareRace(mode, repairMode)
   local payload = table.concat({
     "covet", "base", "1", "Covet", "0", "1000", "0", "15", "1",
     mode or "race", "1", "0", "0", "0", "0", "1", "0", "1",
-    "penalty", "off", "0", "1", repairMode or "allow",
+    "penalty", "off", "0", "1", repairMode or "allow", "10", "1", "3",
   }, "|")
   local ok, err = pcall(M.ke_prepare, payload)
   return ok, err
@@ -380,7 +380,7 @@ M.onClientEndMission()
 local endCleared = ghostState[100] == false and ghostState[200] == false
   and next(M._ghostApplied) == nil
 local newPrep = ghostActiveViaGo()
-M.ke_prepare("covet|base|1|Covet|0|1000|0|15|1|race|1|0|0|0|0|1|0|1|penalty|off|0|1|allow")
+M.ke_prepare("covet|base|1|Covet|0|1000|0|15|1|race|1|0|0|0|0|1|0|1|penalty|off|0|1|allow|10|1|3")
 local newPrepCleared = ghostState[100] == false and ghostState[200] == false
   and next(M._ghostApplied) == nil
 report("stop_disq_endmission_prepare_clear_ghost",

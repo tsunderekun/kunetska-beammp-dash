@@ -3963,12 +3963,6 @@ EVENTS_LANGUAGES = ('ru', 'en')
 EVENTS_LANGUAGE_DEFAULT = 'en'
 EVENTS_TRACKS_MODES = ('library', 'generate')
 EVENTS_TRACKS_MODE_DEFAULT = 'library'
-EVENTS_TRACKS_LEGACY_MODES = {
-    'prefer_library': 'library',
-    'collect': 'library',
-    'random': 'library',
-    'off': 'generate',
-}
 EVENTS_TRACKS_MAX_DEFAULT = 25
 EVENTS_TRACKS_MAX_RANGE = (10, 100)
 EVENTS_TRACKS_DEDUPE_DEFAULT = True
@@ -5050,13 +5044,11 @@ def _sanitize_winter_tires_mode(value):
 
 
 def _sanitize_tracks_mode(value):
-    """Track mode: ``library`` or ``generate``; legacy names map on read."""
+    """Track mode: ``library`` or ``generate``; anything else uses ``library``."""
     if isinstance(value, str):
         mode = value.strip().lower()
         if mode in EVENTS_TRACKS_MODES:
             return mode
-        if mode in EVENTS_TRACKS_LEGACY_MODES:
-            return EVENTS_TRACKS_LEGACY_MODES[mode]
     return EVENTS_TRACKS_MODE_DEFAULT
 
 
@@ -6687,68 +6679,14 @@ def api_events_action():
         mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
         if None in (mn, mx):
             return _events_bad_param_response('distance')
-        # The format travels before rs so existing 7-field commands keep rs
-        # last. Sprint omits the field and uses the configured format.
-        if race_format == 'sprint':
-            return _queue_events_command(
-                f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|1")
+        # The format always travels before rs.
         return _queue_events_command(
             f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{race_format}|1")
-
-    if action == 'start_derby':
-        # Legacy dashboard action: derby is now a race format; keep the action
-        # working for old clients and calendars.
-        cfg, mod_vehicles = load_events_pool_config()
-        write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if cfg['allow_repair'] else '0'
-        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
-        if rad is None:
-            return _events_bad_param_response('radius')
-        selection_error = queue_race_selection(data)
-        if selection_error:
-            return jsonify({'success': False, 'error': selection_error}), 409
-        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
-        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
-        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
-        if None in (mn, mx):
-            return _events_bad_param_response('distance')
-        return _queue_events_command(
-            f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|1")
 
     if action == 'roll_car':
         cfg, mod_vehicles = load_events_pool_config()
         write_active_pool_file(cfg, mod_vehicles)
         return _queue_events_command("ROLL_CAR")
-
-    if action == 'start_random_race':
-        cfg, mod_vehicles = load_events_pool_config()
-        write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if cfg['allow_repair'] else '0'
-        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
-        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
-        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
-        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
-        if None in (mn, mx, rad):
-            return _events_bad_param_response('distance or radius')
-        selection_error = queue_race_selection(data)
-        if selection_error:
-            return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|1")
-
-    if action == 'start_random_derby':
-        cfg, mod_vehicles = load_events_pool_config()
-        write_active_pool_file(cfg, mod_vehicles)
-        rep = '1' if cfg['allow_repair'] else '0'
-        mode = _choice_action_param(data, 'mode', 'auto', ('auto', 'road', 'poi'))
-        mn = _int_action_param(data, 'min_dist', 700, 10, 50000)
-        mx = _int_action_param(data, 'max_dist', 3200, 10, 50000)
-        rad = _int_action_param(data, 'radius', cfg['finish_radius'], 1, 1000)
-        if None in (mn, mx, rad):
-            return _events_bad_param_response('distance or radius')
-        selection_error = queue_race_selection(data)
-        if selection_error:
-            return jsonify({'success': False, 'error': selection_error}), 409
-        return _queue_events_command(f"START_RANDOM_DERBY|{rep}|{rad}|{mode}|{mn}|{mx}|1")
 
     if action == 'stop_race':
         return _queue_events_command("STOP_RACE")

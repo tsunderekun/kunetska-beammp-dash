@@ -26,7 +26,7 @@ A race event has an opt-in "Auto-start with 2+ players" flag (`auto_start`, off 
 
 ## Track cache
 
-The dashboard keeps a library of generated tracks in SQLite and publishes a projection into `runtime/` (`current_map.txt`, `tracks_index.txt`, `tracks/<id>.trk`). `tracks_mode` in settings.txt: `library` (default — the server takes a suitable enabled track for the current map/format/surface and sends it to clients with `ke_track` before `ke_prepare`; if none fits and the bucket limit is not reached it generates and fills the library via `ke_track_submit`) and `generate` (the library is not used, the client generates locally and writes nothing; repeats are avoided via recent generated points kept in session memory). Legacy values `prefer_library`/`collect`/`random` map to `library`, `off` maps to `generate`. The `tracks_max` limit (default 25, max 100) applies per bucket: format, and for rally separately for gravel and asphalt; favourites and manual tracks are never pushed out, extra ordinary tracks are hidden from the projection without being deleted from the DB. Deduplication (`tracks_dedupe=1`) is always enabled. When a library track is chosen the server writes `runtime/track_used.txt` so the dashboard updates `last_used_at`/`times_used`.
+The dashboard keeps a library of generated tracks in SQLite and publishes a projection into `runtime/` (`current_map.txt`, `tracks_index.txt`, `tracks/<id>.trk`). `tracks_mode` in settings.txt: `library` (default — the server takes a suitable enabled track for the current map/format/surface and sends it to clients with `ke_track` before `ke_prepare`; if none fits and the bucket limit is not reached it generates and fills the library via `ke_track_submit`) and `generate` (the library is not used, the client generates locally and writes nothing; repeats are avoided via recent generated points kept in session memory). An unknown or old `tracks_mode` value falls back to `library`. The `tracks_max` limit (default 25, max 100) applies per bucket: format, and for rally separately for gravel and asphalt; favourites and manual tracks are never pushed out, extra ordinary tracks are hidden from the projection without being deleted from the DB. Deduplication (`tracks_dedupe=1`) is always enabled. When a library track is chosen the server writes `runtime/track_used.txt` so the dashboard updates `last_used_at`/`times_used`.
 
 The server remembers the last 4 chosen ids and does not repeat them in `library` while other tracks exist (favorite does not override rotation; if all candidates are recent the oldest is picked once the bucket is full, while an unfilled bucket requests a new generation). In `library` generation/fallback the `avoid=` list for the finish/start pickers uses enabled library tracks plus recent accepted submits; in `generate` it uses only recent generated finish/start points kept in session memory. Both lists reset on a map context change.
 
@@ -45,7 +45,7 @@ The KE chat and client message language is chosen there too: English by default,
 - `derby` — a normal derby.
 - `heat_final` — a qualifying heat followed by a final for the fastest. Details below.
 
-`figure8` is excluded from the backlog: the server does not know the map geometry, and manual checkpoints for a single format are not worth it. It cannot be selected in the dashboard; old values safely fall back to a normal race.
+An unknown or old format value in the settings falls back to `sprint`.
 
 ### Heat + final
 
@@ -57,7 +57,7 @@ There is a 10-second break between stages with a countdown. Chat shows who advan
 
 The heat and the final (when it happens) are stored as two separate `heat_final` records. The stage is visible in the track label: "… · отбор" (heat) and "… · финал" (final), because the server labels are Russian. So the history table and notifications do not confuse the qualifier with the result. A player profile counts both stages as races; the event winner is the winner of the final record.
 
-The final reuses the heat car. The shared random start is always on, so finalists start from the same point. For a legacy launch without the shared start, the server remembers the participants' pre-heat positions and puts the finalists back there. If the server cannot provide positions and there is no shared start, the final is cancelled with a message and the heat result stands. Changing the format in the dashboard mid-event does not affect the running heat+final.
+The final reuses the heat car. The shared random start is always on, so finalists start from the same point. If there is no shared start, the server remembers the participants' pre-heat positions and puts the finalists back there. If the server cannot provide positions and there is no shared start, the final is cancelled with a message and the heat result stands. Changing the format in the dashboard mid-event does not affect the running heat+final.
 
 Season points are awarded for the final result or for a single race; the intermediate heat scores nothing. If fewer than two drivers finish and the heat stands as the result, points are awarded from the heat.
 
@@ -95,7 +95,7 @@ Data comes from `info_<config>.json`. If a car has no power data, the maximum fi
 
 ### Route and start
 
-There is no manual finish control in the dashboard: on every race or derby start the server requests a random finish on a straight road. If a launch starts without a saved point (fresh install, map change), the server picks a random finish first and then the shared random start; a ring starts at the picked finish, drag and rally pick their own road. The finish point survives a server restart; `/setfinish` and `/randomfinish` remain legacy commands for manual overrides.
+There is no manual finish control in the dashboard: on every race or derby start the server requests a random finish on a straight road. If a launch starts without a saved point (fresh install, map change), the server picks a random finish first and then the shared random start; a ring starts at the picked finish, drag and rally pick their own road. The finish point survives a server restart.
 
 A random start is placed 1–4 km from the finish. Cars line up in a 2×N grid (first row 5.5 m behind the line, row gap 8 m, 11.5 m for vehicles longer than 5.5 m, lateral ±2.2 m, ±2.5 m for drag; one column on a narrow road) and face the forward tangent of the first real route segment, not the finish. On a ring the rows follow the loop tail. A slot is checked against road segments: if it misses the road, the lateral offset is reduced or the row is shifted toward the line. A 3–30 second countdown runs before the start; its length is set in the dashboard.
 
@@ -238,7 +238,7 @@ Any player in the waiting state or after the finish can press "Propose race" in 
 
 The vote runs 20 seconds. The threshold is a majority of online players, but not fewer than two votes. A vote can be changed. If the threshold is reached, a race of the chosen type starts immediately (for random — as before, with a random finish and start). If time runs out and there are more "yes" than "no" votes, the race also starts; otherwise the proposal is cancelled.
 
-Drag and rally pick their own road: drag finds a straight with runoff, rally picks the surface and a stage. For sprint, derby, ring and heat the server requests a random finish; a ring starts at the finish line. The random finish (`/randomfinish`, race proposal) is chosen on the road graph on a straight section: POI labels such as a house or a yard are ignored, while junctions, dead ends and short curved driveways lose to a long straight. If no suitable road is found, the race is cancelled with a chat message.
+Drag and rally pick their own road: drag finds a straight with runoff, rally picks the surface and a stage. For sprint, derby, ring and heat the server requests a random finish; a ring starts at the finish line. The random finish (race proposal and auto start) is chosen on the road graph on a straight section: POI labels such as a house or a yard are ignored, while junctions, dead ends and short curved driveways lose to a long straight. If no suitable road is found, the race is cancelled with a chat message.
 
 No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race or duel the proposal is rejected.
 

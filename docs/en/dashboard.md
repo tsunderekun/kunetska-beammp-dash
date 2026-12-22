@@ -80,7 +80,7 @@ The scenario Start button applies its settings and queues the race through the s
 
 The rules set a reset limit: `0` disables the rule, `1–5` is the allowed count, the default is `2`. After exceeding it the player is disqualified. The rule is described in [contracts/fairness-reset.md](../contracts/fairness-reset.md).
 
-The same place enables a ready-check before the start: 30 seconds to confirm, players who are not ready are dropped. It is off by default so old clients do not block the race. Contract: [contracts/ready-check.md](../contracts/ready-check.md).
+The same place enables a ready-check before the start: 30 seconds to confirm, players who are not ready are dropped. It is off by default. Contract: [contracts/ready-check.md](../contracts/ready-check.md).
 
 The full description of modes, formats, rules and spheres is in [events.md](events.md).
 

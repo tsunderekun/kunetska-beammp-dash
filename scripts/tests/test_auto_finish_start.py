@@ -116,14 +116,13 @@ class AutoStartBackendActionTests(unittest.TestCase):
         response, queue = self.post({'action': 'start_race'})
         self.assertEqual(200, response.status_code, response.get_json())
         command = queue.call_args.args[0]
-        self.assertEqual('START_RANDOM_RACE|0|15|auto|700|3200|1', command)
+        self.assertEqual('START_RANDOM_RACE|0|15|auto|700|3200|sprint|1', command)
 
     def test_start_race_passes_derby_format(self):
         response, queue = self.post({'action': 'start_race'}, race_format='derby')
         self.assertEqual(200, response.status_code, response.get_json())
         command = queue.call_args.args[0]
-        self.assertTrue(command.startswith('START_RANDOM_RACE|0|15|auto|700|3200|'))
-        self.assertIn('|derby|1', command)
+        self.assertEqual('START_RANDOM_RACE|0|15|auto|700|3200|derby|1', command)
 
     def test_start_race_drag_and_rally_use_own_road_pickers(self):
         for race_format in ('drag', 'rally'):
@@ -132,19 +131,17 @@ class AutoStartBackendActionTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code, response.get_json())
                 self.assertEqual('START_RACE|0|15|1', queue.call_args.args[0])
 
-    def test_start_derby_legacy_action_without_finish(self):
-        response, queue = self.post({'action': 'start_derby'})
-        self.assertEqual(200, response.status_code, response.get_json())
-        self.assertEqual('START_RANDOM_DERBY|0|15|auto|700|3200|1', queue.call_args.args[0])
-
     def test_start_auto_forces_random_start(self):
         response, queue = self.post({'action': 'start_auto', 'random_start': False})
         self.assertEqual(200, response.status_code, response.get_json())
         self.assertEqual('START_AUTO|0|15|1', queue.call_args.args[0])
 
-    def test_manual_finish_actions_are_gone(self):
+    def test_legacy_actions_are_gone(self):
         for payload in ({'action': 'set_finish', 'x': 1, 'y': 2, 'z': 3},
-                        {'action': 'random_finish'}):
+                        {'action': 'random_finish'},
+                        {'action': 'start_derby'},
+                        {'action': 'start_random_derby'},
+                        {'action': 'start_random_race'}):
             with self.subTest(action=payload['action']):
                 response, queue = self.post(payload)
                 self.assertEqual(400, response.status_code)

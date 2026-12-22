@@ -206,11 +206,12 @@ local function prepareRace(repairMode, repairFlag)
   guiEvents = {}
   lastSafeTeleport = nil
   vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
-  -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints[|repairMode]
+  -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints|repairMode|autoDnf|freeMech|ringLaps
   local flag = repairFlag ~= nil and tostring(repairFlag) or "0"
+  local mode = repairMode
+  if mode == nil then mode = (flag == "1") and "allow" or "disq" end
   local payload = "covet|base|1|Covet|0|1000|0|15|" .. flag
-    .. "|race|1|0|0|0|0|1|0|1|penalty|off|0|0"
-  if repairMode ~= nil then payload = payload .. "|" .. tostring(repairMode) end
+    .. "|race|1|0|0|0|0|1|0|1|penalty|off|0|0|" .. tostring(mode) .. "|10|1|3"
   local ok, err = pcall(M.ke_prepare, payload)
   return ok, err
 end
@@ -459,8 +460,8 @@ report("mystery_token_cleared_on_stop",
 M._mysteryDraw, M._playMysterySound, M._markMysteryUsed =
   oldMysteryDraw, oldMysterySound, oldMysteryMark
 
--- 9. ke_prepare optional repair mode field (parts[23]) drives the message;
--- empty/older payloads fall back to the allowRepair flag.
+-- 9. ke_prepare requires the full 26-field payload; parts[23] drives the
+-- repair message, and a shorter payload is ignored.
 M.ke_language("ru")
 local function prepareMessage(repairMode, repairFlag)
   local ok, err = prepareRace(repairMode, repairFlag)
@@ -485,13 +486,13 @@ report("repair_message_checkpoint",
   msgCheckpoint:find("Ремонт вернёт на последний чекпоинт", 1, true) ~= nil,
   msgCheckpoint)
 local msgDisq = prepareMessage("disq", "0")
-local msgLegacyForbidden = prepareMessage(nil, "0")
-local msgLegacyAllowed = prepareMessage(nil, "1")
-report("repair_message_disq_and_legacy_fallback",
-  msgDisq:find("Ремонт ЗАПРЕЩЁН!", 1, true) ~= nil
-    and msgLegacyForbidden:find("Ремонт ЗАПРЕЩЁН!", 1, true) ~= nil
-    and msgLegacyAllowed:find("Ремонт разрешён", 1, true) ~= nil,
-  "disq=" .. msgDisq .. " old0=" .. msgLegacyForbidden .. " old1=" .. msgLegacyAllowed)
+local guiBeforeShort = #guiEvents
+local okShort = pcall(M.ke_prepare,
+  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|penalty|off|0|0|allow|10|1")
+local shortIgnored = okShort and #guiEvents == guiBeforeShort
+report("repair_message_disq_and_short_payload_rejected",
+  msgDisq:find("Ремонт ЗАПРЕЩЁН!", 1, true) ~= nil and shortIgnored,
+  "disq=" .. msgDisq .. " short=" .. tostring(shortIgnored))
 M.ke_stop("")
 
 -- 10. Pickup glyph bounds match the documented icon range.

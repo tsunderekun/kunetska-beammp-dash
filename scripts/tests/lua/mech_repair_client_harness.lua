@@ -166,9 +166,10 @@ local function prepareRace(suffix)
   toasts = {}
   lastSafeTeleport = nil
   vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
-  -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints
+  -- model|cfg|seed|name|fx|fy|fz|radius|allowRepair|mode|hasStart|sx|sy|sz|dx|dy|slot|bomzh|collision|powerups|dnf|checkpoints|repairMode|autoDnf|freeMech|ringLaps
   local ok, err = pcall(M.ke_prepare,
-    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|1|0" .. (suffix or ""))
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|1|0"
+      .. (suffix and (suffix .. "|3") or "|disq|10|1|3"))
   return ok, err
 end
 
@@ -328,18 +329,25 @@ report("mech_auto_dnf_delay_off_never",
   "dnf=" .. tostring(countSent("ke_dnf")) .. " delay=" .. tostring(M._autoDnfDelay))
 M.ke_stop("")
 
--- 6. Old payload without parts 24/25 keeps the 10 s / free-repair defaults.
-local prepOld = prepareRace()
+-- 6. Full payload uses the supplied 10 s / free-repair fields; a shorter
+-- payload is rejected without touching the prepared state.
+local prepFull = prepareRace()
 M.ke_countdown("GO")
 sent = {}
 M.reportMechBroken(true, "shafts")
-report("mech_old_payload_defaults_10_true",
-  prepOld and M._autoDnfDelay == "10" and M._freeMechRepair == true
+report("mech_full_payload_defaults_10_true",
+  prepFull and M._autoDnfDelay == "10" and M._freeMechRepair == true
     and lastSentData("ke_mech_broken") == "1|shafts",
-  string.format("prep=%s delay=%s free=%s mech=%s", tostring(prepOld),
+  string.format("prep=%s delay=%s free=%s mech=%s", tostring(prepFull),
     tostring(M._autoDnfDelay), tostring(M._freeMechRepair),
     tostring(lastSentData("ke_mech_broken"))))
 M.ke_stop("")
+M._autoDnfDelay = "sentinel"
+local okShort = pcall(M.ke_prepare,
+  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|1|0|disq|5|0")
+report("mech_short_payload_rejected",
+  okShort and M._autoDnfDelay == "sentinel",
+  string.format("ok=%s delay=%s", tostring(okShort), tostring(M._autoDnfDelay)))
 
 -- 7. free_mech_repair=0 still parses, reports ke_mech_broken and auto-DNFs;
 -- an empty delay field falls back to 10 s.

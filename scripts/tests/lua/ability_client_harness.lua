@@ -323,7 +323,7 @@ vehicle = makeVehicle(0, 0, 0, 0, 1)
 sent = {}
 abilityEvents = {}
 local prepOk, prepErr = pcall(M.ke_prepare,
-  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|abilities|0|1")
+  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|abilities|0|1|disq|10|1|3")
 report("prepare_race_ok", prepOk == true, tostring(prepErr))
 
 sent = {}
@@ -366,7 +366,7 @@ report("use_ability_invalid_and_string_slots",
 M.ke_stop("")
 abilityEvents = {}
 local prepArcadeOk, prepArcadeErr = pcall(M.ke_prepare,
-  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|arcade|0|1")
+  "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|arcade|0|1|disq|10|1|3")
 sent = {}
 if prepArcadeOk then M.ke_countdown("GO") end
 sphereDraws, cylinderDraws = 0, 0

@@ -267,7 +267,7 @@ local function duelPrepare(slot, sxOff, syOff, fxOff, fyOff)
     tostring(fxOff), tostring(fyOff), "0", "15",
     "0", "race", "1",
     tostring(sxOff), tostring(syOff), "0", "0", "1",
-    tostring(slot), "0", "off", "off", "0", "0", "freeze5",
+    tostring(slot), "0", "off", "off", "0", "0", "freeze5", "10", "1", "3",
   }
   return M.ke_prepare(table.concat(fields, "|"))
 end

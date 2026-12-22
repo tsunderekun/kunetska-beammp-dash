@@ -59,7 +59,7 @@ class ClientFixesTests(unittest.TestCase):
             'PASS repair_message_penalty',
             'PASS repair_message_freeze5',
             'PASS repair_message_checkpoint',
-            'PASS repair_message_disq_and_legacy_fallback',
+            'PASS repair_message_disq_and_short_payload_rejected',
             'PASS pickup_glyph_bounds_documented',
         )
         for name in expected:

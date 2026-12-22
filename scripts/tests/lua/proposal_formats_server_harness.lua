@@ -170,7 +170,7 @@ end
 prepare_lobby()
 reset_logs()
 ke_propose_race(1, "bogus")
-ke_propose_race(1, "figure8")
+ke_propose_race(1, "drift")
 report("invalid_formats_rejected",
   last_event("ke_race_proposal") == nil
     and chat_any("Неизвестный формат заезда", 1),

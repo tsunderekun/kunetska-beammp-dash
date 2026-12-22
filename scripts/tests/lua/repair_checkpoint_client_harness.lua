@@ -168,7 +168,7 @@ local function prepareRace()
   lastSafeTeleport = nil
   vehicle = makeVehicle(0, 0, 0, 0, 0, 0)
   local ok, err = pcall(M.ke_prepare,
-    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|1")
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|1|disq|10|1|3")
   return ok, err
 end
 

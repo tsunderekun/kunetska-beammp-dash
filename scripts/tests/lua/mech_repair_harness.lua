@@ -361,7 +361,7 @@ stop_race()
 -- ---------------------------------------------------------------------------
 -- 6. Derby: no repair points, no reset counter, no incident, free repairs kept.
 -- ---------------------------------------------------------------------------
-local derbyStarted = start_race({ 0, 1 }, { format = "derby" }, "/derby")
+local derbyStarted = start_race({ 0, 1 }, { format = "derby" }, "/race")
 advance(13)
 reset_logs()
 ke_onMechBroken(0, "1|engine")
@@ -548,7 +548,7 @@ report("mech_free_repair_off_disq_charged",
 stop_race()
 
 local offDerbyStarted = start_race({ 0, 1 }, { format = "derby",
-  language = "en", free_mech_repair = false }, "/derby")
+  language = "en", free_mech_repair = false }, "/race")
 advance(13)
 reset_logs()
 ke_onMechBroken(0, "1|engine")

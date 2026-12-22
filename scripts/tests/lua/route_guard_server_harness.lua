@@ -289,7 +289,7 @@ report("drag_eighth_payload_accepted",
     and state_text():find('"label":"драг: прямая 1/8 мили"', 1, true) ~= nil,
   "phase=" .. state_phase() .. " prep=" .. tostring(prep ~= nil)
     .. " p12=" .. tostring(pp[12]) .. " label=" .. tostring(state_text():find("1/8 мили", 1, true) ~= nil))
--- Legacy 8-field payload still works and keeps the quarter mile label.
+-- Short 8-field payload is rejected and cancels the drag.
 ke_onChatMessage(0, "Player0", "/stoprace")
 set_format("drag")
 events = {}
@@ -300,10 +300,11 @@ events = {}
 if dragPick then
   ke_onSendDrag(dragPick.pid, "0.00|0.00|0.00|0.00|402.34|0.00|0.00|1.00")
 end
-report("drag_legacy_payload_still_quarter",
-  dragPick ~= nil and last_event("ke_prepare") ~= nil and chat_has("1/4 мили")
-    and state_text():find('"label":"драг: прямая 1/4 мили"', 1, true) ~= nil,
-  "prep=" .. tostring(last_event("ke_prepare") ~= nil) .. " msg=" .. tostring(chat_has("1/4 мили")))
+report("drag_short_payload_rejected",
+  dragPick ~= nil and last_event("ke_prepare") == nil and state_phase() == "idle"
+    and chat_has("неполный ответ"),
+  "prep=" .. tostring(last_event("ke_prepare") ~= nil)
+    .. " phase=" .. state_phase() .. " msg=" .. tostring(chat_has("неполный ответ")))
 ke_onChatMessage(0, "Player0", "/stoprace")
 
 results_text = table.concat(lines, "\n")

@@ -12,19 +12,15 @@ Ready-check readiness is confirmed with buttons in the HUD (`ke_ready`). There i
 
 | Command | What it does |
 |---|---|
-| `/setfinish` | Legacy: sets the finish at the current position. Works while waiting and after the finish |
-| `/randomfinish`, `/rf` | Legacy: picks a random finish on the map manually |
 | `/roll` | Spins the car roulette without starting a race |
-| `/roulette`, `/race` | Starts a race with the roulette car; without a saved finish it picks a random finish and start itself |
-| `/derby` | Legacy: starts a derby (in the dashboard derby is a race format) |
-| `/randomderby` | Legacy: picks a random finish and starts a derby |
+| `/race` | Starts a race in the format selected in the dashboard; without a saved finish it picks a random finish and start itself |
 | `/auto` | Auto mode: the server picks a race or a derby |
 | `/stoprace` | Stops the current race or event |
 | `/dnf`, `/surrender`, `/leave` | Gives up in the current race or duel |
 
 ## Admin commands
 
-The check applies to `/stoprace`, `/randomfinish`, `/rf`, `/auto` and `/derby`. `/race` and `/setfinish` remain available to everyone.
+The check applies to `/stoprace` and `/auto`. `/race` remains available to everyone.
 
 Manage BeamMP IDs in the dashboard under System → Access → Game permissions. When the list is nonempty, these commands are available to listed IDs and the `ADM`, `ADMIN`, and `OWNER` roles. While it is empty, other players have a 5-second cooldown per command. If the server provides `MP.IsPlayerAdmin`, its answer takes precedence.
 

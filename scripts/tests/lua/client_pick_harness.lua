@@ -765,9 +765,13 @@ if #parts >= 8 then
   end
 end
 report("drag_picker_straight_road", dragOk and pos and pos.name == "ke_send_drag" and pos.data ~= "NONE"
-  and dragDist and math.abs(dragDist - 402.336) < 0.5, tostring(dragErr) .. " " .. tostring(pos and pos.data))
-report("drag_picker_direction", pos and #parts >= 8 and math.abs(math.abs(tonumber(parts[7])) - 1) < 0.01
-  and math.abs(tonumber(parts[8])) < 0.01, pos and pos.data)
+  and #parts == 10 and dragDist and math.abs(dragDist - 402.336) < 0.5,
+  tostring(dragErr) .. " " .. tostring(pos and pos.data))
+local dragLen = tonumber(parts[9]) or -1
+local dragTier = tostring(parts[10] or "")
+report("drag_picker_direction", pos and #parts == 10 and math.abs(math.abs(tonumber(parts[7])) - 1) < 0.01
+  and math.abs(tonumber(parts[8])) < 0.01 and dragLen >= 150 and dragLen <= 500
+  and (dragTier == "A" or dragTier == "B"), pos and pos.data)
 reset()
 sent = {}
 local dragNoneOk = pcall(M.ke_pick_drag, "")
@@ -894,7 +898,7 @@ local function prepareFairnessRace()
   end
   sent = {}
   local ok, err = pcall(M.ke_prepare,
-    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|1")
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|1|disq|10|1|3")
   return ok, err
 end
 
@@ -1337,7 +1341,8 @@ local function prepareRecoverRace(cpFlag)
   end
   sent = {}
   local ok, err = pcall(M.ke_prepare,
-    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|" .. tostring(cpFlag))
+    "covet|base|1|Covet|0|1000|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|" .. tostring(cpFlag)
+      .. "|disq|10|1|3")
   return ok, err
 end
 

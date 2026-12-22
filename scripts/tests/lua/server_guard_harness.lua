@@ -163,7 +163,10 @@ end
 ke_onChatMessage(0, "Player0", "/stoprace")
 MP.GetPlayers = function() return { [0] = "Player0", [99] = "Player99" } end
 MP.GetPlayerCount = function() return 2 end
-ke_onChatMessage(0, "Player0", "/derby")
+local sf = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+sf:write("language=ru\nrace_format=derby\n")
+sf:close()
+ke_onChatMessage(0, "Player0", "/race")
 for _ = 1, 40 do advance(1); ke_onTick() end
 advance(6)
 vehicles[0] = { pos = { 0, 0, 0 }, vel = { 10, 0, 0 } }

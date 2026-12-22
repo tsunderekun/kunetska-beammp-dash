@@ -1645,7 +1645,6 @@ const FORMAT_LABELS = {
   rally: ['РАЛЛИ', 'RALLY'],
   ring: ['КОЛЬЦО', 'RING'],
   derby: ['ДЕРБИ', 'DERBY'],
-  figure8: ['ВОСЬМЁРКА', 'FIGURE 8'],
 }
 const formatLabel = computed(() => {
   const entry = FORMAT_LABELS[raceFormat.value]
@@ -2845,7 +2844,7 @@ function useAbility(item) {
 
 /* ===== Race format label ===== */
 // Payload from Lua: { format, label }. format is one of sprint|heat_final|drag|
-// rally|derby|figure8; an unknown value clears the chip instead of showing it.
+// rally|ring|derby; an unknown value clears the chip instead of showing it.
 function applyRaceFormat(payload) {
   const raw = payload && typeof payload === 'object' ? payload.format : payload
   const key = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '')

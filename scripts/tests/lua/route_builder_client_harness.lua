@@ -267,8 +267,8 @@ local function preparePayload(fx, fy, fz, sx, sy, sz, opts)
     string.format("%.2f", sx or 0), string.format("%.2f", sy or 0), string.format("%.2f", sz or 0),
     "0", "1", tostring(opts.slot or 0), "1",
     "off", "off", "0", tostring(opts.checkpoints or 0), "disq", "10", "1",
+    tostring(opts.ringLaps or 3),
   }
-  if opts.ringLaps ~= nil then fields[#fields + 1] = tostring(opts.ringLaps) end
   return table.concat(fields, "|")
 end
 

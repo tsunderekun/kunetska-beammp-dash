@@ -157,6 +157,14 @@ local function last_event_data(name, pid)
   return last
 end
 
+local function last_event(name, pid)
+  local found = nil
+  for _, ev in ipairs(events) do
+    if ev.event == name and (pid == nil or ev.pid == pid) then found = ev end
+  end
+  return found
+end
+
 local function last_line(kind)
   local found = ""
   for line in events_text():gmatch("[^\n]+") do
@@ -323,58 +331,89 @@ report("chat_dnf_command_marks_dnf",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 2. RANDOM_FINISH / /randomfinish retry among candidates, no auto start.
+-- 2. A race launch without a saved finish retries the random finish pick among
+--    candidates, rejects a reply from a player who was not asked, and removed
+--    finish/derby chat and console commands are ignored.
 -- ---------------------------------------------------------------------------
 stop_race()
 set_world({ 0, 1 })
 write_settings({ format = "sprint" })
+write_pool("covet|Ibishu Covet|base_a\n")
+send_cmd("CLEAR_FINISH")
 reset_logs()
-ke_onSendPos(0, "1.00|2.00|3.00|Manual Start")
+ke_onChatMessage(0, "Player0", "/race")
 local baselineLabel = finish_label()
-reset_logs()
-send_cmd("RANDOM_FINISH|auto|700|3200")
-local firstAsked = event_count("ke_pick_random_finish", 0) == 1
-  and event_count("ke_pick_random_finish", 1) == 0
+local firstPick = last_event("ke_pick_random_finish")
+local firstPid = firstPick and firstPick.pid or -1
+local firstAsked = firstPick ~= nil and event_count("ke_pick_random_finish") == 1
   and finish_label() == baselineLabel
 run_ticks(5)
-local secondAsked = event_count("ke_pick_random_finish", 1) == 1
-  and finish_label() == baselineLabel
+local secondPick = last_event("ke_pick_random_finish")
+local secondPid = secondPick and secondPick.pid or -1
+local secondAsked = secondPick ~= nil and secondPick.pid ~= firstPid
+  and event_count("ke_pick_random_finish") == 2 and finish_label() == baselineLabel
 report("random_finish_retries_next_candidate", firstAsked and secondAsked,
-  string.format("first=%s second=%s label=%s", tostring(firstAsked), tostring(secondAsked), finish_label()))
+  string.format("first=%s second=%s pids=%s/%s label=%s", tostring(firstAsked),
+    tostring(secondAsked), tostring(firstPid), tostring(secondPid), finish_label()))
 
 reset_logs()
-ke_onSendPos(0, "777.00|888.00|999.00|Hacked")
+ke_onSendPos(firstPid, "777.00|888.00|999.00|Hacked")
 local staleRejected = finish_label() == baselineLabel and not chat_contains("Hacked")
   and chat_contains("другой игрок")
 reset_logs()
-ke_onSendPos(1, "10.00|20.00|30.00|Random Road")
-local applied = finish_label() == "Random Road"
-  and state_phase() == "idle"
-  and event_count("ke_prepare") == 0 and event_count("ke_roulette") == 0
+ke_onSendPos(secondPid, "10.00|20.00|30.00|Random Road")
+local applied = finish_label() == "Random Road" and state_phase() == "idle"
+  and event_count("ke_pick_random_start") == 1 and event_count("ke_prepare") == 0
 report("random_finish_ignores_stale_reply", staleRejected, finish_label())
-report("random_finish_sets_finish_without_race", applied,
-  string.format("label=%s phase=%s prepare=%d", finish_label(), state_phase(), event_count("ke_prepare")))
+report("random_finish_sets_finish_and_launches", applied,
+  string.format("label=%s phase=%s start=%d prepare=%d", finish_label(), state_phase(),
+    event_count("ke_pick_random_start"), event_count("ke_prepare")))
+stop_race()
 
+set_world({ 0, 1 })
+write_settings({ format = "sprint" })
+send_cmd("CLEAR_FINISH")
 reset_logs()
-send_cmd("RANDOM_FINISH|auto|700|3200")
+ke_onChatMessage(0, "Player0", "/race")
 run_ticks(12)
-local exhaustedOk = finish_label() == "Random Road" and state_phase() == "idle"
-  and chat_contains("финиш не изменён")
+local exhaustedOk = finish_label() == "" and state_phase() == "idle"
+  and chat_contains("запуск отменён")
 report("random_finish_exhausts_without_change", exhaustedOk,
   string.format("label=%s phase=%s chat=%s", finish_label(), state_phase(), table.concat(sent, " | ")))
 
+stop_race()
 set_world({ 0, 1 })
+write_settings({ format = "sprint" })
+send_cmd("CLEAR_FINISH")
 reset_logs()
+send_cmd("RANDOM_FINISH|auto|700|3200")
+send_cmd("SET_FINISH|1|2|3|15")
 ke_onChatMessage(0, "Player0", "/randomfinish")
-local cmdAsked0 = event_count("ke_pick_random_finish", 0) == 1
-run_ticks(5)
-local cmdAsked1 = event_count("ke_pick_random_finish", 1) == 1
-ke_onSendPos(1, "41.00|42.00|43.00|Chat Road")
-report("randomfinish_command_retries_without_start",
-  cmdAsked0 and cmdAsked1 and finish_label() == "Chat Road"
-    and state_phase() == "idle" and event_count("ke_prepare") == 0,
-  string.format("a0=%s a1=%s label=%s phase=%s", tostring(cmdAsked0), tostring(cmdAsked1),
-    finish_label(), state_phase()))
+ke_onChatMessage(0, "Player0", "/setfinish")
+ke_onChatMessage(0, "Player0", "/rf")
+ke_onChatMessage(0, "Player0", "/derby")
+ke_onChatMessage(0, "Player0", "/roulette")
+ke_onChatMessage(0, "Player0", "/randomderby")
+local legacyIgnored = event_count("ke_pick_random_finish") == 0
+  and event_count("ke_req_pos") == 0 and event_count("ke_prepare") == 0
+  and state_phase() == "idle" and finish_label() == ""
+report("removed_finish_commands_ignored", legacyIgnored,
+  string.format("finishPicks=%d req=%d prepare=%d phase=%s", event_count("ke_pick_random_finish"),
+    event_count("ke_req_pos"), event_count("ke_prepare"), state_phase()))
+
+-- Seed a saved finish so /race goes straight to the start picker in section 3.
+stop_race()
+set_world({ 0, 1 })
+write_settings({ format = "sprint", random_start = true })
+write_pool("covet|Ibishu Covet|base_a\n")
+send_cmd("CLEAR_FINISH")
+reset_logs()
+ke_onChatMessage(0, "Player0", "/race")
+local seedPick = last_event("ke_pick_random_finish")
+if seedPick then
+  ke_onSendPos(seedPick.pid, "120.00|240.00|1.00|Seed Finish")
+end
+stop_race()
 
 -- ---------------------------------------------------------------------------
 -- 3. Picker payload validation (ke_onSendStart / ke_onSendPos).
@@ -423,41 +462,55 @@ for _, payload in ipairs(badPayloads) do
 end
 report("send_start_invalid_payloads_fall_back", allBadFallback, badDetail)
 
-stop_race()
-set_world({ 0, 1 })
-write_settings({ format = "sprint" })
-reset_logs()
+local function request_finish_pick()
+  stop_race()
+  set_world({ 0, 1 })
+  write_settings({ format = "sprint" })
+  write_pool("covet|Ibishu Covet|base_a\n")
+  send_cmd("CLEAR_FINISH")
+  reset_logs()
+  ke_onChatMessage(0, "Player0", "/race")
+  local pick = last_event("ke_pick_random_finish")
+  return pick and pick.pid or -1
+end
+
+local pickPid = request_finish_pick()
 local longLabel = string.rep("A", 100) .. "\r\nB|C"
-ke_onSendPos(0, "11.00|22.00|33.00|" .. longLabel)
+ke_onSendPos(pickPid, "11.00|22.00|33.00|" .. longLabel)
 local longOk = finish_label() == string.rep("A", 80)
   and not finish_label():find("[\r\n|]")
 local anyNewline = false
 for _, msg in ipairs(sent) do
   if msg:find("[\r\n]") then anyNewline = true end
 end
-reset_logs()
-ke_onSendPos(1, "5.00|6.00|7.00|Новая дорога")
+pickPid = request_finish_pick()
+ke_onSendPos(pickPid, "5.00|6.00|7.00|Новая дорога")
 local cyrOk = finish_label() == "Новая дорога"
 report("send_pos_label_sanitized_and_truncated",
   longOk and not anyNewline and cyrOk,
   string.format("long=%s newline=%s cyr=%s", finish_label(), tostring(anyNewline), finish_label()))
 
-local beforeBad = finish_label()
+local function invalid_finish_reply(payload)
+  local pid = request_finish_pick()
+  local before = finish_label()
+  reset_logs()
+  ke_onSendPos(pid, payload)
+  return before == finish_label()
+end
+local nanRejected = invalid_finish_reply("nan|2.00|3.00|Bad")
+local infRejected = invalid_finish_reply("1e400|2.00|3.00|Bad2")
+local beforeCyr = request_finish_pick()
 reset_logs()
-ke_onSendPos(0, "nan|2.00|3.00|Bad")
-local afterNan = finish_label()
-ke_onSendPos(0, "1e400|2.00|3.00|Bad2")
-local afterInf = finish_label()
-ke_onSendPos(0, "1.00|2.00|3.00|" .. string.rep("Ж", 100))
-local cyrLenOk = true
+ke_onSendPos(beforeCyr, "1.00|2.00|3.00|" .. string.rep("Ж", 100))
+local cyrLenOk = finish_label() ~= ""
 if utf8 and utf8.len then
   local l = utf8.len(finish_label())
   cyrLenOk = l ~= nil and l <= 80
 end
 report("send_pos_invalid_coords_rejected",
-  afterNan == beforeBad and afterInf == beforeBad
-    and finish_label() ~= beforeBad and cyrLenOk,
-  string.format("before=%s nan=%s inf=%s after=%s", beforeBad, afterNan, afterInf, finish_label()))
+  nanRejected and infRejected and finish_label() ~= "" and cyrLenOk,
+  string.format("nan=%s inf=%s label=%s", tostring(nanRejected), tostring(infRejected), finish_label()))
+stop_race()
 
 -- ---------------------------------------------------------------------------
 -- 4. Removed hot-potato commands are no-ops during heat_final intermission.

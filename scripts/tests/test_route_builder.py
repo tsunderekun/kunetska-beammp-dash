@@ -150,7 +150,7 @@ class RouteGuardServerHarnessTests(unittest.TestCase):
             'drag_invalid_cancels_without_race',
             'drag_timeout_cancels_without_race',
             'drag_eighth_payload_accepted',
-            'drag_legacy_payload_still_quarter',
+            'drag_short_payload_rejected',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

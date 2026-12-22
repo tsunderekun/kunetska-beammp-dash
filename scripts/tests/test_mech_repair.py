@@ -52,7 +52,8 @@ CLIENT_PASSES = (
     'mech_auto_dnf_delay_5_ticks',
     'mech_auto_dnf_delay_15_ticks',
     'mech_auto_dnf_delay_off_never',
-    'mech_old_payload_defaults_10_true',
+    'mech_full_payload_defaults_10_true',
+    'mech_short_payload_rejected',
     'mech_free_repair_off_keeps_reporting',
 )
 

@@ -93,7 +93,7 @@ class TrkFormatTests(unittest.TestCase):
             good.replace('KETRK|1', 'KETRK|2'),
             good.replace('END\n', ''),
             good.replace('P|0.00|0.00|0.00', 'P|nan|0.00|0.00'),
-            good.replace('FORMAT|sprint', 'FORMAT|figure8'),
+            good.replace('FORMAT|sprint', 'FORMAT|derby'),
             good.replace('SURFACE|asphalt', 'SURFACE|lava'),
             good.replace('ALGO|ke-route-v1', 'ALGO|ke-route-v2'),
             good.replace('MAP_FP|' + FP, 'MAP_FP|not-hex'),
@@ -344,10 +344,9 @@ class DedupeTests(unittest.TestCase):
         self.assertEqual('library', tl.normalize_track_mode('weird'))
         self.assertEqual('library', tl.normalize_track_mode('library'))
         self.assertEqual('generate', tl.normalize_track_mode('generate'))
-        for legacy in ('prefer_library', 'collect', 'random', ' COLLECT '):
+        for legacy in ('prefer_library', 'collect', 'random', ' COLLECT ',
+                       'off', ' OFF '):
             self.assertEqual('library', tl.normalize_track_mode(legacy))
-        self.assertEqual('generate', tl.normalize_track_mode('off'))
-        self.assertEqual('generate', tl.normalize_track_mode(' OFF '))
         self.assertEqual(25, tl.sanitize_tracks_max(None))
         self.assertEqual(25, tl.sanitize_tracks_max('oops'))
         self.assertEqual(25, tl.sanitize_tracks_max(True))

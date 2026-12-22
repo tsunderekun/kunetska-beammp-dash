@@ -37,13 +37,6 @@ RING_FORMATS = frozenset({'ring'})
 TRACK_SURFACES = ('asphalt', 'gravel', 'mixed', 'dirt', 'snow')
 TRACK_MODES = ('library', 'generate')
 TRACK_MODE_DEFAULT = 'library'
-# Legacy names written by v1.2.1 and older panels/settings files.
-TRACK_MODE_LEGACY = {
-    'prefer_library': 'library',
-    'collect': 'library',
-    'random': 'library',
-    'off': 'generate',
-}
 TRACK_MAX_DEFAULT = 25
 TRACK_MAX_MIN = 10
 TRACK_MAX_MAX = 100
@@ -146,13 +139,11 @@ class TrackFormatError(ValueError):
 
 
 def normalize_track_mode(value, default=TRACK_MODE_DEFAULT):
-    """Return ``library`` or ``generate``; map legacy mode names on read."""
+    """Return ``library`` or ``generate``; anything else uses ``default``."""
     if isinstance(value, str):
         mode = value.strip().lower()
         if mode in TRACK_MODES:
             return mode
-        if mode in TRACK_MODE_LEGACY:
-            return TRACK_MODE_LEGACY[mode]
     return default
 
 

@@ -47,7 +47,7 @@ The winner is the name of the player with `place: 1` who is not `disq`. The reas
 
 The real map name is unknown to the server: BeamMP does not pass the client map to the server. The track field carries the marker the client sent with the finish point:
 
-- a manual point (`/setfinish`) — `вручную`; the panel renders “finish set manually”;
+- a saved point marked `вручную` — the panel renders “finish set manually”;
 - a random point on a road — `случайная дорога (~Nм)` (random road);
 - a POI — `место: <name> (~Nм)` (place);
 - a saved point — its own marker; if there is none, the field is empty.

@@ -115,7 +115,7 @@ class ModerationTests(unittest.TestCase):
         self.save(version=2, mutes=[{"beammp": "123", "reason": "spam", "until": 0}])
         g = self.lua.globals()
         self.assertEqual(g.ke_onChatMessage(2, "Player", "hello"), 1)
-        self.assertEqual(g.ke_onChatMessage(2, "Player", "/setfinish"), 1)
+        self.assertEqual(g.ke_onChatMessage(2, "Player", "/race"), 1)
         self.assertEqual(len(g.client_events), 0)
         self.assertEqual(len(g.notices), 1)
         self.assertEqual(g.notices[1][1], 2)
@@ -154,9 +154,9 @@ class ModerationTests(unittest.TestCase):
                         json.dumps({"mutes": "invalid"})):
             if content is not None:
                 self.file.write_text(content, encoding="utf-8")
-            self.assertEqual(g.ke_onChatMessage(2, "Player", "/setfinish"), 1)
-        self.assertEqual(len(g.client_events), 4)
-        self.assertEqual(len(g.notices), 0)
+            self.assertEqual(g.ke_onChatMessage(2, "Player", "/rhelp"), 1)
+        self.assertEqual(len(g.client_events), 0)
+        self.assertEqual(len(g.notices), 4)
 
 
 if __name__ == "__main__":

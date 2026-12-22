@@ -312,19 +312,19 @@ report("race_proposal_format_ring",
 raceProposalEvents = {}
 M.ke_race_proposal("show|Ann|15|0|1")
 racePayload = raceProposalEvents[#raceProposalEvents]
-report("race_proposal_legacy_without_format_is_random",
-  racePayload ~= nil and racePayload.show == true and racePayload.format == "random",
-  racePayload and tostring(racePayload.format))
+report("race_proposal_legacy_without_format_rejected",
+  racePayload ~= nil and racePayload.show == false,
+  racePayload and tostring(racePayload.show))
 
 raceProposalEvents = {}
 M.ke_race_proposal("show|Ann|15|0|1|heat")
 local heatPayload = raceProposalEvents[#raceProposalEvents]
 M.ke_race_proposal("show|Ann|15|0|1|garbage")
 local badPayload = raceProposalEvents[#raceProposalEvents]
-report("race_proposal_format_alias_and_fallback",
-  heatPayload ~= nil and heatPayload.format == "heat_final"
-    and badPayload ~= nil and badPayload.format == "random",
-  tostring(heatPayload and heatPayload.format) .. "/" .. tostring(badPayload and badPayload.format))
+report("race_proposal_format_alias_and_invalid_rejected",
+  heatPayload ~= nil and heatPayload.show == true and heatPayload.format == "heat_final"
+    and badPayload ~= nil and badPayload.show == false,
+  tostring(heatPayload and heatPayload.format) .. "/" .. tostring(badPayload and badPayload.show))
 
 sent = {}
 local proposeDerby = M.proposeRace("derby")
@@ -342,7 +342,7 @@ report("propose_sends_format",
 
 sent = {}
 local proposeEmpty = M.proposeRace()
-local proposeBad = M.proposeRace("figure8")
+local proposeBad = M.proposeRace("bogus")
 report("propose_empty_random_and_reject_unknown",
   proposeEmpty == true and proposeBad == false and #sent == 1
     and sent[1].name == "ke_propose_race" and sent[1].data == "random",

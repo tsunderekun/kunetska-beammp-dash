@@ -181,7 +181,6 @@ local state = {
     last_winner = nil,
     prepare_payloads = {},  -- [pid] = last ke_prepare payload for late-start recovery
     pending_random_race = nil,
-    pending_finish_pick = nil, -- [random finish only] picker retry state, no race launch
     pending_start_race = nil,
     pending_drag = nil,     -- [drag] awaiting a straight-road pick from a client
     rally_surface = nil,    -- [rally] "gravel" or "asphalt" chosen for this stage
@@ -956,7 +955,7 @@ local function loadSettings()
             elseif k == "race_format" then
                 local fmt = "sprint"
                 if v == "sprint" or v == "heat_final" or v == "drag" or v == "rally"
-                    or v == "ring" or v == "figure8" or v == "derby" then
+                    or v == "ring" or v == "derby" then
                     fmt = v
                 end
                 state.configured_format = fmt
@@ -1006,7 +1005,7 @@ local function loadSettings()
                 end
             elseif k == "tracks_mode" then
                 local mode = v:lower()
-                if mode == "generate" or mode == "off" then
+                if mode == "generate" then
                     state.tracks_mode = "generate"
                 else
                     state.tracks_mode = "library"
@@ -2056,7 +2055,7 @@ function KE_TRACK.noteGeneratedRace(opts)
     if state.mode ~= "race" then return end
     if opts and opts.stage == "final" then return end
     local fmt = state.race_format or state.configured_format or "sprint"
-    if fmt == "derby" or fmt == "figure8" or fmt == "drag" then return end
+    if fmt == "derby" or fmt == "drag" then return end
     local ctx = KE_TRACK.currentMap()
     if not ctx or ctx.algo ~= "ke-route-v1" then return end
     local surface = "asphalt"
@@ -2105,7 +2104,7 @@ end
 -- accepted via ke_track_submit.
 function KE_TRACK.buildAvoid(kind, format, surface)
     local mode = state.tracks_mode or "library"
-    if not format or format == "derby" or format == "figure8" or format == "drag" then
+    if not format or format == "derby" or format == "drag" then
         return nil
     end
     if kind == "start" and format == "ring" then return nil end
@@ -2171,7 +2170,7 @@ function KE_TRACK.avoidForRace(kind, pending, mode)
     if pending.derby or state.mode == "derby" or state.mode == "roll" then return nil end
     local fmt = pending.race_format
     if not fmt or fmt == "" then fmt = state.configured_format or state.race_format or "sprint" end
-    if fmt == "derby" or fmt == "figure8" or fmt == "drag" then return nil end
+    if fmt == "derby" or fmt == "drag" then return nil end
     local surface = pending.surface
     if fmt == "rally" then
         local m = tostring(mode or "")
@@ -2209,7 +2208,7 @@ end
 -- `surface` optionally narrows rally to one gravel/asphalt bucket.
 function KE_TRACK.selectForRace(format, surface)
     if (state.tracks_mode or "library") ~= "library" then return nil end
-    if not format or format == "derby" or format == "figure8" then return nil end
+    if not format or format == "derby" then return nil end
     local ctx = KE_TRACK.currentMap()
     if not ctx or ctx.algo ~= "ke-route-v1" then return nil end
     local rows = KE_TRACK.parseIndex(ctx)
@@ -2378,7 +2377,7 @@ function KE_TRACK.sendPrepareTrack(playerID, raceId)
     -- `generate` mode never sends ke_track (no cached track, no submit context).
     if (state.tracks_mode or "library") ~= "library" then return end
     local fmt = state.race_format or "sprint"
-    if state.mode == "roll" or state.mode == "derby" or fmt == "derby" or fmt == "figure8" then
+    if state.mode == "roll" or state.mode == "derby" or fmt == "derby" then
         return
     end
     local rec = state.current_track
@@ -2450,7 +2449,7 @@ function KE_TRACK.onSubmit(playerID, data)
     if not state.participants or not state.participants[playerID] then return end
     if state.phase ~= "countdown" and state.phase ~= "racing" then return end
     local fmt = state.race_format or "sprint"
-    if state.mode == "roll" or state.mode == "derby" or fmt == "derby" or fmt == "figure8" then
+    if state.mode == "roll" or state.mode == "derby" or fmt == "derby" then
         return
     end
     local raceId = tostring(state.race_id or "")
@@ -2726,7 +2725,7 @@ local function duelBusyReason()
     if duelState.active then
         return T("На сервере уже идёт дуэль, подождите окончания.", "A duel is already running, wait for it to end.")
     end
-    if state.pending_start_race or state.pending_random_race or state.pending_finish_pick
+    if state.pending_start_race or state.pending_random_race
         or state.pending_drag or state.pending_library_track then
         return T("Сейчас уже выбирается трасса/старт — подождите пару секунд.", "A track/start is being picked — wait a couple of seconds.")
     end
@@ -2866,7 +2865,6 @@ local function duelRespond(responderPid, fromPid, accept)
     duelCancelAllInvites()
     state.pending_start_race = nil
     state.pending_random_race = nil
-    state.pending_finish_pick = nil
     state.pending_drag = nil
     state.pending_library_track = nil
     state.race_selection = nil
@@ -2915,12 +2913,19 @@ end
 local function duelPreparePayload(slotIdx, model, cfg, seed, name, startInfo, finish)
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local dnfFlag = state.dnf_broken and "1" or "0"
-    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|0|race|1|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|off|off|%s|0|freeze5",
+    local autoDnfDelay = state.auto_dnf_delay or "10"
+    if autoDnfDelay ~= "0" and autoDnfDelay ~= "5" and autoDnfDelay ~= "10"
+        and autoDnfDelay ~= "15" and autoDnfDelay ~= "off" then
+        autoDnfDelay = "10"
+    end
+    local freeMechFlag = state.free_mech_repair and "1" or "0"
+    local ringLaps = math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))
+    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|0|race|1|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|off|off|%s|0|freeze5|%s|%s|%d",
         model, cfg, seed, name,
         finiteNum(finish.x) or 0, finiteNum(finish.y) or 0, finiteNum(finish.z) or 0, 15,
         finiteNum(startInfo.x) or 0, finiteNum(startInfo.y) or 0, finiteNum(startInfo.z) or 0,
         finiteNum(startInfo.dx) or 0, finiteNum(startInfo.dy) or 1,
-        slotIdx, bomzhFlag, dnfFlag)
+        slotIdx, bomzhFlag, dnfFlag, autoDnfDelay, freeMechFlag, ringLaps)
 end
 
 function ke_onDuelFinish(playerID, data)
@@ -2929,7 +2934,6 @@ function ke_onDuelFinish(playerID, data)
     if state.phase == "ready" and cancelPendingReady then cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting.")) end
     state.pending_start_race = nil
     state.pending_random_race = nil
-    state.pending_finish_pick = nil
     state.pending_drag = nil
     state.pending_library_track = nil
     state.race_selection = nil
@@ -3146,22 +3150,21 @@ local function racePreparePayload(slotIdx, startInfo)
     local dnfFlag = state.dnf_broken and "1" or "0"
     local cpFlag = state.checkpoints_enabled and "1" or "0"
     if state.race_format == "drag" then cpFlag = "0" end
-    -- Optional 23rd field: repair mode code for the client's prepare message.
-    -- Older clients ignore it; the first 22 fields keep their strict order.
+    -- Required 23rd field: repair mode code for the client's prepare message.
     local repairMode = state.repair_mode or (state.allow_repair and "allow" or "disq")
     if repairMode ~= "allow" and repairMode ~= "penalty" and repairMode ~= "freeze5"
         and repairMode ~= "checkpoint" and repairMode ~= "disq" then
         repairMode = state.allow_repair and "allow" or "disq"
     end
-    -- Optional 24th/25th fields: auto-DNF delay and the free mechanical
-    -- breakdown repair switch. Older clients ignore them.
+    -- Required 24th/25th fields: auto-DNF delay and the free mechanical
+    -- breakdown repair switch.
     local autoDnfDelay = state.auto_dnf_delay or "10"
     if autoDnfDelay ~= "0" and autoDnfDelay ~= "5" and autoDnfDelay ~= "10"
         and autoDnfDelay ~= "15" and autoDnfDelay ~= "off" then
         autoDnfDelay = "10"
     end
     local freeMechFlag = state.free_mech_repair and "1" or "0"
-    -- Optional 26th field: total laps for the ring format (2..5, default 3).
+    -- Required 26th field: total laps for the ring format (2..5, default 3).
     local ringLaps = math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))
     return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s|%s|%s|%d",
         state.car_model, state.car_config, state.car_seed or 0, state.car_name,
@@ -3238,7 +3241,6 @@ local function startRollOnly()
     state.finish_order = {}
     state.pending_start_race = nil
     state.pending_random_race = nil
-    state.pending_finish_pick = nil
     state.race_selection = nil
     state.countdown_selection = nil
     state.start_info = nil
@@ -3249,8 +3251,21 @@ local function startRollOnly()
         and (state.powerup_mode or (state.powerups_enabled and "arcade" or "off")) or "off"
     local dnfFlag = state.dnf_broken and "1" or "0"
     local cpFlag = state.checkpoints_enabled and "1" or "0"
-    local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
-        model, cfg, seed, name, bomzhFlag, puFlag, dnfFlag, cpFlag)
+    local repairMode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    if repairMode ~= "allow" and repairMode ~= "penalty" and repairMode ~= "freeze5"
+        and repairMode ~= "checkpoint" and repairMode ~= "disq" then
+        repairMode = state.allow_repair and "allow" or "disq"
+    end
+    local autoDnfDelay = state.auto_dnf_delay or "10"
+    if autoDnfDelay ~= "0" and autoDnfDelay ~= "5" and autoDnfDelay ~= "10"
+        and autoDnfDelay ~= "15" and autoDnfDelay ~= "off" then
+        autoDnfDelay = "10"
+    end
+    local freeMechFlag = state.free_mech_repair and "1" or "0"
+    local ringLaps = math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3)))
+    local payload = string.format("%s|%s|%d|%s|0|0|0|0|1|roll|0|0|0|0|0|1|0|%s|off|%s|%s|%s|%s|%s|%s|%d",
+        model, cfg, seed, name, bomzhFlag, puFlag, dnfFlag, cpFlag,
+        repairMode, autoDnfDelay, freeMechFlag, ringLaps)
     -- Language first: ke_prepare can immediately surface HUD text, and the
     -- client should already have the right locale when it does.
     sendLanguage(-1)
@@ -3494,7 +3509,6 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     -- different event already took over. Never let it start a second race.
     state.pending_start_race = nil
     state.pending_random_race = nil
-    state.pending_finish_pick = nil
     state.pending_drag = nil
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or (state.phase == "intermission" and opts.stage ~= "final") then
@@ -3640,7 +3654,6 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         broadcast(T("Заезд уже идёт — дождитесь финиша.", "A race is already running — wait for the finish."))
         return false
     end
-    state.pending_finish_pick = nil
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
@@ -3732,7 +3745,6 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         -- finish on the road graph first, then resumes this launch so the
         -- normal format rules (ring start = finish, random start for race and
         -- derby) apply. Drag and rally already picked their own road above.
-        state.pending_finish_pick = nil
         state.pending_random_race = {
             allow_repair = allowRepair,
             radius = radiusOverride,
@@ -3835,19 +3847,28 @@ function ke_onSendDrag(playerID, data)
     end
     state.pending_drag = nil
     local raw = tostring(data or "")
+    if raw == "NONE" or raw == "" then
+        -- No straight road (quarter or eighth mile): cancel the drag instead
+        -- of launching a sprint from an old finish point.
+        broadcast(T("Драг отменён: не найдена достаточно прямая дорога с выкатом.",
+            "Drag cancelled: no straight enough road with runoff was found."))
+        return
+    end
     local parts = {}
     for token in (raw .. "|"):gmatch("([^|]*)|") do
         parts[#parts + 1] = token
+    end
+    if #parts < 10 then
+        broadcast(T("Драг отменён: неполный ответ выбора дороги.",
+            "Drag cancelled: incomplete road pick reply."))
+        return
     end
     local sx, sy, sz, fx, fy, fz, dx, dy = parts[1], parts[2], parts[3],
         parts[4], parts[5], parts[6], parts[7], parts[8]
     local sxN, syN, szN = finiteNum(sx, -1e6, 1e6), finiteNum(sy, -1e6, 1e6), finiteNum(sz, -1e6, 1e6)
     local fxN, fyN, fzN = finiteNum(fx, -1e6, 1e6), finiteNum(fy, -1e6, 1e6), finiteNum(fz, -1e6, 1e6)
     dx, dy = tonumber(dx), tonumber(dy)
-    if raw == "NONE" or raw == ""
-        or not (sxN and syN and szN and fxN and fyN and fzN) then
-        -- No straight road (quarter or eighth mile): cancel the drag instead
-        -- of launching a sprint from an old finish point.
+    if not (sxN and syN and szN and fxN and fyN and fzN) then
         broadcast(T("Драг отменён: не найдена достаточно прямая дорога с выкатом.",
             "Drag cancelled: no straight enough road with runoff was found."))
         return
@@ -3857,9 +3878,13 @@ function ke_onSendDrag(playerID, data)
         local vlen = math.sqrt(vx * vx + vy * vy)
         if vlen > 0.01 then dx, dy = vx / vlen, vy / vlen else dx, dy = 0, 1 end
     end
-    -- Optional ninth field: actual distance picked (1/4 = 402.336 m, 1/8 =
-    -- 201.168 m). Older clients omit it and keep the quarter mile.
-    local dragDist = finiteNum(parts[9], 150, 500) or 402.336
+    local dragDist = finiteNum(parts[9], 150, 500)
+    local dragTier = tostring(parts[10] or ""):upper()
+    if not dragDist or (dragTier ~= "A" and dragTier ~= "B") then
+        broadcast(T("Драг отменён: неверная длина или класс прямой.",
+            "Drag cancelled: invalid straight length or tier."))
+        return
+    end
     local r = math.max(1, math.min(1000, finiteNum(pr.radius) or finiteNum(state.finish_radius) or 15))
     local isEighth = dragDist < 300
     local dragLabel = isEighth and T("драг: прямая 1/8 мили", "drag: 1/8 mile straight")
@@ -4200,7 +4225,6 @@ local function stopRace(reason, reasonCode)
     state.countdown_announced = {}
     state.pending_start_race = nil
     state.pending_random_race = nil
-    state.pending_finish_pick = nil
     state.pending_drag = nil
     state.map_vote_pending = nil
     duelCancelAllInvites()
@@ -4383,31 +4407,6 @@ local function tickFinishDeadline()
     stopRace(T("Время после первого финиша истекло.", "Finish deadline expired."), "timeout")
 end
 
-function keAdvanceFinishPick(reason)
-    local pr = state.pending_finish_pick
-    if not pr then return false end
-    local cands = pr.candidates
-    local idx = tonumber(pr.candidate_index) or 1
-    local players = MP.GetPlayers() or {}
-    while cands and idx < #cands do
-        idx = idx + 1
-        local nextPid = cands[idx]
-        if players[nextPid] then
-            pr.candidate_index = idx
-            pr.asked_pid = nextPid
-            pr.deadline = os.time() + 4
-            MP.TriggerClientEvent(nextPid, "ke_pick_random_finish",
-                KE_TRACK.finishPickPayload(pr.request_mode or "auto",
-                    tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200,
-                    pr.finish_avoid))
-            return true
-        end
-    end
-    state.pending_finish_pick = nil
-    MP.SendChatMessage(-1, T("Клиент не ответил на выбор случайного финиша — финиш не изменён.", "No client answered the random finish pick — finish unchanged."))
-    return false
-end
-
 function keSanitizeFinishLabel(raw)
     local s = tostring(raw or "")
     s = s:gsub("[%c|]+", " ")
@@ -4440,48 +4439,27 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
     local mn = tonumber(minDist) or 700
     local mx = tonumber(maxDist) or 3200
     local pending = state.pending_random_race
-    if pending then
-        state.pending_finish_pick = nil
-        local priority = nil
-        if targetPid and players[targetPid] then
-            priority = { [targetPid] = true }
-        else
-            priority = state.race_selection
-        end
-        local order = pickOrder(players, priority)
-        if #order == 0 then return false end
-        pending.candidates = order
-        pending.candidate_index = 1
-        pending.request_mode = m
-        pending.request_min = mn
-        pending.request_max = mx
-        pending.asked_pid = order[1]
-        pending.deadline = os.time() + 4
-        if pending.finish_avoid == nil then
-            pending.finish_avoid = KE_TRACK.avoidForRace("finish", pending, m) or ""
-        end
-        MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
-            KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid))
-        return true
-    end
-    -- Finish-only selection: retry among candidates without launching a race.
-    local priority = state.race_selection
+    if not pending then return false end
+    local priority = nil
     if targetPid and players[targetPid] then
         priority = { [targetPid] = true }
+    else
+        priority = state.race_selection
     end
     local order = pickOrder(players, priority)
     if #order == 0 then return false end
-    state.pending_finish_pick = {
-        asked_pid = order[1],
-        candidates = order,
-        candidate_index = 1,
-        deadline = os.time() + 4,
-        request_mode = m,
-        request_min = mn,
-        request_max = mx,
-    }
+    pending.candidates = order
+    pending.candidate_index = 1
+    pending.request_mode = m
+    pending.request_min = mn
+    pending.request_max = mx
+    pending.asked_pid = order[1]
+    pending.deadline = os.time() + 4
+    if pending.finish_avoid == nil then
+        pending.finish_avoid = KE_TRACK.avoidForRace("finish", pending, m) or ""
+    end
     MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
-        KE_TRACK.finishPickPayload(m, mn, mx, nil))
+        KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid))
     return true
 end
 
@@ -4626,7 +4604,6 @@ local function startProposalRace()
         broadcast(T("Голосование за заезд отменено: недостаточно игроков.", "Race vote cancelled: not enough players."))
         return false
     end
-    state.pending_finish_pick = nil
     local allowRepair = state.allow_repair
     local radius = state.finish_radius or 15
     -- Drag and rally pick their own road (straight / surface stage) instead of
@@ -5267,7 +5244,6 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
         state.random_start = (useRandomStart == true)
     end
 
-    state.pending_finish_pick = nil
     state.pending_random_race = {
         allow_repair = allowRepair,
         radius = tonumber(radius) or state.finish_radius or 15,
@@ -5288,24 +5264,25 @@ function ke_onSendPos(playerID, data)
         -- A picker reply that arrives after the event changed must not leave a
         -- pending launch behind.
         state.pending_random_race = nil
-        state.pending_finish_pick = nil
         MP.SendChatMessage(playerID, T("[Кунецка] Нельзя менять финиш во время заезда/старта.", "[Kunetska] You cannot move the finish during a race/start."))
         return
     end
     -- Only the player the server asked may answer the picker (same rule as
     -- ke_onSendStart): a stranger's reply must not move the finish or clear
     -- the pending launch.
-    local asked = state.pending_random_race or state.pending_finish_pick
-    if asked and asked.asked_pid and playerID ~= asked.asked_pid then
+    local asked = state.pending_random_race
+    if not asked then
+        MP.SendChatMessage(playerID, T("[Кунецка] Случайный финиш сейчас не выбирается.", "[Kunetska] No random finish is being picked right now."))
+        return
+    end
+    if asked.asked_pid and playerID ~= asked.asked_pid then
         MP.SendChatMessage(playerID, T("[Кунецка] Финиш сейчас выбирает другой игрок — подожди.", "[Kunetska] Another player is picking the finish — wait."))
         return
     end
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         local pending = state.pending_random_race
-        local finishPending = state.pending_finish_pick
         state.pending_random_race = nil
-        state.pending_finish_pick = nil
         if pending and state.finish then
             broadcast(T("Случайный финиш не выбран — стартуем с текущей точки.", "No random finish picked — starting from the current point."))
             local raceFormat = pending.race_format
@@ -5313,8 +5290,6 @@ function ke_onSendPos(playerID, data)
                 pending.skip_format_pick or raceFormat == "rally"
                     or (state.configured_format or state.race_format) == "rally",
                 raceFormat)
-        elseif finishPending then
-            MP.SendChatMessage(playerID, T("[Кунецка] Случайный финиш не выбран — финиш не изменён.", "[Kunetska] No random finish picked — finish unchanged."))
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Клиент не смог выбрать точку финиша — отмена.", "[Kunetska] The client could not pick a finish point — cancelled."))
         end
@@ -5338,7 +5313,6 @@ function ke_onSendPos(playerID, data)
     if not x or not y or not z then
         MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
         state.pending_random_race = nil
-        state.pending_finish_pick = nil
         return
     end
     local r = (state.finish and state.finish.radius) or state.finish_radius or 15
@@ -5352,14 +5326,13 @@ function ke_onSendPos(playerID, data)
     if label ~= "" and label ~= "вручную" then
         broadcast(string.format(T("Выбран случайный финиш: %s (радиус %dм).", "Random finish selected: %s (radius %d m)."), label, r))
     else
-        broadcast(string.format(T("%s установил точку финиша (%.1f, %.1f, %.1f, радиус %dм). Пиши /roulette для старта!", "%s set the finish point (%.1f, %.1f, %.1f, radius %d m). Type /roulette to start!"), pname, x, y, z, r))
+        broadcast(string.format(T("%s установил точку финиша (%.1f, %.1f, %.1f, радиус %dм).", "%s set the finish point (%.1f, %.1f, %.1f, radius %d m)."), pname, x, y, z, r))
     end
     saveFinishPoint()
     writeStateJson()
 
     local racePending = state.pending_random_race
     state.pending_random_race = nil
-    state.pending_finish_pick = nil
     if racePending then
         local raceFormat = racePending.race_format
         startRace(racePending.allow_repair, racePending.radius, racePending.random_start, racePending.derby,
@@ -7249,9 +7222,6 @@ function ke_onPlayerDisconnect(playerID)
         state.pending_random_race = nil
         MP.SendChatMessage(-1, T("[Кунецка] Клиент выбора финиша вышел — запуск отменён.", "[Kunetska] The player picking the finish left — launch cancelled."))
     end
-    if state.pending_finish_pick and state.pending_finish_pick.asked_pid == playerID then
-        keAdvanceFinishPick("disconnect")
-    end
     -- Drop this player's vote from a running proposal and refresh the HUD.
     proposalProposeAt[playerID] = nil
     if state.proposal and state.proposal.active then
@@ -7425,54 +7395,18 @@ function ke_onChatMessage(playerID, playerName, message)
     if low == "/ke" or low:match("^/ke%s") then return 1 end
 
     local adminCommands = {
-        ["/stoprace"] = true, ["/randomfinish"] = true,
-        ["/rf"] = true, ["/auto"] = true, ["/derby"] = true,
+        ["/stoprace"] = true, ["/auto"] = true,
     }
-    -- /setfinish is deliberately available to everyone: it only asks the
-    -- client for its position and moves a checkpoint, so the owner must not be
-    -- hard-blocked when BeamMP reports no rank. Destructive commands above
-    -- keep the admin check.
     if adminCommands[low] then
         local key = low:match("^/[%w]+") or low
         if not guardAdminCommand(playerID, key) then return 1 end
     end
 
-    if low == "/setfinish" then
-        if state.phase ~= "idle" and state.phase ~= "finished" then
-            MP.SendChatMessage(playerID, T("[Кунецка] Нельзя менять финиш во время заезда/старта.", "[Kunetska] You cannot move the finish during a race/start."))
-            return 1
-        end
-        state.pending_random_race = nil
-        state.pending_finish_pick = nil
-        MP.TriggerClientEvent(playerID, "ke_req_pos", "")
-        return 1
-    elseif low == "/randomfinish" or low == "/rf" then
-        if state.phase ~= "idle" and state.phase ~= "finished" then
-            MP.SendChatMessage(playerID, T("[Кунецка] Нельзя менять финиш во время заезда/старта.", "[Kunetska] You cannot move the finish during a race/start."))
-            return 1
-        end
-        state.pending_random_race = nil
-        state.pending_finish_pick = nil
-        requestRandomFinish(playerID, "auto", 700, 3200)
-        return 1
-    elseif low == "/roll" then
+    if low == "/roll" then
         startRollOnly()
         return 1
-    elseif low == "/roulette" or low == "/race" then
+    elseif low == "/race" then
         startRace(nil, nil)
-        return 1
-    elseif low == "/derby" then
-        startRace(nil, nil, nil, true)
-        return 1
-    elseif low == "/randomderby" then
-        if raceEventBusy() then
-            MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт другой ивент — подождите окончания.", "[Kunetska] Another event is running — wait for it to end."))
-            return 1
-        end
-        state.pending_random_race = { allow_repair = state.allow_repair, radius = state.finish_radius or 15, derby = true }
-        if not requestRandomFinish(playerID, "auto", 700, 3200) then
-            state.pending_random_race = nil
-        end
         return 1
     elseif low == "/auto" then
         startAutoEvent(playerID, nil, state.finish_radius or 15, nil)
@@ -7526,7 +7460,7 @@ function ke_onChatMessage(playerID, playerName, message)
         sendSessionStatsToChat(playerID)
         return 1
     elseif low == "/rhelp" then
-        MP.SendChatMessage(playerID, T("[Кунецка] Команды: /setfinish (финиш под собой), /randomfinish (рандом-финиш на карте), /roulette (старт заезда), /auto (авто-режим: случайно заезд или дерби), /roll (просто выдать всем тачку), /top (рекорды), /dnf (сойти с дистанции), /stoprace (стоп)", "[Kunetska] Commands: /setfinish (finish where you stand), /randomfinish (random finish on the map), /roulette (start a race), /auto (auto mode: race or derby), /roll (just hand out a car to everyone), /top (records), /dnf (retire), /stoprace (stop)"))
+        MP.SendChatMessage(playerID, T("[Кунецка] Команды: /race (старт заезда), /auto (авто-режим: заезд или дерби), /roll (выдать всем тачку), /top (рекорды), /stats (статистика), /duel Ник (дуэль), /dnf (сойти с дистанции), /stoprace (стоп)", "[Kunetska] Commands: /race (start a race), /auto (auto mode: race or derby), /roll (hand out a car to everyone), /top (records), /stats (stats), /duel Nick (duel), /dnf (retire), /stoprace (stop)"))
         return 1
     end
     return nil
@@ -7591,7 +7525,7 @@ local function processCommandLine(line)
     elseif line:match("^SET_RACE_FORMAT|") then
         local format = line:match("^SET_RACE_FORMAT|([%w_]+)$")
         if format == "sprint" or format == "heat_final" or format == "drag"
-            or format == "rally" or format == "ring" or format == "derby" or format == "figure8" then
+            or format == "rally" or format == "ring" or format == "derby" then
             if state.phase == "ready" then cancelPendingReady(T("Проверка готовности отменена: изменён формат заезда.", "Ready check cancelled: the race format changed.")) end
             state.configured_format = format
             state.race_format = format
@@ -7674,22 +7608,6 @@ local function processCommandLine(line)
             stopRace(T("Проверка готовности отменена из дашборда.", "Ready check cancelled from the dashboard."), "stopped")
         else
             stopRace(T("Заезд остановлен из дашборда.", "Race stopped from the dashboard."), "stopped")
-        end
-    elseif line:match("^RANDOM_FINISH") then
-        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
-            or state.phase == "intermission" then
-            broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
-        else
-            local m, mn, mx, rad = line:match("^RANDOM_FINISH|([^|]+)|([%d%.]+)|([%d%.]+)|?([%d%.]+)")
-            local radNum = tonumber(rad)
-            if radNum then
-                state.finish_radius = radNum
-                -- Consume the requested radius even when a finish already exists.
-                if state.finish then state.finish.radius = radNum end
-            end
-            state.pending_random_race = nil
-            state.pending_finish_pick = nil
-            requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200)
         end
     elseif line:match("^SET_RANDOM_START|([01])") then
         local rs = line:match("^SET_RANDOM_START|([01])")
@@ -7820,57 +7738,29 @@ local function processCommandLine(line)
         local allowRep = (rep == "1") and true or ((rep == "0") and false or nil)
         local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
         startAutoEvent(nil, allowRep, tonumber(rad), useRs)
-    elseif line:match("^START_RANDOM_DERBY") then
-        local rep, rad, m, mn, mx, rs = line:match("^START_RANDOM_DERBY|([01])|([%d%.]+)|([^|]+)|([%d%.]+)|([%d%.]+)|?([01]?)")
-        if raceEventBusy() then
-            state.pending_random_race = nil
-            broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
-        else
-            if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
-            state.pending_random_race = {
-                allow_repair = (rep == "1"),
-                radius = tonumber(rad) or 15,
-                race_format = "derby",
-                derby = true,
-                random_start = true,
-            }
-            if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
-                state.pending_random_race = nil
-            end
-        end
     elseif line:match("^START_RANDOM_RACE") then
         local parts = {}
         for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
-        local rep, rad, m, mn, mx = parts[2], parts[3], parts[4], parts[5], parts[6]
-        local rs, fmt = parts[7], nil
-        if #parts >= 8 then fmt = parts[7]; rs = parts[8] end
-        local configured = state.configured_format or state.race_format or "sprint"
-        if fmt == "sprint" or fmt == "drag" or fmt == "rally" or fmt == "ring"
-            or fmt == "derby" or fmt == "heat_final" then
-            configured = fmt
-        end
-        if raceEventBusy() then
-            state.pending_random_race = nil
-            broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
-        else
-            if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
-            state.pending_random_race = {
-                allow_repair = (rep == "1"),
-                radius = tonumber(rad) or 15,
-                race_format = configured,
-                derby = configured == "derby",
-                random_start = true,
-            }
-            if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+        local rep, rad, m, mn, mx, fmt, rs = parts[2], parts[3], parts[4], parts[5], parts[6], parts[7], parts[8]
+        if #parts >= 8 and (fmt == "sprint" or fmt == "drag" or fmt == "rally"
+            or fmt == "ring" or fmt == "derby" or fmt == "heat_final") then
+            if raceEventBusy() then
                 state.pending_random_race = nil
+                broadcast(T("Случайный финиш не выбран: идёт заезд/старт.", "No random finish picked: a race/start is running."))
+            else
+                if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
+                state.pending_random_race = {
+                    allow_repair = (rep == "1"),
+                    radius = tonumber(rad) or 15,
+                    race_format = fmt,
+                    derby = fmt == "derby",
+                    random_start = true,
+                }
+                if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
+                    state.pending_random_race = nil
+                end
             end
         end
-    elseif line:match("^START_DERBY") then
-        local rep, rad, rs = line:match("^START_DERBY|([01])|([%d%.]+)|?([01]?)")
-        local allowRep = (rep == "1")
-        local radNum = tonumber(rad)
-        local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
-        startRace(allowRep, radNum, useRs, true)
     elseif line:match("^SET_RACE_SELECTION|") then
         local raw = line:match("^SET_RACE_SELECTION|(.*)$") or ""
         if raw == "" or raw == "*" then
@@ -7889,21 +7779,6 @@ local function processCommandLine(line)
         local radNum = tonumber(rad)
         local useRs = (rs == "1") and true or ((rs == "0") and false or nil)
         startRace(allowRep, radNum, useRs)
-    elseif line:match("^SET_FINISH") then
-        if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
-            or state.phase == "intermission" then
-            broadcast(T("Точка финиша не изменена: идёт заезд/старт.", "Finish point unchanged: a race/start is running."))
-        else
-            local x, y, z, r = line:match("^SET_FINISH|([%-%.%d]+)|([%-%.%d]+)|([%-%.%d]+)|([%d%.]+)")
-            x, y, z, r = tonumber(x), tonumber(y), tonumber(z), tonumber(r)
-            if x and y and z then
-                state.finish = { x = x, y = y, z = z, radius = r or state.finish_radius or 15 }
-                state.finish_radius = state.finish.radius
-                saveFinishPoint()
-                broadcast(string.format(T("Точка финиша обновлена из дашборда (%.1f, %.1f, %.1f, радиус %dм).", "Finish point updated from the dashboard (%.1f, %.1f, %.1f, radius %d m)."), x, y, z, state.finish.radius))
-                writeStateJson()
-            end
-        end
     elseif line == "CLEAR_FINISH" then
         -- The dashboard drops the saved point when the map changes: a finish
         -- from another map hangs in the air and makes the race unfinishable.
@@ -7918,8 +7793,8 @@ local function processCommandLine(line)
         if not mapVotePendingResolve() then
             state.map_vote_pending = nil
         end
-        broadcast(T("Точка финиша сброшена: карта сменилась. Поставь новую — /randomfinish или /setfinish.",
-                    "Finish point cleared: the map changed. Pick a new one — /randomfinish or /setfinish."))
+        broadcast(T("Точка финиша сброшена: карта сменилась. Сервер выберет новую автоматически.",
+                    "Finish point cleared: the map changed. The server will pick a new one automatically."))
         writeStateJson()
     elseif line:match("^SET_REPAIR|([01])") then
         local rep = line:match("^SET_REPAIR|([01])")
@@ -8167,11 +8042,6 @@ function ke_onTick(playerID)
                 MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
             end
         end
-    end
-
-    if state.pending_finish_pick and state.pending_finish_pick.deadline
-        and os.time() > state.pending_finish_pick.deadline then
-        keAdvanceFinishPick("timeout")
     end
 
     if state.pending_drag and state.pending_drag.deadline and os.time() > state.pending_drag.deadline then

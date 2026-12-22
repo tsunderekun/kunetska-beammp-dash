@@ -1,5 +1,5 @@
--- Server track cache: library selection (prefer_library/random/fallback),
--- collect/off modes, ke_track before every ke_prepare (start/late join/recovery/
+-- Server track cache: library selection (favorite/LRU/fallback), unknown modes
+-- falling back to library, generate mode, ke_track before every ke_prepare (start/late join/recovery/
 -- heat_final final), track_used.txt, ke_track_submit validation and pending file.
 -- Run from a temporary directory containing Resources/Server/KunetskaEvents.
 local fake_now = 1000000
@@ -335,7 +335,7 @@ end
 crc_standard_value = string.format("%08x", KE_TRACK.crc32("123456789"))
 
 -- ---------------------------------------------------------------------------
--- 1. prefer_library (default when settings omit tracks_mode): favorite wins,
+-- 1. library (default when settings omit tracks_mode): favorite wins,
 --    no pickers, ke_track before every prepare, finish/start substituted,
 --    track_used.txt + finish_point.txt written.
 -- ---------------------------------------------------------------------------
@@ -393,7 +393,7 @@ report("default_tracks_max_25", KE_TRACK.maxTracks() == 25, tostring(KE_TRACK.ma
 -- LRU rotation: with no favourites, an unused track (last_used=0) beats a
 -- recently used one.
 stop_race()
-set_format("sprint", { random_start = true, mode = "prefer_library" })
+set_format("sprint", { random_start = true, mode = "library" })
 write_index({
   { id = 10, format = "sprint", surface = "asphalt", favorite = false, last = 500, times = 2, name = "Favorite sprint" },
   { id = 11, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Unused sprint" },
@@ -411,7 +411,7 @@ report("library_lru_picks_unused",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 2. random mode and rally surface adoption.
+-- 2. Unknown mode fallback and rally surface adoption.
 -- ---------------------------------------------------------------------------
 write_index({
   { id = 20, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Random sprint" },
@@ -424,7 +424,7 @@ os.remove(runtime .. "track_used.txt")
 start_race()
 local randPrep = last_prepare_index(0)
 local randText, randHeader = track_before_prepare(0, randPrep, state_race_id(), 20, "sprint", "asphalt")
-report("legacy_random_selects_enabled_library",
+report("old_mode_random_selects_enabled_library",
   randPrep ~= nil and randHeader and tonumber(randHeader[3]) == 20 and randText == read_file(runtime .. "tracks/20.trk")
     and count_events("ke_pick_random_start") == 0 and read_used():find("^20|", 1) ~= nil,
   tostring(randHeader and randHeader[3]) .. " used=" .. read_used())
@@ -564,9 +564,10 @@ report("index_header_mismatch_falls_back",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 5. legacy collect maps to library: an enabled fresh track is used.  When
---    the bucket has room and nothing usable exists, the server sends the
---    context header (parts=0) before prepare and accepts a submit.
+-- 5. Old mode names (collect, off) are not mapped: they fall back to the
+--    default library mode. An enabled fresh track is used; when the bucket has
+--    room and nothing usable exists, the server sends the context header
+--    (parts=0) before prepare and accepts a submit.
 -- ---------------------------------------------------------------------------
 write_index({
   { id = 70, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Legacy library track" },
@@ -579,10 +580,28 @@ os.remove(runtime .. "track_used.txt")
 start_race()
 local legacyPrep = last_prepare_index(0)
 local legacyChosen, legacyHeader = track_before_prepare(0, legacyPrep, state_race_id(), 70, "sprint", "asphalt")
-report("legacy_collect_maps_to_library",
+report("old_mode_collect_selects_library",
   legacyPrep ~= nil and legacyHeader and tonumber(legacyHeader[3]) == 70
     and legacyChosen == legacyText and count_events("ke_pick_random_start") == 0,
   "track=" .. tostring(legacyHeader and legacyHeader[3]) .. " prep=" .. tostring(legacyPrep ~= nil))
+stop_race()
+
+local offText = make_track_text({ id = 71, name = "Off mode library track" })
+write_track_file(71, offText)
+write_index({
+  { id = 71, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Off mode library track" },
+})
+set_format("sprint", { random_start = true, mode = "off" })
+events = {}
+os.remove(runtime .. "track_used.txt")
+start_race()
+local offLegacyPrep = last_prepare_index(0)
+local offLegacyChosen, offLegacyHeader = track_before_prepare(0, offLegacyPrep, state_race_id(), 71, "sprint", "asphalt")
+report("old_mode_off_selects_library",
+  offLegacyPrep ~= nil and offLegacyHeader and tonumber(offLegacyHeader[3]) == 71
+    and offLegacyChosen == offText and count_events("ke_pick_random_start") == 0
+    and read_used():find("^71|", 1) ~= nil,
+  "track=" .. tostring(offLegacyHeader and offLegacyHeader[3]) .. " used=" .. read_used())
 stop_race()
 
 write_index({})
@@ -692,28 +711,28 @@ report("library_full_limit_no_enabled_no_context_no_pending",
 stop_race()
 
 -- ---------------------------------------------------------------------------
--- 6. legacy off => generate: no ke_track at all, submit ignored (no pending).
+-- 6. generate mode: no ke_track at all, submit ignored (no pending).
 -- ---------------------------------------------------------------------------
-set_format("sprint", { random_start = true, mode = "off" })
+set_format("sprint", { random_start = true, mode = "generate" })
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
-local offPick = last_event("ke_pick_random_start")
-if offPick then
-  ke_onSendStart(offPick.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
+local genPick = last_event("ke_pick_random_start")
+if genPick then
+  ke_onSendStart(genPick.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
 end
-local offRaceId = state_race_id()
-local offSubmitText = make_track_text({
+local genRaceId = state_race_id()
+local genSubmitText = make_track_text({
   id = 0, format = "sprint", finish = { 10, 20, 30 }, start = { 10, 20, 30 },
   route = { { 10, 20, 30 }, { 10, 420, 30 } },
 })
-os.remove(pending_path(offRaceId))
-submit_text(0, offRaceId, offSubmitText)
-report("legacy_off_generate_no_ke_track",
-  offPick ~= nil and count_events("ke_track") == 0 and count_events("ke_prepare") >= 1
-    and read_file(pending_path(offRaceId)) == "",
-  "track=" .. count_events("ke_track") .. " pending=" .. read_file(pending_path(offRaceId)))
-report("legacy_off_generate_ignores_library",
+os.remove(pending_path(genRaceId))
+submit_text(0, genRaceId, genSubmitText)
+report("generate_no_ke_track",
+  genPick ~= nil and count_events("ke_track") == 0 and count_events("ke_prepare") >= 1
+    and read_file(pending_path(genRaceId)) == "",
+  "track=" .. count_events("ke_track") .. " pending=" .. read_file(pending_path(genRaceId)))
+report("generate_ignores_library",
   not read_used():find("^10|", 1) and not read_used():find("^70|", 1),
   read_used())
 stop_race()

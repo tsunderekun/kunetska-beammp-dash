@@ -315,8 +315,8 @@ end
 local monoOk, monoDetail = monotonicCheck()
 report("ring_distance_monotonic_across_laps", monoOk, monoDetail)
 
--- 5. ring_laps parsing from parts[26]: default 3, clamp 2..5.
-prepareRing(nil)
+-- 5. ring_laps parsing from parts[26]: valid 3/5, clamp 2..5.
+prepareRing(3)
 local defaultLaps = M._ringLaps
 prepareRing(5)
 local fiveLaps = M._ringLaps

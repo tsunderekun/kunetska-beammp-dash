@@ -423,7 +423,7 @@ report("crash_validation_and_throttle",
 -- ---------------------------------------------------------------------------
 -- 5. Derby: relative closing speed, 20 km/h floor, clamped score.
 -- ---------------------------------------------------------------------------
-local derbyStarted = start_race({ 0, 1 }, { format = "derby" }, "/derby")
+local derbyStarted = start_race({ 0, 1 }, { format = "derby" }, "/race")
 advance(13)
 vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 10, y = 0, z = 0 } }
 vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 10, y = 0, z = 0 } }
@@ -459,7 +459,7 @@ report("derby_score_clamped_nonnegative",
   string.format("repair=%s score=%s", tostring(part_num(0, "repair_points")), tostring(part_num(0, "score"))))
 
 -- Derby edit also consumes reset-limit fairness.
-local derbyFairStarted = start_race({ 0, 1 }, { format = "derby", reset_limit = 2 }, "/derby")
+local derbyFairStarted = start_race({ 0, 1 }, { format = "derby", reset_limit = 2 }, "/race")
 advance(13)
 reset_logs()
 ke_onVehicleEdited(0, "0-0", "")

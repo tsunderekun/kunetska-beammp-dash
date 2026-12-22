@@ -339,7 +339,7 @@ for _, ev in ipairs(events) do
   if ev.event == "ke_pick_drag" then drag_pick = ev end
 end
 if drag_pick then
-  ke_onSendDrag(drag_pick.pid, "0.00|0.00|0.00|0.00|402.34|0.00|0.00|1.00")
+  ke_onSendDrag(drag_pick.pid, "0.00|0.00|0.00|0.00|402.34|0.00|0.00|1.00|402.3|A")
 end
 run_ticks(8)
 local drag_prepare = nil

@@ -74,7 +74,7 @@ class TrackUiMarkupTests(unittest.TestCase):
         # Dedupe is always on: no checkbox in the UI.
         self.assertNotIn('id="ev-tracks-dedupe"', self.html)
         self.assertNotIn('Склеивать похожие трассы', self.html)
-        # Only two new modes are exposed; legacy values stay server-side.
+        # Only the two supported modes are exposed.
         mode_select = self.html[self.html.index('id="ev-tracks-mode"'):]
         mode_select = mode_select[:mode_select.index('</select>')]
         self.assertIn('<option value="library">Из библиотеки</option>', mode_select)
@@ -243,7 +243,6 @@ class TrackContractDocsTests(unittest.TestCase):
                 'KETRK|1', 'END', 'ke-route-v1', 'current_map.txt',
                 'tracks_index.txt', 'tracks/<id>.trk', 'track_pending',
                 'track_used.txt', 'tracks_mode', 'library', 'generate',
-                'prefer_library', 'collect', 'random', 'off',
                 'tracks_max', 'tracks_dedupe', 'ke_track',
                 'ke_track_submit', 'track_seen', 'tracks', 'CRC',
                 'бакет', '25', '100'):

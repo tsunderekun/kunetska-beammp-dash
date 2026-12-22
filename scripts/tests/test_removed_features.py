@@ -407,5 +407,155 @@ class RemovedRadarFeatureTests(unittest.TestCase):
                 send_mock.assert_called_once_with('RESET_STATS')
 
 
+class LegacyCompatibilityRemovalTests(unittest.TestCase):
+    def setUp(self):
+        self.server = read(SERVER)
+        self.client = read(CLIENT)
+        self.app_py = read(APP_PY)
+        self.html = read(INDEX_HTML)
+        self.p0_js = read(P0_JS)
+
+    def test_server_legacy_commands_and_short_payloads_are_gone(self):
+        for marker in (
+            '"/setfinish"', '"/randomfinish"', '"/rf"', '"/randomderby"',
+            '"/derby"', '"/roulette"', 'RANDOM_FINISH', 'SET_FINISH|',
+            'START_DERBY', 'START_RANDOM_DERBY', 'figure8',
+            'pending_finish_pick', 'keAdvanceFinishPick',
+            'requestRandomFinish(playerID', 'ke_req_pos',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, self.server)
+
+    def test_server_current_commands_and_formats_remain(self):
+        for marker in (
+            '"/race"', '"/auto"', '"/roll"', '^/duel%s+(.+)$',
+            '"/accept"', '"/decline"', '"/top"', '"/stats"',
+            '"/stoprace"', '"/dnf"', 'START_AUTO', 'START_RACE',
+            'START_RANDOM_RACE', 'ROLL_CAR',
+            'v == "sprint"', 'v == "rally"', 'v == "ring"',
+            'v == "drag"', 'v == "derby"', 'v == "heat_final"',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.server)
+        # START_RANDOM_RACE requires the format before the random-start flag.
+        self.assertIn('local rep, rad, m, mn, mx, fmt, rs = parts[2], parts[3], parts[4], parts[5], parts[6], parts[7], parts[8]', self.server)
+        # Old slash commands are not handled anymore.
+        for cmd in ('/setfinish', '/randomfinish', '/rf', '/randomderby',
+                    '/derby', '/roulette'):
+            with self.subTest(cmd=cmd):
+                self.assertNotIn('low == %s' % repr(cmd).replace("'", '"'), self.server)
+
+    def test_client_requires_current_wire_payloads(self):
+        for marker in (
+            'if not model or model == "" or #parts < 26 then return end',
+            'if (parts[1] or "") == "show" and #parts >= 6 then',
+            'local parsedFormat = M._normalizeProposalFormat(parts[6])',
+            'M.RACE_FORMAT_LABELS = {',
+            'derby = "ДЕРБИ"',
+            'TriggerServerEvent("ke_send_drag", payload)',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.client)
+        for marker in (
+            'figure8', 'ВОСЬМЁРКА', '#parts < 10',
+            'parts[24] or ""', 'parts[23] or ""',
+            'repairMode == nil', 'older payload',
+            'ke_req_pos', 'onReqPos', 'вручную',
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, self.client)
+        # ke_send_drag always formats 10 fields.
+        self.assertIn('"%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f|%.1f|%s"',
+                      self.client)
+
+    def test_dashboard_and_hud_remove_legacy_actions_and_figure8(self):
+        for marker in (
+            'EVENTS_TRACKS_LEGACY_MODES', 'prefer_library',
+            'start_derby', 'start_random_derby', 'start_random_race',
+            'START_DERBY', 'START_RANDOM_DERBY', 'RANDOM_FINISH', 'figure8',
+        ):
+            with self.subTest(file='app.py', marker=marker):
+                self.assertNotIn(marker, self.app_py)
+        self.assertIn("if action == 'start_race':", self.app_py)
+        self.assertIn("if action == 'start_auto':", self.app_py)
+        self.assertIn("if action == 'roll_car':", self.app_py)
+        self.assertIn('f"START_RANDOM_RACE|{rep}|{rad}|{mode}|{mn}|{mx}|{race_format}|1"',
+                      self.app_py)
+        library = read(ROOT / 'dashboard' / 'track_library.py')
+        for marker in ('TRACK_MODE_LEGACY', 'prefer_library', "'off': 'generate'"):
+            with self.subTest(file='track_library.py', marker=marker):
+                self.assertNotIn(marker, library)
+        for name, text in (
+            ('index.html', self.html), ('p0.js', self.p0_js),
+            ('notify.py', read(ROOT / 'dashboard' / 'notify.py')),
+            ('app.vue', read(ROOT / 'plugins' / 'client' / 'KunetskaEvents' /
+                             'ui' / 'modules' / 'apps' /
+                             'KunetskaLeaderboard' / 'app.vue')),
+        ):
+            for marker in ('figure8', 'FIGURE 8', 'ВОСЬМЁРКА',
+                           '/setfinish', '/randomfinish'):
+                with self.subTest(file=name, marker=marker):
+                    self.assertNotIn(marker, text)
+        self.assertNotIn("d.tracks_mode === 'off' ? 'generate' : 'library'", self.html)
+        for code in LOCALES:
+            data = json.loads(read(I18N_DIR / (code + '.json')))
+            for key in data:
+                with self.subTest(locale=code, key=key):
+                    self.assertNotIn('/setfinish', key)
+                    self.assertNotIn('figure8', key.lower())
+
+    def test_old_tracks_modes_fall_back_to_library(self):
+        from dashboard import track_library as tl
+        for value in ('off', 'prefer_library', 'collect', 'random', ' OFF ',
+                      'weird', '', None):
+            with self.subTest(value=value):
+                self.assertEqual('library', tl.normalize_track_mode(value))
+        self.assertEqual('generate', tl.normalize_track_mode('generate'))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode('off'))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode('prefer_library'))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode('collect'))
+        self.assertEqual('library', dashboard._sanitize_tracks_mode('random'))
+        self.assertEqual('generate', dashboard._sanitize_tracks_mode('generate'))
+
+    def test_active_docs_have_no_legacy_commands_or_mapping(self):
+        docs = [
+            ROOT / 'AGENTS.md',
+            ROOT / 'README.md', ROOT / 'README.ru.md', ROOT / 'README.de.md',
+            ROOT / 'README.es.md', ROOT / 'README.fr.md', ROOT / 'README.pl.md',
+            ROOT / 'README.pt-BR.md', ROOT / 'docs' / 'README.md',
+        ] + [
+            ROOT / 'docs' / name for name in (
+                'commands.md', 'events.md', 'client-mod.md', 'dashboard.md',
+                'notifications.md', 'roadmap.md',
+                'contracts/race-formats.md', 'contracts/track-cache.md',
+                'contracts/checkpoint-evidence.md', 'contracts/p0.md',
+            )
+        ] + [
+            ROOT / 'docs' / 'en' / name for name in (
+                'commands.md', 'events.md', 'client-mod.md', 'dashboard.md',
+                'notifications.md', 'roadmap.md',
+            )
+        ]
+        markers = (
+            '/setfinish', '/randomfinish', '/randomderby', '/roulette',
+            '`/derby`', 'figure8', 'Figure 8', 'prefer_library',
+            'старый пятипольный', 'old five-field',
+            'старые клиенты', 'old clients', 'старые серверы', 'old servers',
+            'older payloads', 'старые payload',
+        )
+        for path in docs:
+            text = read(path)
+            for marker in markers:
+                with self.subTest(path=str(path.relative_to(ROOT)), marker=marker):
+                    self.assertNotIn(marker, text)
+        ru_commands = read(ROOT / 'docs' / 'commands.md')
+        en_commands = read(ROOT / 'docs' / 'en' / 'commands.md')
+        for marker in ('/race', '/auto', '/roll', '/duel', '/accept',
+                       '/decline', '/top', '/stats', '/stoprace', '/dnf'):
+            with self.subTest(doc='commands.md', marker=marker):
+                self.assertIn(marker, ru_commands)
+                self.assertIn(marker, en_commands)
+
+
 if __name__ == '__main__':
     unittest.main()

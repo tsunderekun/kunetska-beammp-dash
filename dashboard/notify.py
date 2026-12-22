@@ -159,8 +159,7 @@ FORMAT_LABELS = {
     'rally': _translations('Rally', 'Ралли', 'Rallye', 'Rali', 'Rali', 'Rallye', 'Rajd'),
     'drag': _translations('Drag', 'Драг', 'Beschleunigungsrennen', 'Carrera de aceleración', 'Corrida de arrancada', 'Course d’accélération', 'Wyścig równoległy'),
     'derby': _translations('Derby', 'Дерби', 'Crashrennen', 'Derbi de demolición', 'Derby de demolição', 'Derby de démolition', 'Derby zniszczenia'),
-    'heat_final': _translations('Heat final', 'Хит+финал', 'Vorlauf und Finale', 'Serie y final', 'Bateria e final', 'Manche et finale', 'Bieg i finał'),
-    'figure8': _translations('Figure 8', 'Восьмёрка', 'Achterstrecke', 'Circuito en ocho', 'Circuito em oito', 'Circuit en huit', 'Tor ósemkowy')}
+    'heat_final': _translations('Heat final', 'Хит+финал', 'Vorlauf und Finale', 'Serie y final', 'Bateria e final', 'Manche et finale', 'Bieg i finał')}
 REASON_LABELS = {
     'all finished': _translations('All finished', 'Все финишировали', 'Alle im Ziel', 'Todos terminaron', 'Todos concluíram', 'Tous ont terminé', 'Wszyscy ukończyli'),
     'finished': _translations('Finished', 'Финиш', 'Beendet', 'Terminado', 'Concluído', 'Terminé', 'Ukończono'),

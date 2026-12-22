@@ -79,7 +79,8 @@ class ProposalFormatStaticTests(unittest.TestCase):
             'if key == "heat" or key == "heatfinal" then key = "heat_final" end',
             'M._emitRaceProposal = function(show, proposer, seconds, yes, no, format)',
             'format = M._normalizeProposalFormat(format) or "random",',
-            'format = M._normalizeProposalFormat(parts[6]) or "random"',
+            'if (parts[1] or "") == "show" and #parts >= 6 then',
+            'local parsedFormat = M._normalizeProposalFormat(parts[6])',
             'function M.proposeRace(format)',
             'key = "random"',
             'if not key then return false end',
@@ -158,8 +159,8 @@ class ProposalClientHarnessTests(unittest.TestCase):
             os.chdir(previous)
         for name in (
             'race_proposal_format_ring',
-            'race_proposal_legacy_without_format_is_random',
-            'race_proposal_format_alias_and_fallback',
+            'race_proposal_legacy_without_format_rejected',
+            'race_proposal_format_alias_and_invalid_rejected',
             'propose_sends_format',
             'propose_empty_random_and_reject_unknown',
             'propose_global_bridge_passes_format',

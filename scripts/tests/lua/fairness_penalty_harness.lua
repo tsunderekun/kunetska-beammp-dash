@@ -591,7 +591,7 @@ stop_race()
 
 -- Derby never applies cut penalties; a jump only logs a cut incident.
 setup("derby", false, { 0, 99 })
-ke_onChatMessage(0, players[0] or "Player0", "/derby")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
 local derbyJumpOk = to_racing(40)
 advance(13)
 ke_onPosUpdate(0, "500.0")
@@ -629,7 +629,7 @@ report("drag_format_no_cut_penalty",
 stop_race()
 
 setup("derby", false, { 0, 99 })
-ke_onChatMessage(0, players[0] or "Player0", "/derby")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
 local derbyOk = to_racing(40)
 reset_logs()
 ke_onCheckpoint(0, "3|5")

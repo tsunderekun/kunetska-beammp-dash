@@ -1,5 +1,5 @@
 -- Loads the real server plugin with a mock BeamMP API and covers P1-S1:
--- final finish ranking/leaderboard once, /derby format reset, ready-check
+-- final finish ranking/leaderboard once, derby format reset, ready-check
 -- minimum two players, and signed time bonus/penalty messages.
 local fake_now = 1000000
 os.time = function() return fake_now end
@@ -388,11 +388,11 @@ report("finish_equal_time_tie_breaker_reversed",
   state_text())
 
 -- ---------------------------------------------------------------------------
--- 5. /derby does not leak into the next /race, including random start.
+-- 5. The derby race format does not leak into the next sprint, including random start.
 -- ---------------------------------------------------------------------------
-setup({ random_start = 1, race_format = "sprint" }, { 0, 1 })
+setup({ random_start = 1, race_format = "derby" }, { 0, 1 })
 reset_logs()
-start_race_cmd("/derby")
+start_race_cmd("/race")
 local derbyPick = last_event_pid("ke_pick_random_start")
 ke_onSendStart(derbyPick or 0, "NONE")
 local derbyLaunch = state_text()
@@ -530,8 +530,8 @@ stop_race()
 -- ---------------------------------------------------------------------------
 -- 10. Derby finish ranking is finalized without touching the race /top.
 -- ---------------------------------------------------------------------------
-setup({ random_start = 0, race_format = "sprint" }, { 0, 1 })
-start_race_cmd("/derby")
+setup({ random_start = 0, race_format = "derby" }, { 0, 1 })
+start_race_cmd("/race")
 local derbyRaceStarted = to_racing()
 advance(6)
 reset_logs()

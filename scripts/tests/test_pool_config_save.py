@@ -141,7 +141,7 @@ class EventsPoolSaveTests(unittest.TestCase):
         self.assertIn('tracks_dedupe=1\n', settings_text)
 
         response = self.client.post('/api/events/pool', json=self.body(
-            tracks_mode='off', tracks_max=25, tracks_dedupe=False))
+            tracks_mode='generate', tracks_max=25, tracks_dedupe=False))
         self.assertEqual(200, response.status_code, response.get_json())
         config = response.get_json()['config']
         self.assertEqual('generate', config['tracks_mode'])
