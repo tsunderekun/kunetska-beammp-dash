@@ -186,6 +186,7 @@ local function reset()
   if M then
     M._barrierPtsCache = nil
     M._blockedGraphCache = nil
+    M._roadGraphCache = nil
     M._zCache = nil
   end
   if M and M._pickState then

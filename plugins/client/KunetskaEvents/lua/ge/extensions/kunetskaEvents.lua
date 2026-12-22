@@ -1328,6 +1328,55 @@ M._mapCacheKey = function(mapData)
     return level .. "|" .. tostring(mapData and mapData.nodes or "")
 end
 
+-- map.lua convertToSingleSided() leaves each edge in only one endpoint's
+-- links table (the outNode points back to its inNode), while map.getGraphpath
+-- stays bidirectional. Every picker/builder here needs undirected roads, so
+-- normalize both layouts (single- and double-sided) into one cached adjacency
+-- with one entry per undirected edge and a pair-keyed link lookup.
+M._roadGraphCache = nil
+M._roadGraph = function(mapData)
+    mapData = mapData or (map and map.getMap and map.getMap() or nil)
+    if not mapData or not mapData.nodes then return nil end
+    local key = M._mapCacheKey(mapData)
+    local cache = M._roadGraphCache
+    if cache and cache.key == key and cache.mapData == mapData then return cache end
+    local nodes = mapData.nodes
+    local byPair = {}
+    for id, node in pairs(nodes) do
+        if node and node.pos and node.links then
+            for nb, link in pairs(node.links) do
+                if nb ~= id then
+                    local pk = M._edgePairKey(id, nb)
+                    local prev = byPair[pk]
+                    if not prev then
+                        byPair[pk] = { a = id, b = nb, link = link }
+                    else
+                        local oldD = tonumber(prev.link and prev.link.drivability) or -1
+                        local newD = tonumber(link and link.drivability) or -1
+                        if newD > oldD then prev.link = link end
+                    end
+                end
+            end
+        end
+    end
+    local adj, links = {}, {}
+    for pk, edge in pairs(byPair) do
+        links[pk] = edge.link
+        local la = adj[edge.a]
+        if not la then la = {}; adj[edge.a] = la end
+        la[#la + 1] = { id = edge.b, link = edge.link }
+        local lb = adj[edge.b]
+        if not lb then lb = {}; adj[edge.b] = lb end
+        lb[#lb + 1] = { id = edge.a, link = edge.link }
+    end
+    for _, list in pairs(adj) do
+        table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
+    end
+    local rg = { key = key, mapData = mapData, adj = adj, links = links }
+    M._roadGraphCache = rg
+    return rg
+end
+
 M._barrierPoints = function(mapData)
     local key = M._mapCacheKey(mapData)
     local cache = M._barrierPtsCache
@@ -1427,7 +1476,9 @@ M._blockedGraph = function()
     if not mapData or not mapData.nodes then return nil end
     local key = M._mapCacheKey(mapData)
     local cache = M._blockedGraphCache
-    if cache and cache.key == key then return cache end
+    if cache and cache.key == key and cache.mapData == mapData then return cache end
+    local rg = M._roadGraph(mapData)
+    if not rg then return nil end
     local blockedEdges = {}
     local blockedPairs = {}
     local gp = map and map.getGraphpath and map.getGraphpath() or nil
@@ -1482,11 +1533,10 @@ M._blockedGraph = function()
     end
     if graph and mapData.nodes then
         for nid, links in pairs(graph) do
-            local mnode = mapData.nodes[nid]
-            if mnode and mnode.links then
+            if mapData.nodes[nid] then
                 for nb, ed in pairs(links) do
                     if ed then
-                        local ml = mnode.links[nb]
+                        local ml = rg.links[M._edgePairKey(nid, nb)]
                         local driv = tonumber(ml and ml.drivability) or 0
                         if driv >= 0.05 and (ml.gatedRoad or ml.gated
                             or ml.type == "private"
@@ -1511,9 +1561,10 @@ M._blockedGraph = function()
             while #stack > 0 do
                 local id = table.remove(stack)
                 comp[#comp + 1] = id
-                local node = nodes[id]
-                if node and node.links then
-                    for nbId, link in pairs(node.links) do
+                local list = rg.adj[id]
+                if list then
+                    for _, edge in ipairs(list) do
+                        local nbId, link = edge.id, edge.link
                         local driv = tonumber(link and link.drivability) or 0
                         if driv >= 0.05 and (link.gatedRoad or link.gated
                             or link.type == "private"
@@ -1540,6 +1591,7 @@ M._blockedGraph = function()
     end
     local result = {
         key = key,
+        mapData = mapData,
         blockedEdges = blockedEdges,
         blockedPairs = blockedPairs,
         mainNodes = mainNodes,
@@ -1875,14 +1927,15 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
     pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
         local totalDist = startPos:distance(fPos)
         local mid = (startPos + fPos) * 0.5
         local maxR = math.max(400, totalDist * 0.65)
-        for _, node in pairs(mapData.nodes) do
-            if node.pos and node.links then
+        for nodeId, node in pairs(mapData.nodes) do
+            if node.pos and rg then
                 local okDr = false
-                for _, lk in pairs(node.links) do
-                    if (lk.drivability or 0) >= 0.35 then okDr = true break end
+                for _, edge in ipairs(rg.adj[nodeId] or {}) do
+                    if edge.link and (edge.link.drivability or 0) >= 0.35 then okDr = true break end
                 end
                 if okDr then
                     local p = vec3(node.pos.x, node.pos.y, node.pos.z)
@@ -3004,12 +3057,13 @@ local function clearCheckpoints()
     currentCpIdx = 1
 end
 
-local function countDrivableLinks(node, nodeId, cg)
+local function countDrivableLinks(nodeId, cg, rg)
     local n = 0
-    if not node or not node.links then return 0 end
-    for linkId, link in pairs(node.links) do
+    if not rg then return 0 end
+    for _, edge in ipairs(rg.adj[nodeId] or {}) do
+        local link = edge.link
         if link and (link.drivability or 0) >= 0.35
-            and M._isOpenRoadLink(link, nodeId, linkId, cg) then
+            and M._isOpenRoadLink(link, nodeId, edge.id, cg) then
             n = n + 1
         end
     end
@@ -3024,9 +3078,10 @@ local function buildJunctionGrid(cellSize)
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
         for nodeId, node in pairs(mapData.nodes) do
             if node.pos and M._nodeAllowed(cg, nodeId, node)
-                and countDrivableLinks(node, nodeId, cg) > 2 then
+                and countDrivableLinks(nodeId, cg, rg) > 2 then
                 local key = string.format("%d|%d",
                     math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
                 local list = grid[key]
@@ -3445,6 +3500,8 @@ M._buildRingRoute = function(finishPos, skipRefine)
     if not nodes or next(nodes) == nil then return nil end
 
     local cg = M._blockedGraph and M._blockedGraph() or nil
+    local rg = M._roadGraph and M._roadGraph(mapData) or nil
+    if not rg then return nil end
     local adj, ids = {}, {}
     local function nodePos(id)
         local n = nodes[id]
@@ -3452,10 +3509,11 @@ M._buildRingRoute = function(finishPos, skipRefine)
         return nil
     end
     for id, node in pairs(nodes) do
-        if node and node.pos and M._nodeAllowed(cg, id, node) and node.links then
+        if node and node.pos and M._nodeAllowed(cg, id, node) and rg.adj[id] then
             local p = nodePos(id)
             local list = {}
-            for linkId, link in pairs(node.links) do
+            for _, edge in ipairs(rg.adj[id]) do
+                local linkId, link = edge.id, edge.link
                 local tp = nodePos(linkId)
                 if tp and link and (tonumber(link.drivability) or 0) >= 0.35
                     and M._isOpenRoadLink(link, id, linkId, cg) then
@@ -3808,6 +3866,8 @@ M._runoffLength = function(fPos, normal, maxDist)
     end)
     if not nodes or next(nodes) == nil then return nil end
     local cg = M._blockedGraph and M._blockedGraph() or nil
+    local rg = M._roadGraph and M._roadGraph() or nil
+    if not rg then return nil end
     local function posOf(id)
         local n = nodes[id]
         if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
@@ -3819,10 +3879,11 @@ M._runoffLength = function(fPos, normal, maxDist)
         local curId, prev = nodeId, prevId
         local curNode, curPos = nodes[nodeId], posOf(nodeId)
         local steps = 0
-        while curNode and curNode.links and total < maxDist and steps < 160 do
+        while curNode and total < maxDist and steps < 160 do
             steps = steps + 1
             local bestNb, bestDot, bestPos = nil, nil, nil
-            for linkId, link in pairs(curNode.links) do
+            for _, edge in ipairs(rg.adj[curId] or {}) do
+                local linkId, link = edge.id, edge.link
                 if linkId ~= prev and link and (tonumber(link.drivability) or 0) >= 0.35
                     and M._isOpenRoadLink(link, curId, linkId, cg) then
                     local tp = posOf(linkId)
@@ -3853,9 +3914,10 @@ M._runoffLength = function(fPos, normal, maxDist)
     -- normal, allowing gentle curves up to 25 degrees and 15 m lateral drift.
     local bestRun = 0
     for id, node in pairs(nodes) do
-        if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
+        if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
             local a = posOf(id)
-            for linkId, link in pairs(node.links) do
+            for _, edge in ipairs(rg.adj[id]) do
+                local linkId, link = edge.id, edge.link
                 if tostring(id) < tostring(linkId)
                     and link and (tonumber(link.drivability) or 0) >= 0.35
                     and M._isOpenRoadLink(link, id, linkId, cg) then
@@ -4460,9 +4522,11 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
+        if not rg then return end
         local minDriv = preferDirt and 0.05 or 0.35
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and node.links and M._nodeAllowed(cg, nodeId, node) then
+            if node.pos and rg.adj[nodeId] and M._nodeAllowed(cg, nodeId, node) then
                 local hasDrivable = false
                 local hasDirt = false
                 local hasAsphalt = false
@@ -4470,7 +4534,8 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                 local rawAsphalt = false
                 local maxDriv = 0
                 local neighborPos = nil
-                for linkId, link in pairs(node.links) do
+                for _, edge in ipairs(rg.adj[nodeId]) do
+                    local linkId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, nodeId, linkId, cg) then
                         hasDrivable = true
@@ -4652,7 +4717,9 @@ end
 M._roadStraightMetrics = function(nodeId, mapData, cg)
     local nodes = mapData and mapData.nodes
     local node = nodes and nodes[nodeId]
-    if not node or not node.pos or not node.links then return nil end
+    if not node or not node.pos then return nil end
+    local rg = M._roadGraph and M._roadGraph(mapData) or nil
+    if not rg then return nil end
     local function posOf(id)
         local n = nodes[id]
         if n and n.pos then return n.pos.x, n.pos.y, n.pos.z end
@@ -4662,7 +4729,8 @@ M._roadStraightMetrics = function(nodeId, mapData, cg)
     if not x0 then return nil end
     local neighbors = {}
     local maxDriv = 0
-    for nbId, link in pairs(node.links) do
+    for _, edge in ipairs(rg.adj[nodeId] or {}) do
+        local nbId, link = edge.id, edge.link
         local driv = tonumber(link and link.drivability) or 0
         if driv >= 0.35 and M._isOpenRoadLink(link, nodeId, nbId, cg) then
             local nb = nodes[nbId]
@@ -4688,10 +4756,11 @@ M._roadStraightMetrics = function(nodeId, mapData, cg)
         while total < 90 and steps < 14 do
             steps = steps + 1
             local curNode = nodes[curId]
-            if not curNode or not curNode.pos or not curNode.links then break end
+            if not curNode or not curNode.pos then break end
             local cx, cy = posOf(curId)
             local deg, bestNext, bestDot = 0, nil, nil
-            for nbId, link in pairs(curNode.links) do
+            for _, edge in ipairs(rg.adj[curId] or {}) do
+                local nbId, link = edge.id, edge.link
                 local driv = tonumber(link and link.drivability) or 0
                 if driv >= 0.35 and M._isOpenRoadLink(link, curId, nbId, cg) then
                     local nb = nodes[nbId]
@@ -4807,14 +4876,16 @@ function M._pickNearestRoad(origin, limit)
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
+        if not rg then return end
         for nodeId, node in pairs(mapData.nodes) do
             if node.pos and M._nodeAllowed(cg, nodeId, node) then
                 local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                 local item = { pos = pos, dist = pos:distance(origin), fallback = true }
                 remember(anyNode, item)
-                if node.links then
-                    for linkId, link in pairs(node.links) do
-                        if M._isOpenRoadLink(link, nodeId, linkId, cg) then
+                if rg.adj[nodeId] then
+                    for _, edge in ipairs(rg.adj[nodeId]) do
+                        if M._isOpenRoadLink(edge.link, nodeId, edge.id, cg) then
                             remember(linked, item)
                             break
                         end
@@ -4838,9 +4909,10 @@ function M._buildRoadGrid(cellSize)
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
         for nodeId, node in pairs(mapData.nodes) do
             if node.pos and M._nodeAllowed(cg, nodeId, node)
-                and countDrivableLinks(node, nodeId, cg) > 0 then
+                and countDrivableLinks(nodeId, cg, rg) > 0 then
                 local key = string.format("%d|%d",
                     math.floor(node.pos.x / cs), math.floor(node.pos.y / cs))
                 local list = grid[key]
@@ -4882,10 +4954,13 @@ M._buildRoadSegGrid = function(cellSize)
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
+        if not rg then return end
         local nodes = mapData.nodes
         for id, node in pairs(nodes) do
-            if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
-                for linkId, link in pairs(node.links) do
+            if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
+                for _, edge in ipairs(rg.adj[id]) do
+                    local linkId, link = edge.id, edge.link
                     if tostring(id) < tostring(linkId)
                         and (tonumber(link and link.drivability) or 0) >= 0.05
                         and M._isOpenRoadLink(link, id, linkId, cg) then
@@ -5381,9 +5456,14 @@ M.ke_pick_drag = function(rawData)
         end
         local nodes = mapData.nodes
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
+        if not rg then
+            reply("NONE", "no road graph", 0)
+            return
+        end
         local nodeIds = {}
         for id, node in pairs(nodes) do
-            if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
+            if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
                 nodeIds[#nodeIds + 1] = id
             end
         end
@@ -5406,9 +5486,9 @@ M.ke_pick_drag = function(rawData)
         local function buildAdj(minDriv)
             local adj = {}
             for _, id in ipairs(nodeIds) do
-                local node = nodes[id]
                 local list = {}
-                for nbId, link in pairs(node.links) do
+                for _, edge in ipairs(rg.adj[id] or {}) do
+                    local nbId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
                         local nbPos = posOf(nbId)
@@ -7908,9 +7988,14 @@ M.ke_duel_pick_route = function(rawData)
         end
         local nodes = mapData.nodes
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local rg = M._roadGraph and M._roadGraph(mapData) or nil
+        if not rg then
+            reply("NONE", "no road graph", 0)
+            return
+        end
         local nodeIds = {}
         for id, node in pairs(nodes) do
-            if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
+            if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
                 nodeIds[#nodeIds + 1] = id
             end
         end
@@ -7932,9 +8017,9 @@ M.ke_duel_pick_route = function(rawData)
         local function buildAdj(minDriv)
             local adj = {}
             for _, id in ipairs(nodeIds) do
-                local node = nodes[id]
                 local list = {}
-                for nbId, link in pairs(node.links) do
+                for _, edge in ipairs(rg.adj[id] or {}) do
+                    local nbId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
                         local nbPos = posOf(nbId)

@@ -235,6 +235,7 @@ local function resetAll()
   forcedRoute = nil
   missionFilename = MAP_PATH
   M._blockedGraphCache = nil
+  M._roadGraphCache = nil
   M._zCache = nil
   M._barrierPtsCache = nil
   M._cpMeta = {}

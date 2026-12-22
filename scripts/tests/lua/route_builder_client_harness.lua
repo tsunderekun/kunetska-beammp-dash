@@ -198,6 +198,7 @@ local function reset()
   lastQuatDir = nil
   forcedRoute = nil
   M._blockedGraphCache = nil
+  M._roadGraphCache = nil
   M._zCache = nil
   M._barrierPtsCache = nil
   M._cpMeta = {}
@@ -387,6 +388,32 @@ local rLongEdge, lLongEdge = M._buildRingRoute(vec(150, 0, 0))
 report("ring_accepts_long_optimized_edges",
   rLongEdge ~= nil and lLongEdge ~= nil and math.abs((lLongEdge or 0) - 1000) < 1,
   string.format("len=%s", tostring(lLongEdge)))
+end
+
+do
+-- Real map.getMap().nodes are single-sided after map.lua
+-- convertToSingleSided(): each edge is stored in only one endpoint's links.
+-- With edges stored only at nodes 1 and 3 (2 and 4 have empty links), the
+-- directed view has no cycle and old ring building returned nil on every map.
+reset()
+addNode(1, 0, 0, 0, 4.0)
+addNode(2, 300, 0, 0, 4.0)
+addNode(3, 300, 200, 0, 4.0)
+addNode(4, 0, 200, 0, 4.0)
+link(1, 2, 1.0)
+link(3, 2, 1.0)
+link(3, 4, 1.0)
+link(1, 4, 1.0)
+local rSingle, lSingle = M._buildRingRoute(vec(150, 0, 0))
+report("ring_accepts_single_sided_map_links",
+  rSingle ~= nil and lSingle ~= nil and math.abs((lSingle or 0) - 1000) < 1,
+  string.format("len=%s", tostring(lSingle)))
+local cgSingle = M._blockedGraph and M._blockedGraph() or nil
+report("blocked_graph_uses_single_sided_links",
+  cgSingle ~= nil and (cgSingle.mainCount or 0) >= 4 and cgSingle.mainNodes
+    and cgSingle.mainNodes[1] and cgSingle.mainNodes[2]
+    and cgSingle.mainNodes[3] and cgSingle.mainNodes[4],
+  string.format("count=%s", tostring(cgSingle and cgSingle.mainCount)))
 end
 
 do
