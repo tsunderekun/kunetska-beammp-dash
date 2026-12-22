@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from scripts.dashboard_assets import bundle_index
+from scripts.hud_assets import hud_assets, check_node_syntax
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
@@ -152,9 +153,10 @@ console.log('ok');
 class HudOverlayZoomTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.vue = VUE.read_text(encoding='utf-8')
-        cls.template = cls.vue.split('<template>', 1)[1].rsplit('</template>', 1)[0]
-        cls.style = cls.vue.split('<style scoped lang="scss">', 1)[1]
+        assets = hud_assets()
+        cls.vue = assets.vue
+        cls.template = assets.template
+        cls.style = assets.style
 
     def test_fullscreen_overlays_receive_scale_class(self):
         for marker in (
@@ -202,9 +204,7 @@ class HudOverlayZoomTests(unittest.TestCase):
 class ScriptSyntaxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.vue = VUE.read_text(encoding='utf-8')
         cls.html = bundle_index()
-        cls.vue_script = cls.vue.split('<script setup>', 1)[1].split('</script>', 1)[0]
         cls.html_script = cls.html.split('<script>', 1)[1].split('</script>', 1)[0]
 
     def _node_check(self, name, source):
@@ -219,7 +219,7 @@ class ScriptSyntaxTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
 
     def test_vue_script_setup_passes_node_check(self):
-        self._node_check('app-script.mjs', self.vue_script)
+        check_node_syntax(self)
 
     def test_index_inline_script_passes_node_check(self):
         self._node_check('index-inline.js', self.html_script)

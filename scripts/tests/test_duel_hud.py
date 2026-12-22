@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.hud_assets import hud_assets
+
 ROOT = Path(__file__).resolve().parents[2]
 SERVER_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'duel_hud_server_harness.lua'
 CLIENT_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'duel_hud_client_harness.lua'
@@ -143,10 +145,11 @@ class DuelClientHarnessTests(unittest.TestCase):
 class DuelHudStaticTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.vue = APP_VUE.read_text(encoding='utf-8')
-        cls.script = cls.vue.split('<script setup>', 1)[1].split('</script>', 1)[0]
-        cls.style = cls.vue.split('<style scoped lang="scss">', 1)[1]
-        cls.template = cls.vue.split('<script setup>', 1)[0]
+        assets = hud_assets()
+        cls.vue = assets.vue
+        cls.script = assets.script
+        cls.style = assets.style
+        cls.template = assets.template
         cls.client = CLIENT_LUA.read_text(encoding='utf-8')
         cls.server = SERVER_LUA.read_text(encoding='utf-8')
         cls.modscript = MODSCRIPT.read_text(encoding='utf-8')

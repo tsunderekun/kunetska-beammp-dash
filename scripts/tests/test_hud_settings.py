@@ -1,17 +1,16 @@
 """HUD settings: panel transparency and the abilities panel position.
 
-Static checks over the KunetskaLeaderboard SFC plus a `node --check` run on the
-extracted `<script setup>` block. The checks cover the stored preferences
+Static checks over the KunetskaLeaderboard SFC and its HUD modules plus a
+`node --check` run on each JS module. The checks cover the stored preferences
 (defaults, clamping, load/save/reset) and the settings UI (slider, segmented
 position choice, accessible names) so a regression cannot silently drop one of
 the two new options.
 """
 
-import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
+from scripts.hud_assets import check_node_syntax, hud_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
@@ -21,9 +20,10 @@ VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
 class HudSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.vue = VUE.read_text(encoding='utf-8')
-        cls.script = cls.vue.split('<script setup>', 1)[1].split('</script>', 1)[0]
-        cls.style = cls.vue.split('<style scoped lang="scss">', 1)[1]
+        assets = hud_assets()
+        cls.vue = assets.vue
+        cls.script = assets.script
+        cls.style = assets.style
 
     def test_defaults_hold_opacity_and_abilities_position(self):
         for marker in (
@@ -187,15 +187,7 @@ class HudSettingsTests(unittest.TestCase):
         self.assertIn('role="dialog"', self.vue)
 
     def test_script_setup_passes_node_check(self):
-        node = shutil.which('node')
-        if not node:
-            self.skipTest('node is required')
-        with tempfile.TemporaryDirectory(prefix='ke-hud-settings-') as tmp:
-            path = Path(tmp) / 'app-script.mjs'
-            path.write_text(self.script, encoding='utf-8')
-            result = subprocess.run([node, '--check', str(path)],
-                                    capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        check_node_syntax(self)
 
 
 if __name__ == '__main__':

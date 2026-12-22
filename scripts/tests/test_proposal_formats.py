@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.hud_assets import hud_assets
+
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / 'plugins' / 'server' / 'KunetskaEvents'
 SERVER = PLUGIN / 'main.lua'
@@ -33,7 +35,7 @@ class ProposalFormatStaticTests(unittest.TestCase):
     def setUp(self):
         self.server = SERVER.read_text(encoding='utf-8')
         self.client = CLIENT.read_text(encoding='utf-8')
-        self.vue = VUE.read_text(encoding='utf-8')
+        self.vue = hud_assets().vue
 
     def test_server_allowlist_and_protocol(self):
         for marker in (

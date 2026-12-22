@@ -6,6 +6,8 @@ import re
 import unittest
 from pathlib import Path
 
+from scripts.hud_assets import hud_assets
+
 ROOT = Path(__file__).resolve().parents[2]
 CLIENT = ROOT / 'plugins' / 'client' / 'KunetskaEvents'
 LUA = CLIENT / 'lua' / 'ge' / 'extensions' / 'kunetskaEvents.lua'
@@ -191,7 +193,7 @@ class AbilityInputTests(unittest.TestCase):
 
 class AbilityVueTests(unittest.TestCase):
     def setUp(self):
-        self.vue = VUE.read_text(encoding='utf-8')
+        self.vue = hud_assets().vue
 
     def test_ability_slots_markup_and_icons(self):
         for marker in (

@@ -1,0 +1,506 @@
+import { computed, ref } from 'vue'
+
+export function createLobby(core, state) {
+  const { engineLua, t, toNumber } = core
+  const { phase } = state
+
+// Player-proposed race. Lua pushes { show, proposer, seconds, yes, no,
+// format } via KunetskaRaceProposal; the HUD only mirrors it and sends votes
+// back. The same format allowlist is enforced by the server.
+const PROPOSAL_FORMAT_OPTIONS = [
+  { key: 'random', name: ['Случайный заезд', 'Random race'], desc: ['Случайные финиш и старт', 'Random finish and start'] },
+  { key: 'sprint', name: ['Спринт', 'Sprint'], desc: ['Гонка от старта до финиша', 'Point-to-point race'] },
+  { key: 'derby', name: ['Дерби', 'Derby'], desc: ['Таран соперников, очки за урон', 'Ram rivals, score for damage'] },
+  { key: 'rally', name: ['Ралли', 'Rally'], desc: ['Гравий или асфальт, длинная трасса', 'Gravel or asphalt stage'] },
+  { key: 'ring', name: ['Кольцо', 'Ring'], desc: ['Замкнутая петля, 2–5 кругов', 'Closed loop, 2–5 laps'] },
+  { key: 'heat_final', name: ['Хит + финал', 'Heat + final'], desc: ['Отбор, пауза и финал для лучших', 'Qualifying heat, then final'] },
+  { key: 'drag', name: ['Драг', 'Drag'], desc: ['Прямая 1/4 или 1/8 мили', '1/4 or 1/8 mile straight'] },
+]
+const PROPOSAL_FORMAT_MAP = {
+  random: PROPOSAL_FORMAT_OPTIONS[0],
+  sprint: PROPOSAL_FORMAT_OPTIONS[1],
+  derby: PROPOSAL_FORMAT_OPTIONS[2],
+  rally: PROPOSAL_FORMAT_OPTIONS[3],
+  ring: PROPOSAL_FORMAT_OPTIONS[4],
+  heat_final: PROPOSAL_FORMAT_OPTIONS[5],
+  drag: PROPOSAL_FORMAT_OPTIONS[6],
+}
+const proposalOpen = ref(false)
+const proposalProposer = ref('')
+const proposalFormat = ref('random')
+const proposalSeconds = ref(0)
+const proposalYes = ref(0)
+const proposalNo = ref(0)
+const proposalVoted = ref(false)
+const proposalPickerOpen = ref(false)
+const proposalPickerSelection = ref('random')
+const proposalFormatOptions = computed(() => PROPOSAL_FORMAT_OPTIONS.map(item => ({
+  key: item.key,
+  name: t(item.name[0], item.name[1]),
+  desc: t(item.desc[0], item.desc[1]),
+})))
+const proposalFormatLabel = computed(() => {
+  const item = PROPOSAL_FORMAT_MAP[proposalFormat.value] || PROPOSAL_FORMAT_MAP.random
+  return t(item.name[0], item.name[1])
+})
+
+// Player-proposed map change. Lua pushes the map list via KunetskaMapOptions
+// and the vote state { show, proposer, seconds, yes, no, online, targetPath,
+// targetName } via KunetskaMapVote. The server owns the 100% agreement check.
+const mapOptions = ref([])
+const mapCurrentPath = ref('')
+const mapCurrentName = ref('')
+const mapPickerOpen = ref(false)
+const mapPickerSelection = ref('')
+const mapVoteOpen = ref(false)
+const mapVoteProposer = ref('')
+const mapVoteSeconds = ref(0)
+const mapVoteYes = ref(0)
+const mapVoteNo = ref(0)
+const mapVoteOnline = ref(0)
+const mapVoteTargetPath = ref('')
+const mapVoteTargetName = ref('')
+const mapVoteChoice = ref(null)
+
+// 1x1 duel in the HUD. Lua pushes KunetskaDuelPlayers / KunetskaDuelInvite /
+// KunetskaDuelStatus from the ke_duel_* server events; the server owns invite
+// expiry, the route pick, teleport and the race itself.
+const duelPlayers = ref([])
+const duelPickerOpen = ref(false)
+const duelPickerSelection = ref(null)
+const duelWaitingOpen = ref(false)
+const duelTargetPid = ref(0)
+const duelTargetName = ref('')
+const duelWaitSeconds = ref(0)
+const duelInviteOpen = ref(false)
+const duelInviteFromPid = ref(0)
+const duelInviteFromName = ref('')
+const duelInviteSeconds = ref(0)
+
+let proposalTimer = null
+let mapVoteTimer = null
+let mapVoteKey = ''
+let duelWaitTimer = null
+let duelInviteTimer = null
+let duelPlayersTimer = null
+
+/* ===== Player-proposed race ===== */
+// Payload from Lua: { show, proposer, seconds, yes, no, format }. show=false
+// closes the vote.
+function normalizeProposalFormat(value) {
+  const key = String(value || '').toLowerCase().replace(/[^a-z0-9_]/g, '')
+  if (key === 'heat' || key === 'heatfinal') return 'heat_final'
+  return Object.prototype.hasOwnProperty.call(PROPOSAL_FORMAT_MAP, key) ? key : 'random'
+}
+
+function clearProposalTimer() {
+  if (!proposalTimer) return
+  clearInterval(proposalTimer)
+  proposalTimer = null
+}
+
+function hideProposal() {
+  clearProposalTimer()
+  proposalOpen.value = false
+  proposalVoted.value = false
+}
+
+function startProposalTimer() {
+  clearProposalTimer()
+  // Local countdown only; the server owns the result and sends "hide".
+  proposalTimer = setInterval(() => {
+    if (proposalSeconds.value > 0) proposalSeconds.value -= 1
+  }, 1000)
+}
+
+function openProposalPicker() {
+  if (proposalOpen.value || mapVoteOpen.value) return
+  mapPickerOpen.value = false
+  proposalPickerSelection.value = 'random'
+  proposalPickerOpen.value = true
+}
+
+function closeProposalPicker() {
+  proposalPickerOpen.value = false
+}
+
+function selectProposalFormat(key) {
+  if (PROPOSAL_FORMAT_MAP[key]) proposalPickerSelection.value = key
+}
+
+function applyProposal(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideProposal()
+    return
+  }
+  // Never show a vote while the start sequence / race is live.
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    hideProposal()
+    return
+  }
+  // A vote overlay owns the screen; close any open picker.
+  mapPickerOpen.value = false
+  proposalPickerOpen.value = false
+  if (!proposalOpen.value) proposalVoted.value = false
+  proposalProposer.value = String(payload.proposer || '')
+  proposalFormat.value = normalizeProposalFormat(payload.format)
+  proposalSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
+  proposalYes.value = Math.max(0, Math.round(toNumber(payload.yes, 0)))
+  proposalNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
+  proposalOpen.value = true
+  startProposalTimer()
+}
+
+function proposeRace(format) {
+  const raw = typeof format === 'string' ? format : proposalPickerSelection.value
+  const key = normalizeProposalFormat(raw)
+  proposalPickerOpen.value = false
+  // modScript defines a no-op stub, so early clicks cannot fatal.
+  engineLua(`ke_propose_race('${key}')`)
+}
+
+function voteRace(vote) {
+  proposalVoted.value = true
+  engineLua(vote === 1 ? 'ke_vote_race(1)' : 'ke_vote_race(0)')
+}
+
+/* ===== Player-proposed map change ===== */
+function mapOptionMeta(item) {
+  const type = String((item && item.type) || '')
+  const path = String((item && item.path) || '')
+  const parts = []
+  if (type) parts.push(type)
+  if (path && path === mapCurrentPath.value) parts.push(t('текущая', 'current'))
+  return parts.join(' · ')
+}
+
+function selectMapOption(path) {
+  mapPickerSelection.value = String(path || '')
+}
+
+function ensureMapSelection() {
+  const list = mapOptions.value
+  if (!list.length) {
+    mapPickerSelection.value = ''
+    return
+  }
+  if (mapPickerSelection.value && list.some(item => item.path === mapPickerSelection.value)) return
+  const other = list.find(item => item.path !== mapCurrentPath.value)
+  mapPickerSelection.value = other ? other.path : list[0].path
+}
+
+function applyMapOptions(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const list = Array.isArray(payload.maps) ? payload.maps : []
+  const cleaned = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const path = String(item.path || '').trim()
+    if (!path) continue
+    cleaned.push({
+      path,
+      name: String(item.name || '') || path,
+      type: String(item.type || ''),
+    })
+    if (cleaned.length >= 200) break
+  }
+  mapOptions.value = cleaned
+  mapCurrentPath.value = String(payload.current || '')
+  mapCurrentName.value = String(payload.currentName || '')
+  ensureMapSelection()
+}
+
+function openMapPicker() {
+  if (mapVoteOpen.value) return
+  proposalPickerOpen.value = false
+  mapPickerOpen.value = true
+  ensureMapSelection()
+  // Ask Lua for a fresh map list every time the panel opens.
+  engineLua('ke_map_vote_request()')
+}
+
+function closeMapPicker() {
+  mapPickerOpen.value = false
+}
+
+function proposeMapChange() {
+  const path = String(mapPickerSelection.value || '')
+  if (!/^\/levels\/[A-Za-z0-9_.\-\/]{1,110}$/.test(path) || path.includes('..')) return
+  // The charset is already safe; escape quotes/backslashes defensively so the
+  // engineLua call stays a single parseable Lua statement.
+  const escaped = path.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+  engineLua(`ke_map_vote_propose('${escaped}')`)
+  mapPickerOpen.value = false
+}
+
+function clearMapVoteTimer() {
+  if (!mapVoteTimer) return
+  clearInterval(mapVoteTimer)
+  mapVoteTimer = null
+}
+
+function hideMapVote() {
+  clearMapVoteTimer()
+  mapVoteOpen.value = false
+  mapVoteChoice.value = null
+  mapVoteKey = ''
+}
+
+function startMapVoteTimer() {
+  clearMapVoteTimer()
+  // Local countdown only; the server owns the deadline and sends "hide".
+  mapVoteTimer = setInterval(() => {
+    if (mapVoteSeconds.value > 0) mapVoteSeconds.value -= 1
+  }, 1000)
+}
+
+function applyMapVote(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideMapVote()
+    return
+  }
+  // Never show a map vote while the start sequence / race is live.
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    hideMapVote()
+    return
+  }
+  const proposer = String(payload.proposer || '')
+  const targetPath = String(payload.targetPath || '')
+  const targetName = String(payload.targetName || '')
+  const key = `${proposer}|${targetPath}`
+  if (key !== mapVoteKey) {
+    // A genuinely new proposal: drop the previous local choice.
+    mapVoteKey = key
+    mapVoteChoice.value = null
+  }
+  mapVoteProposer.value = proposer
+  mapVoteTargetPath.value = targetPath
+  mapVoteTargetName.value = targetName || targetPath
+  mapVoteSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
+  mapVoteYes.value = Math.max(0, Math.round(toNumber(payload.yes, 0)))
+  mapVoteNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
+  mapVoteOnline.value = Math.max(0, Math.round(toNumber(payload.online, 0)))
+  mapVoteOpen.value = true
+  // A live vote owns the screen: hide the pickers.
+  mapPickerOpen.value = false
+  proposalPickerOpen.value = false
+  startMapVoteTimer()
+}
+
+function voteMap(vote) {
+  const value = vote === 1 ? 1 : 0
+  mapVoteChoice.value = value
+  // The player may change their vote; the server replaces the previous one.
+  engineLua(value === 1 ? 'ke_map_vote_vote(1)' : 'ke_map_vote_vote(0)')
+}
+
+/* ===== 1x1 duel HUD ===== */
+function clearDuelWaitTimer() {
+  if (!duelWaitTimer) return
+  clearInterval(duelWaitTimer)
+  duelWaitTimer = null
+}
+
+function clearDuelInviteTimer() {
+  if (!duelInviteTimer) return
+  clearInterval(duelInviteTimer)
+  duelInviteTimer = null
+}
+
+function clearDuelPlayersTimer() {
+  if (!duelPlayersTimer) return
+  clearInterval(duelPlayersTimer)
+  duelPlayersTimer = null
+}
+
+function closeDuelWait() {
+  clearDuelWaitTimer()
+  duelWaitingOpen.value = false
+  duelTargetPid.value = 0
+  duelTargetName.value = ''
+  duelWaitSeconds.value = 0
+}
+
+function hideDuelInvite() {
+  clearDuelInviteTimer()
+  duelInviteOpen.value = false
+  duelInviteFromPid.value = 0
+  duelInviteFromName.value = ''
+  duelInviteSeconds.value = 0
+}
+
+function closeDuelPicker() {
+  clearDuelPlayersTimer()
+  duelPickerOpen.value = false
+}
+
+function closeDuelOverlays() {
+  closeDuelPicker()
+  closeDuelWait()
+  hideDuelInvite()
+  duelPlayers.value = []
+  duelPickerSelection.value = null
+}
+
+function startDuelWaitTimer() {
+  clearDuelWaitTimer()
+  duelWaitTimer = setInterval(() => {
+    if (!duelWaitingOpen.value) {
+      clearDuelWaitTimer()
+      return
+    }
+    if (duelWaitSeconds.value > 0) duelWaitSeconds.value -= 1
+    if (duelWaitSeconds.value <= 0) closeDuelWait()
+  }, 1000)
+}
+
+function startDuelInviteTimer() {
+  clearDuelInviteTimer()
+  duelInviteTimer = setInterval(() => {
+    if (!duelInviteOpen.value) {
+      clearDuelInviteTimer()
+      return
+    }
+    if (duelInviteSeconds.value > 0) duelInviteSeconds.value -= 1
+    if (duelInviteSeconds.value <= 0) hideDuelInvite()
+  }, 1000)
+}
+
+function applyDuelPlayers(payload) {
+  const raw = payload && Array.isArray(payload.players)
+    ? payload.players
+    : (Array.isArray(payload) ? payload : [])
+  const list = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const pid = Math.trunc(toNumber(item.pid, -1))
+    if (pid < 0 || seen.has(pid)) continue
+    seen.add(pid)
+    const name = String(item.name || '').trim() || `ID ${pid}`
+    list.push({ pid, name })
+    if (list.length >= 64) break
+  }
+  duelPlayers.value = list
+  if (duelPickerSelection.value !== null
+      && !list.some(item => item.pid === duelPickerSelection.value)) {
+    duelPickerSelection.value = null
+  }
+}
+
+function openDuelPicker() {
+  if (proposalOpen.value || mapVoteOpen.value || duelWaitingOpen.value || duelInviteOpen.value) return
+  proposalPickerOpen.value = false
+  mapPickerOpen.value = false
+  duelPickerSelection.value = null
+  duelPickerOpen.value = true
+  // Fresh online list on every open; poll while the picker stays open.
+  engineLua('ke_duel_request()')
+  clearDuelPlayersTimer()
+  duelPlayersTimer = setInterval(() => {
+    if (!duelPickerOpen.value) {
+      clearDuelPlayersTimer()
+      return
+    }
+    engineLua('ke_duel_request()')
+  }, 3000)
+}
+
+function selectDuelPlayer(pid) {
+  const value = Math.trunc(toNumber(pid, -1))
+  if (value < 0) return
+  if (duelPlayers.value.some(item => item.pid === value)) {
+    duelPickerSelection.value = value
+  }
+}
+
+function challengeDuelPlayer() {
+  const pid = duelPickerSelection.value
+  if (pid === null || pid === undefined) return
+  const chosen = duelPlayers.value.find(item => item.pid === pid)
+  closeDuelPicker()
+  duelTargetPid.value = pid
+  duelTargetName.value = chosen ? chosen.name : ''
+  duelWaitSeconds.value = 30
+  duelWaitingOpen.value = true
+  startDuelWaitTimer()
+  engineLua(`ke_duel_challenge(${Number(pid)})`)
+}
+
+function cancelDuelWait() {
+  const pid = Number(duelTargetPid.value) || 0
+  closeDuelWait()
+  engineLua('ke_duel_cancel(' + pid + ')')
+}
+
+function applyDuelInvite(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideDuelInvite()
+    return
+  }
+  // Never show an invite over a live start/race.
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    hideDuelInvite()
+    return
+  }
+  const fromPid = Math.trunc(toNumber(payload.fromPid, -1))
+  if (fromPid < 0) {
+    hideDuelInvite()
+    return
+  }
+  duelInviteFromPid.value = fromPid
+  duelInviteFromName.value = String(payload.fromName || '').trim() || `ID ${fromPid}`
+  duelInviteSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 30)))
+  duelInviteOpen.value = true
+  closeDuelPicker()
+  startDuelInviteTimer()
+}
+
+function respondDuelInvite(accept) {
+  const fromPid = Number(duelInviteFromPid.value) || 0
+  const flag = accept === 1 ? 1 : 0
+  hideDuelInvite()
+  engineLua(`ke_duel_respond(${fromPid}, ${flag})`)
+}
+
+function applyDuelStatus(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const status = String(payload.status || '').toLowerCase()
+  if (status === 'sent') {
+    const pid = Math.trunc(toNumber(payload.pid, duelTargetPid.value || 0))
+    duelTargetPid.value = pid
+    if (payload.name) duelTargetName.value = String(payload.name)
+    duelWaitSeconds.value = Math.max(1, Math.round(toNumber(payload.seconds, 30)))
+    duelWaitingOpen.value = true
+    closeDuelPicker()
+    startDuelWaitTimer()
+  } else if (status === 'accepted') {
+    closeDuelWait()
+    hideDuelInvite()
+    closeDuelPicker()
+  } else if (status === 'declined' || status === 'expired' || status === 'cancelled') {
+    closeDuelWait()
+    if (status === 'expired' || status === 'cancelled') hideDuelInvite()
+  } else if (status === 'error') {
+    closeDuelWait()
+  }
+}
+
+  return { PROPOSAL_FORMAT_OPTIONS, PROPOSAL_FORMAT_MAP, proposalOpen, proposalProposer,
+    proposalFormat, proposalSeconds, proposalYes, proposalNo, proposalVoted, proposalPickerOpen,
+    proposalPickerSelection, proposalFormatOptions, proposalFormatLabel, mapOptions,
+    mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapVoteOpen,
+    mapVoteProposer, mapVoteSeconds, mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath,
+    mapVoteTargetName, mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection,
+    duelWaitingOpen, duelTargetPid, duelTargetName, duelWaitSeconds, duelInviteOpen,
+    duelInviteFromPid, duelInviteFromName, duelInviteSeconds, proposalTimer, mapVoteTimer,
+    mapVoteKey, duelWaitTimer, duelInviteTimer, duelPlayersTimer, normalizeProposalFormat,
+    clearProposalTimer, hideProposal, startProposalTimer, openProposalPicker,
+    closeProposalPicker, selectProposalFormat, applyProposal, proposeRace, voteRace,
+    mapOptionMeta, selectMapOption, ensureMapSelection, applyMapOptions, openMapPicker,
+    closeMapPicker, proposeMapChange, clearMapVoteTimer, hideMapVote, startMapVoteTimer,
+    applyMapVote, voteMap, clearDuelWaitTimer, clearDuelInviteTimer, clearDuelPlayersTimer,
+    closeDuelWait, hideDuelInvite, closeDuelPicker, closeDuelOverlays, startDuelWaitTimer,
+    startDuelInviteTimer, applyDuelPlayers, openDuelPicker, selectDuelPlayer,
+    challengeDuelPlayer, cancelDuelWait, applyDuelInvite, respondDuelInvite, applyDuelStatus }
+}

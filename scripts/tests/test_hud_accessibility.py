@@ -1,10 +1,9 @@
 """HUD accessibility and overlay behaviour checks for KunetskaLeaderboard."""
 
-import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
+from scripts.hud_assets import check_node_syntax, hud_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
@@ -14,10 +13,11 @@ VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
 class HudAccessibilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.vue = VUE.read_text(encoding='utf-8')
-        script = cls.vue.split('<script setup>', 1)[1].split('</script>', 1)[0]
-        cls.script = script
-        cls.style = cls.vue.split('<style scoped lang="scss">', 1)[1]
+        assets = hud_assets()
+        cls.vue = assets.vue
+        cls.app_vue = assets.app_vue
+        cls.script = assets.script
+        cls.style = assets.style
 
     def test_zero_cooldown_is_not_clamped_to_an_hour(self):
         self.assertNotIn('const limit = cooldown > 0 ? cooldown : 3600', self.script)
@@ -103,21 +103,13 @@ class HudAccessibilityTests(unittest.TestCase):
             self.assertIn(marker, block)
 
     def test_script_setup_passes_node_check(self):
-        node = shutil.which('node')
-        if not node:
-            self.skipTest('node is required')
-        with tempfile.TemporaryDirectory(prefix='ke-hud-') as tmp:
-            path = Path(tmp) / 'app-script.mjs'
-            path.write_text(self.script, encoding='utf-8')
-            result = subprocess.run([node, '--check', str(path)],
-                                    capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        check_node_syntax(self)
 
     def test_single_script_and_style_blocks(self):
-        self.assertEqual(1, self.vue.count('<script setup>'))
-        self.assertEqual(1, self.vue.count('</script>'))
-        self.assertEqual(1, self.vue.count('<style scoped lang="scss">'))
-        self.assertEqual(1, self.vue.count('</style>'))
+        self.assertEqual(1, self.app_vue.count('<script setup>'))
+        self.assertEqual(1, self.app_vue.count('</script>'))
+        self.assertEqual(1, self.app_vue.count('<style scoped lang="scss">'))
+        self.assertEqual(1, self.app_vue.count('</style>'))
 
 
 if __name__ == '__main__':

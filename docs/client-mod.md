@@ -8,7 +8,7 @@
 
 - `scripts/KunetskaEvents/modScript.lua` — точка входа.
 - `lua/ge/extensions/kunetskaEvents.lua` — основная логика.
-- `ui/modules/apps/KunetskaLeaderboard/` — HUD-приложение.
+- `ui/modules/apps/KunetskaLeaderboard/` — HUD-приложение: `app.vue`, `hud/*.js`, `styles/*.scss`.
 - `art/sound/` — звуки и необязательная гоночная музыка.
 - `settings/inputmaps/keyboard_kunetska.diff` — биндинг буста.
 - `lua/ge/extensions/core/input/actions/kunetska.json` — действие `kunetska_boost`.
@@ -16,6 +16,8 @@
 ## HUD-лидерборд
 
 Приложение `KunetskaLeaderboard` показывает место, очки дерби или дистанцию, время и штраф в заезде. Обновление раз в секунду, дистанция считается по маршруту, а не по прямой.
+
+HUD собран в папке приложения: `app.vue` хранит шаблон и подключает относительные модули `hud/*.js` (настройки, музыка, рулетка и мистика, буст и ремонт, способности, кольцо, лобби, дуэли, результаты, заезды) и SCSS-партиалы `styles/*.scss`. Сборка клиентского zip кладёт папку `ui` целиком.
 
 В нём же живут чип формата, окно ready-check и счётчик ресетов. Это отдельные `Kunetska*` события внутри одного app, отдельного приложения на каждую плашку нет.
 

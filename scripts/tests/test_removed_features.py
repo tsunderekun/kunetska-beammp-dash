@@ -14,6 +14,7 @@ from unittest import mock
 
 from dashboard import app as dashboard
 from scripts.dashboard_assets import bundle_index
+from scripts.hud_assets import hud_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML = ROOT / 'dashboard' / 'templates' / 'index.html'
@@ -505,9 +506,7 @@ class LegacyCompatibilityRemovalTests(unittest.TestCase):
         for name, text in (
             ('index.html', self.html), ('p0.js', self.p0_js),
             ('notify.py', read(ROOT / 'dashboard' / 'notify.py')),
-            ('app.vue', read(ROOT / 'plugins' / 'client' / 'KunetskaEvents' /
-                             'ui' / 'modules' / 'apps' /
-                             'KunetskaLeaderboard' / 'app.vue')),
+            ('app.vue', hud_assets().vue),
         ):
             for marker in ('figure8', 'FIGURE 8', 'ВОСЬМЁРКА',
                            '/setfinish', '/randomfinish'):

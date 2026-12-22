@@ -5,6 +5,8 @@ import re
 import unittest
 from pathlib import Path
 
+from scripts.hud_assets import hud_assets
+
 ROOT = Path(__file__).resolve().parents[2]
 LUA = ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'lua' / 'ge' / 'extensions' / 'kunetskaEvents.lua'
 VUE = ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules' / 'apps' / 'KunetskaLeaderboard' / 'app.vue'
@@ -86,7 +88,7 @@ class MapVoteLuaStaticTests(unittest.TestCase):
 
 class MapVoteVueTests(unittest.TestCase):
     def setUp(self):
-        self.vue = VUE.read_text(encoding='utf-8')
+        self.vue = hud_assets().vue
 
     def test_map_button_and_picker_markup(self):
         for marker in (

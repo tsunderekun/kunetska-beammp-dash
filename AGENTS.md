@@ -97,12 +97,13 @@
 - `plugins/server/KunetskaEvents/modules.json` — реестр модулей.
 - `plugins/server/KunetskaEvents/modules.runtime` — runtime-флаги для Lua (генерируется панелью).
 - `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` — клиентская логика.
-- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.vue` — HUD.
+- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/` — HUD: `app.vue` (шаблон и сборка), `hud/*.js` (настройки, музыка, эффекты, способности, кольцо, лобби, результаты, заезды), `styles/*.scss` (партиалы стилей).
 - `plugins/client/KunetskaEvents/settings/inputmaps/keyboard_kunetska.diff` — биндинг буста.
 - `plugins/client/KunetskaEvents/lua/ge/extensions/core/input/actions/kunetska.json` — действие `kunetska_boost`.
 - `deploy/install.sh` — установка панели и модов.
 - `deploy/install_beammp_server.sh` — установка BeamMP с нуля.
 - `scripts/verify_ui.py` — Playwright UI/a11y аудит.
+- `scripts/hud_assets.py` — собирает шаблон, скрипт и стили HUD из `app.vue` и относительных `hud/*.js` / `styles/*.scss` для тестов.
 - `scripts/check_lua_limits.py` — лимиты LuaJIT и тесты.
 - `scripts/graphify_route_edges.py` — пост-проход к графу graphify: матчит URL из `index.html`, `app-*.js` и `p0.js` с `@app.route` в `dashboard/app.py` и доменных `dashboard/*.py` и дорисовывает рёбра `calls` (JS-функция → Flask-обработчик). `graphify-out/` в `.gitignore`. Запускать после сборки графа и после `graphify --update`: `python scripts/graphify_route_edges.py`.
 - `docs/` — документация. `docs/roadmap.md` — приоритеты.
@@ -112,7 +113,7 @@
 - Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
 - Серверные гейты без игры: `python -m unittest scripts.tests.test_server_guard_lua -v` — allowlist, роли, троттлинг, ранний финиш. Нужен `lupa` с Lua 5.3/5.4, иначе тест скипается.
 - Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py dashboard/audio_module.py dashboard/panel_api.py dashboard/server_control.py dashboard/mods_api.py dashboard/events_api.py dashboard/track_api.py dashboard/map_vote.py`.
-- JS: `node --check` для bootstrap из `index.html`, каждого `dashboard/static/js/app-*.js`, `p0.js`, `i18n.js`, `audio.js` и скрипта `app.vue`. Тесты читают внешние ассеты через `scripts/dashboard_assets.py`.
+- JS: `node --check` для bootstrap из `index.html`, каждого `dashboard/static/js/app-*.js`, `p0.js`, `i18n.js`, `audio.js`, а также отдельно скрипта `app.vue` и каждого `hud/*.js`. Тесты читают внешние ассеты через `scripts/dashboard_assets.py`, HUD — через `scripts/hud_assets.py`.
 - JSON: `app.json`, `kunetska.json`, `keyboard_kunetska.diff`.
 - Ссылки в README и `docs/`: проверить, что локальные пути существуют.
 - `git diff --check` перед коммитом.
