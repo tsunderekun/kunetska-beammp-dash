@@ -24,7 +24,7 @@ BEAMMP_AUTH_KEY="your_key_from_keymaster" WITH_DASHBOARD=1 \
   bash deploy/install_beammp_server.sh ~/beammp
 ```
 
-The script downloads the latest BeamMP Server release, creates `ServerConfig.toml`, a systemd unit, and opens the port in ufw if it is active. With `WITH_DASHBOARD=1` it then calls `deploy/install.sh` and installs the dashboard with mods.
+The script downloads the latest BeamMP Server release, creates `ServerConfig.toml`, a systemd unit, and opens the port in ufw if it is active. With `WITH_DASHBOARD=1` it then calls `deploy/install.sh`, installs the dashboard with mods (opening the dashboard port in ufw too when ufw is active) and restarts the server so `KunetskaEvents` is loaded.
 
 Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboard and mods later with plain `install.sh`.
 
@@ -36,7 +36,7 @@ Without `WITH_DASHBOARD=1` only the server is installed. You can add the dashboa
 4. Copies the server mod to `Resources/Server/KunetskaEvents/`: `main.lua` and `modules.json`. The installer does not create `modules.runtime`: the dashboard writes it.
 5. Builds the client zip from `scripts`, `lua`, `art`, `ui` and `settings` into `Resources/Client/KunetskaEvents.zip`. No audio is bundled. A separate `KunetskaMusic.zip` is built by the dashboard when tracks are uploaded. If prebuilt `KunetskaWinter*.zip` files are present in `plugins/client/winter/`, the installer copies them to `Resources/Client/` and removes the old `KunetskaWinterMods.zip` and stale `KunetskaWinterMod_*.zip`; these packs are not stored in git and are built locally with `scripts/build_winter_packs.py` (see `plugins/client/winter/README.md`).
 6. Adds a sudoers rule for `systemctl start`, `stop` and `restart` on the BeamMP service.
-7. Creates and starts `beammp-dashboard.service`.
+7. Creates and starts `beammp-dashboard.service` and opens `DASHBOARD_PORT/tcp` in ufw if ufw is active.
 
 `app.py` serves the panel through Waitress when the package is installed. It is listed in `requirements.txt`, so `install.sh` and Docker install it with Flask. Without Waitress the built-in Flask server is used. `DASHBOARD_THREADS` sets the number of Waitress threads and defaults to 8.
 

@@ -25,6 +25,6 @@ RUN for z in /tmp/winter/*.zip; do if [ -f "$z" ]; then cp "$z" /opt/beammp-seed
 COPY deploy/docker/supervisord.conf /etc/supervisor/conf.d/beammp.conf
 COPY deploy/docker/entrypoint.sh /usr/local/bin/beammp-entrypoint
 RUN chmod 755 /usr/local/bin/beammp-entrypoint
-ENV BEAMMP_DIR=/opt/beammp DASHBOARD_SECRET_FILE=/opt/beammp-dashboard/data/.dashboard_secret
+ENV BEAMMP_DIR=/opt/beammp DASHBOARD_SECRET_FILE=/opt/beammp-dashboard/data/.dashboard_secret KUNETSKA_BACKUPS_DIR=/opt/beammp-dashboard/data/backups
 EXPOSE 8080/tcp 30814/tcp 30814/udp
 ENTRYPOINT ["/usr/local/bin/beammp-entrypoint"]

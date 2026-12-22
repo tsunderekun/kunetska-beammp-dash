@@ -24,7 +24,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
   bash deploy/install_beammp_server.sh ~/beammp
 ```
 
-Скрипт скачивает последний релиз BeamMP Server, создаёт `ServerConfig.toml`, systemd-юнит и открывает порт в ufw, если тот активен. С `WITH_DASHBOARD=1` он затем вызывает `deploy/install.sh` и ставит панель с модами.
+Скрипт скачивает последний релиз BeamMP Server, создаёт `ServerConfig.toml`, systemd-юнит и открывает порт в ufw, если тот активен. С `WITH_DASHBOARD=1` он затем вызывает `deploy/install.sh`, ставит панель с модами (открывая порт панели в ufw, если он активен) и перезапускает сервер, чтобы загрузился `KunetskaEvents`.
 
 Без `WITH_DASHBOARD=1` ставится только сервер. Панель и моды можно добавить позже обычным `install.sh`.
 
@@ -36,7 +36,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 4. Копирует серверный мод в `Resources/Server/KunetskaEvents/`: `main.lua` и `modules.json`. `modules.runtime` установщик не создаёт: его пишет панель.
 5. Собирает клиентский zip из `scripts`, `lua`, `art`, `ui` и `settings` в `Resources/Client/KunetskaEvents.zip`. Аудио туда не входит. Отдельный `KunetskaMusic.zip` собирает панель, когда в неё загружают треки. Если в `plugins/client/winter/` лежат собранные `KunetskaWinter*.zip`, установщик копирует их в `Resources/Client/` и убирает устаревший `KunetskaWinterMods.zip` и лишние `KunetskaWinterMod_*.zip`; в git эти паки не хранятся, их собирают скриптом `scripts/build_winter_packs.py` (см. `plugins/client/winter/README.md`).
 6. Добавляет sudoers-правило на `systemctl start`, `stop` и `restart` для сервиса BeamMP.
-7. Создаёт и запускает `beammp-dashboard.service`.
+7. Создаёт и запускает `beammp-dashboard.service`, открывает `DASHBOARD_PORT/tcp` в ufw, если ufw активен.
 
 `app.py` запускает панель через Waitress, если пакет установлен: он входит в `requirements.txt`, поэтому `install.sh` и Docker ставят его вместе с Flask. Без Waitress используется встроенный сервер Flask. Число потоков Waitress задаёт `DASHBOARD_THREADS`, по умолчанию 8.
 

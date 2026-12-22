@@ -146,6 +146,10 @@ if [ "$WITH_DASHBOARD" = "1" ]; then
   echo ""
   echo "=== Launching Dashboard & KunetskaEvents Installer ==="
   bash "$REPO_DIR/deploy/install.sh" "$BEAMMP_DIR"
+  if ! grep -q "YOUR_AUTH_KEY_HERE" "$CFG_PATH"; then
+    echo "Restarting $BEAMMP_SERVICE to load KunetskaEvents..."
+    sudo systemctl restart "$BEAMMP_SERVICE"
+  fi
 fi
 
 echo ""

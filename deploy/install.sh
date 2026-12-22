@@ -193,6 +193,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable beammp-dashboard
 sudo systemctl restart beammp-dashboard
 
+if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
+  sudo ufw allow "$DASHBOARD_PORT/tcp" >/dev/null || true
+fi
+
 echo ""
 if [ "$TRANSMISSION_DATA_MISSING" -eq 1 ]; then
   echo "[!] WARNING: vanilla_transmission.json was not deployed."

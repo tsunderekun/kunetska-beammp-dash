@@ -20,7 +20,7 @@ Open `http://server-address:8080/login` and sign in as `admin`. The game uses po
 - `BEAMMP_VERSION` selects an official release tag at build time; the default is `latest`.
 - `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` are optional build arguments. Set them only if the build host needs a proxy, for example `HTTPS_PROXY=http://proxy.example:3128`. Use an HTTP proxy URL for this build, not SOCKS (`socks5h://...` is not supported); never commit proxy credentials. These variables are not retained in the final image environment.
 
-`beammp-data` holds the server binary, configuration, mods and server data; `dashboard-data` holds the dashboard database and session secret. Back up both volumes before upgrading. Docker administrators can inspect container credentials.
+`beammp-data` holds the server binary, configuration, mods and server data; `dashboard-data` holds the dashboard database, session secret and panel backups (`data/backups/`). Back up both volumes before upgrading. Docker administrators can inspect container credentials.
 
 ## Updates and limitations
 
