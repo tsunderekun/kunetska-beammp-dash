@@ -140,6 +140,7 @@ end
 local state = {
     phase = "idle",         -- idle | ready | countdown | racing | finished
     mode = "race",          -- race | roll
+    duel_active = false,
     car_model = "",
     car_name = "",
     car_config = "__random__",
@@ -848,11 +849,12 @@ writeStateJson = function()
             tonumber(botRacer.count) or 0, tonumber(botRacer.nextId) or 0)
     end
     local payload = string.format(
-        '{"phase":"%s","mode":"%s","race_id":"%s","race_format":"%s","ring_laps":%d,"rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
+        '{"phase":"%s","mode":"%s","duel_active":%s,"race_id":"%s","race_format":"%s","ring_laps":%d,"rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","free_mech_repair":%s,"auto_dnf_delay":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
             '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"bot":%s}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
+        tostring(state.duel_active == true),
         jsonEscape(state.race_id or ""),
         jsonEscape(state.race_format or "sprint"),
         math.max(2, math.min(5, math.floor(tonumber(state.ring_laps) or 3))),
@@ -2782,12 +2784,21 @@ end
 local duelInvites = {} -- [targetPid] = { from_pid=..., from_name=..., expires_at=... }
 local duelState = {
     active = false,
-    phase = "idle", -- idle | countdown | racing
+    phase = "idle", -- idle | picking | countdown | racing
     p1 = nil,
     p2 = nil,
+    picking_deadline = nil,
     countdown_left = 0,
+    countdown_announced = {},
     start_time = 0,
+    race_deadline = nil,
     car_name = "",
+    start_info = nil,
+    finish = nil,
+    route_len = 0,
+    route_min = 150,
+    route_max = 1000,
+    invite_ttl = 30,
 }
 
 local function findPlayerByPartialName(query, excludePid)
@@ -2802,37 +2813,297 @@ local function findPlayerByPartialName(query, excludePid)
     return nil
 end
 
+-- Protocol fields use `|`, `~` and `;` as separators; strip them and control
+-- characters before sending names to the HUD.
+local function duelCleanName(name)
+    local s = tostring(name or "")
+    s = s:gsub("[|~;]", " ")
+    s = s:gsub("[%z\1-\31\127]", " ")
+    s = s:gsub("[ \t\r\n]+", " ")
+    s = s:gsub("^[ \t\r\n]+", ""):gsub("[ \t\r\n]+$", "")
+    return s
+end
+
+local function duelStatus(pid, payload)
+    if pid ~= nil then MP.TriggerClientEvent(pid, "ke_duel_status", tostring(payload or "")) end
+end
+
+local function duelHideInvite(pid)
+    if pid ~= nil then MP.TriggerClientEvent(pid, "ke_duel_invite", "hide") end
+end
+
+local function duelNameOf(pid, fallback)
+    local players = MP.GetPlayers() or {}
+    return tostring(players[pid] or MP.GetPlayerName(pid) or fallback or ("ID " .. tostring(pid)))
+end
+
+local function duelCancelAllInvites()
+    for tPid, inv in pairs(duelInvites) do
+        duelInvites[tPid] = nil
+        duelHideInvite(tPid)
+        duelStatus(inv.from_pid, "cancelled|" .. duelCleanName(duelNameOf(tPid)))
+    end
+end
+
+local function duelBusyReason()
+    if state.phase ~= "idle" and state.phase ~= "finished" then
+        if state.phase == "ready" then
+            return T("Сейчас идёт проверка готовности к заезду!", "A race ready check is running!")
+        end
+        return T("Сейчас идёт общий заезд!", "A group race is running!")
+    end
+    if duelState.active then
+        return T("На сервере уже идёт дуэль, подождите окончания.", "A duel is already running, wait for it to end.")
+    end
+    if state.pending_start_race or state.pending_random_race or state.pending_finish_pick
+        or state.pending_drag or state.pending_library_track then
+        return T("Сейчас уже выбирается трасса/старт — подождите пару секунд.", "A track/start is being picked — wait a couple of seconds.")
+    end
+    if state.proposal and state.proposal.active then
+        return T("Уже идёт голосование за заезд — дуэль недоступна.", "A race vote is already running — duels are unavailable.")
+    end
+    if (state.map_vote and state.map_vote.active) or state.map_vote_pending then
+        return T("Идёт голосование за смену карты — дуэль недоступна.", "A map vote is running — duels are unavailable.")
+    end
+    return nil
+end
+
+local function duelChallenge(fromPid, targetPid)
+    fromPid = tonumber(fromPid)
+    targetPid = tonumber(targetPid)
+    local players = MP.GetPlayers() or {}
+    if not fromPid or not players[fromPid] then return false end
+    if not targetPid or not players[targetPid] then
+        local msg = T("Игрок не найден или вышел с сервера.", "The player was not found or left the server.")
+        MP.SendChatMessage(fromPid, T("[Дуэль] ", "[Duel] ") .. msg)
+        duelStatus(fromPid, "error|" .. duelCleanName(msg))
+        return false
+    end
+    if fromPid == targetPid then
+        local msg = T("Нельзя вызвать самого себя.", "You cannot challenge yourself.")
+        MP.SendChatMessage(fromPid, T("[Дуэль] ", "[Duel] ") .. msg)
+        duelStatus(fromPid, "error|" .. duelCleanName(msg))
+        return false
+    end
+    local busy = duelBusyReason()
+    if busy then
+        MP.SendChatMessage(fromPid, T("[Дуэль] ", "[Duel] ") .. busy)
+        duelStatus(fromPid, "error|" .. duelCleanName(busy))
+        return false
+    end
+    local fromName = duelNameOf(fromPid, "P1")
+    local targetName = duelNameOf(targetPid, "P2")
+    -- One active outgoing invite per challenger: a new challenge replaces the
+    -- old one and tells both sides instead of leaving a stale overlay on screen.
+    for pid, inv in pairs(duelInvites) do
+        if inv.from_pid == fromPid and tonumber(pid) ~= targetPid then
+            duelInvites[pid] = nil
+            duelHideInvite(pid)
+            duelStatus(pid, "cancelled|" .. duelCleanName(fromName))
+            MP.SendChatMessage(pid, T("[Дуэль] ", "[Duel] ") .. fromName .. T(" отменил вызов.", " cancelled the challenge."))
+        end
+    end
+    local existing = duelInvites[targetPid]
+    if existing and existing.from_pid ~= fromPid then
+        duelStatus(existing.from_pid, "cancelled|" .. duelCleanName(targetName))
+        MP.SendChatMessage(existing.from_pid, T("[Дуэль] Твой вызов заменён другим игроком.", "[Duel] Your challenge was replaced by another player."))
+    end
+    local ttl = duelState.invite_ttl or 30
+    duelInvites[targetPid] = { from_pid = fromPid, from_name = fromName, expires_at = os.time() + ttl }
+    MP.SendChatMessage(fromPid, T("[Дуэль] Вызов отправлен игроку ", "[Duel] Challenge sent to ") .. targetName .. T(" (ожидание 30 сек).", " (waiting 30 sec)."))
+    MP.SendChatMessage(targetPid, T("[Дуэль] ", "[Duel] ") .. fromName .. T(" вызывает тебя на дуэль 1x1! Пиши /accept или /decline", " challenges you to a 1x1 duel! Type /accept or /decline"))
+    duelStatus(fromPid, string.format("sent|%d|%s|%d", targetPid, duelCleanName(targetName), ttl))
+    MP.TriggerClientEvent(targetPid, "ke_duel_invite", string.format("show|%d|%s|%d", fromPid, duelCleanName(fromName), ttl))
+    return true
+end
+
 local function stopDuel(reason)
     if not duelState.active then return end
-    if duelState.p1 then MP.TriggerClientEvent(duelState.p1, "ke_stop", reason or T("Дуэль завершена.", "Duel is over.")) end
-    if duelState.p2 then MP.TriggerClientEvent(duelState.p2, "ke_stop", reason or T("Дуэль завершена.", "Duel is over.")) end
+    local msg = reason or T("Дуэль завершена.", "Duel is over.")
+    if duelState.p1 then MP.TriggerClientEvent(duelState.p1, "ke_stop", msg) end
+    if duelState.p2 then MP.TriggerClientEvent(duelState.p2, "ke_stop", msg) end
     duelState.active = false
     state.duel_active = false
     duelState.phase = "idle"
+    duelState.picking_deadline = nil
+    duelState.countdown_left = 0
+    duelState.countdown_announced = {}
     duelState.race_deadline = nil
+    duelState.start_time = 0
     duelState.p1 = nil
     duelState.p2 = nil
+    duelState.start_info = nil
+    duelState.finish = nil
+    duelState.route_len = 0
+    if writeStateJson then writeStateJson() end
+end
+
+local function duelRespond(responderPid, fromPid, accept)
+    responderPid = tonumber(responderPid)
+    if not responderPid then return false end
+    fromPid = tonumber(fromPid)
+    local inv = duelInvites[responderPid]
+    local now = os.time()
+    if not inv or now > (inv.expires_at or 0) then
+        if inv then
+            duelInvites[responderPid] = nil
+            duelHideInvite(responderPid)
+            duelStatus(responderPid, "expired")
+            duelStatus(inv.from_pid, "expired")
+            MP.SendChatMessage(responderPid, T("[Дуэль] Вызов истёк.", "[Duel] The challenge expired."))
+            MP.SendChatMessage(inv.from_pid, T("[Дуэль] Вызов истёк (30 сек).", "[Duel] The challenge expired (30 sec)."))
+        end
+        if accept then
+            MP.SendChatMessage(responderPid, T("[Дуэль] Нет активного вызова на дуэль.", "[Duel] No active duel challenge."))
+        end
+        duelStatus(responderPid, "expired")
+        return false
+    end
+    if fromPid and fromPid ~= tonumber(inv.from_pid) then
+        local msg = T("Приглашение устарело.", "The invite is stale.")
+        duelStatus(responderPid, "error|" .. duelCleanName(msg))
+        return false
+    end
+    local responderName = duelNameOf(responderPid, "P2")
+    local challengerName = duelNameOf(inv.from_pid, inv.from_name or "P1")
+    if not accept then
+        duelInvites[responderPid] = nil
+        duelHideInvite(responderPid)
+        MP.SendChatMessage(inv.from_pid, T("[Дуэль] ", "[Duel] ") .. responderName .. T(" отклонил вызов.", " declined the challenge."))
+        MP.SendChatMessage(responderPid, T("[Дуэль] Вызов отклонён.", "[Duel] Challenge declined."))
+        duelStatus(inv.from_pid, "declined|" .. duelCleanName(responderName))
+        return true
+    end
+    duelInvites[responderPid] = nil
+    duelHideInvite(responderPid)
+    if state.phase == "ready" then
+        cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting."))
+    end
+    local busy = nil
+    if (state.phase ~= "idle" and state.phase ~= "finished") or duelState.active then
+        busy = T("Сейчас уже идёт другой заезд.", "Another race is already running.")
+    elseif (state.map_vote and state.map_vote.active) or state.map_vote_pending then
+        busy = T("Сейчас идёт голосование за смену карты.", "A map vote is running.")
+    end
+    if busy then
+        MP.SendChatMessage(responderPid, T("[Дуэль] ", "[Duel] ") .. busy)
+        MP.SendChatMessage(inv.from_pid, T("[Дуэль] Вызов отменён: ", "[Duel] Challenge cancelled: ") .. busy)
+        duelStatus(responderPid, "error|" .. duelCleanName(busy))
+        duelStatus(inv.from_pid, "cancelled|" .. duelCleanName(responderName))
+        return false
+    end
+    duelCancelAllInvites()
+    state.pending_start_race = nil
+    state.pending_random_race = nil
+    state.pending_finish_pick = nil
+    state.pending_drag = nil
+    state.pending_library_track = nil
+    state.race_selection = nil
+    state.countdown_selection = nil
+    if state.proposal and state.proposal.active and closeProposal then closeProposal(nil, true) end
+    duelState.active = true
+    state.duel_active = true
+    duelState.phase = "picking"
+    duelState.picking_deadline = os.time() + 8
+    duelState.race_deadline = nil
+    duelState.start_time = 0
+    duelState.countdown_left = 0
+    duelState.countdown_announced = {}
+    duelState.start_info = nil
+    duelState.finish = nil
+    duelState.route_len = 0
+    duelState.p1 = inv.from_pid
+    duelState.p2 = responderPid
+    MP.SendChatMessage(-1, string.format(
+        T("[Дуэль 1x1] %s vs %s! Выбираю ровную прямую трассу...", "[Duel 1x1] %s vs %s! Picking a flat straight route..."),
+        challengerName, responderName))
+    duelStatus(inv.from_pid, string.format("accepted|%d|%s", responderPid, duelCleanName(responderName)))
+    duelStatus(responderPid, string.format("accepted|%d|%s", tonumber(inv.from_pid) or 0, duelCleanName(challengerName)))
+    if writeStateJson then writeStateJson() end
+    MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_route", "")
+    return true
+end
+
+local function duelTickInvites()
+    local now = os.time()
+    for pid, inv in pairs(duelInvites) do
+        if now > (inv.expires_at or 0) then
+            duelInvites[pid] = nil
+            duelHideInvite(pid)
+            duelStatus(pid, "expired")
+            duelStatus(inv.from_pid, "expired")
+            local fromName = duelNameOf(inv.from_pid, inv.from_name)
+            MP.SendChatMessage(inv.from_pid, T("[Дуэль] Вызов истёк (30 сек).", "[Duel] The challenge expired (30 sec)."))
+            MP.SendChatMessage(pid, T("[Дуэль] Вызов от ", "[Duel] Challenge from ") .. fromName .. T(" истёк.", " expired."))
+        end
+    end
+end
+
+-- ke_prepare payload for one duelist: shared car/seed/start/finish, slot 0 or
+-- 1, no checkpoints, no collision/powerups, repair/reset freeze5.
+local function duelPreparePayload(slotIdx, model, cfg, seed, name, startInfo, finish)
+    local bomzhFlag = state.bomzh_filter and "1" or "0"
+    local dnfFlag = state.dnf_broken and "1" or "0"
+    return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|0|race|1|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|off|off|%s|0|freeze5",
+        model, cfg, seed, name,
+        finiteNum(finish.x) or 0, finiteNum(finish.y) or 0, finiteNum(finish.z) or 0, 15,
+        finiteNum(startInfo.x) or 0, finiteNum(startInfo.y) or 0, finiteNum(startInfo.z) or 0,
+        finiteNum(startInfo.dx) or 0, finiteNum(startInfo.dy) or 1,
+        slotIdx, bomzhFlag, dnfFlag)
 end
 
 function ke_onDuelFinish(playerID, data)
     if not duelState.active or duelState.phase ~= "picking" then return end
-    if state.phase == "ready" and cancelPendingReady then cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting.")) end
     if playerID ~= duelState.p1 then return end
+    if state.phase == "ready" and cancelPendingReady then cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting.")) end
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.pending_finish_pick = nil
+    state.pending_drag = nil
+    state.pending_library_track = nil
     state.race_selection = nil
     state.countdown_selection = nil
     if closeProposal then closeProposal(nil, true) end
     local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
-        stopDuel(T("Не удалось найти дорогу для финиша дуэли.", "Could not find a road for the duel finish."))
+        stopDuel(T("Не удалось найти ровную прямую дорогу для дуэли.", "Could not find a flat straight road for the duel."))
         return
     end
-    local fx, fy, fz, dist = raw:match("([^|]+)|([^|]+)|([^|]+)|([^|]+)")
-    fx, fy, fz = finiteNum(fx, -1e6, 1e6), finiteNum(fy, -1e6, 1e6), finiteNum(fz, -1e6, 1e6)
-    if not fx or not fy or not fz then
-        stopDuel(T("Ошибка координат дуэли.", "Duel coordinates are invalid."))
+    local parts = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = token end
+    local sx = finiteNum(parts[1], -1e6, 1e6)
+    local sy = finiteNum(parts[2], -1e6, 1e6)
+    local sz = finiteNum(parts[3], -1e6, 1e6)
+    local fx = finiteNum(parts[4], -1e6, 1e6)
+    local fy = finiteNum(parts[5], -1e6, 1e6)
+    local fz = finiteNum(parts[6], -1e6, 1e6)
+    local dxN = finiteNum(parts[7], -100, 100)
+    local dyN = finiteNum(parts[8], -100, 100)
+    local minLen = duelState.route_min or 150
+    local maxLen = duelState.route_max or 1000
+    local len = finiteNum(parts[9], minLen, maxLen)
+    if not (sx and sy and sz and fx and fy and fz and dxN and dyN and len) then
+        stopDuel(T("Ошибка маршрута дуэли: неверные координаты или длина.", "Invalid duel route: bad coordinates or length."))
+        return
+    end
+    local hx, hy = fx - sx, fy - sy
+    local hdist = math.sqrt(hx * hx + hy * hy)
+    local dz = math.abs(fz - sz)
+    if hdist < minLen * 0.9 or hdist > maxLen * 1.1
+        or math.abs(len - hdist) > math.max(40, len * 0.25)
+        or dz > math.max(10, len * 0.05) then
+        stopDuel(T("Маршрут дуэли не прошёл проверку: нужна ровная прямая 150–1000 м.", "Duel route rejected: a flat 150–1000 m straight is required."))
+        return
+    end
+    if dxN == 0 and dyN == 0 then
+        dxN, dyN = hx / hdist, hy / hdist
+    else
+        local dl = math.sqrt(dxN * dxN + dyN * dyN)
+        dxN, dyN = dxN / dl, dyN / dl
+    end
+    if dxN * hx + dyN * hy < 0 then dxN, dyN = -dxN, -dyN end
+    if (dxN * hx + dyN * hy) < 0.5 * hdist then
+        stopDuel(T("Ошибка маршрута дуэли: направление не совпадает со стартом и финишем.", "Invalid duel route: direction does not match start and finish."))
         return
     end
 
@@ -2841,28 +3112,89 @@ function ke_onDuelFinish(playerID, data)
         stopDuel(T("Пул пуст: все машины отсеяны фильтром классов/мощности.", "Car pool is empty: every car was filtered out by class/power."))
         return
     end
-    local bomzhFlag = state.bomzh_filter and "1" or "0"
-    local puFlag = "off"
-    local dnfFlag = state.dnf_broken and "1" or "0"
-    local cpFlag = "0"
+    local startInfo = { x = sx, y = sy, z = sz, dx = dxN, dy = dyN, dist = len }
+    local finish = { x = fx, y = fy, z = fz, radius = 15 }
     duelState.phase = "countdown"
-    duelState.countdown_left = 12 -- 6 sec freeze
+    duelState.picking_deadline = nil
+    duelState.countdown_left = 18 -- grid spawn/teleport buffer + 3-2-1
     duelState.countdown_announced = {}
+    duelState.start_time = 0
+    duelState.race_deadline = nil
     duelState.car_name = name
+    duelState.start_info = startInfo
+    duelState.finish = finish
+    duelState.route_len = len
+    if writeStateJson then writeStateJson() end
 
-    local payload = string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|15|0|race|0|0|0|0|0|1|0|%s|off|%s|%s|%s",
-        model, cfg, seed, name, fx, fy, fz, bomzhFlag, puFlag, dnfFlag, cpFlag)
-    local roulette = roulettePayload(model, cfg, 6)
-    MP.TriggerClientEvent(duelState.p1, "ke_roulette", roulette)
-    MP.TriggerClientEvent(duelState.p2, "ke_roulette", roulette)
+    local p1Payload = duelPreparePayload(0, model, cfg, seed, name, startInfo, finish)
+    local p2Payload = duelPreparePayload(1, model, cfg, seed, name, startInfo, finish)
+    -- No ke_roulette for duels: both cars must spawn and be teleported to the
+    -- grid before the countdown starts, not after a spin delay.
     sendLanguage(duelState.p1)
     sendLanguage(duelState.p2)
-    MP.TriggerClientEvent(duelState.p1, "ke_prepare", payload)
-    MP.TriggerClientEvent(duelState.p2, "ke_prepare", payload)
+    MP.TriggerClientEvent(duelState.p1, "ke_race_format", "duel")
+    MP.TriggerClientEvent(duelState.p2, "ke_race_format", "duel")
+    MP.TriggerClientEvent(duelState.p1, "ke_prepare", p1Payload)
+    MP.TriggerClientEvent(duelState.p2, "ke_prepare", p2Payload)
 
-    local n1 = MP.GetPlayerName(duelState.p1) or "P1"
-    local n2 = MP.GetPlayerName(duelState.p2) or "P2"
-    MP.SendChatMessage(-1, string.format(T("[Дуэль 1x1] %s vs %s! Тачка: %s, дистанция ~%s м. Старт через 6 сек!", "[Duel 1x1] %s vs %s! Car: %s, distance ~%s m. Start in 6 sec!"), n1, n2, name, tostring(dist or "?")))
+    local n1 = duelNameOf(duelState.p1, "P1")
+    local n2 = duelNameOf(duelState.p2, "P2")
+    local cdSec = math.floor((duelState.countdown_left or 18) / 2)
+    MP.SendChatMessage(-1, string.format(T("[Дуэль 1x1] %s vs %s! Тачка: %s, дистанция ~%s м. Старт через %d сек!", "[Duel 1x1] %s vs %s! Car: %s, distance ~%s m. Start in %d sec!"), n1, n2, name, tostring(math.floor(len + 0.5)), cdSec))
+end
+
+function ke_onDuelRequest(playerID, data)
+    local players = MP.GetPlayers() or {}
+    local list = {}
+    local me = tonumber(playerID)
+    for pid, pname in pairs(players) do
+        local n = tonumber(pid)
+        if n and n ~= me then
+            list[#list + 1] = { pid = n, name = tostring(pname or ("ID " .. tostring(n))) }
+        end
+    end
+    table.sort(list, function(a, b) return a.pid < b.pid end)
+    local entries = {}
+    for _, item in ipairs(list) do
+        entries[#entries + 1] = string.format("%d|%s", item.pid, duelCleanName(item.name))
+    end
+    MP.TriggerClientEvent(playerID, "ke_duel_players", table.concat(entries, "~"))
+end
+
+function ke_onDuelChallenge(playerID, data)
+    local targetPid = tonumber(tostring(data or ""):match("^%s*(%d+)%s*$"))
+    if not targetPid then
+        local msg = T("Не выбран игрок для дуэли.", "No duel target selected.")
+        duelStatus(playerID, "error|" .. duelCleanName(msg))
+        return
+    end
+    duelChallenge(playerID, targetPid)
+end
+
+function ke_onDuelRespond(playerID, data)
+    local fromStr, acc = tostring(data or ""):match("^%s*(%-?%d+)%s*|%s*([01])%s*$")
+    if not fromStr or not acc then return end
+    duelRespond(playerID, tonumber(fromStr), acc == "1")
+end
+
+function ke_onDuelCancel(playerID, data)
+    local targetPid = tonumber(tostring(data or ""):match("^%s*(%d+)%s*$"))
+    local found = false
+    for pid, inv in pairs(duelInvites) do
+        if inv.from_pid == playerID and (not targetPid or tonumber(pid) == targetPid) then
+            found = true
+            duelInvites[pid] = nil
+            duelHideInvite(pid)
+            local fromName = duelNameOf(playerID, inv.from_name)
+            local targetName = duelNameOf(pid, "P2")
+            duelStatus(pid, "cancelled|" .. duelCleanName(fromName))
+            duelStatus(playerID, "cancelled|" .. duelCleanName(targetName))
+            MP.SendChatMessage(pid, T("[Дуэль] ", "[Duel] ") .. fromName .. T(" отменил вызов.", " cancelled the challenge."))
+            MP.SendChatMessage(playerID, T("[Дуэль] Вызов отменён.", "[Duel] Challenge cancelled."))
+            break
+        end
+    end
+    if not found then duelStatus(playerID, "cancelled") end
 end
 
 local function broadcast(msg)
@@ -3307,6 +3639,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         broadcast(T("Финиш не выбран — старт отменён.", "Finish point is not set — launch cancelled."))
         return false
     end
+    -- A new group race owns the lobby: pending duel invites are stale.
+    duelCancelAllInvites()
     if state.race_format == "ring" then
         -- Ring: start and finish share the saved finish point; the grid is
         -- built behind it along the loop direction on the client.
@@ -4005,6 +4339,7 @@ local function stopRace(reason, reasonCode)
     state.pending_finish_pick = nil
     state.pending_drag = nil
     state.map_vote_pending = nil
+    duelCancelAllInvites()
     if closeProposal then closeProposal(nil, true) end
     state.heat_final = nil
     if KE_TRACK and KE_TRACK.clearRace then KE_TRACK.clearRace() end
@@ -6869,6 +7204,11 @@ function ke_onVehicleEdited(playerID, vehID, data)
     -- right before it so the player is not sent to the last checkpoint.
     if botRacer and botRacer.owner == playerID and os.time() < (botRacer.ignoreUntil or 0) then return end
     if not isRaceCarEvent(playerID, vehID) then return end
+    if duelState.active and duelState.phase == "racing" and (playerID == duelState.p1 or playerID == duelState.p2) then
+        MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
+        MP.SendChatMessage(playerID, T("[Дуэль] Ремонт/ресет — стопор на 5 секунд.", "[Duel] Repair/reset — frozen for 5 seconds."))
+        return
+    end
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
@@ -7089,9 +7429,20 @@ function ke_onPlayerDisconnect(playerID)
     for key in pairs(throttleAt) do
         if key:sub(1, #throttlePrefix) == throttlePrefix then throttleAt[key] = nil end
     end
-    duelInvites[playerID] = nil
+    local leavingInvite = duelInvites[playerID]
+    if leavingInvite then
+        duelInvites[playerID] = nil
+        duelHideInvite(playerID)
+        duelStatus(leavingInvite.from_pid, "cancelled|" .. duelCleanName(leaveName))
+        MP.SendChatMessage(leavingInvite.from_pid, T("[Дуэль] ", "[Duel] ") .. tostring(leaveName) .. T(" вышел с сервера — вызов отменён.", " left the server — challenge cancelled."))
+    end
     for pid, inv in pairs(duelInvites) do
-        if inv.from_pid == playerID then duelInvites[pid] = nil end
+        if inv.from_pid == playerID then
+            duelInvites[pid] = nil
+            duelHideInvite(pid)
+            duelStatus(pid, "cancelled|" .. duelCleanName(leaveName))
+            MP.SendChatMessage(pid, T("[Дуэль] ", "[Duel] ") .. tostring(leaveName) .. T(" вышел с сервера — вызов отменён.", " left the server — challenge cancelled."))
+        end
     end
     if duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
         stopDuel(T("Один из дуэлянтов вышел с сервера.", "One of the duelists left the server."))
@@ -7513,56 +7864,24 @@ function ke_onChatMessage(playerID, playerName, message)
         end
         return 1
     elseif low:match("^/duel%s+(.+)$") then
-        if state.phase ~= "idle" and state.phase ~= "finished" then
-            MP.SendChatMessage(playerID, T("[Дуэль] Сейчас идёт общий заезд!", "[Duel] A group race is running!"))
-            return 1
-        end
-        if duelState.active then
-            MP.SendChatMessage(playerID, T("[Дуэль] На сервере уже идёт дуэль, подождите окончания.", "[Duel] A duel is already running, wait for it to end."))
-            return 1
-        end
         local targetQ = msg:match("^/[Dd][Uu][Ee][Ll]%s+(.+)$")
-        local tPid, tName = findPlayerByPartialName(targetQ, playerID)
+        local tPid = findPlayerByPartialName(targetQ, playerID)
         if not tPid then
-            MP.SendChatMessage(playerID, T("[Дуэль] Игрок с таким ником не найден.", "[Duel] No player with that name."))
+            local busy = duelBusyReason()
+            if busy then
+                MP.SendChatMessage(playerID, T("[Дуэль] ", "[Duel] ") .. busy)
+            else
+                MP.SendChatMessage(playerID, T("[Дуэль] Игрок с таким ником не найден.", "[Duel] No player with that name."))
+            end
             return 1
         end
-        duelInvites[tPid] = { from_pid = playerID, from_name = playerName, expires_at = os.time() + 30 }
-        MP.SendChatMessage(playerID, T("[Дуэль] Вызов отправлен игроку ", "[Duel] Challenge sent to ") .. tName .. T(" (ожидание 30 сек).", " (waiting 30 sec)."))
-        MP.SendChatMessage(tPid, T("[Дуэль] ", "[Duel] ") .. tostring(playerName) .. T(" вызывает тебя на дуэль 1x1! Пиши /accept или /decline", " challenges you to a 1x1 duel! Type /accept or /decline"))
+        duelChallenge(playerID, tPid)
         return 1
     elseif low == "/accept" then
-        local inv = duelInvites[playerID]
-        if not inv or os.time() > inv.expires_at then
-            MP.SendChatMessage(playerID, T("[Дуэль] Нет активного вызова на дуэль.", "[Duel] No active duel challenge."))
-            duelInvites[playerID] = nil
-            return 1
-        end
-        duelInvites[playerID] = nil
-        if state.phase == "ready" then cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting.")) end
-        if (state.phase ~= "idle" and state.phase ~= "finished") or duelState.active then
-            MP.SendChatMessage(playerID, T("[Дуэль] Сейчас уже идёт другой заезд.", "[Duel] Another race is already running."))
-            return 1
-        end
-        state.pending_start_race = nil
-        state.pending_random_race = nil
-        if closeProposal then closeProposal(nil, true) end
-        duelState.active = true
-        state.duel_active = true
-        duelState.phase = "picking"
-        duelState.picking_deadline = os.time() + 8
-        duelState.race_deadline = nil
-        duelState.p1 = inv.from_pid
-        duelState.p2 = playerID
-        MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_finish", "")
+        duelRespond(playerID, nil, true)
         return 1
     elseif low == "/decline" then
-        if duelInvites[playerID] then
-            local inv = duelInvites[playerID]
-            duelInvites[playerID] = nil
-            MP.SendChatMessage(inv.from_pid, T("[Дуэль] ", "[Duel] ") .. tostring(playerName) .. T(" отклонил вызов.", " declined the challenge."))
-            MP.SendChatMessage(playerID, T("[Дуэль] Вызов отклонён.", "[Duel] Challenge declined."))
-        end
+        duelRespond(playerID, nil, false)
         return 1
     elseif low == "/stats" then
         sendSessionStatsToChat(playerID)
@@ -8189,9 +8508,11 @@ function ke_onTick(playerID)
     end
 
 
+    duelTickInvites()
+
     if duelState.active and duelState.phase == "picking" and duelState.picking_deadline
         and os.time() > duelState.picking_deadline then
-        stopDuel(T("Клиент не ответил на выбор финиша дуэли.", "The client did not answer the duel finish pick."))
+        stopDuel(T("Клиент не ответил на выбор маршрута дуэли.", "The client did not answer the duel route pick."))
     end
 
     if duelState.active and duelState.phase == "countdown" then
@@ -8499,6 +8820,10 @@ function ke_onInit()
     end
     MP.RegisterEvent("ke_dnf", "ke_onDnf")
     MP.RegisterEvent("ke_duel_finish", "ke_onDuelFinish")
+    MP.RegisterEvent("ke_duel_request", "ke_onDuelRequest")
+    MP.RegisterEvent("ke_duel_challenge", "ke_onDuelChallenge")
+    MP.RegisterEvent("ke_duel_respond", "ke_onDuelRespond")
+    MP.RegisterEvent("ke_duel_cancel", "ke_onDuelCancel")
     MP.RegisterEvent("ke_add_radar_pos", "ke_onAddRadarPos")
     MP.RegisterEvent("ke_radar_hit", "ke_onRadarHit")
     MP.RegisterEvent("ke_crash", "ke_onCrash")

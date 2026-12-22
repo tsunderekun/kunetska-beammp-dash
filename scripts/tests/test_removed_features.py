@@ -50,7 +50,9 @@ class RemovedServerFeatureTests(unittest.TestCase):
     def test_duels_and_race_powerups_remain(self):
         for marker in (
             'duelState', 'duelInvites', 'ke_onDuelFinish', 'ke_duel_finish',
-            '/duel', '/accept', '/decline', 'stopDuel',
+            'ke_onDuelRequest', 'ke_onDuelChallenge', 'ke_onDuelRespond',
+            'ke_duel_request', 'ke_duel_challenge', 'ke_duel_respond',
+            'ke_duel_pick_route', '/duel', '/accept', '/decline', 'stopDuel',
             'ke_powerup_claim', 'ke_powerup', 'ke_onPowerupClaim',
             'ke_onUseAbility', 'ke_onAbilityStateReq', 'powerup_mode',
             '"mystery"', '"night"', '"dynasty"', 'ke_mystery_used',
@@ -84,7 +86,9 @@ class RemovedClientFeatureTests(unittest.TestCase):
         for marker in (
             'applyPowerup', 'updatePowerups', 'ke_powerup', 'ke_powerup_granted',
             'M._mysteryEffects', 'M._mysteryDraw', '"mystery"', '"night"',
-            '"dynasty"', 'ke_duel_pick_finish', 'M.ke_duel_pick_finish',
+            '"dynasty"', 'ke_duel_pick_route', 'M.ke_duel_pick_route',
+            'ke_duel_players', 'ke_duel_invite', 'ke_duel_status',
+            'ke_duel_request', 'ke_duel_challenge', 'ke_duel_respond',
             'ke_duel_finish',
         ):
             with self.subTest(marker=marker):

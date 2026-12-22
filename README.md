@@ -6,7 +6,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.3.0`: per-format track limits (separate rally gravel/asphalt, default 25/max 100), two track modes (from library / random without saving), a grouped scrollable track library with live refresh, on top of the v1.2.0 track cache and v1.1.99 automatic finish/start. What changed and how to update: [docs/en/releases/v1.3.0.md](docs/en/releases/v1.3.0.md).
+The current version is `v1.4.0`: 1×1 duels in the HUD with player selection, a flat straight route and a 3-2-1-GO countdown, and removal of Hot Potato and the dashboard Fun/free-roam prank layer, on top of the v1.3.0 per-format track limits and two track modes. What changed and how to update: [docs/en/releases/v1.4.0.md](docs/en/releases/v1.4.0.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -50,7 +50,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.3.0](docs/en/releases/v1.3.0.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
+| [Release v1.4.0](docs/en/releases/v1.4.0.md) | Compact notifications form, logo favicon, translations, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
 ## Screenshots

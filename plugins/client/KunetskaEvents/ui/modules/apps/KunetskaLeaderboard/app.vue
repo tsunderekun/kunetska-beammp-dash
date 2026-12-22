@@ -156,6 +156,14 @@
         :title="mapVoteOpen ? t('Голосование за карту уже идёт', 'A map vote is already running') : (proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Сменить карту голосованием', 'Vote to change the map'))"
         @click="openMapPicker"
       >🗺 {{ t('Карта', 'Map') }}</button>
+      <button
+        type="button"
+        class="kl-propose kl-propose-duel"
+        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || duelWaitingOpen || duelInviteOpen"
+        :aria-label="t('Дуэль 1×1', 'Duel 1×1')"
+        :title="duelWaitingOpen ? t('Вызов на дуэль уже отправлен', 'A duel challenge is already pending') : t('Вызвать игрока на дуэль 1×1 в HUD', 'Challenge a player to a 1×1 duel in the HUD')"
+        @click="openDuelPicker"
+      >{{ t('Дуэль', 'Duel') }}</button>
     </div>
 
     <div v-if="isDerby && players.length && !isCompact" class="kl-footnote">
@@ -665,6 +673,135 @@
             >{{ t('Нет', 'No') }}</button>
           </div>
           <div class="krmv-hint">{{ t('Можно передумать до конца голосования', 'You can change your vote until it closes') }}</div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- 1x1 duel: player picker. Only the panel takes pointer events; the
+       overlay itself stays click-through like the proposal/map dialogs. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="duelPickerOpen" class="krp-overlay kduel-overlay">
+        <div
+          class="krp-panel krm-panel kduel-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Вызов на дуэль', 'Duel challenge')"
+        >
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('ДУЭЛЬ 1×1', 'DUEL 1×1') }}</span>
+          </div>
+          <div class="kduel-sub">
+            {{ t('Короткая прямая трасса, одинаковые машины и старт с отсчётом. Выбери соперника:', 'A short straight track, same cars and a countdown start. Pick a rival:') }}
+          </div>
+          <div
+            v-if="duelPlayers.length"
+            class="kduel-list"
+            role="listbox"
+            :aria-label="t('Онлайн-игроки', 'Online players')"
+          >
+            <button
+              v-for="item in duelPlayers"
+              :key="item.pid"
+              type="button"
+              class="krm-option kduel-option"
+              :class="{ 'krm-option-active': item.pid === duelPickerSelection }"
+              role="option"
+              :aria-selected="item.pid === duelPickerSelection"
+              @click="selectDuelPlayer(item.pid)"
+            >
+              <span class="krm-option-name">{{ item.name }}</span>
+            </button>
+          </div>
+          <div v-else class="krm-empty">{{ t('Других игроков онлайн нет', 'No other players online') }}</div>
+          <div class="krp-actions kduel-actions">
+            <button
+              type="button"
+              class="krp-btn krm-btn-cancel"
+              @click="closeDuelPicker"
+            >{{ t('Отмена', 'Cancel') }}</button>
+            <button
+              type="button"
+              class="krp-btn krm-btn-go"
+              :disabled="duelPickerSelection === null"
+              @click="challengeDuelPlayer"
+            >{{ t('Вызвать на дуэль', 'Challenge') }}</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- 1x1 duel: outgoing challenge waiting for the target's answer. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="duelWaitingOpen" class="krp-overlay kduel-overlay">
+        <div
+          class="krp-panel kduel-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Ожидание ответа на дуэль', 'Waiting for duel response')"
+        >
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('ДУЭЛЬ 1×1', 'DUEL 1×1') }}</span>
+          </div>
+          <div class="krp-from">
+            {{ t('Вызов отправлен:', 'Challenge sent to') }}
+            <span class="krp-name">{{ duelTargetName || t('Пилот', 'Driver') }}</span>
+          </div>
+          <div class="krp-timer">
+            <span class="krp-secs">{{ duelWaitSeconds }}</span>
+            <span class="krp-unit">{{ t('сек', 'sec') }}</span>
+          </div>
+          <div class="krp-actions">
+            <button
+              type="button"
+              class="krp-btn krm-btn-cancel"
+              @click="cancelDuelWait"
+            >{{ t('Отменить вызов', 'Cancel challenge') }}</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- 1x1 duel: incoming invite (server-owned, re-sent until answer/expiry). -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="duelInviteOpen" class="krp-overlay kduel-overlay">
+        <div
+          class="krp-panel kduel-panel kduel-invite"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          role="dialog"
+          :aria-label="t('Приглашение на дуэль', 'Duel invite')"
+        >
+          <div class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('ВЫЗОВ НА ДУЭЛЬ', 'DUEL CHALLENGE') }}</span>
+          </div>
+          <div class="krp-from">
+            <span class="krp-name">{{ duelInviteFromName || t('Пилот', 'Driver') }}</span>
+            {{ t('вызывает тебя на дуэль 1×1', 'challenges you to a 1×1 duel') }}
+          </div>
+          <div class="krp-timer">
+            <span class="krp-secs">{{ duelInviteSeconds }}</span>
+            <span class="krp-unit">{{ t('сек', 'sec') }}</span>
+          </div>
+          <div class="krp-actions">
+            <button
+              type="button"
+              class="krp-btn krp-btn-yes"
+              @click="respondDuelInvite(1)"
+            >{{ t('Принять', 'Accept') }}</button>
+            <button
+              type="button"
+              class="krp-btn krp-btn-no"
+              @click="respondDuelInvite(0)"
+            >{{ t('Отклонить', 'Decline') }}</button>
+          </div>
         </div>
       </div>
     </Transition>
@@ -1363,6 +1500,21 @@ const mapVoteTargetPath = ref('')
 const mapVoteTargetName = ref('')
 const mapVoteChoice = ref(null)
 
+// 1x1 duel in the HUD. Lua pushes KunetskaDuelPlayers / KunetskaDuelInvite /
+// KunetskaDuelStatus from the ke_duel_* server events; the server owns invite
+// expiry, the route pick, teleport and the race itself.
+const duelPlayers = ref([])
+const duelPickerOpen = ref(false)
+const duelPickerSelection = ref(null)
+const duelWaitingOpen = ref(false)
+const duelTargetPid = ref(0)
+const duelTargetName = ref('')
+const duelWaitSeconds = ref(0)
+const duelInviteOpen = ref(false)
+const duelInviteFromPid = ref(0)
+const duelInviteFromName = ref('')
+const duelInviteSeconds = ref(0)
+
 // Current race format, pushed by Lua through KunetskaRaceFormat. Empty means
 // no format arrived or the payload was unknown: the header chip stays hidden.
 const raceFormat = ref('')
@@ -1437,6 +1589,9 @@ let musicRetryTimer = null
 let proposalTimer = null
 let mapVoteTimer = null
 let mapVoteKey = ''
+let duelWaitTimer = null
+let duelInviteTimer = null
+let duelPlayersTimer = null
 let fairnessTimer = null
 let readyTimer = null
 let recoverTimer = null
@@ -1572,6 +1727,7 @@ function applyStandings(data) {
     if (mapPickerOpen.value) closeMapPicker()
     if (proposalPickerOpen.value) closeProposalPicker()
     if (mapVoteOpen.value) hideMapVote()
+    if (duelPickerOpen.value || duelWaitingOpen.value || duelInviteOpen.value) closeDuelOverlays()
   }
 
   // Ready-check lives in its own pre-start phase: a countdown/racing packet
@@ -1672,6 +1828,8 @@ function applyCountdown(payload) {
   }
   countdown.value = String(payload.value ?? '')
   countdownVisible.value = true
+  // Duel overlays belong to the lobby; the 3-2-1 countdown owns the screen.
+  if (duelPickerOpen.value || duelWaitingOpen.value || duelInviteOpen.value) closeDuelOverlays()
   if (countdownTimer) {
     clearTimeout(countdownTimer)
     countdownTimer = null
@@ -1728,6 +1886,7 @@ function applyResult(payload) {
     // ke_prepare/ke_stop send show=false; the mystery reel must not outlive
     // the race either.
     if (mysteryVisible.value) hideMystery()
+    if (duelPickerOpen.value || duelWaitingOpen.value || duelInviteOpen.value) closeDuelOverlays()
     return
   }
   if (phase.value === 'racing') {
@@ -3155,6 +3314,198 @@ function voteMap(vote) {
   engineLua(value === 1 ? 'ke_map_vote_vote(1)' : 'ke_map_vote_vote(0)')
 }
 
+/* ===== 1x1 duel HUD ===== */
+function clearDuelWaitTimer() {
+  if (!duelWaitTimer) return
+  clearInterval(duelWaitTimer)
+  duelWaitTimer = null
+}
+
+function clearDuelInviteTimer() {
+  if (!duelInviteTimer) return
+  clearInterval(duelInviteTimer)
+  duelInviteTimer = null
+}
+
+function clearDuelPlayersTimer() {
+  if (!duelPlayersTimer) return
+  clearInterval(duelPlayersTimer)
+  duelPlayersTimer = null
+}
+
+function closeDuelWait() {
+  clearDuelWaitTimer()
+  duelWaitingOpen.value = false
+  duelTargetPid.value = 0
+  duelTargetName.value = ''
+  duelWaitSeconds.value = 0
+}
+
+function hideDuelInvite() {
+  clearDuelInviteTimer()
+  duelInviteOpen.value = false
+  duelInviteFromPid.value = 0
+  duelInviteFromName.value = ''
+  duelInviteSeconds.value = 0
+}
+
+function closeDuelPicker() {
+  clearDuelPlayersTimer()
+  duelPickerOpen.value = false
+}
+
+function closeDuelOverlays() {
+  closeDuelPicker()
+  closeDuelWait()
+  hideDuelInvite()
+  duelPlayers.value = []
+  duelPickerSelection.value = null
+}
+
+function startDuelWaitTimer() {
+  clearDuelWaitTimer()
+  duelWaitTimer = setInterval(() => {
+    if (!duelWaitingOpen.value) {
+      clearDuelWaitTimer()
+      return
+    }
+    if (duelWaitSeconds.value > 0) duelWaitSeconds.value -= 1
+    if (duelWaitSeconds.value <= 0) closeDuelWait()
+  }, 1000)
+}
+
+function startDuelInviteTimer() {
+  clearDuelInviteTimer()
+  duelInviteTimer = setInterval(() => {
+    if (!duelInviteOpen.value) {
+      clearDuelInviteTimer()
+      return
+    }
+    if (duelInviteSeconds.value > 0) duelInviteSeconds.value -= 1
+    if (duelInviteSeconds.value <= 0) hideDuelInvite()
+  }, 1000)
+}
+
+function applyDuelPlayers(payload) {
+  const raw = payload && Array.isArray(payload.players)
+    ? payload.players
+    : (Array.isArray(payload) ? payload : [])
+  const list = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const pid = Math.trunc(toNumber(item.pid, -1))
+    if (pid < 0 || seen.has(pid)) continue
+    seen.add(pid)
+    const name = String(item.name || '').trim() || `ID ${pid}`
+    list.push({ pid, name })
+    if (list.length >= 64) break
+  }
+  duelPlayers.value = list
+  if (duelPickerSelection.value !== null
+      && !list.some(item => item.pid === duelPickerSelection.value)) {
+    duelPickerSelection.value = null
+  }
+}
+
+function openDuelPicker() {
+  if (proposalOpen.value || mapVoteOpen.value || duelWaitingOpen.value || duelInviteOpen.value) return
+  proposalPickerOpen.value = false
+  mapPickerOpen.value = false
+  duelPickerSelection.value = null
+  duelPickerOpen.value = true
+  // Fresh online list on every open; poll while the picker stays open.
+  engineLua('ke_duel_request()')
+  clearDuelPlayersTimer()
+  duelPlayersTimer = setInterval(() => {
+    if (!duelPickerOpen.value) {
+      clearDuelPlayersTimer()
+      return
+    }
+    engineLua('ke_duel_request()')
+  }, 3000)
+}
+
+function selectDuelPlayer(pid) {
+  const value = Math.trunc(toNumber(pid, -1))
+  if (value < 0) return
+  if (duelPlayers.value.some(item => item.pid === value)) {
+    duelPickerSelection.value = value
+  }
+}
+
+function challengeDuelPlayer() {
+  const pid = duelPickerSelection.value
+  if (pid === null || pid === undefined) return
+  const chosen = duelPlayers.value.find(item => item.pid === pid)
+  closeDuelPicker()
+  duelTargetPid.value = pid
+  duelTargetName.value = chosen ? chosen.name : ''
+  duelWaitSeconds.value = 30
+  duelWaitingOpen.value = true
+  startDuelWaitTimer()
+  engineLua(`ke_duel_challenge(${Number(pid)})`)
+}
+
+function cancelDuelWait() {
+  const pid = Number(duelTargetPid.value) || 0
+  closeDuelWait()
+  engineLua('ke_duel_cancel(' + pid + ')')
+}
+
+function applyDuelInvite(payload) {
+  if (!payload || typeof payload !== 'object' || payload.show === false) {
+    hideDuelInvite()
+    return
+  }
+  // Never show an invite over a live start/race.
+  if (phase.value === 'countdown' || phase.value === 'racing') {
+    hideDuelInvite()
+    return
+  }
+  const fromPid = Math.trunc(toNumber(payload.fromPid, -1))
+  if (fromPid < 0) {
+    hideDuelInvite()
+    return
+  }
+  duelInviteFromPid.value = fromPid
+  duelInviteFromName.value = String(payload.fromName || '').trim() || `ID ${fromPid}`
+  duelInviteSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 30)))
+  duelInviteOpen.value = true
+  closeDuelPicker()
+  startDuelInviteTimer()
+}
+
+function respondDuelInvite(accept) {
+  const fromPid = Number(duelInviteFromPid.value) || 0
+  const flag = accept === 1 ? 1 : 0
+  hideDuelInvite()
+  engineLua(`ke_duel_respond(${fromPid}, ${flag})`)
+}
+
+function applyDuelStatus(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const status = String(payload.status || '').toLowerCase()
+  if (status === 'sent') {
+    const pid = Math.trunc(toNumber(payload.pid, duelTargetPid.value || 0))
+    duelTargetPid.value = pid
+    if (payload.name) duelTargetName.value = String(payload.name)
+    duelWaitSeconds.value = Math.max(1, Math.round(toNumber(payload.seconds, 30)))
+    duelWaitingOpen.value = true
+    closeDuelPicker()
+    startDuelWaitTimer()
+  } else if (status === 'accepted') {
+    closeDuelWait()
+    hideDuelInvite()
+    closeDuelPicker()
+  } else if (status === 'declined' || status === 'expired' || status === 'cancelled') {
+    closeDuelWait()
+    if (status === 'expired' || status === 'cancelled') hideDuelInvite()
+  } else if (status === 'error') {
+    closeDuelWait()
+  }
+}
+
 function initRaceMusic() {
   if (musicPlayer) return
   try {
@@ -3228,6 +3579,9 @@ onMounted(() => {
   events.on('KunetskaRaceProposal', applyProposal)
   events.on('KunetskaMapOptions', applyMapOptions)
   events.on('KunetskaMapVote', applyMapVote)
+  events.on('KunetskaDuelPlayers', applyDuelPlayers)
+  events.on('KunetskaDuelInvite', applyDuelInvite)
+  events.on('KunetskaDuelStatus', applyDuelStatus)
   events.on('KunetskaAbilities', applyAbilities)
   events.on('KunetskaRaceFormat', applyRaceFormat)
   events.on('KunetskaRing', applyRing)
@@ -3269,6 +3623,8 @@ onMounted(() => {
   // A HUD mounted into an active lobby map vote gets the list and current
   // proposal without waiting for the next click.
   engineLua('ke_map_vote_request()')
+  // A late-mounted HUD restores a pending duel invite (if any).
+  engineLua('ke_duelHudReady()')
   // A HUD mounted mid-race asks Lua for the current class ability roster.
   engineLua('ke_ability_request()')
   // Restore the local language override and announce this HUD to Lua. The
@@ -3288,6 +3644,8 @@ onMounted(() => {
     if (settingsOpen.value) closeSettings()
     else if (proposalPickerOpen.value) closeProposalPicker()
     else if (mapPickerOpen.value) closeMapPicker()
+    else if (duelPickerOpen.value) closeDuelPicker()
+    else if (duelWaitingOpen.value) cancelDuelWait()
     else if (resultVisible.value) dismissResult()
   }
   document.addEventListener('keydown', hudKeydownHandler, true)
@@ -3305,6 +3663,9 @@ onUnmounted(() => {
   events.off('KunetskaRaceProposal', applyProposal)
   events.off('KunetskaMapOptions', applyMapOptions)
   events.off('KunetskaMapVote', applyMapVote)
+  events.off('KunetskaDuelPlayers', applyDuelPlayers)
+  events.off('KunetskaDuelInvite', applyDuelInvite)
+  events.off('KunetskaDuelStatus', applyDuelStatus)
   events.off('KunetskaAbilities', applyAbilities)
   events.off('KunetskaRaceFormat', applyRaceFormat)
   events.off('KunetskaRing', applyRing)
@@ -3338,6 +3699,8 @@ onUnmounted(() => {
   // The map vote overlay and picker go with the HUD instance.
   hideMapVote()
   mapPickerOpen.value = false
+  // Duel overlays and their timers go with the HUD instance too.
+  closeDuelOverlays()
   clearRecoverTimer()
   // Ability slots and their cooldown interval go with the HUD instance.
   hideAbilities()
@@ -4990,6 +5353,78 @@ onUnmounted(() => {
   margin: 0;
 }
 
+/* ===== 1x1 duel HUD (picker, waiting, invite) ===== */
+.kduel-panel {
+  width: min(20rem, 88vw);
+  border-color: rgba(255, 155, 61, 0.5);
+}
+
+.kduel-invite {
+  border-color: rgba(255, 122, 122, 0.55);
+}
+
+.kduel-sub {
+  font-size: 0.66rem;
+  line-height: 1.35;
+  color: rgba(233, 237, 243, 0.68);
+}
+
+.kduel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 13rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.22rem;
+  border: 1px solid rgba(255, 155, 61, 0.35);
+  border-radius: 7px;
+  background: rgba(9, 11, 15, 0.92);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.kduel-option {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.36rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #e9edf3;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.kduel-option:hover {
+  background: rgba(255, 155, 61, 0.12);
+}
+
+.kduel-option.krm-option-active {
+  border-color: rgba(255, 155, 61, 0.75);
+  background: rgba(255, 155, 61, 0.18);
+  color: #ffd46a;
+}
+
+.kduel-actions {
+  flex-wrap: wrap;
+}
+
+.kduel-actions .krp-btn {
+  margin: 0;
+}
+
+.kl-lobby-actions .kl-propose-duel {
+  flex: 0 1 auto;
+}
+
 /* ===== Map vote (100% agreement) ===== */
 .krmv-panel {
   width: min(19rem, 86vw);
@@ -5869,6 +6304,7 @@ onUnmounted(() => {
 .krp-btn:focus-visible,
 .krm-option:focus-visible,
 .krmf-option:focus-visible,
+.kduel-option:focus-visible,
 .krc-btn:focus-visible,
 .kst-close:focus-visible,
 .kst-toggle:focus-visible,
@@ -5916,6 +6352,7 @@ onUnmounted(() => {
   .krc-btn,
   .krp-btn,
   .krmf-option,
+  .kduel-option,
   .kl-propose,
   .kl-gear,
   .kl-recover,

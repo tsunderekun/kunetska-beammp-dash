@@ -697,7 +697,7 @@
   "Объединённая доля:": "Łączny udział:",
   "(в игре:": "(w grze:",
   "/duel Ник": "/duel Nick",
-  "): быстрый спринт для двоих на одинаковых машинах, не мешая остальным на сервере.": "): szybki sprint dla dwóch osób na takich samych pojazdach, bez przeszkadzania reszcie serwera.",
+  "): короткая ровная прямая для двоих на одинаковых машинах, телепорт на общую решётку, отсчёт 3-2-1 и гонка до финиша без чекпоинтов; не мешает остальным на сервере.": "): krótka równa prosta dla dwóch osób na takich samych pojazdach, teleport na wspólną siatkę startową, odliczanie 3-2-1 i wyścig do mety bez checkpointów; bez przeszkadzania reszcie serwera.",
   "выбрано / в пуле": "wybrano / w puli",
   "Выбери классы машин и галочками — какие модовые и стоковые машины могут выпадать в рулетке.\n            Класс-фильтр и лимит мощности применяются при сборке": "Wybierz klasy pojazdów i zaznacz, jakie modowane i seryjne pojazdy mogą wypadać w ruletce.\n            Filtr klas i limit mocy działają przy budowaniu puli",
   "Легковые": "Osobowe",

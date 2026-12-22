@@ -721,7 +721,7 @@
   "Объединённая доля:": "Combined rate:",
   "(в игре:": "(in game:",
   "/duel Ник": "/duel Name",
-  "): быстрый спринт для двоих на одинаковых машинах, не мешая остальным на сервере.": "): a quick sprint for two in identical vehicles without disturbing the rest of the server.",
+  "): короткая ровная прямая для двоих на одинаковых машинах, телепорт на общую решётку, отсчёт 3-2-1 и гонка до финиша без чекпоинтов; не мешает остальным на сервере.": "): a short flat straight for two in identical vehicles, a shared grid teleport, a 3-2-1 countdown and a race to the finish without checkpoints; it does not disturb the rest of the server.",
   "выбрано / в пуле": "selected / in pool",
   "Выбери классы машин и галочками — какие модовые и стоковые машины могут выпадать в рулетке.\n            Класс-фильтр и лимит мощности применяются при сборке": "Choose vehicle classes and select which modded and stock vehicles can appear in the roulette.\n            The class filter and power limit apply when building the pool",
   "Легковые": "Cars",

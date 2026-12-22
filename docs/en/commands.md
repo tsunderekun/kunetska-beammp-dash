@@ -53,6 +53,8 @@ Manage BeamMP IDs in the dashboard under System → Access → Game permissions.
 | `/accept` | Accepts a duel |
 | `/decline` | Declines a duel |
 
+The main way to start a duel is the "Duel" button in the HUD: pick a player, send an invite with a timer and Accept/Decline buttons. The commands above share the same invite. The server builds a shared grid on a short flat straight, teleports both players, gives them the same car and runs a 3-2-1-GO countdown; the race goes to the finish without checkpoints.
+
 ## Server console
 
 These commands are sent to the BeamMP console, not to chat:

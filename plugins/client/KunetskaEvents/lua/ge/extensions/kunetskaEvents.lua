@@ -7515,6 +7515,13 @@ local function onPrepare(rawData)
     end
     local model = parts[1]
     if not model or model == "" or #parts < 10 then return end
+    -- Duels never use the cached track library: drop any previous race context
+    -- and build the short straight route locally from the prepare payload.
+    if M._raceFormatKey == "duel" then
+        if M._trackReset then M._trackReset() end
+        M._duelInviteHud = { show = false }
+        if M._duelEmit then M._duelEmit("KunetskaDuelInvite", { show = false }) end
+    end
     -- Without a fresh server ke_track header for this prepare there is no
     -- submit context: drop the previous race's track (generate / no cache).
     if M._track then
@@ -7709,7 +7716,8 @@ local function onPrepare(rawData)
             hp = hp,
             classKey = cls.key,
             classLabel = cls.label,
-            modeLabel = (mode == "derby") and L("ДЕРБИ", "DERBY") or L("ЗАЕЗД", "RACE"),
+            modeLabel = (mode == "derby") and L("ДЕРБИ", "DERBY")
+                or ((M._raceFormatKey == "duel") and L("ДУЭЛЬ", "DUEL") or L("ЗАЕЗД", "RACE")),
         }
         raceIntroVisible = true
         pushRaceIntro()
@@ -7719,7 +7727,7 @@ local function onPrepare(rawData)
 
     if mode == "race" or mode == "derby" then
         local cachedTrack = nil
-        if mode == "race" then
+        if mode == "race" and M._raceFormatKey ~= "duel" then
             cachedTrack = M._trackTakeForPrepare(M._raceFormatKey, fx, fy, fz, sx, sy, sz, hasStart, radius)
         end
         local cachedOk = false
@@ -7901,6 +7909,9 @@ local function onPrepare(rawData)
                 slot = slot,
                 routeDir = startDir,
                 gridOpts = racePath.grid,
+                -- A duel starts behind a straight grid segment: always place
+                -- both cars on their slots instead of keeping a nearby old car.
+                force = (M._raceFormatKey == "duel"),
             }
             teleportTimer = 1.2
             teleportElapsed = 0
@@ -7922,11 +7933,12 @@ local function onPrepare(rawData)
             clearCheckpoints()
         end
         -- The server needs the checkpoint count to reject a finish that skips
-        -- the checkpoints; 0 also tells it that this race has none.
-        if TriggerServerEvent then
+        -- the checkpoints; 0 also tells it that this race has none. Duels have
+        -- no checkpoints at all, so they skip the packet.
+        if TriggerServerEvent and M._raceFormatKey ~= "duel" then
             TriggerServerEvent("ke_cp_total", tostring(checkpointsEnabled and #checkpoints or 0))
         end
-        if not cachedOk then
+        if not cachedOk and fmtKey ~= "duel" then
             M._trackMaybeSubmit(fmtKey, route, routeLen, sp, finishPos, finishRadius)
         end
         updateActiveGpsTarget()
@@ -8068,6 +8080,8 @@ local function onStop(reason)
     -- A proposal belongs to the idle lobby; drop it when a race stops.
     if M._emitRaceProposal then M._emitRaceProposal(false) end
     if M._emitMapVote then M._emitMapVote(false) end
+    M._duelInviteHud = { show = false }
+    if M._duelEmit then M._duelEmit("KunetskaDuelInvite", { show = false }) end
     if M.hideAbilities then M.hideAbilities() end
     -- ke_stop ends any phase that could still own a ready-check panel.
     if M._hideReadyCheck then M._hideReadyCheck() end
@@ -8348,18 +8362,428 @@ end
 
 
 -- ================= 1v1 DUEL =================
-local function onDuelPickFinish()
-    local origin = getOriginPos()
-    math.randomseed(os.time() + math.floor((origin.x or 0) * 19))
-    local roads = collectRoadCandidates(origin, 1100, 2600)
-    if #roads == 0 then roads = collectPoiCandidates(origin, 500, 4000) end
-    if #roads > 0 then
-        local pick = roads[math.random(1, #roads)]
-        if TriggerServerEvent then
-            TriggerServerEvent("ke_duel_finish", string.format("%.2f|%.2f|%.2f|%.0f", pick.pos.x, pick.pos.y, pick.pos.z, pick.dist))
+-- Server -> client: ke_duel_players, ke_duel_invite, ke_duel_status,
+-- ke_duel_pick_route. Client -> server: ke_duel_request, ke_duel_challenge,
+-- ke_duel_respond, ke_duel_cancel, ke_duel_finish (route payload).
+M._duelEmit = function(name, payload)
+    pcall(function()
+        if guihooks and guihooks.trigger then guihooks.trigger(name, payload) end
+    end)
+end
+
+M.ke_duel_players = function(raw)
+    local list = {}
+    local seen = {}
+    for item in tostring(raw or ""):gmatch("([^~]+)") do
+        local pidStr, name = item:match("^([^|]+)|(.*)$")
+        local pid = tonumber(pidStr)
+        if pid and pid >= 0 and pid == math.floor(pid) and not seen[pid] then
+            seen[pid] = true
+            local clean = tostring(name or ""):gsub("[|;]", " ")
+            clean = clean:gsub("[%z\1-\31\127]", " ")
+            clean = clean:gsub("[ \t\r\n]+", " ")
+            clean = clean:gsub("^[ \t\r\n]+", ""):gsub("[ \t\r\n]+$", "")
+            if #clean > 64 then
+                clean = clean:sub(1, 64)
+                while #clean > 0 do
+                    local b = clean:byte(#clean)
+                    if b < 0x80 then break end
+                    clean = clean:sub(1, #clean - 1)
+                    if b >= 0xC0 then break end
+                end
+            end
+            if clean == "" then clean = "ID " .. tostring(pid) end
+            list[#list + 1] = { pid = pid, name = clean }
+            if #list >= 64 then break end
         end
-    else
-        if TriggerServerEvent then TriggerServerEvent("ke_duel_finish", "NONE") end
+    end
+    M._duelEmit("KunetskaDuelPlayers", { players = list })
+end
+
+M.ke_duel_invite = function(raw)
+    local text = tostring(raw or "")
+    if text == "hide" or text == "" then
+        M._duelInviteHud = { show = false }
+        M._duelEmit("KunetskaDuelInvite", { show = false })
+        return
+    end
+    local fromStr, fromName, secs = text:match("^show|([^|]+)|([^|]*)|([^|]*)$")
+    local fromPid = tonumber(fromStr)
+    if not fromPid then
+        M._duelEmit("KunetskaDuelInvite", { show = false })
+        return
+    end
+    local payload = {
+        show = true,
+        fromPid = fromPid,
+        fromName = tostring(fromName or ""):gsub("[|;]", " "):gsub("[%z\1-\31\127]", " "):gsub("[ \t\r\n]+", " "),
+        seconds = math.max(0, math.floor(tonumber(secs) or 30)),
+    }
+    M._duelInviteHud = payload
+    M._duelEmit("KunetskaDuelInvite", payload)
+end
+
+M.ke_duel_status = function(raw)
+    local text = tostring(raw or "")
+    local bar = text:find("|", 1, true)
+    local kind = (bar and text:sub(1, bar - 1) or text):lower()
+    local rest = bar and text:sub(bar + 1) or ""
+    local payload = { status = kind }
+    if kind == "sent" or kind == "accepted" then
+        local p1 = rest:match("^([^|]*)") or ""
+        local tail = rest:match("^[^|]*|(.*)$") or ""
+        local p2 = tail:match("^([^|]*)") or ""
+        local p3 = tail:match("^[^|]*|(.*)$") or ""
+        payload.pid = tonumber(p1)
+        payload.name = p2
+        payload.seconds = math.max(0, math.floor(tonumber(p3) or (kind == "sent" and 30 or 0)))
+    elseif kind == "declined" or kind == "cancelled" then
+        payload.name = rest
+    elseif kind == "error" then
+        payload.message = rest
+    end
+    M._duelStatusHud = payload
+    M._duelEmit("KunetskaDuelStatus", payload)
+    local msg, level
+    if kind == "declined" then
+        msg = tostring(payload.name or "") ~= ""
+            and (L("Игрок ", "Player ") .. tostring(payload.name) .. L(" отклонил вызов на дуэль.", " declined the duel."))
+            or L("Игрок отклонил вызов на дуэль.", "The player declined the duel.")
+        level = "info"
+    elseif kind == "expired" then
+        msg = L("Вызов на дуэль истёк (30 сек).", "The duel invite expired (30 sec).")
+        level = "info"
+    elseif kind == "cancelled" then
+        msg = tostring(payload.name or "") ~= ""
+            and (L("Вызов на дуэль отменён: ", "Duel invite cancelled: ") .. tostring(payload.name))
+            or L("Вызов на дуэль отменён.", "The duel invite was cancelled.")
+        level = "info"
+    elseif kind == "accepted" then
+        msg = L("Дуэль принята: ", "Duel accepted: ") .. tostring(payload.name or "")
+        level = "info"
+    elseif kind == "error" then
+        msg = tostring(payload.message or L("Дуэль недоступна.", "Duel is unavailable."))
+        level = "warning"
+    end
+    if msg and showToast then showToast(L("Дуэль", "Duel"), msg, level or "info", 4) end
+end
+
+function ke_duel_request()
+    if TriggerServerEvent then TriggerServerEvent("ke_duel_request", "") end
+    return true
+end
+M.ke_duel_request = ke_duel_request
+
+function ke_duel_challenge(targetPid)
+    local pid = tonumber(targetPid)
+    if not pid or pid < 0 or pid ~= math.floor(pid) then return false end
+    if TriggerServerEvent then TriggerServerEvent("ke_duel_challenge", tostring(pid)) end
+    return true
+end
+M.ke_duel_challenge = ke_duel_challenge
+
+function ke_duel_respond(fromPid, accept)
+    local pid = tonumber(fromPid)
+    if not pid or pid < 0 or pid ~= math.floor(pid) then return false end
+    local yes = accept == true or accept == 1 or accept == "1" or accept == "true"
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_duel_respond", tostring(pid) .. "|" .. (yes and "1" or "0"))
+    end
+    return true
+end
+M.ke_duel_respond = ke_duel_respond
+
+function ke_duel_cancel(targetPid)
+    local pid = tonumber(targetPid)
+    local data = (pid and pid >= 0) and tostring(math.floor(pid)) or ""
+    if TriggerServerEvent then TriggerServerEvent("ke_duel_cancel", data) end
+    return true
+end
+M.ke_duel_cancel = ke_duel_cancel
+
+function ke_duelHudReady()
+    if M._duelInviteHud then M._duelEmit("KunetskaDuelInvite", M._duelInviteHud) end
+end
+M.ke_duelHudReady = ke_duelHudReady
+
+-- Duel route picker: a small flat straight road, no checkpoints. Uses the same
+-- road-graph straight search as the drag picker, slightly softer on lateral
+-- drift and runoff: target 1/4 mile (402.336 m), fallback 1/8 mile (201.168 m).
+-- Reply: sx|sy|sz|fx|fy|fz|dx|dy|length|tier, or NONE.
+M.ke_duel_pick_route = function(rawData)
+    M._pickState.seq = (M._pickState.seq or 0) + 1
+    local answered = false
+    local function reply(payload, why, count, detail)
+        if answered then return end
+        answered = true
+        local sent = pcall(function()
+            if TriggerServerEvent then TriggerServerEvent("ke_duel_finish", payload) end
+        end)
+        M._pickDiag("duel", why, count or 0,
+            (detail and (detail .. "; ") or "")
+            .. "seq=" .. tostring(M._pickState.seq)
+            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (sent and "" or " send-error"))
+    end
+
+    local ok, err = pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        if not mapData or not mapData.nodes then
+            reply("NONE", "no map", 0)
+            return
+        end
+        local nodes = mapData.nodes
+        local cg = M._blockedGraph and M._blockedGraph() or nil
+        local nodeIds = {}
+        for id, node in pairs(nodes) do
+            if node and node.pos and node.links and M._nodeAllowed(cg, id, node) then
+                nodeIds[#nodeIds + 1] = id
+            end
+        end
+        if #nodeIds < 2 then
+            reply("NONE", "no road graph", 0)
+            return
+        end
+        table.sort(nodeIds, function(a, b) return tostring(a) < tostring(b) end)
+
+        local function posOf(id)
+            local n = nodes[id]
+            if not n or not n.pos then return nil end
+            return vec3(n.pos.x, n.pos.y, n.pos.z)
+        end
+        local function flatLen(x, y) return math.sqrt(x * x + y * y) end
+        local COS8 = math.cos(math.rad(8))
+        local COS12 = math.cos(math.rad(12))
+
+        local function buildAdj(minDriv)
+            local adj = {}
+            for _, id in ipairs(nodeIds) do
+                local node = nodes[id]
+                local list = {}
+                for nbId, link in pairs(node.links) do
+                    local driv = (link and link.drivability) or 0
+                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
+                        local nbPos = posOf(nbId)
+                        if nbPos then list[#list + 1] = { id = nbId, pos = nbPos, driv = driv } end
+                    end
+                end
+                table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
+                adj[id] = list
+            end
+            return adj
+        end
+
+        -- At least 20 m straight behind the start line so both grid slots fit
+        -- on the road before the line.
+        local function preStartStraight(adj, sid, firstId, ux, uy)
+            local curId, prevId = sid, firstId
+            local curPos = posOf(sid)
+            local total, steps = 0, 0
+            while total < 20 and steps < 12 do
+                steps = steps + 1
+                local best, bestDot = nil, COS8
+                for _, nb in ipairs(adj[curId] or {}) do
+                    if nb.id ~= prevId then
+                        local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
+                        local l = flatLen(vx, vy)
+                        if l > 0.5 then
+                            local dot = -(vx * ux + vy * uy) / l
+                            if dot >= bestDot then bestDot, best = dot, nb end
+                        end
+                    end
+                end
+                if not best then break end
+                local vx, vy = best.pos.x - curPos.x, best.pos.y - curPos.y
+                local l = flatLen(vx, vy)
+                local px, py = best.pos.x - posOf(sid).x, best.pos.y - posOf(sid).y
+                local lateral = math.abs(px * uy - py * ux)
+                if lateral > 6 then break end
+                total = total + l
+                prevId, curId, curPos = curId, best.id, best.pos
+            end
+            return total
+        end
+
+        local function evaluate(startPos, pathPts, target, tier, minRunoff)
+            local acc, finishPos = 0, nil
+            local checked = { startPos }
+            local after = {}
+            for i = 2, #pathPts do
+                local a, b = pathPts[i - 1], pathPts[i]
+                local seg = a:distance(b)
+                if not finishPos then
+                    if seg > 0.001 and acc + seg >= target then
+                        local t = (target - acc) / seg
+                        finishPos = vec3(a.x + (b.x - a.x) * t,
+                            a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+                        checked[#checked + 1] = finishPos
+                        after[1] = finishPos
+                        after[2] = b
+                    else
+                        checked[#checked + 1] = b
+                    end
+                else
+                    after[#after + 1] = b
+                end
+                acc = acc + seg
+            end
+            if not finishPos then return nil end
+            local hx, hy = finishPos.x - startPos.x, finishPos.y - startPos.y
+            local hl = flatLen(hx, hy)
+            if hl < 50 then return nil end
+            local ux, uy = hx / hl, hy / hl
+            local maxLat, maxDev = 0, 0
+            for i = 2, #checked do
+                local a, b = checked[i - 1], checked[i]
+                local px, py = b.x - startPos.x, b.y - startPos.y
+                local lat = math.abs(px * uy - py * ux)
+                if lat > maxLat then maxLat = lat end
+                local sx, sy = b.x - a.x, b.y - a.y
+                local sl = flatLen(sx, sy)
+                if sl > 0.5 then
+                    local dot = math.max(-1, math.min(1, (sx * ux + sy * uy) / sl))
+                    local dev = math.deg(math.acos(dot))
+                    if dev > maxDev then maxDev = dev end
+                end
+            end
+            if maxLat > tier.lat + 0.05 or maxDev > tier.dev + 0.05 then return nil end
+            local dz = math.abs(finishPos.z - startPos.z)
+            if dz > target * tier.slope + 0.05 then return nil end
+            local runoff = 0
+            for i = 2, #after do
+                local p = after[i]
+                local sx, sy = p.x - after[i - 1].x, p.y - after[i - 1].y
+                local sl = flatLen(sx, sy)
+                if sl > 0.01 then
+                    local dot = (sx * ux + sy * uy) / sl
+                    local dev = math.deg(math.acos(math.max(-1, math.min(1, dot))))
+                    local px, py = p.x - finishPos.x, p.y - finishPos.y
+                    local along = px * ux + py * uy
+                    local lat = math.abs(px * uy - py * ux)
+                    if dev > 7 or lat > 6 or along < 0 then break end
+                    if along > runoff then runoff = along end
+                end
+            end
+            if runoff < minRunoff then return nil end
+            local score = maxLat * 2 + maxDev * 4 + dz * 2 - math.min(runoff, 220) * 0.02
+            return {
+                startPos = startPos, finishPos = finishPos, ux = ux, uy = uy,
+                lat = maxLat, dev = maxDev, dz = dz, runoff = runoff,
+                score = score, target = target, tier = tier.name,
+            }
+        end
+
+        local function search(minDriv, tier, target, minRunoff)
+            local adj = buildAdj(minDriv)
+            local seed = math.floor((os.time() or 0) + (os.clock() or 0) * 100000)
+            seed = math.abs(seed) % 2147483647
+            if seed < 1 then seed = 1 end
+            local order = {}
+            for i = 1, #nodeIds do order[i] = nodeIds[i] end
+            for i = #order, 2, -1 do
+                seed = (seed * 48271) % 2147483647
+                local j = (seed % i) + 1
+                order[i], order[j] = order[j], order[i]
+            end
+            local best, examined = nil, 0
+            for oi = 1, #order do
+                local sid = order[oi]
+                local startPos = posOf(sid)
+                local startAdj = adj[sid]
+                if startPos and startAdj then
+                    for ai = 1, #startAdj do
+                        local first = startAdj[ai]
+                        local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
+                        local fl = flatLen(fdx, fdy)
+                        if fl > 0.5 then
+                            local ux, uy = fdx / fl, fdy / fl
+                            if preStartStraight(adj, sid, first.id, ux, uy) >= 20 then
+                                local pathPts = { startPos, first.pos }
+                                local prevId, curId = sid, first.id
+                                local total = startPos:distance(first.pos)
+                                local limit = target + 170
+                                local steps = 0
+                                while total < limit and steps < 260 do
+                                    steps = steps + 1
+                                    local curAdj = adj[curId]
+                                    if not curAdj then break end
+                                    local curPos = pathPts[#pathPts]
+                                    local prevPos = pathPts[#pathPts - 1]
+                                    local hx, hy = curPos.x - prevPos.x, curPos.y - prevPos.y
+                                    local hl = flatLen(hx, hy)
+                                    if hl < 0.01 then break end
+                                    hx, hy = hx / hl, hy / hl
+                                    local bestNb, bestDot = nil, COS12
+                                    for bi = 1, #curAdj do
+                                        local nb = curAdj[bi]
+                                        if nb.id ~= prevId then
+                                            local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
+                                            local vl = flatLen(vx, vy)
+                                            if vl > 0.5 then
+                                                local dot = (vx * hx + vy * hy) / vl
+                                                if dot >= bestDot then bestDot, bestNb = dot, nb end
+                                            end
+                                        end
+                                    end
+                                    if not bestNb then break end
+                                    local rx, ry = bestNb.pos.x - startPos.x, bestNb.pos.y - startPos.y
+                                    if math.abs(rx * uy - ry * ux) > 25 then break end
+                                    total = total + curPos:distance(bestNb.pos)
+                                    prevId, curId = curId, bestNb.id
+                                    pathPts[#pathPts + 1] = bestNb.pos
+                                end
+                                if total >= target then
+                                    local cand = evaluate(startPos, pathPts, target, tier, minRunoff)
+                                    if cand and (not best or cand.score < best.score) then
+                                        best = cand
+                                    end
+                                    if best and best.lat <= 1.0 and best.dev <= 1.0
+                                        and best.runoff >= minRunoff + 40 then
+                                        return best
+                                    end
+                                end
+                                examined = examined + 1
+                                if examined > 5000 and best then return best end
+                            end
+                        end
+                    end
+                end
+            end
+            return best
+        end
+
+        local tiers = {
+            { name = "A", minDriv = 0.75, lat = 4.0, dev = 4.0, slope = 0.015, runoff = 60 },
+            { name = "B", minDriv = 0.35, lat = 8.0, dev = 7.0, slope = 0.03, runoff = 40 },
+        }
+        local targets = { 402.336, 201.168 }
+        local best = nil
+        for _, target in ipairs(targets) do
+            for _, tier in ipairs(tiers) do
+                local cand = search(tier.minDriv, tier, target, tier.runoff)
+                if cand then best = cand; break end
+            end
+            if best then break end
+        end
+        if not best then
+            reply("NONE", "no straight flat road", #nodeIds)
+            return
+        end
+        local detail = string.format(
+            "tier=%s target=%.1f lat=%.1f dev=%.1f dz=%.1f runoff=%.0f start=%.0f,%.0f,%.0f finish=%.0f,%.0f,%.0f",
+            best.tier, best.target, best.lat, best.dev, best.dz, best.runoff,
+            best.startPos.x, best.startPos.y, best.startPos.z,
+            best.finishPos.x, best.finishPos.y, best.finishPos.z)
+        reply(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f|%.1f|%s",
+            best.startPos.x, best.startPos.y, best.startPos.z,
+            best.finishPos.x, best.finishPos.y, best.finishPos.z,
+            best.ux, best.uy, best.target, best.tier), "picked straight road", #nodeIds, detail)
+    end)
+
+    if not ok then
+        reply("NONE", "error", 0, tostring(err))
+    elseif not answered then
+        reply("NONE", "no decision", 0, "duel route picker ended without a point")
     end
 end
 
@@ -8728,8 +9152,8 @@ function M.onUpdate(dt)
             local veh = be and be:getPlayerVehicle(0)
             if veh then
                 local vp = veh:getPosition()
-                if not vp or vp:distance(pendingTeleport.pos) > 35 then
-                    doTeleportToGrid(pendingTeleport)
+                if pendingTeleport.force or not vp or vp:distance(pendingTeleport.pos) > 35 then
+                    if doTeleportToGrid(pendingTeleport) then pendingTeleport.force = false end
                 elseif teleportElapsed > 3.5 then
                     pendingTeleport = nil
                 end
@@ -10069,6 +10493,18 @@ M._emitRaceFormat = function(raw)
     local key = text:gsub("[^%w]", "")
     local label = M.RACE_FORMAT_LABELS[key]
     local labelEn = M.RACE_FORMAT_LABELS_EN[key]
+    if key == "duel" then
+        -- Internal key for the duel prepare/route branches; the HUD has no
+        -- duel chip and hides it (unknown format in FORMAT_LABELS).
+        M._raceFormatKey = "duel"
+        M._rallySurface = nil
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaRaceFormat", { format = "duel", label = "", label_en = "" })
+            end
+        end)
+        return
+    end
     if not label then key = "" end
     M._raceFormatKey = key
     if key ~= "rally" then M._rallySurface = nil end
@@ -10400,7 +10836,10 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_powerup_granted", onPowerupGranted)
         addSafeHandler("ke_powerup_taken", onPowerupTaken)
         addSafeHandler("ke_powerup_denied", onPowerupDenied)
-        addSafeHandler("ke_duel_pick_finish", onDuelPickFinish)
+        addSafeHandler("ke_duel_pick_route", M.ke_duel_pick_route)
+        addSafeHandler("ke_duel_players", M.ke_duel_players)
+        addSafeHandler("ke_duel_invite", M.ke_duel_invite)
+        addSafeHandler("ke_duel_status", M.ke_duel_status)
         addSafeHandler("ke_music_seed", onMusicSeed)
         addSafeHandler("ke_night_track", onNightTrack)
         addSafeHandler("ke_dynasty_track", M.onDynastyTrack)
@@ -10460,7 +10899,6 @@ M.ke_swap_car = onSwapCar
 M.ke_powerup_granted = onPowerupGranted
 M.ke_powerup_taken = onPowerupTaken
 M.ke_powerup_denied = onPowerupDenied
-M.ke_duel_pick_finish = onDuelPickFinish
 M.ke_music_seed = onMusicSeed
 M.ke_night_track = onNightTrack
 M.ke_dynasty_track = M.onDynastyTrack

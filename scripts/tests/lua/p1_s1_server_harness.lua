@@ -583,8 +583,8 @@ report("derby_finish_finalizes_order_without_top",
 setup({ random_start = 0 }, { 0, 1 })
 ke_onChatMessage(0, "Player0", "/duel Player1")
 ke_onChatMessage(1, "Player1", "/accept")
-ke_onDuelFinish(0, "10|20|30|100")
-for _ = 1, 15 do
+ke_onDuelFinish(0, "0|0|0|0|402.34|0|0|1|402.34")
+for _ = 1, 20 do
   advance(1)
   ke_onTick()
 end

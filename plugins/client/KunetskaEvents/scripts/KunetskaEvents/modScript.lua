@@ -21,6 +21,11 @@ if not ke_fairnessResetHudReady then function ke_fairnessResetHudReady() end end
 if not ke_fairnessViolationHudReady then function ke_fairnessViolationHudReady() end end
 if not ke_readyCheckHudReady then function ke_readyCheckHudReady() end end
 if not ke_ready_vote then function ke_ready_vote() end end
+if not ke_duel_request then function ke_duel_request() end end
+if not ke_duel_challenge then function ke_duel_challenge() end end
+if not ke_duel_respond then function ke_duel_respond() end end
+if not ke_duel_cancel then function ke_duel_cancel() end end
+if not ke_duelHudReady then function ke_duelHudReady() end end
 if not ke_uiSetLanguage then function ke_uiSetLanguage() end end
 if not ke_uiSetMarkers then function ke_uiSetMarkers() end end
 if not ke_languageHudReady then function ke_languageHudReady() end end

@@ -493,7 +493,7 @@
   "Объединённая доля:": "Tasa combinada:",
   "(в игре:": "(en el juego:",
   "/duel Ник": "/duel Nombre",
-  "): быстрый спринт для двоих на одинаковых машинах, не мешая остальным на сервере.": "): un sprint rápido para dos con vehículos idénticos, sin molestar al resto del servidor.",
+  "): короткая ровная прямая для двоих на одинаковых машинах, телепорт на общую решётку, отсчёт 3-2-1 и гонка до финиша без чекпоинтов; не мешает остальным на сервере.": "): una recta corta y plana para dos con vehículos idénticos, teletransporte a la parrilla común, cuenta atrás 3-2-1 y carrera hasta la meta sin checkpoints; no molesta al resto del servidor.",
   "выбрано / в пуле": "seleccionados / en el grupo",
   "Выбери классы машин и галочками — какие модовые и стоковые машины могут выпадать в рулетке.\n            Класс-фильтр и лимит мощности применяются при сборке": "Elige las clases de vehículos y marca cuáles, con o sin mods, pueden salir en la ruleta.\n            El filtro de clase y el límite de potencia se aplican al crear el grupo",
   "Легковые": "Turismos",
