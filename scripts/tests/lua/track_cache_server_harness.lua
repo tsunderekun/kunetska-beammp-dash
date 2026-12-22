@@ -160,6 +160,30 @@ local function write_index(rows, header_fp, header_sig, header_algo)
   write_file(runtime .. "tracks_index.txt", table.concat(out, "\n") .. "\n")
 end
 
+-- Full-bucket test helper: appends disabled rows so the format/surface bucket
+-- reaches its limit while only the real test rows stay enabled.
+local fillerSeq = 0
+local function pad_bucket(rows, fmt, surface, target)
+  target = target or 25
+  local count = 0
+  for _, r in ipairs(rows) do
+    if (r.format or "sprint") == (fmt or "sprint")
+        and (r.surface or "asphalt") == (surface or "asphalt") then
+      count = count + 1
+    end
+  end
+  while count < target do
+    fillerSeq = fillerSeq + 1
+    rows[#rows + 1] = {
+      id = 80000 + fillerSeq, format = fmt or "sprint",
+      surface = surface or "asphalt", enabled = false,
+      name = "Hidden filler " .. tostring(fillerSeq),
+    }
+    count = count + 1
+  end
+  return rows
+end
+
 local function write_track_file(id, text)
   write_file(runtime .. "tracks/" .. tostring(id) .. ".trk", text)
 end
@@ -361,13 +385,13 @@ write_track_file(14, make_track_text({
   route = { { 0, 0, 0 }, { 250, 0, 0 }, { 250, 250, 0 }, { 0, 250, 0 } },
   finish = { 0, 0, 0 }, start = { 0, 0, 0 },
 }))
-write_index({
+write_index(pad_bucket({
   { id = 10, format = "sprint", surface = "asphalt", favorite = true, last = 500, times = 2, name = "Favorite sprint" },
   { id = 11, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Unused sprint" },
   { id = 12, format = "sprint", surface = "gravel", favorite = false, last = 100, times = 1, name = "Gravel sprint" },
   { id = 13, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, enabled = false, name = "Disabled sprint" },
   { id = 14, format = "ring", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Ring track" },
-})
+}, "sprint", "asphalt"))
 
 set_world({ 0, 1 })
 set_format("sprint", { random_start = true }) -- no tracks_mode => default library, tracks_max=25
@@ -409,10 +433,10 @@ report("default_tracks_max_25", KE_TRACK.maxTracks() == 25, tostring(KE_TRACK.ma
 -- recently used one.
 stop_race()
 set_format("sprint", { random_start = true, mode = "library" })
-write_index({
+write_index(pad_bucket({
   { id = 10, format = "sprint", surface = "asphalt", favorite = false, last = 500, times = 2, name = "Favorite sprint" },
   { id = 11, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Unused sprint" },
-})
+}, "sprint", "asphalt"))
 events = {}
 os.remove(runtime .. "track_used.txt")
 start_race()
@@ -428,10 +452,10 @@ stop_race()
 -- ---------------------------------------------------------------------------
 -- 2. Unknown mode fallback and rally surface adoption.
 -- ---------------------------------------------------------------------------
-write_index({
+write_index(pad_bucket({
   { id = 20, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Random sprint" },
   { id = 22, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, enabled = false, name = "Off sprint" },
-})
+}, "sprint", "asphalt"))
 write_track_file(20, make_track_text({ id = 20, name = "Random sprint" }))
 set_format("sprint", { random_start = true, mode = "random" })
 events = {}
@@ -465,10 +489,10 @@ local rallyText = make_track_text({
   checkpoints = { { 2, 0, 800, 0 } },
 })
 write_track_file(30, rallyText)
-write_index({
+write_index(pad_bucket(pad_bucket({
   { id = 30, format = "rally", surface = "gravel", favorite = true, last = 0, times = 0, name = "Rally gravel" },
   { id = 31, format = "rally", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Rally asphalt" },
-})
+}, "rally", "gravel"), "rally", "asphalt"))
 set_format("rally", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
@@ -493,9 +517,9 @@ stop_race()
 -- ---------------------------------------------------------------------------
 -- 3. Ring and drag library tracks.
 -- ---------------------------------------------------------------------------
-write_index({
+write_index(pad_bucket({
   { id = 14, format = "ring", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Ring track" },
-})
+}, "ring", "asphalt"))
 set_format("ring", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
@@ -518,9 +542,9 @@ local dragText = make_track_text({
   finish = { 0, 402.34, 0 }, start = { 0, 0, 0 },
 })
 write_track_file(50, dragText)
-write_index({
+write_index(pad_bucket({
   { id = 50, format = "drag", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Drag straight" },
-})
+}, "drag", "asphalt"))
 set_format("drag", { random_start = true, mode = "library" })
 events = {}
 os.remove(runtime .. "track_used.txt")
@@ -584,9 +608,9 @@ stop_race()
 --    room and nothing usable exists, the server sends the context header
 --    (parts=0) before prepare and accepts a submit.
 -- ---------------------------------------------------------------------------
-write_index({
+write_index(pad_bucket({
   { id = 70, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Legacy library track" },
-})
+}, "sprint", "asphalt"))
 local legacyText = make_track_text({ id = 70, name = "Legacy library track" })
 write_track_file(70, legacyText)
 set_format("sprint", { random_start = true, mode = "collect" })
@@ -603,9 +627,9 @@ stop_race()
 
 local offText = make_track_text({ id = 71, name = "Off mode library track" })
 write_track_file(71, offText)
-write_index({
+write_index(pad_bucket({
   { id = 71, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Off mode library track" },
-})
+}, "sprint", "asphalt"))
 set_format("sprint", { random_start = true, mode = "off" })
 events = {}
 os.remove(runtime .. "track_used.txt")
@@ -756,9 +780,9 @@ stop_race()
 -- 7. Late join during countdown and late-start recovery both get ke_track
 --    before their repeated ke_prepare.
 -- ---------------------------------------------------------------------------
-write_index({
+write_index(pad_bucket({
   { id = 80, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Late join sprint" },
-})
+}, "sprint", "asphalt"))
 local lateText = make_track_text({ id = 80, name = "Late join sprint" })
 write_track_file(80, lateText)
 set_format("sprint", { random_start = true, mode = "library" })
@@ -808,10 +832,10 @@ stop_race()
 -- 8. heat_final: the final reuses the heat library track and gets ke_track
 --    before its ke_prepare.
 -- ---------------------------------------------------------------------------
-write_index({
+write_index(pad_bucket({
   { id = 90, format = "heat_final", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Heat track" },
   { id = 91, format = "heat_final", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Second heat track" },
-})
+}, "heat_final", "asphalt"))
 local heatText = make_track_text({ id = 90, format = "heat_final", name = "Heat track" })
 write_track_file(90, heatText)
 write_track_file(91, make_track_text({
@@ -901,34 +925,44 @@ write_index({
 })
 set_format("sprint", { random_start = false, mode = "library" })
 set_world({ 0, 1 })
-local freshPicks = {}
-for i = 1, 2 do
-  events = {}
-  start_race()
-  freshPicks[#freshPicks + 1] = tonumber((read_used():match("^(%d+)|") or "0"))
-  stop_race()
-end
-report("library_rotates_fresh_tracks",
-  freshPicks[1] == 110 and freshPicks[2] == 111,
-  table.concat(freshPicks, ","))
-
+KE_TRACK.recentIds = nil
 events = {}
-local usedBefore = read_used()
+os.remove(runtime .. "track_used.txt")
 start_race()
 local underPrep = last_prepare_index(0)
-local underText, underHeader = track_before_prepare(0, underPrep, state_race_id(), 0, "sprint", "asphalt")
+local _, underHeader = track_before_prepare(0, underPrep, state_race_id(), 0, "sprint", "asphalt")
 local underHasChunk = false
 for i = underPrep and (underPrep - 1) or 1, 1, -1 do
   if events[i].event == "ke_track" and events[i].pid == 0 and tostring(events[i].data or ""):sub(1, 2) == "C|" then underHasChunk = true end
   if events[i].event == "ke_prepare" and events[i].pid == 0 then break end
 end
-report("library_all_recent_under_limit_requests_generation",
+report("library_under_limit_generates_not_replay",
   underPrep ~= nil and underHeader ~= nil and tonumber(underHeader[7]) == 0
-    and not underHasChunk and read_used() == usedBefore,
+    and not underHasChunk and read_used() == "",
   "prep=" .. tostring(underPrep ~= nil) .. " parts=" .. tostring(underHeader and underHeader[7])
     .. " used=" .. read_used())
 stop_race()
 
+-- Regression for the live stall at 5 tracks: recentIds remembers only the last
+-- 4 ids, so the 5th used track fell out of the ring and looked "fresh" forever.
+-- Under the limit selection must still return nil and keep generating.
+local fiveUsed = {}
+for i = 0, 4 do
+  fiveUsed[#fiveUsed + 1] = {
+    id = 120 + i, format = "sprint", surface = "asphalt",
+    favorite = false, last = 1000 - i, times = 1, name = "Used " .. tostring(i),
+  }
+end
+write_index(fiveUsed)
+for i = 0, 4 do KE_TRACK.noteUsedId(120 + i) end
+local underLimitFive = KE_TRACK.selectForRace("sprint")
+report("library_under_limit_ignores_used_falling_out_of_recent",
+  underLimitFive == nil and KE_TRACK.bucketCount(KE_TRACK.parseIndex(KE_TRACK.currentMap()), "sprint", nil) == 5,
+  "selected=" .. tostring(underLimitFive))
+
+-- Full bucket: rotate candidates, avoiding the last 4 used ids, favourites
+-- breaking ties among equally fresh tracks.
+KE_TRACK.recentIds = nil
 local fullRotRows = {
   { id = 110, format = "sprint", surface = "asphalt", favorite = true, last = 0, times = 0, name = "Rotate A" },
   { id = 111, format = "sprint", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Rotate B" },
@@ -1000,7 +1034,7 @@ local gravelId = gravelPick and gravelPick.record and gravelPick.record.id or 0
 local asphaltId = asphaltPick and asphaltPick.record and asphaltPick.record.id or 0
 report("rally_limit_buckets_separate",
   gravelFull == true and asphaltFull == false
-    and gravelId == 200 and asphaltId == 210,
+    and gravelId == 200 and asphaltPick == nil,
   "gravelFull=" .. tostring(gravelFull) .. " asphaltFull=" .. tostring(asphaltFull)
     .. " gravel=" .. tostring(gravelId) .. " asphalt=" .. tostring(asphaltId))
 
@@ -1285,13 +1319,13 @@ write_track_file(404, make_track_text({ id = 404, name = "Disabled forced" }))
 write_track_file(405, make_track_text({
   id = 405, map_path = "/levels/italy/info.json", name = "Foreign forced",
 }))
-write_index({
+write_index(pad_bucket({
   { id = 401, format = "ring", surface = "asphalt", favorite = false, name = "Forced ring" },
   { id = 402, format = "sprint", surface = "asphalt", favorite = true, name = "Normal favorite" },
   { id = 403, format = "sprint", surface = "asphalt", favorite = false, name = "Generate forced" },
   { id = 404, format = "sprint", surface = "asphalt", enabled = false, name = "Disabled forced" },
   { id = 405, format = "sprint", surface = "asphalt", favorite = false, name = "Foreign forced" },
-})
+}, "sprint", "asphalt"))
 set_world({ 0, 1 })
 set_format("sprint", { random_start = true, mode = "library" })
 events = {}

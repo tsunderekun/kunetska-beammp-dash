@@ -2247,11 +2247,10 @@ function KE_TRACK.startPickPayload(finish, avoid)
 end
 
 -- Library selection for a race:
---   fresh enabled track -> pick it (favourites only break ties among fresh);
---   otherwise, while the bucket still has room below tracks_max -> return nil
---   so the server asks the client for a new track (context header parts=0);
---   once the bucket is full -> rotate the enabled tracks (oldest recent first)
---   and return nil only if none can be loaded (local fallback, no submit).
+--   below the bucket limit -> return nil so the client generates and submits a
+--   new track until the bucket is full (never replay a track before that);
+--   once the bucket is full -> rotate enabled tracks (least recently used
+--   first, favourites break ties among equally fresh tracks).
 -- `surface` optionally narrows rally to one gravel/asphalt bucket.
 function KE_TRACK.selectForRace(format, surface)
     if (state.tracks_mode or "library") ~= "library" then return nil end
@@ -2262,39 +2261,6 @@ function KE_TRACK.selectForRace(format, surface)
     local wantSurface = nil
     if format == "rally" and (surface == "gravel" or surface == "asphalt") then
         wantSurface = surface
-    end
-    local candidates = {}
-    for _, row in ipairs(rows) do
-        if row.enabled and row.format == format then
-            if format ~= "rally" or (wantSurface and row.surface == wantSurface)
-                or ((not wantSurface) and (row.surface == "gravel" or row.surface == "asphalt")) then
-                candidates[#candidates + 1] = row
-            end
-        end
-    end
-    local recentRank = {}
-    for i, rid in ipairs(KE_TRACK.recentIds or {}) do recentRank[rid] = i end
-    local fresh, used = {}, {}
-    for _, row in ipairs(candidates) do
-        local rank = recentRank[row.id]
-        if rank then
-            row._recentRank = rank
-            used[#used + 1] = row
-        else
-            fresh[#fresh + 1] = row
-        end
-    end
-    if #fresh > 0 then
-        table.sort(fresh, function(a, b)
-            if a.favorite ~= b.favorite then return a.favorite end
-            if a.last_used ~= b.last_used then return a.last_used < b.last_used end
-            if a.times_used ~= b.times_used then return a.times_used < b.times_used end
-            return a.id < b.id
-        end)
-        for _, row in ipairs(fresh) do
-            local selection = KE_TRACK.loadLibraryTrack(ctx, row)
-            if selection then return selection end
-        end
     end
     local maxTracks = KE_TRACK.maxTracks()
     local full
@@ -2309,13 +2275,30 @@ function KE_TRACK.selectForRace(format, surface)
         full = KE_TRACK.bucketCount(rows, format, nil) >= maxTracks
     end
     if not full then return nil end
-    -- Full bucket: rotate recent enabled tracks, oldest touched first.
-    table.sort(used, function(a, b)
-        local ar, br = a._recentRank or 0, b._recentRank or 0
-        if ar ~= br then return ar < br end
+    local candidates = {}
+    for _, row in ipairs(rows) do
+        if row.enabled and row.format == format then
+            if format ~= "rally" or (wantSurface and row.surface == wantSurface)
+                or ((not wantSurface) and (row.surface == "gravel" or row.surface == "asphalt")) then
+                candidates[#candidates + 1] = row
+            end
+        end
+    end
+    if #candidates == 0 then return nil end
+    local recentRank = {}
+    for i, rid in ipairs(KE_TRACK.recentIds or {}) do recentRank[rid] = i end
+    table.sort(candidates, function(a, b)
+        local ar, br = recentRank[a.id], recentRank[b.id]
+        if (ar ~= nil) ~= (br ~= nil) then return ar == nil end
+        if ar and br and ar ~= br then return ar < br end
+        if a.favorite ~= b.favorite then return a.favorite end
+        local al, bl = tonumber(a.last_used) or 0, tonumber(b.last_used) or 0
+        if al ~= bl then return al < bl end
+        local at, bt = tonumber(a.times_used) or 0, tonumber(b.times_used) or 0
+        if at ~= bt then return at < bt end
         return a.id < b.id
     end)
-    for _, row in ipairs(used) do
+    for _, row in ipairs(candidates) do
         local selection = KE_TRACK.loadLibraryTrack(ctx, row)
         if selection then return selection end
     end
