@@ -248,9 +248,14 @@ local NIGHT_TRACK_FILES = {
     "art/sound/ke_night.mp3",
 }
 local NIGHT_TRACK_VOLUME = 1.00
+-- ke_dynasty.ogg is mastered ~4.7 LU louder than ke_night.ogg (-5.3 vs
+-- -10.0 LUFS); scale it down so both event tracks play at the same maximum
+-- perceived level without clipping.
+local DYNASTY_TRACK_VOLUME = 0.58
 local nightTrackId = nil
 local nightTrackTimeLeft = 0
 local nightTrackEventId = nil
+local nightTrackVolume = NIGHT_TRACK_VOLUME
 local setRaceMusicDuck -- forward declaration, defined with the race soundtrack
 
 local function findSoundFile(path)
@@ -289,6 +294,7 @@ end
 
 local function stopNightTrack()
     nightTrackTimeLeft = 0
+    nightTrackVolume = NIGHT_TRACK_VOLUME
     if setRaceMusicDuck then setRaceMusicDuck(false) end
     local id = nightTrackId
     nightTrackId = nil
@@ -305,8 +311,9 @@ local function stopNightTrack()
     end)
 end
 
-local function startNightTrack(duration, customFile)
+local function startNightTrack(duration, customFile, volumeOverride)
     stopNightTrack()
+    local volume = tonumber(volumeOverride) or NIGHT_TRACK_VOLUME
     if not (Engine and Engine.Audio and Engine.Audio.createSource
         and scenetree and scenetree.findObjectById) then
         return false
@@ -345,7 +352,7 @@ local function startNightTrack(duration, customFile)
     end
 
     local started = pcall(function()
-        if type(snd.setVolume) == "function" then snd:setVolume(NIGHT_TRACK_VOLUME) end
+        if type(snd.setVolume) == "function" then snd:setVolume(volume) end
         snd:play(-1)
     end)
     if not started then
@@ -358,6 +365,7 @@ local function startNightTrack(duration, customFile)
 
     nightTrackId = id
     nightTrackTimeLeft = tonumber(duration) or 25
+    nightTrackVolume = volume
     if setRaceMusicDuck then setRaceMusicDuck(true) end
     return true
 end
@@ -570,7 +578,7 @@ local function applyRaceMusicVolume()
         pcall(function()
             local ns = scenetree and scenetree.findObjectById and scenetree.findObjectById(nightTrackId)
             if ns and type(ns.setVolume) == "function" then
-                ns:setVolume(NIGHT_TRACK_VOLUME)
+                ns:setVolume(nightTrackVolume or NIGHT_TRACK_VOLUME)
             end
         end)
     end
@@ -837,7 +845,7 @@ function M.onDynastyTrack(raw)
     end
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
     M._scheduleEventMapLightsOff(eventId)
-    if startNightTrack(duration, M._dynastyTrackFiles) then
+    if startNightTrack(duration, M._dynastyTrackFiles, DYNASTY_TRACK_VOLUME) then
         showToast(L("ДИНАСТИЯ", "DYNASTY"), L("Вечер на трассе...", "Evening on the track..."), "info", 4)
     end
 end

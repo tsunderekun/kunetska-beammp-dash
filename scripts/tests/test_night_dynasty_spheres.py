@@ -23,6 +23,7 @@ REQUIRED_PASSES = (
     'mystery_night_uses_mystery_token',
     'mystery_dynasty_uses_mystery_token',
     'event_map_lights_suppressed',
+    'event_tracks_matched_max_volume',
 )
 
 

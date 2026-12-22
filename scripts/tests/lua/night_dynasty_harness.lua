@@ -178,6 +178,55 @@ do
   os.clock = realClock
 end
 
+-- Night stays at 100%; Dynasty is level-matched to it (the dynasty clip is
+-- mastered ~4.7 LU louder), so both event tracks play equally loud.
+do
+  local oldEngine, oldFS, oldScene = _G.Engine, _G.FS, _G.scenetree
+  local volumes = {}
+  local sounds = {}
+  local nextId = 600
+  _G.FS = {
+    fileExists = function(self, path)
+      return type(path) == "string"
+        and (path:find("ke_night.ogg", 1, true) ~= nil
+          or path:find("ke_dynasty.ogg", 1, true) ~= nil)
+    end,
+  }
+  _G.Engine = {
+    Audio = {
+      createSource = function(bus, file)
+        nextId = nextId + 1
+        local id = nextId
+        sounds[id] = {
+          setVolume = function(self, value) volumes[id] = value end,
+          play = function() end,
+          stop = function() end,
+        }
+        return id
+      end,
+      deleteSource = function(id) sounds[id] = nil end,
+    },
+  }
+  _G.scenetree = {
+    findClassObjects = function() return {} end,
+    findObject = function() return nil end,
+    findObjectById = function(id) return sounds[id] end,
+  }
+  M._eventMapLightsQueue = nil
+  M._eventMapLightsEventId = nil
+  M.ke_night_track("25|evt-night-vol")
+  local nightVol = volumes[nextId]
+  M.onDynastyTrack("22|evt-dynasty-vol")
+  local dynastyVol = volumes[nextId]
+  M.ke_stop("")
+  report("event_tracks_matched_max_volume",
+    nightVol ~= nil and dynastyVol ~= nil
+      and math.abs(nightVol - 1.0) < 0.001
+      and math.abs(dynastyVol - 0.58) < 0.02,
+    string.format("night=%s dynasty=%s", tostring(nightVol), tostring(dynastyVol)))
+  _G.Engine, _G.FS, _G.scenetree = oldEngine, oldFS, oldScene
+end
+
 results_text = table.concat(results, "\n")
 results_fail = failures
 prints_text = table.concat(prints, "\n")
