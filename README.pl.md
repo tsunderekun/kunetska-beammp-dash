@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Wersja](https://img.shields.io/badge/version-v1.5.5-3B82F6)](docs/en/releases/v1.5.5.md)
+[![Wersja](https://img.shields.io/badge/version-v1.5.6-3B82F6)](docs/en/releases/v1.5.6.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.5.5` — poprawka na bazie v1.5.4: płaszczyzny mety drag korzystają z jawnego kierunku start → meta, strefa wyhamowania rajdu akceptuje drogi gruntowe o niskiej przejezdności, a tor szuka pętli na całej mapie. Zmiany i aktualizacja: [docs/en/releases/v1.5.5.md](docs/en/releases/v1.5.5.md).
+Bieżąca wersja: `v1.5.6` — poprawka na bazie v1.5.5: postęp toru jest zakotwiczony na linii startu, więc checkpointy liczą się od pola startowego także na kompaktowych pętlach. Zmiany i aktualizacja: [docs/en/releases/v1.5.6.md](docs/en/releases/v1.5.6.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -47,6 +47,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
+| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Checkpointy toru od startu z pola |
 | [Release v1.5.5](docs/en/releases/v1.5.5.md) | Kierunek mety drag, strefa wyhamowania rajdu i wybór toru |
 | [Release v1.5.4](docs/en/releases/v1.5.4.md) | Kierunek mety w pojedynku i poprawka zawieszonego pojedynku |
 | [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalizacja jednostronnych grafów map dla toru/rajdu |

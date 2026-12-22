@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.5-3B82F6)](docs/en/releases/v1.5.5.md)
+[![Version](https://img.shields.io/badge/version-v1.5.6-3B82F6)](docs/en/releases/v1.5.6.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.5.5` — Patch-Release auf Basis von v1.5.4: Drag-Finish-Ebenen nutzen die explizite Start-nach-Ziel-Richtung, Rallye-Auslauf akzeptiert Schotterstraßen mit niedriger Drivability und Ring findet Schleifen auf der ganzen Karte. Änderungen und Update: [docs/en/releases/v1.5.5.md](docs/en/releases/v1.5.5.md).
+Aktuelle Version: `v1.5.6` — Patch-Release auf Basis von v1.5.5: Der Ring-Fortschritt ist an der Startlinie verankert, damit Checkpoints auch auf kompakten Schleifen vom Grid aus zählen. Änderungen und Update: [docs/en/releases/v1.5.6.md](docs/en/releases/v1.5.6.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -47,6 +47,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
+| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Ring-Checkpoints ab dem Grid-Start |
 | [Release v1.5.5](docs/en/releases/v1.5.5.md) | Drag-Finish-Richtung, Rallye-Auslauf und Ring-Picker |
 | [Release v1.5.4](docs/en/releases/v1.5.4.md) | Duell-Finish-Richtung und Fix für hängende Duelle |
 | [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalisierung einseitiger Kartengraphen für Ring/Rallye |

@@ -27,6 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
+| [Release v1.5.6](en/releases/v1.5.6.md) | Ring checkpoints from the grid start |
 | [Release v1.5.5](en/releases/v1.5.5.md) | Drag finish direction, rally runoff and ring picker fixes |
 | [Release v1.5.4](en/releases/v1.5.4.md) | Duel finish direction and stuck-duel fix |
 | [Release v1.5.3](en/releases/v1.5.3.md) | Single-sided map graph normalization for ring/rally |
@@ -48,6 +49,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
+| [Релиз v1.5.6](releases/v1.5.6.md) | Чекпоинты кольца со старта с решётки |
 | [Релиз v1.5.5](releases/v1.5.5.md) | Направление финиша драга, выкат ралли и поиск кольца |
 | [Релиз v1.5.4](releases/v1.5.4.md) | Направление финиша дуэли и фикс зависшей дуэли |
 | [Релиз v1.5.3](releases/v1.5.3.md) | Нормализация одностороннего графа карт для кольца/ралли |

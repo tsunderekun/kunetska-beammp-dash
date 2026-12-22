@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versão](https://img.shields.io/badge/version-v1.5.5-3B82F6)](docs/en/releases/v1.5.5.md)
+[![Versão](https://img.shields.io/badge/version-v1.5.6-3B82F6)](docs/en/releases/v1.5.6.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.5.5` — patch sobre a v1.5.4: os planos de chegada do drag seguem a direção explícita de largada para chegada, a área de escape do rally aceita estradas de terra com baixa dirigibilidade e o circuito busca voltas em todo o mapa. Mudanças e atualização: [docs/en/releases/v1.5.5.md](docs/en/releases/v1.5.5.md).
+Versão atual: `v1.5.6` — patch sobre a v1.5.5: o progresso do circuito está ancorado na linha de largada, então os checkpoints contam desde o grid mesmo em voltas compactas. Mudanças e atualização: [docs/en/releases/v1.5.6.md](docs/en/releases/v1.5.6.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -47,6 +47,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
+| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Checkpoints de circuito desde a largada no grid |
 | [Release v1.5.5](docs/en/releases/v1.5.5.md) | Direção da chegada em drag, escape de rally e seletor de circuito |
 | [Release v1.5.4](docs/en/releases/v1.5.4.md) | Direção da chegada em duelo e correção de duelo travado |
 | [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalização de grafos de mapa unilaterais para circuito/rally |

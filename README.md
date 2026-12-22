@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.5-3B82F6)](docs/en/releases/v1.5.5.md)
+[![Version](https://img.shields.io/badge/version-v1.5.6-3B82F6)](docs/en/releases/v1.5.6.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.5.5`: patch release on top of v1.5.4 — drag finish planes use the explicit start-to-finish direction, rally runoff accepts low-drivability dirt roads and ring finds loops across the whole map. What changed and how to update: [docs/en/releases/v1.5.5.md](docs/en/releases/v1.5.5.md).
+The current version is `v1.5.6`: patch release on top of v1.5.5 — ring route progress is anchored at the start line, so checkpoints register from the grid even on compact loops. What changed and how to update: [docs/en/releases/v1.5.6.md](docs/en/releases/v1.5.6.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -60,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Ring checkpoints from the grid start |
 | [Release v1.5.5](docs/en/releases/v1.5.5.md) | Drag finish direction, rally runoff and ring picker fixes |
 | [Release v1.5.4](docs/en/releases/v1.5.4.md) | Duel finish direction and stuck-duel fix |
 | [Release v1.5.3](docs/en/releases/v1.5.3.md) | Single-sided map graph normalization for ring/rally |
