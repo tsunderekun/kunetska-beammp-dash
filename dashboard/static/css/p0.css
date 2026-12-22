@@ -918,17 +918,21 @@
 .p0-group-access { order: 8; }
 .p0-system-roles { order: 9; }
 .p0-system-audit { order: 10; }
-/* The audit trail can hold hundreds of entries; keep it inside its card
-   with its own vertical scroll instead of stretching the whole System tab. */
-.p0-system-audit .table-container {
+/* The audit trail and the client mod list can hold hundreds of rows; keep
+   them inside their cards with a vertical scroll instead of stretching the
+   whole System tab. */
+.p0-system-audit .table-container,
+.p0-system-mods .table-container {
   max-height: min(58vh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
 }
-#pane-system .p0-system-audit .table-container { overflow-x: auto; }
-.p0-system-audit thead th { position: sticky; top: 0; z-index: 1; }
+#pane-system .p0-system-audit .table-container,
+#pane-system .p0-system-mods .table-container { overflow-x: auto; }
+.p0-system-audit thead th,
+.p0-system-mods thead th { position: sticky; top: 0; z-index: 1; }
 /* Notifications form ------------------------------------------------------ */
 .p0-system-notify { order: 4; min-width: 0; }
 .p0-notify-form {
@@ -1378,8 +1382,16 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   min-width: 0;
 }
 .p0-moderation-mode .p0-note { margin: 0; }
-.p0-moderation-search {
+.p0-moderation-bar .p0-moderation-search {
   flex: 1 1 220px;
+  max-width: 320px;
+  margin: 0;
+}
+/* Inside the vertical moderation panel the same field must keep its natural
+   height; a 220px flex-basis would otherwise turn into a 220px-tall gap. */
+.p0-moderation-identities .p0-moderation-search {
+  flex: 0 0 auto;
+  width: 100%;
   max-width: 320px;
   margin: 0;
 }
@@ -1500,7 +1512,8 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
 }
 .p0-moderation-row .p0-user-actions { margin-left: auto; }
 @media (max-width: 640px) {
-  .p0-moderation-search { max-width: none; flex-basis: 100%; }
+  .p0-moderation-bar .p0-moderation-search { max-width: none; flex-basis: 100%; }
+  .p0-moderation-identities .p0-moderation-search { max-width: none; }
   .p0-moderation-grid { grid-template-columns: 1fr; }
   .p0-moderation-summary { min-height: 44px; }
 }

@@ -60,6 +60,17 @@ class ModerationStyleTests(unittest.TestCase):
             r'<div class="p0-moderation-empty">\' \+ p0Esc\(p0T\(\'Список пуст\'\)\) \+ \'</div>')
 
     def test_moderation_css_matches_panel_tokens(self):
+        # The identities field sits in a vertical flex panel: the horizontal
+        # bar's 220px flex-basis must not become a 220px-tall gap there.
+        self.assertRegex(
+            self.css,
+            r'\.p0-moderation-bar \.p0-moderation-search\s*\{[^}]*flex:\s*1 1 220px;')
+        self.assertRegex(
+            self.css,
+            r'\.p0-moderation-identities \.p0-moderation-search\s*\{[^}]*flex:\s*0 0 auto;')
+        self.assertRegex(
+            self.css,
+            r'@media \(max-width: 640px\) \{[^}]*\.p0-moderation-bar \.p0-moderation-search \{ max-width: none; flex-basis: 100%; \}')
         root = self.css[self.css.index('.p0-moderation {'):]
         root = root[:root.index('}')]
         self.assertIn('background: var(--rc-surface-inset);', root)

@@ -1123,6 +1123,7 @@ html[data-theme="liquid-glass"] .card,
 html[data-theme="liquid-glass"] .stat-card,
 html[data-theme="liquid-glass"] .status-rail,
 html[data-theme="liquid-glass"] .chat-composer,
+html[data-theme="liquid-glass"] .chat-feed-panel,
 html[data-theme="liquid-glass"] .modal-card,
 html[data-theme="liquid-glass"] .toast,
 html[data-theme="liquid-glass"] .table-container,
@@ -1162,6 +1163,7 @@ html[data-theme="liquid-glass"] .card,
 html[data-theme="liquid-glass"] .stat-card,
 html[data-theme="liquid-glass"] .status-rail,
 html[data-theme="liquid-glass"] .chat-composer,
+html[data-theme="liquid-glass"] .chat-feed-panel,
 html[data-theme="liquid-glass"] .table-container,
 html[data-theme="liquid-glass"] .time-hero,
 html[data-theme="liquid-glass"] .time-slider-wrap,
@@ -1586,7 +1588,8 @@ html[data-theme="material"] .status-rail {
   overflow: hidden;
 }
 html[data-theme="material"] .status-hero { background: var(--md-surface-container-low); }
-html[data-theme="material"] .chat-composer { background: var(--md-surface-container); border-color: var(--md-outline-variant); }
+html[data-theme="material"] .chat-composer,
+html[data-theme="material"] .chat-feed-panel { background: var(--md-surface-container); border-color: var(--md-outline-variant); }
 html[data-theme="material"] .table-container { border-color: var(--md-outline-variant); }
 html[data-theme="material"] .terminal { border-color: var(--md-outline-variant); }
 
@@ -2686,7 +2689,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
 :where(.time-slider)::-webkit-slider-thumb {
   border-radius: var(--radius-tiny);
 }
-:where(.card, .ev-tracks-card, .stat-card, .status-rail, .chat-composer, .table-container, .time-hero, .time-slider-wrap,
+:where(.card, .ev-tracks-card, .stat-card, .status-rail, .chat-composer, .chat-feed-panel, .table-container, .time-hero, .time-slider-wrap,
   .ev-phase, .ev-pool-filters, .p0-inline-form, .p0-crash-history, .p0-timeline, .p0-notify-group,
   .p0-notify-events, .tools-strip, .sync-tools, .bulk-actions-bar, .terminal, .restart-countdown,
   .p0-calendar-empty, .race-preset-empty, .p0-empty-banner) {

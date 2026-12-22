@@ -812,7 +812,12 @@
       line-height: 1.45;
       color: var(--text-dim);
     }
-    .chat-feed-panel { min-width: 0; }
+    .chat-feed-panel {
+      min-width: 0;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      padding: 18px 20px;
+    }
     .chat-feed-wrap { position: relative; }
     .chat-feed {
       height: min(62vh, 560px);
