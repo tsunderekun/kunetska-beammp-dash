@@ -6834,7 +6834,8 @@ def _notify_watch():
                 selected_leaves = leaves if settings['events'].get('player.leave') else []
                 if selected_joins or selected_leaves:
                     notifier.emit('player.digest', {'joins': selected_joins, 'leaves': selected_leaves,
-                                                    'online': online, 'max': maximum})
+                                                    'online': online, 'max': maximum,
+                                                    'window_seconds': settings['player_digest_seconds']})
                 joins, leaves, digest_since = [], [], None
             stat = os.stat(events_path)
             current_identity = (stat.st_dev, stat.st_ino)
@@ -6868,7 +6869,13 @@ def _notify_watch():
                                     notifier.emit('race.finish', dict(info, race_id=race_id,
                                                                       reason=payload.get('reason'), results=payload.get('results', [])))
                             elif kind in ('contact', 'reset', 'dq', 'cut', 'drag', 'incident'):
-                                notifier.emit('incident', payload)
+                                incident = dict(payload)
+                                race = races.get(incident.get('race_id')) or {}
+                                if race.get('format'):
+                                    incident['race_format'] = race['format']
+                                if race.get('track'):
+                                    incident['race_track'] = race['track']
+                                notifier.emit('incident', incident)
                         except (ValueError, AttributeError):
                             continue
         except (OSError, ValueError):
