@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.2-3B82F6)](docs/en/releases/v1.5.2.md)
+[![Version](https://img.shields.io/badge/version-v1.5.3-3B82F6)](docs/en/releases/v1.5.3.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.5.2` — Patch-Release auf Basis von v1.5.1: Ring- und Rallye-Picker funktionieren auf Rennpark-Karten wie Motorsports Playground, und die Track-Bibliothek füllt sich bis zum Limit, bevor sie rotiert, statt dieselben Strecken zu wiederholen. Änderungen und Update: [docs/en/releases/v1.5.2.md](docs/en/releases/v1.5.2.md).
+Aktuelle Version: `v1.5.3` — Patch-Release auf Basis von v1.5.2: Der Straßengraph des Clients normalisiert einseitige Kartenlinks von BeamNG, damit Ring und Rallye auf echten Karten funktionieren. Änderungen und Update: [docs/en/releases/v1.5.3.md](docs/en/releases/v1.5.3.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -47,6 +47,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
+| [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalisierung einseitiger Kartengraphen für Ring/Rallye |
 | [Release v1.5.2](docs/en/releases/v1.5.2.md) | Ring-/Rallye-Picker auf Rennpark-Karten, Track-Bibliothek füllen |
 | [Release v1.5.1](docs/en/releases/v1.5.1.md) | P0-Backend-Aufteilung, Installer-/Docker-Fixes, Graph-Aufräumen |
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Schwebender Chat, benannte Strecken, HUD-Palette, Aufräumen, frische Screenshots |
