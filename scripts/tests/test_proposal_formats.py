@@ -53,7 +53,7 @@ class ProposalFormatStaticTests(unittest.TestCase):
             'format = format,',
             'return string.format("show|%s|%d|%d|%d|%s",',
             'local format = keProposalFormatKey(pr.format) or "random"',
-            'if format == "drag" or format == "rally" then',
+            'if format == "drag" or format == "rally" or format == "ring" then',
             'local started = startRace(allowRepair, radius, true, false, false, format)',
             'race_format = format ~= "random" and format or nil,',
             'local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride)',

@@ -212,11 +212,17 @@ report("sprint_starts_with_chosen_format",
 prepare_lobby()
 local showRing = propose(1, "ring")
 pass_vote()
+local ringFmtEarly = last_event("ke_race_format")
+local ringPick = last_event("ke_pick_random_finish")
 local ringFinish = reply_finish()
 report("ring_requests_finish_only",
   showRing ~= nil and tostring(showRing.data):match("|ring$") ~= nil
-    and ringFinish ~= nil and last_event("ke_pick_random_start") == nil,
-  "startPick=" .. tostring(last_event("ke_pick_random_start")))
+    and ringFinish ~= nil and last_event("ke_pick_random_start") == nil
+    and ringFmtEarly ~= nil and tostring(ringFmtEarly.data) == "ring"
+    and tostring(ringPick and ringPick.data):match("^ring|") ~= nil,
+  "startPick=" .. tostring(last_event("ke_pick_random_start"))
+    .. " fmt=" .. tostring(ringFmtEarly and ringFmtEarly.data)
+    .. " pick=" .. tostring(ringPick and ringPick.data))
 local ringState = state_text()
 local ringFmt = last_event("ke_race_format")
 report("ring_starts_with_chosen_format",

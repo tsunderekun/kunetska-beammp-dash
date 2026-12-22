@@ -159,6 +159,10 @@ set_format("ring")
 events = {}
 sent = {}
 start_race()
+local ringPick = last_event("ke_pick_random_finish")
+if ringPick then
+  ke_onSendPos(ringPick.pid, "0.00|0.00|0.00|test ring")
+end
 run_ticks(2)
 local ringPrepare = count_events("ke_prepare")
 local chatBefore = #sent

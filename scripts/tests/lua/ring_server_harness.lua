@@ -140,7 +140,13 @@ local function set_world(ids)
 end
 
 local function start_race()
+  local before = #events
   ke_onChatMessage(0, players[0] or "Player0", "/race")
+  for i = before + 1, #events do
+    if events[i].event == "ke_pick_random_finish" then
+      ke_onSendPos(events[i].pid, "0.00|0.00|0.00|Test Finish")
+    end
+  end
 end
 
 local function run_ticks(count)

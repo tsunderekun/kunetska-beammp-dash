@@ -3256,52 +3256,11 @@ M._ringSegIntersect2D = function(a, b, c, d)
     return nil
 end
 
-M._ringSegDistKinds2D = function(a, b, c, d)
-    local function proj(p, s1, s2)
-        local vx, vy = s2.x - s1.x, s2.y - s1.y
-        local l2 = vx * vx + vy * vy
-        if l2 < 1e-9 then return 0 end
-        local t = ((p.x - s1.x) * vx + (p.y - s1.y) * vy) / l2
-        if t < 0 then t = 0 elseif t > 1 then t = 1 end
-        return t
-    end
-    local bestD2, bestZA, bestZB = math.huge, 0, 0
-    -- endpoint of segment 1 against segment 2
-    local function testEndpoint(pa, pb, ta, pb1, pb2)
-        local tb = proj(pa, pb1, pb2)
-        local qx = pb1.x + (pb2.x - pb1.x) * tb
-        local qy = pb1.y + (pb2.y - pb1.y) * tb
-        local d2 = (pa.x - qx) * (pa.x - qx) + (pa.y - qy) * (pa.y - qy)
-        if d2 < bestD2 then
-            bestD2 = d2
-            bestZA = pa.z
-            bestZB = pb1.z + (pb2.z - pb1.z) * tb
-        end
-    end
-    testEndpoint(a, b, 0, c, d)
-    testEndpoint(b, a, 1, c, d)
-    -- endpoint of segment 2 against segment 1
-    local function testEndpoint2(pc, pd, tc, pa, pb)
-        local ta = proj(pc, pa, pb)
-        local qx = pa.x + (pb.x - pa.x) * ta
-        local qy = pa.y + (pb.y - pa.y) * ta
-        local d2 = (pc.x - qx) * (pc.x - qx) + (pc.y - qy) * (pc.y - qy)
-        if d2 < bestD2 then
-            bestD2 = d2
-            bestZA = pa.z + (pb.z - pa.z) * ta
-            bestZB = pc.z
-        end
-    end
-    testEndpoint2(c, d, 0, a, b)
-    testEndpoint2(d, c, 1, a, b)
-    return bestD2, bestZA, bestZB
-end
-
 -- Simple-loop validation on a closed polyline (first point == last point):
--- no repeats, no XY self-crossing closer than 8 m vertically (bridges and
--- tunnels pass), and no non-adjacent parallel branches within 60 m in XY at
--- the same level (otherwise a gate or the finish plane can be hit from the
--- neighbouring lane).
+-- no repeated nodes and no XY self-crossing closer than 8 m vertically
+-- (bridges and tunnels pass). Adjacent parallel branches are normal on race
+-- parks (infield loops, pit lanes), so they are not rejected here; checkpoint
+-- and finish triggers rely on route progress and direction instead.
 M._ringGeometryValid = function(points)
     if not points or #points < 4 then return false, "short" end
     local n = #points - 1
@@ -3345,75 +3304,6 @@ M._ringGeometryValid = function(points)
                         local zb = c.z + (d.z - c.z) * u
                         if math.abs(za - zb) <= 8 then
                             return false, "self-intersection"
-                        end
-                    end
-                end
-            end
-        end
-    end
-    -- Parallel branches: spatial hash cell 64, check same/neighbour cells.
-    local pcs = 64
-    local pgrid = {}
-    for i = 1, n do
-        local a, b = points[i], points[i + 1]
-        local gx0, gx1 = math.floor(math.min(a.x, b.x) / pcs), math.floor(math.max(a.x, b.x) / pcs)
-        local gy0, gy1 = math.floor(math.min(a.y, b.y) / pcs), math.floor(math.max(a.y, b.y) / pcs)
-        for gx = gx0, gx1 do
-            for gy = gy0, gy1 do
-                local key = cellKey(gx, gy)
-                local list = pgrid[key]
-                if not list then list = {}; pgrid[key] = list end
-                list[#list + 1] = i
-            end
-        end
-    end
-    -- Two segments on the same straight line are the same road, not parallel
-    -- branches (shifting a start point splits one straight into two pieces).
-    local function sameRoadLine(a, b, c, d)
-        local abx, aby = b.x - a.x, b.y - a.y
-        local cdx, cdy = d.x - c.x, d.y - c.y
-        local l1 = math.sqrt(abx * abx + aby * aby)
-        local l2 = math.sqrt(cdx * cdx + cdy * cdy)
-        if l1 < 0.01 or l2 < 0.01 then return false end
-        local dot = (abx * cdx + aby * cdy) / (l1 * l2)
-        if dot < 0.99 then return false end
-        local dc = math.abs((c.x - a.x) * aby - (c.y - a.y) * abx) / l1
-        local dd = math.abs((d.x - a.x) * aby - (d.y - a.y) * abx) / l1
-        return dc <= 1.5 and dd <= 1.5
-    end
-    local seenP = {}
-    for i = 1, n do
-        local a, b = points[i], points[i + 1]
-        local gx0, gx1 = math.floor(math.min(a.x, b.x) / pcs) - 1, math.floor(math.max(a.x, b.x) / pcs) + 1
-        local gy0, gy1 = math.floor(math.min(a.y, b.y) / pcs) - 1, math.floor(math.max(a.y, b.y) / pcs) + 1
-        for gx = gx0, gx1 do
-            for gy = gy0, gy1 do
-                local list = pgrid[cellKey(gx, gy)]
-                if list then
-                    for _, j in ipairs(list) do
-                        if j > i and not adjacent(i, j) then
-                            local pairKey = i .. "|" .. j
-                            if not seenP[pairKey] then
-                                seenP[pairKey] = true
-                                local c, d = points[j], points[j + 1]
-                                if not sameRoadLine(a, b, c, d) then
-                                    local abx, aby = b.x - a.x, b.y - a.y
-                                    local cdx, cdy = d.x - c.x, d.y - c.y
-                                    local l1 = math.sqrt(abx * abx + aby * aby)
-                                    local l2 = math.sqrt(cdx * cdx + cdy * cdy)
-                                    -- Only roughly parallel lanes count as
-                                    -- parallel branches; perpendicular roads
-                                    -- meeting at a corner are normal.
-                                    local cross = (l1 > 0.01 and l2 > 0.01)
-                                        and math.abs(abx * cdy - aby * cdx) / (l1 * l2) or 1
-                                    if cross <= 0.34 then
-                                        local d2, za, zb = M._ringSegDistKinds2D(a, b, c, d)
-                                        if d2 < 60 * 60 and math.abs(za - zb) <= 8 then
-                                            return false, "parallel branches"
-                                        end
-                                    end
-                                end
-                            end
                         end
                     end
                 end
@@ -3545,7 +3435,7 @@ M._ringStartMetrics = function(points)
     return angle, straight, hairpin
 end
 
-M._buildRingRoute = function(finishPos)
+M._buildRingRoute = function(finishPos, skipRefine)
     if not finishPos then return nil end
     local nodes = nil
     pcall(function()
@@ -3570,9 +3460,12 @@ M._buildRingRoute = function(finishPos)
                 if tp and link and (tonumber(link.drivability) or 0) >= 0.35
                     and M._isOpenRoadLink(link, id, linkId, cg) then
                     local d = p:distance(tp)
-                    -- A long chord cuts the road bend: drop >150 m edges and
-                    -- densify 80..150 m edges with routePlanner later.
-                    if d > 0.5 and d <= 150 then
+                    -- map.lua optimizeNodes collapses straight chains into
+                    -- long edges (race-park ovals have no junctions to split
+                    -- them). The chord follows the straight road, so keep it;
+                    -- _refinePolyline densifies only when routePlanner returns
+                    -- real intermediate points.
+                    if d > 0.5 and d <= 1000 then
                         list[#list + 1] = { id = linkId, dist = d }
                     end
                 end
@@ -3782,9 +3675,11 @@ M._buildRingRoute = function(finishPos)
         end
     end
 
-    local dense = M._refinePolyline(best.pts, 80)
-    if dense and #dense >= 4 and M._ringGeometryValid(dense) then
-        best.pts = dense
+    if not skipRefine then
+        local dense = M._refinePolyline(best.pts, 80)
+        if dense and #dense >= 4 and M._ringGeometryValid(dense) then
+            best.pts = dense
+        end
     end
     local route, total = {}, 0
     for i = 1, #best.pts do
@@ -3797,6 +3692,29 @@ M._buildRingRoute = function(finishPos)
     route.startAngle = best.angle
     route.startStraight = best.straight
     return route, total
+end
+
+-- Try a few picker candidates until one sits on a valid simple ring loop.
+-- Called only when the ring format is being picked, so the extra graph work
+-- happens once per race instead of every frame.
+M._ringPickFromCandidates = function(items, maxTries)
+    if type(items) ~= "table" then return nil end
+    local list = {}
+    for i = 1, #items do
+        local item = items[i]
+        if item and item.pos then list[#list + 1] = item end
+    end
+    if #list == 0 then return nil end
+    local tries = math.max(1, math.min(#list, tonumber(maxTries) or 24))
+    for _ = 1, tries do
+        local item = table.remove(list, math.random(1, #list))
+        local quick = M._buildRingRoute(item.pos, true)
+        if quick then
+            local full = M._buildRingRoute(quick.finishPos or item.pos)
+            if full then return { item = item, route = full } end
+        end
+    end
+    return nil
 end
 
 -- 3..8 checkpoints along the closed loop, never near the start/finish line.
@@ -4817,14 +4735,15 @@ M._roadStraightMetrics = function(nodeId, mapData, cg)
 end
 
 -- Lower is better. Straight main-road sections with long straight runs on both
--- sides win; dead ends, junctions and short driveway links lose.
+-- sides win; dead ends, junctions and short driveway links lose. A finish
+-- approach must stay straight for ~80 m, so shorter runs are penalised hard.
 M._finishRoadScore = function(item, mapData, cg)
     if not item or item.id == nil then return nil end
     local m = M._roadStraightMetrics(item.id, mapData, cg)
     if not m then return nil end
     local score = 0
     if m.turn > 8 then score = score + (m.turn - 8) * 12 end
-    if m.minSide < 30 then score = score + (30 - m.minSide) * 8 end
+    if m.minSide < 80 then score = score + (80 - m.minSide) * 10 end
     if m.total < 90 then score = score + (90 - m.total) * 1.5 end
     if m.degree == 1 then score = score + 450
     elseif m.degree > 2 then score = score + 250 + (m.degree - 2) * 80 end
@@ -5195,16 +5114,40 @@ local function onPickRandomFinish(rawData)
             return pool[math.random(1, #pool)]
         end
 
+        local ringWanted = (M._raceFormatKey == "ring" or mode == "ring") and mode ~= "poi"
         local pick, kind = nil, nil
-        if mode == "poi" then
-            pick = takeFrom(pois); kind = "poi"
-            if not pick then pick = takeFrom(roads, true); kind = "road" end
-        else
-            pick = takeFrom(roads, true); kind = "road"
-            if not pick then
-                local fallbackPoi = collectPoiCandidates(origin, minDist, maxDist, false, true)
-                if #fallbackPoi > 0 then
-                    pick = takeFrom(fallbackPoi); kind = "poi"
+        if ringWanted then
+            local checked = M._pickAvoidFilter(roads, avoid, 180)
+            local straightPool = M._pickStraightRoad(checked, origin, false, mapData, cg)
+            local found = M._ringPickFromCandidates(straightPool, 24)
+            if not found and #checked > 0 then
+                found = M._ringPickFromCandidates(checked, 24)
+            end
+            if found then
+                local item = found.item
+                pick = {
+                    id = item.id,
+                    pos = found.route.finishPos or item.pos,
+                    dist = item.dist,
+                    neighbor = item.neighbor,
+                    maxDriv = item.maxDriv,
+                    dirt = item.dirt, asphalt = item.asphalt,
+                    rawDirt = item.rawDirt, rawAsphalt = item.rawAsphalt,
+                }
+                kind = "road"
+            end
+        end
+        if not pick then
+            if mode == "poi" then
+                pick = takeFrom(pois); kind = "poi"
+                if not pick then pick = takeFrom(roads, true); kind = "road" end
+            else
+                pick = takeFrom(roads, true); kind = "road"
+                if not pick then
+                    local fallbackPoi = collectPoiCandidates(origin, minDist, maxDist, false, true)
+                    if #fallbackPoi > 0 then
+                        pick = takeFrom(fallbackPoi); kind = "poi"
+                    end
                 end
             end
         end

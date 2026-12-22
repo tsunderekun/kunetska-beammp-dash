@@ -358,6 +358,70 @@ lineRoad(0, 0, 500, 0, 50, 1.0)
 report("ring_rejects_dead_end_out_and_back", M._buildRingRoute(vec(250, 0, 0)) == nil,
   "dead-end loop accepted")
 
+do
+-- Narrow folded loop: opposite straights 25 m apart are normal on a race
+-- park (infield loops, pit lanes) and must not be rejected as parallel
+-- branches. Old 60 m branch rule refused such loops.
+reset()
+buildLoopMap(325, 25, 25)
+local rNarrow, lNarrow = M._buildRingRoute(vec(150, 0, 0))
+report("ring_accepts_parallel_track_branches",
+  rNarrow ~= nil and lNarrow ~= nil and lNarrow >= 600 and lNarrow <= 2000,
+  string.format("len=%s", tostring(lNarrow)))
+end
+
+do
+-- map.lua optimizeNodes collapses straight chains into long edges on
+-- standalone ovals/circuits; a 300x200 m square has only 200/300 m edges.
+reset()
+addNode(1, 0, 0, 0, 4.0)
+addNode(2, 300, 0, 0, 4.0)
+addNode(3, 300, 200, 0, 4.0)
+addNode(4, 0, 200, 0, 4.0)
+for i = 1, 4 do
+  local j = (i % 4) + 1
+  link(i, j, 1.0)
+  link(j, i, 1.0)
+end
+local rLongEdge, lLongEdge = M._buildRingRoute(vec(150, 0, 0))
+report("ring_accepts_long_optimized_edges",
+  rLongEdge ~= nil and lLongEdge ~= nil and math.abs((lLongEdge or 0) - 1000) < 1,
+  string.format("len=%s", tostring(lLongEdge)))
+end
+
+do
+-- Ring picker must skip a straight road with no loop and choose a finish on
+-- a closed loop even if that loop is not in the straightest-road pool.
+reset()
+M.ke_race_format("ring")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+for i = 0, 10 do addNode(1 + i, 0, 800 + i * 100, 0, 4.0) end
+for i = 0, 9 do
+  link(1 + i, 2 + i, 1.0)
+  link(2 + i, 1 + i, 1.0)
+end
+local loopPts = { { 200, 1100 }, { 400, 1100 }, { 400, 1300 }, { 200, 1300 } }
+for i, p in ipairs(loopPts) do addNode(20 + i, p[1], p[2], 0, 4.0) end
+for i = 1, 4 do
+  local j = (i % 4) + 1
+  link(20 + i, 20 + j, 1.0)
+  link(20 + j, 20 + i, 1.0)
+end
+sent = {}
+toasts = {}
+local okRingPick, errRingPick = pcall(M.ke_pick_random_finish, "ring|700|3200")
+local ringPick = lastSent()
+local ringParts = split(ringPick and ringPick.data)
+local ringX, ringY, ringZ = tonumber(ringParts[1]), tonumber(ringParts[2]), tonumber(ringParts[3])
+local ringOnLoop = ringX and ringX >= 190 and ringX <= 410
+  and ringY and ringY >= 1090 and ringY <= 1310
+local ringRouteOk = ringX and ringY and M._buildRingRoute(vec(ringX, ringY, ringZ or 0)) ~= nil
+report("ring_picker_chooses_loop_finish",
+  okRingPick and ringPick and ringPick.name == "ke_send_pos"
+    and ringOnLoop and ringRouteOk,
+  tostring(errRingPick) .. " data=" .. tostring(ringPick and ringPick.data))
+end
+
 -- Ring unavailable in prepare: event to server, no route, no freeze, no synthetic.
 lineRoad(0, 0, 500, 0, 50, 1.0)
 M.ke_race_format("ring")
@@ -834,6 +898,38 @@ report("rally_surface_mismatch_logged_and_reported",
   okMis and misItem and misItem.name == "ke_send_pos" and misParts[5] == "asphalt"
     and misLogged and hasToast("Покрытие не совпало"),
   tostring(errMis) .. " data=" .. tostring(misItem and misItem.data) .. " log=" .. tostring(misLogged))
+
+do
+-- Rally finish picker: a long straight beats a gently bent road whose local
+-- turn is small but only ~60 m stays straight before the bend. The old
+-- minSide<30 penalty let the bend into the same pool and cause finish_not_straight.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+for i = 0, 10 do addNode(1 + i, 0, 800 + i * 100, 0, 4.0) end
+for i = 0, 9 do
+  link(1 + i, 2 + i, 0.4)
+  link(2 + i, 1 + i, 0.4)
+end
+local bendPts = { { 250, 1050 }, { 250, 1120 }, { 255, 1180 },
+  { 270, 1235 }, { 300, 1280 }, { 345, 1310 } }
+for i, p in ipairs(bendPts) do addNode(40 + i, p[1], p[2], 0, 4.0) end
+for i = 1, #bendPts - 1 do
+  link(40 + i, 40 + i + 1, 0.4)
+  link(40 + i + 1, 40 + i, 0.4)
+end
+sent = {}
+toasts = {}
+local okLong, errLong = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
+local longPick = lastSent()
+local longParts = split(longPick and longPick.data)
+local longX, longY = tonumber(longParts[1]), tonumber(longParts[2])
+report("rally_finish_picker_prefers_long_straight",
+  okLong and longPick and longPick.name == "ke_send_pos"
+    and longX == 0 and longY and longY >= 800 and longY <= 1800,
+  tostring(errLong) .. " data=" .. tostring(longPick and longPick.data))
+end
 
 -- ===========================================================================
 -- 7. Spawn / recover / repair orientation follows the route tangent, not the

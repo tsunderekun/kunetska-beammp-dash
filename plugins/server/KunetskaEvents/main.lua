@@ -3814,6 +3814,26 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
                 return true
             end
             state.pending_random_race = nil
+        elseif configuredFormat == "ring" then
+            state.pending_start_race = nil
+            state.pending_drag = nil
+            -- Ring needs a finish that actually lies on a closed loop. Send the
+            -- format before picking so the client can test candidates with its
+            -- ring builder instead of picking a random straight road first.
+            MP.TriggerClientEvent(-1, "ke_race_format", configuredFormat)
+            state.pending_random_race = {
+                allow_repair = allowRepair,
+                radius = radiusOverride,
+                race_format = configuredFormat,
+                derby = false,
+                random_start = false,
+                skip_format_pick = true,
+                deadline = os.time() + 4,
+            }
+            if requestRandomFinish(pid, "ring", 700, 3200) then
+                return true
+            end
+            state.pending_random_race = nil
         end
     end
 
@@ -4536,6 +4556,9 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
     if pending.finish_avoid == nil then
         pending.finish_avoid = KE_TRACK.avoidForRace("finish", pending, m) or ""
     end
+    if pending.race_format == "ring" then
+        MP.TriggerClientEvent(order[1], "ke_race_format", "ring")
+    end
     MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
         KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid))
     return true
@@ -4684,9 +4707,9 @@ local function startProposalRace()
     end
     local allowRepair = state.allow_repair
     local radius = state.finish_radius or 15
-    -- Drag and rally pick their own road (straight / surface stage) instead of
-    -- using the generic random finish picker.
-    if format == "drag" or format == "rally" then
+    -- Drag, rally and ring pick their own road (straight / surface stage /
+    -- closed loop) instead of using the generic random finish picker.
+    if format == "drag" or format == "rally" or format == "ring" then
         local started = startRace(allowRepair, radius, true, false, false, format)
         if started then
             broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
@@ -5365,8 +5388,9 @@ function ke_onSendPos(playerID, data)
             broadcast(T("Случайный финиш не выбран — стартуем с текущей точки.", "No random finish picked — starting from the current point."))
             local raceFormat = pending.race_format
             startRace(pending.allow_repair, pending.radius, pending.random_start, pending.derby,
-                pending.skip_format_pick or raceFormat == "rally"
-                    or (state.configured_format or state.race_format) == "rally",
+                pending.skip_format_pick or raceFormat == "rally" or raceFormat == "ring"
+                    or (state.configured_format or state.race_format) == "rally"
+                    or (state.configured_format or state.race_format) == "ring",
                 raceFormat)
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Клиент не смог выбрать точку финиша — отмена.", "[Kunetska] The client could not pick a finish point — cancelled."))
@@ -5414,8 +5438,9 @@ function ke_onSendPos(playerID, data)
     if racePending then
         local raceFormat = racePending.race_format
         startRace(racePending.allow_repair, racePending.radius, racePending.random_start, racePending.derby,
-            racePending.skip_format_pick or raceFormat == "rally"
-                or (state.configured_format or state.race_format) == "rally",
+            racePending.skip_format_pick or raceFormat == "rally" or raceFormat == "ring"
+                or (state.configured_format or state.race_format) == "rally"
+                or (state.configured_format or state.race_format) == "ring",
             raceFormat)
     end
 end
@@ -8119,6 +8144,9 @@ function ke_onTick(playerID)
             pr.candidate_index = idx + 1
             pr.asked_pid = cands[idx + 1]
             pr.deadline = os.time() + 4
+            if pr.race_format == "ring" then
+                MP.TriggerClientEvent(pr.asked_pid, "ke_race_format", "ring")
+            end
             MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_finish",
                 KE_TRACK.finishPickPayload(pr.request_mode or "auto",
                     tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200,
@@ -8129,8 +8157,9 @@ function ke_onTick(playerID)
                 broadcast(T("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.", "The client did not answer the random finish pick — starting from the current point."))
                 local raceFormat = pr.race_format
                 startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
-                    pr.skip_format_pick or raceFormat == "rally"
-                        or (state.configured_format or state.race_format) == "rally",
+                    pr.skip_format_pick or raceFormat == "rally" or raceFormat == "ring"
+                        or (state.configured_format or state.race_format) == "rally"
+                        or (state.configured_format or state.race_format) == "ring",
                     raceFormat)
             else
                 MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
