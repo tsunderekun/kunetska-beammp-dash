@@ -16,7 +16,7 @@
 1. **Никаких чужих BeamMP-модов в ядре.** Не строим на BeamJoy, BeamComp, CobaltEssentials, Nickel, ChronosMP, spencerpedia/BeamMP-Server-Manager, Pelican/Pterodactyl. Они могут быть только внешними опциональными адаптерами, без которых ядро работает.
 2. **Свой стек.** BeamMP Server + наш Lua + Flask + Python stdlib. Всё остальное — по желанию и в самом конце.
 3. **Лицензия MIT.** Чужой GPL-код не тащим, иначе меняется лицензия проекта.
-4. **LuaJIT-лимиты.** В клиентском `kunetskaEvents.lua` не больше 200 верхнеуровневых `local` и не больше 60 upvalue на функцию. Новое состояние — полями таблиц (`M`, `racePath`, `freeRoam`, `raceMusic`), не новыми `local`.
+4. **LuaJIT-лимиты.** В клиентском `kunetskaEvents.lua` не больше 200 верхнеуровневых `local` и не больше 60 upvalue на функцию. Новое состояние — полями таблиц (`M`, `racePath`, `raceMusic`), не новыми `local`.
 5. **Публичный репозиторий.** Не коммитить пароли, SSH-ключи, AuthKey, реальные IP, токены, `.dashboard_secret`.
 6. **Опциональные интеграции — в самом конце.** Telegram/Discord-уведомления, Prometheus, Docker/Pterodactyl не должны быть фундаментом. Сначала ядро.
 7. **Деплой только по явной просьбе.** Изменения в коде не означают, что можно трогать живой сервер.

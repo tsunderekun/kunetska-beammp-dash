@@ -66,18 +66,12 @@ class NightDynastyStaticTests(unittest.TestCase):
         self.assertIn('dynasty', buffs)
         self.assertNotIn('night', buffs)
 
-    def test_free_roam_and_mystery_pools(self):
-        pickups = _table_items(self.client, 'pickups')
-        arcade = _table_items(self.client, 'arcade')
-        hardcore_roam = _table_items(self.client, 'hardcore')
+    def test_mystery_pool_keeps_night_and_dynasty(self):
         mystery = _table_items(self.client, 'M._mysteryEffects')
-        for items, name in ((pickups, 'freeRoam.pickups'),
-                            (mystery, 'M._mysteryEffects')):
-            self.assertIn('night', items, name)
-            self.assertIn('dynasty', items, name)
-        self.assertIn('dynasty', arcade)
-        self.assertNotIn('night', arcade)
-        self.assertNotIn('night', hardcore_roam)
+        self.assertIn('night', mystery, 'M._mysteryEffects')
+        self.assertIn('dynasty', mystery, 'M._mysteryEffects')
+        self.assertNotIn('freeRoam', self.client)
+        self.assertNotIn('ke_froam_time', self.client)
 
     def test_server_support_exists(self):
         powerups = _integrity_kinds(self.server, 'powerups')
@@ -102,50 +96,54 @@ class NightDynastyStaticTests(unittest.TestCase):
         self.assertIn('«Династия»', ru)
         self.assertIn('хардкоре', ru)
         self.assertIn('аркаде', ru)
-        self.assertIn('«Аркаде» — «Династия»', ru)
+        self.assertIn('Сфера «Династия» в заезде спавнится в аркаде', ru)
         self.assertIn('"Night"', en)
         self.assertIn('"Dynasty"', en)
         self.assertIn('hardcore', en.lower())
         self.assertIn('arcade', en.lower())
-        self.assertIn('"Arcade" pool includes "Dynasty"', en)
+        self.assertIn('In a race the "Dynasty" sphere spawns in arcade', en)
         ru_events = (ROOT / 'docs' / 'events.md').read_text(encoding='utf-8')
         en_events = (ROOT / 'docs' / 'en' / 'events.md').read_text(encoding='utf-8')
         for text, marker in (
-            (ru_events, 'В свободном выгуле «Ночь» и «Династия» тоже идут через серверный time sync'),
-            (ru_events, '`ke_froam_time`'),
-            (en_events, 'In free roam "Night" and "Dynasty" also go through the server time sync'),
-            (en_events, '`ke_froam_time`'),
+            (ru_events, '«Ночь» и «Династия»'),
+            (ru_events, '«???»'),
+            (en_events, '"Night" and "Dynasty"'),
+            (en_events, '???'),
         ):
             self.assertIn(marker, text)
         for text, forbidden in (
+            (ru_events, '`ke_froam_time`'),
+            (ru_events, 'Приколы в свободном руме'),
             (ru_events, 'только проигрывают локальный трек'),
             (ru_events, 'небо и время суток не меняются'),
+            (en_events, '`ke_froam_time`'),
+            (en_events, 'Jokes in free roam'),
             (en_events, 'only play the local track'),
             (en_events, 'the sky and time of day do not change'),
         ):
             self.assertNotIn(forbidden, text)
 
-    def test_docs_describe_free_roam_time_sync_and_time_module(self):
+    def test_docs_describe_race_time_sync_and_time_module(self):
         ru = (ROOT / 'docs' / 'client-mod.md').read_text(encoding='utf-8')
         en = (ROOT / 'docs' / 'en' / 'client-mod.md').read_text(encoding='utf-8')
         for text, marker in (
-            (ru, 'В заезде и в свободном выгуле серверный time sync'),
-            (ru, '`ke_froam_time`'),
-            (ru, 'сервер проверяет фазу, включённые сферы и троттлинг'),
+            (ru, 'В заезде серверный time sync'),
             (ru, 'При выключенном модуле `time`'),
             (ru, 'в том числе из `???`'),
-            (en, 'In a race and in free roam the server time sync'),
-            (en, '`ke_froam_time`'),
-            (en, 'the server checks the phase, enabled spheres and the throttle'),
+            (en, 'In a race the server time sync'),
             (en, 'With the `time` module off'),
             (en, 'including from `???`'),
         ):
             self.assertIn(marker, text)
         for text, forbidden in (
+            (ru, '`ke_froam_time`'),
+            (ru, 'В заезде и в свободном выгуле серверный time sync'),
             (ru, 'только проигрывают локальный трек'),
             (ru, 'небо и время не меняются'),
+            (en, '`ke_froam_time`'),
+            (en, 'In a race and in free roam the server time sync'),
             (en, 'only play the local track'),
-            (en, 'the sky and time do not change'),
+            (en, 'the sky and time of day do not change'),
         ):
             self.assertNotIn(forbidden, text)
 

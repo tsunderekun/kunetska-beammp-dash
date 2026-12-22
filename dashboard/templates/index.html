@@ -1857,65 +1857,6 @@
     .ev-power-legend-title { font-weight: 600; color: var(--text-muted); }
     .ev-power-legend-item { display: inline-flex; align-items: center; gap: 4px; }
 
-    /* ===== Fun / free-roam ===== */
-    .fun-status-strip {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-    .fun-stat {
-      background: var(--card-inner);
-      border: 1px solid var(--card-border);
-      border-left: 3px solid var(--text-dim);
-      padding: 12px 14px;
-      min-width: 0;
-    }
-    .fun-stat[data-state="on"] { border-left-color: var(--success); }
-    .fun-stat[data-state="warn"] { border-left-color: var(--warning); }
-    .fun-stat-label {
-      font-size: 10px;
-      font-weight: 700;
-      color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      margin-bottom: 4px;
-    }
-    .fun-stat-value {
-      font-size: 15px;
-      font-weight: 700;
-      line-height: 1.25;
-      overflow-wrap: anywhere;
-    }
-    .fun-stat[data-state="on"] .fun-stat-value { color: var(--success-text); }
-    .fun-stat[data-state="warn"] .fun-stat-value { color: var(--warning-text); }
-    .fun-actions-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-      gap: 10px;
-    }
-    .fun-action-card {
-      border: 1px solid var(--card-border);
-      background: var(--tint-subtle);
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .fun-action-card h3 {
-      font-size: 13px;
-      font-weight: 700;
-      margin: 0;
-    }
-    .fun-action-card p {
-      font-size: 11px;
-      color: var(--text-muted);
-      line-height: 1.4;
-      margin: 0;
-      flex: 1;
-    }
-    .fun-action-card .btn { align-self: flex-start; }
-
     /* ===== Logs: live status + tool row ===== */
     .log-tools {
       display: flex;
@@ -2599,12 +2540,6 @@
         <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
           <span data-i18n="nav.telemetry">Радары и Стата</span>
-        </button>
-
-        <button type="button" class="nav-item" id="nav-tab-fun" role="tab" data-tab="fun" aria-selected="false" aria-controls="pane-fun" tabindex="-1" onclick="switchNavTab('fun')">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
-          <span data-i18n="nav.fun">Приколы</span>
-          <span class="nav-badge" id="nav-fun-badge">Выкл</span>
         </button>
 
         <div class="nav-section-title" role="presentation">Статистика</div>
@@ -3734,15 +3669,9 @@
 
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
-            <span>Мини-игры для свободного круиза</span>
-            <div class="ev-mini-actions">
-              <button class="btn" id="ev-start-potato-btn" data-ev-action onclick="triggerEventAction('start_potato', this)" title="Запустить горячую картошку на 45 секунд">Горячая картошка (45 с)</button>
-              <button class="btn btn-sm" id="ev-stop-potato-btn" data-ev-action onclick="triggerEventAction('stop_potato', this)" title="Остановить горячую картошку, если она запущена">Стоп картошки</button>
-            </div>
+            <span>Дуэли 1×1</span>
           </div>
-          <p class="ev-mini-note">Состояние картошки не приходит в панель, поэтому «Стоп картошки» остаётся доступной и сработает, только если мини-игра запущена.</p>
           <div style="font-size:12px; color:var(--text-muted); line-height:1.5; margin-top:8px;">
-            <strong>Горячая картошка</strong> (в игре: <code>/potato</code>): над одним игроком горит красный луч. Коснитесь любого соперника за 45 секунд, иначе машина взорвётся.<br>
             <strong>Дуэли 1×1</strong> (в игре: <code>/duel Ник</code> → <code>/accept</code>): быстрый спринт для двоих на одинаковых машинах, не мешая остальным на сервере.
           </div>
         </div>
@@ -3947,112 +3876,6 @@
               <span>Килл-фид аварий и пролётов</span>
             </div>
             <div id="tel-feed-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
-          </div>
-        </div>
-      </section>
-
-      <section id="pane-fun" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-fun" aria-hidden="true">
-        <div class="fun-status-strip">
-          <div class="fun-stat" id="fun-stat-online" data-state="off">
-            <div class="fun-stat-label">Сервер</div>
-            <div class="fun-stat-value" id="fun-online-text">Не в сети</div>
-          </div>
-          <div class="fun-stat" id="fun-stat-phase" data-state="idle">
-            <div class="fun-stat-label">Фаза сервера</div>
-            <div class="fun-stat-value" id="fun-phase-text">Ожидание</div>
-          </div>
-          <div class="fun-stat" id="fun-stat-freeroam" data-state="off">
-            <div class="fun-stat-label">Свободный рум</div>
-            <div class="fun-stat-value" id="fun-freeroam-text">Не активен</div>
-          </div>
-          <div class="fun-stat" id="fun-stat-spheres" data-state="off">
-            <div class="fun-stat-label">Сферы в свободном руме</div>
-            <div class="fun-stat-value" id="fun-spheres-text">Выключены</div>
-          </div>
-        </div>
-
-        <div class="card" style="margin-bottom:16px;">
-          <div class="card-title">
-            <span>Автосферы в свободном руме</span>
-            <span class="ev-subtle" id="fun-updated-at">—</span>
-          </div>
-          <p class="ev-mini-note" style="margin-bottom:12px;">
-            Сферы появляются только когда сервер не в заезде. Настройки сохраняются
-            на сервере и переживают рестарт.
-          </p>
-
-          <div class="ev-settings-grid">
-            <fieldset class="ev-fieldset">
-              <legend>Основное</legend>
-              <label class="ev-check">
-                <input type="checkbox" id="fun-enabled" class="custom-check" onchange="funFormDirty = true">
-                <span>Включить автосферы вне заездов</span>
-              </label>
-              <label class="ev-field">
-                <span class="ev-field-label">Интервал обновления (сек)</span>
-                <input type="number" id="fun-interval" min="5" max="300" value="30" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
-              </label>
-              <label class="ev-field">
-                <span class="ev-field-label">Пул сфер</span>
-                <select id="fun-pool" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="funFormDirty = true">
-                  <option value="fun">Приколы (безопасный)</option>
-                  <option value="arcade">Аркада (баффы)</option>
-                  <option value="mixed">Смешанный</option>
-                  <option value="hardcore">Хардкор (дебаффы + порча)</option>
-                </select>
-              </label>
-            </fieldset>
-
-            <fieldset class="ev-fieldset">
-              <legend>Раскладка</legend>
-              <label class="ev-field">
-                <span class="ev-field-label">Радиус вокруг игрока (м)</span>
-                <input type="number" id="fun-radius" min="100" max="5000" value="1000" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
-              </label>
-              <label class="ev-field">
-                <span class="ev-field-label">Количество сфер</span>
-                <input type="number" id="fun-count" min="1" max="40" value="12" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
-              </label>
-              <label class="ev-field">
-                <span class="ev-field-label">Респавн (сек)</span>
-                <input type="number" id="fun-respawn" min="5" max="300" value="25" class="input-field" style="width:90px;padding:4px 8px;" oninput="funFormDirty = true">
-              </label>
-            </fieldset>
-          </div>
-
-          <div class="ev-action-bar">
-            <div class="ev-action-group">
-              <div class="ev-action-label">Применение</div>
-              <div class="ev-action-buttons">
-                <button class="btn btn-primary" id="fun-save-btn" onclick="saveFunConfig(this)" disabled>Сохранить и применить</button>
-                <button class="btn" onclick="fetchFunStatus()">Обновить статус</button>
-              </div>
-              <p class="ev-action-hint" id="fun-save-hint" aria-live="polite"></p>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">
-            <span>Быстрые приколы</span>
-            <span class="ev-subtle" id="fun-action-hint">Доступны только в свободном руме при связи с сервером.</span>
-          </div>
-          <div class="fun-actions-grid" id="fun-actions-grid">
-            <div class="fun-action-card">
-              <h3>Конфетти всем</h3>
-              <p>Салют у всех машин на 12 секунд.</p>
-              <button class="btn btn-sm" onclick="triggerFunAction('confetti_all', this)">Запустить</button>
-            </div>
-            <div class="fun-action-card">
-              <h3>Дискотека всем</h3>
-              <p>Цветные вспышки и конфетти на 15 секунд.</p>
-              <button class="btn btn-sm" onclick="triggerFunAction('disco_all', this)">Запустить</button>
-            </div>
-            <div class="fun-action-card">
-              <h3>Подбросить всех</h3>
-              <p>Лёгкий прыжок для всех машин.</p>
-              <button class="btn btn-sm" onclick="triggerFunAction('jump_all', this)">Запустить</button>
-            </div>
           </div>
         </div>
       </section>
@@ -4943,13 +4766,6 @@
     let evSaveInFlight = 0;
     let evSavePromise = null;
 
-    var funFormDirty = false;
-    let funConfigLoaded = false;
-    let funStatusInFlight = false;
-    let funModuleEnabled = false;
-    let funSavedValues = '';
-    const funControlState = { online: false, phase: 'idle', freeRoam: false, active: false, spheres: 0, spectators: 0 };
-
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
       if (!container) return;
@@ -5040,7 +4856,6 @@
         if (typeof el.id === 'string' && (el.id.indexOf('btn-power-') === 0 || el.id === 'status-primary-action' || el.id === 'status-stop-action')) {
           setPowerControlsState(currentServerOnline);
         }
-        if (el.closest('#pane-fun')) renderFunControls();
         if (el.closest('#pane-time')) renderTimeAvailability();
         if (el.closest('#pane-telemetry')) renderTelemetryAvailability();
       }
@@ -5078,7 +4893,6 @@
       if (tabId === 'config') { fetchConfig(); }
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); fetchEventsTracks(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
-      if (tabId === 'fun') { fetchFunStatus(); }
         if (tabId === 'events' && window.P0) { window.P0.onShowEvents(); }
         if (tabId === 'calendar' && window.P0) { window.P0.onShowCalendar(); }
         if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
@@ -5180,7 +4994,6 @@
       else if (activeTab === 'logs') fetchLogs();
       else if (activeTab === 'chat') fetchChatFeed();
       else if (activeTab === 'events') { fetchEventsStatus(); fetchEventsTracks(true); }
-      else if (activeTab === 'fun') fetchFunStatus();
       else if (activeTab === 'telemetry') fetchTelemetryStats();
     }
     document.addEventListener('visibilitychange', refreshAfterVisible);
@@ -5281,8 +5094,6 @@
         currentServerStale = false;
         document.getElementById('status-players-note').textContent = d.online ? 'онлайн · состав скрыт' : 'сервер остановлен';
         currentServerPhase = (d.race && d.race.phase) || 'idle';
-        setFunStat('fun-stat-phase', currentServerPhase === 'racing' ? 'warn' : 'idle', EVENT_PHASE_LABELS[currentServerPhase] || currentServerPhase);
-        renderFunControls();
         renderTelemetryAvailability();
 
         // One canonical state readout lives in the status rail. The mobile
@@ -5371,17 +5182,11 @@
         updateStatusRace(d.race, d.updated_at_ts);
 
         // Nav badges come from the global status poll, so they stay current
-        // even when the Events/Fun tabs are not open.
+        // even when the Events tab is not open.
         const eventBadge = document.getElementById('nav-events-badge');
         if (eventBadge) {
           const phase = (d.race && d.race.phase) || 'idle';
           eventBadge.textContent = EVENT_PHASE_BADGES[phase] || 'Ожидание';
-        }
-        const funBadge = document.getElementById('nav-fun-badge');
-        if (funBadge) {
-          const fun = d.fun || {};
-          funBadge.textContent = !fun.enabled ? 'Выкл'
-            : (fun.active ? String(fun.spheres || 0) : 'Ждут');
         }
 
         // Mod and plugin counts live in the sidebar badges only.
@@ -5414,8 +5219,6 @@
         console.error(e);
         currentServerStale = true;
         currentServerPhase = null;
-        setFunStat('fun-stat-phase', 'off', 'Нет данных');
-        renderFunControls();
         renderTelemetryAvailability();
         currentTimeAvailable = false;
         renderTimeAvailability();
@@ -7847,12 +7650,6 @@
       const botStopBtn = document.getElementById('ev-bot-stop-btn');
       setControl(botStopBtn, !online, online ? 'Убрать бота у всех игроков' : 'Сервер не в сети');
 
-      const potatoStart = document.getElementById('ev-start-potato-btn');
-      setControl(potatoStart, !online);
-
-      const potatoStop = document.getElementById('ev-stop-potato-btn');
-      setControl(potatoStop, !online, 'Остановить горячую картошку, если она запущена');
-
       const savePool = document.getElementById('ev-save-pool-btn');
       setControl(savePool, !poolLoaded || saving);
 
@@ -9376,7 +9173,6 @@
         }
         if (!confirm('Остановить текущий заезд или дерби?')) return;
       }
-      if (action === 'stop_potato' && !confirm('Остановить горячую картошку, если она запущена?')) return;
 
       // A pending debounced save must land before the server rebuilds the pool.
       if (poolActions.includes(action)) {
@@ -9629,7 +9425,7 @@
 
         const modeEl = document.getElementById('ev-mode-text');
         if (modeEl) {
-          const modeMap = { race: 'Заезд', derby: 'Дерби', potato: 'Горячая картошка', duel: 'Дуэль' };
+          const modeMap = { race: 'Заезд', derby: 'Дерби', duel: 'Дуэль' };
           modeEl.textContent = modeMap[st.mode] || (st.mode ? String(st.mode) : '—');
         }
 
@@ -9676,153 +9472,6 @@
         eventsStatusInFlight = false;
       }
     }
-
-    function applyFunConfigToForm(cfg) {
-      if (!cfg) return;
-      document.getElementById('fun-enabled').checked = !!cfg.enabled;
-      document.getElementById('fun-interval').value = Number(cfg.interval) || 30;
-      document.getElementById('fun-radius').value = Number(cfg.radius) || 1000;
-      document.getElementById('fun-count').value = Number(cfg.count) || 12;
-      document.getElementById('fun-respawn').value = Number(cfg.respawn) || 25;
-      document.getElementById('fun-pool').value = cfg.pool || 'fun';
-      funConfigLoaded = true;
-      funFormDirty = false;
-      funSavedValues = funFormValues();
-      renderFunControls();
-    }
-
-    function funFormValues() {
-      return JSON.stringify(['fun-enabled', 'fun-interval', 'fun-radius', 'fun-count', 'fun-respawn', 'fun-pool'].map(id => {
-        const el = document.getElementById(id);
-        return el.type === 'checkbox' ? el.checked : el.value;
-      }));
-    }
-
-    function renderFunControls() {
-      const enabled = document.getElementById('fun-enabled');
-      const save = document.getElementById('fun-save-btn');
-      funFormDirty = funConfigLoaded && funFormValues() !== funSavedValues;
-      if (save.dataset.busy !== '1') save.disabled = !funFormDirty || (!funModuleEnabled && enabled.checked);
-      document.getElementById('fun-save-hint').textContent = !funModuleEnabled ? 'Модуль powerups выключен или недоступен: включить автосферы нельзя.' : (funFormDirty ? 'Есть несохранённые изменения' : 'Изменений нет');
-      document.querySelectorAll('#fun-actions-grid button').forEach(button => {
-        if (button.dataset.busy !== '1') button.disabled = !funControlState.online || !funControlState.freeRoam || currentServerStale;
-        button.title = button.disabled ? 'Доступно только в свободном руме при связи с сервером' : '';
-      });
-    }
-    document.querySelectorAll('#pane-fun input, #pane-fun select').forEach(el => {
-      el.addEventListener('input', renderFunControls);
-      el.addEventListener('change', renderFunControls);
-    });
-
-    function setFunStat(id, state, text) {
-      const box = document.getElementById(id);
-      if (!box) return;
-      box.dataset.state = state;
-      const val = box.querySelector('.fun-stat-value');
-      if (val) val.textContent = text;
-    }
-
-    async function fetchFunStatus() {
-      if (funStatusInFlight) return;
-      funStatusInFlight = true;
-      try {
-        const d = await api('/api/fun/status');
-        const modules = await api('/api/p0/modules').catch(() => null);
-        const powerup = modules && (modules.modules || []).find(m => m.id === 'powerups');
-        funModuleEnabled = !!(powerup && powerup.enabled !== false);
-        const cfg = d.effective || d.config || {};
-        funControlState.online = !!d.online;
-        funControlState.freeRoam = !!d.free_roam;
-        funControlState.active = !!d.active;
-        funControlState.spheres = Number(d.spheres_active) || 0;
-        const spectators = d.online ? (Number(d.spectators) || 0) : 0;
-        funControlState.spectators = spectators;
-        if (!funConfigLoaded && !funFormDirty) applyFunConfigToForm(cfg);
-        setFunStat('fun-stat-online', d.online ? 'on' : 'off', d.online ? 'В сети' : 'Не в сети');
-        // During a race non-participants may still roam: show them as
-        // spectators instead of a flat "free roam is off".
-        const freeRoamText = d.free_roam
-          ? 'Активен'
-          : (spectators > 0 ? `Наблюдатели: ${spectators}` : 'Не активен');
-        setFunStat('fun-stat-freeroam', d.free_roam ? 'on' : (spectators > 0 ? 'warn' : 'off'), freeRoamText);
-        const enabled = !!cfg.enabled;
-        let sphereText = 'Выключены';
-        if (enabled) {
-          sphereText = d.active
-            ? `${funControlState.spheres} активн.`
-            : (spectators > 0 ? 'Только у наблюдателей' : 'Ждут свободного рума');
-        }
-        setFunStat('fun-stat-spheres', enabled && d.active && funModuleEnabled ? 'on' : (enabled ? 'warn' : 'off'), funModuleEnabled ? sphereText : 'Модуль powerups выключен или недоступен');
-        renderFunControls();
-        const upd = document.getElementById('fun-updated-at');
-        if (upd) upd.textContent = d.server_updated
-          ? `обновлено ${d.server_updated}`
-          : 'нет данных от сервера';
-      } catch (e) {
-        funControlState.online = false;
-        renderFunControls();
-      } finally {
-        funStatusInFlight = false;
-      }
-    }
-
-    async function saveFunConfig(btn) {
-      if (!funFormDirty || (!funModuleEnabled && document.getElementById('fun-enabled').checked)) return;
-      return withBusy(btn, async () => {
-        const payload = {
-          enabled: document.getElementById('fun-enabled').checked,
-          interval: parseInt(document.getElementById('fun-interval').value || '30', 10),
-          radius: parseInt(document.getElementById('fun-radius').value || '1000', 10),
-          count: parseInt(document.getElementById('fun-count').value || '12', 10),
-          respawn: parseInt(document.getElementById('fun-respawn').value || '25', 10),
-          pool: document.getElementById('fun-pool').value
-        };
-        const hint = document.getElementById('fun-save-hint');
-        try {
-          const d = await api('/api/fun/config', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(payload)
-          });
-          funFormDirty = false;
-          funConfigLoaded = true;
-          applyFunConfigToForm(d.config || payload);
-          if (hint) hint.textContent = d.queued ? 'Сохранено и отправлено на сервер' : 'Сохранено';
-          toast('Настройки приколов сохранены', 'success');
-          setTimeout(fetchFunStatus, 300);
-        } catch (e) {
-          if (hint) hint.textContent = '';
-          toast(`Ошибка сохранения: ${e.message}`, 'error');
-        }
-      });
-    }
-
-    async function triggerFunAction(action, btn) {
-      if (!funControlState.online || !funControlState.freeRoam || currentServerStale) {
-        toast('Прикол доступен только в свободном руме при связи с сервером', 'warning');
-        return;
-      }
-      return withBusy(btn, async () => {
-        try {
-          await api('/api/fun/action', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action })
-          });
-          toast('Прикол отправлен на сервер', 'success');
-        } catch (e) {
-          toast(`Ошибка прикола: ${e.message}`, 'error');
-        }
-      });
-    }
-
-    setInterval(() => {
-      if (!pageVisible()) return;
-      const pane = document.getElementById('pane-fun');
-      if (pane && pane.classList.contains('active')) {
-        fetchFunStatus();
-      }
-    }, 3000);
 
     setInterval(() => {
       if (!pageVisible()) return;
@@ -10162,7 +9811,6 @@
       renderPoolTransmissionChips();
       renderEventsPool();
       renderPoolTransmissionNote();
-      renderFunControls();
       updateStatus();
       if (activeTab === 'maps') fetchMaps();
       fetchTelemetryStats();

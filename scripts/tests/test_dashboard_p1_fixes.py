@@ -83,14 +83,14 @@ class I18nCoverageTests(unittest.TestCase):
                     self.assertIn(key, ru)
                     self.assertTrue(str(en[key]).strip())
 
-    def test_spheres_disabled_and_confirm_keys_are_translated(self):
+    def test_confirm_keys_are_translated(self):
         en = self._load('en.json')
         ru = self._load('ru.json')
-        for key in ('Выключены', 'Удалить BeamMP ID из списка?', 'Файл плагина'):
+        for key in ('Удалить BeamMP ID из списка?', 'Файл плагина'):
             self.assertIn(key, en)
             self.assertEqual(key, ru[key])
         html = read(INDEX_HTML)
-        self.assertIn('id="fun-spheres-text">Выключены</div>', html)
+        self.assertNotIn('fun-spheres-text', html)
 
 
 class PresetDescriptionTests(unittest.TestCase):

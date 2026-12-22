@@ -91,7 +91,7 @@ The current release ships no audio. The race playlist is an optional local set: 
 
 With tracks present, music plays from the `GO` signal to the finish. Track order is shuffled by the race seed, so every player hears the same track. Tracks change automatically.
 
-Music goes through HTML5 audio in the HUD app (CEF), so the interior filter does not touch it. The "Night" and "Dynasty" spheres use optional local `ke_night` and `ke_dynasty` tracks; without them the effect is silent. In a race and in free roam the server time sync changes the time of day (including when "Night" or "Dynasty" is rolled from `???`), and the server syncs the track launch: in free roam the client sends `ke_froam_time`, and the server checks the phase, enabled spheres and the throttle. With the `time` module off, the server time effect, including from `???`, does not run.
+Music goes through HTML5 audio in the HUD app (CEF), so the interior filter does not touch it. The "Night" and "Dynasty" spheres use optional local `ke_night` and `ke_dynasty` tracks; without them the effect is silent. In a race the server time sync changes the time of day (including when "Night" or "Dynasty" is rolled from `???`) and syncs the track launch for every player. With the `time` module off, the server time effect, including from `???`, does not run.
 
 Volume is adjusted with the `♪` slider in the leaderboard and saved between sessions. A mute button is next to it. During the night sphere the music is lowered. When the local player finishes, the track does not stop: music plays until the race ends for everyone.
 
@@ -115,7 +115,7 @@ While the vote is active, the HUD shows a `KunetskaMapVote` window (event `ke_ma
 
 ## Vehicle abilities
 
-During a race the HUD shows a class ability bar (3–5 square slots) at the bottom between chat and the speedometer: an SVG icon, the `Alt+1…Alt+5` hotkey, a remaining-cooldown overlay and a tooltip with name/description. Clicking a slot calls `ke_use_ability(slot)`; `Alt+1…Alt+5` are bound to the `Kunetska Ability 1..5` actions in `keyboard_kunetska.diff`/`kunetska.json` (rebindable in controls). The server sends `ke_ability_roster` (`class|id:cooldown:remaining|...` or `off`) on `GO`, on `ke_ability_state_req` and after use; the client sends `ke_ability_state_req` when the HUD mounts and the race phase begins. `ke_ability_effect` (`nitro`/`shield`/`trampoline`) applies the local effect to the caster (`trampoline` launches the car at 25°), `ke_ability_denied` shows the denial reason, and `ke_target_debuff`/`ke_freeze_temp` apply effects to the target. The dashboard track mode switches between spheres and abilities: sphere modes restore client pickup generation/collection and hardcore distance debuffs, while abilities mode has no spheres. Pickups on the road and in free roam are drawn as pictograms — a round dark plaque with a coloured neon glyph of the effect and a ground pad — instead of the old translucent spheres. Free-roam "Pranks" remain separate.
+During a race the HUD shows a class ability bar (3–5 square slots) at the bottom between chat and the speedometer: an SVG icon, the `Alt+1…Alt+5` hotkey, a remaining-cooldown overlay and a tooltip with name/description. Clicking a slot calls `ke_use_ability(slot)`; `Alt+1…Alt+5` are bound to the `Kunetska Ability 1..5` actions in `keyboard_kunetska.diff`/`kunetska.json` (rebindable in controls). The server sends `ke_ability_roster` (`class|id:cooldown:remaining|...` or `off`) on `GO`, on `ke_ability_state_req` and after use; the client sends `ke_ability_state_req` when the HUD mounts and the race phase begins. `ke_ability_effect` (`nitro`/`shield`/`trampoline`) applies the local effect to the caster (`trampoline` launches the car at 25°), `ke_ability_denied` shows the denial reason, and `ke_target_debuff`/`ke_freeze_temp` apply effects to the target. The dashboard track mode switches between spheres and abilities: sphere modes restore client pickup generation/collection and hardcore distance debuffs, while abilities mode has no spheres. Pickups on the road are drawn as pictograms — a round dark plaque with a coloured neon glyph of the effect and a ground pad — instead of the old translucent spheres.
 
 ## Track cache
 
@@ -147,7 +147,7 @@ python scripts/check_lua_limits.py
 
 The script counts top-level `local` declarations, estimates upvalues per function and runs the compile through `lupa.luajit21`. Tests: `python -m unittest scripts.tests.test_check_lua_limits -v`.
 
-Add new state as table fields (`racePath`, `freeRoam`, `raceMusic`, `M`), not new `local` declarations. Otherwise the limit is easy to hit.
+Add new state as table fields (`racePath`, `raceMusic`, `M`), not new `local` declarations. Otherwise the limit is easy to hit.
 
 ## See also
 

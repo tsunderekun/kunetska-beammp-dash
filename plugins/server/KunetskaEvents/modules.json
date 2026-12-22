@@ -86,10 +86,7 @@
         "powerup_mode": "arcade",
         "balance_enabled": true
       },
-      "state_files": [
-        "fun_settings.txt",
-        "runtime/fun_state.json"
-      ]
+      "state_files": []
     },
     {
       "id": "hud",

@@ -205,11 +205,12 @@ class HiddenTabPollingTests(unittest.TestCase):
         body = self.script[start:end]
         for marker in ('updateStatus();', 'restartCountdownSync();', 'fetchStatusLogs();',
                        'fetchLogs();', 'fetchChatFeed();', 'fetchEventsStatus();',
-                       'fetchFunStatus();', 'fetchTelemetryStats();'):
+                       'fetchTelemetryStats();'):
             self.assertIn(marker, body)
+        self.assertNotIn('fetchFunStatus();', body)
         self.assertIn('if (pageVisible()) updateStatus();', self.script)
         self.assertIn('if (pageVisible()) restartCountdownSync();', self.script)
-        self.assertGreaterEqual(self.script.count('if (!pageVisible()) return;'), 4)
+        self.assertGreaterEqual(self.script.count('if (!pageVisible()) return;'), 3)
         self.assertIn('setInterval(restartCountdownTick, 1000);', self.script)
         js = read(P0_JS)
         self.assertIn("document.addEventListener('visibilitychange', p0LiveSync);", js)

@@ -45,12 +45,10 @@ Manage BeamMP IDs in the dashboard under System → Access → Game permissions.
 | `/delradar ID` | Deletes a radar by number |
 | `/radars` | Shows the radar list and records |
 
-## Mini-games
+## Duels
 
 | Command | What it does |
 |---|---|
-| `/potato`, `/hunt` | Starts hot potato for 45 seconds |
-| `/stoppotato` | Stops potato |
 | `/duel Nick` | Challenges a player to a 1×1 duel, the invite lives 30 seconds |
 | `/accept` | Accepts a duel |
 | `/decline` | Declines a duel |

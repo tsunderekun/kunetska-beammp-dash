@@ -54,7 +54,7 @@ local function migrateRuntime(name, old)
 end
 for _, pair in ipairs({
     {"state.json", "events_state.json"}, {"players.json", "players.json"},
-    {"radar_stats.json", "radar_stats.json"}, {"fun_state.json", "fun_state.json"},
+    {"radar_stats.json", "radar_stats.json"},
     {"night.txt", "night.txt"}, {"evening.txt", "evening.txt"},
     {"events.ndjson", "events.ndjson"}, {"events.ndjson.1", "events.ndjson.1"},
 }) do migrateRuntime(pair[1], pair[2]) end
@@ -68,8 +68,6 @@ local CMD_FILE   = runtimePath("cmd.txt", "events_cmd.txt")
 local STATE_FILE = runtimePath("state.json", "events_state.json")
 local EVENTS_LOG_FILE = runtimePath("events.ndjson", "events.ndjson")
 local TIME_STATE_FILE = PLUGIN_DIR .. "/time_state.json"
-local FUN_SETTINGS_FILE = PLUGIN_DIR .. "/fun_settings.txt"
-local FUN_STATE_FILE = runtimePath("fun_state.json", "fun_state.json")
 local PLAYERS_FILE = runtimePath("players.json", "players.json")
 local FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 local NIGHT_TIME = "00:00"
@@ -224,14 +222,6 @@ local state = {
     balance_enabled = moduleFlags.powerups,
     sabotage_target = "top_self",
     finish_radius = 15,
-    froam_enabled = false,
-    froam_seed = 0,
-    froam_count = 12,
-    froam_radius = 1000,
-    froam_respawn = 25,
-    froam_interval = 30,
-    froam_pool = "fun",
-    froam_rev = 0,
     -- ru | en for player-facing chat and HUD strings. English is the default;
     -- Russian is opt-in with language=ru in settings.txt. The panel is the only
     -- writer of that file: SET_LANGUAGE here changes runtime state only.
@@ -905,36 +895,6 @@ writeStateJson = function()
 end
 
 
-local function writeFunStateJson()
-    -- Spectators are online players that are not on the grid during a race.
-    -- They keep their free-roam spheres, so "active" can be true mid-race.
-    local racePhase = (state.phase == "countdown" or state.phase == "racing")
-    local spectators = 0
-    if moduleFlags.powerups and state.froam_enabled and racePhase then
-        local players = MP.GetPlayers() or {}
-        for pid in pairs(players) do
-            if not state.participants[pid] then spectators = spectators + 1 end
-        end
-    end
-    local active = moduleFlags.powerups and state.froam_enabled
-        and not state.duel_active and not state.potato_active
-        and ((state.phase == "idle") or (state.phase == "finished") or spectators > 0)
-    local payload = string.format(
-        '{"enabled":%s,"count":%d,"radius":%d,"respawn":%d,"interval":%d,"pool":"%s","seed":%d,"active":%s,"spheres":%d,"spectators":%d,"updated":%d}',
-        tostring(moduleFlags.powerups and state.froam_enabled), state.froam_count, state.froam_radius,
-        state.froam_respawn, state.froam_interval, jsonEscape(state.froam_pool or "fun"),
-        state.froam_seed or 0,
-        tostring(active), active and state.froam_count or 0, spectators, os.time()
-    )
-    local tmp = tmpPathFor(FUN_STATE_FILE)
-    if not tmp then return end
-    local f = io.open(tmp, "w")
-    if not f then return end
-    f:write(payload)
-    f:close()
-    os.rename(tmp, FUN_STATE_FILE)
-end
-
 local function writePlayersJson()
     local players = MP.GetPlayers() or {}
     local rows = {}
@@ -951,48 +911,6 @@ local function writePlayersJson()
     f:write('{"players":[' .. table.concat(rows, ",") .. '],"updated":' .. os.time() .. '}')
     f:close()
     os.rename(tmp, PLAYERS_FILE)
-end
-
-local function loadFunSettings()
-    local f = io.open(FUN_SETTINGS_FILE, "r")
-    if not f then return end
-    for line in f:lines() do
-        line = line:gsub("\r", "")
-        local k, v = line:match("^([^=]+)=(.+)$")
-        if k and v then
-            if k == "froam_enabled" then state.froam_enabled = (v == "1")
-            elseif k == "froam_seed" then state.froam_seed = tonumber(v) or 0
-            elseif k == "froam_count" then state.froam_count = math.max(1, math.min(40, tonumber(v) or 12))
-            elseif k == "froam_radius" then state.froam_radius = math.max(100, math.min(5000, tonumber(v) or 1000))
-            elseif k == "froam_respawn" then state.froam_respawn = math.max(5, math.min(300, tonumber(v) or 25))
-            elseif k == "froam_interval" then state.froam_interval = math.max(5, math.min(300, tonumber(v) or 30))
-            elseif k == "froam_pool" and (v == "fun" or v == "arcade" or v == "mixed" or v == "hardcore") then
-                state.froam_pool = v
-            end
-        end
-    end
-    f:close()
-    if not moduleFlags.powerups then state.froam_enabled = false end
-    if state.froam_enabled and (state.froam_seed or 0) == 0 then
-        state.froam_seed = os.time() % 2147483647
-    end
-end
-
-local function saveFunSettings()
-    local f = io.open(FUN_SETTINGS_FILE, "w")
-    if not f then return end
-    f:write(string.format(
-        "froam_enabled=%d\nfroam_seed=%d\nfroam_count=%d\nfroam_radius=%d\nfroam_respawn=%d\nfroam_interval=%d\nfroam_pool=%s\n",
-        state.froam_enabled and 1 or 0, state.froam_seed or 0, state.froam_count,
-        state.froam_radius, state.froam_respawn, state.froam_interval, state.froam_pool or "fun"))
-    f:close()
-end
-
-local function funPayload()
-    if not state.froam_enabled then return "off" end
-    return string.format("1|%s|%d|%d|%d|%d|%d|%d",
-        state.froam_pool or "fun", state.froam_seed or 0, state.froam_count,
-        state.froam_radius, state.froam_respawn, state.froam_interval, state.froam_rev or 0)
 end
 
 local function loadSettings()
@@ -1118,13 +1036,11 @@ local function loadSettings()
     if state.finish and state.finish_radius then
         state.finish.radius = state.finish_radius
     end
-    loadFunSettings()
     if not moduleFlags.powerups then
         state.powerups_enabled = false
         state.powerup_mode = "off"
         state.pending_powerup_mode = nil
         state.balance_enabled = false
-        state.froam_enabled = false
         state.taken_powerups = nil
     end
 end
@@ -1668,7 +1584,6 @@ function ke_onTelemetry(playerID, data)
     end
 end
 
-local broadcastFreeRoam
 local sendStandings
 -- Forward declarations: the actual implementations live next to the race
 -- launcher so they can reuse the participant/payload builders.
@@ -2806,7 +2721,7 @@ function ke_onPlayerJoin(playerID)
     end
     -- A player who joins during the countdown must not be silently ignored:
     -- put them on the grid with the next slot and the same car. During an
-    -- active race they are a spectator and keep free-roam spheres instead.
+    -- active race they are a spectator until the next start.
     if state.phase == "countdown" and addCountdownParticipant then
         addCountdownParticipant(playerID)
     elseif state.phase == "racing" then
@@ -2818,7 +2733,6 @@ function ke_onPlayerJoin(playerID)
     end
     -- Send the map voting options and the current map vote state (if any).
     mapVoteOnJoin(playerID)
-    if broadcastFreeRoam then broadcastFreeRoam(playerID) end
     writePlayersJson()
 end
 
@@ -2864,16 +2778,7 @@ local function sendSessionStatsToChat(targetPid)
 end
 
 
--- ================= HOT POTATO & 1v1 DUEL =================
-local potatoState = {
-    active = false,
-    holder_pid = nil,
-    holder_name = "",
-    pos = { x = 0, y = 0, z = 0 },
-    ends_at = 0,
-    last_tag_at = 0,
-}
-
+-- ================= 1v1 DUEL =================
 local duelInvites = {} -- [targetPid] = { from_pid=..., from_name=..., expires_at=... }
 local duelState = {
     active = false,
@@ -2884,123 +2789,6 @@ local duelState = {
     start_time = 0,
     car_name = "",
 }
-
-local function broadcastPotatoSync(announced)
-    if not potatoState.active then return end
-    local players = MP.GetPlayers() or {}
-    local tLeft = math.max(0, potatoState.ends_at - os.time())
-    local ann = announced and "1" or "0"
-    for pid, _ in pairs(players) do
-        local isMe = (pid == potatoState.holder_pid) and "1" or "0"
-        MP.TriggerClientEvent(pid, "ke_potato_sync", string.format("%s|%s|%.2f|%.2f|%.2f|%d|%s",
-            isMe, potatoState.holder_name, finiteNum(potatoState.pos.x) or 0,
-            finiteNum(potatoState.pos.y) or 0, finiteNum(potatoState.pos.z) or 0, tLeft, ann))
-    end
-end
-
-local function startPotato(durationSec)
-    if state.phase == "ready" and cancelPendingReady then
-        cancelPendingReady(T("Проверка готовности отменена: начинается Горячая картошка.", "Ready check cancelled: Hot Potato is starting."))
-    end
-    if state.phase == "intermission" then
-        MP.SendChatMessage(-1, T("[Картошка] Сейчас пауза перед финалом — дождитесь финала.", "[Potato] The final is about to start — wait for the final."))
-        return false
-    end
-    state.pending_start_race = nil
-    state.pending_random_race = nil
-    state.pending_finish_pick = nil
-    if closeProposal then closeProposal(nil, true) end
-    if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing" then
-        MP.SendChatMessage(-1, T("[Картошка] Сейчас идёт заезд — дождитесь финиша.", "[Potato] A race is running — wait for the finish."))
-        return false
-    end
-    if duelState.active then
-        MP.SendChatMessage(-1, T("[Картошка] Сейчас идёт дуэль — дождитесь финиша.", "[Potato] A duel is running — wait for the finish."))
-        return false
-    end
-    if potatoState.active then return false end
-    if raceEventBusy() then
-        MP.SendChatMessage(-1, T("[Картошка] Сейчас идёт другой ивент — дождитесь окончания.", "[Potato] Another event is running — wait for it to end."))
-        return false
-    end
-    state.countdown_selection = nil
-    local players = MP.GetPlayers()
-    if not players then return false end
-    local pids = {}
-    for pid, _ in pairs(players) do pids[#pids + 1] = pid end
-    if #pids < 2 then
-        MP.SendChatMessage(-1, T("[Картошка] Для Горячей картошки нужно минимум 2 игрока онлайн!", "[Potato] Hot Potato needs at least 2 players online!"))
-        return false
-    end
-    math.randomseed(os.time() + tickCounter * 17)
-    local chosenPid = pids[math.random(1, #pids)]
-    potatoState.active = true
-    state.potato_active = true
-    if broadcastFreeRoam then broadcastFreeRoam(-1) end
-    potatoState.holder_pid = chosenPid
-    potatoState.holder_name = players[chosenPid] or ("ID " .. tostring(chosenPid))
-    potatoState.pos = { x = 0, y = 0, z = 0 }
-    potatoState.ends_at = os.time() + (durationSec or 45)
-    potatoState.last_tag_at = os.time()
-
-    MP.SendChatMessage(-1, string.format(T("[Картошка] ГОРЯЧАЯ КАРТОШКА началась (%d сек)! Картошка у %s! Всех стягиваем в ~120м...", "[Potato] HOT POTATO started (%d sec)! The potato is with %s! Pulling everyone to ~120 m..."), durationSec or 45, potatoState.holder_name))
-    MP.TriggerClientEvent(chosenPid, "ke_potato_req_arena", "")
-    broadcastPotatoSync(true)
-    return true
-end
-
-local function stopPotato(reason)
-    if not potatoState.active then return end
-    potatoState.active = false
-    state.potato_active = false
-    if broadcastFreeRoam then broadcastFreeRoam(-1) end
-    potatoState.holder_pid = nil
-    MP.TriggerClientEvent(-1, "ke_potato_stop", reason or T("Горячая картошка завершена.", "Hot Potato is over."))
-    MP.SendChatMessage(-1, T("[Картошка] ", "[Potato] ") .. (reason or T("Игра завершена.", "Game over.")))
-end
-
-
-function ke_onPotatoArena(playerID, data)
-    if not potatoState.active or playerID ~= potatoState.holder_pid then return end
-    local ax, ay, az = tostring(data or ""):match("([^|]+)|([^|]+)|([^|]+)")
-    ax, ay, az = finiteNum(ax, -1e6, 1e6), finiteNum(ay, -1e6, 1e6), finiteNum(az, -1e6, 1e6)
-    if not ax or not ay or not az then return end
-    potatoState.pos = { x = ax, y = ay, z = az }
-    local players = MP.GetPlayers() or {}
-    local slot = 0
-    for pid, _ in pairs(players) do
-        if pid ~= potatoState.holder_pid then
-            MP.TriggerClientEvent(pid, "ke_potato_tp_near", string.format("%.2f|%.2f|%.2f|%d", ax, ay, az, slot))
-            slot = slot + 1
-        end
-    end
-    broadcastPotatoSync(false)
-end
-
-function ke_onPotatoPos(playerID, data)
-    if not potatoState.active or playerID ~= potatoState.holder_pid then return end
-    local x, y, z = tostring(data or ""):match("([^|]+)|([^|]+)|([^|]+)")
-    x, y, z = finiteNum(x, -1e6, 1e6), finiteNum(y, -1e6, 1e6), finiteNum(z, -1e6, 1e6)
-    if x and y and z then
-        potatoState.pos = { x = x, y = y, z = z }
-        broadcastPotatoSync(false)
-    end
-end
-
-function ke_onPotatoTag(playerID, data)
-    if not potatoState.active then return end
-    if playerID == potatoState.holder_pid then return end
-    if os.time() - (potatoState.last_tag_at or 0) < 2 then return end
-
-    local newName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-    local oldName = potatoState.holder_name
-    potatoState.holder_pid = playerID
-    potatoState.holder_name = newName
-    potatoState.last_tag_at = os.time()
-
-    MP.SendChatMessage(-1, string.format(T("[Картошка] %s передал Горячую картошку игроку %s!", "[Potato] %s passed the Hot Potato to %s!"), oldName, newName))
-    broadcastPotatoSync(true)
-end
 
 local function findPlayerByPartialName(query, excludePid)
     local q = tostring(query or ""):lower()
@@ -3024,7 +2812,6 @@ local function stopDuel(reason)
     duelState.race_deadline = nil
     duelState.p1 = nil
     duelState.p2 = nil
-    if broadcastFreeRoam then broadcastFreeRoam(-1) end
 end
 
 function ke_onDuelFinish(playerID, data)
@@ -3087,7 +2874,7 @@ end
 function raceEventBusy()
     return state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or state.phase == "intermission"
-        or duelState.active or potatoState.active or state.pending_drag ~= nil
+        or duelState.active or state.pending_drag ~= nil
 end
 
 -- Fresh participant record shared by the race launcher and countdown late
@@ -3219,22 +3006,11 @@ addCountdownParticipant = function(playerID)
     return true
 end
 
-broadcastFreeRoam = function(targetPid)
-    local phaseOk = state.phase == "idle" or state.phase == "finished"
-    local spectatorOk = targetPid and targetPid >= 0
-        and (state.phase == "countdown" or state.phase == "racing")
-        and not state.participants[targetPid]
-    local allowed = moduleFlags.powerups and state.froam_enabled and (phaseOk or spectatorOk)
-        and not duelState.active and not potatoState.active
-    MP.TriggerClientEvent(targetPid or -1, "ke_froam", allowed and funPayload() or "off")
-    writeFunStateJson()
-end
-
 local function startRollOnly()
     loadSettings()
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
-        or state.phase == "intermission" or duelState.active or potatoState.active then
-        broadcast(T("Сейчас идёт заезд/дуэль/картошка — дождитесь окончания.", "A race/duel/potato is running — wait for it to end."))
+        or state.phase == "intermission" or duelState.active then
+        broadcast(T("Сейчас идёт заезд/дуэль — дождитесь окончания.", "A race/duel is running — wait for it to end."))
         return false
     end
     local players = MP.GetPlayers()
@@ -3413,10 +3189,6 @@ startPendingReadyRace = function()
     state.race_next_slot = slotIdx
     prepareHeatFinalStage()
     logRaceStart()
-    broadcastFreeRoam(-1)
-    for pid in pairs(players) do
-        if not state.participants[pid] then broadcastFreeRoam(pid) end
-    end
     if pending.startInfo and pending.startInfo.dist then
         broadcast(string.format(T("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Стопор %d сек...", "Everyone teleported to the shared start (~%d m to the finish)! Car: %s. Hold %d sec..."),
             math.floor(pending.startInfo.dist), state.car_name, pending.cdSec))
@@ -3529,10 +3301,6 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     end
     if duelState.active then
         broadcast(T("Сейчас идёт дуэль 1x1 — заезд не запущен.", "A 1x1 duel is running — race not started."))
-        return false
-    end
-    if potatoState.active then
-        broadcast(T("Сейчас идёт Горячая картошка — заезд не запущен.", "Hot Potato is running — race not started."))
         return false
     end
     if not state.finish then
@@ -3672,7 +3440,6 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         broadcast(T("Заезд уже идёт — дождитесь финиша.", "A race is already running — wait for the finish."))
         return false
     end
-    if potatoState.active then stopPotato(T("Начинается заезд.", "The race is starting.")) end
     state.pending_finish_pick = nil
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
@@ -3821,7 +3588,7 @@ function ke_onSendStart(playerID, data)
     if not pr then return end
     if pr.asked_pid and playerID ~= pr.asked_pid then return end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
-        or state.phase == "intermission" or duelState.active or potatoState.active then
+        or state.phase == "intermission" or duelState.active then
         state.pending_start_race = nil
         MP.SendChatMessage(playerID, T("[Кунецка] Старт отменён: уже идёт другой ивент.", "[Kunetska] Start cancelled: another event is running."))
         return
@@ -4051,7 +3818,6 @@ local function finishHeatFinalEvent(reason, message)
     broadcast(message or T("Гонка завершена!", "The race is over!"))
     announceHeatFinalWinner()
     state.heat_final = nil
-    broadcastFreeRoam(-1)
     writeStateJson()
 end
 
@@ -4067,7 +3833,6 @@ local function abortHeatFinal(reason)
     state.heat_final = nil
     MP.TriggerClientEvent(-1, "ke_stop", reason or T("Финал отменён.", "The final is cancelled."))
     if type(reason) == "string" and reason ~= "" then broadcast(reason) end
-    broadcastFreeRoam(-1)
     writeStateJson()
 end
 
@@ -4128,7 +3893,6 @@ local function finishHeatStage(reason)
         announceHeatFinalWinner()
         state.heat_final = nil
         state.phase = "finished"
-        broadcastFreeRoam(-1)
         writeStateJson()
         return false
     end
@@ -4259,7 +4023,6 @@ local function stopRace(reason, reasonCode)
         stopDuel(reason or T("Заезд остановлен", "Race stopped"))
     end
     MP.TriggerClientEvent(-1, "ke_stop", reason or T("Заезд остановлен", "Race stopped"))
-    broadcastFreeRoam(-1)
     if wasActive then
         broadcast(reason or T("Заезд завершён.", "The race is finished."))
     end
@@ -4345,7 +4108,6 @@ local function checkAllFinished()
         abilityOffToParticipants()
         MP.TriggerClientEvent(-1, "ke_stop", T("Все финишировали!", "Everyone finished!"))
         broadcast(T("Все участники завершили заезд!", "All participants finished the race!"))
-        if broadcastFreeRoam then broadcastFreeRoam(-1) end
         writeStateJson()
     end
 end
@@ -4354,7 +4116,7 @@ end
 -- finishes and applies to classic races and derby alike: in derby, arriving
 -- at the finish is the only way to bank time points, so the remaining players
 -- need the same deadline to reach the finish. It is deliberately not used for
--- duels/potato, which have their own deadlines.
+-- duels, which have their own deadline.
 local FINISH_WARN_THRESHOLDS = { 60, 30, 10, 5 }
 
 -- Thresholds announced for the current timeout. Filtering per timeout avoids
@@ -4614,7 +4376,7 @@ end
 
 local function proposalCanStart()
     return (state.phase == "idle" or state.phase == "finished")
-        and not duelState.active and not potatoState.active
+        and not duelState.active
 end
 
 -- Clears the proposal and starts the global 60s cooldown. Silent when a race
@@ -4723,7 +4485,7 @@ function ke_propose_race(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Предложить заезд можно только между заездами.", "[Kunetska] You can propose a race only between races."))
         return
     end
-    if duelState.active or potatoState.active then
+    if duelState.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт другой ивент — предложение недоступно.", "[Kunetska] Another event is running — proposals are unavailable."))
         return
     end
@@ -4897,7 +4659,7 @@ end
 
 function mapVoteCanStart()
     return (state.phase == "idle" or state.phase == "finished")
-        and not duelState.active and not potatoState.active
+        and not duelState.active
         and not state.pending_start_race and not state.pending_random_race
         and not (state.proposal and state.proposal.active)
         and not state.map_vote_pending
@@ -5189,7 +4951,7 @@ function ke_propose_map(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Предложить смену карты можно только между заездами.", "[Kunetska] You can propose a map change only between races."))
         return
     end
-    if duelState.active or potatoState.active then
+    if duelState.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Сейчас идёт другой ивент — смена карты недоступна.", "[Kunetska] Another event is running — map change is unavailable."))
         return
     end
@@ -5292,7 +5054,7 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
     end
 
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
-        or duelState.active or potatoState.active then
+        or duelState.active then
         if targetPid and targetPid ~= -1 then
             MP.SendChatMessage(targetPid, T("[Кунецка] Сейчас идёт другой ивент — авто-режим не запущен.", "[Kunetska] Another event is running — auto mode not started."))
         end
@@ -6828,84 +6590,6 @@ end
 
 local lastCollisionPenaltyAt = 0
 
--- Free-roam targeted sabotage: a random online player other than the caster.
-local FREE_ROAM_TARGETS = {
-    target_overheat = { "overheat|12", "ПЕРЕГРЕВ", "OVERHEAT" },
-    target_fuel_leak = { "fuel_leak|15", "ПРОТЕЧКА БАКА", "FUEL LEAK" },
-    target_misfire = { "misfire|10", "ТРОИТ ДВИЖОК", "ENGINE MISFIRE" },
-    target_freeze = { "freeze|2.5", "СТОПОР", "FREEZE" },
-    target_jump = { "jump|1", "ПРЫЖОК 2-3М", "JUMP 2-3 M" },
-    target_trampoline = { "trampoline|1", "ТРАМПЛИН 25°", "TRAMPOLINE 25 DEG" },
-    target_break_panels = { "break_panels|1", "ОТВАЛ ПАНЕЛЕЙ", "PANELS FALL OFF" },
-    target_fire = { "fire|6", "ПОДЖОГ", "FIRE" },
-    target_flat_tire = { "flat_tire|1", "ПРОКОЛ КОЛЕСА", "FLAT TIRE" },
-    troll_boost = { "boost|1", "ВНЕЗАПНОЕ УСКОРЕНИЕ", "SUDDEN BOOST" },
-}
-
-function ke_onFreeRoamSabotage(playerID, data)
-    -- One free-roam prank per player per 2 s; refusals stay silent.
-    if not allowAt(playerID, "ke_froam_sabotage", 2) then return end
-    if not moduleFlags.powerups or not state.froam_enabled or duelState.active or potatoState.active then return end
-    local phaseOk = (state.phase == "idle" or state.phase == "finished")
-    -- Spectators keep the free-roam layer during a race and may use its
-    -- spheres. Racers themselves may not.
-    local spectator = (state.phase == "countdown" or state.phase == "racing")
-        and not state.participants[playerID]
-    if not (phaseOk or spectator) then
-        if state.participants[playerID] then
-            MP.SendChatMessage(playerID, T("[Кунецка] Во время заезда порча доступна только наблюдателям.", "[Kunetska] During a race only spectators can use sabotage."))
-        end
-        return
-    end
-    local kind = tostring(data or "")
-    local spec = FREE_ROAM_TARGETS[kind]
-    if not spec then return end
-    local players = MP.GetPlayers() or {}
-    local candidates = {}
-    for pid, name in pairs(players) do
-        -- Mid-race the free-roam layer belongs to spectators only, so never
-        -- hit an actual racer with it.
-        if pid ~= playerID and (phaseOk or not state.participants[pid]) then
-            candidates[#candidates + 1] = { pid = pid, name = name }
-        end
-    end
-    if #candidates == 0 then
-        MP.SendChatMessage(playerID, phaseOk
-            and T("[Кунецка] В свободном руме нет других игроков для порчи.", "[Kunetska] No other players in free roam to sabotage.")
-            or T("[Кунецка] Сейчас нет других наблюдателей для порчи.", "[Kunetska] No other spectators to sabotage right now."))
-        return
-    end
-    local target = candidates[math.random(1, #candidates)]
-    MP.TriggerClientEvent(target.pid, "ke_target_debuff", spec[1])
-    local casterName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-    broadcast(string.format(T("[ПРИКОЛ] %s подложил свинью %s: %s!", "[PRANK] %s sabotaged %s: %s!"),
-        casterName, target.name or T("сопернику", "a rival"), T(spec[2], spec[3])))
-end
-
--- Free-roam night/dynasty spheres share the server time sync with race
--- spheres, so the sky and track change for everyone. Only free roam (no race,
--- derby, duel, potato or pending launch) with free-roam spheres enabled may
--- request it; free-roam spheres grant no claim token, so the gate is the phase,
--- the module flags and a per-player throttle.
-function ke_onFreeRoamTime(playerID, data)
-    local kind = tostring(data or "")
-    if kind ~= "night" and kind ~= "dynasty" then return end
-    local players = MP.GetPlayers() or {}
-    if players[playerID] == nil then return end
-    if not moduleFlags.powerups or not state.froam_enabled then return end
-    if state.phase ~= "idle" and state.phase ~= "finished" then return end
-    if raceEventBusy() or state.pending_start_race or state.pending_random_race
-        or state.pending_finish_pick then
-        return
-    end
-    if not allowAt(playerID, "ke_froam_time", 10) then return end
-    if kind == "night" then
-        startNightEvent(math.random(20, 30))
-    else
-        startEveningEvent(22)
-    end
-end
-
 function ke_onPowerupClaim(playerID, data)
     if not powerupsAllowed() then return end
     if state.phase ~= "racing" then return end
@@ -7409,9 +7093,6 @@ function ke_onPlayerDisconnect(playerID)
     for pid, inv in pairs(duelInvites) do
         if inv.from_pid == playerID then duelInvites[pid] = nil end
     end
-    if potatoState.active and playerID == potatoState.holder_pid then
-        stopPotato(T("Держатель картошки вышел с сервера.", "The potato holder left the server."))
-    end
     if duelState.active and (playerID == duelState.p1 or playerID == duelState.p2) then
         stopDuel(T("Один из дуэлянтов вышел с сервера.", "One of the duelists left the server."))
     end
@@ -7831,12 +7512,6 @@ function ke_onChatMessage(playerID, playerName, message)
             end
         end
         return 1
-    elseif low == "/potato" or low == "/hunt" then
-        startPotato(45)
-        return 1
-    elseif low == "/stoppotato" then
-        stopPotato(T("Остановлено игроком ", "Stopped by player ") .. tostring(playerName))
-        return 1
     elseif low:match("^/duel%s+(.+)$") then
         if state.phase ~= "idle" and state.phase ~= "finished" then
             MP.SendChatMessage(playerID, T("[Дуэль] Сейчас идёт общий заезд!", "[Duel] A group race is running!"))
@@ -7844,10 +7519,6 @@ function ke_onChatMessage(playerID, playerName, message)
         end
         if duelState.active then
             MP.SendChatMessage(playerID, T("[Дуэль] На сервере уже идёт дуэль, подождите окончания.", "[Duel] A duel is already running, wait for it to end."))
-            return 1
-        end
-        if potatoState.active then
-            MP.SendChatMessage(playerID, T("[Дуэль] Сейчас идёт Горячая картошка, подождите окончания.", "[Duel] Hot Potato is running, wait for it to end."))
             return 1
         end
         local targetQ = msg:match("^/[Dd][Uu][Ee][Ll]%s+(.+)$")
@@ -7869,7 +7540,7 @@ function ke_onChatMessage(playerID, playerName, message)
         end
         duelInvites[playerID] = nil
         if state.phase == "ready" then cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting.")) end
-        if (state.phase ~= "idle" and state.phase ~= "finished") or duelState.active or potatoState.active then
+        if (state.phase ~= "idle" and state.phase ~= "finished") or duelState.active then
             MP.SendChatMessage(playerID, T("[Дуэль] Сейчас уже идёт другой заезд.", "[Duel] Another race is already running."))
             return 1
         end
@@ -7883,7 +7554,6 @@ function ke_onChatMessage(playerID, playerName, message)
         duelState.race_deadline = nil
         duelState.p1 = inv.from_pid
         duelState.p2 = playerID
-        if broadcastFreeRoam then broadcastFreeRoam(-1) end
         MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_finish", "")
         return 1
     elseif low == "/decline" then
@@ -8096,10 +7766,6 @@ local function processCommandLine(line)
                 break
             end
         end
-    elseif line == "START_POTATO" then
-        startPotato(45)
-    elseif line == "STOP_POTATO" then
-        stopPotato(T("Остановлено из дашборда.", "Stopped from the dashboard."))
     elseif line == "RESET_STATS" then
         sessionStats = {}
         eventFeed = {}
@@ -8212,32 +7878,6 @@ local function processCommandLine(line)
             state.repair_mode = rm
             state.allow_repair = (rm == "allow")
             if rm == "checkpoint" then state.checkpoints_enabled = true end
-        end
-    elseif line:match("^SET_FROAM|") then
-        local parts = {}
-        for t in (line .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = t end
-        state.froam_enabled = moduleFlags.powerups and (parts[2] == "1") or false
-        state.froam_count = math.max(1, math.min(40, tonumber(parts[3]) or state.froam_count))
-        state.froam_radius = math.max(100, math.min(5000, tonumber(parts[4]) or state.froam_radius))
-        state.froam_respawn = math.max(5, math.min(300, tonumber(parts[5]) or state.froam_respawn))
-        state.froam_interval = math.max(5, math.min(300, tonumber(parts[6]) or state.froam_interval))
-        local pool = parts[7]
-        if pool == "fun" or pool == "arcade" or pool == "mixed" or pool == "hardcore" then
-            state.froam_pool = pool
-        end
-        state.froam_seed = tonumber(parts[8]) or (os.time() % 2147483647)
-        state.froam_rev = (state.froam_rev or 0) + 1
-        if moduleFlags.powerups then saveFunSettings() end
-        writeFunStateJson()
-        broadcastFreeRoam(-1)
-        broadcast(T("Приколы: автосферы ", "Pranks: auto spheres ") .. (state.froam_enabled and T("включены", "on") or T("выключены", "off")) .. ".")
-    elseif line:match("^FUN_ACTION|") then
-        local action = line:match("^FUN_ACTION|([%w_]+)")
-        if moduleFlags.powerups and (state.phase == "idle" or state.phase == "finished")
-            and not duelState.active and not potatoState.active
-            and (action == "confetti_all" or action == "disco_all" or action == "jump_all") then
-            MP.TriggerClientEvent(-1, "ke_fun_action", action)
-            broadcast(T("Прикол из дашборда: ", "Prank from the dashboard: ") .. tostring(action) .. "!")
         end
     elseif line:match("^START_AUTO") then
         local parts = {}
@@ -8523,7 +8163,6 @@ function ke_onTick(playerID)
     tickNightTrackBroadcast()
     tickEveningEvent()
     tickEveningTrackBroadcast()
-    if moduleFlags.powerups and tickCounter % 4 == 0 then writeFunStateJson() end
     if tickCounter % 4 == 0 then writePlayersJson() end
     -- Crash/radar events only mark the stats dirty; the 5 s write also flushes
     -- the session stats that telemetry updates quietly.
@@ -8549,20 +8188,6 @@ function ke_onTick(playerID)
         os.remove(processingFile)
     end
 
-
-    if potatoState.active then
-        if os.time() >= potatoState.ends_at then
-            local loserPid = potatoState.holder_pid
-            local loserName = potatoState.holder_name
-            potatoState.active = false
-            potatoState.holder_pid = nil
-            MP.TriggerClientEvent(loserPid, "ke_potato_boom", T("Время вышло! Картошка взорвалась!", "Time is up! The potato exploded!"))
-            MP.TriggerClientEvent(-1, "ke_potato_stop", "")
-            MP.SendChatMessage(-1, T("[Картошка] БУМ! Горячая картошка взорвалась у ", "[Potato] BOOM! The Hot Potato exploded on ") .. tostring(loserName) .. "!")
-            state.potato_active = false
-            if broadcastFreeRoam then broadcastFreeRoam(-1) end
-        end
-    end
 
     if duelState.active and duelState.phase == "picking" and duelState.picking_deadline
         and os.time() > duelState.picking_deadline then
@@ -8870,14 +8495,9 @@ function ke_onInit()
     if moduleFlags.powerups then
         MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
         MP.RegisterEvent("ke_powerup", "ke_onPowerup")
-        MP.RegisterEvent("ke_froam_sabotage", "ke_onFreeRoamSabotage")
-        MP.RegisterEvent("ke_froam_time", "ke_onFreeRoamTime")
         MP.RegisterEvent("ke_debuff_hit", "ke_onDebuffHit")
     end
     MP.RegisterEvent("ke_dnf", "ke_onDnf")
-    MP.RegisterEvent("ke_potato_pos", "ke_onPotatoPos")
-    MP.RegisterEvent("ke_potato_arena", "ke_onPotatoArena")
-    MP.RegisterEvent("ke_potato_tag", "ke_onPotatoTag")
     MP.RegisterEvent("ke_duel_finish", "ke_onDuelFinish")
     MP.RegisterEvent("ke_add_radar_pos", "ke_onAddRadarPos")
     MP.RegisterEvent("ke_radar_hit", "ke_onRadarHit")
@@ -8914,7 +8534,6 @@ MP.RegisterEvent("ke_bot_finished", "ke_onBotFinished")
     MP.CreateEventTimer("ke_tick", 500)
     broadcastTime(-1)
     writeStateJson()
-    writeFunStateJson()
     writePlayersJson()
     print("[KunetskaEvents] Server plugin initialized!")
 end

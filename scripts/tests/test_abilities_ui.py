@@ -59,7 +59,7 @@ class AbilityLuaStaticTests(unittest.TestCase):
 
     def test_extension_uses_server_contract(self):
         start = self.lua.index('CLASS ABILITIES (race)')
-        end = self.lua.index('function freeRoam.update(dt)', start)
+        end = self.lua.index('-- Hardcore random debuffs are awarded by distance', start)
         block = self.lua[start:end]
         for marker in (
             'TriggerServerEvent("ke_use_ability", tostring(n))',
@@ -134,9 +134,9 @@ class AbilityLuaStaticTests(unittest.TestCase):
         update = self.lua[update_start:update_end]
         self.assertIn('updatePowerups(dt)', update)
         self.assertIn('maybeApplyDistanceDebuff()', update)
-        # Free-roam "fun" orbs stay as they are.
-        self.assertIn('function freeRoam.update(dt)', self.lua)
-        self.assertIn('applyPowerup({ type = s.type, froam = true })', self.lua)
+        # Free-roam orbs are removed; race powerups stay race-only.
+        self.assertNotIn('freeRoam', self.lua)
+        self.assertNotIn('ke_froam', self.lua)
 
     def test_pickups_draw_pictograms_not_spheres(self):
         self.assertNotIn('debugDrawer:drawSphere(pu.pos', self.lua)
@@ -148,7 +148,7 @@ class AbilityLuaStaticTests(unittest.TestCase):
                       'question', 'up'):
             with self.subTest(glyph=glyph):
                 self.assertIn(f'    {glyph} = {{', self.lua)
-        self.assertEqual(2, self.lua.count('M._drawPickupGlyph(pu, meta, vp, colors)'))
+        self.assertEqual(1, self.lua.count('M._drawPickupGlyph(pu, meta, vp, colors)'))
         self.assertIn('pickupPlaque = ColorF(', self.lua)
         self.assertIn('debugDrawer:drawCylinder(', self.lua)
 

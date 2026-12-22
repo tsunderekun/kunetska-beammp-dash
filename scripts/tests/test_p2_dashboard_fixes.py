@@ -71,7 +71,7 @@ class ReadyPhaseUiTests(unittest.TestCase):
             self.assertIn(marker, status_body)
 
         events_start = self.script.index('async function fetchEventsStatus()')
-        events_end = self.script.index('function applyFunConfigToForm', events_start)
+        events_end = self.script.index('setInterval(', events_start)
         events_body = self.script[events_start:events_end]
         for marker in ("phase === 'ready'", 'st.ready_deadline', 'st.ready_count', 'st.ready_total', 'd.server_time'):
             self.assertIn(marker, events_body)

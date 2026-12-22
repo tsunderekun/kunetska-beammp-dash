@@ -12,7 +12,7 @@ There is one start button. Before launching, the server checks online players an
 
 Optionally you can enable ready-check: after the lineup is chosen and the start is pressed, players confirm readiness in the HUD. After 30 seconds those who are not ready are dropped; if fewer than two are ready, the race is cancelled. It is off by default.
 
-You can select participants with checkboxes in the dashboard. The checked players get a car and count in the standings. The rest stay in free roam, and their spheres do not disappear.
+You can select participants with checkboxes in the dashboard. The checked players get a car and count in the standings. The rest stay in free roam.
 
 The dashboard has ready-made race config cards: "Standard", "Friendly", "Hardcore", "Rally", "Drag", "Heat + final", "Abilities" and "Custom rules". A card applies a bundle of parameters at once (format, spheres, repair, resets, cuts, Ctrl-drag, collisions, checkpoints, DNF, readiness, countdown and finish) without changing the car pool, language or winter settings. "Custom rules" reveals the fine tuning of every parameter.
 
@@ -81,7 +81,7 @@ In abilities mode each car has 3–5 active abilities with their own server-chec
 
 Abilities are available only during a race/derby (not drag) when the `powerups` module is on and "Vehicle abilities (class-based)" is selected; the server validates class, slot, phase, cooldowns and target shield, tracks per-player cooldowns and sends the roster/state to the HUD. Activate by clicking the HUD icon or with `Alt+1…Alt+5` (`Kunetska Ability 1..5` actions, rebindable in controls). The panel sits at the bottom between chat and the speedometer and shows the icon, hotkey and remaining cooldown seconds.
 
-Pickups on the road (race modes and free roam) are drawn as pictograms: a round dark plaque with a coloured neon symbol of the effect and a ground pad. The old translucent spheres are no longer drawn. Free-roam "Pranks" remain a separate mechanic.
+Pickups on the road in race modes are drawn as pictograms: a round dark plaque with a coloured neon symbol of the effect and a ground pad. The old translucent spheres are no longer drawn.
 
 Dashboard filters:
 
@@ -220,25 +220,11 @@ In a race the night sphere spawns in hardcore, mixed and "???". Through the serv
 
 In a race the "Dynasty" sphere spawns in arcade, mixed and "???". It turns on evening (18:30) for 22 seconds and, if the local `ke_dynasty` track is installed, plays the `0:54–1:16` segment of "VILLIAN, madk1d — ДИНАСТИЯ". After it ends the time returns. With the `time` module off, the effect does not run.
 
-In free roam "Night" and "Dynasty" also go through the server time sync: the client sends `ke_froam_time` (`night` or `dynasty`), the server starts night for 20–30 seconds or evening for 22 seconds and syncs the track for every player. The event is accepted only in free roam (not during a race, derby, duel, potato or intermission), with free-roam spheres enabled and with a per-player throttle. With the `time` module off, the effect does not run.
-
-### Jokes in free roam
-
-The "Jokes" tab enables auto-spheres in free roam. You configure the interval, radius, count and respawn, the pool "Jokes / Arcade / Mixed / Hardcore", and quick actions "Confetti for all", "Disco for all" and "Toss everyone".
-
-Spheres are local to each player. They appear within up to 350 m along roads, disappear at the race start and return after the finish. The "Jokes" pool includes "Dynasty" and "Night", the "Arcade" pool includes "Dynasty". In free roam "Night" and "Dynasty" change the sky and time for everyone through the server time sync and launch the track; with the `time` module off, the effect does not run.
-
-Spheres do not disappear before pickup. The interval only returns already collected spheres and does not erase standing ones. In hardcore there is targeted sabotage against a random player, and the shield blocks it.
-
-## Mini-games
-
-### Hot potato
-
-A round lasts 45 seconds. If a player moves more than 150 m away from the holder, they are returned to the arena: a penalty teleport and a freeze.
+## Duels and votes
 
 ### Duels
 
-A 1×1 duel is started with `/duel Nick`, including after a completed race. A race, a duel and potato do not run at the same time. If the client does not answer the finish choice within 8 seconds, the duel is cancelled.
+A 1×1 duel is started with `/duel Nick`, including after a completed race. A race and a duel do not run at the same time. If the client does not answer the finish choice within 8 seconds, the duel is cancelled.
 
 ### Race proposal
 
@@ -248,13 +234,13 @@ The vote runs 20 seconds. The threshold is a majority of online players, but not
 
 Drag and rally pick their own road: drag finds a straight with runoff, rally picks the surface and a stage. For sprint, derby, ring and heat the server requests a random finish; a ring starts at the finish line. The random finish (`/randomfinish`, race proposal) is chosen on the road graph on a straight section: POI labels such as a house or a yard are ignored, while junctions, dead ends and short curved driveways lose to a long straight. If no suitable road is found, the race is cancelled with a chat message.
 
-No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race, duel or potato the proposal is rejected.
+No admin is needed. The server keeps a 60 second cooldown after the proposal closes and a 10 second limit on attempts from one player. During a race or duel the proposal is rejected.
 
 ### Map change vote
 
 In the lobby, next to "Propose race", the "Map" button opens the list of available maps (stock plus enabled mod maps, current one marked) and sends `ke_propose_map` to the server. The server reads the list from `runtime/map_options.txt`, which the dashboard keeps up to date.
 
-The vote runs 30 seconds and passes only with 100% agreement of all online players: everyone must press "Yes"; any "No" or missing vote is not enough. A vote can be changed, and the proposer votes like everyone else. On success the server writes `runtime/map_request.json`, the dashboard schedules the map change with a 30-second restart (clearing the saved finish), and players get a chat message. Cooldown is 60 seconds and the per-player attempt limit is 10 seconds; during a race, duel, potato or another vote the proposal is rejected.
+The vote runs 30 seconds and passes only with 100% agreement of all online players: everyone must press "Yes"; any "No" or missing vote is not enough. A vote can be changed, and the proposer votes like everyone else. On success the server writes `runtime/map_request.json`, the dashboard schedules the map change with a 30-second restart (clearing the saved finish), and players get a chat message. Cooldown is 60 seconds and the per-player attempt limit is 10 seconds; during a race, duel or another vote the proposal is rejected.
 
 ## See also
 

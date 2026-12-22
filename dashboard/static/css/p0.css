@@ -1308,7 +1308,6 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
 .telemetry-stat-row { display: grid; grid-template-columns: minmax(120px, 1fr) repeat(3, minmax(0, 1fr)); gap: 8px 14px; padding: 8px 10px; background: var(--card-inner); }
 .telemetry-stat-row > * { min-width: 0; overflow-wrap: anywhere; }
 .telemetry-stat-row span { color: var(--text-muted); font-size: 12px; }
-#pane-fun .ev-field { max-width: 460px; gap: 12px; }
 @media (max-width: 900px) {
   #pane-time > .card { display: grid; grid-template-columns: minmax(0, 1fr); }
   #pane-time .card-title { order: 0; }

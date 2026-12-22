@@ -1143,8 +1143,6 @@ html[data-theme="liquid-glass"] .ev-fieldset,
 html[data-theme="liquid-glass"] .ev-pool-filters,
 html[data-theme="liquid-glass"] .ev-preset-card,
 html[data-theme="liquid-glass"] .ev-rule,
-html[data-theme="liquid-glass"] .fun-stat,
-html[data-theme="liquid-glass"] .fun-action-card,
 html[data-theme="liquid-glass"] .filter-tabs,
 html[data-theme="liquid-glass"] .bulk-actions-bar,
 html[data-theme="liquid-glass"] .tools-strip,
@@ -2705,7 +2703,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   border-radius: var(--radius-panel);
 }
 :where(.time-preset-card, .time-control-block, .ev-info-card, .ev-fieldset, .ev-rule, .ev-secondary,
-  .ev-preset-card, .fun-stat, .fun-action-card, .p0-kpi, .p0-card-fact, .p0-card-note,
+  .ev-preset-card, .p0-kpi, .p0-card-fact, .p0-card-note,
   .p0-participant-row, .p0-user-row, .p0-warn, .race-preset-card, .p0-calendar-card,
   .p0-calendar-date, .p0-calendar-error, .filter-tabs, .chat-item, .sidebar-toggle-btn,
   .mobile-menu-btn, .p0-bulk, .p0-modules-presets, .ev-mods-language, .telemetry-stat-row,

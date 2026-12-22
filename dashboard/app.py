@@ -2236,39 +2236,6 @@ def _status_race_snapshot():
     return snapshot
 
 
-def _status_fun_snapshot(online=False):
-    """Compact free-roam/fun summary for the global status poll and nav badge."""
-    snapshot = {'enabled': False, 'active': False, 'free_roam': False, 'spheres': 0, 'spectators': 0}
-    try:
-        cfg = load_fun_config()
-        state = _read_fun_state()
-    except Exception:
-        return snapshot
-    if not isinstance(state, dict):
-        state = {}
-    enabled = _as_bool(state.get('enabled'), _as_bool(cfg.get('enabled'), False))
-    spectators = _fun_spectators(state)
-    phase = 'idle'
-    try:
-        phase = _read_events_state().get('phase') or 'idle'
-    except Exception:
-        phase = 'idle'
-    free_roam = bool(online and phase in ('idle', 'finished'))
-    spectators_active = bool(online and spectators > 0
-                             and phase in ('countdown', 'racing'))
-    # `active` means the fun layer is running somewhere on the server: either
-    # whole-server free roam or the spectator layer during a race.
-    active = bool(enabled and (free_roam or spectators_active))
-    if isinstance(state.get('active'), bool):
-        active = bool(active and state.get('active'))
-    snapshot['enabled'] = enabled
-    snapshot['free_roam'] = free_roam
-    snapshot['active'] = active
-    snapshot['spectators'] = spectators if online else 0
-    snapshot['spheres'] = _safe_int(state.get('spheres'), 0, 0, 9999) if active else 0
-    return snapshot
-
-
 def _feature_availability():
     """Which event features are available."""
     events_server = os.path.isfile(os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua'))
@@ -2329,7 +2296,6 @@ def api_status():
         'active_server_mods': active_server_mods,
         'disabled_server_mods': disabled_server_mods,
         'race': _status_race_snapshot(),
-        'fun': _status_fun_snapshot(proc['running']),
         'features': _feature_availability(),
         'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'updated_at_ts': int(time.time()),
@@ -3944,10 +3910,6 @@ EVENTS_STATE_PATH = _events_runtime_path('state.json', 'events_state.json')
 EVENTS_CMD_PATH = _events_runtime_path('cmd.txt', 'events_cmd.txt')
 EVENTS_PLAYERS_PATH = _events_runtime_path('players.json', 'players.json')
 EVENTS_NDJSON = os.environ.get('KUNETSKA_EVENTS_NDJSON', _events_runtime_path('events.ndjson', 'events.ndjson'))
-FUN_CONFIG_PATH = os.path.join(EVENTS_DIR, 'fun_config.json')
-FUN_SETTINGS_PATH = os.path.join(EVENTS_DIR, 'fun_settings.txt')
-FUN_STATE_PATH = _events_runtime_path('fun_state.json', 'fun_state.json')
-FUN_DEFAULTS = {'enabled': False, 'count': 12, 'radius': 1000, 'respawn': 25, 'interval': 30, 'pool': 'fun'}
 os.makedirs(EVENTS_DIR, exist_ok=True)
 
 # Vehicle classes used by the pool filter.  The keys are persisted in
@@ -5683,87 +5645,6 @@ def _sync_events_winter_settings():
                 'winter_tires', '1' if active else '0')
     return synced
 
-def _sanitize_fun_config(data):
-    if not isinstance(data, dict):
-        data = {}
-
-    def _int(name, default, lo, hi):
-        try:
-            value = int(data.get(name, default))
-        except (TypeError, ValueError, OverflowError):
-            value = default
-        return max(lo, min(hi, value))
-
-    pool = data.get('pool', 'fun')
-    if pool not in ('fun', 'arcade', 'mixed', 'hardcore'):
-        pool = 'fun'
-    return {
-        'enabled': _as_bool(data.get('enabled'), False),
-        'count': _int('count', 12, 1, 40),
-        'radius': _int('radius', 1000, 100, 5000),
-        'respawn': _int('respawn', 25, 5, 300),
-        'interval': _int('interval', 30, 5, 300),
-        'pool': pool,
-    }
-
-
-def load_fun_config():
-    cfg = dict(FUN_DEFAULTS)
-    try:
-        if os.path.exists(FUN_CONFIG_PATH):
-            with open(FUN_CONFIG_PATH, 'r', encoding='utf-8') as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                cfg.update(raw)
-    except Exception:
-        pass
-    return _sanitize_fun_config(cfg)
-
-
-def write_fun_settings_file(cfg):
-    lines = [
-        f"froam_enabled={'1' if cfg.get('enabled') else '0'}",
-        f"froam_count={cfg.get('count', 12)}",
-        f"froam_radius={cfg.get('radius', 1000)}",
-        f"froam_respawn={cfg.get('respawn', 25)}",
-        f"froam_interval={cfg.get('interval', 30)}",
-        f"froam_pool={cfg.get('pool', 'fun')}",
-    ]
-    _atomic_write_text(FUN_SETTINGS_PATH, '\n'.join(lines) + '\n')
-
-
-def _read_fun_state():
-    if not os.path.exists(FUN_STATE_PATH):
-        return {}
-    try:
-        with open(FUN_STATE_PATH, 'r', encoding='utf-8') as f:
-            state = json.load(f)
-        return state if isinstance(state, dict) else {}
-    except Exception:
-        return {}
-
-
-def _fun_spectators(fun_state):
-    """Optional spectator count published by newer KunetskaEvents builds.
-
-    Current servers do not write it yet, so a missing/invalid value degrades
-    to 0 instead of breaking the free-roam panel.
-    """
-    if not isinstance(fun_state, dict):
-        return 0
-    for key in ('spectators', 'spectator_count'):
-        value = fun_state.get(key)
-        if isinstance(value, bool):
-            continue
-        try:
-            count = int(value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if 0 <= count <= 9999:
-            return count
-    return 0
-
-
 def _pool_class_mask(cfg):
     raw = cfg.get('vehicle_classes')
     if raw is None:
@@ -6886,12 +6767,6 @@ def api_events_action():
     if action == 'bot_stop':
         return _queue_events_command("BOT_STOP")
 
-    if action == 'start_potato':
-        return _queue_events_command("START_POTATO")
-
-    if action == 'stop_potato':
-        return _queue_events_command("STOP_POTATO")
-
     if action == 'dnf_player':
         pid = _int_action_param(data, 'pid', -1)
         if pid is None or pid < 0:
@@ -6948,106 +6823,6 @@ def api_telemetry_action():
         send_events_cmd("RESET_STATS")
         return jsonify({'success': True})
     return jsonify({'error': 'Unknown action'}), 400
-
-@app.route('/api/fun/config', methods=['GET'])
-def api_fun_config():
-    return jsonify({'config': load_fun_config()})
-
-
-@app.route('/api/fun/config', methods=['POST'])
-def api_fun_config_save():
-    data, error = _request_json_dict()
-    if error:
-        return error
-    cfg = _sanitize_fun_config(data)
-    seed = int(time.time())
-    try:
-        _atomic_write_json(FUN_CONFIG_PATH, cfg)
-        write_fun_settings_file(cfg)
-        send_events_cmd(
-            f"SET_FROAM|{'1' if cfg['enabled'] else '0'}|{cfg['count']}|{cfg['radius']}|"
-            f"{cfg['respawn']}|{cfg['interval']}|{cfg['pool']}|{seed}"
-        )
-    except Exception:
-        app.logger.exception('Failed to save fun config')
-        return jsonify({'success': False, 'error': 'Failed to save fun config'}), 500
-    return jsonify({'success': True, 'queued': True, 'config': cfg})
-
-
-@app.route('/api/fun/status')
-def api_fun_status():
-    cfg = load_fun_config()
-    events_state = _read_events_state()
-    fun_state = _read_fun_state()
-    # The server's state file is the freshest source once it has written one.
-    effective = dict(cfg)
-    for key in ('enabled', 'count', 'radius', 'respawn', 'interval', 'pool'):
-        if key in fun_state:
-            effective[key] = fun_state[key]
-    effective = _sanitize_fun_config(effective)
-    phase = events_state.get('phase')
-    if not isinstance(phase, str) or not phase:
-        phase = 'idle'
-    online = False
-    try:
-        online = bool(get_server_process().get('running'))
-    except Exception:
-        online = False
-    server_active = fun_state.get('active')
-    spectators = _fun_spectators(fun_state)
-    # Free roam is the idle/finished state.  A newer server can also keep
-    # non-participants in free roam during a race; expose that separately as
-    # "spectators" instead of claiming the whole server is in free roam.
-    free_roam = bool(online and (phase == 'idle' or phase == 'finished')
-                     and server_active is not False)
-    spectators_active = bool(online and spectators > 0
-                             and phase in ('countdown', 'racing'))
-    # The fun layer can be active for spectators mid-race; `free_roam` stays
-    # false there so the UI can label it correctly.
-    active = bool(effective['enabled'] and (free_roam or spectators_active))
-    if server_active is not None:
-        active = bool(active and server_active)
-    spheres = 0
-    if active:
-        try:
-            spheres = int(fun_state.get('spheres') or 0)
-        except (TypeError, ValueError):
-            spheres = 0
-    updated = fun_state.get('updated')
-    server_updated = ''
-    if isinstance(updated, (int, float)) and updated > 0:
-        server_updated = time.strftime('%H:%M:%S', time.localtime(updated))
-    return jsonify({
-        'online': online,
-        'phase': phase,
-        'free_roam': free_roam,
-        'spectators': spectators,
-        'spectators_active': spectators_active,
-        'config': cfg,
-        'effective': effective,
-        'active': active,
-        'spheres_active': spheres,
-        'server_state': fun_state,
-        'server_updated': server_updated,
-    })
-
-
-@app.route('/api/fun/action', methods=['POST'])
-def api_fun_action():
-    data, error = _request_json_dict()
-    if error:
-        return error
-    action = data.get('action', '')
-    allowed = {'confetti_all', 'disco_all', 'jump_all'}
-    if action not in allowed:
-        return jsonify({'success': False, 'error': 'Unknown fun action'}), 400
-    try:
-        send_events_cmd(f"FUN_ACTION|{action}")
-    except Exception:
-        app.logger.exception('Failed to queue fun action')
-        return jsonify({'success': False, 'error': 'Failed to queue action'}), 500
-    return jsonify({'success': True, 'queued': True, 'action': action})
-
 
 # Race presets reuse the normal pool save route. Calling it inside a short
 # request context keeps validation, persistence, and command dispatch in one

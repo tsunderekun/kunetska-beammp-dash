@@ -1,5 +1,5 @@
 -- P2-Server regression harness: DNF vs DQ results, random finish picker
--- retry, picker payload validation, bot owner disconnect, hot potato during
+-- retry, picker payload validation, bot owner disconnect, removed potato commands during
 -- heat_final intermission, auth roles/identifiers, countdown selection lock.
 -- Run from a temporary directory with Resources/Server/KunetskaEvents/
 -- {main.lua,admins.txt,finish_point.txt,active_pool.txt,settings.txt} and a
@@ -497,7 +497,7 @@ report("bot_new_start_and_stop_still_work", newBotOk and stoppedOk,
   string.format("new=%s stopped=%s state=%s", tostring(newBotOk), tostring(stoppedOk), state_text()))
 
 -- ---------------------------------------------------------------------------
--- 5. /potato and START_POTATO are blocked during heat_final intermission.
+-- 5. Removed hot-potato commands are no-ops during heat_final intermission.
 -- ---------------------------------------------------------------------------
 prepare_race({ 0, 1, 2, 3 }, { format = "heat_final" })
 ke_onChatMessage(0, "Player0", "/race")
@@ -510,18 +510,22 @@ arrive(3, 1)
 local intermissionOk = state_phase() == "intermission"
 reset_logs()
 ke_onChatMessage(0, "Player0", "/potato")
-local chatBlocked = chat_contains("пауза")
-local noPotatoEvents = event_count("ke_potato_sync") == 0
+ke_onChatMessage(0, "Player0", "/hunt")
+ke_onChatMessage(0, "Player0", "/stoppotato")
+local commandsIgnored = not chat_contains("Картошка")
+  and not chat_contains("Картош")
+  and event_count("ke_potato_sync") == 0
   and event_count("ke_potato_req_arena") == 0
 send_cmd("START_POTATO")
-local dashboardBlocked = event_count("ke_potato_sync") == 0
+send_cmd("STOP_POTATO")
+local dashboardIgnored = event_count("ke_potato_sync") == 0
   and event_count("ke_potato_req_arena") == 0
-report("potato_blocked_in_heat_intermission",
-  heatStarted and intermissionOk and chatBlocked and noPotatoEvents
-    and dashboardBlocked and state_phase() == "intermission",
-  string.format("heat=%s inter=%s chat=%s noEv=%s dash=%s phase=%s",
-    tostring(heatStarted), tostring(intermissionOk), tostring(chatBlocked),
-    tostring(noPotatoEvents), tostring(dashboardBlocked), state_phase()))
+report("potato_commands_removed_noop_in_heat_intermission",
+  heatStarted and intermissionOk and commandsIgnored and dashboardIgnored
+    and state_phase() == "intermission",
+  string.format("heat=%s inter=%s chat=%s dash=%s phase=%s",
+    tostring(heatStarted), tostring(intermissionOk), tostring(commandsIgnored),
+    tostring(dashboardIgnored), state_phase()))
 
 reset_logs()
 run_ticks(10)
@@ -529,7 +533,7 @@ local finalOkay = (state_phase() == "countdown" or state_phase() == "racing")
   and participant_count() == 2
   and not has_participant(2) and not has_participant(3)
   and event_count("ke_potato_sync") == 0
-report("heat_final_still_starts_after_blocked_potato", finalOkay,
+report("heat_final_still_starts_after_removed_potato_commands", finalOkay,
   string.format("phase=%s participants=%d potato=%d", state_phase(), participant_count(),
     event_count("ke_potato_sync")))
 stop_race()

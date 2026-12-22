@@ -156,8 +156,6 @@ local derbyMode = false
 local pendingTeleport = nil
 local teleportTimer = 0
 local teleportElapsed = 0
-local pendingPotatoTp = nil
-local potatoOutCooldown = 0
 
 local collisionMode = "off" -- off | penalty | disq
 local raceGoTime = 0
@@ -870,143 +868,6 @@ local PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
 local POWERUP_LABEL_RADIUS = 250
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
-
--- ================= FREE-ROAM FUN SPHERES =================
--- Local per-player bubbles of harmless orbs. The server only broadcasts the
--- on/off config and a seed; race powerups live in a separate table.
-local freeRoam = {
-    enabled = false,
-    seed = 0,
-    rev = 0,
-    count = 12,
-    radius = 1000,
-    respawn = 25,
-    refreshEvery = 30,
-    pickupRadius = 3.0,
-    elapsed = 0,
-    refreshAt = 0,
-    pickupCooldown = 0,
-    spheres = {},
-    anchors = {},
-    origin = nil,
-    playerSalt = 0,
-    pool = "fun",
-    pickups = { "boost", "refuel", "jump", "trampoline", "dynasty", "night" },
-    arcade = { "boost", "shield", "refuel", "dynasty" },
-    hardcore = {
-        "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze",
-        "target_jump", "target_trampoline", "target_break_panels", "target_fire",
-        "target_flat_tire", "troll_boost",
-    },
-}
-
-function freeRoam.isPickup(kind)
-    for _, list in ipairs({ freeRoam.pickups, freeRoam.arcade, freeRoam.hardcore }) do
-        for _, v in ipairs(list) do
-            if v == kind then return true end
-        end
-    end
-    return false
-end
-
-function freeRoam.pickType()
-    local key = freeRoam.pool
-    local list = freeRoam.pickups
-    if key == "arcade" then
-        list = freeRoam.arcade
-    elseif key == "hardcore" then
-        list = freeRoam.hardcore
-    elseif key == "mixed" then
-        key = (math.random(1, 2) == 1) and "arcade" or "hardcore"
-        list = (key == "arcade") and freeRoam.arcade or freeRoam.hardcore
-    else
-        key = "fun"
-    end
-    -- Draw without replacement per pool, so the same joke does not repeat
-    -- until the whole pool has been seen.
-    local bags = M._froamBags
-    if not bags then
-        bags = {}
-        M._froamBags = bags
-    end
-    local bag = bags[key]
-    if not bag or #bag == 0 then
-        bag = {}
-        for i = 1, #list do bag[i] = list[i] end
-        for i = #bag, 2, -1 do
-            local j = math.random(1, i)
-            bag[i], bag[j] = bag[j], bag[i]
-        end
-        bags[key] = bag
-    end
-    return table.remove(bag, 1)
-end
-
-function freeRoam.rand(state, max)
-    state = (state * 1103515245 + 12345) % 2147483648
-    return state, (state % max) + 1
-end
-
-function freeRoam.clear(keepBags)
-    freeRoam.spheres = {}
-    freeRoam.anchors = {}
-    freeRoam.origin = nil
-    freeRoam.refreshAt = 0
-    freeRoam.pickupCooldown = 0
-    -- A new config/seed (or leaving free roam) gets a fresh no-repeat bag, so
-    -- the next build really changes types instead of continuing the old draw.
-    -- Respawns/rebuilds pass keepBags so a session never resets the sequence.
-    if not keepBags then
-        M._froamBags = nil
-    end
-    activeDebuffs = {}
-end
-
-function freeRoam.regenerate(force)
-    if not freeRoam.enabled then return end
-    local veh = be and be:getPlayerVehicle(0)
-    local vp = veh and veh:getPosition()
-    if not vp then return end
-    -- Churn threshold: never rebuild just because the player crossed 0.8 r on
-    -- a tiny radius; the spawn ring itself is capped at 350 m, so small radii
-    -- would otherwise rebuild every few hundred metres.
-    local reach = math.max(freeRoam.radius * 0.8, math.min(freeRoam.radius, 350) + 50)
-    if not force and freeRoam.origin and freeRoam.origin:distance(vp) < reach then
-        return
-    end
-    freeRoam.origin = vec3(vp.x, vp.y, vp.z)
-    freeRoam.build(freeRoam.origin)
-end
-
-function freeRoam.onConfig(raw)
-    local t = tostring(raw or "")
-    if t == "off" or t == "0" then
-        freeRoam.enabled = false
-        freeRoam.clear()
-        return
-    end
-    local en, pool, seed, count, radius, respawn, interval, rev =
-        t:match("^([01])|(%a+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
-    if not en then return end
-    -- Only a real seed/rev/pool change starts a new no-repeat sequence. The
-    -- server may resend the same config on refresh, which must not reshuffle
-    -- the bag and hand out the same first orb again.
-    local prevSeed, prevRev, prevPool = freeRoam.seed, freeRoam.rev, freeRoam.pool
-    freeRoam.enabled = (en == "1")
-    if pool == "fun" or pool == "arcade" or pool == "mixed" or pool == "hardcore" then
-        freeRoam.pool = pool
-    end
-    freeRoam.seed = tonumber(seed) or 0
-    freeRoam.count = math.max(1, math.min(40, tonumber(count) or 12))
-    freeRoam.radius = math.max(100, math.min(5000, tonumber(radius) or 1000))
-    freeRoam.respawn = math.max(5, math.min(300, tonumber(respawn) or 25))
-    freeRoam.refreshEvery = math.max(5, math.min(300, tonumber(interval) or 30))
-    freeRoam.rev = tonumber(rev) or 0
-    local unchanged = freeRoam.seed == prevSeed and freeRoam.rev == prevRev
-        and freeRoam.pool == prevPool
-    freeRoam.clear(unchanged)
-    if freeRoam.enabled then freeRoam.regenerate(true) end
-end
 
 local DEBUFF_INFO = {
     fuel_leak = { title = "ПРОТЕЧКА БАКА", titleEn = "FUEL LEAK",
@@ -2195,7 +2056,6 @@ local function deflatePlayerTire()
 end
 
 local function applyPowerup(pu)
-    if pu and pu.froam and not freeRoam.isPickup(pu.type) then return end
     local token = pu.token ~= nil and tostring(pu.token) or ""
     local function serverPayload(kind)
         if token ~= "" then return kind .. "|" .. token end
@@ -2229,11 +2089,7 @@ local function applyPowerup(pu)
             L(targetInfo.label .. " — цель выбирает сервер.", (targetInfo.labelEn or targetInfo.label) .. " — the server picks the target."),
             "warning", 4)
         if TriggerServerEvent then
-            if pu.froam then
-                TriggerServerEvent("ke_froam_sabotage", pu.type)
-            else
-                TriggerServerEvent("ke_powerup", serverPayload(pu.type))
-            end
+            TriggerServerEvent("ke_powerup", serverPayload(pu.type))
         else
             -- No multiplayer event available: harmless fallback.
             showToast(L("НЕКОМУ ПАКОСТИТЬ", "NOBODY TO PRANK"), L("Ты один на сервере.", "You are alone on the server."), "info", 3)
@@ -2257,60 +2113,27 @@ local function applyPowerup(pu)
         return
     elseif pu.type == "night" then
         playEventSound("penalty")
-        if pu.froam then
-            -- Free-roam spheres use the server time sync so night and the
-            -- track reach every player, same as the race spheres. Only an
-            -- offline client without multiplayer falls back to a local track.
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_froam_time", "night")
-                showToast(L("НОЧЬ!", "NIGHT!"), L("Ночь на трассе!", "Night on the track!"), "warning", 5)
-            else
-                if M._hasNightTrack and M._hasNightTrack() then
-                    showToast(L("НОЧЬ!", "NIGHT!"), L("Офлайн: локальный трек на 25 сек.", "Offline: a local track for 25 s."), "info", 5)
-                else
-                    showToast(L("НОЧЬ!", "NIGHT!"), L("Трека нет: без музыки.", "No track installed: silent."), "info", 5)
-                end
-                startNightTrack(25)
-            end
+        showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
+        -- The server broadcasts ke_night_track to every client, so the
+        -- caller only starts the track locally in single-player.
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_powerup", serverPayload("night"))
         else
-            showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
-            -- The server broadcasts ke_night_track to every client, so the
-            -- caller only starts the track locally in single-player.
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_powerup", serverPayload("night"))
-            else
-                startNightTrack(25)
-            end
+            startNightTrack(25)
         end
         return
     elseif pu.type == "dynasty" then
         playEventSound("penalty")
         local hasDynastyTrack = M._hasDynastyTrack and M._hasDynastyTrack()
-        if pu.froam then
-            -- Free roam uses the server time sync for everyone; without a
-            -- multiplayer event the local track is the offline fallback.
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_froam_time", "dynasty")
-                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Династия на трассе!", "Dynasty on the track!"), "success", 4)
-            else
-                if hasDynastyTrack then
-                    showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Офлайн: локальный трек «ДИНАСТИЯ» на 22 сек.", "Offline: a local DYNASTY track for 22 s."), "info", 4)
-                else
-                    showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Трека нет: без музыки.", "No track installed: silent."), "info", 4)
-                end
-                if M.onDynastyTrack then M.onDynastyTrack("22") end
-            end
+        if hasDynastyTrack then
+            showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)
         else
-            if hasDynastyTrack then
-                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)
-            else
-                showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе. Трек не установлен.", "Evening on the track. Track not installed."), "success", 4)
-            end
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_powerup", serverPayload("dynasty"))
-            elseif M.onDynastyTrack then
-                M.onDynastyTrack("22")
-            end
+            showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе. Трек не установлен.", "Evening on the track. Track not installed."), "success", 4)
+        end
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_powerup", serverPayload("dynasty"))
+        elseif M.onDynastyTrack then
+            M.onDynastyTrack("22")
         end
         return
     elseif pu.type == "jump" then
@@ -2612,82 +2435,6 @@ function ke_ability_request()
 end
 M.ke_ability_request = ke_ability_request
 
-function freeRoam.update(dt)
-    if not freeRoam.enabled then return end
-    freeRoam.elapsed = freeRoam.elapsed + dt
-    if shieldTimer > 0 then shieldTimer = math.max(0, shieldTimer - dt) end
-    if freeRoam.pickupCooldown > 0 then
-        freeRoam.pickupCooldown = math.max(0, freeRoam.pickupCooldown - dt)
-    end
-    local veh = be and be:getPlayerVehicle(0)
-    local vp = veh and veh:getPosition()
-    if not vp then return end
-    -- Do not wipe uncollected spheres on a timer: they must stay until the
-    -- player either picks them or leaves the bubble. Only a real config change
-    -- or a long drive to a new area regenerates the layout.
-    if not freeRoam.origin then
-        freeRoam.regenerate(true)
-    else
-        local reach = math.max(freeRoam.radius * 0.8, math.min(freeRoam.radius, 350) + 50)
-        if freeRoam.origin:distance(vp) > reach then
-            freeRoam.regenerate(true)
-        end
-    end
-    -- The configured interval only brings back already-collected spheres; it
-    -- never clears or moves orbs the player has not reached yet.
-    if freeRoam.elapsed >= freeRoam.refreshAt then
-        freeRoam.refreshAt = freeRoam.elapsed + freeRoam.refreshEvery
-        for _, s in ipairs(freeRoam.spheres) do
-            if not s.active then
-                s.respawnAt = math.min(s.respawnAt or freeRoam.elapsed, freeRoam.elapsed)
-            end
-        end
-    end
-    for _, s in ipairs(freeRoam.spheres) do
-        if not s.active and s.respawnAt and freeRoam.elapsed >= s.respawnAt then
-            -- Respawn at the orb's own recorded home spot. The old
-            -- (id*31+rev)%#anchors hash collided for ids #anchors apart.
-            local home = s.home
-            if not home and #freeRoam.anchors > 0 then
-                home = freeRoam.anchors[((s.id - 1 + freeRoam.rev) % #freeRoam.anchors) + 1]
-            end
-            if home then
-                s.pos = vec3(home.x, home.y, home.z + 1.0)
-                s.active = true
-                s.respawnAt = nil
-            end
-        end
-    end
-    if raceActive or freeRoam.pickupCooldown > 0 then return end
-    for _, s in ipairs(freeRoam.spheres) do
-        if s.active and vp:distance(s.pos) <= freeRoam.pickupRadius then
-            s.active = false
-            s.respawnAt = freeRoam.elapsed + freeRoam.respawn
-            freeRoam.pickupCooldown = 1.2
-            applyPowerup({ type = s.type, froam = true })
-            break
-        end
-    end
-end
-
-function freeRoam.onAction(raw)
-    local action = tostring(raw or "")
-    if action == "confetti_all" then
-        jokeEffects.confetti = 12
-        playEventSound("powerup")
-        showToast(L("КОНФЕТТИ!", "CONFETTI!"), L("Прикол из дашборда", "A prank from the dashboard"), "info", 3)
-    elseif action == "disco_all" then
-        jokeEffects.disco = 15
-        jokeEffects.confetti = 10
-        playEventSound("powerup")
-        showToast(L("ДИСКОТЕКА!", "DISCO!"), L("Прикол из дашборда", "A prank from the dashboard"), "info", 3)
-    elseif action == "jump_all" then
-        playEventSound("penalty")
-        showToast(L("ПОДБРОСИЛО!", "AIRBORNE!"), L("Прикол из дашборда", "A prank from the dashboard"), "warning", 3)
-        launchCar(2.5)
-    end
-end
-
 -- Hardcore random debuffs are awarded by distance, never at the start.
 local function maybeApplyDistanceDebuff()
     if powerupMode ~= "hardcore" or not raceActive then return end
@@ -2825,7 +2572,7 @@ local function resetDebuffEffects(kinds)
 end
 
 local function updateActiveDebuffs(dt)
-    if not raceActive and not (freeRoam.enabled and freeRoam.pool ~= "fun") then return end
+    if not raceActive then return end
 
     -- Timed effects: always tick down, even when no effect is active this frame.
     local any = false
@@ -5033,8 +4780,6 @@ clearMarkers = function()
     racePath.lastAt = nil
     racePath.lastPos = nil
     pendingTeleport = nil
-    pendingPotatoTp = nil
-    potatoOutCooldown = 0
     tempFreezeTimer = 0
     setVehicleFreeze(false)
     stopNightTrack()
@@ -5847,70 +5592,6 @@ function M._snapToRoad(grid, cs, pos, maxDist, maxDz)
     end
     if sameLevel or not best then return pos, false end
     return vec3(best.x, best.y, best.z), true
-end
-
-function freeRoam.build(origin)
-    freeRoam.spheres = {}
-    freeRoam.anchors = {}
-    if not freeRoam.enabled or not origin then return end
-    -- Keep the orbs close enough to actually reach before the bubble moves.
-    -- The configured radius is the bubble size; the spawn ring is capped.
-    local spawnR = math.min(freeRoam.radius or 1000, 350)
-    local pool = {}
-    -- collectRoadCandidates can fall back to relaxed/any nodes far outside the
-    -- requested band, so every candidate is re-checked against the spawn ring.
-    local function addPoolPoint(p)
-        if p and p:distance(origin) <= spawnR then
-            pool[#pool + 1] = p
-        end
-    end
-    for _, r in ipairs(collectRoadCandidates(origin, 40, spawnR)) do
-        addPoolPoint(r.pos)
-    end
-    if #pool < freeRoam.count then
-        for _, p in ipairs(collectPoiCandidates(origin, 50, spawnR)) do
-            addPoolPoint(p.pos)
-        end
-    end
-    local spawns = collectPoiCandidates(origin, 0, 1e9)
-    local clean = {}
-    for _, p in ipairs(pool) do
-        local bad = false
-        for _, s in ipairs(spawns) do
-            if s.pos:distance(p) < 40 then bad = true; break end
-        end
-        if not bad then clean[#clean + 1] = p end
-    end
-    table.sort(clean, function(a, b)
-        if a.x ~= b.x then return a.x < b.x end
-        if a.y ~= b.y then return a.y < b.y end
-        return a.z < b.z
-    end)
-    if #clean == 0 then
-        for i = 1, freeRoam.count do
-            local a = (i / freeRoam.count) * math.pi * 2
-            clean[i] = vec3(origin.x + math.cos(a) * 120, origin.y + math.sin(a) * 120, origin.z)
-        end
-    end
-    local state = (freeRoam.seed + freeRoam.rev * 131 + freeRoam.playerSalt) % 2147483647
-    local n = math.min(freeRoam.count, #clean)
-    for i = 1, n do
-        local j
-        state, j = freeRoam.rand(state, #clean)
-        clean[i], clean[j] = clean[j], clean[i]
-        local p = clean[i]
-        freeRoam.spheres[i] = {
-            id = i,
-            type = freeRoam.pickType(),
-            -- `home` is the original spawn spot: respawns always return here
-            -- instead of recomputing an anchor/hash (which could drift).
-            home = vec3(p.x, p.y, p.z),
-            pos = vec3(p.x, p.y, p.z + 1.0),
-            active = true,
-        }
-    end
-    freeRoam.anchors = clean
-    freeRoam.refreshAt = freeRoam.elapsed + freeRoam.refreshEvery
 end
 
 local function onPickRandomFinish(rawData)
@@ -7215,8 +6896,6 @@ local function resetRaceTransientState()
     M._arrivedSent = nil
     pendingRepairVel = nil
     pendingRepairTimer = 0
-    pendingPotatoTp = nil
-    potatoOutCooldown = 0
     -- A new prepare/recovery must not leave the wheel looping or its corner
     -- widget visible after the pending effect was cleared.
     if M._cancelMysteryWheel then M._cancelMysteryWheel() end
@@ -8023,8 +7702,6 @@ local function onPrepare(rawData)
     end
 
     if mode == "race" or mode == "derby" then
-        freeRoam.enabled = false
-        freeRoam.clear()
         local hp = configPowerHp(model, chosenCfg)
         local cls = powerClassForHp(hp)
         raceIntro = {
@@ -8256,7 +7933,7 @@ local function onPrepare(rawData)
         if M._botToGrid then M._botToGrid() end
         preStartFreeze = true
         setVehicleFreeze(true)
-        -- Drop leftover free-roam state (fire, jokes, shield, night track).
+        -- Drop leftover state from the lobby (fire, jokes, shield, night track).
         clearPowerups()
         stopNightTrack()
         pendingSwap = nil
@@ -8580,7 +8257,7 @@ local function updateRadarsAndTelemetry(dt)
     -- reject non-finite and physically impossible values here. Otherwise
     -- "%.0f" writes values like 1714155709985075712 into the live stats JSON.
     local speedOk = speedKmh == speedKmh and speedKmh >= 0 and speedKmh <= 1000
-    if not speedOk or freezeActive or pendingTeleport or pendingRepairVel or pendingPotatoTp
+    if not speedOk or freezeActive or pendingTeleport or pendingRepairVel
         or (M._recoverUntil ~= nil and os.clock() < M._recoverUntil) then
         lastTelPos = vec3(pos.x, pos.y, pos.z)
         prevSampleVel = vec3(vel.x, vel.y, vel.z)
@@ -8670,257 +8347,7 @@ local function updateRadarsAndTelemetry(dt)
 end
 
 
--- ================= HOT POTATO & 1v1 DUEL =================
-local potatoState = nil -- { isMe=bool, name=str, pos=vec3, timeLeft=num }
-local potatoSendTimer = 0
-local potatoTagCooldown = 0
-local potatoTpTimer = 0
-local potatoArenaReqUntil = 0
-local potatoArenaReqTimer = 0
--- Non-holders may not stray further than this from the current potato holder.
--- The existing 5.2 m tag radius and ~120 m spawn ring are unchanged.
-local POTATO_MAX_DIST = 150
-local POTATO_DISCIPLINE_COOLDOWN = 6.0
-
-local function onPotatoSync(rawData)
-    local isMeStr, tName, x, y, z, tLeft, announced = tostring(rawData or ""):match("([^|]+)|([^|]*)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
-    x, y, z = tonumber(x), tonumber(y), tonumber(z)
-    if not x or not y or not z then return end
-    local isMe = (isMeStr == "1")
-    local prevMe = potatoState and potatoState.isMe
-    potatoState = {
-        isMe = isMe,
-        name = tName or L("Игрок", "Player"),
-        -- The server sends 0,0,0 before the holder reports an arena position.
-        -- Do not treat world origin as a real potato position.
-        pos = ((x ~= 0) or (y ~= 0) or (z ~= 0)) and vec3(x, y, z) or nil,
-        timeLeft = tonumber(tLeft) or 0
-    }
-    if announced == "1" then
-        playEventSound(isMe and "penalty" or "prepare")
-        if isMe then
-            showToast(L("У ТЕБЯ КАРТОШКА!", "YOU HAVE THE POTATO!"), L("Догони и коснись любого игрока за " .. tostring(math.floor(potatoState.timeLeft)) .. "с!", "Chase and touch any player within " .. tostring(math.floor(potatoState.timeLeft)) .. " s!"), "error", 5)
-        else
-            showToast(L("ГОРЯЧАЯ КАРТОШКА!", "HOT POTATO!"), L("Цель: ", "Target: ") .. tostring(potatoState.name) .. " (" .. tostring(math.floor(potatoState.timeLeft)) .. L("с)", "s)"), "info", 4)
-        end
-    elseif isMe and not prevMe then
-        playEventSound("penalty")
-        showToast(L("ТЕБЕ ПЕРЕДАЛИ КАРТОШКУ!", "THE POTATO WAS PASSED TO YOU!"), L("Избавься от неё!", "Get rid of it!"), "error", 4)
-    end
-end
-
-local function onPotatoStop(msg)
-    potatoState = nil
-    pendingPotatoTp = nil
-    potatoOutCooldown = 0
-    potatoArenaReqUntil = 0
-    if msg and msg ~= "" then
-        showToast(L("Горячая картошка", "Hot potato"), tostring(msg), "info", 4)
-    end
-end
-
-local function onPotatoBoom(msg)
-    potatoState = nil
-    pendingPotatoTp = nil
-    potatoOutCooldown = 0
-    playEventSound("disq")
-    showToast(L("БУМ! КАРТОШКА ВЗОРВАЛАСЬ!", "BOOM! THE POTATO EXPLODED!"), tostring(msg or L("Ты не успел передать картошку!", "You did not pass the potato in time!")), "error", 6)
-    pcall(function()
-        local veh = be and be:getPlayerVehicle(0)
-        if veh then
-            if veh.queueLuaCommand then
-                veh:queueLuaCommand("if fire and fire.igniteVehicle then fire.igniteVehicle() end")
-            end
-            local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
-            veh:applyClusterVelocityScaleAdd(refNode, 1.0, 0, 0, 9.0)
-        end
-    end)
-    M._resetCrashSampler()
-end
-
--- Pick a road point near the arena boundary (just inside POTATO_MAX_DIST)
--- closest to the runaway player. Falls back to a pure geometric point.
-local function pickPotatoBoundary(holderPos, myPos)
-    if not holderPos or not myPos then return nil end
-    local roads = collectRoadCandidates(holderPos, 80, 140)
-    if #roads == 0 then roads = collectRoadCandidates(holderPos, 55, 170) end
-    local best, bestScore = nil, 1e9
-    for _, r in ipairs(roads) do
-        local dHolder = r.pos:distance(holderPos)
-        if dHolder <= (POTATO_MAX_DIST - 25) then
-            local dMe = r.pos:distance(myPos)
-            if dMe < bestScore then
-                bestScore = dMe
-                best = r.pos
-            end
-        end
-    end
-    if best then return best end
-
-    local dir = myPos - holderPos
-    dir.z = 0
-    if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-    return holderPos + dir * 120
-end
-
-local function enforcePotatoArena(myPos)
-    local holderPos = potatoState and potatoState.pos
-    if not holderPos then return false end
-    local boundary = pickPotatoBoundary(holderPos, myPos)
-    if not boundary then return false end
-
-    -- Face the holder/arena so the player can drive straight back in.
-    local face = holderPos - boundary
-    face.z = 0
-    if face:length() < 0.01 then face = vec3(0, 1, 0) else face:normalize() end
-
-    pendingPotatoTp = {
-        pos = boundary,
-        dx = face.x,
-        dy = face.y,
-        slot = 0,
-        attempts = 0,
-    }
-    potatoTpTimer = 0
-    tempFreezeTimer = 2.5
-    setVehicleFreeze(true)
-    doTeleportToGrid(pendingPotatoTp)
-    showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"),
-        L(string.format("Нельзя отъезжать от картошки дальше %d м!", POTATO_MAX_DIST),
-            string.format("Do not move further than %d m from the potato!", POTATO_MAX_DIST)),
-        "warning", 4)
-    return true
-end
-
-local function updatePotato(dt)
-    if not potatoState then return end
-    if potatoTagCooldown > 0 then potatoTagCooldown = potatoTagCooldown - dt end
-    if potatoOutCooldown > 0 then
-        potatoOutCooldown = math.max(0, potatoOutCooldown - dt)
-    end
-
-    local veh = be and be:getPlayerVehicle(0)
-    if not veh then return end
-    local vp = veh:getPosition()
-    if not vp then return end
-
-    if potatoState.isMe then
-        potatoState.pos = vec3(vp.x, vp.y, vp.z)
-        potatoSendTimer = potatoSendTimer + dt
-        if potatoSendTimer >= 0.35 then
-            potatoSendTimer = 0
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_potato_pos", string.format("%.2f|%.2f|%.2f", vp.x, vp.y, vp.z))
-            end
-        end
-    elseif potatoState.pos then
-        local dist = vp:distance(potatoState.pos)
-        if potatoTagCooldown <= 0 and dist <= 5.2 then
-            potatoTagCooldown = 3.5
-            if TriggerServerEvent then
-                TriggerServerEvent("ke_potato_tag", "")
-            end
-        elseif dist > POTATO_MAX_DIST and not pendingPotatoTp and potatoOutCooldown <= 0 then
-            -- Keep the chase inside a playable arena without touching the
-            -- normal tag radius or the server's ~120 m spawn ring.
-            potatoOutCooldown = POTATO_DISCIPLINE_COOLDOWN
-            enforcePotatoArena(vp)
-        end
-    end
-end
-
-local function sendPotatoArena()
-    local veh = be and be:getPlayerVehicle(0)
-    local pos = veh and veh:getPosition()
-    if not pos then return false end
-    if TriggerServerEvent then
-        TriggerServerEvent("ke_potato_arena", string.format("%.2f|%.2f|%.2f", pos.x, pos.y, pos.z))
-    end
-    return true
-end
-
-local function updatePotatoTeleport(dt)
-    -- The holder may receive ke_potato_req_arena before their car is spawned.
-    -- Retry for a few seconds instead of silently sending 0,0,0.
-    if potatoArenaReqUntil > 0 then
-        if os.time() > potatoArenaReqUntil then
-            potatoArenaReqUntil = 0
-            showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L("Сядь в машину, чтобы игра началась!", "Get in a car to start the game!"), "warning", 4)
-        else
-            potatoArenaReqTimer = potatoArenaReqTimer + dt
-            if potatoArenaReqTimer >= 0.5 then
-                potatoArenaReqTimer = 0
-                if sendPotatoArena() then potatoArenaReqUntil = 0 end
-            end
-        end
-    end
-
-    if not pendingPotatoTp then return end
-    potatoTpTimer = potatoTpTimer + dt
-    if potatoTpTimer < 0.4 then return end
-    potatoTpTimer = 0
-
-    local veh = be and be:getPlayerVehicle(0)
-    if not veh then return end
-    local vp = veh:getPosition()
-    if not vp then return end
-
-    local target = pendingPotatoTp
-    local dist = vp:distance(target.pos)
-    if dist > 28 and target.attempts < 10 then
-        target.attempts = target.attempts + 1
-        doTeleportToGrid(target)
-    else
-        pendingPotatoTp = nil
-        -- Let the car settle for a moment, then release the freeze.
-        tempFreezeTimer = 0.8
-        setVehicleFreeze(true)
-    end
-end
-
-local function onPotatoReqArena()
-    potatoArenaReqUntil = os.time() + 12
-    potatoArenaReqTimer = 0
-    if not sendPotatoArena() then
-        showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L("Сядь в машину — жду появления авто...", "Get in a car — waiting for the vehicle..."), "warning", 4)
-    end
-end
-
-local function onPotatoTpNear(rawData)
-    local ax, ay, az, slotStr = tostring(rawData or ""):match("([^|]+)|([^|]+)|([^|]+)|?([^|]*)")
-    ax, ay, az = tonumber(ax), tonumber(ay), tonumber(az)
-    if not ax or not ay or not az then return end
-    if ax == 0 and ay == 0 and az == 0 then return end
-
-    local aPos = vec3(ax, ay, az)
-    local slot = tonumber(slotStr) or 0
-    local roads = collectRoadCandidates(aPos, 100, 140)
-    if #roads == 0 then roads = collectRoadCandidates(aPos, 70, 180) end
-
-    if #roads > 0 then
-        math.randomseed(os.time() + slot * 53)
-        local pick = roads[math.random(1, #roads)]
-        local dir = aPos - pick.pos
-        dir.z = 0
-        if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-
-        pendingPotatoTp = {
-            pos = pick.pos,
-            dx = dir.x,
-            dy = dir.y,
-            slot = slot,
-            attempts = 0
-        }
-        potatoTpTimer = 0
-        tempFreezeTimer = 4.0
-        setVehicleFreeze(true)
-        doTeleportToGrid(pendingPotatoTp)
-        showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L(string.format("Ты в ~%d м от картошки!", math.floor(pick.dist or 0)), string.format("You are ~%d m from the potato!", math.floor(pick.dist or 0))), "info", 3)
-    else
-        showToast(L("ГОРЯЧАЯ КАРТОШКА", "HOT POTATO"), L("Не нашёл дорогу рядом — оставайся на месте!", "No road found nearby — stay where you are!"), "warning", 4)
-    end
-end
-
+-- ================= 1v1 DUEL =================
 local function onDuelPickFinish()
     local origin = getOriginPos()
     math.randomseed(os.time() + math.floor((origin.x or 0) * 19))
@@ -8942,9 +8369,6 @@ function M.onPreRender(dt)
         M._drawColors = M._drawColors or {
             radarDistance = 700,
             radar = ColorF(0.96, 0.62, 0.04, 0.35),
-            potatoGround = ColorF(0.95, 0.15, 0.1, 0.18),
-            potatoColumn = ColorF(0.95, 0.15, 0.1, 0.35),
-            potatoText = ColorF(1, 0.3, 0.3, 1),
             textBackground = ColorI(0, 0, 0, 190),
             powerupText = ColorF(1, 1, 1, 1),
             powerupBackground = ColorI(0, 0, 0, 180),
@@ -8959,14 +8383,6 @@ function M.onPreRender(dt)
             end
         end
 
-        if potatoState and potatoState.pos then
-            local pp = potatoState.pos
-            -- Small ground marker instead of a giant column that blocks the view.
-            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 0.4), 6.0, colors.potatoGround)
-            debugDrawer:drawCylinder(pp, vec3(pp.x, pp.y, pp.z + 9.0), 0.35, colors.potatoColumn)
-            debugDrawer:drawTextAdvanced(vec3(pp.x, pp.y, pp.z + 3.2), L("КАРТОШКА: ", "POTATO: ") .. tostring(potatoState.name) .. " (" .. math.ceil(potatoState.timeLeft) .. L("с)", "s)"), colors.potatoText, true, false, colors.textBackground)
-        end
-
         if raceActive then
             for _, pu in ipairs(powerups) do
                 if pu.active and (not vp or vp:distance(pu.pos) <= 600) then
@@ -8976,19 +8392,6 @@ function M.onPreRender(dt)
                     -- otherwise labels are readable across the whole map.
                     if not vp or vp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
                         debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), L(meta.label, meta.labelEn or meta.label), colors.powerupText, true, false, colors.powerupBackground)
-                    end
-                end
-            end
-        end
-
-        if freeRoam.enabled and not raceActive then
-            for _, pu in ipairs(freeRoam.spheres) do
-                if pu.active and (not vp or vp:distance(pu.pos) <= 240) then
-                    local meta = POWERUP_META[pu.type] or POWERUP_META.boost
-                    M._drawPickupGlyph(pu, meta, vp, colors)
-                    if not vp or vp:distance(pu.pos) <= 90 then
-                        debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0),
-                            L(meta.label, meta.labelEn or meta.label), colors.powerupText, true, false, colors.powerupBackground)
                     end
                 end
             end
@@ -9013,7 +8416,7 @@ function M.onPreRender(dt)
         if ms.cp or ms.finish then M._markerUpdate(dt) end
         if M._botTick then M._botTick(dt) end
 
-        if raceActive or freeRoam.enabled then
+        if raceActive then
             if vp then
                 if shieldTimer > 0 then
                     -- Ground ring instead of a sphere: a 2.4 m translucent bubble
@@ -9252,8 +8655,7 @@ function M.onUpdate(dt)
     updateLeaderboardHud(dt)
     updateRaceMusic(dt)
     M._updateBoost(dt)
-    freeRoam.update(dt)
-    -- Tick timed debuffs once per frame for both race and free roam.
+    -- Tick timed debuffs once per frame during a race.
     updateActiveDebuffs(dt)
     updateFireDebuff(dt)
     if pendingSwap then
@@ -9291,8 +8693,6 @@ function M.onUpdate(dt)
             M._resetCrashSampler()
         end
     end
-    updatePotato(dt)
-    updatePotatoTeleport(dt)
     for kind, left in pairs(jokeEffects) do
         if left > 0 then jokeEffects[kind] = math.max(0, left - dt) end
     end
@@ -10632,18 +10032,6 @@ function M.onClientEndMission()
         if M._stopMysterySound then M._stopMysterySound() end
         radars = {}
         radarCooldowns = {}
-        -- Potato and free-roam state is client-owned: the server only re-sends
-        -- it on the next join/config, so a stale holder or orb ring would follow
-        -- the player into another session.
-        potatoState = nil
-        pendingPotatoTp = nil
-        potatoOutCooldown = 0
-        potatoTpTimer = 0
-        potatoTagCooldown = 0
-        potatoArenaReqUntil = 0
-        potatoArenaReqTimer = 0
-        freeRoam.enabled = false
-        freeRoam.clear()
         -- Next mission asks the server for its own time of day.
         local st = M._timeState
         if st then st.synced, st.retries, st.retryAt = false, 0, 0 end
@@ -11012,17 +10400,10 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_powerup_granted", onPowerupGranted)
         addSafeHandler("ke_powerup_taken", onPowerupTaken)
         addSafeHandler("ke_powerup_denied", onPowerupDenied)
-        addSafeHandler("ke_potato_sync", onPotatoSync)
-        addSafeHandler("ke_potato_stop", onPotatoStop)
-        addSafeHandler("ke_potato_boom", onPotatoBoom)
         addSafeHandler("ke_duel_pick_finish", onDuelPickFinish)
-        addSafeHandler("ke_potato_req_arena", onPotatoReqArena)
-        addSafeHandler("ke_potato_tp_near", onPotatoTpNear)
         addSafeHandler("ke_music_seed", onMusicSeed)
         addSafeHandler("ke_night_track", onNightTrack)
         addSafeHandler("ke_dynasty_track", M.onDynastyTrack)
-        addSafeHandler("ke_froam", freeRoam.onConfig)
-        addSafeHandler("ke_fun_action", freeRoam.onAction)
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
         addSafeHandler("ke_recover_ok", M.ke_recover_ok)
         addSafeHandler("ke_recover_denied", M.ke_recover_denied)
@@ -11079,17 +10460,10 @@ M.ke_swap_car = onSwapCar
 M.ke_powerup_granted = onPowerupGranted
 M.ke_powerup_taken = onPowerupTaken
 M.ke_powerup_denied = onPowerupDenied
-M.ke_potato_sync = onPotatoSync
-M.ke_potato_stop = onPotatoStop
-M.ke_potato_boom = onPotatoBoom
 M.ke_duel_pick_finish = onDuelPickFinish
-M.ke_potato_req_arena = onPotatoReqArena
-M.ke_potato_tp_near = onPotatoTpNear
 M.ke_music_seed = onMusicSeed
 M.ke_night_track = onNightTrack
 M.ke_dynasty_track = M.onDynastyTrack
-M.ke_froam = freeRoam.onConfig
-M.ke_fun_action = freeRoam.onAction
 M.ke_race_proposal = M.onRaceProposal
 M.ke_map_options = M.onMapOptions
 M.ke_map_proposal = M.onMapVote
@@ -11111,7 +10485,6 @@ function M.onExtensionUnloaded()
     pcall(function() clearMarkers() end)
     pcall(function() M._botClearAll() end)
     pcall(stopRaceMusic)
-    pcall(freeRoam.clear)
 end
 
 return M
