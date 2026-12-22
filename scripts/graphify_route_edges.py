@@ -66,7 +66,10 @@ FUNCTION_PATTERNS = (
 
 
 def parse_routes(app_path):
-    """Return [(path, handler_name)] for every @app.route in one module."""
+    """Return [(path, handler_name)] for every HTTP route decorator in one module.
+
+    Matches @app.route plus @app.get/post/put/patch/delete.
+    """
     lines = app_path.read_text(encoding='utf-8').splitlines()
     routes, pending = [], []
     for line in lines:

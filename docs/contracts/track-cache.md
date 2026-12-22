@@ -13,7 +13,7 @@
 
 ## SQLite
 
-Таблицы создаются идемпотентно в `dashboard/p0_backend.py::_init_db` (`dashboard/track_library.py::TRACK_SCHEMA_SQL`). База — `dashboard/data/kunetska.db`.
+Таблицы создаются идемпотентно в `dashboard/p0_core.py::_init_db` (`dashboard/track_library.py::TRACK_SCHEMA_SQL`). База — `dashboard/data/kunetska.db`.
 
 ```sql
 CREATE TABLE IF NOT EXISTS tracks (

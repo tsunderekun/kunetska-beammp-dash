@@ -96,7 +96,7 @@ When `time` is off, the time card is unavailable and POST `/api/time` returns 40
 
 The "History and seasons" tab shows recent races: format, winner, participants, time and stop reason. The same tab has the season table, player profiles with best times, and incidents in one card with "Feed" and "Table" modes.
 
-The panel flags implausible results: a short finish, a time far below the track and format median, or many cuts or resets. The badge is a hint, not proof, and does not disqualify anyone. Thresholds are constants in `dashboard/p0_backend.py`; for an even sample, the median is the average of the two middle values.
+The panel flags implausible results: a short finish, a time far below the track and format median, or many cuts or resets. The badge is a hint, not proof, and does not disqualify anyone. Thresholds are constants in `dashboard/p0_history.py`; for an even sample, the median is the average of the two middle values.
 
 History keeps the original `вручную` marker for a manual finish; the “finish set manually” translation affects notifications only.
 

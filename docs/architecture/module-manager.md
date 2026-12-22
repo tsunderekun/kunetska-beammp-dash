@@ -49,7 +49,7 @@
 
 ## API-контракт
 
-`/api/mods` продолжает перечислять ZIP всего контента, `/api/server-plugins` — сторонние/общие плагины. Их legacy toggle перемещают файлы и не должны управлять KunetskaEvents capability-флагами. Реализованный слой — в `dashboard/p0_backend.py`, `/api/p0/modules`, с общей формой ошибок `{"success":false,"error":"...","code":"...","details":{}}`.
+`/api/mods` продолжает перечислять ZIP всего контента, `/api/server-plugins` — сторонние/общие плагины. Их legacy toggle перемещают файлы и не должны управлять KunetskaEvents capability-флагами. Реализованный слой — в `dashboard/p0_modules.py` (фасад `dashboard/p0_backend.py`), `/api/p0/modules`, с общей формой ошибок `{"success":false,"error":"...","code":"...","details":{}}`.
 
 - `GET /api/p0/modules` — реестр, текущие флаги, revision и диагностика; всем ролям.
 - `GET /api/p0/modules/<id>` — модуль, зависимости, зависимые модули.

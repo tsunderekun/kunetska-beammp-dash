@@ -43,19 +43,29 @@ _DOMAIN_MODULES = (_core, _history, _analytics, _manifest, _backups, _modules,
                    _calendar, _presets, _crash, _mods, _admin, _scheduler)
 _INTERNAL_NAMES = frozenset({
     '__builtins__', '__cached__', '__doc__', '__file__', '__loader__',
-    '__name__', '__package__', '__spec__',
-    '_DOMAIN_MODULES', '_EXPORT_OWNERS', '_INTERNAL_NAMES', '_P0FacadeModule',
+    '__name__', '__package__', '__spec__', '__all__',
+    '_DOMAIN_MODULES', '_EXPORT_OWNERS', '_EXPORT_TARGETS', '_INTERNAL_NAMES',
+    '_P0FacadeModule',
     '_os', '_sys', '_types', '_core', '_history', '_analytics', '_manifest',
     '_backups', '_modules', '_calendar', '_presets', '_crash', '_mods',
     '_admin', '_scheduler', '_runtime', 'register_p0_routes',
 })
 _EXPORT_OWNERS = {}
+_EXPORT_TARGETS = {}
 for _domain in _DOMAIN_MODULES:
     for _name in dir(_domain):
-        if _name.startswith('__') or _name in _INTERNAL_NAMES or _name in _EXPORT_OWNERS:
+        if _name.startswith('__') or _name in _INTERNAL_NAMES:
             continue
-        _EXPORT_OWNERS[_name] = _domain.__name__
+        if _name not in _EXPORT_OWNERS:
+            _EXPORT_OWNERS[_name] = _domain.__name__
+            _EXPORT_TARGETS[_name] = []
+        _EXPORT_TARGETS[_name].append(_domain.__name__)
 del _domain, _name
+_EXPORT_TARGETS = {_name: tuple(_owners) for _name, _owners in _EXPORT_TARGETS.items()}
+__all__ = sorted(
+    [name for name in _EXPORT_OWNERS if not name.startswith('_')]
+    + ['register_p0_routes']
+)
 
 
 class _P0FacadeModule(_types.ModuleType):
@@ -68,20 +78,28 @@ class _P0FacadeModule(_types.ModuleType):
         raise AttributeError('module %r has no attribute %r' % (self.__name__, name))
 
     def __setattr__(self, name, value):
-        owner_name = _EXPORT_OWNERS.get(name)
-        if owner_name is not None:
-            module = _sys.modules.get(owner_name)
-            if module is not None:
-                setattr(module, name, value)
+        targets = _EXPORT_TARGETS.get(name)
+        if targets:
+            patched = False
+            for owner_name in targets:
+                module = _sys.modules.get(owner_name)
+                if module is not None:
+                    setattr(module, name, value)
+                    patched = True
+            if patched:
                 return
         super().__setattr__(name, value)
 
     def __delattr__(self, name):
-        owner_name = _EXPORT_OWNERS.get(name)
-        if owner_name is not None:
-            module = _sys.modules.get(owner_name)
-            if module is not None:
-                delattr(module, name)
+        targets = _EXPORT_TARGETS.get(name)
+        if targets:
+            deleted = False
+            for owner_name in targets:
+                module = _sys.modules.get(owner_name)
+                if module is not None and hasattr(module, name):
+                    delattr(module, name)
+                    deleted = True
+            if deleted:
                 return
         super().__delattr__(name)
 

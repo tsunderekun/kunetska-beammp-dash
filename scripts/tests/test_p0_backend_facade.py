@@ -8,9 +8,11 @@ from flask import Flask
 
 from dashboard import p0_backend
 from dashboard import p0_core
+from dashboard import p0_analytics
 from dashboard import p0_manifest
 from dashboard import p0_calendar
 from dashboard import p0_backups
+from dashboard import p0_modules
 
 FACADE_NAMES = (
     # Roles, validation and shared constants.
@@ -117,6 +119,43 @@ class P0BackendFacadeTests(unittest.TestCase):
             self.assertEqual(p0_backend.MANUAL_BACKUP_RETENTION, 77)
         self.assertIs(p0_backend.create_auto_backup, p0_backups.create_auto_backup)
         self.assertIs(p0_backend.database_path, p0_core.database_path)
+
+    def test_star_import_exposes_public_names(self):
+        namespace = {}
+        exec('from dashboard.p0_backend import *', namespace)
+        expected = {
+            'ROLES', 'ROLE_RANKS', 'role_rank', 'role_at_least',
+            'user_role', 'audit_action', 'database_path', 'local_authenticate',
+            'create_auto_backup', 'backups_directory',
+            'clear_modules_pending_restart', 'register_p0_routes',
+        }
+        self.assertEqual([], sorted(name for name in expected if name not in namespace))
+        public_names = {name for name in p0_backend._EXPORT_OWNERS
+                        if not name.startswith('_')}
+        public_names.add('register_p0_routes')
+        self.assertEqual(public_names, set(p0_backend.__all__))
+        self.assertEqual(public_names, {name for name in namespace
+                                        if not name.startswith('__')})
+        for name in ('_runtime', 'p0_runtime', '_EXPORT_OWNERS',
+                     '_EXPORT_TARGETS', '_P0FacadeModule'):
+            self.assertNotIn(name, p0_backend.__all__)
+            self.assertNotIn(name, namespace)
+        facade_dir = dir(p0_backend)
+        self.assertIn('__all__', facade_dir)
+        self.assertIn('ROLES', facade_dir)
+        self.assertIn('_connect', facade_dir)
+
+    def test_shared_global_patch_updates_every_owner(self):
+        modules = (p0_core, p0_calendar, p0_analytics, p0_modules)
+        originals = [module.time for module in modules]
+        sentinel = object()
+        with mock.patch.object(p0_backend, 'time', sentinel):
+            for module in modules:
+                self.assertIs(module.time, sentinel)
+            self.assertIs(p0_backend.time, sentinel)
+        for module, original in zip(modules, originals):
+            self.assertIs(module.time, original)
+        self.assertIs(p0_backend.time, originals[0])
 
     def test_graph_route_postpass_sees_split_p0_routes(self):
         import importlib.util

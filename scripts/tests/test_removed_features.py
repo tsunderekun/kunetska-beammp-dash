@@ -247,10 +247,13 @@ class RemovedDashboardFeatureTests(unittest.TestCase):
     def test_race_now_endpoint_and_server_button_are_removed(self):
         rules = {rule.rule for rule in dashboard.app.url_map.iter_rules()}
         self.assertNotIn('/api/p0/race-now', rules)
-        backend_src = read(ROOT / 'dashboard' / 'p0_backend.py')
-        for marker in ('/api/p0/race-now', 'p0_race_now', 'race.now'):
-            with self.subTest(file='p0_backend.py', marker=marker):
-                self.assertNotIn(marker, backend_src)
+        p0_files = sorted((ROOT / 'dashboard').glob('p0_*.py'))
+        self.assertIn(ROOT / 'dashboard' / 'p0_backend.py', p0_files)
+        for p0_path in p0_files:
+            backend_src = read(p0_path)
+            for marker in ('/api/p0/race-now', 'p0_race_now', 'race.now'):
+                with self.subTest(file=p0_path.name, marker=marker):
+                    self.assertNotIn(marker, backend_src)
         for name, path in (('index.html', None), ('p0.js', P0_JS)):
             text = bundle_index() if path is None else read(path)
             for marker in ('p0-race-now-note', 'race-now', 'p0RaceNowById',
