@@ -6,19 +6,19 @@
 
 Приватный BeamMP-сервер для друзей: веб-панель на Flask и два мода `KunetskaEvents` — серверный и клиентский.
 
-- Панель: статус, питание, логи, чат, карты, время суток, моды, телеметрия, ивенты, пул машин, участники.
-- Серверный мод: заезды, дерби, рандом-финиш, чекпоинты, ремонт, столкновения, DNF, сферы, мини-игры, предложение заезда.
-- Клиентский мод: HUD-лидерборд, музыка, заряды буста, голосование, маркеры, звуки.
-- Аудитория: русскоязычные игроки, локальная сеть, без выхода панели в интернет.
+- Панель: статус и питание, логи/чат, карты/время, моды/плагины/модули, телеметрия/история/аналитика, заезды/пул/календарь, RBAC/PAM, уведомления, опциональная музыка.
+- Серверный мод: заезды и дерби, форматы `sprint`/`rally`/`ring`/`drag`/`derby`/`heat_final`, чекпоинты/финиш, ремонт/DNF, сферы и способности, дуэли, предложение заезда, кэш трасс, время, модерация, игровые админы.
+- Клиентский мод: HUD-лидерборд, музыка, буст, recovery, способности, ready-check, дуэли, голосования, маркеры, звуки; RU/EN.
+- Аудитория: русскоязычные игроки. Панель рассчитана на локальную сеть: не публиковать порт `8080` наружу без TLS-прокси.
 
 ## Жёсткие правила
 
 1. **Никаких чужих BeamMP-модов в ядре.** Не строим на BeamJoy, BeamComp, CobaltEssentials, Nickel, ChronosMP, spencerpedia/BeamMP-Server-Manager, Pelican/Pterodactyl. Они могут быть только внешними опциональными адаптерами, без которых ядро работает.
 2. **Свой стек.** BeamMP Server + наш Lua + Flask + Python stdlib. Всё остальное — по желанию и в самом конце.
 3. **Лицензия MIT.** Чужой GPL-код не тащим, иначе меняется лицензия проекта.
-4. **LuaJIT-лимиты.** В клиентском `kunetskaEvents.lua` не больше 200 верхнеуровневых `local` и не больше 60 upvalue на функцию. Новое состояние — полями таблиц (`M`, `racePath`, `raceMusic`), не новыми `local`.
-5. **Публичный репозиторий.** Не коммитить пароли, SSH-ключи, AuthKey, реальные IP, токены, `.dashboard_secret`.
-6. **Опциональные интеграции — в самом конце.** Telegram/Discord-уведомления, Prometheus, Docker/Pterodactyl не должны быть фундаментом. Сначала ядро.
+4. **LuaJIT-лимиты.** В `kunetskaEvents.lua`, `main.lua` и `modScript.lua` не больше 200 верхнеуровневых `local` и меньше 60 upvalue на функцию (чекер предупреждает с 50). Новое состояние — полями таблиц (`M`, `racePath`, `raceMusic`), не новыми `local`. Проверка: `python scripts/check_lua_limits.py`.
+5. **Публичный репозиторий.** Не коммитить пароли, SSH-ключи, AuthKey, реальные IP, токены, `.dashboard_secret`, содержимое `dashboard/data/`, runtime-файлы и сгенерированные архивы.
+6. **Опциональные интеграции — в самом конце.** Telegram/Discord-уведомления, Prometheus, Docker и музыка не должны быть фундаментом: ядро работает без них. Сначала ядро.
 7. **Деплой только по явной просьбе.** Изменения в коде не означают, что можно трогать живой сервер.
 
 ## Роли
@@ -57,7 +57,7 @@
 
 Запрещены без явного разрешения: Gemini, Claude, Grok, Slop, OpenCode-free и любые другие модели и провайдеры. `slop/gpt-6-luna` — это другой провайдер, его тоже нельзя.
 
-Исключение: `agy` CLI с Gemini 4 и Gemini 3.8 Flash. Бинарь: `C:\Users\atsun\AppData\Local\agy\bin\agy.exe` (v1.5.16), headless работает без браузера. Разрешены только `gemini-4-hydrogen-*`, `gemini-4-neon-*`, `gemini-4-carbon-*`, `gemini-4-argon-*` и `gemini-3.8-flash-*`. Только read-only аудит и ресёрч, только в отдельном worktree, без коммитов и без живого сервера. Обёртки `tools/agy.ps1` в этом репозитории нет: при необходимости добавить свою и проверять `--print-timeout`. Отчёт проверять по цитатам, номерам строк и `git diff`.
+Исключение: `agy` CLI с Gemini 4 и Gemini 3.8 Flash. Бинарь: `C:\Users\atsun\AppData\Local\agy\bin\agy.exe`, headless работает без браузера. Разрешены только `gemini-4-hydrogen-*`, `gemini-4-neon-*`, `gemini-4-carbon-*`, `gemini-4-argon-*` и `gemini-3.8-flash-*`. Только read-only аудит и ресёрч, только в отдельном worktree, без коммитов и без живого сервера. Обёртки `tools/agy.ps1` в этом репозитории нет: при необходимости добавить свою и проверять `--print-timeout`. Отчёт проверять по цитатам, номерам строк и `git diff`.
 
 Контекст Luna и Sol — 200k токенов. Держать промпт в пределах ~120–150k, большие документы давать частями.
 
@@ -68,110 +68,60 @@
 | `gpt-6-luna` | $0.10 | $0.50 | $0.05 |
 | `gpt-6.2-sol` | $2.00 | $10.00 | $0.20 |
 
-В `openrouter` Luna стоит ×10. Сейчас Luna туда и уходит, поэтому она временно запрещена. Обычное — сначала `opencode-go/deepseek-v4.1-flash`, пока есть лимиты OpenCode Go; после исчерпания — `deepseek/deepseek-flash` из DeepSeek API. Сложное, архитектура и ревью — `posaprosu/gpt-6.1-terra` (`balanced` или `deep`). Sol и Astra — только с разрешения владельца. Цену Terra провайдер в списке моделей не отдаёт — уточнять отдельно.
+В `openrouter` Luna стоит ×10. Сейчас Luna туда и уходит, поэтому она временно запрещена. Цену Terra провайдер в списке моделей не отдаёт — уточнять отдельно.
 
-Пайплайн ресёрча: `agy` + Gemini 3.8 Flash для массового чтения, `agy` + Gemini 4 для синтеза, `opencode-go/deepseek-v4.1-flash` для обычного кода (пока есть лимиты, затем `deepseek/deepseek-flash`), `posaprosu/gpt-6.1-terra` для архитектуры и сложного кода. Luna и Sol — только после отдельного разрешения владельца.
+Пайплайн ресёрча: `agy` + Gemini 3.8 Flash для массового чтения, `agy` + Gemini 4 для синтеза, `opencode-go/deepseek-v4.1-flash` для обычного кода (пока есть лимиты, затем `deepseek/deepseek-flash`), `posaprosu/gpt-6.1-terra` для архитектуры и сложного кода. Luna временно отключена; Sol и Astra — только с явного разрешения владельца.
 
 ## Структура
 
-- `dashboard/app.py` — точка входа Flask: конфиг/секреты/сессия, guard/CSRF/заголовки/error handler, общие пути, регистрация доменных модулей через `register(app, deps)`, p0/moderation/audio/notify/metrics, фоновые потоки, re-export для `dashboard.<name>`.
-- `dashboard/panel_api.py` — вход/выход, статус, `/metrics`, логотип панели, игровые админы, уведомления.
-- `dashboard/server_control.py` — процесс сервера, планировщик рестарта и авто-бэкап перед ним, время, карты, чат, логи/консоль/конфиг.
-- `dashboard/mods_api.py` — превью картинок, клиентские моды и bulk-действия, серверные плагины, проверка обновлений модов.
-- `dashboard/events_api.py` — KunetskaEvents: каталог машин/классы, настройки пула, пресеты, запуск/действия, телеметрия.
-- `dashboard/track_api.py` — кэш трасс, публикация projection и API `/api/events/tracks`.
-- `dashboard/map_vote.py` — обработка `map_request.json` и фоновый watcher голосования за карту.
-- `dashboard/p0_backend.py` — тонкий фасад совместимости (реэкспорт и проксирование monkeypatch); реализация разнесена по доменным `dashboard/p0_*.py`: `p0_core.py` (SQLite, RBAC, аудит), `p0_history.py`, `p0_analytics.py`, `p0_manifest.py`, `p0_backups.py`, `p0_modules.py`, `p0_calendar.py`, `p0_presets.py`, `p0_crash.py`, `p0_mods.py`, `p0_admin.py`, `p0_scheduler.py`, `p0_runtime.py`.
-- `dashboard/audio_module.py` — опциональный модуль музыки: Blueprint `/api/audio/*`, регистрация `AudioStore`, сборка `KunetskaMusic.zip`; выключается `KUNETSKA_AUDIO=0` или отсутствием файла.
-- `dashboard/audio_store.py` — локальная аудио-библиотека, манифест и сборка `KunetskaMusic.zip`.
-- `dashboard/prometheus.py` — `GET /metrics` в текстовом формате Prometheus, только агрегаты.
-- `dashboard/templates/index.html` — разметка панели и маленький inline-bootstrap роли (`DASHBOARD_ROLE`).
-- `dashboard/templates/login.html` — вход.
-- `dashboard/static/css/tokens.css` — палитра и компоненты.
-- `dashboard/static/css/app.css` — стили панели, вынесенные из `index.html`.
-- `dashboard/static/js/p0.js` — вкладки «История» и «Система».
-- `dashboard/static/js/app-core.js`, `app-status.js`, `app-mods.js`, `app-logs.js`, `app-events.js`, `app-mobile.js`, `app-system.js` — логика панели; classic-скрипты подключаются по порядку в конце `index.html`.
-- `dashboard/static/js/audio.js` — опциональная карточка «Музыка заездов»; скрывается, если `/api/audio/tracks` отвечает 404.
-- `docs/contracts/p0.md` — интерфейсы P0.
-- `plugins/server/KunetskaEvents/main.lua` — серверный мод.
-- `plugins/server/KunetskaEvents/modules.json` — реестр модулей.
-- `plugins/server/KunetskaEvents/modules.runtime` — runtime-флаги для Lua (генерируется панелью).
-- `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua` — клиентская логика.
-- `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/` — HUD: `app.vue` (шаблон и сборка), `hud/*.js` (настройки, музыка, эффекты, способности, кольцо, лобби, результаты, заезды), `styles/app.scss` (один самодостаточный стиль через `<style src>`; `@import`/`@use` модовых SCSS-партиалов рантайм BeamNG не подхватывает, потому что индексирует только `/ui/ui-vue/src/`).
-- `plugins/client/KunetskaEvents/settings/inputmaps/keyboard_kunetska.diff` — биндинг буста.
-- `plugins/client/KunetskaEvents/lua/ge/extensions/core/input/actions/kunetska.json` — действие `kunetska_boost`.
-- `deploy/install.sh` — установка панели и модов.
-- `deploy/install_beammp_server.sh` — установка BeamMP с нуля.
-- `scripts/verify_ui.py` — Playwright UI/a11y аудит.
-- `scripts/hud_assets.py` — собирает шаблон, скрипт и стили HUD из `app.vue`, относительных `hud/*.js` и `styles/app.scss` для тестов.
-- `scripts/check_lua_limits.py` — лимиты LuaJIT и тесты.
-- `scripts/graphify_route_edges.py` — пост-проход к графу graphify: матчит URL из `index.html`, `app-*.js` и `p0.js` с `@app.route` в `dashboard/app.py` и доменных `dashboard/*.py` и дорисовывает рёбра `calls` (JS-функция → Flask-обработчик). `graphify-out/` в `.gitignore`. Запускать после сборки графа и после `graphify --update`: `python scripts/graphify_route_edges.py`.
-- `docs/` — документация. `docs/roadmap.md` — приоритеты.
+- `dashboard/app.py` — точка входа Flask: конфиг/секреты/сессия, guard/CSRF/заголовки/error handler, общие пути, регистрация доменных модулей через `register(app, deps)`, re-export для `dashboard.<name>`, фоновые потоки.
+- Доменные модули `dashboard/`: `panel_api.py` (вход/статус/язык/логотип), `server_control.py` (процесс, рестарт, время, карты, чат, логи, конфиг), `mods_api.py`, `events_api.py` (заезды/пул/календарь), `track_api.py`, `map_vote.py`, `audio_module.py` + `audio_store.py` (опциональная музыка, `KUNETSKA_AUDIO=0`), `prometheus.py` (`GET /metrics`), `metrics.py`, `notify.py` + `proxy.py`, `moderation.py`, `game_admins.py`, `mod_versions.py`, `track_library.py`.
+- `dashboard/p0_backend.py` — фасад совместимости; реализация разнесена по доменным `dashboard/p0_*.py`: `p0_core.py` (SQLite, RBAC, аудит), `p0_history.py`, `p0_analytics.py`, `p0_manifest.py`, `p0_backups.py`, `p0_modules.py`, `p0_calendar.py`, `p0_presets.py`, `p0_crash.py`, `p0_mods.py`, `p0_admin.py`, `p0_scheduler.py`, `p0_runtime.py`.
+- `dashboard/templates/index.html` (разметка и inline-bootstrap роли), `login.html`; `dashboard/static/css/{tokens,p0,app}.css`; `dashboard/static/js/{app-core,app-status,app-mods,app-logs,app-events,app-mobile,app-system,p0,i18n,audio}.js`; `dashboard/static/i18n/*.json`; `scripts/dashboard_assets.py` собирает внешние ассеты для тестов.
+- `plugins/server/KunetskaEvents/main.lua` — серверный мод; `modules.json` — реестр модулей (`bundle_version`). `modules.runtime`, `runtime/`, `time_state.json`, `moderation.json`, `settings.txt` — рабочие файлы сервера, не коммитятся.
+- `plugins/client/KunetskaEvents/`: `scripts/KunetskaEvents/modScript.lua`, `lua/ge/extensions/kunetskaEvents.lua`, HUD `ui/modules/apps/KunetskaLeaderboard/` (`app.vue`, относительные `hud/*.js`, один `styles/app.scss`; SCSS-партиалы через `@import`/`@use` рантайм BeamNG не подхватывает), `art/sound/`, `settings/inputmaps/keyboard_kunetska.diff`, `lua/ge/extensions/core/input/actions/kunetska.json`. `scripts/hud_assets.py` собирает и проверяет HUD-ассеты.
+- `plugins/client/winter/README.md` — зимние паки; собранные zip не коммитятся (`scripts/build_winter_packs.py`).
+- `scripts/`: `check_lua_limits.py`, `dashboard_assets.py`, `hud_assets.py`, `verify_ui.py` (Playwright UI/a11y), `build_winter_packs.py`, `generate_vanilla_*.py`, `merge_modules_manifest.py`, `graphify_route_edges.py` (пост-проход к `graphify-out/`, сам каталог в `.gitignore`); тесты — `scripts/tests/` (`test_docs_links.py` проверяет относительные ссылки в `README*.md` и `docs/`).
+- `deploy/`: `install.sh`, `install_beammp_server.sh`, `docker/` (один контейнер: BeamMP + панель + клиентский мод, Supervisor, тома `beammp-data`/`dashboard-data`).
+- `docs/`: `docs/README.md` — индекс; `docs/en/` — канонические пользовательские доки на английском, `docs/*.md` — русский исходник; архитектура и контракты только по-русски (`docs/architecture/`, `docs/contracts/`: `p0.md`, `race-formats.md`, `track-cache.md`, `time-v2.md`, `modules-runtime.md`, `ready-check.md`, `checkpoint-evidence.md`, `fairness-reset.md`); `docs/roadmap.md` — приоритеты, `docs/releases/` — релизные заметки, `docs/screenshots/` — скриншоты.
+- `.github/workflows/checks.yml` — эталонный набор CI-проверок.
 
 ## Проверки перед коммитом
 
-- Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
+- Lua: `python scripts/check_lua_limits.py` — top-level locals, оценка upvalue, компиляция через LuaJIT для трёх целей. Тесты чекера: `python -m unittest scripts.tests.test_check_lua_limits -v`.
 - Серверные гейты без игры: `python -m unittest scripts.tests.test_server_guard_lua -v` — allowlist, роли, троттлинг, ранний финиш. Нужен `lupa` с Lua 5.3/5.4, иначе тест скипается.
-- Python: `python -m py_compile dashboard/app.py dashboard/p0_backend.py dashboard/audio_module.py dashboard/panel_api.py dashboard/server_control.py dashboard/mods_api.py dashboard/events_api.py dashboard/track_api.py dashboard/map_vote.py`.
-- JS: `node --check` для bootstrap из `index.html`, каждого `dashboard/static/js/app-*.js`, `p0.js`, `i18n.js`, `audio.js`, а также отдельно скрипта `app.vue` и каждого `hud/*.js`. Тесты читают внешние ассеты через `scripts/dashboard_assets.py`, HUD — через `scripts/hud_assets.py`.
-- JSON: `app.json`, `kunetska.json`, `keyboard_kunetska.diff`.
-- Ссылки в README и `docs/`: проверить, что локальные пути существуют.
-- `git diff --check` перед коммитом.
+- Python: `python -m py_compile dashboard/*.py scripts/build_winter_packs.py` (в CI bash) или `python -m compileall -q dashboard scripts/build_winter_packs.py`.
+- JS: `node --check` для каждого `dashboard/static/js/*.js`, bootstrap из `index.html` и модулей HUD (в тестах `scripts/hud_assets.py::check_node_syntax`); для внешних ассетов панели тесты используют `scripts/dashboard_assets.py`.
+- JSON: `dashboard/static/i18n/*.json`, `plugins/server/KunetskaEvents/modules.json`, `plugins/client/KunetskaEvents/ui/modules/apps/KunetskaLeaderboard/app.json`, `plugins/client/KunetskaEvents/lua/ge/extensions/core/input/actions/kunetska.json`, `plugins/client/KunetskaEvents/settings/inputmaps/keyboard_kunetska.diff`.
+- Ссылки в `README*.md` и `docs/`: `python -m unittest scripts.tests.test_docs_links -v`; локальные пути в `AGENTS.md` проверять вручную/поиском.
+- Полный набор тестов: `python -m unittest discover -s scripts/tests -p "test_*.py"` (или `-s scripts/tests -v` как в CI). Не коммитить `KunetskaWinter*.zip`.
+- Перед коммитом: `git diff --check`.
 
 ## Текущее состояние
 
-- Релиз `v1.5.8`, документация разложена по `docs/` и `docs/en/`, релизные заметки — `docs/releases/v1.5.8.md`. Автопостроитель: кольцо — только простой цикл 600–2000 м (цель 1000) с проверкой самопересечений и отменой через `ke_ring_unavailable`; CP по окнам/прямым/направлению/прогрессу, финиш по плоскости; решётка 8/11.5 м и первый ряд 5.5 м; драг 1/4 или 1/8 мили с выкатом и отменой при `NONE`; спринт ≥400–500 м, ралли 1.2–6 км с выкатом; спавн/recover/ремонт ориентируются по касательной маршрута; off-route 35/25 м и >100 м, recover только на безопасной прямой (угол ≤15°, >10 м от перекрёстка) или fallback на CP/старт. Предложение заезда: обычный игрок выбирает тип (random, sprint, derby, rally, ring, heat_final, drag), сервер проверяет allowlist и запускает выбранный формат после голосования; `configured_format` панели не меняется. Случайный финиш и старт выбираются только по дорожному графу и ранжируются по прямой (без POI/дворов, перекрёстков и тупиков); ручного выбора финиша/старта в панели нет, дерби — формат заезда, запуск всегда авто. Кэш трасс: SQLite-библиотека в панели (`track_library.py`, таблицы `tracks`/`track_seen`), дедупликация по формату/покрытию/карте (прямое/реверс/кольцо со сдвигом), runtime-проекция `current_map.txt`/`tracks_index.txt`/`tracks/<id>.trk`, сервер выбирает трассу в `library` и шлёт `ke_track` перед `ke_prepare`, клиент применяет её без `routePlanner` с fallback и шлёт `ke_track_submit` после локальной сборки; `tracks_mode`/`tracks_max`/`tracks_dedupe` в `settings.txt`. Имена кэшированных трасс: при пустом `name` панель генерирует уникальное автомобильное `Adjective Noun` (Jitsi-style, например `Midnight Apex`), заданное имя сохраняется, старые строки добираются в `ensure_schema`; имя идёт в `.trk` `NAME`, `tracks_index`, `state.finish.label`, события `race_start`/`race_end` и HUD (интро/шапка/итоги) через `ke_race_track` → `KunetskaRaceTrack`. Повторы: сервер передаёт пикерам `avoid=` из finish/start существующих и недавних трасс (радиусы 180/250 м), последние 4 id исключаются из выбора; список трасс в панели обновляется раз в 4 с, радиусы карточки трасс идут через theme-переменные. Лимит `tracks_max` (25 по умолчанию, 10..100) — на бакет map+format, у rally отдельно gravel/asphalt; лишние обычные скрываются из проекции без удаления из БД, favourite/manual не вытесняются. Режимов два: `library` (пока бакет ниже лимита — генерация+submit без повторов из библиотеки, после лимита ротация) и `generate` (без ke_track/submit/pending, avoid по недавним сгенерированным в памяти); неизвестное значение `tracks_mode` падает в `library`, дедупе всегда включён; UI — скролл, группы форматов со счётчиками X/N, подгруппы ралли. Скриншоты в `docs/screenshots/` пересняты под v1.5.0 (демо-харнесс, EN): обновлены все экраны, темы, мобильные виды и `notifications.png`, добавлен `chat.png` с плавающим чатом. Чат — плавающее окно справа снизу (`chatWidget`/`chatWidgetPanel`), отдельной вкладки в сайдбаре нет; статус и модерация — карточки панели; аудит и клиентские моды скроллятся внутри карточек. Форма уведомлений на ширине >=1360 px — две колонки групп; логотип панели используется как favicon.
-- Темы панели: `graphite` (по умолчанию), `ocean`, `emerald`, `motorsport`, `violet`, `liquid-glass`, `material`, `beamng-classic`, `beamng-modern`, `beamng-legacy`; переключатель в «Система и доступ» → «Интерфейс», ключ `kunetska_theme` в `localStorage`, boot-скрипт в `<head>` на `index.html` и `login.html`, радиусы через `--radius-*` в `tokens.css`. Логотип панели: админ загружает PNG/JPEG/WebP до 2 МБ (`dashboard/data/brand_logo.*`), показывается в сайдбаре и на входе.
-- Целостность модов: SHA-256 и версии архивов кэшируются по размеру и mtime в `dashboard/data/mod_manifest_cache.json` (`KUNETSKA_MANIFEST_CACHE`), манифест прогревается фоновым потоком при старте панели, фронтенд ждёт `/api/p0/mods*` и `/api/p0/crash/scan` до 60 с. Полный скан 2,5 ГБ на CT105 занимает ~8,3 с, поэтому без кэша был таймаут 8 с.
-- Формат `ring` («Кольцо»): старт = финиш, замкнутый маршрут по дорожному графу, 2–5 кругов (`ring_laps`, `SET_RING_LAPS|N`), чекпоинты по кругу, `ke_lap`; `ke_arrived` для ring игнорируется. HUD кольца показывает круг, таймер и лучший круг (событие `KunetskaRing`).
-- Временный гостинг: 5 с после GO и 5 с после recover/возврата на чекпоинт; клиент включает `obj:setGhostEnabled`, сервер шлёт `ke_ghost` (`pid|5`) и игнорирует контакты с призраками.
-- HUD `/ke`: прозрачность 50–100 % и положение панели способностей (слева/по центру/справа), хранятся в `localStorage`.
-- Календарь: opt-in авто-старт race-события при ≥2 игроках онлайн (`auto_start`, `POST /api/p0/calendar/<id>/auto-start`); при нехватке игроков событие ждёт в `pending`.
-- Мобильная панель (≤900 px): нижняя навигация «Статус / Заезды / Логи / Ещё», drawer, адаптированные экраны статуса, заездов и логов.
-- Роли: оператор ведёт заезды/пул/правила, модерацию, чат, логи, статус и историю; админу — конфиг, уведомления, бэкапы/снапшоты, плагины/моды, модули, питание/рестарт/консоль. Перед рестартом/деплоем панель снимает авто-бэкап (хранятся 5 последних авто и 10 ручных).
-- Очки сезона: обычные гонки — 10/8/6/4/2/1 за 1–6 места плюс +1 каждому финишёру; DNF/DQ и промежуточные заезды `heat_final` — 0. В панели есть `free_mech_repair` и `auto_dnf_delay`, пресет `abilities`.
-- Сферы и способности переключаются через «Режим трассы»: `powerup_mode=abilities` даёт классовые способности (включая трамплин, 90 с), режимы `arcade`/`hardcore`/`mixed`/`mystery` — сферы, `off` выключает оба; сферы на дороге рисуются пиктограммами.
-- Работает: заезды/дерби, рандом-финиш, чекпоинты, сферы, ремонт, столкновения, DNF, буст-заряды, таймаут после первого финиша, предложение заезда, HUD, музыка, панель, PAM, моды.
-- Дуэли 1×1 в HUD: кнопка «Дуэль» в лобби → список игроков → приглашение 30 с (`/duel`, `/accept`, `/decline` совместимы). После принятия вызывающий клиент ищет по графу ровную прямую 402/201 м (`ke_duel_pick_route` → `ke_duel_finish`), сервер проверяет 150–1000 м, уклон и направление, даёт обоим одинаковую машину, общий старт слотами 0/1, без рулетки/кэша трасс/чекпоинтов; клиент телепортирует на решётку и держит заморозку до `ke_countdown` 3-2-1-GO, финиш по плоскости; ремонт/сброс — стопор 5 с, `/dnf`, выход и 20 минут завершают, победа не идёт в `/top`. «Горячая картошка» и вкладка «Приколы» со слоем free-roam сфер/приколов удалены из проекта; race-сферы/способности, `???`, night/dynasty в гонках и календарный `free_roam` сохранены.
-- P0-ядро сделано: свой time sync с freeze и длиной суток, SQLite-история/профили/сезоны, NDJSON-инциденты, манифест модов, бэкапы/restore/cron/RBAC/аудит, форматы `sprint`/`rally`/`ring`/`drag`/`derby`/`heat_final`.
-- ChronosMP больше не используется: время, чат и статус переведены на `KunetskaEvents` и консоль BeamMP. Time v2: `ke_time_sync`, `TIME_FREEZE`, `SET_DAY_LENGTH`, `TIME_SYNC`, `time_state.json`.
-- Модульная система: `modules.json` + `modules.runtime`, вкладка «Модули и плагины» (реестр модулей с пресетами и карточка серверных плагинов, админ-онли), зависимости, аудит, пресеты. Реально отключаются `powerups`, `time`, `hud` (после рестарта сервера) и `history` (сразу, без рестарта); `race` и `admin` пока всегда включены.
-- P0 закрыт: пресеты, cut detection и ротация журнала сделаны. `drag` сам ищет прямую дорогу на 1/4 мили (`ke_pick_drag`/`ke_send_drag`) и отключает сферы/бусты; `rally` случайно выбирает покрытие (`gravel`/`asphalt`), шлёт `ke_rally_surface`, ищет дорогу и подбирает раллийную конфигурацию под это покрытие.
-- Сферы ???: у каждого клиента свой случайный мешок; после розыгрыша `ke_mystery_used` рассылает `ke_mystery_penalty` на 30 секунд, остальные пропускают этот эффект. Детерминированный общий мешок по сиду заезда убран.
-- Зимние шины: `KunetskaWinterStock.zip` (защищённый системный мод, стоковые модели + оверлеи, зимние jbeam-части шин) и отдельные паки `KunetskaWinterMod_<model>.zip` под каждую модовую машину; генератор `scripts/build_winter_packs.py` (для превью с чёрной снежинкой нужен Pillow). Собранные zip в `plugins/client/winter/` не коммитятся (`.gitignore`), лежат в `Resources/Client/` на сервере; в git только `plugins/client/winter/README.md`. Превью зимних конфигов копируются как `ke_winter_<config>.jpg/.jpeg/.png/.webp` и получают снежинку в правом верхнем углу. Панель пишет `winter_tires=1/0` в `settings.txt` и шлёт `SET_WINTER_TIRES`; режим (`winter_tires_mode`: `auto`/`on`/`off`) и список зимних карт (`winter_maps`, по умолчанию `snowy_mountain`) лежат в `pool_config.json` и настраиваются во вкладке «Заезд». Сервер выбирает конфиги `ke_winter_*` на зимней карте и скрывает их на обычных. Config-pack моды определяются по `ke_config_pack.json` и подмешиваются в существующие модели.
-- `heat_final` сделан: отбор, пауза 10 секунд, финал для лучших `min(8, max(2, ceil(N/2)))`, две записи истории, выбывшие в свободном руме. Меньше трёх участников — один заезд.
-- Клиентский выбор рандом-финиша/старта всегда отвечает серверу (`NONE` или координаты), имеет запасные точки и диагностику в лог BeamNG. Финиш и чекпоинты при старте заезда переносятся на ближайшую дорогу, если точка висит в воздухе (старая запись от другой карты, POI над землёй).
-- Пул заезда принимает конфиги стоковых моделей из активных zip-модов: `vehicles/<model>/*.pc` + `info_<config>.json` вливаются в пул этой машины, без мода-дубликата; UI-счётчики учитывают overlay.
-- KE двуязычный: `language=ru|en` в `settings.txt`, по умолчанию `en`, `SET_LANGUAGE|ru|en` переключает чат на лету и рассылает `ke_language`; HUD `/ke` даёт компактный режим, масштаб, скрытие панелей, тумблер «Маркеры BeamNG» и локальный RU/EN. Чекпоинт и финиш рисуются родными маркерами игры (`scenario/race_marker`: `sideColumnMarker`, `ringMarker`), фолбэк на `debugDrawer`-лучи переключается в `/ke` и включается сам, если модуль игры недоступен.
-- Панель: карточка игрока по клику, рестарт с 30-секундным отсчётом и отменой, переключатель языка KE. Отмена рестарта не откатывает уже записанные карту/конфиг. Смена карты через панель сбрасывает сохранённый финиш (`CLEAR_FINISH`): точка с другой карты висит в воздухе.
-- Runtime-гейт закрыт для `powerups`, `time`, `hud`, `history`. `race` и `admin` не гейтятся.
-- P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence, crash-loop detection, integrity модов и ручной bundle snapshot/rollback сделаны.
-- P2 закрыт: единый запуск сценария, календарь, таймлайн инцидентов, аналитика v1 и EN-навигация панели сделаны. EN покрывает навигацию, основные экраны, KE-чат и HUD; часть динамических строк и docs остаются русскими.
-- Игровые админы: `Resources/Server/KunetskaEvents/admins.txt` по BeamMP ID, карточка «Права в игре», роли `ADM/ADMIN/OWNER`; пустой список оставляет кулдаун 5 секунд.
-- Модерация: `moderation.json` схема v3 с историей идентичностей, типами `BeamMP ID`/`IP (weak)`, подсказкой про обход бана, пресетами срока и поиском. Проверка самобана удалена как нерабочая.
-- Docker: `deploy/docker/` — один контейнер с BeamMP, панелью и клиентским модом; Supervisor вместо systemd, screen-сессия `beammp`, тома `beammp-data`/`dashboard-data`, PAM-пользователь `admin`. Проверено в тестовом CT на Ubuntu 24.04.
-- Runtime-файлы KunetskaEvents лежат в `Resources/Server/KunetskaEvents/runtime` (0700), не в `/tmp`; старые файлы мигрируют при старте.
-- ChronosMP удалён с live: `ChronosMP.zip`, `Server_Disabled/ChronosMP` и запись в `mods.json` убраны, сервер грузит 9 модов. В панели `chronosmp.zip` больше не protected, фильтры и legacy-ключ `chronos` убраны.
-- На live уведомления идут напрямую из панели в Discord и Telegram одновременно (схема `targets`); локальный релей удалён. Токены только в `dashboard/data/`, не в git.
-- Музыка вынесена в опциональный модуль панели: `dashboard/audio_module.py` (Blueprint `/api/audio/*`) и `dashboard/static/js/audio.js` (карточка «Музыка заездов»); ядро `app.py` без `audio_module.py` или при `KUNETSKA_AUDIO=0` работает, `/api/audio/*` отвечает 404, карточка скрыта. `audio_store.py` и сборка `KunetskaMusic.zip` остались за модулем; RBAC прежний: чтение — любой вошедший, загрузка/пересборка — `operator`, удаление/очистка — `admin`.
+- Релиз `v1.5.8`, `bundle_version` в `modules.json` — `1.5.8`; заметки: `docs/releases/v1.5.8.md` и `docs/en/releases/v1.5.8.md`. По `docs/roadmap.md` P0–P3 закрыты; подробности и списки «что не делаем» — там, не дублировать сюда.
+- Модули: `modules.json` + проекция `modules.runtime`. `powerups`, `time`, `hud` переключаются с рестартом сервера/переподключением клиента, `history` — сразу, без рестарта; `core`, `race`, `admin` всегда включены. Отсутствующий файл флагов = все включены; физического разделения на отдельные BeamMP-ресурсы нет (`docs/architecture/modules.md`, `docs/contracts/modules-runtime.md`).
+- Форматы заездов: `sprint`, `rally` (случайное покрытие `gravel`/`asphalt` и подбор конфигурации под него), `ring` (замкнутый цикл 600–2000 м, 2–5 кругов, общий маршрут), `drag` (авто-поиск прямой 1/4 или 1/8 мили, без сфер/бустов/чекпоинтов), `derby`, `heat_final` (отбор + финал, лучшие `min(8, max(2, ceil(N/2)))`); неизвестный формат падает в `sprint`. Детали — `docs/contracts/race-formats.md` и `docs/events.md`/`docs/en/events.md`.
+- Трассы: SQLite-библиотека `track_library.py` (`tracks`/`track_seen`), runtime-проекция `current_map.txt`/`tracks_index.txt`/`tracks/<id>.trk`, режимы `library`/`generate` (`tracks_mode`, неизвестное значение → `library`), лимит `tracks_max` на бакет (по умолчанию 25, 10..100), дедупликация всегда включена, имена генерируются как `Adjective Noun`; сервер выбирает трассу и шлёт `ke_track` перед `ke_prepare`, клиент отправляет `ke_track_submit`. Источник правды — `docs/contracts/track-cache.md`.
+- Финиш/старт — только по дорожному графу с ранжированием по прямой, ручного выбора финиша/старта в панели нет; дерби — формат заезда. Предложение заезда: любой игрок предлагает формат из allowlist (`random`, `sprint`, `derby`, `rally`, `ring`, `heat_final`, `drag`), после голосования запускается выбранный формат без изменения `configured_format`. Legacy-команды и короткие wire-форматы удалены: `ke_prepare` — 26 полей, `ke_race_proposal` — 6, `ke_send_drag` — 10. Детали UI конфигов/сценариев и предложения заезда активно меняются — сверять с `docs/events.md` и кодом, не тащить сюда временные подробности; незавершённые правки в рабочем дереве не считать готовым поведением.
+- Правила и честность: лимит ресетов, ready-check (opt-in), cut detection/штрафы/лимит DQ, защита от Ctrl-драга, авто-DNF, ремонт (включая бесплатный после поломки), временный ghosting 5 с после `GO`/recover/возврата на CP, коллизии, сезонные очки 10/8/6/4/2/1 +1 финишёру (DNF/DQ и промежуточный `heat_final` — 0). `powerup_mode`: `abilities` — классовые способности, `arcade`/`hardcore`/`mixed`/`mystery` — сферы, `off` — без них; у `???` персональный мешок и `ke_mystery_used`/`ke_mystery_penalty`. См. `docs/events.md`, `docs/contracts/checkpoint-evidence.md`, `docs/contracts/fairness-reset.md`, `docs/contracts/ready-check.md`.
+- Зимние шины: `KunetskaWinterStock.zip` + `KunetskaWinterMod_<model>.zip` (собираются `scripts/build_winter_packs.py`, в git не хранятся); `winter_tires_mode`/`winter_maps` в `pool_config.json`, `winter_tires=1/0` в `settings.txt`; конфиг-паки определяются по `ke_config_pack.json`. Детали — `docs/events.md`.
+- HUD и клиент: `/ke` — настройки HUD (прозрачность, масштаб, компактность, локальный RU/EN, маркеры BeamNG и фолбэк на `debugDrawer`), язык KE в `settings.txt` (`en` по умолчанию, `SET_LANGUAGE`). Дуэли 1×1 из HUD или `/duel`/`/accept`/`/decline`: одна машина, общий старт, 3-2-1-GO, финиш по плоскости, 20-минутный таймаут, победа не идёт в `/top`. «Горячая картошка» и вкладка «Приколы» удалены; race-сферы/способности и календарный `free_roam` остались.
+- Панель: чат — плавающее окно, отдельной вкладки в сайдбаре нет; мобильная версия ≤900 px с нижней навигацией; роли `admin`/`operator`/`viewer` (PAM + локальные пользователи), модерация `moderation.json` схема v3, игровые админы `admins.txt` (`ADM`/`ADMIN`/`OWNER`); темы и логотип — `docs/dashboard.md`; уведомления Discord/Telegram/webhook напрямую из панели (`targets`), токены только в `dashboard/data/`; опциональная музыка отключается `KUNETSKA_AUDIO=0`; `GET /metrics` — только агрегаты для Prometheus.
+- Время и состояние: ChronosMP не используется; время/чат/статус — `KunetskaEvents` и консоль BeamMP; runtime-файлы лежат в `Resources/Server/KunetskaEvents/runtime` (0700) с fallback в `/tmp`; там же `modules.runtime`, `state.json`, `events.ndjson`, `cmd.txt`, `players.json`; `time_state.json` и `moderation.json` рядом с `main.lua`. `docs/contracts/time-v2.md`, `docs/contracts/p0.md`.
+- Манифест модов: SHA-256/размер/версия кэшируются по размеру и mtime в `dashboard/data/mod_manifest_cache.json` (`KUNETSKA_MANIFEST_CACHE`), кэш греется фоновым потоком; фронтенд ждёт `/api/p0/mods*` и `/api/p0/crash/scan` до 60 с (полный скан 2.5 ГБ долгий).
+- Docker: `deploy/docker/`, один контейнер, PAM-пользователь `admin`, проверено на Ubuntu 24.04; Pterodactyl вне рамок. Установка и данные — `docs/installation.md`/`docs/en/installation.md`.
 
 ## Приоритеты
 
-Полный план — в `docs/roadmap.md`. Коротко:
-
-- P0 закрыт. `drag` — авто-поиск прямой на 1/4 мили; `rally` — покрытие трассы и конфигурация машины вместе; `heat_final` сделан.
-- P1: лимит ресетов, ready-check (opt-in), журнал инцидентов, checkpoint evidence и настраиваемые штрафы за срез (`cut_mode`, `cut_penalty_sec`, `cut_limit`, sector >150 м/с, `ke_offroute`), защита от Ctrl-драга (`drag_mode`, `drag_penalty_sec`, `drag_limit`) и HUD-счётчик нарушений сделаны. Ghosting/синие флаги/contact auto-DQ — только после двухклиентского прототипа.
-- P2 закрыт: единый запуск сценария, календарь, таймлайн инцидентов, аналитика v1 и EN-навигация панели. AI-грид и видео-клипы не строим: сервер BeamMP не симулирует физику, `.rpl` не видео.
-- P3 закрыт полностью: `heat_final`, Docker, уведомления и `/metrics` для Prometheus сделаны; готовый Grafana-стек не входит.
-- Legacy-совместимость удалена (клиент и сервер обновляются синхронно): ручные команды финиша и дерби, legacy-действия панели и старые короткие wire-форматы удалены; `ke_prepare` всегда 26 полей, `ke_race_proposal` всегда 6 полей, `ke_send_drag` всегда 10 полей; неизвестный формат падает в `sprint`, неизвестный `tracks_mode` — в `library`.
-- Гейтинг модулей: `powerups`, `time`, `hud` и `history` сделаны; `race` и `admin` не гейтятся.
+Полный план — в `docs/roadmap.md` / `docs/en/roadmap.md`. Коротко: P0, P1, P2 и P3 закрыты; не строим AI-грид, видео-клипы и Pterodactyl; ghosting/синие флаги/auto-DQ по контактам — только после двухклиентского прототипа. Удалённую legacy-совместимость не возвращать.
 
 ## Как работать с пользователем
 
-- Общение и документация — по-русски.
-- **Обязательно уточнять детали через `question`.** Перед началом любой задачи или изменения, если чего-то не хватает, есть развилка, неоднозначность или вкусовое решение (UI, тексты, приоритеты, границы изменений, формат данных, поведение), агент ОБЯЗАН задать пользователю уточняющие вопросы с вариантами ответов через инструмент `question` (OpenCode). Не угадывать и не начинать работу с догадками. Уточнение обязательно для оркестратора и агентов; если пользователь уже дал явный ответ — следовать ему.
+- Общение с владельцем — по-русски, коротко и по делу. Пользовательские доки — `docs/en/` (канон) и `docs/*.md` (русский исходник), индекс — `docs/README.md`; архитектура и контракты — по-русски. При правке пользовательской функциональности обновляй `docs/` и `docs/en/` синхронно; README-переводы сообщества не обязательны.
+- **Обязательно уточнять детали через `question`.** До начала любой задачи или изменения, если не хватает вводных или есть развилка, неоднозначность, вкусовое/продуктовое решение (UI, тексты, приоритеты, границы изменений, формат данных, поведение), оркестратор и любой агент ОБЯЗАНЫ задать уточняющие вопросы инструментом `question` с конкретными вариантами ответов. Не угадывать и не начинать работу с догадками. Вопросы задавать до правок; новая развилка по ходу — остановиться и спросить. Если пользователь уже дал явный ответ — следовать ему и не переспрашивать то же самое.
 - Для больших задач пользователь просит раскидывать работу на агентов. Мелкие интеграционные правки оркестратор делает сам.
-- Модель выбирать по правилам выше: обычный код — Flash, архитектура и ревью — Luna, Sol — только ресёрч, Astra — только с разрешения.
-- В документации использовать анти-штамповое ядро авторского стиля: короткие абзацы, конкретика, без «в современном мире», без капса, без эмодзи. Персону и сленг в документацию не тащить.
-- Коммитит только оркестратор, после проверки. Сообщения по-английски, коротко.
-- Агенты не коммитят и не деплоят. После изменений оркестратор коммитит и пушит в `main`, если пользователь не сказал иначе. Деплой на живой сервер — только по отдельной просьбе.
+- Модель выбирать по разделу выше: обычный код — Flash (запасной — `deepseek/deepseek-flash`), архитектура/сложный код/ревью — Terra; Luna временно отключена; Sol — только с явного разрешения (крайний ресёрч); Astra — с разрешения каждый раз.
+- В документации — короткие абзацы, конкретика, без «в современном мире», капса и эмодзи. Персону и сленг в документацию не тащить.
+- Коммитит только оркестратор, после проверки. Сообщения по-английски, коротко. После изменений оркестратор коммитит и пушит в `main`, если пользователь не сказал иначе.
+- Агенты не коммитят и не деплоят. Деплой на живой сервер — только по отдельной просьбе владельца.
