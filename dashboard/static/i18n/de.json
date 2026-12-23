@@ -1341,5 +1341,16 @@
   "Не удалось загрузить моды. Нажмите «Повторить».": "Mods konnten nicht geladen werden. Klicke auf „Wiederholen“.",
   "Не удалось загрузить серверные плагины. Нажмите «Повторить».": "Server-Plugins konnten nicht geladen werden. Klicke auf „Wiederholen“.",
   "мода": "Mods",
-  "{count} {unit} · {size}": "{count} {unit} · {size}"
+  "{count} {unit} · {size}": "{count} {unit} · {size}",
+  "Настройки заездов": "Renn-Einstellungen",
+  "nav.race-settings": "Renn-Einstellungen",
+  "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "Start-Countdown, Ready-Check, Mod-Sprache, Winterreifen und Streckenbibliothek befinden sich auf dem Tab „Renn-Einstellungen“.",
+  "Открыть настройки заездов": "Renn-Einstellungen öffnen",
+  "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Nur Lesen: Die Rolle viewer kann Renneinstellungen nicht ändern.",
+  "Общие настройки заездов": "Allgemeine Renneinstellungen",
+  "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Globale Einstellungen sind nicht Teil einer Rennkonfiguration: Anwenden, Start und Kalender lassen sie unverändert. Sie werden sofort beim Ändern gespeichert.",
+  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Globale Einstellung: gilt für alle Rennen und ist nicht Teil einer Konfiguration.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Spieler bestätigen ihre Bereitschaft innerhalb von 30 Sekunden; nicht Bereite werden entfernt, und wenn weniger als zwei bereit sind, wird das Rennen abgebrochen. Eine globale Einstellung, Konfigurationen ändern sie nicht.",
+  "Глобальная настройка: не входит в конфиг заезда.": "Globale Einstellung: nicht Teil einer Rennkonfiguration.",
+  "Ресеты, ремонт, столкновения и нарушения": "Resets, Reparaturen, Kollisionen und Verstöße"
 }

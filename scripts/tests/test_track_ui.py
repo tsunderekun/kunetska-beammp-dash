@@ -98,8 +98,19 @@ class TrackUiMarkupTests(unittest.TestCase):
         for value in ('200', '500'):
             self.assertNotIn('value="%s"' % value, max_select)
         self.assertIn('На формат (ралли — на покрытие)', self.html)
-        # The section lives in the events pane and is loaded on tab switch.
+        # The library lives in the race settings pane and is loaded on tab switch.
+        events_start = self.html.index('<section id="pane-events"')
+        events_end = self.html.index('</section>', events_start)
+        events_pane = self.html[events_start:events_end]
+        settings_start = self.html.index('<section id="pane-race-settings"')
+        settings_end = self.html.index('</section>', settings_start)
+        settings_pane = self.html[settings_start:settings_end]
+        self.assertIn('id="ev-tracks-card"', settings_pane)
+        self.assertNotIn('id="ev-tracks-card"', events_pane)
+        self.assertIn('id="nav-tab-race-settings"', self.html)
         self.assertIn("if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); fetchEventsTracks(); }",
+                      self.html)
+        self.assertIn("if (tabId === 'race-settings') { fetchEventsPool(); fetchEventsStatus(); fetchEventsTracks(); }",
                       self.html)
 
     def test_script_helpers_and_api_calls(self):
@@ -159,9 +170,9 @@ class TrackUiMarkupTests(unittest.TestCase):
                 'if (sig !== eventsTracksSig) {',
                 'if (!silent) toast(', 'if (!eventsTracksLoaded) renderEventsTracks();',
                 "const EVENTS_TRACKS_POLL_MS = 4000;",
-                "if (!pageVisible() || activeTab !== 'events') return;",
+                "if (!pageVisible() || (activeTab !== 'events' && activeTab !== 'race-settings')) return;",
                 "if (eventsTracksInFlight) return;",
-                "else if (activeTab === 'events') { fetchEventsStatus(); fetchEventsTracks(true); }",
+                "else if (activeTab === 'events' || activeTab === 'race-settings') { fetchEventsStatus(); fetchEventsTracks(true); }",
                 "setTimeout(() => { fetchEventsStatus(); fetchEventsTracks(true); }, 400);"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, script)
@@ -186,7 +197,7 @@ class TrackUiMarkupTests(unittest.TestCase):
         self.assertRegex(
             poll,
             r"setInterval\(\(\) => \{\s*"
-            r"if \(!pageVisible\(\) \|\| activeTab !== 'events'\) return;\s*"
+            r"if \(!pageVisible\(\) \|\| \(activeTab !== 'events' && activeTab !== 'race-settings'\)\) return;\s*"
             r"if \(eventsTracksInFlight\) return;\s*"
             r"fetchEventsTracks\(true\);\s*\}, EVENTS_TRACKS_POLL_MS\);")
         # Background ticks never toast and the interval is guarded by pageVisible,

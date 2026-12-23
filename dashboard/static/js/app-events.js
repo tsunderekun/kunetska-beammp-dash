@@ -81,8 +81,10 @@
 
     function applyEventsRoleLock() {
       const canOperate = eventsRoleCanOperate();
-      const banner = document.getElementById('ev-readonly-banner');
-      if (banner) banner.hidden = canOperate;
+      ['ev-readonly-banner', 'ev-settings-readonly-banner'].forEach(id => {
+        const banner = document.getElementById(id);
+        if (banner) banner.hidden = canOperate;
+      });
       if (canOperate) return;
       const selector = [
         '#pane-events .ev-action-bar button',
@@ -91,15 +93,22 @@
         '#pane-events .ev-custom-rules input',
         '#pane-events .ev-custom-rules textarea',
         '#pane-events .ev-mods-language select',
-        '#pane-events .ev-tracks-controls select',
-        '#pane-events .ev-tracks-card .ev-track-fav',
-        '#pane-events .ev-tracks-card .ev-track-enabled input',
-        '#pane-events .ev-tracks-card .ev-track-actions button',
         '#pane-events .ev-pool-filters select',
         '#pane-events .ev-class-chips input',
         '#pane-events .ev-pool-card input',
         '#pane-events .ev-pool-actions input',
-        '#pane-events .ev-pool-actions button'
+        '#pane-events .ev-pool-actions button',
+        '#pane-race-settings .ev-global-settings-card input',
+        '#pane-race-settings .ev-global-settings-card select',
+        '#pane-race-settings .ev-mods-language select',
+        '#pane-race-settings .ev-winter-settings-card input',
+        '#pane-race-settings .ev-winter-settings-card select',
+        '#pane-race-settings .ev-winter-settings-card textarea',
+        '#pane-race-settings .ev-tracks-controls select',
+        '#pane-race-settings .ev-tracks-card .ev-track-fav',
+        '#pane-race-settings .ev-tracks-card .ev-track-enabled input',
+        '#pane-race-settings .ev-tracks-card .ev-track-actions button',
+        '#pane-race-settings .ev-tracks-purge button'
       ].join(',');
       document.querySelectorAll(selector).forEach(el => setDisabledIfChanged(el, true));
     }
@@ -351,7 +360,12 @@
         ? String(d.auto_dnf_delay) : '10';
       setValue('ev-auto-dnf-delay', autoDnfDelay);
       setChecked('ev-checkpoints', !!d.checkpoints_enabled);
-      setChecked('ev-ready-check', !!d.ready_check_enabled);
+      // Ready-check is global too: a partial config without the field must
+      // not reset the checkbox.
+      if ('ready_check_enabled' in d && d.ready_check_enabled !== undefined
+          && d.ready_check_enabled !== null) {
+        setChecked('ev-ready-check', !!d.ready_check_enabled);
+      }
       setValue('ev-collision-mode', d.collision_mode || 'off');
       setChecked('ev-collision-both', d.collision_both !== false);
       // Never reset the global countdown when a partial preset config omits it.
@@ -372,7 +386,9 @@
       }
       setValue('ev-finish-timeout', d.finish_timeout_sec || 45);
       setValue('ev-finish-radius', d.finish_radius || 15);
-      setValue('ev-language', d.language === 'ru' ? 'ru' : 'en');
+      if (d.language !== undefined && d.language !== null) {
+        setValue('ev-language', d.language === 'ru' ? 'ru' : 'en');
+      }
       setValue('ev-min-power', d.min_power_hp || 0);
       setValue('ev-max-power', d.max_power_hp || 0);
       if (d.winter_tires_mode !== undefined) {
@@ -430,8 +446,11 @@
     function applyExternalEventsConfig(cfg) {
       if (!cfg || typeof cfg !== 'object') return;
       const active = document.activeElement;
+      const activePane = active && active.closest
+        ? (active.closest('#pane-events') || active.closest('#pane-race-settings'))
+        : null;
       let preserve = null;
-      if (active && active.id && active.closest && active.closest('#pane-events')
+      if (active && active.id && activePane
           && (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA')) {
         preserve = {
           id: active.id,
@@ -1322,7 +1341,10 @@
         if (d.config) {
           evPoolData.vehicle_classes = d.config.vehicle_classes || evPoolData.vehicle_classes;
           evPoolData.transmissions = d.config.transmissions || evPoolData.transmissions;
-          applyEventsPoolControls(d.config);
+          // A newer edit is queued while this save is in flight: keep the
+          // form values the user just changed (including the ready-check
+          // checkbox) and let the queued save read them.
+          if (!evSaveQueued) applyEventsPoolControls(d.config);
           eventsStatusConfigSig = eventsConfigSignature(d.config);
         }
         if (languageSeq !== evLanguageSeq) {
@@ -1773,14 +1795,16 @@
     setInterval(() => {
       if (!pageVisible()) return;
       const pane = document.getElementById('pane-events');
-      if (pane && pane.classList.contains('active')) {
+      const settingsPane = document.getElementById('pane-race-settings');
+      if ((pane && pane.classList.contains('active'))
+          || (settingsPane && settingsPane.classList.contains('active'))) {
         fetchEventsStatus();
       }
     }, 2000);
 
     const EVENTS_TRACKS_POLL_MS = 4000;
     setInterval(() => {
-      if (!pageVisible() || activeTab !== 'events') return;
+      if (!pageVisible() || (activeTab !== 'events' && activeTab !== 'race-settings')) return;
       if (eventsTracksInFlight) return;
       fetchEventsTracks(true);
     }, EVENTS_TRACKS_POLL_MS);

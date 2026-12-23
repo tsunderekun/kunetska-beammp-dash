@@ -6,10 +6,10 @@
 
 ## Настройки
 
-- `ready_check_enabled` — по умолчанию `0` (opt-in). Включается в панели, `1` включает проверку.
+- `ready_check_enabled` — по умолчанию `0` (opt-in). Включается в панели на вкладке «Настройки заездов», `1` включает проверку.
 - `ready_timeout` — 30 секунд, пока фиксировано.
 - Команда: `SET_READY_CHECK|1|0`.
-- Pool config / пресет: поле `ready_check_enabled`.
+- Pool config / `settings.txt`: глобальное поле `ready_check_enabled`. В конфиг заезда (`race_presets`) оно не входит: применение, запуск, предложение из HUD и календарь ready-check не меняют.
 
 ## Поток
 

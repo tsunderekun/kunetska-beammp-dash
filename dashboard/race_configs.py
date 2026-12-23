@@ -1,9 +1,9 @@
 """Unified race configs: read-only built-in configs and user presets.
 
 A race config stores only rules and vehicle-pool characteristics.  Model lists
-(``enabled_mods``/``enabled_vanilla``) were removed: applying a config always
-enables every available vehicle and lets the class/transmission/power filters
-pick the pool.
+(``enabled_mods``/``enabled_vanilla``) and global race settings (the start
+countdown, ready-check, language, winter tyres and track-library settings) are
+not part of a config: applying a config leaves them unchanged.
 """
 import copy
 import json
@@ -42,7 +42,6 @@ RACE_PRESET_ORDER = (
     'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
     'collision_both', 'dnf_broken', 'free_mech_repair', 'auto_dnf_delay',
     'balance_enabled', 'powerup_mode',
-    'ready_check_enabled',
     'cut_mode', 'cut_penalty_sec', 'cut_limit',
     'drag_mode', 'drag_penalty_sec', 'drag_limit', 'ring_laps',
     'reset_limit',
@@ -51,7 +50,9 @@ RACE_PRESET_ORDER = (
     'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
 )
 RACE_PRESET_FIELDS = frozenset(RACE_PRESET_ORDER)
-LEGACY_PRESET_FIELDS = ('enabled_mods', 'enabled_vanilla', 'countdown_sec')
+LEGACY_PRESET_FIELDS = (
+    'enabled_mods', 'enabled_vanilla', 'countdown_sec', 'ready_check_enabled',
+)
 
 FORMAT_NAMES = {
     'sprint': ('Спринт', 'Sprint'),
@@ -116,7 +117,7 @@ BUILTIN_PRESETS = [
         race_format='sprint', checkpoints_enabled=False, repair_mode='disq',
         collision_mode='off', collision_both=True, dnf_broken=True,
         free_mech_repair=True, auto_dnf_delay='10', balance_enabled=True,
-        powerup_mode='arcade', ready_check_enabled=False,
+        powerup_mode='arcade',
         reset_limit=2, finish_timeout_sec=45,
         finish_radius=15, bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van'],
@@ -125,7 +126,7 @@ BUILTIN_PRESETS = [
     _builtin(
         'rally', 'Ралли', 'Rally',
         race_format='rally', checkpoints_enabled=True, repair_mode='checkpoint',
-        ready_check_enabled=True, reset_limit=2, collision_mode='off',
+        reset_limit=2, collision_mode='off',
         collision_both=True, powerup_mode='arcade', finish_timeout_sec=60,
         finish_radius=15, balance_enabled=True,
         dnf_broken=True, free_mech_repair=True, auto_dnf_delay='10',
@@ -136,7 +137,7 @@ BUILTIN_PRESETS = [
     _builtin(
         'ring', 'Кольцо', 'Ring',
         race_format='ring', checkpoints_enabled=True, ring_laps=3,
-        repair_mode='checkpoint', ready_check_enabled=True, reset_limit=2,
+        repair_mode='checkpoint', reset_limit=2,
         collision_mode='off', collision_both=True, powerup_mode='arcade',
         finish_timeout_sec=60, finish_radius=15,
         balance_enabled=True, dnf_broken=True, free_mech_repair=True,
@@ -147,7 +148,7 @@ BUILTIN_PRESETS = [
     _builtin(
         'drag', 'Драг', 'Drag',
         race_format='drag', checkpoints_enabled=False, repair_mode='disq',
-        ready_check_enabled=True, reset_limit=1, collision_mode='off',
+        reset_limit=1, collision_mode='off',
         collision_both=True, powerup_mode='off', finish_timeout_sec=60,
         finish_radius=15, balance_enabled=False,
         dnf_broken=True, free_mech_repair=True, auto_dnf_delay='10',
@@ -158,7 +159,7 @@ BUILTIN_PRESETS = [
     _builtin(
         'derby', 'Дерби', 'Derby',
         race_format='derby', checkpoints_enabled=False, repair_mode='allow',
-        ready_check_enabled=True, reset_limit=2, collision_mode='off',
+        reset_limit=2, collision_mode='off',
         collision_both=True, powerup_mode='arcade', finish_timeout_sec=120,
         finish_radius=15, balance_enabled=True,
         dnf_broken=True, free_mech_repair=True, auto_dnf_delay='10',
@@ -169,7 +170,7 @@ BUILTIN_PRESETS = [
     _builtin(
         'heat_final', 'Хит + финал', 'Heat + final',
         race_format='heat_final', checkpoints_enabled=True,
-        repair_mode='penalty', ready_check_enabled=True, reset_limit=2,
+        repair_mode='penalty', reset_limit=2,
         collision_mode='off', collision_both=True, powerup_mode='arcade',
         finish_timeout_sec=60, finish_radius=15,
         balance_enabled=True, dnf_broken=True, free_mech_repair=True,
@@ -181,7 +182,7 @@ BUILTIN_PRESETS = [
         'abilities', 'Способности', 'Abilities',
         race_format='sprint', powerup_mode='abilities',
         checkpoints_enabled=False, repair_mode='disq',
-        ready_check_enabled=False, reset_limit=2, collision_mode='off',
+        reset_limit=2, collision_mode='off',
         collision_both=True, finish_timeout_sec=45,
         finish_radius=15, balance_enabled=True, dnf_broken=True,
         free_mech_repair=True, auto_dnf_delay='10', bomzh_filter=False,
@@ -193,7 +194,7 @@ BUILTIN_BY_ID = {item['id']: item for item in BUILTIN_PRESETS}
 
 
 def clean_legacy_config(config):
-    """Copy a config dict without removed model-list fields."""
+    """Copy a config dict without removed model-list and global-setting fields."""
     if not isinstance(config, dict):
         return config
     return {key: copy.deepcopy(value) for key, value in config.items()
@@ -290,7 +291,7 @@ def normalize_config(config):
             clean[key] = seen
         elif key in ('checkpoints_enabled', 'collision_both', 'dnf_broken',
                      'balance_enabled', 'random_start', 'bomzh_filter',
-                     'ready_check_enabled', 'free_mech_repair'):
+                     'free_mech_repair'):
             if not isinstance(value, bool):
                 raise ValueError(f'{key} must be boolean')
             clean[key] = value

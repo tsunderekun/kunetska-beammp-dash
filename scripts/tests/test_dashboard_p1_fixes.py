@@ -28,11 +28,11 @@ def inline_script(html):
 class ReadyCheckDefaultTests(unittest.TestCase):
     def test_ready_check_reads_strict_boolean(self):
         script = inline_script(read(INDEX_HTML))
-        self.assertIn(
-            "setChecked('ev-ready-check', !!d.ready_check_enabled);", script)
+        self.assertIn("if ('ready_check_enabled' in d && d.ready_check_enabled !== undefined", script)
+        self.assertIn("setChecked('ev-ready-check', !!d.ready_check_enabled);", script)
         self.assertNotIn("setChecked('ev-ready-check', d.ready_check_enabled !== false)", script)
 
-    def test_missing_ready_check_is_unchecked_at_runtime(self):
+    def test_missing_ready_check_is_not_reset_at_runtime(self):
         node = shutil.which('node')
         if not node:
             self.skipTest('node is required for the runtime check')
@@ -41,7 +41,7 @@ class ReadyCheckDefaultTests(unittest.TestCase):
         end = script.index('    function applyRacePresetFormConfig(cfg) {', start)
         function_src = script[start:end]
         harness = '\n'.join((
-            "var elements = { 'ev-ready-check': { checked: null } };",
+            "var elements = { 'ev-ready-check': { checked: false } };",
             "var document = { getElementById: function (id) { return elements[id] || null; },",
             "  createElement: function () { return { options: [] }; } };",
             'function updateRaceFormatNote() {}',
@@ -55,7 +55,9 @@ class ReadyCheckDefaultTests(unittest.TestCase):
             "    throw new Error(label + ': got ' + elements['ev-ready-check'].checked);",
             '  }',
             '}',
-            "applyEventsPoolControls({}); assertChecked(false, 'missing');",
+            "applyEventsPoolControls({}); assertChecked(false, 'missing keeps false');",
+            "elements['ev-ready-check'].checked = true;",
+            "applyEventsPoolControls({}); assertChecked(true, 'missing keeps true');",
             "applyEventsPoolControls({ ready_check_enabled: false }); assertChecked(false, 'false');",
             "applyEventsPoolControls({ ready_check_enabled: true }); assertChecked(true, 'true');",
         ))

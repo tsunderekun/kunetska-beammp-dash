@@ -1341,5 +1341,16 @@
   "Не удалось загрузить моды. Нажмите «Повторить».": "No se pudieron cargar los mods. Pulsa «Reintentar».",
   "Не удалось загрузить серверные плагины. Нажмите «Повторить».": "No se pudieron cargar los plugins del servidor. Pulsa «Reintentar».",
   "мода": "mods",
-  "{count} {unit} · {size}": "{count} {unit} · {size}"
+  "{count} {unit} · {size}": "{count} {unit} · {size}",
+  "Настройки заездов": "Ajustes de carrera",
+  "nav.race-settings": "Ajustes de carrera",
+  "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "La cuenta atrás de salida, el ready-check, el idioma del mod, los neumáticos de invierno y la biblioteca de trazados están en la pestaña «Ajustes de carrera».",
+  "Открыть настройки заездов": "Abrir ajustes de carrera",
+  "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Solo lectura: el rol viewer no puede cambiar los ajustes de carrera.",
+  "Общие настройки заездов": "Ajustes generales de carrera",
+  "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Los ajustes globales no forman parte de la configuración de carrera: aplicarla, iniciar y el calendario no los cambian. Se guardan al instante al modificarlos.",
+  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Ajuste global: se aplica a todas las carreras y no forma parte de una configuración.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Los jugadores confirman su disponibilidad en 30 segundos; los que no están listos quedan fuera y, si hay menos de dos listos, la carrera se cancela. Es un ajuste global y las configuraciones no lo cambian.",
+  "Глобальная настройка: не входит в конфиг заезда.": "Ajuste global: no forma parte de la configuración de carrera.",
+  "Ресеты, ремонт, столкновения и нарушения": "Resets, reparaciones, colisiones e infracciones"
 }

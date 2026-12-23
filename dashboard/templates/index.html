@@ -81,6 +81,10 @@
           <span data-i18n="nav.events">Заезды</span>
           <span class="nav-badge" id="nav-events-badge">Ожидание</span>
         </button>
+        <button type="button" class="nav-item" id="nav-tab-race-settings" role="tab" data-tab="race-settings" aria-selected="false" aria-controls="pane-race-settings" tabindex="-1" onclick="switchNavTab('race-settings')">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span data-i18n="nav.race-settings">Настройки заездов</span>
+        </button>
         <button type="button" class="nav-item" id="nav-tab-calendar" role="tab" data-tab="calendar" aria-selected="false" aria-controls="pane-calendar" tabindex="-1" onclick="switchNavTab('calendar')">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           <span data-i18n="nav.calendar">Календарь</span>
@@ -833,20 +837,14 @@
             </div>
           </div>
 
-          <div class="ev-mods-language">
-            <label class="ev-field" for="ev-language">
-              <span class="ev-field-label">Язык мода (чат и клиентские сообщения KE)</span>
-              <select id="ev-language" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="onEventsLanguageChange()">
-                <option value="en">English</option>
-                <option value="ru">Русский</option>
-              </select>
-            </label>
-            <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
-          </div>
           <div id="ev-custom-rules" class="ev-custom-rules">
             <div class="ev-custom-rules-head">
               <div class="ev-rules-title">Тонкая настройка правил</div>
               <p class="ev-custom-rules-note">Текущие правила заезда. Кнопка «Сохранить текущий конфиг» сохранит их вместе с характеристиками пула.</p>
+            </div>
+            <div class="ev-rules-global-note">
+              <span>Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».</span>
+              <button type="button" class="btn btn-sm" onclick="switchNavTab('race-settings')">Открыть настройки заездов</button>
             </div>
           <div class="ev-rules">
             <details class="ev-rule">
@@ -914,23 +912,10 @@
                 <span>Гонка по чекпоинтам (3–16 точек)</span>
               </label>
               <div id="ev-checkpoints-note" class="ev-subtle" style="display:none; font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;"></div>
-              <label class="ev-field" for="ev-winter-tires-mode">
-                <span class="ev-field-label">Зимние шины</span>
-                <select id="ev-winter-tires-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onWinterModeChange(); saveEventsPool(true);">
-                  <option value="auto">Авто по карте</option>
-                  <option value="on">Всегда включены (ручной)</option>
-                  <option value="off">Всегда выключены</option>
-                </select>
-              </label>
-              <label class="ev-field" id="ev-winter-maps-field" for="ev-winter-maps">
-                <span class="ev-field-label">Зимние карты (пути Map)</span>
-                <textarea id="ev-winter-maps" class="input-field" rows="2" placeholder="/levels/snowy_mountain/info.json" style="padding:4px 8px; font-size:12px; width:100%; resize:vertical; box-sizing:border-box;" onchange="saveEventsPool(true)"></textarea>
-              </label>
-              <div id="ev-winter-tires-note" class="ev-mini-note">Работает в режиме «Авто». Сейчас: карта не выбрана — шины выкл.</div>
               </div>
             </details>
             <details class="ev-rule">
-              <summary>Честность <span>Ресеты, ремонт, столкновения и готовность</span></summary>
+              <summary>Честность <span>Ресеты, ремонт, столкновения и нарушения</span></summary>
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Лимит ресетов</span>
@@ -971,10 +956,6 @@
                 </select>
               </label>
               <div class="ev-mini-note">0 с — DNF сразу; Выкл — только ручной /dnf.</div>
-              <label class="ev-check">
-                <input type="checkbox" id="ev-ready-check" class="custom-check" onchange="saveEventsPool(true)">
-                <span>Ready-check перед стартом (30 сек)</span>
-              </label>
               <label class="ev-field">
                 <span class="ev-field-label">Столкновения</span>
                 <select id="ev-collision-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
@@ -1057,7 +1038,7 @@
               </div>
             </details>
             <details class="ev-rule">
-              <summary>Финиш и отсчёт <span>Точка финиша и время</span></summary>
+              <summary>Финиш заезда <span>Точка финиша и время</span></summary>
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Лимит после первого финиша</span>
@@ -1073,10 +1054,6 @@
                 Отсчёт запускается, когда финиширует первый участник. Незавершившие дистанцию игроки получают DQ, и заезд останавливается.
               </div>
               <label class="ev-field">
-                <span class="ev-field-label">Отсчёт перед стартом (сек)</span>
-                <input type="number" id="ev-countdown-sec" value="10" min="3" max="30" class="input-field" style="width:68px; padding:4px 8px;" onchange="saveEventsPool(true)">
-              </label>
-              <label class="ev-field">
                 <span class="ev-field-label">Радиус финиша (м)</span>
                 <input type="number" id="ev-finish-radius" value="15" min="5" max="150" class="input-field" style="width:72px; padding:4px 8px;" onchange="saveEventsPool(true)">
               </label>
@@ -1090,55 +1067,6 @@
             <div id="ev-participants-list" data-i18n-skip style="display:flex; flex-direction:column; gap:4px; font-size:13px;"></div>
           </div>
         </div>
-
-        <details class="card ev-tracks-card" id="ev-tracks-card">
-          <summary class="ev-tracks-fold-head">
-            <span>Библиотека трасс</span>
-            <span class="ev-tracks-fold-meta" id="ev-tracks-fold-meta"></span>
-          </summary>
-          <div class="ev-tracks-fold-body">
-          <div class="card-title ev-tracks-tools-row">
-            <span class="ev-tracks-tools-title" data-i18n-skip></span>
-            <div class="ev-mini-actions">
-              <button class="btn btn-sm btn-icon" id="ev-tracks-refresh" type="button" onclick="fetchEventsTracks(true)" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
-            </div>
-          </div>
-          <p class="ev-mini-note">Пока лимит формата не заполнен, сервер генерирует новые трассы и пополняет библиотеку; после заполнения отдаёт готовые маршруты по ротации. Похожие трассы склеиваются, лимит действует на формат (для ралли — на покрытие); любимые и ручные не вытесняются.</p>
-          <div class="ev-tracks-controls">
-            <label class="ev-field" for="ev-tracks-mode">
-              <span class="ev-field-label">Режим трасс</span>
-              <select id="ev-tracks-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
-                <option value="library">Из библиотеки</option>
-                <option value="generate">Рандомные</option>
-              </select>
-            </label>
-            <label class="ev-field" for="ev-tracks-max">
-              <span class="ev-field-label">Лимит трасс</span>
-              <select id="ev-tracks-max" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
-                <option value="10">10</option>
-                <option value="25" selected>25</option>
-                <option value="50">50</option>
-                <option value="75">75</option>
-                <option value="100">100</option>
-              </select>
-              <span class="ev-tracks-hint">На формат (ралли — на покрытие)</span>
-            </label>
-          </div>
-          <div class="ev-tracks-summary">
-            <span><span class="ev-tracks-label">Карта:</span> <strong id="ev-tracks-map">—</strong></span>
-            <span><span class="ev-tracks-label">Трасс:</span> <strong id="ev-tracks-count">0</strong></span>
-            <span id="ev-tracks-hidden-wrap" hidden><span class="ev-tracks-label">Скрыто лимитом:</span> <strong id="ev-tracks-hidden">0</strong></span>
-            <span><span class="ev-tracks-label">Ожидает:</span> <strong id="ev-tracks-pending">0</strong></span>
-          </div>
-          <div id="ev-tracks-list" class="ev-tracks-list">
-            <div class="ev-tracks-empty">Трассы загружаются…</div>
-          </div>
-          <div class="ev-tracks-purge" data-admin-only data-p0-min-role="admin">
-            <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-map" onclick="purgeEventTracks('map', this)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg><span>Очистить трассы карты</span></button>
-            <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-all" onclick="purgeEventTracks('all', this)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg><span>Очистить все трассы</span></button>
-          </div>
-          </div>
-        </details>
 
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
@@ -1237,6 +1165,110 @@
             <div id="ev-vanilla-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap:8px;"></div>
           </div>
         </div>
+      </section>
+
+      <!-- ================= TAB: RACE SETTINGS ================= -->
+      <section id="pane-race-settings" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-race-settings" aria-hidden="true">
+        <div class="p0-readonly-banner" id="ev-settings-readonly-banner" role="status" hidden>Только просмотр: роли viewer недоступно изменение настроек заездов.</div>
+        <div class="card ev-global-settings-card">
+          <div class="card-title">
+            <span>Общие настройки заездов</span>
+          </div>
+          <p class="ev-custom-rules-note ev-global-settings-note">Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.</p>
+          <div class="ev-settings-grid ev-global-settings-grid">
+            <label class="ev-field" for="ev-countdown-sec">
+              <span class="ev-field-label">Отсчёт перед стартом (сек)</span>
+              <input type="number" id="ev-countdown-sec" value="10" min="3" max="30" class="input-field" style="width:68px; padding:4px 8px;" onchange="saveEventsPool(true)">
+              <span class="ev-mini-note">Глобальная настройка: действует для всех заездов и не входит в конфиг.</span>
+            </label>
+            <div class="ev-field">
+              <label class="ev-check" for="ev-ready-check">
+                <input type="checkbox" id="ev-ready-check" class="custom-check" onchange="saveEventsPool(true)">
+                <span>Ready-check перед стартом (30 сек)</span>
+              </label>
+              <span class="ev-mini-note">Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.</span>
+            </div>
+            <div class="ev-mods-language">
+              <label class="ev-field" for="ev-language">
+                <span class="ev-field-label">Язык мода (чат и клиентские сообщения KE)</span>
+                <select id="ev-language" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="onEventsLanguageChange()">
+                  <option value="en">English</option>
+                  <option value="ru">Русский</option>
+                </select>
+              </label>
+              <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card ev-winter-settings-card">
+          <div class="card-title">
+            <span>Зимние шины</span>
+          </div>
+          <p class="ev-custom-rules-note ev-global-settings-note">Глобальная настройка: не входит в конфиг заезда.</p>
+          <label class="ev-field" for="ev-winter-tires-mode">
+            <span class="ev-field-label">Зимние шины</span>
+            <select id="ev-winter-tires-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onWinterModeChange(); saveEventsPool(true);">
+              <option value="auto">Авто по карте</option>
+              <option value="on">Всегда включены (ручной)</option>
+              <option value="off">Всегда выключены</option>
+            </select>
+          </label>
+          <label class="ev-field" id="ev-winter-maps-field" for="ev-winter-maps">
+            <span class="ev-field-label">Зимние карты (пути Map)</span>
+            <textarea id="ev-winter-maps" class="input-field" rows="2" placeholder="/levels/snowy_mountain/info.json" style="padding:4px 8px; font-size:12px; width:100%; resize:vertical; box-sizing:border-box;" onchange="saveEventsPool(true)"></textarea>
+          </label>
+          <div id="ev-winter-tires-note" class="ev-mini-note">Работает в режиме «Авто». Сейчас: карта не выбрана — шины выкл.</div>
+        </div>
+
+        <details class="card ev-tracks-card" id="ev-tracks-card">
+          <summary class="ev-tracks-fold-head">
+            <span>Библиотека трасс</span>
+            <span class="ev-tracks-fold-meta" id="ev-tracks-fold-meta"></span>
+          </summary>
+          <div class="ev-tracks-fold-body">
+          <div class="card-title ev-tracks-tools-row">
+            <span class="ev-tracks-tools-title" data-i18n-skip></span>
+            <div class="ev-mini-actions">
+              <button class="btn btn-sm btn-icon" id="ev-tracks-refresh" type="button" onclick="fetchEventsTracks(true)" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+            </div>
+          </div>
+          <p class="ev-mini-note">Пока лимит формата не заполнен, сервер генерирует новые трассы и пополняет библиотеку; после заполнения отдаёт готовые маршруты по ротации. Похожие трассы склеиваются, лимит действует на формат (для ралли — на покрытие); любимые и ручные не вытесняются.</p>
+          <div class="ev-tracks-controls">
+            <label class="ev-field" for="ev-tracks-mode">
+              <span class="ev-field-label">Режим трасс</span>
+              <select id="ev-tracks-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
+                <option value="library">Из библиотеки</option>
+                <option value="generate">Рандомные</option>
+              </select>
+            </label>
+            <label class="ev-field" for="ev-tracks-max">
+              <span class="ev-field-label">Лимит трасс</span>
+              <select id="ev-tracks-max" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="75">75</option>
+                <option value="100">100</option>
+              </select>
+              <span class="ev-tracks-hint">На формат (ралли — на покрытие)</span>
+            </label>
+          </div>
+          <div class="ev-tracks-summary">
+            <span><span class="ev-tracks-label">Карта:</span> <strong id="ev-tracks-map">—</strong></span>
+            <span><span class="ev-tracks-label">Трасс:</span> <strong id="ev-tracks-count">0</strong></span>
+            <span id="ev-tracks-hidden-wrap" hidden><span class="ev-tracks-label">Скрыто лимитом:</span> <strong id="ev-tracks-hidden">0</strong></span>
+            <span><span class="ev-tracks-label">Ожидает:</span> <strong id="ev-tracks-pending">0</strong></span>
+          </div>
+          <div id="ev-tracks-list" class="ev-tracks-list">
+            <div class="ev-tracks-empty">Трассы загружаются…</div>
+          </div>
+          <div class="ev-tracks-purge" data-admin-only data-p0-min-role="admin">
+            <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-map" onclick="purgeEventTracks('map', this)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg><span>Очистить трассы карты</span></button>
+            <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-all" onclick="purgeEventTracks('all', this)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg><span>Очистить все трассы</span></button>
+          </div>
+          </div>
+        </details>
       </section>
 
       <!-- ================= TAB: CALENDAR ================= -->

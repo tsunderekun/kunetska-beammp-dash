@@ -1341,5 +1341,16 @@
   "Не удалось загрузить моды. Нажмите «Повторить».": "Não foi possível carregar os mods. Clique em “Tentar novamente”.",
   "Не удалось загрузить серверные плагины. Нажмите «Повторить».": "Não foi possível carregar os plugins do servidor. Clique em “Tentar novamente”.",
   "мода": "mods",
-  "{count} {unit} · {size}": "{count} {unit} · {size}"
+  "{count} {unit} · {size}": "{count} {unit} · {size}",
+  "Настройки заездов": "Configurações de corrida",
+  "nav.race-settings": "Configurações de corrida",
+  "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "A contagem regressiva de largada, o ready-check, o idioma do mod, os pneus de inverno e a biblioteca de traçados ficam na aba \"Configurações de corrida\".",
+  "Открыть настройки заездов": "Abrir configurações de corrida",
+  "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Somente leitura: a função viewer não pode alterar as configurações de corrida.",
+  "Общие настройки заездов": "Configurações gerais de corrida",
+  "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "As configurações globais não fazem parte de uma configuração de corrida: aplicar, iniciar e o calendário não as alteram. Elas são salvas imediatamente ao mudar.",
+  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Configuração global: vale para todas as corridas e não faz parte de uma configuração.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Os jogadores confirmam a disponibilidade em 30 segundos; os que não estiverem prontos são removidos e, se houver menos de dois prontos, a corrida é cancelada. É uma configuração global e as configurações de corrida não a alteram.",
+  "Глобальная настройка: не входит в конфиг заезда.": "Configuração global: não faz parte de uma configuração de corrida.",
+  "Ресеты, ремонт, столкновения и нарушения": "Resets, reparos, colisões e infrações"
 }

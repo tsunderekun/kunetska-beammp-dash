@@ -1341,5 +1341,16 @@
   "Не удалось загрузить моды. Нажмите «Повторить».": "Impossible de charger les mods. Appuyez sur « Réessayer ».",
   "Не удалось загрузить серверные плагины. Нажмите «Повторить».": "Impossible de charger les plugins serveur. Appuyez sur « Réessayer ».",
   "мода": "mods",
-  "{count} {unit} · {size}": "{count} {unit} · {size}"
+  "{count} {unit} · {size}": "{count} {unit} · {size}",
+  "Настройки заездов": "Paramètres de course",
+  "nav.race-settings": "Paramètres de course",
+  "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "Le compte à rebours de départ, le ready-check, la langue du mod, les pneus d'hiver et la bibliothèque de circuits se trouvent dans l'onglet « Paramètres de course ».",
+  "Открыть настройки заездов": "Ouvrir les paramètres de course",
+  "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Lecture seule : le rôle viewer ne peut pas modifier les paramètres de course.",
+  "Общие настройки заездов": "Paramètres généraux de course",
+  "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Les paramètres globaux ne font pas partie d'une configuration de course : l'application, le lancement et le calendrier ne les modifient pas. Ils sont enregistrés immédiatement à chaque changement.",
+  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Paramètre global : s'applique à toutes les courses et ne fait pas partie d'une configuration.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Les joueurs confirment leur disponibilité en 30 secondes ; ceux qui ne sont pas prêts sont écartés et, s'il y a moins de deux prêts, la course est annulée. Paramètre global, les configurations ne le modifient pas.",
+  "Глобальная настройка: не входит в конфиг заезда.": "Paramètre global : ne fait pas partie d'une configuration de course.",
+  "Ресеты, ремонт, столкновения и нарушения": "Réinitialisations, réparations, collisions et infractions"
 }

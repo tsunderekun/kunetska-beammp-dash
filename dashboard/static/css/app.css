@@ -2293,9 +2293,12 @@
 
       #pane-events { min-width: 0; }
       #pane-events > * { min-width: 0; }
+      #pane-race-settings { min-width: 0; }
+      #pane-race-settings > * { min-width: 0; }
       .ev-settings-grid { grid-template-columns: 1fr; }
       #pane-events .ev-rule-body { max-width: none; }
       #pane-events .ev-class-chip { min-height: 44px; padding: 8px 12px; }
+      #pane-race-settings .ev-check { min-height: 44px; }
       #pane-events .ev-action-bar .btn,
       #pane-events .ev-mini-actions .btn { min-height: 44px; }
       #pane-events .ev-power-select { width: 100%; min-height: 44px; }
@@ -2418,9 +2421,13 @@
       .ev-field .input-field { width: 100%; max-width: none; }
       /* Inline width/size styles on rule fields must not keep controls tiny. */
       #pane-events .ev-field .input-field,
+      #pane-race-settings .ev-field .input-field,
       #pane-events .ev-field select,
+      #pane-race-settings .ev-field select,
       #pane-events .ev-field textarea,
-      #pane-events .ev-inline-row .input-field {
+      #pane-race-settings .ev-field textarea,
+      #pane-events .ev-inline-row .input-field,
+      #pane-race-settings .ev-inline-row .input-field {
         width: 100% !important;
         max-width: 100% !important;
         min-width: 0;
@@ -2433,8 +2440,10 @@
         width: 100% !important;
       }
       #pane-events .ev-mods-language .ev-field { width: 100%; }
+      #pane-race-settings .ev-mods-language .ev-field { width: 100%; }
       #pane-events .ev-pool-filters { flex-direction: column; align-items: stretch; }
       #pane-events .ev-pool-card { min-height: 44px; }
+      #pane-race-settings .ev-tracks-controls { flex-direction: column; align-items: stretch; }
       .time-step-btn-group { flex-wrap: wrap; justify-content: flex-end; }
       .card-title > div { width: 100%; }
       .log-tools { width: 100%; justify-content: flex-start; }

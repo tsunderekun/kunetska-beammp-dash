@@ -295,6 +295,7 @@
       if (tabId === 'logs') { fetchLogs(); }
       if (tabId === 'config') { fetchConfig(); }
       if (tabId === 'events') { fetchEventsPool(); fetchEventsStatus(); fetchEventsPlayers(); fetchEventsTracks(); }
+      if (tabId === 'race-settings') { fetchEventsPool(); fetchEventsStatus(); fetchEventsTracks(); }
       if (tabId === 'telemetry') { fetchTelemetryStats(); }
         if (tabId === 'events' && window.P0) { window.P0.onShowEvents(); }
         if (tabId === 'calendar' && window.P0) { window.P0.onShowCalendar(); }
@@ -399,7 +400,7 @@
       if (chatWidgetOpen) fetchChatFeed();
       if (activeTab === 'status') fetchStatusLogs();
       else if (activeTab === 'logs') fetchLogs();
-      else if (activeTab === 'events') { fetchEventsStatus(); fetchEventsTracks(true); }
+      else if (activeTab === 'events' || activeTab === 'race-settings') { fetchEventsStatus(); fetchEventsTracks(true); }
       else if (activeTab === 'telemetry') fetchTelemetryStats();
     }
     document.addEventListener('visibilitychange', refreshAfterVisible);
@@ -472,6 +473,7 @@
     function applyFeatureAvailability(features) {
       const availability = {
         events: !features || features.events !== false,
+        'race-settings': !features || features.events !== false,
         time: !features || features.time !== false,
       };
 
@@ -483,7 +485,8 @@
         nav.setAttribute('aria-hidden', available ? 'false' : 'true');
       });
 
-      if ((activeTab === 'events' && !availability.events) || (activeTab === 'time' && !availability.time)) {
+      if (((activeTab === 'events' || activeTab === 'race-settings') && !availability.events)
+          || (activeTab === 'time' && !availability.time)) {
         switchNavTab('status');
       }
     }

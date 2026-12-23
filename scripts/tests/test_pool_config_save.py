@@ -103,6 +103,9 @@ class EventsPoolSaveTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(expected, config[key])
         self.assertEqual(['pickup'], config['enabled_vanilla'])
+        fetched = self.client.get('/api/events/pool').get_json()
+        self.assertIs(True, fetched['ready_check_enabled'])
+        self.assertEqual(20, fetched['countdown_sec'])
         self.assertIn('SET_POWERUP_MODE|abilities', self.commands)
         with open(self.pool, encoding='utf-8') as handle:
             saved = json.load(handle)

@@ -311,9 +311,10 @@ class RepairSettingsUiTests(unittest.TestCase):
                 "free_mech_repair: checked('ev-free-mech-repair')",
                 "auto_dnf_delay: value('ev-auto-dnf-delay') || '10'",
                 "ring_laps: Number(value('ev-ring-laps'))",
-                "ready_check_enabled: checked('ev-ready-check')",
                 "reset_limit: Number(value('ev-reset-limit'))"):
             self.assertIn(marker, body)
+        self.assertNotIn('ready_check_enabled', body)
+        self.assertNotIn('ev-ready-check', body)
 
     def test_p0_js_preset_form_includes_new_fields(self):
         start = self.p0_js.index('function p0RacePresetFormConfig()')

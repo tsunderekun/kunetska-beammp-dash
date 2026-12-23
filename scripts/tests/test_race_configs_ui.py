@@ -14,12 +14,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js')
 APP_EVENTS_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'app-events.js')
+APP_CORE_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'app-core.js')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
 I18N_DIR = os.path.join(ROOT, 'dashboard', 'static', 'i18n')
 LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
 
 REQUIRED_CONFIG_KEYS = (
-    'race_format', 'checkpoints_enabled', 'ready_check_enabled', 'repair_mode',
+    'race_format', 'checkpoints_enabled', 'repair_mode',
     'collision_mode', 'collision_both', 'dnf_broken', 'free_mech_repair',
     'auto_dnf_delay', 'balance_enabled', 'powerup_mode', 'cut_mode',
     'cut_penalty_sec', 'cut_limit', 'drag_mode', 'drag_penalty_sec',
@@ -172,6 +173,11 @@ class UnifiedRaceConfigTests(unittest.TestCase):
                 self.assertIn(key + ':', form)
         self.assertNotIn('countdown_sec:', form)
         self.assertNotIn('ev-countdown-sec', form)
+        self.assertNotIn('ready_check_enabled:', form)
+        self.assertNotIn('ev-ready-check', form)
+        self.assertNotIn('language:', form)
+        self.assertNotIn('winter_tires_mode:', form)
+        self.assertNotIn('tracks_mode:', form)
         self.assertIn("selected('.ev-class-chk:checked', 'data-class')", form)
         self.assertIn("selected('.ev-trans-chk:checked', 'data-transmission')", form)
         self.assertNotIn('enabled_mods', form)
@@ -255,6 +261,37 @@ class CountdownGlobalSettingTests(unittest.TestCase):
         self.assertNotIn('countdown_sec', form)
         self.assertIn('ev-countdown-sec', read(INDEX_HTML))
 
+    def test_global_settings_tab_has_moved_fields(self):
+        html = read(INDEX_HTML)
+        self.assertEqual(1, html.count('id="nav-tab-race-settings"'))
+        self.assertEqual(1, html.count('id="pane-race-settings"'))
+        self.assertIn('data-i18n="nav.race-settings"', html)
+        nav = html[html.index('<nav class="sidebar-nav"'):html.index('</nav>', html.index('<nav class="sidebar-nav"'))]
+        self.assertLess(nav.index('id="nav-tab-events"'), nav.index('id="nav-tab-race-settings"'))
+        self.assertLess(nav.index('id="nav-tab-race-settings"'), nav.index('id="nav-tab-calendar"'))
+        events_start = html.index('<section id="pane-events"')
+        events_end = html.index('</section>', events_start)
+        settings_start = html.index('<section id="pane-race-settings"')
+        settings_end = html.index('</section>', settings_start)
+        events_pane = html[events_start:events_end]
+        settings_pane = html[settings_start:settings_end]
+        for moved_id in ('ev-countdown-sec', 'ev-ready-check', 'ev-language',
+                         'ev-winter-tires-mode', 'ev-winter-maps',
+                         'ev-tracks-card', 'ev-tracks-mode', 'ev-tracks-max'):
+            with self.subTest(id=moved_id):
+                self.assertIn('id="%s"' % moved_id, settings_pane)
+                self.assertNotIn('id="%s"' % moved_id, events_pane)
+        for kept_id in ('ev-race-format', 'ev-finish-timeout', 'ev-finish-radius',
+                        'ev-checkpoints', 'ev-repair-mode', 'ev-pool-count'):
+            with self.subTest(kept=kept_id):
+                self.assertIn('id="%s"' % kept_id, events_pane)
+        self.assertIn('id="ev-settings-readonly-banner"', settings_pane)
+        self.assertIn('id="ev-readonly-banner"', events_pane)
+        self.assertIn("switchNavTab('race-settings')", events_pane)
+        self.assertNotIn('Финиш и отсчёт', html)
+        self.assertNotIn('Ресеты, ремонт, столкновения и готовность', html)
+        self.assertIn('Ресеты, ремонт, столкновения и нарушения', html)
+
     def test_apply_pool_controls_keeps_countdown_global_and_draft_safe(self):
         node = shutil.which('node')
         if not node:
@@ -302,6 +339,42 @@ class CountdownGlobalSettingTests(unittest.TestCase):
             result = subprocess.run([node, path], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_apply_pool_controls_keeps_ready_check_and_language_global(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        body = function_block(self.script, 'applyEventsPoolControls', 'applyRacePresetFormConfig')
+        harness = '\n'.join((
+            "var elements = { 'ev-ready-check': { checked: true }, 'ev-language': { value: 'ru' } };",
+            'var evPoolData = {};',
+            'var evSaveInFlight = 0;',
+            'var evCountdownLastServer = null;',
+            'var evCountdownDraftSent = null;',
+            'var document = { getElementById: function (id) { return elements[id] || null; } };',
+            'function updateRaceFormatNote() {}',
+            'function onFairnessModeChange() {}',
+            'function onWinterModeChange() {}',
+            'function applyRepairModeDependentControls() {}',
+            body,
+            'function assertState(checked, language, label) {',
+            "  if (elements['ev-ready-check'].checked !== checked || elements['ev-language'].value !== language) {",
+            "    throw new Error(label + ': got ' + elements['ev-ready-check'].checked + '/' + elements['ev-language'].value);",
+            '  }',
+            '}',
+            "applyEventsPoolControls({ race_format: 'rally' });",
+            "assertState(true, 'ru', 'config without globals');",
+            "applyEventsPoolControls({ ready_check_enabled: false, language: 'en' });",
+            "assertState(false, 'en', 'explicit globals');",
+            "applyEventsPoolControls({ ready_check_enabled: true, language: 'ru' });",
+            "assertState(true, 'ru', 'explicit globals again');",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'check.js')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(harness)
+            result = subprocess.run([node, path], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_status_poll_applies_external_config_once_per_change(self):
         start = self.script.index('async function fetchEventsStatus()')
         end = self.script.index('setInterval(', start)
@@ -318,6 +391,7 @@ class CountdownGlobalSettingTests(unittest.TestCase):
         helper = self.script[self.script.index('function applyExternalEventsConfig('):]
         helper = helper[:helper.index('function renderPoolDataWarnings(')]
         self.assertIn("active.closest('#pane-events')", helper)
+        self.assertIn("active.closest('#pane-race-settings')", helper)
         self.assertIn('el.value = preserve.value;', helper)
         self.assertIn('el.checked = preserve.checked;', helper)
         self.assertNotIn('fetchEventsPool()', helper)
@@ -329,6 +403,31 @@ class CountdownGlobalSettingTests(unittest.TestCase):
         save = save[:save.index('async function ensureEventsPoolSaved(')]
         self.assertIn('evCountdownDraftSent = String(countdownEl.value);', save)
         self.assertIn('eventsStatusConfigSig = eventsConfigSignature(d.config);', save)
+        self.assertIn('ready_check_enabled', save)
+        self.assertIn("if (!evSaveQueued) applyEventsPoolControls(d.config);", save)
+
+    def test_race_settings_tab_script_and_role_lock(self):
+        core = read(APP_CORE_JS)
+        script = read(APP_EVENTS_JS)
+        self.assertIn("if (tabId === 'race-settings') { fetchEventsPool(); fetchEventsStatus(); fetchEventsTracks(); }", core)
+        self.assertIn("else if (activeTab === 'events' || activeTab === 'race-settings') { fetchEventsStatus(); fetchEventsTracks(true); }", core)
+        self.assertIn("'race-settings': !features || features.events !== false", core)
+        self.assertIn("(activeTab === 'events' || activeTab === 'race-settings')", core)
+        lock = script[script.index('function applyEventsRoleLock()'):]
+        lock = lock[:lock.index('function applyEventsControlState')]
+        self.assertIn("['ev-readonly-banner', 'ev-settings-readonly-banner']", lock)
+        for marker in (
+                "'#pane-race-settings .ev-global-settings-card input'",
+                "'#pane-race-settings .ev-global-settings-card select'",
+                "'#pane-race-settings .ev-winter-settings-card textarea'",
+                "'#pane-race-settings .ev-tracks-controls select'",
+                "'#pane-race-settings .ev-tracks-card .ev-track-actions button'",
+                "'#pane-race-settings .ev-tracks-purge button'"):
+            self.assertIn(marker, lock)
+        polls = script[script.index('setInterval(() => {', script.index('async function fetchEventsStatus')):]
+        self.assertIn("const settingsPane = document.getElementById('pane-race-settings');", polls)
+        self.assertIn("settingsPane.classList.contains('active')", polls)
+        self.assertIn("(activeTab !== 'events' && activeTab !== 'race-settings')", polls)
 
 
 class RaceConfigI18nTests(unittest.TestCase):

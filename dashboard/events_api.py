@@ -2602,7 +2602,16 @@ def apply_race_preset_config(config):
     current, vehicles = _dep.load_events_pool_config()
     current = dict(current)
     if isinstance(config, dict):
-        current.update(config)
+        # Global race settings are never part of a race config: applying a
+        # config (apply/start/proposal/calendar) must leave them untouched even
+        # if an old snapshot still carries one of these keys.
+        blocked = {
+            'countdown_sec', 'ready_check_enabled', 'language',
+            'winter_tires_mode', 'winter_maps',
+            'tracks_mode', 'tracks_max', 'tracks_dedupe',
+        }
+        current.update({key: value for key, value in config.items()
+                        if key not in blocked})
     # A race config carries only rules and pool characteristics.  Every
     # available vehicle is enabled, then the class/transmission/power
     # filters in the pool builder narrow it down to matching configurations.

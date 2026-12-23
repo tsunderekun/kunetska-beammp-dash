@@ -1341,5 +1341,16 @@
   "Не удалось загрузить моды. Нажмите «Повторить».": "Could not load mods. Press “Retry”.",
   "Не удалось загрузить серверные плагины. Нажмите «Повторить».": "Could not load server plugins. Press “Retry”.",
   "мода": "mods",
-  "{count} {unit} · {size}": "{count} {unit} · {size}"
+  "{count} {unit} · {size}": "{count} {unit} · {size}",
+  "Настройки заездов": "Race settings",
+  "nav.race-settings": "Race settings",
+  "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "The start countdown, ready-check, mod language, winter tyres and track library are on the \"Race settings\" tab.",
+  "Открыть настройки заездов": "Open race settings",
+  "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Read-only: the viewer role cannot change race settings.",
+  "Общие настройки заездов": "General race settings",
+  "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Global settings are not part of a race config: applying, starting and the calendar leave them unchanged. They save immediately on change.",
+  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Global setting: applies to every race and is not part of a config.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Players confirm readiness within 30 seconds; those who are not ready are dropped, and if fewer than two are ready the race is cancelled. It is a global setting, configs leave it unchanged.",
+  "Глобальная настройка: не входит в конфиг заезда.": "Global setting: not part of a race config.",
+  "Ресеты, ремонт, столкновения и нарушения": "Resets, repairs, collisions and violations"
 }

@@ -36,7 +36,7 @@ def expected_builtin_config(name):
             'collision_both': True, 'dnf_broken': True,
             'free_mech_repair': True, 'auto_dnf_delay': '10',
             'balance_enabled': True, 'powerup_mode': 'arcade',
-            'ready_check_enabled': False, 'reset_limit': 2,
+            'reset_limit': 2,
             'finish_timeout_sec': 45,
             'finish_radius': 15, 'bomzh_filter': False,
             'vehicle_classes': ['passenger', 'pickup_van'],
@@ -44,7 +44,7 @@ def expected_builtin_config(name):
         },
         'rally': {
             'race_format': 'rally', 'checkpoints_enabled': True,
-            'repair_mode': 'checkpoint', 'ready_check_enabled': True,
+            'repair_mode': 'checkpoint',
             'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
             'powerup_mode': 'arcade', 'finish_timeout_sec': 60,
             'finish_radius': 15,
@@ -56,7 +56,7 @@ def expected_builtin_config(name):
         },
         'ring': {
             'race_format': 'ring', 'checkpoints_enabled': True,
-            'repair_mode': 'checkpoint', 'ready_check_enabled': True,
+            'repair_mode': 'checkpoint',
             'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
             'powerup_mode': 'arcade', 'finish_timeout_sec': 60,
             'finish_radius': 15,
@@ -68,7 +68,7 @@ def expected_builtin_config(name):
         },
         'drag': {
             'race_format': 'drag', 'checkpoints_enabled': False,
-            'repair_mode': 'disq', 'ready_check_enabled': True,
+            'repair_mode': 'disq',
             'reset_limit': 1, 'collision_mode': 'off', 'collision_both': True,
             'powerup_mode': 'off', 'finish_timeout_sec': 60,
             'finish_radius': 15,
@@ -80,7 +80,7 @@ def expected_builtin_config(name):
         },
         'derby': {
             'race_format': 'derby', 'checkpoints_enabled': False,
-            'repair_mode': 'allow', 'ready_check_enabled': True,
+            'repair_mode': 'allow',
             'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
             'powerup_mode': 'arcade', 'finish_timeout_sec': 120,
             'finish_radius': 15,
@@ -92,7 +92,7 @@ def expected_builtin_config(name):
         },
         'heat_final': {
             'race_format': 'heat_final', 'checkpoints_enabled': True,
-            'repair_mode': 'penalty', 'ready_check_enabled': True,
+            'repair_mode': 'penalty',
             'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
             'powerup_mode': 'arcade', 'finish_timeout_sec': 60,
             'finish_radius': 15,
@@ -105,7 +105,7 @@ def expected_builtin_config(name):
         'abilities': {
             'race_format': 'sprint', 'powerup_mode': 'abilities',
             'checkpoints_enabled': False, 'repair_mode': 'disq',
-            'ready_check_enabled': False, 'reset_limit': 2,
+            'reset_limit': 2,
             'collision_mode': 'off', 'collision_both': True,
             'finish_timeout_sec': 45,
             'finish_radius': 15, 'balance_enabled': True, 'dnf_broken': True,
@@ -251,6 +251,8 @@ class RaceConfigsApiTests(unittest.TestCase):
             self.assertEqual(set(race_configs.RACE_PRESET_FIELDS), set(item['config']))
             self.assertNotIn('enabled_mods', item['config'])
             self.assertNotIn('enabled_vanilla', item['config'])
+            self.assertNotIn('ready_check_enabled', item['config'])
+            self.assertNotIn('countdown_sec', item['config'])
         self.assertIs(True, presets[4]['config']['bomzh_filter'])
         self.assertEqual(7, len([p for p in presets if p['builtin']]))
 
@@ -304,7 +306,10 @@ class RaceConfigsApiTests(unittest.TestCase):
 
         # Invalid configs and names.
         bad_configs = [
-            {}, {'countdown_sec': 30}, {'enabled_mods': ['x']}, {'enabled_vanilla': ['pickup']},
+            {}, {'countdown_sec': 30}, {'ready_check_enabled': True},
+            {'enabled_mods': ['x']}, {'enabled_vanilla': ['pickup']},
+            {'language': 'ru'}, {'winter_tires_mode': 'on'},
+            {'tracks_mode': 'generate'},
             {'vehicle_classes': []}, {'vehicle_classes': ['bogus']},
             {'transmissions': []}, {'transmissions': ['bogus']},
             {'min_power_hp': -1}, {'max_power_hp': -1},
@@ -358,7 +363,8 @@ class RaceConfigsApiTests(unittest.TestCase):
         now = int(time.time())
         legacy = {
             'race_format': 'sprint', 'reset_limit': 3,
-            'enabled_mods': ['Mod.zip::car'], 'enabled_vanilla': ['pickup'], 'countdown_sec': 30,
+            'enabled_mods': ['Mod.zip::car'], 'enabled_vanilla': ['pickup'],
+            'countdown_sec': 30, 'ready_check_enabled': True,
             'vehicle_classes': ['passenger'], 'transmissions': ['manual'],
             'min_power_hp': 100, 'max_power_hp': 400,
         }
@@ -373,6 +379,7 @@ class RaceConfigsApiTests(unittest.TestCase):
         self.assertNotIn('enabled_mods', old['config'])
         self.assertNotIn('enabled_vanilla', old['config'])
         self.assertNotIn('countdown_sec', old['config'])
+        self.assertNotIn('ready_check_enabled', old['config'])
         self.assertEqual(3, old['config']['reset_limit'])
         # _init_db rewrites stored JSON without those keys.
         backend._init_db(self.db_path)
@@ -383,6 +390,7 @@ class RaceConfigsApiTests(unittest.TestCase):
         self.assertNotIn('enabled_mods', stored)
         self.assertNotIn('enabled_vanilla', stored)
         self.assertNotIn('countdown_sec', stored)
+        self.assertNotIn('ready_check_enabled', stored)
         self.assertEqual(['passenger'], stored['vehicle_classes'])
 
     def test_old_database_migration_adds_calendar_snapshot_and_backfills(self):
@@ -407,7 +415,8 @@ class RaceConfigsApiTests(unittest.TestCase):
                     );
                 ''')
                 old_cfg = {
-                    'race_format': 'rally', 'reset_limit': 3, 'countdown_sec': 30,
+                    'race_format': 'rally', 'reset_limit': 3,
+                    'countdown_sec': 30, 'ready_check_enabled': True,
                     'enabled_mods': ['x'], 'enabled_vanilla': ['pickup'],
                 }
                 conn.execute(
@@ -434,8 +443,10 @@ class RaceConfigsApiTests(unittest.TestCase):
             self.assertEqual('rally', snapshot['race_format'])
             self.assertNotIn('enabled_mods', snapshot)
             self.assertNotIn('countdown_sec', snapshot)
+            self.assertNotIn('ready_check_enabled', snapshot)
             self.assertNotIn('enabled_vanilla', preset)
             self.assertNotIn('countdown_sec', preset)
+            self.assertNotIn('ready_check_enabled', preset)
 
     def test_runtime_file_published_on_start_save_and_delete(self):
         path = os.path.join(self.temp.name, 'race_configs.json')
@@ -780,6 +791,56 @@ class ApplyAllVehiclesTests(unittest.TestCase):
                          captured['vehicle_classes'])
         self.assertEqual(120, captured['finish_timeout_sec'])
         self.assertIn('SET_BOMZH_FILTER|1', self.commands)
+
+    def test_apply_preset_preserves_global_settings(self):
+        with open(self.settings, 'w', encoding='utf-8') as handle:
+            handle.write('language=ru\n')
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump({
+                'ready_check_enabled': True,
+                'countdown_sec': 25,
+                'winter_tires_mode': 'on',
+                'winter_maps': ['/levels/snowy_mountain/info.json'],
+                'tracks_mode': 'generate',
+                'tracks_max': 50,
+                'tracks_dedupe': True,
+            }, handle)
+        derby = race_configs.BUILTIN_BY_ID['builtin:derby']['config']
+        self.assertNotIn('ready_check_enabled', derby)
+        self.assertNotIn('countdown_sec', derby)
+        self.assertNotIn('language', derby)
+        self.assertNotIn('winter_tires_mode', derby)
+        self.assertNotIn('tracks_mode', derby)
+        with_globals = copy.deepcopy(derby)
+        with_globals.update({
+            'ready_check_enabled': False, 'countdown_sec': 5,
+            'language': 'en', 'winter_tires_mode': 'off',
+            'winter_maps': [], 'tracks_mode': 'library',
+            'tracks_max': 10, 'tracks_dedupe': True,
+        })
+        result, status = self.dashboard.apply_race_preset_config(with_globals)
+        self.assertEqual(200, status, result)
+        with open(self.pool, encoding='utf-8') as handle:
+            saved = json.load(handle)
+        self.assertIs(True, saved['ready_check_enabled'])
+        self.assertEqual(25, saved['countdown_sec'])
+        self.assertEqual('on', saved['winter_tires_mode'])
+        self.assertEqual(['/levels/snowy_mountain/info.json'], saved['winter_maps'])
+        self.assertEqual('generate', saved['tracks_mode'])
+        self.assertEqual(50, saved['tracks_max'])
+        self.assertIs(True, saved['tracks_dedupe'])
+        self.assertNotIn('language', saved)
+        with open(self.settings, encoding='utf-8') as handle:
+            settings_text = handle.read()
+        self.assertIn('language=ru\n', settings_text)
+        self.assertIn('ready_check_enabled=1\n', settings_text)
+        self.assertIn('countdown_sec=25\n', settings_text)
+        self.assertEqual('ru', result['config']['language'])
+        self.assertIs(True, result['config']['ready_check_enabled'])
+        self.assertEqual(25, result['config']['countdown_sec'])
+        self.assertIn('SET_READY_CHECK|1', self.commands)
+        self.assertIn('SET_COUNTDOWN|25', self.commands)
+        self.assertNotIn('SET_LANGUAGE|en', self.commands)
 
 
 if __name__ == '__main__':

@@ -133,6 +133,33 @@ class RaceConfigMarkupTests(unittest.TestCase):
         for element_id in RULE_IDS:
             self.assertIn('id="%s"' % element_id, self.html)
 
+    def test_global_settings_live_in_race_settings_tab(self):
+        events_start = self.html.index('<section id="pane-events"')
+        events_end = self.html.index('</section>', events_start)
+        settings_start = self.html.index('<section id="pane-race-settings"')
+        settings_end = self.html.index('</section>', settings_start)
+        events_pane = self.html[events_start:events_end]
+        settings_pane = self.html[settings_start:settings_end]
+        for moved_id in (
+                'ev-countdown-sec', 'ev-ready-check', 'ev-language',
+                'ev-winter-tires-mode', 'ev-winter-maps', 'ev-winter-maps-field',
+                'ev-winter-tires-note', 'ev-tracks-card', 'ev-tracks-mode',
+                'ev-tracks-max'):
+            with self.subTest(id=moved_id):
+                self.assertIn('id="%s"' % moved_id, settings_pane)
+                self.assertNotIn('id="%s"' % moved_id, events_pane)
+        self.assertIn('id="ev-custom-rules"', events_pane)
+        self.assertIn('id="ev-race-format"', events_pane)
+        self.assertIn('id="ev-finish-timeout"', events_pane)
+        self.assertIn('id="ev-finish-radius"', events_pane)
+        self.assertNotIn('Финиш и отсчёт', self.html)
+        self.assertNotIn('Ресеты, ремонт, столкновения и готовность', self.html)
+        nav = self.html[self.html.index('<nav class="sidebar-nav"'):self.html.index('</nav>', self.html.index('<nav class="sidebar-nav"'))]
+        self.assertIn('id="nav-tab-race-settings"', nav)
+        self.assertIn('data-i18n="nav.race-settings"', nav)
+        self.assertLess(nav.index('id="nav-tab-events"'), nav.index('id="nav-tab-race-settings"'))
+        self.assertLess(nav.index('id="nav-tab-race-settings"'), nav.index('id="nav-tab-calendar"'))
+
 
 class InterfaceLanguageTests(unittest.TestCase):
     def setUp(self):
@@ -208,7 +235,7 @@ class RacePresetScriptTests(unittest.TestCase):
                 "min_power_hp: Number(value('ev-min-power')) || 0",
                 "max_power_hp: Number(value('ev-max-power')) || 0",
                 "bomzh_filter: checked('ev-bomzh-filter')",
-                'race_format:', 'checkpoints_enabled:', 'ready_check_enabled:',
+                'race_format:', 'checkpoints_enabled:',
                 'repair_mode:', 'collision_mode:', 'collision_both:',
                 'dnf_broken:', 'free_mech_repair:', 'auto_dnf_delay:',
                 'balance_enabled:', 'powerup_mode:', 'cut_mode:',
@@ -218,6 +245,12 @@ class RacePresetScriptTests(unittest.TestCase):
                 'random_start:', 'sabotage_target:'):
             self.assertIn(marker, body)
         self.assertNotIn('countdown_sec:', body)
+        self.assertNotIn('ready_check_enabled:', body)
+        self.assertNotIn('ev-ready-check', body)
+        self.assertNotIn('ev-countdown-sec', body)
+        self.assertNotIn('ev-language', body)
+        self.assertNotIn('ev-winter', body)
+        self.assertNotIn('ev-tracks', body)
         self.assertNotIn('enabled_mods', body)
         self.assertNotIn('enabled_vanilla', body)
 
