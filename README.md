@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.5.8-3B82F6)](docs/en/releases/v1.5.8.md)
+[![Version](https://img.shields.io/badge/version-v1.6.0-3B82F6)](docs/en/releases/v1.6.0.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -10,11 +10,11 @@
 ![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
 [![License](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
 
-A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time, mods, themes and a custom panel logo. The mod adds tracks, checkpoints, mini-games and a HUD leaderboard.
+A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time, mods, themes and a custom panel logo. The mod adds tracks, checkpoints, unified race configs, config-based race proposals and a HUD leaderboard.
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.5.8`: patch release on top of v1.5.7 — Dynasty/night no longer turns on hundreds of map dynamic lights and the Dynasty track is level-matched to the night track. What changed and how to update: [docs/en/releases/v1.5.8.md](docs/en/releases/v1.5.8.md).
+The current version is `v1.6.0`: unified race configs (built-in and user configs with rules and pool characteristics), config snapshots in the calendar, and race proposals that choose a config in the HUD. What changed and how to update: [docs/en/releases/v1.6.0.md](docs/en/releases/v1.6.0.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -23,7 +23,7 @@ English documentation is canonical. The Russian docs are the original source; ot
 ## What is inside
 
 - Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, telemetry, statistics and Prometheus `/metrics`. Ten themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern and BeamNG Legacy), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
-- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync, mini-games.
+- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, unified race configs (rules and pool characteristics), calendar snapshots, config-based race proposals, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync.
 - Client mod: HUD leaderboard, ring lap timer and best lap, HUD opacity and ability-bar position, race music, boost charges, race voting, sounds and markers.
 
 The race music library is an optional panel module (`dashboard/audio_module.py` and `dashboard/static/js/audio.js`). It is enabled by default; set `KUNETSKA_AUDIO=0` or omit `audio_module.py` and the rest of the panel keeps working with `/api/audio/*` returning 404.
@@ -54,12 +54,13 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [Installation](docs/en/installation.md) | Requirements, install, PAM, environment variables, update |
 | [Docker](docs/en/docker.md) | BeamMP and the dashboard in one container |
 | [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, themes, logo, telemetry |
-| [Races, derby and spheres](docs/en/events.md) | Modes, car pool, checkpoints, finish, repair, spheres, mini-games |
+| [Races, derby and spheres](docs/en/events.md) | Configs, calendar, pool, checkpoints, finish, repair, spheres, race proposals |
 | [Client mod and HUD](docs/en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
-| [In-game commands](docs/en/commands.md) | Chat commands for races and mini-games |
+| [In-game commands](docs/en/commands.md) | Chat commands for races and duels |
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.6.0](docs/en/releases/v1.6.0.md) | Unified race configs and config-based proposals |
 | [Release v1.5.8](docs/en/releases/v1.5.8.md) | Dynasty FPS and event track loudness |
 | [Release v1.5.7](docs/en/releases/v1.5.7.md) | Shared ring route and reliable checkpoints |
 | [Release v1.5.6](docs/en/releases/v1.5.6.md) | Ring checkpoints from the grid start |

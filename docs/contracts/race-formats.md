@@ -2,7 +2,7 @@
 
 Кэш готовых трасс, формат `.trk` и события `ke_track`/`ke_track_submit` описаны в [track-cache.md](track-cache.md).
 
-Обновлено: 2026-12-22.
+Обновлено: 2026-12-23.
 
 Дополнение к `docs/contracts/p0.md`. `heat_final` реализован: отборочный заезд и финал пишутся двумя отдельными записями `race_start`/`race_end` с форматом `heat_final`; в `race_start` есть необязательное поле `stage` (`heat`, `final`, `single`). `ring` реализован: старт и финиш в одной точке, только настоящий простой замкнутый цикл по дорожному графу 600–2000 м (цель ~1000 м), 2–5 кругов.
 
@@ -26,9 +26,10 @@
 
 ## Предложение заезда
 
-- HUD отправляет `ke_propose_race|format`, где `format` — один из `random`, `sprint`, `derby`, `rally`, `ring`, `heat_final`, `drag`; пустой payload, `auto` и `random` означают случайный заезд, `heat` — псевдоним `heat_final`. Неизвестный формат отклоняется сообщением в чат.
-- Сервер рассылает `ke_race_proposal`: `show|автор|секунды|да|нет|format` или `hide`; клиент требует все 6 полей и известный формат, иначе скрывает окно.
-- После успешного голосования запускается выбранный формат через `startRace(..., formatOverride)` без изменения `configured_format` панели. `drag` вызывает `ke_pick_drag`, `rally` — `ke_pick_random_finish` с `rally_asphalt|rally_gravel` и `ke_rally_surface`, остальные форматы получают случайный финиш; `ring` стартует с финиша без random start. Если сохранённого финиша нет, `startRace` сам запрашивает случайный финиш и после ответа продолжает запуск с общим рандом-стартом (кроме кольца и драга). Клиент и сервер проверяют формат по белому списку, админ для предложения не нужен.
+- Панель публикует `runtime/race_configs.json` со списком встроенных и пользовательских конфигов (`id`, `name`, `name_en`, `format`, `builtin`, `summary`, `summary_en`). HUD запрашивает список через `ke_proposal_configs_request()` (`ke_proposal_configs_req`), сервер отвечает `ke_proposal_configs` (записи через `~`, поля через `|`), HUD получает `KunetskaProposalConfigs`. В списке HUD всегда есть «Случайный заезд» (`random`).
+- HUD отправляет `ke_propose_race|config_id`; пустой payload, `auto` и `random` означают случайный встроенный конфиг. Неизвестный id или пустой список конфигов отклоняется сообщением в чат до rate limit.
+- Сервер рассылает `ke_race_proposal`: `show|автор|секунды|да|нет|format|config_id|name|name_en|summary|summary_en` или `hide`; клиент требует все 11 полей и известный формат, иначе скрывает окно.
+- После успешного голосования сервер не вызывает `startRace` сам: он пишет `runtime/race_request.json` (`id`, `config_id`, `config_name`, `format`, `proposer`, `yes`, `total`, `created`), ставит `state.race_proposal_pending` на 15 секунд и ждёт `runtime/race_request_result.json` (`id`, `status` `started|rejected`, `reason`, `created`). Watcher панели находит конфиг по `config_id`, применяет правила и пул (все доступные машины + фильтры характеристик) и ставит `START_RACE`. Пока pending активен, новые предложения, смена карты и дуэли заблокированы. При `rejected` сервер пишет причину в чат; применённые настройки остаются активными. Админ для предложения не нужен.
 
 ## Cut
 
@@ -45,6 +46,6 @@ Payload как в `incident`: `race_id`, `pid`, `name`, `kind="cut"`, `detail`, 
 ## Совместимость
 
 - `ke_prepare` состоит из 26 полей; сервер шлёт полный payload для race, late join, recovery, roll и duel, клиент отклоняет более короткий payload.
-- `ke_race_proposal` (`show`) всегда 6 полей, `ke_send_drag` — 10 полей; короткие устаревшие форматы не поддерживаются.
+- `ke_race_proposal` (`show`) всегда 11 полей, `ke_send_drag` — 10 полей; короткие устаревшие форматы не поддерживаются.
 - Существующие `ke_prepare`, `ke_countdown`, `ke_stop`, `ke_standings` не переименовывать.
 - Все строки payload-ов стабильны; менять только с новой версией протокола.
