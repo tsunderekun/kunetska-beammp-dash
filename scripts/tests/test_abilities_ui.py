@@ -269,7 +269,6 @@ class AbilityVueTests(unittest.TestCase):
     def test_ability_panel_css(self):
         for marker in (
             '.kab-panel {',
-            '.kab-panel.kl-zoom-80',
             '.kab-panel.kl-zoom-120',
             'position: fixed;',
             'bottom: clamp(0.6rem, 2vh, 1.4rem);',

@@ -14,10 +14,11 @@ const readyCount = ref(0)
 const readyTotal = ref(0)
 const readyRequired = ref(0)
 const readyVote = ref(null)
+// 0..1 scale factor; the bar animates with transform: scaleX() instead of width.
 const readyBarPct = computed(() => {
   const duration = readyDuration.value
-  if (!duration || duration <= 0) return '0%'
-  return `${Math.round(Math.max(0, Math.min(1, readySeconds.value / duration)) * 100)}%`
+  if (!duration || duration <= 0) return 0
+  return Math.max(0, Math.min(1, readySeconds.value / duration))
 })
 
 let readyTimer = null

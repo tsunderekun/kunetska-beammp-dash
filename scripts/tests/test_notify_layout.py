@@ -288,10 +288,12 @@ class NotifyLayoutMarkupTests(unittest.TestCase):
                 self.form_html,
                 r'<option value="%s" data-i18n-skip>' % re.escape(option_value))
         self.assertEqual(9, len(re.findall(r'<option value="[^"]*" data-i18n-skip>', self.form_html)))
-        for code in ('server.start', 'server.stop', 'server.restart', 'server.crash',
-                     'player.join', 'player.leave', 'race.start', 'race.finish',
-                     'backup', 'incident'):
-            self.assertIn('<span data-i18n-skip>%s</span>' % code, self.form_html)
+        # Event labels are readable translated labels, not raw event keys.
+        for label in ('Запуск сервера', 'Остановка сервера', 'Перезапуск сервера',
+                      'Краш сервера', 'Вход игрока', 'Выход игрока',
+                      'Старт заезда', 'Финиш заезда', 'Бэкап', 'Инцидент'):
+            self.assertIn(label, self.form_html)
+        self.assertNotIn('<span data-i18n-skip>server.start</span>', self.form_html)
 
     def test_p0_js_notify_ids_all_exist(self):
         js = read(P0_JS)

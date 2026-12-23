@@ -30,8 +30,13 @@ const proposalSeconds = ref(0)
 const proposalYes = ref(0)
 const proposalNo = ref(0)
 const proposalVoted = ref(false)
+const proposalChoice = ref(null)
 const proposalPickerOpen = ref(false)
 const proposalPickerSelection = ref('random')
+const proposalConfigsLoaded = ref(false)
+const proposalConfigsError = ref(false)
+let proposalKey = ''
+let proposalConfigsTimer = null
 const proposalFormatOptions = computed(() => {
   const options = [{
     key: 'random',
@@ -74,6 +79,9 @@ const mapCurrentPath = ref('')
 const mapCurrentName = ref('')
 const mapPickerOpen = ref(false)
 const mapPickerSelection = ref('')
+const mapOptionsLoaded = ref(false)
+const mapOptionsError = ref(false)
+let mapOptionsTimer = null
 const mapVoteOpen = ref(false)
 const mapVoteProposer = ref('')
 const mapVoteSeconds = ref(0)
@@ -90,6 +98,10 @@ const mapVoteChoice = ref(null)
 const duelPlayers = ref([])
 const duelPickerOpen = ref(false)
 const duelPickerSelection = ref(null)
+const duelPlayersLoaded = ref(false)
+const duelPlayersLoading = ref(false)
+const duelPlayersError = ref(false)
+let duelLoadTimer = null
 const duelWaitingOpen = ref(false)
 const duelTargetPid = ref(0)
 const duelTargetName = ref('')
@@ -105,6 +117,58 @@ let mapVoteKey = ''
 let duelWaitTimer = null
 let duelInviteTimer = null
 let duelPlayersTimer = null
+
+const proposalConfigsLoading = computed(() => proposalPickerOpen.value && !proposalConfigsLoaded.value)
+const mapOptionsLoading = computed(() => mapPickerOpen.value && !mapOptionsLoaded.value)
+
+function clearProposalConfigsTimer() {
+  if (!proposalConfigsTimer) return
+  clearTimeout(proposalConfigsTimer)
+  proposalConfigsTimer = null
+}
+
+function startProposalConfigsTimer() {
+  clearProposalConfigsTimer()
+  proposalConfigsTimer = setTimeout(() => {
+    proposalConfigsTimer = null
+    if (!proposalPickerOpen.value || proposalConfigsLoaded.value) return
+    // No answer from the engine: stop the spinner and show the error state.
+    proposalConfigsLoaded.value = true
+    proposalConfigsError.value = true
+  }, 3000)
+}
+
+function clearMapOptionsTimer() {
+  if (!mapOptionsTimer) return
+  clearTimeout(mapOptionsTimer)
+  mapOptionsTimer = null
+}
+
+function startMapOptionsTimer() {
+  clearMapOptionsTimer()
+  mapOptionsTimer = setTimeout(() => {
+    mapOptionsTimer = null
+    if (!mapPickerOpen.value || mapOptionsLoaded.value) return
+    mapOptionsLoaded.value = true
+    mapOptionsError.value = true
+  }, 3000)
+}
+
+function clearDuelLoadTimer() {
+  if (!duelLoadTimer) return
+  clearTimeout(duelLoadTimer)
+  duelLoadTimer = null
+}
+
+function startDuelLoadTimer() {
+  clearDuelLoadTimer()
+  duelLoadTimer = setTimeout(() => {
+    duelLoadTimer = null
+    if (!duelPickerOpen.value || duelPlayersLoaded.value) return
+    duelPlayersLoading.value = false
+    duelPlayersError.value = true
+  }, 5000)
+}
 
 /* ===== Player-proposed race ===== */
 // Payload from Lua: { configs: [{ id, name, nameEn, format, builtin,
@@ -129,6 +193,9 @@ function applyProposalConfigs(payload) {
     if (cleaned.length >= 100) break
   }
   proposalConfigs.value = cleaned
+  proposalConfigsLoaded.value = true
+  proposalConfigsError.value = false
+  clearProposalConfigsTimer()
   if (proposalPickerSelection.value !== 'random'
       && !cleaned.some(item => item.id === proposalPickerSelection.value)) {
     proposalPickerSelection.value = 'random'
@@ -150,6 +217,8 @@ function hideProposal() {
   clearProposalTimer()
   proposalOpen.value = false
   proposalVoted.value = false
+  proposalChoice.value = null
+  proposalKey = ''
   proposalConfigId.value = ''
   proposalConfigName.value = ''
   proposalConfigNameEn.value = ''
@@ -170,12 +239,17 @@ function openProposalPicker() {
   if (proposalOpen.value || mapVoteOpen.value) return
   mapPickerOpen.value = false
   proposalPickerSelection.value = 'random'
+  closeDuelPicker()
   proposalPickerOpen.value = true
+  proposalConfigsLoaded.value = false
+  proposalConfigsError.value = false
+  startProposalConfigsTimer()
   engineLua('ke_proposal_configs_request()')
 }
 
 function closeProposalPicker() {
   proposalPickerOpen.value = false
+  clearProposalConfigsTimer()
 }
 
 function selectProposalConfig(key) {
@@ -198,9 +272,20 @@ function applyProposal(payload) {
   // A vote overlay owns the screen; close any open picker.
   mapPickerOpen.value = false
   proposalPickerOpen.value = false
-  if (!proposalOpen.value) proposalVoted.value = false
-  proposalProposer.value = String(payload.proposer || '')
-  proposalFormat.value = normalizeProposalFormat(payload.format)
+  clearProposalConfigsTimer()
+  closeDuelPicker()
+  const proposer = String(payload.proposer || '')
+  const format = normalizeProposalFormat(payload.format)
+  // A genuinely new proposal drops the previous local choice; counter
+  // updates keep it so the player can still change their vote.
+  const key = `${proposer}|${String(payload.configId || '')}|${format}`
+  if (key !== proposalKey) {
+    proposalKey = key
+    proposalChoice.value = null
+    proposalVoted.value = false
+  }
+  proposalProposer.value = proposer
+  proposalFormat.value = format
   proposalConfigId.value = String(payload.configId || '')
   proposalConfigName.value = String(payload.configName || '')
   proposalConfigNameEn.value = String(payload.configNameEn || '')
@@ -222,8 +307,11 @@ function proposeRace(key) {
 }
 
 function voteRace(vote) {
+  const value = vote === 1 ? 1 : 0
+  proposalChoice.value = value
   proposalVoted.value = true
-  engineLua(vote === 1 ? 'ke_vote_race(1)' : 'ke_vote_race(0)')
+  // The player may change their vote; the server replaces the previous one.
+  engineLua(value === 1 ? 'ke_vote_race(1)' : 'ke_vote_race(0)')
 }
 
 /* ===== Player-proposed map change ===== */
@@ -269,13 +357,20 @@ function applyMapOptions(payload) {
   mapOptions.value = cleaned
   mapCurrentPath.value = String(payload.current || '')
   mapCurrentName.value = String(payload.currentName || '')
+  mapOptionsLoaded.value = true
+  mapOptionsError.value = false
+  clearMapOptionsTimer()
   ensureMapSelection()
 }
 
 function openMapPicker() {
   if (mapVoteOpen.value) return
+  closeDuelPicker()
   proposalPickerOpen.value = false
   mapPickerOpen.value = true
+  mapOptionsLoaded.value = false
+  mapOptionsError.value = false
+  startMapOptionsTimer()
   ensureMapSelection()
   // Ask Lua for a fresh map list every time the panel opens.
   engineLua('ke_map_vote_request()')
@@ -283,6 +378,7 @@ function openMapPicker() {
 
 function closeMapPicker() {
   mapPickerOpen.value = false
+  clearMapOptionsTimer()
 }
 
 function proposeMapChange() {
@@ -346,6 +442,9 @@ function applyMapVote(payload) {
   // A live vote owns the screen: hide the pickers.
   mapPickerOpen.value = false
   proposalPickerOpen.value = false
+  clearMapOptionsTimer()
+  clearProposalConfigsTimer()
+  closeDuelPicker()
   startMapVoteTimer()
 }
 
@@ -393,7 +492,9 @@ function hideDuelInvite() {
 
 function closeDuelPicker() {
   clearDuelPlayersTimer()
+  clearDuelLoadTimer()
   duelPickerOpen.value = false
+  duelPlayersLoading.value = false
 }
 
 function closeDuelOverlays() {
@@ -444,6 +545,10 @@ function applyDuelPlayers(payload) {
     if (list.length >= 64) break
   }
   duelPlayers.value = list
+  duelPlayersLoaded.value = true
+  duelPlayersLoading.value = false
+  duelPlayersError.value = false
+  clearDuelLoadTimer()
   if (duelPickerSelection.value !== null
       && !list.some(item => item.pid === duelPickerSelection.value)) {
     duelPickerSelection.value = null
@@ -454,8 +559,15 @@ function openDuelPicker() {
   if (proposalOpen.value || mapVoteOpen.value || duelWaitingOpen.value || duelInviteOpen.value) return
   proposalPickerOpen.value = false
   mapPickerOpen.value = false
+  clearProposalConfigsTimer()
+  clearMapOptionsTimer()
   duelPickerSelection.value = null
+  duelPlayers.value = []
+  duelPlayersLoaded.value = false
+  duelPlayersLoading.value = true
+  duelPlayersError.value = false
   duelPickerOpen.value = true
+  startDuelLoadTimer()
   // Fresh online list on every open; poll while the picker stays open.
   engineLua('ke_duel_request()')
   clearDuelPlayersTimer()
@@ -551,8 +663,10 @@ function applyDuelStatus(payload) {
   return { proposalConfigs, proposalOpen, proposalProposer,
     proposalFormat, proposalConfigId, proposalConfigName, proposalConfigNameEn,
     proposalSummary, proposalSummaryEn, proposalSeconds, proposalYes, proposalNo,
-    proposalVoted, proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
-    proposalFormatLabel, proposalSummaryLabel, mapOptions,
+    proposalVoted, proposalChoice, proposalConfigsLoading, proposalConfigsError,
+    proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
+    proposalFormatLabel, proposalSummaryLabel, mapOptions, mapOptionsLoading, mapOptionsError,
+    duelPlayersLoaded, duelPlayersLoading, duelPlayersError,
     mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapVoteOpen,
     mapVoteProposer, mapVoteSeconds, mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath,
     mapVoteTargetName, mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection,
@@ -565,6 +679,7 @@ function applyDuelStatus(payload) {
     mapOptionMeta, selectMapOption, ensureMapSelection, applyMapOptions, openMapPicker,
     closeMapPicker, proposeMapChange, clearMapVoteTimer, hideMapVote, startMapVoteTimer,
     applyMapVote, voteMap, clearDuelWaitTimer, clearDuelInviteTimer, clearDuelPlayersTimer,
+    clearProposalConfigsTimer, clearMapOptionsTimer, clearDuelLoadTimer,
     closeDuelWait, hideDuelInvite, closeDuelPicker, closeDuelOverlays, startDuelWaitTimer,
     startDuelInviteTimer, applyDuelPlayers, openDuelPicker, selectDuelPlayer,
     challengeDuelPlayer, cancelDuelWait, applyDuelInvite, respondDuelInvite, applyDuelStatus }

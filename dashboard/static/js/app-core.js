@@ -98,16 +98,26 @@
     let evSaveInFlight = 0;
     let evSavePromise = null;
 
+    const TOAST_LIMIT = 4;
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
       if (!container) return;
+      const textValue = String(msg === null || msg === undefined ? '' : msg);
+      // Collapse identical toasts fired by a re-rendering poll or double click.
+      const duplicate = Array.from(container.querySelectorAll('.toast:not(.is-leaving)'))
+        .find(el => el.dataset.message === textValue);
+      if (duplicate) return;
       const isError = type === 'error';
+      while (container.children.length >= TOAST_LIMIT) {
+        container.firstElementChild.remove();
+      }
       const t = document.createElement('div');
       t.className = `toast toast-${type}`;
+      t.dataset.message = textValue;
       t.setAttribute('role', isError ? 'alert' : 'status');
       const text = document.createElement('span');
       text.className = 'toast-text';
-      text.innerText = msg;
+      text.innerText = textValue;
       t.appendChild(text);
 
       const close = document.createElement('button');
@@ -115,18 +125,63 @@
       close.className = 'toast-close';
       close.setAttribute('aria-label', 'Закрыть уведомление');
       close.textContent = '×';
-      let timer = null;
-      const dismiss = () => {
-        if (timer !== null) clearTimeout(timer);
-        t.remove();
-      };
-      close.addEventListener('click', dismiss);
       t.appendChild(close);
 
-      container.appendChild(t);
-      // Errors must stay readable: 8 s plus a manual close button.
+      // Errors must stay readable: 8 s plus a manual close button. Hover and
+      // keyboard focus pause the countdown so it never vanishes mid-read.
       const ttl = isError ? 8000 : type === 'warning' ? 5000 : 3500;
-      timer = setTimeout(dismiss, ttl);
+      let remaining = ttl;
+      let started = 0;
+      let timer = null;
+      let paused = false;
+      const remove = () => {
+        if (t.classList.contains('is-leaving')) return;
+        if (timer !== null) clearTimeout(timer);
+        t.classList.add('is-leaving');
+        setTimeout(() => t.remove(), 130);
+      };
+      const schedule = () => {
+        started = Date.now();
+        timer = setTimeout(remove, Math.max(250, remaining));
+      };
+      const pause = () => {
+        if (paused || timer === null) return;
+        paused = true;
+        clearTimeout(timer);
+        timer = null;
+        remaining -= Date.now() - started;
+      };
+      const resume = () => {
+        if (!paused) return;
+        paused = false;
+        schedule();
+      };
+      close.addEventListener('click', remove);
+      t.addEventListener('mouseenter', pause);
+      t.addEventListener('mouseleave', resume);
+      t.addEventListener('focusin', pause);
+      t.addEventListener('focusout', (event) => {
+        if (!t.contains(event.relatedTarget)) resume();
+      });
+
+      container.appendChild(t);
+      requestAnimationFrame(() => t.classList.add('is-visible'));
+      schedule();
+    }
+
+    // One confirmation primitive for legacy modules: uses the modal dialog
+    // once p0.js is loaded and falls back to the native prompt otherwise.
+    function uiConfirm(message, options = {}) {
+      const tr = (value) => (window.ki18n ? window.ki18n.t(value) : value);
+      if (window.P0 && typeof window.P0.confirm === 'function') {
+        return window.P0.confirm({
+          title: tr(options.title || 'Подтверждение'),
+          text: tr(message),
+          okLabel: tr(options.okLabel || 'Подтвердить'),
+          tone: options.tone || 'primary'
+        });
+      }
+      return Promise.resolve(confirm(message));
     }
 
     // Shared API helper: checks res.ok, parses JSON safely, throws on {error}.
@@ -177,22 +232,25 @@
       if (el.dataset.busy === '1') return null;
       const wasDisabled = el.disabled;
       el.dataset.busy = '1';
+      el.setAttribute('aria-busy', 'true');
       el.disabled = true;
       try {
         return await fn();
       } finally {
         delete el.dataset.busy;
+        el.removeAttribute('aria-busy');
         el.disabled = wasDisabled;
         // Power buttons get their real state from /api/status; re-apply it
         // so a completed action cannot leave an impossible button enabled.
         if (typeof el.id === 'string' && (el.id.indexOf('btn-power-') === 0 || el.id === 'status-primary-action' || el.id === 'status-stop-action')) {
           setPowerControlsState(currentServerOnline);
         }
-        if (el.closest('#pane-time')) renderTimeAvailability();
-        if (el.closest('#pane-telemetry')) renderTelemetryAvailability();
+        if (el.closest('#pane-time') && typeof renderTimeAvailability === 'function') renderTimeAvailability();
+        if (el.closest('#pane-telemetry') && typeof renderTelemetryAvailability === 'function') renderTelemetryAvailability();
       }
     }
 
+    window.uiConfirm = uiConfirm;
     window.addEventListener('unhandledrejection', (event) => {
       console.error('Unhandled promise rejection:', event.reason);
     });
@@ -432,7 +490,7 @@
         currentServerStale = false;
         document.getElementById('status-players-note').textContent = d.online ? 'онлайн · состав скрыт' : 'сервер остановлен';
         currentServerPhase = (d.race && d.race.phase) || 'idle';
-        renderTelemetryAvailability();
+        if (typeof renderTelemetryAvailability === 'function') renderTelemetryAvailability();
 
         // One canonical state readout lives in the status rail. The mobile
         // topbar keeps a compact duplicate because the rail is off-screen there.
@@ -500,9 +558,9 @@
 
         if (timeAvailable) updatePhaseBadge(d.time);
         else document.getElementById('time-phase-badge').innerText = 'Нет данных';
-        renderTimeAvailability();
+        if (typeof renderTimeAvailability === 'function') renderTimeAvailability();
 
-        renderTimeControls();
+        if (typeof renderTimeControls === 'function') renderTimeControls();
 
         // Keep the canonical Time slider and preview honest while the user is
         // not holding an unapplied selection.
@@ -556,9 +614,9 @@
         console.error(e);
         currentServerStale = true;
         currentServerPhase = null;
-        renderTelemetryAvailability();
+        if (typeof renderTelemetryAvailability === 'function') renderTelemetryAvailability();
         currentTimeAvailable = false;
-        renderTimeAvailability();
+        if (typeof renderTimeAvailability === 'function') renderTimeAvailability();
         document.getElementById('time-hero-clock').textContent = '--:--';
         document.getElementById('time-phase-badge').textContent = 'Нет данных';
         document.getElementById('time-run-state').textContent = 'Время недоступно';
@@ -620,7 +678,8 @@
     }
 
     setInterval(() => { if (pageVisible()) updateStatus(); }, 2000);
-    updateStatus();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', updateStatus);
+    else updateStatus();
 
     // Server Actions
     async function serverAction(action, btn) {
@@ -649,7 +708,12 @@
         stop: `Остановить сервер BeamMP?\n\n${playersNote}\nВсе игроки будут отключены.`,
         restart: `Перезапустить сервер BeamMP?\n\n${playersNote}\nЗапустится отсчёт 30 секунд — перезапуск можно отменить в панели.`
       };
-      if (!confirm(confirmations[action] || 'Выполнить действие с сервером?')) return;
+      const okServerAction = await uiConfirm(confirmations[action] || 'Выполнить действие с сервером?', {
+        title: action === 'restart' ? 'Перезапуск сервера' : 'Управление сервером',
+        okLabel: action === 'stop' ? 'Остановить' : action === 'restart' ? 'Перезапустить' : 'Запустить',
+        tone: action === 'stop' ? 'danger' : 'primary'
+      });
+      if (!okServerAction) return;
 
       const labels = { start: 'запуск', stop: 'остановка', restart: 'перезапуск' };
       const label = labels[action] || action;

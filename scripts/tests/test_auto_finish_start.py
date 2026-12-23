@@ -58,7 +58,7 @@ class AutoFinishUiTests(unittest.TestCase):
         self.assertIn('Финиш (выбирается автоматически)', self.html)
         self.assertIn('Выбирается автоматически', self.html)
         self.assertIn('ev-finish-text', self.html)
-        end = self.html.index('ev-start-hint')
+        end = self.html.index('id="ev-start-hint"')
         start = self.html.rindex('ev-action-group', 0, end)
         action_bar = self.html[start:end]
         for marker in ('ev-start-btn', 'ev-auto-btn', 'ev-roll-car-btn'):

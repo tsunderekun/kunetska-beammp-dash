@@ -118,23 +118,22 @@
     .brand-sub {
       margin-top: 2px;
       font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: 0.4px;
-      text-transform: uppercase;
+      font-size: 12px;
+      letter-spacing: 0;
       color: var(--text-muted);
     }
     .lang-select {
       margin-left: auto;
       flex-shrink: 0;
-      padding: 5px 6px;
+      min-height: 36px;
+      padding: 5px 8px;
       background: var(--card-inner);
       border: 1px solid var(--border-field);
       border-radius: var(--radius-input);
       color: var(--text-muted);
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: 0.4px;
-      text-transform: uppercase;
+      font-family: var(--font);
+      font-size: 12px;
+      letter-spacing: 0;
       cursor: pointer;
     }
     .lang-select:hover { border-color: var(--border-field-hover); color: var(--text); }
@@ -155,7 +154,7 @@
 
     .sub {
       margin: 0 0 14px;
-      font-size: 12.5px;
+      font-size: 13px;
       line-height: 1.5;
       color: var(--text-muted);
     }
@@ -172,19 +171,18 @@
     }
     .access-hint code {
       font-family: var(--mono);
-      font-size: 11px;
+      font-size: 12px;
       color: var(--accent-text-soft);
     }
 
     /* PAM note lives behind a disclosure so the first screen stays short */
     .tech-details { margin: 0 0 18px; }
     .tech-details > summary {
-      padding: 2px 0;
+      padding: 4px 0;
       color: var(--text-muted);
-      font-family: var(--mono);
-      font-size: 10.5px;
-      letter-spacing: 0.5px;
-      text-transform: uppercase;
+      font-family: var(--font);
+      font-size: 12px;
+      letter-spacing: 0;
       cursor: pointer;
     }
     .tech-details > summary::marker { color: var(--text-dim); }
@@ -215,10 +213,9 @@
     .field { display: grid; gap: 6px; }
 
     label {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
-      letter-spacing: 0.4px;
-      text-transform: uppercase;
+      letter-spacing: 0;
       color: var(--text-muted);
     }
 
@@ -233,7 +230,7 @@
       font-size: 13px;
     }
     input:hover { border-color: var(--border-field-hover); }
-    input:focus {
+    input:focus-visible {
       border-color: var(--accent);
       outline: var(--focus-ring) solid var(--accent);
       outline-offset: 1px;
@@ -273,7 +270,7 @@
 
     .caps-hint {
       margin-top: -4px;
-      font-size: 11.5px;
+      font-size: 12px;
       line-height: 1.4;
       color: var(--warning-text);
     }
@@ -289,18 +286,19 @@
       border-radius: var(--radius-button);
       color: var(--action-text);
       font-family: var(--font);
-      font-size: 12px;
+      font-size: 13px;
       font-weight: 700;
-      letter-spacing: 0.4px;
-      text-transform: uppercase;
+      letter-spacing: 0;
       cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      transition: background-color 120ms ease, border-color 120ms ease;
     }
-    button:hover {
-      background: var(--action-bg-hover);
-      border-color: var(--action-border-hover);
+    @media (hover: hover) and (pointer: fine) {
+      button:hover {
+        background: var(--action-bg-hover);
+        border-color: var(--action-border-hover);
+      }
     }
-    button:active { background: var(--action-bg-active); }
+    button:active { background: var(--action-bg-active); transform: translateY(1px); }
     button:focus-visible {
       outline: var(--focus-ring) solid var(--accent);
       outline-offset: 2px;
@@ -313,7 +311,8 @@
     @media (max-width: 640px) {
       input { font-size: 16px; }
       button[type="submit"] { min-height: 44px; }
-      .pw-toggle { min-height: 40px; font-size: 12px; }
+      .pw-toggle { min-height: 44px; font-size: 12px; }
+      .lang-select { min-height: 44px; }
     }
 
     @media (max-width: 420px) {

@@ -23,6 +23,8 @@
       {id: 'other', label: 'Другая'}
     ];
     let evFilterSaveTimer = null;
+    let evPlayersRenderedSig = '';
+    let evParticipantsRenderedSig = '';
 
     function setEventsActionsEnabled(enabled) {
       evControlState.poolLoaded = !!enabled;
@@ -46,6 +48,41 @@
       return triggerEventAction('start_race', btn);
     }
 
+    function eventsRoleCanOperate() {
+      return typeof hasRole === 'function' ? hasRole('operator') : true;
+    }
+
+    function setDisabledIfChanged(el, disabled) {
+      if (!el) return;
+      if (el.dataset && el.dataset.busy === '1') return;
+      if (el.disabled !== !!disabled) el.disabled = !!disabled;
+    }
+
+    function applyEventsRoleLock() {
+      const canOperate = eventsRoleCanOperate();
+      const banner = document.getElementById('ev-readonly-banner');
+      if (banner) banner.hidden = canOperate;
+      if (canOperate) return;
+      const selector = [
+        '#pane-events .ev-action-bar button',
+        '#pane-events #ev-save-pool-btn',
+        '#pane-events .ev-custom-rules select',
+        '#pane-events .ev-custom-rules input',
+        '#pane-events .ev-custom-rules textarea',
+        '#pane-events .ev-mods-language select',
+        '#pane-events .ev-tracks-controls select',
+        '#pane-events .ev-tracks-card .ev-track-fav',
+        '#pane-events .ev-tracks-card .ev-track-enabled input',
+        '#pane-events .ev-tracks-card .ev-track-actions button',
+        '#pane-events .ev-pool-filters select',
+        '#pane-events .ev-class-chips input',
+        '#pane-events .ev-pool-card input',
+        '#pane-events .ev-pool-actions input',
+        '#pane-events .ev-pool-actions button'
+      ].join(',');
+      document.querySelectorAll(selector).forEach(el => setDisabledIfChanged(el, true));
+    }
+
     function applyEventsControlState() {
       const poolLoaded = evControlState.poolLoaded;
       const online = evControlState.online;
@@ -55,6 +92,7 @@
       const phaseBusy = phase === 'ready' || phase === 'countdown'
         || phase === 'racing' || phase === 'intermission';
       const saving = evSaveInFlight > 0 || evFilterSaveTimer !== null;
+      const canOperate = eventsRoleCanOperate();
       // `null` selection (roster not loaded yet) means "all players" for the
       // plugin, so it must not block the start. An explicit empty selection is
       // different: the server would reject it, so the button is disabled.
@@ -62,14 +100,12 @@
       const noParticipants = participantsKnown && evPlayers.length > 0
         && evPlayers.every(p => evUnselectedIds.has(String(p.id)));
 
-      const startReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
-      const autoReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
-      const rollReady = poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
-      const stopReady = online && (phase === 'ready' || phase === 'countdown'
+      const startReady = canOperate && poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
+      const autoReady = canOperate && poolLoaded && online && poolCount > 0 && !phaseBusy && !saving && !noParticipants;
+      const rollReady = canOperate && poolLoaded && online && poolCount > 0 && !phaseBusy && !saving;
+      const stopReady = canOperate && online && (phase === 'ready' || phase === 'countdown'
         || phase === 'racing' || phase === 'intermission')
         && (mode === 'race' || mode === 'derby');
-
-      document.querySelectorAll('[data-ev-action]').forEach(btn => { btn.disabled = true; });
 
       const setControl = (el, disabled, title) => {
         if (!el) return;
@@ -77,30 +113,33 @@
           if (title !== undefined) el.title = title;
           return;
         }
-        el.disabled = disabled;
+        const next = !!disabled || !canOperate;
+        if (el.disabled !== next) el.disabled = next;
         if (title !== undefined) el.title = title;
       };
 
+      const roleTitle = window.ki18n ? window.ki18n.t('Только просмотр: роль viewer') : 'Только просмотр: роль viewer';
       const startBtn = document.getElementById('ev-start-btn');
-      setControl(startBtn, !startReady, startReady ? 'Запустить выбранный режим' : 'Запуск недоступен');
+      setControl(startBtn, !startReady, canOperate ? (startReady ? 'Запустить выбранный режим' : 'Запуск недоступен') : roleTitle);
 
       const autoBtn = document.getElementById('ev-auto-btn');
-      setControl(autoBtn, !autoReady, autoReady ? 'Авто-режим: сервер выберет заезд или дерби и рандом-финиш' : 'Авто-режим недоступен');
+      setControl(autoBtn, !autoReady, canOperate ? (autoReady ? 'Авто-режим: сервер выберет заезд или дерби и рандом-финиш' : 'Авто-режим недоступен') : roleTitle);
 
       const rollBtn = document.getElementById('ev-roll-car-btn');
-      setControl(rollBtn, !rollReady, rollReady ? 'Выдать случайную машину без запуска заезда' : 'Сначала дождитесь загрузки пула и доступного сервера');
+      setControl(rollBtn, !rollReady, canOperate ? (rollReady ? 'Выдать случайную машину без запуска заезда' : 'Сначала дождитесь загрузки пула и доступного сервера') : roleTitle);
 
       const stopBtn = document.getElementById('ev-stop-btn');
-      setControl(stopBtn, !stopReady, stopReady ? 'Остановить текущий заезд или дерби' : 'Нет активного заезда или дерби');
+      setControl(stopBtn, !stopReady, canOperate ? (stopReady ? 'Остановить текущий заезд или дерби' : 'Нет активного заезда или дерби') : roleTitle);
       if (stopBtn) stopBtn.classList.toggle('is-danger', stopReady);
 
       const savePool = document.getElementById('ev-save-pool-btn');
-      setControl(savePool, !poolLoaded || saving);
+      setControl(savePool, !poolLoaded || saving || !canOperate, canOperate ? undefined : roleTitle);
 
       const hintEl = document.getElementById('ev-start-hint');
       if (hintEl) {
         let hint = '';
-        if (!poolLoaded) hint = 'Пул машин загружается.';
+        if (!canOperate) hint = window.ki18n ? window.ki18n.t('Только просмотр: роль viewer не может запускать заезды.') : 'Только просмотр: роль viewer не может запускать заезды.';
+        else if (!poolLoaded) hint = 'Пул машин загружается.';
         else if (saving) hint = 'Сохранение настроек пула…';
         else if (!online) hint = 'Сервер не в сети — запуск недоступен.';
         else if (poolCount <= 0) hint = allowEmptyPool()
@@ -112,8 +151,9 @@
           hint = phase === 'ready' ? 'Идёт проверка готовности перед стартом.'
             : phase === 'countdown' ? 'Идёт отсчёт перед стартом.' : 'Заезд уже идёт.';
         }
-        hintEl.textContent = hint;
+        if (hintEl.textContent !== hint) hintEl.textContent = hint;
       }
+      applyEventsRoleLock();
     }
 
     function applyRepairModeDependentControls() {
@@ -494,6 +534,15 @@
       if (hiddenWrap) hiddenWrap.hidden = hiddenCount <= 0;
       const pendingEl = document.getElementById('ev-tracks-pending');
       if (pendingEl) pendingEl.textContent = String(d.pending !== undefined ? d.pending : (stats.pending || 0));
+      const foldMeta = document.getElementById('ev-tracks-fold-meta');
+      if (foldMeta) {
+        const totalLabel = evTrackTr('Трасс:') + ' ' + (stats.total !== undefined ? stats.total : tracks.length);
+        const groupBits = (Array.isArray(d.groups) ? d.groups : []).slice(0, 4).map(g => {
+          const label = evTrackTr(EV_TRACK_FORMAT_LABELS[g.format] || g.format || '');
+          return (label ? label + ' ' : '') + (Number(g.active) || 0) + '/' + (Number(g.limit) || 0);
+        });
+        foldMeta.textContent = [totalLabel].concat(groupBits).join(' · ');
+      }
       const box = document.getElementById('ev-tracks-list');
       if (!box) return;
       if (!tracks.length) {
@@ -694,7 +743,7 @@
     }
     window.runEventTrack = runEventTrack;
     async function deleteEventTrack(id, btn) {
-      if (!confirm(evTrackTr('Удалить трассу?'))) return;
+      if (!(await uiConfirm(evTrackTr('Удалить трассу?'), { title: evTrackTr('Удалить трассу'), okLabel: evTrackTr('Удалить'), tone: 'danger' }))) return;
       try {
         await withBusy(btn, async () => {
           await api(`/api/events/tracks/${id}`, {method: 'DELETE'});
@@ -709,7 +758,7 @@
       const message = scope === 'all'
         ? 'Очистить все трассы? Это действие нельзя отменить.'
         : 'Очистить трассы этой карты?';
-      if (!confirm(evTrackTr(message))) return;
+      if (!(await uiConfirm(evTrackTr(message), { title: evTrackTr('Очистить трассы'), okLabel: evTrackTr('Очистить'), tone: 'danger' }))) return;
       try {
         await withBusy(btn, async () => {
           await api('/api/events/tracks/purge', {
@@ -1038,12 +1087,12 @@
 
     function onAllowEmptyChange(el) {
       if (!el || !el.checked) return;
-      const ok = confirm(
+      uiConfirm(
         'Сохранить пул без машин?\n\n'
         + 'Рулетка не сможет выдать машину, а заезд без машин запускается '
-        + 'только отдельным подтверждением.'
-      );
-      if (!ok) el.checked = false;
+        + 'только отдельным подтверждением.',
+        { title: 'Пустой пул', okLabel: 'Сохранить', tone: 'primary' }
+      ).then(ok => { if (!ok) el.checked = false; });
     }
 
     async function saveEventsPool(silent, btn) {
@@ -1249,7 +1298,7 @@
             toast('В пуле нет машин — отметьте и сохраните хотя бы одну', 'warning');
             return;
           }
-          if (!confirm('В пуле нет машин. Запустить заезд без машин?')) return;
+          if (!(await uiConfirm('В пуле нет машин. Запустить заезд без машин?', { title: 'Запуск заезда', okLabel: 'Запустить', tone: 'primary' }))) return;
         }
         if (phaseBusy) {
           toast('Заезд уже идёт — сначала остановите текущий', 'warning');
@@ -1264,7 +1313,16 @@
           toast('Нет активного заезда или дерби', 'info');
           return;
         }
-        if (!confirm('Остановить текущий заезд или дерби?')) return;
+        if (!(await uiConfirm('Остановить текущий заезд или дерби?', { title: 'Остановить заезд', okLabel: 'Остановить', tone: 'primary' }))) return;
+      }
+      if (startActions.includes(action)) {
+        const onlinePlayers = evPlayers.length || Number(typeof currentServerPlayers !== 'undefined' ? currentServerPlayers : 0) || 0;
+        if (onlinePlayers > 0) {
+          const ask = window.ki18n
+            ? window.ki18n.t('Запустить заезд? Сейчас на сервере игроков: {n}.').replace('{n}', onlinePlayers)
+            : `Запустить заезд? Сейчас на сервере игроков: ${onlinePlayers}.`;
+          if (!(await uiConfirm(ask, { title: 'Запуск заезда', okLabel: 'Запустить', tone: 'primary' }))) return;
+        }
       }
 
       // A pending debounced save must land before the server rebuilds the pool.
@@ -1357,6 +1415,7 @@
     }
 
     function selectAllRacePlayers(on) {
+      if (!eventsRoleCanOperate()) return;
       document.querySelectorAll('.ev-player-check').forEach(el => { el.checked = !!on; });
       if (on) {
         evUnselectedIds = new Set();
@@ -1393,7 +1452,10 @@
       const box = document.getElementById('ev-player-list');
       if (!box) return;
       if (!evPlayers.length) {
-        box.innerHTML = '<span class="ev-subtle">Нет игроков онлайн</span>';
+        if (evPlayersRenderedSig !== 'empty') {
+          box.innerHTML = '<span class="ev-subtle">Нет игроков онлайн</span>';
+          evPlayersRenderedSig = 'empty';
+        }
         evSelectionInitialized = false;
         evUnselectedIds = new Set();
         updateRacePlayerSummary();
@@ -1408,6 +1470,16 @@
       // New players default to checked; only explicit unchecks are remembered.
       const ids = new Set(evPlayers.map(p => String(p.id)));
       Array.from(evUnselectedIds).forEach(id => { if (!ids.has(id)) evUnselectedIds.delete(id); });
+      const sig = evPlayers.map(p => String(p.id) + ':' + String(p.name || '')).join('|');
+      if (sig === evPlayersRenderedSig && box.querySelector('.ev-player-check')) {
+        updateRacePlayerSummary();
+        applyEventsControlState();
+        return;
+      }
+      const active = document.activeElement;
+      const focusedId = active && box.contains(active) && active.classList.contains('ev-player-check')
+        ? String(active.value) : '';
+      evPlayersRenderedSig = sig;
       box.innerHTML = evPlayers.map(p => {
         const id = String(p.id);
         const checked = evUnselectedIds.has(id) ? '' : ' checked';
@@ -1415,6 +1487,11 @@
           + `<input type="checkbox" class="custom-check ev-player-check" value="${id}"${checked} onchange="syncRacePlayerSelection()">`
           + `<span data-i18n-skip>${escapeHtml(p.name)}</span></label>`;
       }).join('');
+      if (focusedId) {
+        const restored = Array.from(box.querySelectorAll('.ev-player-check'))
+          .find(el => String(el.value) === focusedId);
+        if (restored) restored.focus();
+      }
       updateRacePlayerSummary();
       applyEventsControlState();
     }
@@ -1527,26 +1604,45 @@
         const listEl = document.getElementById('ev-participants-list');
         const parts = st.participants || [];
         if (parts.length > 0) {
-          box.style.display = 'block';
+          if (box && box.style.display !== 'block') box.style.display = 'block';
           parts.sort((a, b) => (a.place || 999) - (b.place || 999) || (a.dist ?? 99999) - (b.dist ?? 99999));
-          listEl.innerHTML = parts.map(p => {
-            const tr = text => escapeHtml(window.ki18n.t(text));
-            const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}${tr('с штраф')})` : ((p.penalty_sec && p.penalty_sec < 0) ? ` (${p.penalty_sec}${tr('с бонус')})` : '');
-            let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} ${tr('м до финиша')}` : tr('в пути')) + penStr;
-            if (st.mode === 'derby') {
-              statusStr = `${p.score || 0} ${tr('очк.')} (${tr('урон')} ${p.damage_points || 0} + ${tr('время')} ${p.time_points || 0} − ${tr('ремонт')} ${p.repair_points || 0})`;
-              if (p.finished) statusStr = `#${p.place} · ${statusStr}`;
-              else if (p.disq) statusStr = `DQ · ${statusStr}`;
-            } else if (p.finished) statusStr = `#${p.place} (${p.finish_time} ${tr('с')})${penStr}`;
-            else if (p.disq) statusStr = tr('Дисквалифицирован (ремонт)');
-            const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="${tr('Снять с заезда')}" aria-label="${tr('Снять с заезда')}: ${escapeHtml(p.name)}" onclick="dnfParticipant(${p.pid}, this)">${tr('Снять')}</button>` : '';
-            return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--tint); border-radius:var(--radius-card);">
-              <span>${escapeHtml(p.name)}</span>
-              <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? 'var(--success-text)' : (p.disq ? 'var(--danger-text)' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
-            </div>`;
-          }).join('');
+          const sig = JSON.stringify([st.mode, parts.map(p => [
+            p.pid, p.name, p.place, p.dist, p.penalty_sec, p.score, p.damage_points,
+            p.time_points, p.repair_points, p.finished, p.disq, p.finish_time
+          ])]);
+          if (sig !== evParticipantsRenderedSig) {
+            evParticipantsRenderedSig = sig;
+            const active = document.activeElement;
+            const focusPid = active && listEl && listEl.contains(active) && active.hasAttribute('data-dnf-pid')
+              ? active.getAttribute('data-dnf-pid') : '';
+            listEl.innerHTML = parts.map(p => {
+              const tr = text => escapeHtml(window.ki18n.t(text));
+              const penStr = (p.penalty_sec && p.penalty_sec > 0) ? ` (+${p.penalty_sec}${tr('с штраф')})` : ((p.penalty_sec && p.penalty_sec < 0) ? ` (${p.penalty_sec}${tr('с бонус')})` : '');
+              let statusStr = (p.dist !== null && p.dist !== undefined ? `${Math.round(p.dist)} ${tr('м до финиша')}` : tr('в пути')) + penStr;
+              if (st.mode === 'derby') {
+                statusStr = `${p.score || 0} ${tr('очк.')} (${tr('урон')} ${p.damage_points || 0} + ${tr('время')} ${p.time_points || 0} − ${tr('ремонт')} ${p.repair_points || 0})`;
+                if (p.finished) statusStr = `#${p.place} · ${statusStr}`;
+                else if (p.disq) statusStr = `DQ · ${statusStr}`;
+              } else if (p.finished) statusStr = `#${p.place} (${p.finish_time} ${tr('с')})${penStr}`;
+              else if (p.disq) statusStr = tr('Дисквалифицирован (ремонт)');
+              const dnfBtn = (!p.finished && !p.disq) ? `<button class="btn btn-sm btn-danger" data-dnf-pid="${escapeHtml(p.pid)}" style="padding:1px 6px; font-size:11px; margin-left:8px;" title="${tr('Снять с заезда')}" aria-label="${tr('Снять с заезда')}: ${escapeHtml(p.name)}" onclick="dnfParticipant(${p.pid}, this)">${tr('Снять')}</button>` : '';
+              return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--tint); border-radius:var(--radius-card);">
+                <span>${escapeHtml(p.name)}</span>
+                <span style="display:flex; align-items:center; font-family:var(--mono); color:${p.finished ? 'var(--success-text)' : (p.disq ? 'var(--danger-text)' : 'var(--text-muted)')};">${statusStr}${dnfBtn}</span>
+              </div>`;
+            }).join('');
+            if (focusPid) {
+              const restored = Array.from(listEl.querySelectorAll('[data-dnf-pid]'))
+                .find(el => el.getAttribute('data-dnf-pid') === focusPid);
+              if (restored) restored.focus();
+            }
+          }
         } else {
-          box.style.display = 'none';
+          if (box && box.style.display !== 'none') box.style.display = 'none';
+          if (evParticipantsRenderedSig !== '') {
+            evParticipantsRenderedSig = '';
+            if (listEl) listEl.innerHTML = '';
+          }
         }
       } catch (e) {
         // Poll failures are expected while the server is offline.
@@ -1569,4 +1665,6 @@
       if (eventsTracksInFlight) return;
       fetchEventsTracks(true);
     }, EVENTS_TRACKS_POLL_MS);
+
+    applyEventsControlState();
 

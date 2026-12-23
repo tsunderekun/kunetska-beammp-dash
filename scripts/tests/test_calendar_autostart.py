@@ -460,7 +460,7 @@ class CalendarAutoStartIntegrationTests(unittest.TestCase):
         end = script.index('function p0CalendarSortMs(', start)
         card_body = script[start:end]
         self.assertIn('data-p0-action="calendar-auto-start"', card_body)
-        self.assertIn('p0-calendar-auto-badge', card_body)
+        self.assertNotIn('p0-calendar-auto-badge', card_body)
         self.assertIn("'Авто-старт: вкл'", card_body)
         self.assertIn("'Авто-старт: выкл'", card_body)
 

@@ -191,6 +191,41 @@ class DuelHudStaticTests(unittest.TestCase):
         self.assertIn('pointer-events: auto;', panel_block)
         self.assertIn('min(20rem, 88vw)', self.style)
 
+    def test_pickers_are_exclusive_and_have_loading_states(self):
+        for marker in (
+            'v-if="duelPlayersLoading"',
+            'v-else-if="duelPlayersError"',
+            'v-else-if="duelPlayers.length"',
+            "t('Ищем игроков…', 'Looking for players…')",
+            "t('Не удалось получить список игроков', 'Could not load the player list')",
+            'v-if="mapOptionsLoading"',
+            'v-if="proposalConfigsLoading"',
+            'proposalFormatOptions',
+            'mapPickerKeydown',
+            'duelPickerKeydown',
+            'proposalPickerKeydown',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.vue)
+        lobby_start = self.script.index('function openProposalPicker() {')
+        lobby_end = self.script.index('function proposeRace(', lobby_start)
+        proposal_picker = self.script[lobby_start:lobby_end]
+        self.assertIn('closeDuelPicker()', proposal_picker)
+        map_start = self.script.index('function openMapPicker() {')
+        map_end = self.script.index('function closeMapPicker()', map_start)
+        self.assertIn('closeDuelPicker()', self.script[map_start:map_end])
+        duel_start = self.script.index('function openDuelPicker() {')
+        duel_end = self.script.index('function selectDuelPlayer(', duel_start)
+        duel_picker = self.script[duel_start:duel_end]
+        self.assertIn('proposalPickerOpen.value = false', duel_picker)
+        self.assertIn('mapPickerOpen.value = false', duel_picker)
+        self.assertIn('duelPlayersLoading.value = true', duel_picker)
+        # Lobby buttons stay disabled while any picker is open.
+        self.assertIn('proposalOpen || mapVoteOpen || proposalPickerOpen || mapPickerOpen || duelPickerOpen',
+                      self.vue)
+        self.assertIn('proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen',
+                      self.vue)
+
     def test_duel_events_subscribed_and_unsubscribed(self):
         for name in ('KunetskaDuelPlayers', 'KunetskaDuelInvite', 'KunetskaDuelStatus'):
             with self.subTest(event=name):

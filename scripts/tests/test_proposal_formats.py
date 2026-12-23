@@ -198,6 +198,29 @@ class ProposalFormatStaticTests(unittest.TestCase):
         self.assertIn('mapPickerOpen.value = false\n  proposalPickerSelection.value = \'random\'', self.vue)
         self.assertIn('proposalPickerOpen.value = false\n  mapPickerOpen.value = true', self.vue)
 
+    def test_hud_proposal_vote_can_be_changed(self):
+        for marker in (
+            'const proposalChoice = ref(null)',
+            'function voteRace(vote) {',
+            "proposalChoice.value = value",
+            "engineLua(value === 1 ? 'ke_vote_race(1)' : 'ke_vote_race(0)')",
+            "const key = `${proposer}|${String(payload.configId || '')}|${format}`",
+            'if (key !== proposalKey) {',
+            "proposalChoice.value = null",
+            ':class="{ \'krp-btn-on\': proposalChoice === 1 }"',
+            ':class="{ \'krp-btn-on\': proposalChoice === 0 }"',
+            ':aria-pressed="proposalChoice === 1"',
+            ':aria-pressed="proposalChoice === 0"',
+            "Можно передумать до конца голосования",
+            "You can change your vote until it closes",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.vue)
+        # The Yes/No buttons are never disabled by a previous vote.
+        self.assertNotIn(':disabled="proposalVoted"', self.vue)
+        self.assertIn('.krp-btn-yes.krp-btn-on {', self.vue)
+        self.assertIn('.krp-btn-no.krp-btn-on {', self.vue)
+
     def test_no_new_top_level_locals(self):
         import re
         count = sum(1 for line in self.client.splitlines() if re.match(r'^local\s', line))

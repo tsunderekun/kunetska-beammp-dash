@@ -96,11 +96,6 @@
           <span data-i18n="nav.history">История и сезоны</span>
         </button>
 
-        <button type="button" class="nav-item" id="nav-tab-modules" role="tab" data-tab="modules" aria-selected="false" aria-controls="pane-modules" tabindex="-1" onclick="switchNavTab('modules')">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="5"/></svg>
-          <span data-i18n="nav.modules">Модули и плагины</span>
-        </button>
-
         <div class="nav-section-title" role="presentation">Контент и моды</div>
         <button type="button" class="nav-item" id="nav-tab-mods" role="tab" data-tab="mods" aria-selected="false" aria-controls="pane-mods" tabindex="-1" onclick="switchNavTab('mods')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
@@ -116,6 +111,10 @@
         <button type="button" class="nav-item" id="nav-tab-config" role="tab" data-tab="config" aria-selected="false" aria-controls="pane-config" tabindex="-1" onclick="switchNavTab('config')">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span data-i18n="nav.config">Конфигурация</span>
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-modules" role="tab" data-tab="modules" aria-selected="false" aria-controls="pane-modules" tabindex="-1" onclick="switchNavTab('modules')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="5"/></svg>
+          <span data-i18n="nav.modules">Модули и плагины</span>
         </button>
         <button type="button" class="nav-item" id="nav-tab-system" role="tab" data-tab="system" aria-selected="false" aria-controls="pane-system" tabindex="-1" onclick="switchNavTab('system')">
           <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
@@ -146,10 +145,11 @@
           </div>
           <div class="vital-bar"><div class="vital-fill" id="sb-disk-bar"></div></div>
         </div>
-        <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--card-border); display:flex; align-items:center; justify-content:space-between; gap:8px;">
-          <span data-i18n-skip style="font-size:11px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ current_user }}</span>
+        <div class="sidebar-account">
+          <span data-i18n-skip class="sidebar-user">{{ current_user }}</span>
+          <span class="p0-role-badge sidebar-role-badge" id="sidebar-role-badge" data-role="{{ current_role }}" data-i18n-skip>{{ current_role }}</span>
           <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
-            <button type="submit" class="btn btn-sm" style="padding:4px 8px; font-size:11px;">Выйти</button>
+            <button type="submit" class="btn btn-sm">Выйти</button>
           </form>
         </div>
       </div>
@@ -164,6 +164,7 @@
           <svg class="icon icon-lg" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
         </button>
         <div class="mobile-topbar-title" id="mobile-topbar-name">Статус сервера</div>
+        <span class="p0-role-badge mobile-role-badge" id="mobile-role-badge" data-role="{{ current_role }}" data-i18n-skip>{{ current_role }}</span>
         <span class="badge-status badge-offline mobile-topbar-status" id="mobile-status-badge">
           <span class="status-led"></span> <span id="mobile-status-text">Не в сети</span>
         </span>
@@ -745,9 +746,10 @@
 
       <!-- ================= TAB: EVENTS ================= -->
       <section id="pane-events" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-events" aria-hidden="true">
+        <div class="p0-readonly-banner" id="ev-readonly-banner" role="status" hidden>Только просмотр: роли viewer недоступны запуск заезда и изменение настроек.</div>
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
-            <span>Заезды и события</span>
+            <span>Заезды</span>
             <span class="ev-subtle">Фаза и результаты обновляются автоматически</span>
           </div>
 
@@ -782,9 +784,9 @@
             <div class="ev-action-group">
               <label class="ev-action-label" for="ev-start-btn">Режим запуска</label>
               <div class="ev-start-controls">
-                <button class="btn btn-primary" id="ev-start-btn" data-ev-action onclick="startSelectedEventMode(this)">Старт заезда</button>
-                <button class="btn" id="ev-auto-btn" data-ev-action onclick="triggerEventAction('start_auto', this)" title="Авто-режим: сервер сам выберет заезд или дерби и рандом-финиш">Авто-режим</button>
-                <button class="btn" id="ev-roll-car-btn" data-ev-action onclick="triggerEventAction('roll_car', this)" title="Выдать случайную машину без запуска заезда">Выбрать тачку</button>
+                <button class="btn btn-primary" id="ev-start-btn" data-ev-action aria-describedby="ev-start-hint" onclick="startSelectedEventMode(this)">Старт заезда</button>
+                <button class="btn" id="ev-auto-btn" data-ev-action aria-describedby="ev-start-hint" onclick="triggerEventAction('start_auto', this)" title="Авто-режим: сервер сам выберет заезд или дерби и рандом-финиш">Авто-режим</button>
+                <button class="btn" id="ev-roll-car-btn" data-ev-action aria-describedby="ev-start-hint" onclick="triggerEventAction('roll_car', this)" title="Выдать случайную машину без запуска заезда">Выбрать тачку</button>
               </div>
               <p class="ev-action-hint" id="ev-start-hint" aria-live="polite"></p>
             </div>
@@ -792,12 +794,36 @@
               <div class="ev-action-group ev-action-group--stop">
                 <div class="ev-action-label">Остановка</div>
                 <div class="ev-action-buttons">
-                  <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
+                  <button class="btn ev-stop-btn" id="ev-stop-btn" data-ev-action aria-describedby="ev-start-hint" onclick="triggerEventAction('stop_race', this)">Остановить заезд</button>
                 </div>
               </div>
             </div>
           </div>
 
+        </div>
+
+        <div class="card race-presets-card" id="race-preset-panel">
+          <div class="race-preset-header">
+            <div>
+              <div class="race-preset-heading">Конфиги заезда</div>
+              <p class="race-preset-subtitle">Встроенные и свои конфиги: правила заезда и характеристики пула. Примените конфиг или выберите его в календаре.</p>
+            </div>
+          </div>
+          <div class="race-preset-save">
+            <label class="p0-field race-preset-name-field" for="race-preset-name-input">
+              <span>Название конфига</span>
+              <input type="text" id="race-preset-name-input" class="input-field" maxlength="80" placeholder="Название конфига" autocomplete="off">
+            </label>
+            <button type="button" class="btn btn-primary" id="race-preset-save" data-p0-min-role="operator">Сохранить текущий конфиг</button>
+          </div>
+          <div id="race-preset-name-error" class="p0-field-error" role="alert" hidden></div>
+          <div id="race-preset-cards" class="race-preset-cards" data-i18n-skip>
+            <div class="race-preset-empty">Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.</div>
+          </div>
+          <p id="race-presets-note" class="p0-note" hidden></p>
+        </div>
+
+        <div class="card ev-rules-card">
           <div class="ev-filter-block" style="margin-bottom: 14px;">
             <span class="ev-filter-label">Участники заезда</span>
             <div id="ev-player-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
@@ -818,7 +844,6 @@
             </label>
             <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
           </div>
-
           <div id="ev-custom-rules" class="ev-custom-rules">
             <div class="ev-custom-rules-head">
               <div class="ev-rules-title">Тонкая настройка правил</div>
@@ -1067,9 +1092,14 @@
           </div>
         </div>
 
-        <div class="card ev-tracks-card" id="ev-tracks-card" style="margin-bottom: 16px;">
-          <div class="card-title">
+        <details class="card ev-tracks-card" id="ev-tracks-card">
+          <summary class="ev-tracks-fold-head">
             <span>Библиотека трасс</span>
+            <span class="ev-tracks-fold-meta" id="ev-tracks-fold-meta"></span>
+          </summary>
+          <div class="ev-tracks-fold-body">
+          <div class="card-title ev-tracks-tools-row">
+            <span class="ev-tracks-tools-title" data-i18n-skip></span>
             <div class="ev-mini-actions">
               <button class="btn btn-sm btn-icon" id="ev-tracks-refresh" type="button" onclick="fetchEventsTracks(true)" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
@@ -1108,27 +1138,8 @@
             <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-map" onclick="purgeEventTracks('map', this)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg><span>Очистить трассы карты</span></button>
             <button class="btn btn-sm btn-danger-ghost" type="button" id="ev-tracks-purge-all" onclick="purgeEventTracks('all', this)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg><span>Очистить все трассы</span></button>
           </div>
-        </div>
-
-        <div class="card race-presets-card" id="race-preset-panel">
-          <div class="race-preset-header">
-            <div>
-              <div class="race-preset-heading">Конфиги заезда</div>
-              <p class="race-preset-subtitle">Встроенные и свои конфиги: правила заезда и характеристики пула. Примените конфиг или выберите его в календаре.</p>
-            </div>
           </div>
-          <div class="race-preset-save">
-            <label class="p0-field race-preset-name-field" for="race-preset-name-input">
-              <span>Название конфига</span>
-              <input type="text" id="race-preset-name-input" class="input-field" maxlength="80" placeholder="Название конфига" autocomplete="off">
-            </label>
-            <button type="button" class="btn btn-primary" id="race-preset-save" data-p0-min-role="operator">Сохранить текущий конфиг</button>
-          </div>
-          <div id="race-preset-cards" class="race-preset-cards" data-i18n-skip>
-            <div class="race-preset-empty">Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.</div>
-          </div>
-          <p id="race-presets-note" class="p0-note" hidden></p>
-        </div>
+        </details>
 
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
@@ -1234,11 +1245,12 @@
         <div class="card p0-calendar-hero">
           <div class="card-title"><span>Календарь событий</span></div>
           <p class="p0-calendar-hero-text">Планируйте заезды по сценариям, свободную езду и свои события. Анонс уйдёт в чат сервера заранее.</p>
+          <div class="p0-readonly-banner" id="p0-calendar-readonly" role="status" hidden>Только просмотр: роли viewer недоступно создание и изменение событий.</div>
         </div>
         <div class="p0-calendar-layout">
-          <div class="card p0-calendar-form-card">
+          <div class="card p0-calendar-form-card" id="p0-calendar-form-card">
             <div class="card-title"><span>Новое событие</span></div>
-            <form id="p0-calendar-form" class="p0-calendar-form">
+            <form id="p0-calendar-form" class="p0-calendar-form" novalidate>
               <label class="p0-field p0-calendar-kind-row" for="p0-calendar-kind">
                 <span>Тип события</span>
                 <select id="p0-calendar-kind" class="input-field" onchange="p0CalendarKindChanged()">
@@ -1268,9 +1280,10 @@
                     <option value="">Выберите конфиг</option>
                   </select>
                 </label>
-                <label class="p0-field" id="p0-calendar-format-field" for="p0-calendar-format">
+                <label class="p0-field p0-calendar-format-field" id="p0-calendar-format-field">
                   <span>Формат</span>
-                  <select id="p0-calendar-format" class="input-field" disabled>
+                  <span class="p0-calendar-format-readonly" id="p0-calendar-format-readonly">Формат берётся из выбранного конфига</span>
+                  <select id="p0-calendar-format" class="input-field" disabled hidden>
                     <option value="sprint">Спринт</option>
                     <option value="drag">Драг</option>
                     <option value="rally">Ралли</option>
@@ -1279,6 +1292,7 @@
                     <option value="heat_final">Хит + финал</option>
                   </select>
                 </label>
+                <p class="race-preset-chips p0-calendar-preset-chips" id="p0-calendar-preset-chips"></p>
                 <p class="p0-calendar-field-hint">Формат и правила берутся из выбранного конфига. Конфиг обязателен для заезда.</p>
                 <label class="p0-calendar-auto-start-field" for="p0-calendar-auto-start">
                   <input type="checkbox" id="p0-calendar-auto-start" class="custom-check">
@@ -1300,9 +1314,12 @@
           <div class="card p0-calendar-list-card">
             <div class="p0-calendar-list-head">
               <div class="card-title" style="margin:0;"><span>События</span></div>
-              <button type="button" class="btn btn-sm btn-icon" id="p0-calendar-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+              <div class="p0-calendar-list-tools">
+                <button type="button" class="btn btn-sm btn-primary p0-calendar-form-toggle" id="p0-calendar-form-toggle" aria-controls="p0-calendar-form-card" aria-expanded="false" data-p0-min-role="operator" onclick="p0CalendarFormToggle()">Запланировать событие</button>
+                <button type="button" class="btn btn-sm btn-icon" id="p0-calendar-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+              </div>
             </div>
-            <div id="p0-calendar-list" class="p0-calendar-list" data-i18n-skip>
+            <div id="p0-calendar-list" class="p0-calendar-list" data-i18n-skip tabindex="-1">
               <div class="p0-calendar-empty"><p>Пока ничего не запланировано. Создайте заезд, свободную езду или своё событие.</p></div>
             </div>
           </div>
@@ -1755,16 +1772,16 @@
                 <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.mute" data-p0-min-role="admin" disabled> Мут игрока</label>
                 <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unban" data-p0-min-role="admin" disabled> Снятие бана</label>
                 <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unmute" data-p0-min-role="admin" disabled> Снятие мута</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.start</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.stop</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.restart</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> <span data-i18n-skip>server.crash</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.join</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> <span data-i18n-skip>player.leave</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.start</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> <span data-i18n-skip>race.finish</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> <span data-i18n-skip>backup</span></label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> <span data-i18n-skip>incident</span></label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> Запуск сервера</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> Остановка сервера</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> Перезапуск сервера</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> Краш сервера</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> Вход игрока</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> Выход игрока</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> Старт заезда</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> Финиш заезда</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> Бэкап</label>
+                <label class="p0-notify-option"><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> Инцидент</label>
               </div>
             </fieldset>
             <p class="p0-note p0-notify-events-note">Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.</p>
@@ -2006,6 +2023,10 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
           <span>Логи</span>
         </button>
+        <button type="button" class="mobile-quicknav-btn" id="mobileQuicknavChat" aria-label="Игровой чат" aria-controls="chatWidgetPanel" aria-expanded="false" onclick="toggleChatWidget()">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          <span>Чат</span>
+        </button>
         <button type="button" class="mobile-quicknav-btn mobile-quicknav-more" id="mobileQuicknavMore" aria-label="Ещё — все разделы" aria-controls="mainSidebar" aria-expanded="false" onclick="toggleMobileSidebar()">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>
           <span>Ещё</span>
@@ -2090,7 +2111,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-sm" id="p0-confirm-cancel">Отмена</button>
-        <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-confirm-ok">Подтвердить</button>
+        <button type="button" class="btn btn-sm btn-primary" id="p0-confirm-ok">Подтвердить</button>
       </div>
     </div>
   </div>
@@ -2103,7 +2124,31 @@
     <button type="button" class="btn btn-sm" id="restartCountdownCancel" data-admin-only>Отменить</button>
   </div>
 
-  <div id="toast-container"></div>
+  <div id="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- P0: generic text/password prompt modal (replaces window.prompt). -->
+  <div class="modal-overlay" id="p0PromptModal">
+    <div class="modal-card p0-modal-sm" role="dialog" aria-modal="true" aria-labelledby="p0-prompt-title" aria-describedby="p0-prompt-text">
+      <div class="modal-header">
+        <span id="p0-prompt-title">Ввод</span>
+      </div>
+      <div class="modal-body">
+        <p class="p0-note" id="p0-prompt-text" style="margin-top: 0;" hidden></p>
+        <label class="p0-field" for="p0-prompt-input">
+          <span id="p0-prompt-label">Значение</span>
+          <input type="text" id="p0-prompt-input" class="input-field" autocomplete="off">
+        </label>
+        <div class="p0-note is-error" id="p0-prompt-error" role="alert" hidden></div>
+        <div class="p0-prompt-tools" id="p0-prompt-password-tools" hidden>
+          <button type="button" class="btn btn-sm" id="p0-prompt-reveal" aria-pressed="false">Показать пароль</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" id="p0-prompt-cancel">Отмена</button>
+        <button type="button" class="btn btn-sm btn-primary" id="p0-prompt-ok">Подтвердить</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Destructive confirmation: Cancel gets focus, the delete button must be chosen deliberately. -->
   <div class="modal-overlay" id="destructiveConfirmModal" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="destructive-confirm-title" aria-describedby="destructive-confirm-text">

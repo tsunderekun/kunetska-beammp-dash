@@ -48,15 +48,23 @@ class HudAccessibilityTests(unittest.TestCase):
         self.assertIn('removeEventListener(\'keydown\', hudKeydownHandler, true)', self.script)
 
     def test_result_dismiss_is_a_labelled_button(self):
+        # The player count is plain text; closing is a separate labelled button.
         self.assertIn('class="kr-count"', self.vue)
-        self.assertNotIn('<div class="kr-count"', self.vue)
+        self.assertNotIn('<button\n                type="button"\n                class="kr-count"', self.vue)
         self.assertIn('@click="dismissResult"', self.vue)
-        start = self.vue.index('class="kr-count"')
+        start = self.vue.index('class="kr-close"')
         btn_start = self.vue.rindex('<button', 0, start)
         block = self.vue[btn_start:self.vue.index('</button>', start)]
         self.assertIn('type="button"', block)
         self.assertIn(':aria-label="t(\'Закрыть результаты\', \'Close results\')"', block)
         self.assertNotIn('style="cursor:pointer"', self.vue)
+        # Hover/focus pause the auto-hide timer.
+        self.assertIn('@mouseenter="pauseResultAutoHide"', self.vue)
+        self.assertIn('@mouseleave="resumeResultAutoHide"', self.vue)
+        self.assertIn('@focusin="pauseResultAutoHide"', self.vue)
+        self.assertIn('@focusout="resumeResultAutoHide"', self.vue)
+        self.assertIn('v-if="resultReopenVisible"', self.vue)
+        self.assertIn('@click="reopenResult"', self.vue)
 
     def test_music_and_settings_controls_have_accessible_names(self):
         for marker in (
@@ -77,7 +85,8 @@ class HudAccessibilityTests(unittest.TestCase):
             '.kl-propose:focus-visible',
             '.kl-mute:focus-visible',
             '.kl-music-range:focus-visible',
-            '.kr-count:focus-visible',
+            '.kr-close:focus-visible',
+            '.kl-reopen:focus-visible',
             '.kb-btn:focus-visible',
             '.kl-ability:focus-visible',
             '.krp-btn:focus-visible',
@@ -96,11 +105,27 @@ class HudAccessibilityTests(unittest.TestCase):
         # The media block still lives inside the component style block.
         self.assertGreater(motion.rindex('}'), 0)
 
-    def test_kr_count_css_resets_button_defaults(self):
-        start = self.style.index('.kr-count {')
+    def test_kr_close_is_a_proper_button(self):
+        start = self.style.index('.kr-close {')
         block = self.style[start:self.style.index('}', start) + 1]
-        for marker in ('border: none;', 'background: none;', 'cursor: pointer;'):
+        for marker in ('width: 32px;', 'height: 32px;', 'cursor: pointer;'):
             self.assertIn(marker, block)
+
+    def test_result_focus_is_limited_to_finished_or_idle(self):
+        self.assertIn(
+            "if (resultVisible.value && (phase.value === 'finished' || phase.value === 'idle')) return 'result'",
+            self.script)
+        # User-opened dialogs are the only overlays that take focus.
+        for marker in (
+            "settings: '.kst-panel'",
+            "proposal: '.krmf-panel'",
+            "map: '.krm-panel:not(.krmf-panel)'",
+            "duel: '.kduel-panel:not(.kduel-invite)'",
+            "result: '.kr-panel'",
+        ):
+            self.assertIn(marker, self.script)
+        self.assertNotIn('readyOpen', self.script[self.script.index('const localDialogKey'):self.script.index('let focusReturnEl')])
+        self.assertNotIn('proposalOpen.value) return', self.script[self.script.index('const localDialogKey'):self.script.index('let focusReturnEl')])
 
     def test_script_setup_passes_node_check(self):
         check_node_syntax(self)

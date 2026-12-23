@@ -108,30 +108,33 @@ class UnifiedRaceConfigTests(unittest.TestCase):
                 "p0T('Применить')", "p0T('Запустить')",
                 'canDelete = !builtin && preset.can_delete === true',
                 "data-p0-action=\"preset-delete\"",
-                "p0T('Встроенный конфиг нельзя удалить')",
-                "p0T('Удаление доступно владельцу или admin')",
-                "(canDelete ? '' : ' disabled')",
+                "if (canDelete) {",
                 "data-p0-action=\"preset-overwrite\"",
                 'preset.can_edit'):
             self.assertIn(marker, card)
         self.assertIn("p0PresetPoolSummary(cfg)", card)
+        self.assertNotIn('Встроенный конфиг нельзя удалить', card)
         for marker in (
-                'class="btn btn-sm btn-icon" data-p0-action="preset-apply"',
-                'class="btn btn-sm btn-primary btn-icon" data-p0-action="preset-apply-start"',
-                'class="btn btn-sm btn-icon" data-p0-action="preset-copy"',
-                'class="btn btn-sm btn-icon" data-p0-action="preset-overwrite"',
-                'class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete"',
+                'class="btn btn-sm" data-p0-action="preset-apply"',
+                'class="btn btn-sm btn-primary" data-p0-action="preset-apply-start"',
+                'class="btn btn-sm" data-p0-action="preset-copy"',
+                'class="btn btn-sm" data-p0-action="preset-overwrite"',
+                'class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete"',
+                'class="btn-label">',
                 'P0_ICON_CHECK', 'P0_ICON_PLAY', 'P0_ICON_COPY', 'P0_ICON_SAVE',
                 'P0_ICON_TRASH'):
             self.assertIn(marker, card)
+        self.assertNotIn('btn-icon', card)
 
     def test_copy_uses_prompt_default_and_posts_config(self):
         copy = function_block(self.script, 'p0CopyRacePresetById', 'p0OverwriteRacePresetById')
         for marker in (
-                "p0PresetT('{name} (копия)'", 'window.prompt(',
+                "p0PresetT('{name} (копия)'", 'p0Prompt({',
+                "p0T('Название конфига')",
                 "p0Api('/api/p0/presets', p0JsonBody({ name: name, config: config }))",
                 'p0LoadRacePresets()', 'p0Fail('):
             self.assertIn(marker, copy)
+        self.assertNotIn('window.prompt(', copy)
         self.assertNotIn('enabled_mods:', copy)
         self.assertNotIn('enabled_vanilla:', copy)
 

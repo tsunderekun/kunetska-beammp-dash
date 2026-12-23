@@ -4,12 +4,16 @@ export function createCore(bridgeApi) {
 /* ===== HUD preferences: local only, stored in localStorage ===== */
 const HUD_PREFS_KEY = 'kunetskaHud.prefs.v1'
 // Panel transparency: the HUD background alpha is scaled by this factor, so
-// the text and the buttons stay fully readable at any value.
-const HUD_OPACITY_MIN = 0.5
+// the text and the buttons stay readable at any value. The floor is 0.85:
+// a translucent HUD over a bright sky stays legible.
+const HUD_OPACITY_MIN = 0.85
 const HUD_OPACITY_MAX = 1
 const HUD_OPACITY_DEFAULT = 1
-// The slider works in 5 % steps; the stored value is a 0.5..1 fraction.
+// The slider works in 5 % steps; the stored value is a 0.85..1 fraction.
 const HUD_OPACITY_STEPS = 20
+// Supported HUD scales: 100 % is the base layout, 120 % is the large layout.
+// The old 80 % key is migrated to 100 % on load (it made text unreadable).
+const HUD_SCALES = [100, 120]
 // Where the class-ability panel sits on the bottom edge of the screen.
 const ABILITY_POSITIONS = ['left', 'center', 'right']
 const ABILITY_POSITION_DEFAULT = 'center'
@@ -40,7 +44,7 @@ function t(ru, en) {
   return lang.value === 'ru' ? ru : en
 }
 
-// Panel transparency is a plain fraction in [0.5, 1]. Anything else (a string,
+// Panel transparency is a plain fraction in [0.85, 1]. Anything else (a string,
 // NaN, an out-of-range number) falls back to the default, and the value is
 // snapped to the slider step so the thumb and the stored number agree.
 function clampOpacity(value) {
@@ -84,7 +88,8 @@ function loadHudPrefs() {
     for (const key of ['showLeaderboard', 'showBoost', 'showMusic', 'showOverlays', 'compact', 'nativeMarkers']) {
       if (typeof data[key] === 'boolean') hudPrefs[key] = data[key]
     }
-    if (data.scale === 80 || data.scale === 100 || data.scale === 120) hudPrefs.scale = data.scale
+    if (data.scale === 100 || data.scale === 120) hudPrefs.scale = data.scale
+    else hudPrefs.scale = 100
     if (data.lang === 'en' || data.lang === 'ru') hudPrefs.lang = data.lang
     else hudPrefs.lang = ''
     // A corrupted or hand-edited value must not break the HUD: the opacity is
@@ -139,7 +144,7 @@ function setToggle(key) {
 }
 
 function setScale(value) {
-  if (value !== 80 && value !== 100 && value !== 120) return
+  if (HUD_SCALES.indexOf(value) < 0) return
   hudPrefs.scale = value
   saveHudPrefs()
 }
@@ -266,7 +271,7 @@ function toNumber(value, fallback = 0) {
 }
 
   return { HUD_PREFS_KEY, HUD_OPACITY_MIN, HUD_OPACITY_MAX, HUD_OPACITY_DEFAULT,
-    HUD_OPACITY_STEPS, ABILITY_POSITIONS, ABILITY_POSITION_DEFAULT, HUD_PREFS_DEFAULTS,
+    HUD_OPACITY_STEPS, HUD_SCALES, ABILITY_POSITIONS, ABILITY_POSITION_DEFAULT, HUD_PREFS_DEFAULTS,
     hudPrefs, serverLang, settingsOpen, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
     hudStyleVars, opacityPercent, abilitiesPosClass, applyHudOpacity, loadHudPrefs,
     saveHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,

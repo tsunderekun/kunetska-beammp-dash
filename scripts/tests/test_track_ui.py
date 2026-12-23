@@ -227,7 +227,7 @@ class TrackUiMarkupTests(unittest.TestCase):
                 'deleteIcon',
                 '<svg viewBox="0 0 16 16"',
                 'withBusy(btn, async () => {',
-                "confirm(evTrackTr('Удалить трассу?'))",
+                "uiConfirm(evTrackTr('Удалить трассу?')",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.html)

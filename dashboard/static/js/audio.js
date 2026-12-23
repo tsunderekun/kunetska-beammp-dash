@@ -179,8 +179,9 @@
       if (replace) data.append('replace', '1');
       return request('/api/audio/tracks', { method: 'POST', body: data }).catch(function (err) {
         if (err.status === 409 && err.code === 'target_exists' && !replace) {
-          if (window.confirm(t('Трек для этого слота уже есть. Заменить?'))) return upload(true);
-          return null;
+          return window.uiConfirm(t('Трек для этого слота уже есть. Заменить?'), { title: t('Заменить трек?'), okLabel: t('Заменить'), tone: 'primary' }).then(function (ok) {
+            return ok ? upload(true) : null;
+          });
         }
         throw err;
       });
@@ -215,16 +216,19 @@
     if (rebuild) rebuild.addEventListener('click', function () { mutate('/api/audio/library/rebuild', {}, this, true); });
     var clear = $('music-clear');
     if (clear) clear.addEventListener('click', function () {
-      if (window.confirm(t('Удалить все треки и музыкальный архив? Это действие нельзя отменить.'))) {
-        mutate('/api/audio/library/clear', { confirm: 'clear' }, this, false);
-      }
+      var button = this;
+      window.uiConfirm(t('Удалить все треки и музыкальный архив? Это действие нельзя отменить.'), { title: t('Очистить библиотеку?'), okLabel: t('Удалить'), tone: 'danger' }).then(function (ok) {
+        if (ok) mutate('/api/audio/library/clear', { confirm: 'clear' }, button, false);
+      });
     });
     var tracks = $('music-tracks');
     if (tracks) tracks.addEventListener('click', function (event) {
       if (!event.target || !event.target.closest) return;
       var button = event.target.closest('[data-music-delete]');
-      if (button && window.confirm(t('Удалить этот трек?'))) {
-        mutate('/api/audio/tracks/delete', { id: button.getAttribute('data-music-delete') }, button, false);
+      if (button) {
+        window.uiConfirm(t('Удалить этот трек?'), { title: t('Удалить этот трек?'), okLabel: t('Удалить'), tone: 'danger' }).then(function (ok) {
+          if (ok) mutate('/api/audio/tracks/delete', { id: button.getAttribute('data-music-delete') }, button, false);
+        });
       }
     });
   }

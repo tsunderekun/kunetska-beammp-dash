@@ -95,7 +95,7 @@ class MapVoteVueTests(unittest.TestCase):
             'class="kl-lobby-actions"',
             'class="kl-propose kl-propose-map"',
             'v-if="proposeVisible"',
-            ':disabled="proposalOpen || mapVoteOpen || mapPickerOpen"',
+            ':disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen"',
             '@click="openMapPicker"',
             'v-if="mapPickerOpen"',
             'СМЕНА КАРТЫ',

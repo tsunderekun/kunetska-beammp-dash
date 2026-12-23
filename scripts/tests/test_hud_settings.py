@@ -27,9 +27,10 @@ class HudSettingsTests(unittest.TestCase):
 
     def test_defaults_hold_opacity_and_abilities_position(self):
         for marker in (
-            'const HUD_OPACITY_MIN = 0.5',
+            'const HUD_OPACITY_MIN = 0.85',
             'const HUD_OPACITY_MAX = 1',
             'const HUD_OPACITY_DEFAULT = 1',
+            'const HUD_SCALES = [100, 120]',
             "const ABILITY_POSITIONS = ['left', 'center', 'right']",
             "const ABILITY_POSITION_DEFAULT = 'center'",
             'opacity: HUD_OPACITY_DEFAULT,',
@@ -98,13 +99,21 @@ class HudSettingsTests(unittest.TestCase):
             block = self.script[start:end]
             self.assertIn('saveHudPrefs()', block)
 
+    def test_scale_choice_keeps_only_100_and_120(self):
+        self.assertIn('v-for="value in [100, 120]"', self.vue)
+        self.assertNotIn('v-for="value in [80, 100, 120]"', self.vue)
+        # Old 80% saves migrate to 100% and setScale rejects unknown values.
+        self.assertIn("if (data.scale === 100 || data.scale === 120) hudPrefs.scale = data.scale",
+                      self.script)
+        self.assertIn("if (HUD_SCALES.indexOf(value) < 0) return", self.script)
+
     def test_settings_panel_has_the_opacity_slider(self):
         for marker in (
             "t('Прозрачность', 'Opacity')",
             "t('Прозрачность панелей HUD', 'HUD panel opacity')",
             'class="kst-range"',
             'type="range"',
-            'min="50"',
+            'min="85"',
             'max="100"',
             'step="5"',
             ':value="opacityPercent"',
@@ -136,7 +145,7 @@ class HudSettingsTests(unittest.TestCase):
         # The variable scales the compact HUD backgrounds over the world; the
         # text and buttons keep their own colours, so they stay readable.
         self.assertIn('--kl-hud-opacity', self.style)
-        self.assertIn('calc(0.78 * var(--kl-hud-opacity, 1))', self.style)
+        self.assertIn('calc(0.85 * var(--kl-hud-opacity, 1))', self.style)
         for panel in ('.kl-root', '.kl-ring', '.kmz-panel', '.kb-panel'):
             self.assertIn(panel + ' {', self.style)
         # Interactive overlays and the sticky header stay opaque even when the

@@ -162,43 +162,91 @@ class HudOverlayZoomTests(unittest.TestCase):
         for marker in (
             '<div class="ki-panel" :class="`kl-zoom-${hudPrefs.scale}`">',
             '<div class="kru-panel" :class="`kl-zoom-${hudPrefs.scale}`">',
-            '<div class="kr-panel" :class="`kl-zoom-${hudPrefs.scale}`">',
+            'class="kr-panel"',
             'class="kc-number" :class="[{ \'kc-go\': isCountdownGo }, `kl-zoom-${hudPrefs.scale}`]"',
             'class="kc-drag" :class="`kl-zoom-${hudPrefs.scale}`"',
         ):
             self.assertIn(marker, self.template)
+        start = self.template.index('class="kr-panel"')
+        self.assertIn(':class="`kl-zoom-${hudPrefs.scale}`"',
+                      self.template[start:self.template.index('</div>', start)])
 
-    def test_zoom_css_covers_overlays_for_80_and_120(self):
+    def test_zoom_css_covers_overlays_for_120_only(self):
+        start = self.style.index(f'/* ===== HUD scale')
+        end = self.style.index('/* ===== Class abilities', start)
+        block = self.style[start:end]
         for selector in ('.ki-panel', '.kru-panel', '.kr-panel',
                          '.kc-number', '.kc-drag'):
-            for suffix in ('80', '120'):
-                self.assertIn(f'{selector}.kl-zoom-{suffix}', self.style)
-        for block_suffix, zoom in (('80', '0.8'), ('120', '1.2')):
-            start = self.style.index(f'/* ===== HUD scale')
-            end = self.style.index('/* ===== Class abilities', start)
-            block = self.style[start:end]
-            rule_match = re.search(
-                rf'([^{{}}]*\.kl-zoom-{block_suffix}[^{{}}]*)\{{\s*zoom:\s*{re.escape(zoom)};',
-                block,
-            )
-            self.assertIsNotNone(rule_match, f'missing zoom {zoom} rule')
-            selectors = rule_match.group(1)
-            for selector in ('.ki-panel', '.kru-panel', '.kr-panel',
-                             '.kc-number', '.kc-drag'):
-                self.assertIn(f'{selector}.kl-zoom-{block_suffix}', selectors)
-        # 100% keeps the previous geometry: no zoom rule for it.
+            self.assertIn(f'{selector}.kl-zoom-120', self.style)
+        rule_match = re.search(
+            r'([^{}]*\.kl-zoom-120[^{}]*)\{\s*zoom:\s*1\.2;',
+            block,
+        )
+        self.assertIsNotNone(rule_match, 'missing zoom 1.2 rule')
+        selectors = rule_match.group(1)
+        for selector in ('.ki-panel', '.kru-panel', '.kr-panel',
+                         '.kc-number', '.kc-drag'):
+            self.assertIn(f'{selector}.kl-zoom-120', selectors)
+        # The unreadable 80% zoom is gone; 100% has no zoom rule either.
+        self.assertNotIn('.kl-zoom-80', self.style)
         self.assertNotIn('.kl-zoom-100', self.style)
 
     def test_120_percent_viewport_panels_do_not_overflow(self):
         self.assertIn('.kru-panel.kl-zoom-120', self.style)
         self.assertIn('.kr-panel.kl-zoom-120', self.style)
         self.assertIn('max-height: 73.33vh;', self.style)
+        self.assertIn('.kst-panel.kl-zoom-120', self.style)
+        self.assertIn('max-height: 63vh;', self.style)
+        # The main panel compensates the zoom so it fits the app slot and
+        # drops the secondary table columns instead of clipping names.
+        root = self.style[self.style.index('.kl-root.kl-zoom-120 {'):]
+        root = root[:root.index('}') + 1]
+        self.assertIn('width: calc(100% / 1.2);', root)
+        self.assertIn('height: calc(100% / 1.2);', root)
+        self.assertIn('transform: scale(1.2);', root)
+        self.assertIn('.kl-root.kl-zoom-120 .kl-dist', self.style)
+        self.assertIn('.kl-root.kl-zoom-120 .kl-pen', self.style)
 
-    def test_no_tiny_hud_fonts_below_06rem(self):
+    def test_no_tiny_hud_fonts_below_07rem(self):
         sizes = [float(m.group(1))
                  for m in re.finditer(r'font-size\s*:\s*([0-9.]+)rem', self.style)]
         self.assertTrue(sizes)
-        self.assertGreaterEqual(min(sizes), 0.6)
+        self.assertGreaterEqual(min(sizes), 0.7)
+
+    def test_flat_hud_without_backdrop_filters_or_glow(self):
+        self.assertNotIn('backdrop-filter', self.style)
+        self.assertNotIn('filter:', self.style)
+        self.assertNotIn('linear-gradient', self.style)
+        self.assertNotIn('box-shadow', self.style)
+
+    def test_progress_bars_use_transform_and_run_in_reduced_motion(self):
+        self.assertIn(":style=\"{ transform: 'scaleX(' + boostBarPct + ')' }\"", self.template)
+        self.assertIn(":style=\"{ transform: 'scaleX(' + readyBarPct + ')' }\"", self.template)
+        self.assertNotIn('transition: width', self.style)
+        self.assertIn('transition: transform 0.18s linear;', self.style)
+        self.assertIn('transition: transform 0.4s linear;', self.style)
+        motion = self.style[self.style.index('@media (prefers-reduced-motion: reduce)'):]
+        animation_part = motion[:motion.index('transition: none !important;')]
+        # The mystery progress bar carries state: it must not be frozen at 100%.
+        self.assertNotIn('.kmz-bar-fill', animation_part)
+
+    def test_mystery_reel_skips_idle_cycle_for_single_label(self):
+        script = hud_assets().script
+        self.assertIn("const MYSTERY_LABELS = ['???']", script)
+        self.assertIn('if (MYSTERY_LABELS.length > 1) {', script)
+        # No blur anywhere in the mystery tick animation.
+        self.assertNotIn('filter: blur', self.style)
+
+    def test_compact_mode_hugs_content_and_hides_chips_row(self):
+        compact = self.style[self.style.index('.kl-compact {'):]
+        block = compact[:compact.index('}') + 1]
+        self.assertIn('height: auto;', block)
+        self.assertIn('max-height: 100%;', block)
+        self.assertIn('.kl-compact .kl-chips {', self.style)
+        chips = self.style[self.style.index('.kl-compact .kl-chips {'):]
+        self.assertIn('display: none;', chips[:chips.index('}') + 1])
+        table = self.style[self.style.index('.kl-compact .kl-table {'):]
+        self.assertIn('flex: 0 1 auto;', table[:table.index('}') + 1])
 
 
 class ScriptSyntaxTests(unittest.TestCase):
@@ -228,7 +276,7 @@ class ScriptSyntaxTests(unittest.TestCase):
         for selector in ('.chat-badge {', '.chat-time {'):
             start = self.html.index(selector)
             block = self.html[start:self.html.index('}', start)]
-            self.assertIn('font-size: 11px;', block)
+            self.assertIn('font-size: 12px;', block)
 
 
 if __name__ == '__main__':

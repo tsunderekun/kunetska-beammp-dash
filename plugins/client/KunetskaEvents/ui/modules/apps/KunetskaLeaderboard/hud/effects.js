@@ -309,22 +309,26 @@ function applyMystery(payload) {
   mysteryRunId.value += 1
   mysteryVisible.value = true
 
-  // The label reel starts fast and decelerates, like a slot machine.
-  const armCycle = (delay) => {
-    if (gen !== mysteryGen) return
-    if (mysteryCycleTimer) clearInterval(mysteryCycleTimer)
-    mysteryCycleTimer = setInterval(() => {
+  // The reel shows generic labels; the actual outcome is revealed later by
+  // Lua. With a single label there is nothing to cycle, so skip the idle
+  // interval and its deceleration timers entirely.
+  if (MYSTERY_LABELS.length > 1) {
+    const armCycle = (delay) => {
       if (gen !== mysteryGen) return
-      index += 1
-      mysteryLabel.value = MYSTERY_LABELS[index % MYSTERY_LABELS.length]
-    }, delay)
-  }
-  armCycle(85)
-  if (durationMs > 1600) {
-    scheduleMystery(gen, () => armCycle(140), durationMs * 0.7)
-  }
-  if (durationMs > 3000) {
-    scheduleMystery(gen, () => armCycle(220), durationMs * 0.88)
+      if (mysteryCycleTimer) clearInterval(mysteryCycleTimer)
+      mysteryCycleTimer = setInterval(() => {
+        if (gen !== mysteryGen) return
+        index += 1
+        mysteryLabel.value = MYSTERY_LABELS[index % MYSTERY_LABELS.length]
+      }, delay)
+    }
+    armCycle(85)
+    if (durationMs > 1600) {
+      scheduleMystery(gen, () => armCycle(140), durationMs * 0.7)
+    }
+    if (durationMs > 3000) {
+      scheduleMystery(gen, () => armCycle(220), durationMs * 0.88)
+    }
   }
 
   mysteryHideTimer = setTimeout(() => {

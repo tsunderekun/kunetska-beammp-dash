@@ -32,7 +32,7 @@
         modsLoaded = true;
         modsStale = false;
         modsLoadError = '';
-        modsUpdatedAt = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        modsUpdatedAt = new Date().toLocaleTimeString(document.documentElement.lang === 'ru' ? 'ru-RU' : (document.documentElement.lang || 'en'), {hour: '2-digit', minute: '2-digit'});
         if (badge) badge.hidden = true;
 
         document.getElementById('fc-all').innerText = rawActiveMods.length + rawDisabledMods.length;
@@ -40,7 +40,11 @@
         document.getElementById('fc-disabled').innerText = rawDisabledMods.length;
         document.getElementById('fc-backup').innerText = rawBackupMods.length;
         const totalBytes = [...rawActiveMods, ...rawDisabledMods].reduce ( (sum, m) => sum + (Number(m.size) || 0), 0);
-        document.getElementById('mods-count-total-header').innerText = (window.ki18n ? window.ki18n.t('{count} модов · {size}') : '{count} модов · {size}').replace('{count}', rawActiveMods.length + rawDisabledMods.length).replace('{size}', totalBytes >= 1024 ** 3 ? (totalBytes / 1024 ** 3).toFixed(2) + ' GB' : (totalBytes / 1024 ** 2).toFixed(1) + ' MB');
+        const sizeRu = document.documentElement.lang === 'ru';
+        const sizeUnit = totalBytes >= 1024 ** 3
+          ? (totalBytes / 1024 ** 3).toFixed(2) + (sizeRu ? ' ГБ' : ' GB')
+          : (totalBytes / 1024 ** 2).toFixed(1) + (sizeRu ? ' МБ' : ' MB');
+        document.getElementById('mods-count-total-header').innerText = (window.ki18n ? window.ki18n.t('{count} модов · {size}') : '{count} модов · {size}').replace('{count}', rawActiveMods.length + rawDisabledMods.length).replace('{size}', sizeUnit);
         const warning = document.getElementById('mods-size-warning');
         warning.hidden = totalBytes <= 500 * 1024 ** 2;
         warning.textContent = 'Модпак больше 500 МБ: подключение игроков может занять больше времени.';
@@ -330,7 +334,7 @@
           });
       } else {
         ok = isBackup
-          ? confirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`)
+          ? await uiConfirm(`Вы действительно хотите ${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`, { title: 'Действие с модами', okLabel: 'Подтвердить', tone: action === 'delete' ? 'danger' : 'primary' })
           : await confirmRestart(`${actionLabels[action] || action} выбранные моды (${names.length} шт.)?`);
       }
       if (!ok) return;

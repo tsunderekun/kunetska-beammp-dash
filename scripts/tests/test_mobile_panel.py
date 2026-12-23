@@ -98,14 +98,17 @@ class QuickNavMarkupTests(unittest.TestCase):
         start = cls.html.index('<nav class="mobile-quicknav"')
         cls.nav = cls.html[start:cls.html.index('</nav>', start) + len('</nav>')]
 
-    def test_quick_nav_has_three_tabs_and_more(self):
+    def test_quick_nav_has_tabs_chat_and_more(self):
         self.assertEqual(1, self.html.count('id="mobileQuickNav"'))
         self.assertIn('aria-label="Быстрая навигация"', self.nav)
-        self.assertEqual(4, self.nav.count('class="mobile-quicknav-btn'))
+        self.assertEqual(5, self.nav.count('class="mobile-quicknav-btn'))
         for tab in ('status', 'events', 'logs'):
             with self.subTest(tab=tab):
                 self.assertIn('data-quick-tab="%s"' % tab, self.nav)
                 self.assertIn("switchNavTab('%s')" % tab, self.nav)
+        self.assertIn('id="mobileQuicknavChat"', self.nav)
+        self.assertIn('onclick="toggleChatWidget()"', self.nav)
+        self.assertIn('aria-controls="chatWidgetPanel"', self.nav)
         self.assertIn('id="mobileQuicknavMore"', self.nav)
         self.assertIn('onclick="toggleMobileSidebar()"', self.nav)
         self.assertIn('aria-controls="mainSidebar"', self.nav)
@@ -144,7 +147,7 @@ class QuickNavStyleTests(unittest.TestCase):
         self.assertIn('display: grid;', self.mobile)
         self.assertIn('position: fixed;', self.mobile)
         self.assertIn('bottom: 0;', self.mobile)
-        self.assertIn('grid-template-columns: repeat(4, minmax(0, 1fr));', self.mobile)
+        self.assertIn('grid-template-columns: repeat(5, minmax(0, 1fr));', self.mobile)
         self.assertIn('var(--mobile-quicknav-height)', self.mobile)
 
     def test_quick_nav_uses_safe_area_and_stays_below_scrim(self):
@@ -259,8 +262,9 @@ class MobileScreenCssTests(unittest.TestCase):
         self.assertIn('#pane-events .ev-tracks-card .card-title > .ev-mini-actions {', self.p0_phone)
         self.assertIn('width: auto;', self.p0_phone)
         self.assertIn('#pane-events .race-preset-actions', self.p0_phone)
-        self.assertIn('#pane-events .race-preset-actions .btn { width: 44px; flex: 0 0 44px; }', self.p0_phone)
+        self.assertIn('#pane-events .race-preset-actions .btn { flex: 1 1 auto; min-height: 44px; }', self.p0_phone)
         self.assertIn('.race-preset-cards { grid-template-columns: 1fr; }', self.p0_phone)
+        self.assertIn('.race-preset-actions .btn.btn-icon', self.p0)
 
     def test_events_pool_headers_wrap_and_grids_shrink(self):
         self.assertIn('id="ev-mods-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));', self.html)

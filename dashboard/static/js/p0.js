@@ -54,6 +54,9 @@
     historyModuleEnabled: true,
     modulePresets: [],
     racePresets: [],
+    racePresetsError: false,
+    appliedPresetId: '',
+    calendarError: false,
     busy: {}
   };
 
@@ -198,10 +201,11 @@
   function p0Size(bytes) {
     var n = Number(bytes);
     if (!isFinite(n) || n < 0) return '—';
-    if (n < 1024) return n + ' Б';
-    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' КБ';
-    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' МБ';
-    return (n / (1024 * 1024 * 1024)).toFixed(2) + ' ГБ';
+    var ru = p0Ru();
+    if (n < 1024) return n + (ru ? ' Б' : ' B');
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + (ru ? ' КБ' : ' KB');
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + (ru ? ' МБ' : ' MB');
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + (ru ? ' ГБ' : ' GB');
   }
 
   function p0SetNote(id, text, kind) {
@@ -253,15 +257,18 @@
     if (button.dataset.busy === '1') return Promise.resolve(null);
     var wasDisabled = button.disabled;
     button.dataset.busy = '1';
+    button.setAttribute('aria-busy', 'true');
     button.disabled = true;
     return Promise.resolve()
       .then(fn)
       .then(function (result) {
         delete button.dataset.busy;
+        button.removeAttribute('aria-busy');
         button.disabled = wasDisabled;
         return result;
       }, function (err) {
         delete button.dataset.busy;
+        button.removeAttribute('aria-busy');
         button.disabled = wasDisabled;
         throw err;
       });
@@ -346,6 +353,7 @@
     p0LiveRender();
     if (state.roleKnown && p0Can('operator') && !live.moderation && p0LiveVisible()) p0LiveModeration();
     if (state.roleKnown && state.role === 'admin' && $('p0-moderation-details') && $('p0-moderation-details').open && !live.identitiesLoaded) p0IdentitiesLoad();
+    p0ApplyReadOnlySurfaces();
   }
 
   function p0UpdateBadgeState(kind) {
@@ -506,18 +514,56 @@
     return /^\d{1,3}(\.\d{1,3}){3}$/.test(value) ? value.replace(/\.[^.]+$/, '.x') : '—';
   }
 
+  // Replacing innerHTML only when markup changed keeps focus, text selection
+  // and clicks alive across the 2-5 s polling ticks. If the focused control is
+  // inside the replaced node, focus is restored to the matching control.
+  function p0SetHtml(el, html) {
+    if (!el) return false;
+    if (el.__p0Html === html) return false;
+    var active = document.activeElement;
+    var focusKey = '';
+    if (active && el.contains(active) && active.closest) {
+      var focused = active.closest('[data-p0-action],[data-live-action],button,a');
+      if (focused) {
+        focusKey = [focused.getAttribute('data-p0-action') || '',
+          focused.getAttribute('data-live-action') || '',
+          focused.getAttribute('data-index') || '',
+          focused.getAttribute('data-live-index') || '',
+          focused.getAttribute('data-beammp') || '',
+          focused.getAttribute('data-id') || ''].join('|');
+      }
+    }
+    el.innerHTML = html;
+    el.__p0Html = html;
+    if (focusKey) {
+      var candidates = el.querySelectorAll('[data-p0-action],[data-live-action],button,a');
+      for (var i = 0; i < candidates.length; i++) {
+        var node = candidates[i];
+        var key = [node.getAttribute('data-p0-action') || '',
+          node.getAttribute('data-live-action') || '',
+          node.getAttribute('data-index') || '',
+          node.getAttribute('data-live-index') || '',
+          node.getAttribute('data-beammp') || '',
+          node.getAttribute('data-id') || ''].join('|');
+        if (key === focusKey) { node.focus(); break; }
+      }
+    }
+    return true;
+  }
+
   function p0LiveRender() {
     var list = $('p0-live-list');
     if (!list) return;
     var admin = state.roleKnown && state.role === 'admin';
     var operator = state.roleKnown && p0Can('operator');
-    list.innerHTML = live.players === null ? p0Esc(p0T('Нет данных о игроках')) : !live.players.length ? p0Esc(p0T('Игроков нет')) : live.players.map(function (player, i) {
+    var playersHtml = live.players === null ? p0Esc(p0T('Нет данных о игроках')) : !live.players.length ? p0Esc(p0T('Игроков нет')) : live.players.map(function (player, i) {
       return '<div class="p0-user-row"><div class="p0-user-meta">' +
         '<button type="button" class="p0-link" data-p0-action="player-card" data-live-index="' + i + '"><strong data-i18n-skip>' + p0Esc(player.name || '—') + '</strong></button>' +
         '<div class="p0-dim">BeamMP ID: <span data-i18n-skip>' + p0Esc(player.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(p0LiveMask(player.ip)) + '</span></div></div>' +
         '<div class="p0-user-actions">' + (operator ? '<button type="button" class="btn btn-sm" data-live-action="kick" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Кик')) + '</button> <button type="button" class="btn btn-sm" data-live-action="mute" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Мут')) + '</button> <button type="button" class="btn btn-sm" data-live-action="ban" data-index="' + i + '" data-p0-min-role="operator">' + p0Esc(p0T('Бан')) + '</button>' : '') +
         (admin ? '<button type="button" class="btn btn-sm" data-live-action="add" data-index="' + i + '" data-p0-min-role="admin">Whitelist</button>' : '') + '</div></div>';
     }).join('');
+    p0SetHtml(list, playersHtml);
     var details = $('p0-moderation-details');
     details.hidden = !operator;
     if (!operator) { $('p0-ban-form').hidden = true; live.target = null; p0BanReset(false); }
@@ -526,8 +572,8 @@
     var emptyWhitelist = mod && !mod.whitelist_enabled && (!Array.isArray(mod.whitelist) || !mod.whitelist.length);
     var whitelistToggle = $('p0-whitelist-toggle');
     var whitelistLabel = p0T(mod && mod.whitelist_enabled ? 'Выключить whitelist' : 'Включить whitelist');
-    whitelistToggle.textContent = whitelistLabel;
-    whitelistToggle.setAttribute('aria-label', whitelistLabel);
+    if (whitelistToggle.textContent !== whitelistLabel) whitelistToggle.textContent = whitelistLabel;
+    if (whitelistToggle.getAttribute('aria-label') !== whitelistLabel) whitelistToggle.setAttribute('aria-label', whitelistLabel);
     whitelistToggle.disabled = !admin || !mod || !!emptyWhitelist;
     $('p0-whitelist-empty-hint').hidden = !emptyWhitelist;
     ['whitelist', 'bans', 'mutes'].forEach(function (kind) {
@@ -537,8 +583,10 @@
       var rows = allRows.map(function (entry, index) { return { entry: entry, index: index }; }).filter(function (row) {
         return ['name', 'beammp', 'ip', 'reason'].some(function (key) { return String(row.entry[key] || '').toLowerCase().indexOf(query) >= 0; });
       });
-      $(kind === 'bans' ? 'p0-ban-count' : kind === 'mutes' ? 'p0-mute-count' : 'p0-whitelist-count').textContent = p0T('{n} из {m}').replace('{n}', rows.length).replace('{m}', allRows.length);
-      container.innerHTML = !mod ? '<div class="p0-moderation-empty">' + p0Esc(p0T('Нет данных')) + '</div>' : !rows.length ? '<div class="p0-moderation-empty">' + p0Esc(p0T('Список пуст')) + '</div>' : rows.map(function (entry, i) {
+      var countLabel = p0T('{n} из {m}').replace('{n}', rows.length).replace('{m}', allRows.length);
+      var countEl = $(kind === 'bans' ? 'p0-ban-count' : kind === 'mutes' ? 'p0-mute-count' : 'p0-whitelist-count');
+      if (countEl.textContent !== countLabel) countEl.textContent = countLabel;
+      var rowsHtml = !mod ? '<div class="p0-moderation-empty">' + p0Esc(p0T('Нет данных')) + '</div>' : !rows.length ? '<div class="p0-moderation-empty">' + p0Esc(p0T('Список пуст')) + '</div>' : rows.map(function (entry, i) {
         i = entry.index; entry = entry.entry;
         var expiry = kind === 'bans' ? '<div class="p0-moderation-detail">' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</div>' : '';
         if (kind === 'mutes') expiry = '<div class="p0-moderation-detail">' + p0Esc(p0T('Причина:')) + ' <span data-i18n-skip>' + p0Esc(entry.reason || '—') + '</span></div><div class="p0-moderation-detail">' + p0Esc(p0T('Истекает:')) + ' <span data-i18n-skip>' + p0Esc(entry.until ? p0Date(entry.until) : p0T('Навсегда')) + '</span></div><div class="p0-moderation-detail">' + p0Esc(p0T('Автор:')) + ' <span data-i18n-skip>' + p0Esc(entry.by || '—') + '</span></div>';
@@ -554,8 +602,10 @@
           '<div class="p0-dim p0-moderation-ids">BeamMP ID: <span data-i18n-skip>' + p0Esc(entry.beammp || '—') + '</span> · IP: <span data-i18n-skip>' + p0Esc(admin ? (entry.ip || '—') : p0LiveMask(entry.ip)) + '</span></div>' + expiry + '</div>' +
           '<div class="p0-user-actions">' + (kind === 'whitelist' ? (admin ? actionButton : '') : actionButton) + '</div></div>';
       }).join('');
+      p0SetHtml(container, rowsHtml);
     });
-    $('p0-identities').hidden = !admin;
+    var identities = $('p0-identities');
+    if (identities) identities.hidden = !admin;
   }
 
   function p0LiveCheck(data) {
@@ -724,34 +774,76 @@
         if (!p0Can(action === 'add' ? 'admin' : 'operator')) return;
         player = live.players && live.players[index]; if (!player) return;
         if (action === 'kick') {
-          var reason = window.prompt(p0T('Причина кика (необязательно):'), '');
-          if (reason !== null) p0LiveMutation('/api/moderation/kick', { pid: player.id, reason: reason }, button, 'operator');
+          p0Prompt({
+            title: p0T('Кикнуть игрока?'),
+            label: p0T('Причина кика (необязательно):'),
+            required: false,
+            okLabel: p0T('Кикнуть')
+          }).then(function (reason) {
+            if (reason !== null) p0LiveMutation('/api/moderation/kick', { pid: player.id, reason: reason }, button, 'operator');
+          });
         } else if (action === 'mute') {
-          var minutes = window.prompt(p0T('Минуты мута (0 — навсегда):'), '0');
-          if (minutes === null) return;
-          if (!/^\d+$/.test(minutes.trim()) || Number(minutes) > 52560000) { p0SetNote('p0-moderation-note', p0T('Укажите целое число минут от 0 до 52560000.'), 'error'); return; }
-          var muteReason = window.prompt(p0T('Причина мута (необязательно):'), '');
-          if (muteReason !== null) p0LiveMutation('/api/moderation/mute', { pid: player.id, minutes: Number(minutes), reason: muteReason }, button, 'operator');
+          p0Prompt({
+            title: p0T('Замутить игрока?'),
+            label: p0T('Минуты мута (0 — навсегда):'),
+            value: '0',
+            okLabel: p0T('Далее'),
+            errorMessage: p0T('Укажите целое число минут от 0 до 52560000.'),
+            validate: function (v) { return /^\d+$/.test(v) && Number(v) <= 52560000 ? '' : p0T('Укажите целое число минут от 0 до 52560000.'); }
+          }).then(function (minutes) {
+            if (minutes === null) return;
+            return p0Prompt({
+              title: p0T('Замутить игрока?'),
+              label: p0T('Причина мута (необязательно):'),
+              required: false,
+              okLabel: p0T('Замутить')
+            }).then(function (muteReason) {
+              if (muteReason !== null) p0LiveMutation('/api/moderation/mute', { pid: player.id, minutes: Number(minutes), reason: muteReason }, button, 'operator');
+            });
+          });
         } else if (action === 'ban') {
           live.target = Object.assign({}, player);
           $('p0-ban-target').textContent = player.name || String(player.id);
           $('p0-ban-form').hidden = false;
           p0BanReset(true);
-        } else if (window.confirm(p0T('Добавить в whitelist?'))) {
-          p0LiveMutation('/api/moderation/whitelist', { action: 'add', beammp: player.beammp, ip: player.ip, name: player.name }, button, 'admin');
+        } else {
+          p0Confirm({
+            title: p0T('Добавить в whitelist?'),
+            text: player.name || String(player.id),
+            okLabel: p0T('Добавить'),
+            tone: 'primary'
+          }).then(function (ok) {
+            if (ok) p0LiveMutation('/api/moderation/whitelist', { action: 'add', beammp: player.beammp, ip: player.ip, name: player.name }, button, 'admin');
+          });
         }
       } else if (live.moderation && (action === 'remove' ? state.role === 'admin' : p0Can('operator')) && ['unmute', 'unban', 'remove'].indexOf(action) >= 0) {
         var entries = action === 'unmute' ? live.moderation.mutes : action === 'unban' ? live.moderation.bans : live.moderation.whitelist;
         var entry = entries && entries[index]; if (!entry) return;
-        if (!window.confirm(p0T(action === 'unmute' ? 'Снять мут?' : action === 'unban' ? 'Снять бан?' : 'Удалить из whitelist?'))) return;
-        var payload = { beammp: entry.beammp, ip: entry.ip };
-        if (action === 'remove') payload.action = 'remove';
-        p0LiveMutation('/api/moderation/' + (action === 'unmute' ? 'unmute' : action === 'unban' ? 'unban' : 'whitelist'), payload, button, action === 'remove' ? 'admin' : 'operator');
+        var question = action === 'unmute' ? 'Снять мут?' : action === 'unban' ? 'Снять бан?' : 'Удалить из whitelist?';
+        p0Confirm({
+          title: p0T(question),
+          text: entry.name || entry.beammp || '',
+          okLabel: p0T(action === 'unmute' ? 'Размутить' : action === 'unban' ? 'Разбанить' : 'Удалить'),
+          tone: action === 'remove' ? 'danger' : 'primary'
+        }).then(function (ok) {
+          if (!ok) return;
+          var payload = { beammp: entry.beammp, ip: entry.ip };
+          if (action === 'remove') payload.action = 'remove';
+          p0LiveMutation('/api/moderation/' + (action === 'unmute' ? 'unmute' : action === 'unban' ? 'unban' : 'whitelist'), payload, button, action === 'remove' ? 'admin' : 'operator');
+        });
       }
     });
     $('p0-whitelist-toggle').addEventListener('click', function () {
-      if (!state.roleKnown || state.role !== 'admin' || !live.moderation || !window.confirm(p0T('Изменить режим whitelist?'))) return;
-      p0LiveMutation('/api/moderation/whitelist', { action: live.moderation.whitelist_enabled ? 'disable' : 'enable' }, this, 'admin');
+      if (!state.roleKnown || state.role !== 'admin' || !live.moderation) return;
+      var toggle = this;
+      p0Confirm({
+        title: p0T('Изменить режим whitelist?'),
+        text: p0T(live.moderation.whitelist_enabled ? 'Выключить whitelist' : 'Включить whitelist'),
+        okLabel: p0T('Подтвердить'),
+        tone: 'primary'
+      }).then(function (ok) {
+        if (ok) p0LiveMutation('/api/moderation/whitelist', { action: live.moderation.whitelist_enabled ? 'disable' : 'enable' }, toggle, 'admin');
+      });
     });
     $('p0-ban-cancel').addEventListener('click', function () { $('p0-ban-form').hidden = true; live.target = null; p0BanReset(false); });
     $('p0-ban-form').addEventListener('submit', function (event) {
@@ -976,11 +1068,31 @@
   }
 
   function p0RenderRoleBadge() {
-    var badge = $('p0-role-label');
-    if (!badge) return;
-    badge.textContent = state.roleKnown ? state.role : p0T('роль неизвестна');
-    badge.dataset.role = state.role;
-    badge.title = state.roleKnown ? '' : 'GET /api/p0/rbac не ответил — интерфейс работает в режиме чтения';
+    var roleText = state.roleKnown ? state.role : p0T('роль неизвестна');
+    ['p0-role-label', 'sidebar-role-badge', 'mobile-role-badge'].forEach(function (id) {
+      var badge = $(id);
+      if (!badge) return;
+      badge.textContent = roleText;
+      badge.dataset.role = state.role;
+      badge.title = state.roleKnown ? '' : 'GET /api/p0/rbac не ответил — интерфейс работает в режиме чтения';
+    });
+  }
+
+  function p0ApplyReadOnlySurfaces() {
+    var canOperate = state.roleKnown && p0Can('operator');
+    var form = $('p0-calendar-form');
+    var formCard = $('p0-calendar-form-card');
+    var toggle = $('p0-calendar-form-toggle');
+    var banner = $('p0-calendar-readonly');
+    if (form) form.hidden = !canOperate;
+    if (formCard) formCard.hidden = !canOperate;
+    if (toggle) {
+      toggle.hidden = !canOperate;
+      toggle.disabled = !canOperate;
+    }
+    if (banner) banner.hidden = canOperate;
+    var presetName = $('race-preset-name-input');
+    if (presetName) presetName.disabled = !canOperate;
   }
 
   function p0UserRole(payload) {
@@ -1716,19 +1828,24 @@
 
   function p0RenderRacePresetCard(preset) {
     var cfg = preset && preset.config && typeof preset.config === 'object' ? preset.config : {};
-    var id = p0Esc(String(preset.id));
+    var rawId = String(preset.id);
+    var id = p0Esc(rawId);
     var builtin = p0PresetIsBuiltin(preset);
     var displayName = p0PresetText(preset, 'name') || '—';
-    var summary = p0PresetText(preset, 'summary');
     var owner = preset.created_by ? String(preset.created_by) : '';
     var mine = !builtin && (!owner || owner === state.user);
     var badgeLabel = builtin ? p0T('Встроенный') : (mine ? p0T('Мой') : owner);
     var badgeTitle = preset.updated_by ? p0PresetT('Обновил: {name}', { name: preset.updated_by }) : '';
     var badge = '<span class="race-preset-badge" data-kind="' + (builtin ? 'builtin' : 'user') + '"' +
       (badgeTitle ? ' title="' + p0Esc(badgeTitle) + '"' : '') + '>' + p0Esc(badgeLabel) + '</span>';
+    var applied = state.appliedPresetId && String(state.appliedPresetId) === rawId;
+    var appliedBadge = applied
+      ? '<span class="race-preset-badge race-preset-applied">' + p0Esc(p0T('Применён')) + '</span>'
+      : '';
     var poolSummary = p0PresetPoolSummary(cfg);
     var meta = poolSummary ? '<span class="race-preset-pool">' + p0Esc(poolSummary) + '</span>' : '';
-    var chips = p0PresetRuleChips(cfg).map(function (chip) {
+    var allChips = p0PresetRuleChips(cfg);
+    var chips = allChips.slice(0, 5).map(function (chip) {
       return '<span class="race-preset-chip">' + p0Esc(chip) + '</span>';
     }).join('');
     var operator = p0Can('operator');
@@ -1737,32 +1854,36 @@
     var copyTitle = p0T('Создать свою копию конфига');
     var applyTitle = operator ? p0T('Применить') : opTitle;
     var canDelete = !builtin && preset.can_delete === true;
-    var deleteTitle = canDelete
-      ? p0T('Удалить')
-      : (builtin ? p0T('Встроенный конфиг нельзя удалить') : p0T('Удаление доступно владельцу или admin'));
     var actions = '' +
-      '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-apply" data-id="' + id + '"' +
+      '<button type="button" class="btn btn-sm" data-p0-action="preset-apply" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Применить')) + '" title="' + p0Esc(applyTitle) + '"' +
-        (operator ? '' : ' disabled') + '>' + P0_ICON_CHECK + '</button>' +
-      '<button type="button" class="btn btn-sm btn-primary btn-icon" data-p0-action="preset-apply-start" data-id="' + id + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_CHECK +
+        '<span class="btn-label">' + p0Esc(p0T('Применить')) + '</span></button>' +
+      '<button type="button" class="btn btn-sm btn-primary" data-p0-action="preset-apply-start" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Запустить')) + '" title="' + p0Esc(operator ? startTitle : opTitle) + '"' +
-        (operator ? '' : ' disabled') + '>' + P0_ICON_PLAY + '</button>' +
-      '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-copy" data-id="' + id + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_PLAY +
+        '<span class="btn-label">' + p0Esc(p0T('Запустить')) + '</span></button>' +
+      '<button type="button" class="btn btn-sm" data-p0-action="preset-copy" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Сохранить копию')) + '" title="' + p0Esc(operator ? copyTitle : opTitle) + '"' +
-        (operator ? '' : ' disabled') + '>' + P0_ICON_COPY + '</button>';
+        (operator ? '' : ' disabled') + '>' + P0_ICON_COPY +
+        '<span class="btn-label">' + p0Esc(p0T('Сохранить копию')) + '</span></button>';
     if (!builtin && preset.can_edit) {
-      actions += '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-overwrite" data-id="' + id + '"' +
+      actions += '<button type="button" class="btn btn-sm" data-p0-action="preset-overwrite" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Перезаписать')) + '" title="' +
         p0Esc(operator ? p0T('Перезаписать конфиг текущими настройками из формы') : opTitle) + '"' +
-        (operator ? '' : ' disabled') + '>' + P0_ICON_SAVE + '</button>';
+        (operator ? '' : ' disabled') + '>' + P0_ICON_SAVE +
+        '<span class="btn-label">' + p0Esc(p0T('Перезаписать')) + '</span></button>';
     }
-    actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete" data-id="' + id + '"' +
-      (canDelete ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(deleteTitle) + '">' + P0_ICON_TRASH + '</button>';
-    return '<article class="race-preset-card" data-preset-id="' + id + '" data-preset-kind="' + (builtin ? 'builtin' : 'user') + '">' +
-      '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(displayName) + '</h3>' + badge + '</div>' +
-      (summary ? '<p class="race-preset-summary">' + p0Esc(summary) + '</p>' : '') +
+    if (canDelete) {
+      actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH +
+        '<span class="btn-label">' + p0Esc(p0T('Удалить')) + '</span></button>';
+    }
+    return '<article class="race-preset-card" data-preset-id="' + id + '" data-preset-kind="' + (builtin ? 'builtin' : 'user') + '"' + (applied ? ' data-applied="1"' : '') + '>' +
+      '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(displayName) + '</h3>' +
+        '<span class="race-preset-badges">' + appliedBadge + badge + '</span></div>' +
       (meta ? '<div class="race-preset-meta">' + meta + '</div>' : '') +
-      '<div class="race-preset-chips">' + chips + '</div>' +
+      (chips ? '<div class="race-preset-chips">' + chips + '</div>' : '') +
       '<div class="race-preset-actions">' + actions + '</div>' +
     '</article>';
   }
@@ -1770,12 +1891,39 @@
   function p0RenderRacePresets() {
     var root = $('race-preset-cards');
     if (root) {
-      root.innerHTML = state.racePresets.length
+      var active = document.activeElement;
+      var focusAction = '';
+      var focusId = '';
+      if (active && root.contains(active) && active.closest) {
+        var focused = active.closest('[data-p0-action]');
+        if (focused) {
+          focusAction = focused.getAttribute('data-p0-action') || '';
+          focusId = focused.getAttribute('data-id') || '';
+        }
+      }
+      var errorHtml = state.racePresetsError
+        ? '<div class="race-preset-empty state-error" role="alert"><span>' + p0Esc(p0T('Не удалось загрузить конфиги')) + '</span> ' +
+          '<button type="button" class="btn btn-sm" data-p0-action="presets-retry">' + p0Esc(p0T('Повторить')) + '</button></div>'
+        : '';
+      var listHtml = state.racePresets.length
         ? state.racePresets.map(p0RenderRacePresetCard).join('')
-        : '<div class="race-preset-empty">' + p0Esc(p0T('Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.')) + '</div>';
+        : (state.racePresetsError ? '' : '<div class="race-preset-empty">' + p0Esc(p0T('Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.')) + '</div>');
+      p0SetHtml(root, errorHtml + listHtml);
+      if (focusAction) {
+        var restored = null;
+        var nodes = root.querySelectorAll('[data-p0-action="' + focusAction + '"]');
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i].getAttribute('data-id') === focusId) { restored = nodes[i]; break; }
+        }
+        if (restored) restored.focus();
+        else {
+          var heading = document.querySelector('.race-preset-heading');
+          if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
+        }
+      }
     }
     var control = $('p0-calendar-preset');
-    if (control) {
+    if (control && (!state.racePresetsError || state.racePresets.length)) {
       var currentValue = control.value;
       control.innerHTML = '<option value="">' + p0Esc(p0T('Выберите конфиг')) + '</option>' + state.racePresets.map(function (preset) {
         return '<option data-i18n-skip value="' + p0Esc(String(preset.id)) + '">' + p0Esc(p0PresetText(preset, 'name') || '—') + '</option>';
@@ -1789,13 +1937,30 @@
   function p0LoadRacePresets() {
     return p0Api('/api/p0/presets').then(function (data) {
       state.racePresets = p0Array(data, ['presets']);
+      state.racePresetsError = false;
       p0RenderRacePresets();
       p0SetNote('race-presets-note', '', '');
     }).catch(function (err) {
-      state.racePresets = [];
+      // Keep the last good list on a refresh failure; an error is not an
+      // empty list, so show a retry action instead of "no configs yet".
+      state.racePresetsError = true;
       p0RenderRacePresets();
       p0Fail('race-presets-note', err, 'Конфиги');
     });
+  }
+
+  function p0PresetNameError(message) {
+    var input = $('race-preset-name-input');
+    var error = $('race-preset-name-error');
+    if (input) {
+      if (message) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+    if (error) {
+      error.textContent = message || '';
+      error.hidden = !message;
+    }
+    if (message && input) input.focus();
   }
 
   function p0SaveRacePreset(button) {
@@ -1803,11 +1968,10 @@
     var input = $('race-preset-name-input');
     var name = input ? (input.value || '').trim() : '';
     if (!name) {
-      var prompted = window.prompt(p0T('Название конфига'), '');
-      if (prompted === null) return;
-      name = prompted.trim();
+      p0PresetNameError(p0T('Укажите название конфига'));
+      return;
     }
-    if (!name) { p0Toast(p0T('Укажите название конфига'), 'warning'); return; }
+    p0PresetNameError('');
     p0Busy(button, function () {
       return p0Api('/api/p0/presets', p0JsonBody({ name: name, config: p0RacePresetFormConfig() }))
         .then(function (data) {
@@ -1827,24 +1991,32 @@
     if (!preset) { p0Toast(p0T('Выберите конфиг'), 'warning'); return; }
     var baseName = p0PresetText(preset, 'name') || '—';
     var suggested = p0PresetT('{name} (копия)', { name: baseName });
-    var prompted = window.prompt(p0T('Название конфига'), suggested);
-    if (prompted === null) return;
-    var name = prompted.trim();
-    if (!name) { p0Toast(p0T('Укажите название конфига'), 'warning'); return; }
     var srcConfig = preset.config && typeof preset.config === 'object' ? preset.config : {};
     var config = {};
     Object.keys(srcConfig).forEach(function (key) {
       if (key !== 'enabled_mods' && key !== 'enabled_vanilla') config[key] = srcConfig[key];
     });
-    p0Busy(button, function () {
-      return p0Api('/api/p0/presets', p0JsonBody({ name: name, config: config }))
-        .then(function (data) {
-          var savedName = (data.preset && data.preset.name) || name;
-          var msg = p0PresetT('Копия конфига «{name}» создана', { name: savedName });
-          p0SetNote('race-presets-note', msg, 'ok');
-          p0Toast(msg, 'success');
-          return p0LoadRacePresets();
-        }).catch(function (err) { p0Fail('race-presets-note', err, 'Создание копии конфига', true); });
+    p0Prompt({
+      title: p0T('Сохранить копию'),
+      label: p0T('Название конфига'),
+      value: suggested,
+      okLabel: p0T('Сохранить копию'),
+      maxLength: 80,
+      errorMessage: p0T('Укажите название конфига')
+    }).then(function (prompted) {
+      if (prompted === null) return null;
+      var name = String(prompted || '').trim();
+      if (!name) { p0Toast(p0T('Укажите название конфига'), 'warning'); return null; }
+      return p0Busy(button, function () {
+        return p0Api('/api/p0/presets', p0JsonBody({ name: name, config: config }))
+          .then(function (data) {
+            var savedName = (data.preset && data.preset.name) || name;
+            var msg = p0PresetT('Копия конфига «{name}» создана', { name: savedName });
+            p0SetNote('race-presets-note', msg, 'ok');
+            p0Toast(msg, 'success');
+            return p0LoadRacePresets();
+          }).catch(function (err) { p0Fail('race-presets-note', err, 'Создание копии конфига', true); });
+      });
     });
   }
 
@@ -1860,7 +2032,8 @@
     p0Confirm({
       title: p0T('Перезаписать конфиг?'),
       text: p0PresetT('Конфиг «{name}» будет перезаписан текущими настройками из формы.', { name: displayName }),
-      okLabel: p0T('Перезаписать')
+      okLabel: p0T('Перезаписать'),
+      tone: 'danger'
     }).then(function (ok) {
       if (!ok) return;
       return p0Busy(button, function () {
@@ -1876,6 +2049,23 @@
     });
   }
 
+  function p0StartNeedsConfirm() {
+    var online = false;
+    var players = 0;
+    var phase = 'idle';
+    try {
+      if (typeof evControlState !== 'undefined') {
+        online = !!evControlState.online;
+        phase = evControlState.phase || 'idle';
+      }
+      if (typeof evPlayers !== 'undefined' && Array.isArray(evPlayers)) players = evPlayers.length;
+      if (typeof currentServerOnline !== 'undefined') online = online || !!currentServerOnline;
+      if (!players && typeof currentServerPlayers !== 'undefined') players = Number(currentServerPlayers) || 0;
+    } catch (e) {}
+    var phaseActive = phase === 'ready' || phase === 'countdown' || phase === 'racing' || phase === 'intermission';
+    return { needed: online && (players > 0 || phaseActive), players: players, phase: phase, active: phaseActive };
+  }
+
   function p0ApplyRacePresetById(id, start, button) {
     if (!p0Can('operator')) { p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error'); return; }
     if (!id) { p0Toast(p0T('Выберите конфиг'), 'warning'); return; }
@@ -1883,23 +2073,43 @@
     // Start applies the config and queues the race in one backend call; the
     // form then mirrors the returned config without saving it a second time.
     var path = '/api/p0/presets/' + encodeURIComponent(String(id)) + (start ? '/start' : '/apply');
-    p0Busy(button, function () {
-      return p0Api(path, p0JsonBody({})).then(function (data) {
-        if (data.config && typeof window.applyRacePresetFormConfig === 'function') {
-          window.applyRacePresetFormConfig(data.config);
-        } else if (data.preset && data.preset.config && typeof window.applyRacePresetFormConfig === 'function') {
-          window.applyRacePresetFormConfig(data.preset.config);
-        }
-        var name = (data.preset && data.preset.name) || (preset ? p0PresetText(preset, 'name') : '');
-        var applied = name ? p0PresetT('Конфиг «{name}» применён', { name: name }) : p0T('Конфиг применён');
-        if (start) {
-          p0SetNote('race-presets-note', p0T('Команда старта поставлена в очередь.'), 'ok');
-        } else {
-          p0SetNote('race-presets-note', applied, 'ok');
-        }
-        p0Toast(applied, 'success');
-      }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение конфига', true); });
-    });
+    var run = function () {
+      return p0Busy(button, function () {
+        return p0Api(path, p0JsonBody({})).then(function (data) {
+          if (data.config && typeof window.applyRacePresetFormConfig === 'function') {
+            window.applyRacePresetFormConfig(data.config);
+          } else if (data.preset && data.preset.config && typeof window.applyRacePresetFormConfig === 'function') {
+            window.applyRacePresetFormConfig(data.preset.config);
+          }
+          state.appliedPresetId = String(id);
+          var name = (data.preset && data.preset.name) || (preset ? p0PresetText(preset, 'name') : '');
+          var applied = name ? p0PresetT('Конфиг «{name}» применён', { name: name }) : p0T('Конфиг применён');
+          if (start) {
+            p0SetNote('race-presets-note', p0T('Команда старта поставлена в очередь.'), 'ok');
+          } else {
+            p0SetNote('race-presets-note', applied, 'ok');
+          }
+          p0Toast(applied, 'success');
+          p0RenderRacePresets();
+        }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение конфига', true); });
+      });
+    };
+    if (start) {
+      var ctx = p0StartNeedsConfirm();
+      if (ctx.needed) {
+        var text = ctx.players > 0
+          ? p0PresetT('Запустить заезд? Сейчас на сервере игроков: {n}.', { n: ctx.players })
+          : p0T('Запустить заезд при активной фазе?');
+        p0Confirm({
+          title: p0T('Запустить заезд?'),
+          text: text,
+          okLabel: p0T('Запустить'),
+          tone: 'primary'
+        }).then(function (ok) { if (ok) run(); });
+        return;
+      }
+    }
+    run();
   }
 
   function p0DeleteRacePresetById(id, button) {
@@ -1917,12 +2127,14 @@
     p0Confirm({
       title: p0T('Удалить конфиг?'),
       text: p0PresetT('Конфиг «{name}» будет удалён.', { name: displayName }),
-      okLabel: p0T('Удалить')
+      okLabel: p0T('Удалить'),
+      tone: 'danger'
     }).then(function (ok) {
       if (!ok) return;
       return p0Busy(button, function () {
         return p0Api('/api/p0/presets/' + encodeURIComponent(String(id)), { method: 'DELETE' }).then(function () {
           p0Toast(p0T('Конфиг удалён'), 'success');
+          if (state.appliedPresetId && String(state.appliedPresetId) === String(id)) state.appliedPresetId = '';
           return p0LoadRacePresets();
         }).catch(function (err) { p0Fail('race-presets-note', err, 'Удаление конфига', true); });
       });
@@ -1940,6 +2152,8 @@
     var preset = $('p0-calendar-preset');
     var format = $('p0-calendar-format');
     var field = $('p0-calendar-format-field');
+    var readonly = $('p0-calendar-format-readonly');
+    var chipsEl = $('p0-calendar-preset-chips');
     var selected = null;
     if (preset && preset.value) {
       selected = state.racePresets.find(function (item) { return String(item.id) === String(preset.value); });
@@ -1948,9 +2162,9 @@
       preset.disabled = kind !== 'race';
       preset.required = kind === 'race';
     }
+    var selectedFormat = selected && selected.config && selected.config.race_format
+      ? String(selected.config.race_format) : '';
     if (format) {
-      var selectedFormat = selected && selected.config && selected.config.race_format
-        ? String(selected.config.race_format) : '';
       if (selectedFormat) format.value = selectedFormat;
       format.disabled = true;
       format.title = p0T('Формат берётся из выбранного конфига');
@@ -1959,6 +2173,96 @@
       field.hidden = kind !== 'race';
       field.classList.toggle('p0-calendar-field-disabled', kind === 'race');
     }
+    if (readonly) {
+      if (kind === 'race' && selected) {
+        var cfg = selected.config || {};
+        var presetName = p0PresetText(selected, 'name') || '—';
+        var fmt = p0FormatLabel(selectedFormat || 'sprint');
+        readonly.textContent = fmt + ' · ' + p0PresetT('Конфиг: {v}', { v: presetName });
+      } else {
+        readonly.textContent = p0T('Формат берётся из выбранного конфига');
+      }
+    }
+    if (chipsEl) {
+      if (kind === 'race' && selected) {
+        var cfgChips = p0PresetRuleChips(selected.config || {}).slice(0, 4);
+        var pool = p0PresetPoolSummary(selected.config || {});
+        chipsEl.innerHTML = cfgChips.concat(pool ? [pool] : []).map(function (chip) {
+          return '<span class="race-preset-chip">' + p0Esc(chip) + '</span>';
+        }).join('');
+        chipsEl.hidden = !chipsEl.innerHTML;
+      } else {
+        chipsEl.innerHTML = '';
+        chipsEl.hidden = true;
+      }
+    }
+  }
+
+  function p0CalendarIsMobile() {
+    if (window.matchMedia) return window.matchMedia('(max-width: 1000px)').matches;
+    return (window.innerWidth || 0) <= 1000;
+  }
+
+  function p0CalendarApplyResponsive() {
+    var card = $('p0-calendar-form-card');
+    var toggle = $('p0-calendar-form-toggle');
+    if (!card) return;
+    var mobile = p0CalendarIsMobile();
+    if (!mobile) {
+      delete card.dataset.collapsed;
+      if (toggle) toggle.setAttribute('aria-expanded', 'true');
+      return;
+    }
+    if (!card.dataset.collapsed) card.dataset.collapsed = '1';
+    if (toggle) toggle.setAttribute('aria-expanded', card.dataset.collapsed === '1' ? 'false' : 'true');
+  }
+
+  function p0CalendarFormToggle() {
+    var card = $('p0-calendar-form-card');
+    var toggle = $('p0-calendar-form-toggle');
+    if (!card) return;
+    var collapsed = card.dataset.collapsed === '1';
+    card.dataset.collapsed = collapsed ? '0' : '1';
+    if (toggle) toggle.setAttribute('aria-expanded', collapsed ? 'true' : 'false');
+    if (collapsed) {
+      var first = card.querySelector('select, input, textarea, button');
+      if (first) first.focus();
+    }
+  }
+  window.p0CalendarFormToggle = p0CalendarFormToggle;
+
+  function p0CalendarFieldError(input, message) {
+    if (!input) return;
+    var field = input.closest('.p0-field') || input.parentNode;
+    if (!field) return;
+    var err = field.querySelector('.p0-field-error');
+    if (!err) {
+      err = document.createElement('div');
+      err.className = 'p0-field-error';
+      err.setAttribute('role', 'alert');
+      field.appendChild(err);
+    }
+    if (message) {
+      err.textContent = message;
+      err.hidden = false;
+      input.setAttribute('aria-invalid', 'true');
+      if (err.id) input.setAttribute('aria-describedby', err.id);
+      input.focus();
+    } else {
+      err.textContent = '';
+      err.hidden = true;
+      input.removeAttribute('aria-invalid');
+    }
+  }
+
+  function p0CalendarClearErrors() {
+    ['p0-calendar-title', 'p0-calendar-starts', 'p0-calendar-ends', 'p0-calendar-preset'].forEach(function (id) {
+      var el = $(id);
+      if (el) {
+        p0CalendarFieldError(el, '');
+        el.removeAttribute('aria-invalid');
+      }
+    });
   }
 
   function p0CalendarKindChanged() {
@@ -1975,9 +2279,8 @@
       title.placeholder = kind === 'free_roam' ? p0T('Свободная езда')
         : kind === 'custom' ? p0T('Название события') : p0T('Вечерний спринт');
     }
-    var description = $('p0-calendar-description');
-    if (description) description.required = kind !== 'race';
     p0CalendarPresetChanged();
+    p0CalendarApplyResponsive();
   }
 
   window.p0CalendarKindChanged = p0CalendarKindChanged;
@@ -2077,44 +2380,41 @@
     }
     var operator = p0Can('operator');
     var admin = state.roleKnown && state.role === 'admin';
-    var opTitle = p0T('Нужна роль operator');
     var actions = '';
     if (status === 'pending') {
       var runLabel = kind === 'race' ? p0T('Запустить') : p0T('Начать');
       actions += '<button type="button" class="btn btn-sm btn-primary" data-p0-action="calendar-run" data-id="' + id + '"' +
-        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(runLabel) + '</button>';
+        (operator ? '' : ' disabled aria-disabled="true"') + '>' + p0Esc(runLabel) + '</button>';
       actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-cancel" data-id="' + id + '"' +
-        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
+        (operator ? '' : ' disabled aria-disabled="true"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
       if (kind === 'race') {
-        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-auto-start" data-id="' + id + '"' +
-          (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' +
+        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-auto-start" data-id="' + id + '" aria-pressed="' + (item.auto_start ? 'true' : 'false') + '"' +
+          (operator ? '' : ' disabled aria-disabled="true"') + '>' +
           p0Esc(p0T(item.auto_start ? 'Авто-старт: вкл' : 'Авто-старт: выкл')) + '</button>';
       }
     } else if (status === 'started') {
       var endedByTime = !!(endParts && Date.now() >= endParts.ms);
       if (kind === 'race' && !endedByTime) {
         actions += '<button type="button" class="btn btn-sm btn-primary" data-p0-action="calendar-run" data-id="' + id + '"' +
-          (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Запустить ещё заезд')) + '</button>';
+          (operator ? '' : ' disabled aria-disabled="true"') + '>' + p0Esc(p0T('Запустить ещё заезд')) + '</button>';
       }
       actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-finish" data-id="' + id + '"' +
-        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Завершить')) + '</button>';
+        (operator ? '' : ' disabled aria-disabled="true"') + '>' + p0Esc(p0T('Завершить')) + '</button>';
     }
     if (admin) {
-      actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="calendar-delete" data-id="' + id + '" aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH + '</button>';
+      actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="calendar-delete" data-id="' + id + '" aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH + '<span class="btn-label">' + p0Esc(p0T('Удалить')) + '</span></button>';
     }
     var description = item.description ? '<p class="p0-calendar-desc">' + p0Esc(item.description) + '</p>' : '';
     var errorHtml = item.error ? '<div class="p0-calendar-error">' + p0Esc(item.error) + '</div>' : '';
-    return '<article class="p0-calendar-card" data-status="' + p0Esc(status) + '" data-kind="' + p0Esc(kind) + '">' +
+    return '<article class="p0-calendar-card" data-event-id="' + id + '" data-status="' + p0Esc(status) + '" data-kind="' + p0Esc(kind) + '">' +
       dateHtml +
       '<div class="p0-calendar-card-main">' +
         '<div class="p0-calendar-card-top">' +
-          '<h3 class="p0-calendar-card-title">' + p0Esc(item.title || ('#' + item.id)) + '</h3>' +
+          '<h3 class="p0-calendar-card-title" tabindex="-1">' + p0Esc(item.title || ('#' + item.id)) + '</h3>' +
           '<span class="p0-calendar-kind-badge" data-kind="' + p0Esc(kind) + '">' + p0Esc(p0CalendarKindLabel(item)) + '</span>' +
         '</div>' +
         '<div class="p0-calendar-meta">' +
           '<span class="p0-calendar-status" data-status="' + p0Esc(status) + '">' + p0Esc(p0CalendarStatusLabel(status)) + '</span>' +
-          (status === 'pending' && kind === 'race' && item.auto_start
-            ? '<span class="p0-calendar-auto-badge">' + p0Esc(p0T('Авто')) + '</span>' : '') +
           metaParts.map(function (part) { return '<span class="p0-calendar-meta-item">' + p0Esc(part) + '</span>'; }).join('') +
         '</div>' +
         description + errorHtml +
@@ -2138,35 +2438,73 @@
     var past = events.filter(function (item) {
       return String((item && item.status) || 'pending') !== 'pending';
     }).sort(function (a, b) { return p0CalendarSortMs(b) - p0CalendarSortMs(a); });
-    var html = '<div class="p0-calendar-section">' +
-      '<h3 class="p0-calendar-section-title">' + p0Esc(p0T('Ближайшие')) + '</h3>';
-    if (pending.length) {
-      html += '<div class="p0-calendar-cards">' + pending.map(p0RenderCalendarCard).join('') + '</div>';
-    } else {
-      html += '<div class="p0-calendar-empty">' +
-        '<svg class="icon p0-calendar-empty-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>' +
-        '<p>' + p0Esc(p0T('Пока ничего не запланировано. Создайте заезд, свободную езду или своё событие.')) + '</p></div>';
+    var active = document.activeElement;
+    var focusAction = '';
+    var focusId = '';
+    if (active && root.contains(active) && active.closest) {
+      var focused = active.closest('[data-p0-action]');
+      if (focused) {
+        focusAction = focused.getAttribute('data-p0-action') || '';
+        focusId = focused.getAttribute('data-id') || '';
+      }
     }
-    html += '</div>';
-    if (past.length) {
-      html += '<div class="p0-calendar-section p0-calendar-section--past">' +
-        '<h3 class="p0-calendar-section-title">' + p0Esc(p0T('Прошедшие')) + '</h3>' +
-        '<div class="p0-calendar-cards">' + past.map(p0RenderCalendarCard).join('') + '</div></div>';
+    var html = '';
+    if (state.calendarError) {
+      html += '<div class="p0-calendar-error p0-calendar-error-state" role="alert">' +
+        '<span>' + p0Esc(p0T('Не удалось загрузить календарь')) + '</span> ' +
+        '<button type="button" class="btn btn-sm" data-p0-action="calendar-retry">' + p0Esc(p0T('Повторить')) + '</button></div>';
+    }
+    if (!state.calendarError || pending.length || past.length) {
+      html += '<div class="p0-calendar-section">' +
+        '<h3 class="p0-calendar-section-title">' + p0Esc(p0T('Ближайшие')) + '</h3>';
+      if (pending.length) {
+        html += '<div class="p0-calendar-cards">' + pending.map(p0RenderCalendarCard).join('') + '</div>';
+      } else if (!state.calendarError) {
+        html += '<div class="p0-calendar-empty">' +
+          '<svg class="icon p0-calendar-empty-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>' +
+          '<p>' + p0Esc(p0T('Пока ничего не запланировано. Создайте заезд, свободную езду или своё событие.')) + '</p></div>';
+      }
+      html += '</div>';
+      if (past.length) {
+        html += '<div class="p0-calendar-section p0-calendar-section--past">' +
+          '<h3 class="p0-calendar-section-title">' + p0Esc(p0T('Прошедшие')) + '</h3>' +
+          '<div class="p0-calendar-cards">' + past.map(p0RenderCalendarCard).join('') + '</div></div>';
+      }
     }
     root.innerHTML = html;
+    var newId = calendarFocusId;
+    calendarFocusId = '';
+    if (newId) {
+      var newCard = Array.from(root.querySelectorAll('.p0-calendar-card'))
+        .find(function (card) { return card.getAttribute('data-event-id') === newId; });
+      if (newCard) {
+        var newTitle = newCard.querySelector('.p0-calendar-card-title');
+        if (newTitle) { newTitle.focus(); return; }
+      }
+    }
+    if (focusAction) {
+      var restored = Array.from(root.querySelectorAll('[data-p0-action="' + focusAction + '"]'))
+        .find(function (btn) { return btn.getAttribute('data-id') === focusId; });
+      if (restored) { restored.focus(); return; }
+      var fallback = root.querySelector('.p0-calendar-card-title') || $('p0-calendar-refresh') || root;
+      if (fallback && fallback.focus) fallback.focus();
+    }
   }
 
   function p0LoadCalendar() {
     return p0Api('/api/p0/calendar').then(function (data) {
       state.calendar = p0Array(data, ['events']);
+      state.calendarError = false;
       p0RenderCalendar(state.calendar);
       p0SetNote('p0-calendar-note', '', '');
     }).catch(function (err) {
-      state.calendar = [];
+      state.calendarError = true;
       p0RenderCalendar(state.calendar);
       p0Fail('p0-calendar-note', err, 'Календарь');
     });
   }
+
+  var calendarFocusId = '';
 
   function p0CreateCalendarEvent(form) {
     if (!p0Can('operator')) return;
@@ -2194,54 +2532,53 @@
       auto_start: !!(kind === 'race' && autoStartEl && autoStartEl.checked),
       config_id: kind === 'race' ? configId : null
     };
-    if (!payload.title) { p0SetNote('p0-calendar-note', p0T('Укажите название события'), 'warn'); return; }
-    if (kind === 'race' && !configId) { p0SetNote('p0-calendar-note', p0T('Выберите конфиг заезда'), 'warn'); return; }
-    if (!payload.starts_at) { p0SetNote('p0-calendar-note', p0T('Укажите дату и время события'), 'warn'); return; }
+    p0CalendarClearErrors();
+    p0SetNote('p0-calendar-note', '', '');
+    if (!payload.title) { p0CalendarFieldError(titleEl, p0T('Укажите название события')); return; }
+    if (kind === 'race' && !configId) { p0CalendarFieldError(preset, p0T('Выберите конфиг заезда')); return; }
+    if (!payload.starts_at) { p0CalendarFieldError(starts, p0T('Укажите дату и время события')); return; }
     if (endsValid && startsValid && endsDate.getTime() <= startsDate.getTime()) {
-      p0SetNote('p0-calendar-note', p0T('Окончание должно быть позже начала'), 'warn');
+      p0CalendarFieldError(ends, p0T('Окончание должно быть позже начала'));
       return;
     }
     var submit = form ? form.querySelector('button[type="submit"]') : null;
     p0Busy(submit, function () {
-      return p0Api('/api/p0/calendar', p0JsonBody(payload)).then(function () {
+      return p0Api('/api/p0/calendar', p0JsonBody(payload)).then(function (data) {
         if (form) form.reset();
         if (ends) ends.value = '';
         if (autoStartEl) autoStartEl.checked = false;
         var announce = $('p0-calendar-announce');
         if (announce) announce.value = '10';
         p0CalendarKindChanged();
+        p0CalendarClearErrors();
+        calendarFocusId = data && data.event && data.event.id !== undefined ? String(data.event.id) : '';
         p0SetNote('p0-calendar-note', p0T('Событие добавлено в календарь.'), 'ok');
         p0Toast(p0T('Событие добавлено в календарь.'), 'success');
+        if (p0CalendarIsMobile()) {
+          var formCard = $('p0-calendar-form-card');
+          var toggle = $('p0-calendar-form-toggle');
+          if (formCard) formCard.dataset.collapsed = '1';
+          if (toggle) toggle.setAttribute('aria-expanded', 'false');
+          var list = $('p0-calendar-list');
+          if (list && list.scrollIntoView) list.scrollIntoView({ block: 'nearest' });
+        }
         return p0LoadCalendar();
       }).catch(function (err) { p0Fail('p0-calendar-note', err, 'Создание события', true); });
     });
   }
 
   function p0CalendarAction(action, id, button) {
-    var labels = { run: 'запустить сейчас', cancel: 'отменить', delete: 'удалить', finish: 'завершить' };
     if (action === 'delete' && (!state.roleKnown || state.role !== 'admin')) return;
     if (action !== 'delete' && !p0Can('operator')) return;
+    var labels = { run: 'запустить сейчас', cancel: 'отменить', delete: 'удалить', finish: 'завершить' };
     var item = state.calendar.find(function (row) { return String(row.id) === String(id); });
     var kind = p0CalendarEventKind(item);
     var name = item && item.title ? item.title : ('#' + id);
-    var verb = p0T(labels[action] || action);
-    var confirmOptions = action === 'finish'
-      ? {
-          title: p0T('Завершить событие?'),
-          text: p0PresetT('Событие «{name}» будет отмечено завершённым.', { name: name }),
-          okLabel: p0T('Завершить')
-        }
-      : {
-          title: p0PresetT('Подтвердить: {v}', { v: verb }),
-          text: p0PresetT('Событие «{name}» будет {v}.', { name: name, v: verb }),
-          okLabel: verb
-        };
-    p0Confirm(confirmOptions).then(function (ok) {
-      if (!ok) return;
-      var path = '/api/p0/calendar/' + encodeURIComponent(id);
-      var options;
-      if (action === 'delete') options = { method: 'DELETE' };
-      else { path += '/' + action; options = p0JsonBody({}); }
+    var path = '/api/p0/calendar/' + encodeURIComponent(id);
+    var options;
+    if (action === 'delete') options = { method: 'DELETE' };
+    else { path += '/' + action; options = p0JsonBody({}); }
+    var execute = function () {
       return p0Busy(button, function () {
         return p0Api(path, options).then(function () {
           var note = action === 'delete' ? 'Событие удалено.'
@@ -2253,6 +2590,40 @@
           return p0LoadCalendar();
         }).catch(function (err) { p0Fail('p0-calendar-note', err, 'Календарь', true); });
       });
+    };
+    if (action === 'cancel') {
+      p0Confirm({
+        title: p0T('Отменить событие?'),
+        text: p0PresetT('Отменить событие «{name}»?', { name: name }),
+        okLabel: p0T('Отменить'),
+        tone: 'primary'
+      }).then(function (ok) { if (ok) execute(); });
+      return;
+    }
+    if (action === 'delete') {
+      p0Confirm({
+        title: p0T('Удалить событие?'),
+        text: p0PresetT('Событие «{name}» будет удалено.', { name: name }),
+        okLabel: p0T('Удалить'),
+        tone: 'danger'
+      }).then(function (ok) { if (ok) execute(); });
+      return;
+    }
+    var confirmOptions = action === 'finish'
+      ? {
+          title: p0T('Завершить событие?'),
+          text: p0PresetT('Событие «{name}» будет отмечено завершённым.', { name: name }),
+          okLabel: p0T('Завершить'),
+          tone: 'primary'
+        }
+      : {
+          title: p0T('Запустить событие?'),
+          text: p0PresetT('Запустить событие «{name}» сейчас?', { name: name }),
+          okLabel: p0T('Запустить'),
+          tone: 'primary'
+        };
+    p0Confirm(confirmOptions).then(function (ok) {
+      if (ok) execute();
     });
   }
 
@@ -3810,9 +4181,18 @@
       var ok = $('p0-confirm-ok');
       var cancel = $('p0-confirm-cancel');
       if (confirmResolver) { var previous = confirmResolver; confirmResolver = null; previous(false); }
-      if (title) title.textContent = (options && options.title) || 'Подтверждение';
-      if (text) text.textContent = (options && options.text) || '';
-      if (ok) ok.textContent = (options && options.okLabel) || 'Подтвердить';
+      options = options || {};
+      if (title) title.textContent = options.title || p0T('Подтверждение');
+      if (text) text.textContent = options.text || '';
+      var danger = options.tone === 'danger';
+      if (ok) {
+        ok.textContent = options.okLabel || p0T('Подтвердить');
+        ok.className = 'btn btn-sm ' + (danger ? 'btn-danger-ghost' : 'btn-primary');
+      }
+      var card = modal.querySelector('.modal-card');
+      if (card) {
+        card.setAttribute('role', danger ? 'alertdialog' : 'dialog');
+      }
       if (modal.style.display !== 'flex') confirmReturnFocus = document.activeElement;
       modal.style.display = 'flex';
       p0InertBackground(modal);
@@ -3821,6 +4201,105 @@
       else if (ok) ok.focus();
       confirmResolver = resolve;
     });
+  }
+
+  var promptResolver = null;
+  var promptReturnFocus = null;
+  var promptOptions = null;
+  function p0Prompt(options) {
+    return new Promise(function (resolve) {
+      var modal = $('p0PromptModal');
+      if (!modal) {
+        var fallback = window.prompt((options && options.title) || '', (options && options.value) || '');
+        resolve(fallback === null ? null : fallback);
+        return;
+      }
+      if (promptResolver) { var previous = promptResolver; promptResolver = null; previous(null); }
+      options = options || {};
+      promptOptions = options;
+      var title = $('p0-prompt-title');
+      var text = $('p0-prompt-text');
+      var label = $('p0-prompt-label');
+      var input = $('p0-prompt-input');
+      var error = $('p0-prompt-error');
+      var ok = $('p0-prompt-ok');
+      var cancel = $('p0-prompt-cancel');
+      var tools = $('p0-prompt-password-tools');
+      var reveal = $('p0-prompt-reveal');
+      var isPassword = options.inputType === 'password';
+      if (title) title.textContent = options.title || p0T('Ввод');
+      if (text) {
+        text.textContent = options.text || '';
+        text.hidden = !options.text;
+      }
+      if (label) label.textContent = options.label || p0T('Значение');
+      if (input) {
+        input.type = isPassword ? 'password' : 'text';
+        input.value = options.value !== undefined && options.value !== null ? String(options.value) : '';
+        input.placeholder = options.placeholder || '';
+        input.setAttribute('aria-label', options.label || p0T('Значение'));
+        input.removeAttribute('aria-invalid');
+        if (options.maxLength > 0) input.maxLength = options.maxLength; else input.removeAttribute('maxlength');
+      }
+      if (error) { error.textContent = ''; error.hidden = true; }
+      if (ok) {
+        ok.textContent = options.okLabel || p0T('Подтвердить');
+        ok.className = 'btn btn-sm ' + (options.tone === 'danger' ? 'btn-danger-ghost' : 'btn-primary');
+      }
+      if (tools) tools.hidden = !isPassword;
+      if (reveal) {
+        reveal.textContent = p0T('Показать пароль');
+        reveal.setAttribute('aria-pressed', 'false');
+      }
+      promptReturnFocus = document.activeElement;
+      modal.style.display = 'flex';
+      p0InertBackground(modal);
+      promptResolver = resolve;
+      if (input) {
+        input.focus();
+        if (input.select) input.select();
+      } else if (cancel) cancel.focus();
+    });
+  }
+
+  function p0ClosePrompt(result) {
+    var modal = $('p0PromptModal');
+    var input = $('p0-prompt-input');
+    var error = $('p0-prompt-error');
+    if (result === true) {
+      var value = input ? input.value : '';
+      var options = promptOptions || {};
+      if (options.trim !== false) value = value.trim();
+      var message = '';
+      if (options.required !== false && !value && !(options.allowEmptyZero && value === '0')) {
+        message = options.errorMessage || p0T('Укажите значение');
+      } else if (options.minLength && value.length < options.minLength) {
+        message = options.minLengthMessage || p0T('Слишком короткое значение');
+      } else if (typeof options.validate === 'function') {
+        message = options.validate(value) || '';
+      }
+      if (message) {
+        if (error) { error.textContent = message; error.hidden = false; }
+        if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
+        return;
+      }
+      result = value;
+    } else {
+      result = null;
+    }
+    if (modal) modal.style.display = 'none';
+    if (input) {
+      input.type = 'text';
+      input.removeAttribute('aria-invalid');
+    }
+    p0RestoreBackground();
+    var returnTo = promptReturnFocus;
+    promptReturnFocus = null;
+    promptOptions = null;
+    if (returnTo && document.contains(returnTo) && typeof returnTo.focus === 'function') returnTo.focus();
+    var resolver = promptResolver;
+    promptResolver = null;
+    if (resolver) resolver(result);
   }
 
   function p0CloseConfirm(result) {
@@ -4063,14 +4542,36 @@
       if (action === 'role') body.role = control.value;
       if (action === 'enabled') body.enabled = !user.enabled;
       if (action === 'password') {
-        var password = window.prompt(p0T('Новый пароль (не менее 8 символов):'));
-        if (password === null) return;
-        body.password = password;
+        p0Prompt({
+          title: p0T('Сменить пароль'),
+          label: p0T('Новый пароль (не менее 8 символов):'),
+          inputType: 'password',
+          minLength: 8,
+          okLabel: p0T('Сохранить'),
+          minLengthMessage: p0T('Пароль должен содержать не менее 8 символов.')
+        }).then(function (password) {
+          if (password === null) return;
+          p0Busy(control, function () {
+            return p0MutateUser('/api/p0/users/' + encodeURIComponent(user.username), p0JsonBody({ password: password }));
+          });
+        });
+        return;
       }
       if (action === 'delete') {
-        if (!window.confirm(p0T('Удалить пользователя?') + ' ' + user.username)) return;
-        options = { method: 'DELETE' };
-      } else { options = p0JsonBody(body); options.method = 'PATCH'; }
+        p0Confirm({
+          title: p0T('Удалить пользователя?'),
+          text: p0T('Удалить пользователя?') + ' ' + user.username,
+          okLabel: p0T('Удалить'),
+          tone: 'danger'
+        }).then(function (ok) {
+          if (!ok) return;
+          p0Busy(control, function () {
+            return p0MutateUser('/api/p0/users/' + encodeURIComponent(user.username), { method: 'DELETE' });
+          });
+        });
+        return;
+      }
+      options = p0JsonBody(body); options.method = 'PATCH';
       p0Busy(control, function () { return p0MutateUser('/api/p0/users/' + encodeURIComponent(user.username), options); });
     }
     if (usersList) { usersList.addEventListener('click', userAction); usersList.addEventListener('change', userAction); }
@@ -4381,17 +4882,63 @@
       });
     }
 
+    var promptModal = $('p0PromptModal');
+    if (promptModal) {
+      var promptCancel = $('p0-prompt-cancel');
+      var promptOk = $('p0-prompt-ok');
+      var promptInput = $('p0-prompt-input');
+      var promptReveal = $('p0-prompt-reveal');
+      if (promptCancel) promptCancel.addEventListener('click', function () { p0ClosePrompt(false); });
+      if (promptOk) promptOk.addEventListener('click', function () { p0ClosePrompt(true); });
+      if (promptInput) promptInput.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); p0ClosePrompt(true); }
+      });
+      if (promptReveal) promptReveal.addEventListener('click', function () {
+        var input = $('p0-prompt-input');
+        if (!input) return;
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        this.textContent = show ? p0T('Скрыть пароль') : p0T('Показать пароль');
+        this.setAttribute('aria-pressed', show ? 'true' : 'false');
+        input.focus();
+      });
+      promptModal.addEventListener('click', function (event) {
+        if (event.target === promptModal) p0ClosePrompt(false);
+      });
+      promptModal.addEventListener('keydown', function (event) {
+        if (event.key !== 'Tab') return;
+        var focusables = p0Focusable(promptModal);
+        if (!focusables.length) return;
+        var first = focusables[0], last = focusables[focusables.length - 1];
+        if (!promptModal.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+        else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      });
+    }
+
     var presetSave = $('race-preset-save');
     if (presetSave) presetSave.addEventListener('click', function () { p0SaveRacePreset(presetSave); });
     var presetNameInput = $('race-preset-name-input');
-    if (presetNameInput) presetNameInput.addEventListener('keydown', function (event) {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      p0SaveRacePreset(presetSave);
-    });
+    if (presetNameInput) {
+      presetNameInput.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        p0SaveRacePreset(presetSave);
+      });
+      presetNameInput.addEventListener('input', function () {
+        presetNameInput.removeAttribute('aria-invalid');
+        var err = $('race-preset-name-error');
+        if (err) { err.textContent = ''; err.hidden = true; }
+      });
+    }
 
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
+      var promptEl = $('p0PromptModal');
+      if (promptEl && getComputedStyle(promptEl).display !== 'none') {
+        p0ClosePrompt(false);
+        return;
+      }
       var confirmEl = $('p0ConfirmModal');
       if (confirmEl && getComputedStyle(confirmEl).display !== 'none') {
         p0CloseConfirm(false);
@@ -4465,6 +5012,10 @@
         p0DeleteSchedule(el.getAttribute('data-id'), el);
       } else if (action === 'mods-retry') {
         p0LoadMods();
+      } else if (action === 'presets-retry') {
+        p0LoadRacePresets();
+      } else if (action === 'calendar-retry') {
+        p0LoadCalendar();
       } else if (action === 'save-role') {
         p0SaveRole(el.getAttribute('data-user'), el);
       } else if (action === 'module-toggle') {
@@ -4626,6 +5177,7 @@
 
   function p0OnShowCalendar() {
     p0CalendarKindChanged();
+    p0CalendarApplyResponsive();
     return p0LoadRacePresets().then(p0LoadCalendar);
   }
 
@@ -4635,8 +5187,11 @@
     p0MobileLabels();
     p0BindEvents();
     p0CalendarKindChanged();
+    window.addEventListener('resize', p0CalendarApplyResponsive);
     $('mods-update-check').addEventListener('click', p0CheckModUpdates);
     p0UpdateBadgeState(modsUpdate.state);
+    p0ApplyReadOnlySurfaces();
+    p0CalendarApplyResponsive();
     p0NotifyInit();
     p0LiveInit();
     p0ApplyRoleGating();
@@ -4661,6 +5216,8 @@
     setNote: p0SetNote,
     busy: p0Busy,
     jsonBody: p0JsonBody,
+    confirm: p0Confirm,
+    prompt: p0Prompt,
     _state: state
   };
 
@@ -4672,6 +5229,7 @@
     p0RenderIncidents();
     p0RenderTimeline();
     p0RenderRacePresets();
+    p0CalendarKindChanged();
     p0RenderCalendar(state.calendar);
     if (state.leaderboard) p0RenderLeaderboard(state.leaderboard);
     if (state.audit) p0RenderAudit(state.audit);

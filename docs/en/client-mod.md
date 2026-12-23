@@ -23,7 +23,11 @@ The format chip, the ready-check window and the reset counter live in it too. Th
 
 The HUD is added through the game HUD app menu in the Gameplay category. At the race start the mod adds it to the player's current layout if the app is not there yet.
 
-`/ke` opens the HUD settings: leaderboard, boost, music, intro/result panels, compact mode, 80/100/120% scale and RU/EN. Settings persist locally. `/ke compact`, `/ke reset` and `/ke en|ru` are shortcuts. The HUD language is English by default; server `ke_language=ru` switches it to Russian, and a local HUD choice overrides only the HUD.
+`/ke` opens the HUD settings: leaderboard, boost, music, intro/result panels, compact mode, 100/120% scale, 85–100% opacity and RU/EN (plus the abilities panel position). Settings persist locally; saved 80% and opacity below 85% are raised to 100% and 85% on load. `/ke compact`, `/ke reset` and `/ke en|ru` are shortcuts. The HUD language is English by default; server `ke_language=ru` switches it to Russian, and a local HUD choice overrides only the HUD.
+
+The HUD is flat, without blur/glass or decorative glows: a dense black backing, a 0.7rem minimum text size, a 0.84rem table with rows from 30px. In compact mode the panel hugs its content instead of leaving an empty rectangle. The 120% scale compensates the root inside the HUD slot, hides the Dist./Pen. columns and the track chip, and caps the height of `/ke` and the overlays. Every teleported panel uses the same monospace font.
+
+The race config, map and duel pickers are mutually exclusive (opening one closes the others), show loading/empty/error states and support arrow keys/Home/End with a roving tabindex. Only local dialogs opened by the player (settings, pickers, duel waiting) and the results in `finished`/`idle` take and return focus; server-owned ready-check, votes and the duel invite never take focus, and neither do results shown while `racing`. Results pause auto-hide on hover/focus, have a separate close button and can be reopened with the "Results" button in the header.
 
 ## Time
 
@@ -109,7 +113,7 @@ By default boost is bound to `T`. It is a separate `keyboard_kunetska.diff` and 
 
 In the waiting state or after the finish the HUD has a "Propose race" button. It opens a picker with race configs: all built-in and user configs from `runtime/race_configs.json` plus a "Random race" option. The HUD requests the list via `ke_proposal_configs_request()` (`ke_proposal_configs_req`), the server answers with `ke_proposal_configs`, and the HUD receives `KunetskaProposalConfigs`; after a choice it sends `ke_propose_race|id` (empty or `random` means a random built-in config), and every player gets a voting window with the author's name, config name, rule/pool summary, a timer and counters.
 
-The server sends `ke_race_proposal` as `show|author|seconds|yes|no|format|config_id|name|name_en|summary|summary_en`; old short payloads and an unknown format are hidden. The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
+The server sends `ke_race_proposal` as `show|author|seconds|yes|no|format|config_id|name|name_en|summary|summary_en`; old short payloads and an unknown format are hidden. The "Yes" and "No" buttons send `ke_vote_race` and stay enabled after the first click: the selected answer is highlighted and marked `aria-pressed`, and the vote can be changed until the window closes (a new proposal resets the choice). The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
 
 ## Map change vote
 

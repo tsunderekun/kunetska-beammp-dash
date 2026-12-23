@@ -147,7 +147,7 @@
       }
       const gap = timeGapMinutes(currentInGameTime, val);
       if (gap > 60) {
-        const ok = confirm(`Перевести время с ${currentInGameTime} на ${val}? Скачок ${gap} мин.`);
+        const ok = await uiConfirm(`Перевести время с ${currentInGameTime} на ${val}? Скачок ${gap} мин.`, { title: 'Сменить время', okLabel: 'Применить', tone: 'primary' });
         if (!ok) return false;
       }
       toast(`Установка времени: ${val}...`, 'info');
@@ -469,7 +469,7 @@
         return toast('Идёт отсчёт перезапуска. Дождитесь его или отмените в баннере.', 'warning');
       }
       const players = currentServerStale ? 'Число игроков неизвестно.' : `Игроков на сервере: ${currentServerPlayers}.`;
-      if (!confirm(`Установить карту "${formatMapName(mapPath)}"?\n${players}${restart ? '\nЗапустится отсчёт 30 секунд; перезапуск можно отменить в панели.' : ''}`)) return;
+      if (!(await uiConfirm(`Установить карту "${formatMapName(mapPath)}"?\n${players}${restart ? '\nЗапустится отсчёт 30 секунд; перезапуск можно отменить в панели.' : ''}`, { title: 'Сменить карту', okLabel: 'Применить', tone: 'primary' }))) return;
 
       toast('Применение новой карты...', 'info');
       try {

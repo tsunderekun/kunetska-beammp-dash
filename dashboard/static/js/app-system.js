@@ -66,7 +66,7 @@
     }
 
     async function resetTelemetryStats(btn) {
-      if (!confirm('Сбросить статистику и номинации за текущую сессию?')) return;
+      if (!(await uiConfirm('Сбросить статистику и номинации за текущую сессию?', { title: 'Сброс статистики', okLabel: 'Сбросить', tone: 'danger' }))) return;
       return withBusy(btn, async () => {
         try {
           await api('/api/telemetry/action', {

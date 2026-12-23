@@ -191,21 +191,35 @@
     }
 
     function chatClock() {
-      return new Date().toLocaleTimeString('ru-RU', {
-        hour: '2-digit', minute: '2-digit', second: '2-digit'
-      });
+      const lang = document.documentElement.lang || 'ru';
+      const locale = lang === 'ru' ? 'ru-RU' : lang;
+      try {
+        return new Date().toLocaleTimeString(locale, {
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+      } catch (e) {
+        return new Date().toLocaleTimeString(undefined, {
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+      }
     }
 
     function updateChatWidgetUi() {
       const panel = document.getElementById('chatWidgetPanel');
       const fab = document.getElementById('chatFab');
+      const mobileBtn = document.getElementById('mobileQuicknavChat');
       if (panel) panel.hidden = !chatWidgetOpen;
+      document.body.classList.toggle('chat-open', chatWidgetOpen);
       if (fab) {
         fab.classList.toggle('is-open', chatWidgetOpen);
         fab.setAttribute('aria-expanded', chatWidgetOpen ? 'true' : 'false');
         const label = chatWidgetOpen ? 'Свернуть игровой чат' : 'Открыть игровой чат';
         fab.setAttribute('aria-label', label);
         fab.title = chatWidgetOpen ? 'Свернуть чат' : 'Игровой чат';
+      }
+      if (mobileBtn) {
+        mobileBtn.classList.toggle('active', chatWidgetOpen);
+        mobileBtn.setAttribute('aria-expanded', chatWidgetOpen ? 'true' : 'false');
       }
     }
 
@@ -226,8 +240,11 @@
       chatWidgetOpen = false;
       updateChatWidgetUi();
       if (focusInside) {
+        const mobileBtn = document.getElementById('mobileQuicknavChat');
         const fab = document.getElementById('chatFab');
-        if (fab) fab.focus();
+        const isMobile = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+        const target = isMobile && mobileBtn ? mobileBtn : (fab || mobileBtn);
+        if (target) target.focus();
       }
     }
 
@@ -623,7 +640,11 @@
         const status = await api('/api/status');
         if (Number.isFinite(Number(status.players))) count = String(status.players);
       } catch (_) {}
-      return confirm(`${message}\n\nСервер перезапустится после 30-секундного отсчёта, игроки отключатся. Отменить можно в панели. Сейчас игроков: ${count}.`);
+      return uiConfirm(`${message}\n\nСервер перезапустится после 30-секундного отсчёта, игроки отключатся. Отменить можно в панели. Сейчас игроков: ${count}.`, {
+        title: 'Перезапуск сервера',
+        okLabel: 'Перезапустить',
+        tone: 'primary'
+      });
     }
 
     // Destructive confirmations use a real dialog so Cancel can hold focus.

@@ -289,9 +289,10 @@ class HudBeamNgPaletteTests(unittest.TestCase):
     def test_root_opacity_scales_the_black_surface(self):
         block = self._block('.kl-root')
         self.assertIn(
-            'background: rgb(0 0 0 / calc(0.78 * var(--kl-hud-opacity, 1)));',
+            'background: rgb(0 0 0 / calc(0.85 * var(--kl-hud-opacity, 1)));',
             block)
         self.assertIn('color: #f0f0f0;', block)
+        self.assertNotIn('backdrop-filter', block)
 
     def test_hud_js_fallback_colours_match_the_theme(self):
         self.assertIn("const rouletteColor = ref('#ff6600')", self.script)

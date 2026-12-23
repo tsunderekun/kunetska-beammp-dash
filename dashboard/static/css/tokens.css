@@ -178,7 +178,7 @@
 
   /* Mono tokens for clocks, IDs, counters, log lines, telemetry */
   --rc-font-mono-size: var(--rc-fs-13);
-  --rc-font-mono-size-sm: 11px;
+  --rc-font-mono-size-sm: 12px;
   --rc-font-mono-size-lg: var(--rc-fs-17);
   --rc-font-mono-lh: 1.45;
   --rc-font-mono-tracking: 0.02em;
@@ -3040,4 +3040,12 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   :where(.sticky-save-bar) > :where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger-ghost) {
     flex: 1 1 auto;
   }
+}
+
+/* Role aliases: within each theme the ok/danger badge roles follow the
+   palette's own success/danger tokens, so Graphite and every full theme keep
+   one green and one red instead of two drifting pairs. Palettes are untouched. */
+html[data-theme] {
+  --rc-ok: var(--success);
+  --rc-danger: var(--danger);
 }

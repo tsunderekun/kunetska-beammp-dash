@@ -11,7 +11,8 @@ const boostCharges = ref(0)
 const boostMax = ref(3)
 const boostProgress = ref(0)
 const boostLevel = ref(0)
-const boostBarPct = computed(() => `${Math.round(Math.max(0, Math.min(1, boostProgress.value)) * 100)}%`)
+// 0..1 scale factor; the bar animates with transform: scaleX() instead of width.
+const boostBarPct = computed(() => Math.max(0, Math.min(1, boostProgress.value)))
 
 let recoverTimer = null
 

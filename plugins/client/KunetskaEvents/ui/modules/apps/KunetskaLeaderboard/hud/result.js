@@ -1,3 +1,5 @@
+import { computed, ref } from 'vue'
+
 export function createResult(state, effects, lobby) {
   const { phase, resultVisible } = state
   const { hideMystery, mysteryVisible } = effects
@@ -6,7 +8,9 @@ export function createResult(state, effects, lobby) {
 let resultTimer = null
 // Whether the local player's finish result is meant to stay available; set by
 // KunetskaRaceResult and cleared by keepalive/stop/prepare events.
-let resultActive = false
+const resultActive = ref(false)
+// Hover/focus on the results panel pauses the auto-hide timer.
+let resultPaused = false
 
 /* ===== Full-screen result overlay lifecycle ===== */
 // Normal reading window, final-table window and a long safety net for a race
@@ -14,6 +18,10 @@ let resultActive = false
 const RESULT_AUTOHIDE_MS = 12000
 const RESULT_FINISH_MS = 8000
 const RESULT_SAFETY_MS = 60000
+
+// The results were auto-hidden but the race result is still active: the
+// header can offer a way back to the table.
+const resultReopenVisible = computed(() => resultActive.value && !resultVisible.value)
 
 function clearResultTimer() {
   if (!resultTimer) return
@@ -23,9 +31,10 @@ function clearResultTimer() {
 
 function armResultAutoHide(ms, holdWhileRacing = false) {
   clearResultTimer()
+  if (resultPaused || !resultVisible.value) return
   resultTimer = setTimeout(() => {
     resultTimer = null
-    if (holdWhileRacing && resultActive && resultVisible.value && phase.value === 'racing') {
+    if (holdWhileRacing && resultActive.value && resultVisible.value && phase.value === 'racing') {
       // The local player finished but the race goes on: keep the standings
       // up and re-arm the safety net instead of hiding under a live race.
       armResultAutoHide(RESULT_SAFETY_MS, true)
@@ -35,8 +44,35 @@ function armResultAutoHide(ms, holdWhileRacing = false) {
   }, ms)
 }
 
+function armResultForPhase() {
+  if (phase.value === 'racing') armResultAutoHide(RESULT_SAFETY_MS, true)
+  else if (phase.value === 'finished') armResultAutoHide(RESULT_FINISH_MS, false)
+  else armResultAutoHide(RESULT_AUTOHIDE_MS, false)
+}
+
+function pauseResultAutoHide() {
+  if (!resultVisible.value) return
+  resultPaused = true
+  clearResultTimer()
+}
+
+function resumeResultAutoHide() {
+  if (!resultPaused) return
+  resultPaused = false
+  if (!resultVisible.value || !resultActive.value) return
+  armResultForPhase()
+}
+
+function reopenResult() {
+  if (!resultActive.value) return
+  resultPaused = false
+  resultVisible.value = true
+  armResultForPhase()
+}
+
 function dismissResult() {
-  resultActive = false
+  resultActive.value = false
+  resultPaused = false
   resultVisible.value = false
   clearResultTimer()
 }
@@ -45,7 +81,8 @@ function applyResult(payload) {
   if (!payload || typeof payload !== 'object') return
   const show = payload.show !== false
   resultVisible.value = show
-  resultActive = show
+  resultActive.value = show
+  resultPaused = false
   clearResultTimer()
   if (!show) {
     // ke_prepare/ke_stop send show=false; the mystery reel must not outlive
@@ -68,9 +105,11 @@ function applyResult(payload) {
 }
 
 function isResultActive() {
-  return resultActive
+  return resultActive.value
 }
 
-  return { resultTimer, resultActive, RESULT_AUTOHIDE_MS, RESULT_FINISH_MS, RESULT_SAFETY_MS,
-    clearResultTimer, armResultAutoHide, dismissResult, applyResult, isResultActive }
+  return { resultTimer, resultActive, resultReopenVisible, RESULT_AUTOHIDE_MS,
+    RESULT_FINISH_MS, RESULT_SAFETY_MS, clearResultTimer, armResultAutoHide,
+    pauseResultAutoHide, resumeResultAutoHide, reopenResult, dismissResult,
+    applyResult, isResultActive }
 }

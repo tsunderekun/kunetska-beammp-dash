@@ -18,6 +18,13 @@
         <div class="kl-head-right">
           <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
           <button
+            v-if="resultReopenVisible"
+            type="button"
+            class="kl-reopen"
+            :title="t('Показать итоги заезда', 'Show race results')"
+            @click="reopenResult"
+          >{{ t('Итоги', 'Results') }}</button>
+          <button
             type="button"
             class="kl-gear"
             :class="{ 'kl-gear-on': settingsOpen }"
@@ -150,21 +157,21 @@
       <button
         type="button"
         class="kl-propose"
-        :disabled="proposalOpen || mapVoteOpen || proposalPickerOpen"
+        :disabled="proposalOpen || mapVoteOpen || proposalPickerOpen || mapPickerOpen || duelPickerOpen"
         :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Выбрать конфиг заезда и предложить его игрокам', 'Pick a race config and propose it to players')"
         @click="openProposalPicker"
       >{{ t('Предложить заезд', 'Propose race') }}</button>
       <button
         type="button"
         class="kl-propose kl-propose-map"
-        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen"
+        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen"
         :title="mapVoteOpen ? t('Голосование за карту уже идёт', 'A map vote is already running') : (proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Сменить карту голосованием', 'Vote to change the map'))"
         @click="openMapPicker"
       >🗺 {{ t('Карта', 'Map') }}</button>
       <button
         type="button"
         class="kl-propose kl-propose-duel"
-        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || duelWaitingOpen || duelInviteOpen"
+        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen || duelWaitingOpen || duelInviteOpen"
         :aria-label="t('Дуэль 1×1', 'Duel 1×1')"
         :title="duelWaitingOpen ? t('Вызов на дуэль уже отправлен', 'A duel challenge is already pending') : t('Вызвать игрока на дуэль 1×1 в HUD', 'Challenge a player to a 1×1 duel in the HUD')"
         @click="openDuelPicker"
@@ -270,7 +277,7 @@
               <span class="kru-value kru-color-value">
                 <span
                   class="kru-swatch"
-                  :style="{ backgroundColor: rouletteColor, boxShadow: `0 0 16px ${rouletteColor}` }"
+                  :style="{ backgroundColor: rouletteColor }"
                 ></span>
                 <span>{{ rouletteColorLabel }}</span>
               </span>
@@ -301,19 +308,29 @@
   <Teleport to="body">
     <Transition name="ki-fade">
       <div v-if="hudPrefs.showOverlays && resultVisible" class="kr-overlay">
-        <div class="kr-panel" :class="`kl-zoom-${hudPrefs.scale}`">
+        <div
+          class="kr-panel"
+          :class="`kl-zoom-${hudPrefs.scale}`"
+          @mouseenter="pauseResultAutoHide"
+          @mouseleave="resumeResultAutoHide"
+          @focusin="pauseResultAutoHide"
+          @focusout="resumeResultAutoHide"
+        >
           <header class="kr-head">
             <div>
               <div class="kr-title">{{ isDerby ? t('ИТОГИ ДЕРБИ', 'DERBY RESULTS') : t('ИТОГИ ЗАЕЗДА', 'RACE RESULTS') }}</div>
               <div class="kr-sub">{{ t('Место · Пилот · Результат', 'Place · Driver · Result') }}</div>
             </div>
-            <button
-              type="button"
-              class="kr-count"
-              :title="t('Закрыть', 'Close')"
-              :aria-label="t('Закрыть результаты', 'Close results')"
-              @click="dismissResult"
-            >{{ players.length }} {{ t('пил.', 'drv.') }} · ✕</button>
+            <div class="kr-head-right">
+              <span class="kr-count">{{ players.length }} {{ t('пил.', 'drv.') }}</span>
+              <button
+                type="button"
+                class="kr-close"
+                :title="t('Закрыть', 'Close')"
+                :aria-label="t('Закрыть результаты', 'Close results')"
+                @click="dismissResult"
+              >✕</button>
+            </div>
           </header>
           <div v-if="trackName" class="kr-track" :title="trackName">{{ trackName }}</div>
 
@@ -406,7 +423,7 @@
           ></span>
         </div>
         <div class="kb-bar">
-          <span class="kb-bar-fill" :style="{ width: boostBarPct }"></span>
+          <span class="kb-bar-fill" :style="{ transform: 'scaleX(' + boostBarPct + ')' }"></span>
         </div>
         <span class="kb-meta">{{ boostCharges }}/{{ boostMax }}<template v-if="boostLevel > 0"> · LV{{ boostLevel }}</template> · T</span>
       </div>
@@ -509,16 +526,19 @@
             <button
               type="button"
               class="krp-btn krp-btn-yes"
-              :disabled="proposalVoted"
+              :class="{ 'krp-btn-on': proposalChoice === 1 }"
+              :aria-pressed="proposalChoice === 1"
               @click="voteRace(1)"
             >{{ t('Да', 'Yes') }}</button>
             <button
               type="button"
               class="krp-btn krp-btn-no"
-              :disabled="proposalVoted"
+              :class="{ 'krp-btn-on': proposalChoice === 0 }"
+              :aria-pressed="proposalChoice === 0"
               @click="voteRace(0)"
             >{{ t('Нет', 'No') }}</button>
           </div>
+          <div class="krmv-hint">{{ t('Можно передумать до конца голосования', 'You can change your vote until it closes') }}</div>
         </div>
       </div>
     </Transition>
@@ -539,20 +559,28 @@
             <span class="krp-dot"></span>
             <span class="krp-title">{{ t('КОНФИГ ЗАЕЗДА', 'RACE CONFIG') }}</span>
           </div>
+          <div v-if="proposalConfigsLoading" class="krm-loading" role="status">
+            {{ t('Загрузка конфигов…', 'Loading configs…') }}
+          </div>
           <div class="krmf-list" role="listbox" :aria-label="t('Выбор конфига заезда', 'Race config selection')">
             <button
-              v-for="item in proposalFormatOptions"
+              v-for="(item, index) in proposalFormatOptions"
               :key="item.key"
               type="button"
               class="krmf-option"
               :class="{ 'krmf-option-active': item.key === proposalPickerSelection }"
               role="option"
               :aria-selected="item.key === proposalPickerSelection"
+              :tabindex="item.key === proposalPickerSelection ? 0 : -1"
+              @keydown="proposalPickerKeydown($event, index)"
               @click="selectProposalConfig(item.key)"
             >
               <span class="krmf-option-name">{{ item.name }}</span>
               <span class="krmf-option-desc">{{ item.desc }}</span>
             </button>
+          </div>
+          <div v-if="proposalConfigsError" class="krm-empty" role="status">
+            {{ t('Список конфигов не загрузился', 'Config list did not load') }}
           </div>
           <div class="krp-actions krmf-actions">
             <button
@@ -590,14 +618,17 @@
           <div v-if="mapCurrentPath || mapCurrentName" class="krm-current">
             {{ t('Сейчас', 'Now') }}: {{ mapCurrentName || mapCurrentPath }}
           </div>
+          <div v-if="mapOptionsLoading" class="krm-loading" role="status">
+            {{ t('Загрузка карт…', 'Loading maps…') }}
+          </div>
           <div
-            v-if="mapOptions.length"
+            v-else-if="mapOptions.length"
             class="krm-list"
             role="listbox"
             :aria-label="t('Выбор карты', 'Map selection')"
           >
             <button
-              v-for="item in mapOptions"
+              v-for="(item, index) in mapOptions"
               :key="item.path"
               type="button"
               class="krm-option"
@@ -607,13 +638,15 @@
               }"
               role="option"
               :aria-selected="item.path === mapPickerSelection"
+              :tabindex="item.path === mapPickerSelection ? 0 : -1"
+              @keydown="mapPickerKeydown($event, index)"
               @click="selectMapOption(item.path)"
             >
               <span class="krm-option-name">{{ item.name || item.path }}</span>
               <span class="krm-option-meta">{{ mapOptionMeta(item) }}</span>
             </button>
           </div>
-          <div v-if="!mapOptions.length" class="krm-empty">{{ t('Список карт недоступен', 'Map list is unavailable') }}</div>
+          <div v-else class="krm-empty">{{ t('Список карт недоступен', 'Map list is unavailable') }}</div>
           <div class="krp-actions krm-actions">
             <button
               type="button"
@@ -704,20 +737,28 @@
           <div class="kduel-sub">
             {{ t('Короткая прямая трасса, одинаковые машины и старт с отсчётом. Выбери соперника:', 'A short straight track, same cars and a countdown start. Pick a rival:') }}
           </div>
+          <div v-if="duelPlayersLoading" class="krm-loading" role="status">
+            {{ t('Ищем игроков…', 'Looking for players…') }}
+          </div>
+          <div v-else-if="duelPlayersError" class="krm-empty" role="status">
+            {{ t('Не удалось получить список игроков', 'Could not load the player list') }}
+          </div>
           <div
-            v-if="duelPlayers.length"
+            v-else-if="duelPlayers.length"
             class="kduel-list"
             role="listbox"
             :aria-label="t('Онлайн-игроки', 'Online players')"
           >
             <button
-              v-for="item in duelPlayers"
+              v-for="(item, index) in duelPlayers"
               :key="item.pid"
               type="button"
               class="krm-option kduel-option"
               :class="{ 'krm-option-active': item.pid === duelPickerSelection }"
               role="option"
               :aria-selected="item.pid === duelPickerSelection"
+              :tabindex="(duelPickerSelection === item.pid || (duelPickerSelection === null && index === 0)) ? 0 : -1"
+              @keydown="duelPickerKeydown($event, index)"
               @click="selectDuelPlayer(item.pid)"
             >
               <span class="krm-option-name">{{ item.name }}</span>
@@ -831,7 +872,7 @@
             <span class="krc-unit">{{ t('сек', 'sec') }}</span>
           </div>
           <div class="krc-count">{{ t('Готовы', 'Ready') }} <strong>{{ readyCount }}/{{ readyTotal }}</strong></div>
-          <div class="krc-bar"><span class="krc-bar-fill" :style="{ width: readyBarPct }"></span></div>
+          <div class="krc-bar"><span class="krc-bar-fill" :style="{ transform: 'scaleX(' + readyBarPct + ')' }"></span></div>
           <div class="krc-actions">
             <button
               type="button"
@@ -878,77 +919,22 @@
             >✕</button>
           </header>
 
-          <div class="kst-row">
-            <span class="kst-label">{{ t('Лидерборд', 'Leaderboard') }}</span>
+          <div v-for="row in toggleRows" :key="row.key" class="kst-row">
+            <span class="kst-label">{{ row.label }}</span>
             <button
               type="button"
               class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs.showLeaderboard }"
-              :aria-pressed="hudPrefs.showLeaderboard"
-              @click="setToggle('showLeaderboard')"
-            >{{ hudPrefs.showLeaderboard ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
-          </div>
-
-          <div class="kst-row">
-            <span class="kst-label">{{ t('Буст', 'Boost') }}</span>
-            <button
-              type="button"
-              class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs.showBoost }"
-              :aria-pressed="hudPrefs.showBoost"
-              @click="setToggle('showBoost')"
-            >{{ hudPrefs.showBoost ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
-          </div>
-
-          <div class="kst-row">
-            <span class="kst-label">{{ t('Музыка', 'Music') }}</span>
-            <button
-              type="button"
-              class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs.showMusic }"
-              :aria-pressed="hudPrefs.showMusic"
-              @click="setToggle('showMusic')"
-            >{{ hudPrefs.showMusic ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
-          </div>
-
-          <div class="kst-row">
-            <span class="kst-label">{{ t('Интро и результаты', 'Intro & results') }}</span>
-            <button
-              type="button"
-              class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs.showOverlays }"
-              :aria-pressed="hudPrefs.showOverlays"
-              @click="setToggle('showOverlays')"
-            >{{ hudPrefs.showOverlays ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
-          </div>
-
-          <div class="kst-row">
-            <span class="kst-label">{{ t('Компактный режим', 'Compact mode') }}</span>
-            <button
-              type="button"
-              class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs.compact }"
-              :aria-pressed="hudPrefs.compact"
-              @click="setToggle('compact')"
-            >{{ hudPrefs.compact ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
-          </div>
-
-          <div class="kst-row">
-            <span class="kst-label">{{ t('Маркеры BeamNG', 'BeamNG markers') }}</span>
-            <button
-              type="button"
-              class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs.nativeMarkers }"
-              :aria-pressed="hudPrefs.nativeMarkers"
-              @click="setToggle('nativeMarkers')"
-            >{{ hudPrefs.nativeMarkers ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+              :class="{ 'kst-toggle-on': hudPrefs[row.key] }"
+              :aria-pressed="hudPrefs[row.key]"
+              @click="setToggle(row.key)"
+            >{{ hudPrefs[row.key] ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
           </div>
 
           <div class="kst-group">
             <span class="kst-label">{{ t('Масштаб', 'Scale') }}</span>
             <div class="kst-seg">
               <button
-                v-for="value in [80, 100, 120]"
+                v-for="value in [100, 120]"
                 :key="value"
                 type="button"
                 class="kst-seg-btn"
@@ -965,7 +951,7 @@
               <input
                 class="kst-range"
                 type="range"
-                min="50"
+                min="85"
                 max="100"
                 step="5"
                 :value="opacityPercent"
@@ -1046,7 +1032,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useEvents } from '@/services/events'
 import { useBridge } from '@/bridge'
 import { createCore } from './hud/core.js'
@@ -1113,12 +1099,15 @@ const { ringLap, ringTotal, ringBestLap, ringFinished, ringPanelVisible, ringTim
   fmtLapTime, hideRing, applyRing } = ring
 
 const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, proposalYes, proposalNo,
-  proposalVoted, proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
-  proposalFormatLabel, proposalSummaryLabel, mapOptions,
+  proposalVoted, proposalChoice, proposalConfigsLoading, proposalConfigsError,
+  proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
+  proposalFormatLabel, proposalSummaryLabel, mapOptions, mapOptionsLoading, mapOptionsError,
   mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapVoteOpen, mapVoteProposer,
   mapVoteSeconds, mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath, mapVoteTargetName,
   mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection, duelWaitingOpen, duelTargetName,
   duelWaitSeconds, duelInviteOpen, duelInviteFromName, duelInviteSeconds, clearProposalTimer,
+  clearProposalConfigsTimer, clearMapOptionsTimer, clearDuelLoadTimer,
+  duelPlayersLoading, duelPlayersError,
   openProposalPicker, closeProposalPicker, selectProposalConfig, applyProposalConfigs,
   applyProposal, proposeRace, voteRace,
   mapOptionMeta, selectMapOption, applyMapOptions, openMapPicker, closeMapPicker, proposeMapChange,
@@ -1126,9 +1115,130 @@ const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, propos
   openDuelPicker, selectDuelPlayer, challengeDuelPlayer, cancelDuelWait, applyDuelInvite,
   respondDuelInvite, applyDuelStatus } = lobby
 
-const { clearResultTimer, dismissResult, applyResult } = result
+const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
+  pauseResultAutoHide, resumeResultAutoHide, reopenResult } = result
 
 const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
+
+// Settings toggles are data-driven so the template stays inside its budget.
+const toggleRows = computed(() => [
+  { key: 'showLeaderboard', label: t('Лидерборд', 'Leaderboard') },
+  { key: 'showBoost', label: t('Буст', 'Boost') },
+  { key: 'showMusic', label: t('Музыка', 'Music') },
+  { key: 'showOverlays', label: t('Интро и результаты', 'Intro & results') },
+  { key: 'compact', label: t('Компактный режим', 'Compact mode') },
+  { key: 'nativeMarkers', label: t('Маркеры BeamNG', 'BeamNG markers') },
+])
+
+/* ===== Picker keyboard navigation (roving tabindex) ===== */
+function pickerNextIndex(event, index, count) {
+  if (!count) return null
+  if (event.key === 'ArrowDown') return (index + 1) % count
+  if (event.key === 'ArrowUp') return (index - 1 + count) % count
+  if (event.key === 'Home') return 0
+  if (event.key === 'End') return count - 1
+  return null
+}
+
+function focusPickerOption(parent, index) {
+  const options = parent ? parent.querySelectorAll('[role="option"]') : []
+  if (options[index]) {
+    try { options[index].focus() } catch (err) {}
+  }
+}
+
+function proposalPickerKeydown(event, index) {
+  const list = proposalFormatOptions.value
+  const next = pickerNextIndex(event, index, list.length)
+  if (next === null) return
+  event.preventDefault()
+  const parent = event.currentTarget ? event.currentTarget.parentElement : null
+  selectProposalConfig(list[next].key)
+  nextTick(() => focusPickerOption(parent, next))
+}
+
+function mapPickerKeydown(event, index) {
+  const list = mapOptions.value
+  const next = pickerNextIndex(event, index, list.length)
+  if (next === null) return
+  event.preventDefault()
+  const parent = event.currentTarget ? event.currentTarget.parentElement : null
+  selectMapOption(list[next].path)
+  nextTick(() => focusPickerOption(parent, next))
+}
+
+function duelPickerKeydown(event, index) {
+  const list = duelPlayers.value
+  const next = pickerNextIndex(event, index, list.length)
+  if (next === null) return
+  event.preventDefault()
+  const parent = event.currentTarget ? event.currentTarget.parentElement : null
+  selectDuelPlayer(list[next].pid)
+  nextTick(() => focusPickerOption(parent, next))
+}
+
+/* ===== Focus management for user-opened dialogs only ===== */
+// Server-owned prompts (ready check, proposal/map vote, duel invite) and the
+// results shown while still racing never take focus away from the car.
+const DIALOG_SELECTORS = {
+  settings: '.kst-panel',
+  proposal: '.krmf-panel',
+  map: '.krm-panel:not(.krmf-panel)',
+  duel: '.kduel-panel:not(.kduel-invite)',
+  duelWait: '.kduel-panel:not(.kduel-invite)',
+  result: '.kr-panel',
+}
+const localDialogKey = computed(() => {
+  if (settingsOpen.value) return 'settings'
+  if (proposalPickerOpen.value) return 'proposal'
+  if (mapPickerOpen.value) return 'map'
+  if (duelPickerOpen.value) return 'duel'
+  if (duelWaitingOpen.value) return 'duelWait'
+  if (resultVisible.value && (phase.value === 'finished' || phase.value === 'idle')) return 'result'
+  return ''
+})
+
+let focusReturnEl = null
+let focusDialog = null
+
+function dialogFocusables(root) {
+  if (!root) return []
+  const nodes = root.querySelectorAll('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')
+  return Array.prototype.slice.call(nodes).filter((el) => {
+    if (el.getAttribute('tabindex') === '-1') return false
+    try { return el.getClientRects().length > 0 } catch (err) { return true }
+  })
+}
+
+function leaveFocusDialog() {
+  if (!focusDialog) return
+  focusDialog = null
+  const target = focusReturnEl
+  focusReturnEl = null
+  if (target && target.isConnected && typeof target.focus === 'function') {
+    try { target.focus() } catch (err) {}
+  }
+}
+
+function enterFocusDialog(key) {
+  focusReturnEl = document.activeElement
+  nextTick(() => {
+    if (localDialogKey.value !== key) return
+    const root = document.querySelector(DIALOG_SELECTORS[key])
+    if (!root) return
+    focusDialog = root
+    const items = dialogFocusables(root)
+    const target = items[0] || root
+    if (target && typeof target.focus === 'function') {
+      try { target.focus() } catch (err) {}
+    }
+  })
+}
+
+watch(localDialogKey, (next, prev) => {
+  if (prev) leaveFocusDialog()
+  if (next) enterFocusDialog(next)
+})
 
 let tickTimer = null
 let hudKeydownHandler = null
@@ -1214,6 +1324,26 @@ onMounted(() => {
   // outside the panel, the server re-broadcasts them every second, and hiding
   // them locally would remove the vote buttons while the vote keeps running.
   hudKeydownHandler = (event) => {
+    // Keep Tab inside a user-opened dialog; other overlays never trap it.
+    if (event.key === 'Tab' && focusDialog && focusDialog.isConnected) {
+      const items = dialogFocusables(focusDialog)
+      if (items.length) {
+        const first = items[0]
+        const last = items[items.length - 1]
+        const active = document.activeElement
+        if (!focusDialog.contains(active)) {
+          event.preventDefault()
+          try { (event.shiftKey ? last : first).focus() } catch (err) {}
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault()
+          try { last.focus() } catch (err) {}
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault()
+          try { first.focus() } catch (err) {}
+        }
+      }
+      return
+    }
     if (event.key !== 'Escape') return
     if (settingsOpen.value) closeSettings()
     else if (proposalPickerOpen.value) closeProposalPicker()
@@ -1255,6 +1385,7 @@ onUnmounted(() => {
     document.removeEventListener('keydown', hudKeydownHandler, true)
     hudKeydownHandler = null
   }
+  leaveFocusDialog()
   // The popover does not outlive the HUD instance; keep /ke in sync.
   if (settingsOpen.value) engineLua('ke_uiSettingsState(false)')
   // Lua must queue /ke subcommands again instead of writing them into an
@@ -1272,6 +1403,9 @@ onUnmounted(() => {
   // Invalidates and clears the mystery reel interval/hide/schedule timers.
   clearMysteryTimers()
   clearProposalTimer()
+  clearProposalConfigsTimer()
+  clearMapOptionsTimer()
+  clearDuelLoadTimer()
   // The map vote overlay and picker go with the HUD instance.
   hideMapVote()
   mapPickerOpen.value = false
