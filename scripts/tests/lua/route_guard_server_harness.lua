@@ -198,28 +198,87 @@ report("sprint_unavailable_cancels_countdown",
   "phase=" .. state_phase() .. " msg=" .. tostring(chat_has("Спринт отменён")))
 
 -- ---------------------------------------------------------------------------
--- 3. Rally unavailable cancels countdown (after the normal finish pick).
+-- 3. Rally unavailable retries a new finish, keeps the bad finish in avoid,
+--    ignores duplicate reports and cancels only after attempts are exhausted,
+--    without writing race_start/race_end for aborted countdowns.
 -- ---------------------------------------------------------------------------
-set_world({ 0, 1 })
-set_format("rally")
-events = {}
-sent = {}
-start_race()
-local pick = last_event("ke_pick_random_finish")
-if pick then
-  ke_onSendPos(pick.pid, "0.00|1600.00|0.00|test rally")
+do
+  set_world({ 0, 1 })
+  set_format("rally")
+  local histPath = runtime .. "events.ndjson"
+  local histBefore = read_file(histPath)
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_finish")
+  local mode = pick and tostring(pick.data or ""):match("^([^|]+)") or "rally_gravel"
+  local surface = (mode == "rally_asphalt") and "asphalt" or "gravel"
+  if pick then
+    ke_onSendPos(pick.pid, "0.00|1600.00|0.00|test finish|" .. surface)
+  end
+  run_ticks(2)
+  local prepared = count_events("ke_prepare")
+  events = {}
+  sent = {}
+  if pick then ke_onRallyUnavailable(pick.pid, "length 800") end
+  local retryPick = last_event("ke_pick_random_finish")
+  local retryData = retryPick and tostring(retryPick.data or "") or ""
+  report("rally_unavailable_retries_new_finish",
+    pick ~= nil and prepared >= 1 and state_phase() == "idle"
+      and retryPick ~= nil and retryData:find(mode, 1, true) ~= nil
+      and retryData:find("avoid=", 1, true) ~= nil
+      and retryData:find("0.0:1600.0", 1, true) ~= nil
+      and count_events("ke_stop") >= 1,
+    "pick=" .. tostring(pick ~= nil) .. " prep=" .. tostring(prepared)
+      .. " phase=" .. state_phase() .. " data=" .. retryData)
+  events = {}
+  sent = {}
+  if retryPick then
+    ke_onSendPos(retryPick.pid, "0.00|1800.00|0.00|test finish 2|" .. surface)
+  end
+  run_ticks(2)
+  local prepared2 = count_events("ke_prepare")
+  events = {}
+  sent = {}
+  ke_onRallyUnavailable(0, "runoff 40")
+  ke_onRallyUnavailable(1, "runoff 40")
+  local dupPicks = count_events("ke_pick_random_finish")
+  local pick2 = last_event("ke_pick_random_finish")
+  local data2 = pick2 and tostring(pick2.data or "") or ""
+  report("rally_unavailable_duplicate_ignored",
+    retryPick ~= nil and prepared2 >= 1 and state_phase() == "idle"
+      and dupPicks == 1
+      and data2:find("0.0:1800.0", 1, true) ~= nil
+      and data2:find("0.0:1600.0", 1, true) ~= nil,
+    "prep2=" .. tostring(prepared2) .. " phase=" .. state_phase()
+      .. " picks=" .. tostring(dupPicks) .. " data=" .. data2)
+  events = {}
+  sent = {}
+  if pick2 then
+    ke_onSendPos(pick2.pid, "0.00|1900.00|0.00|test finish 3|" .. surface)
+  end
+  run_ticks(2)
+  events = {}
+  sent = {}
+  ke_onRallyUnavailable(0, "crest")
+  local cancelPick = last_event("ke_pick_random_finish")
+  local msgOk = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("Ралли отменено", 1, true)
+      and tostring(msg):find("crest", 1, true) then
+      msgOk = true
+    end
+  end
+  advance(10)
+  ke_onTick()
+  local histNew = read_file(histPath):sub(#histBefore + 1)
+  report("rally_unavailable_exhausted_cancels_without_history",
+    state_phase() == "idle" and cancelPick == nil and msgOk
+      and histNew:find('"type":"race_start"', 1, true) == nil
+      and histNew:find('"type":"race_end"', 1, true) == nil,
+    "phase=" .. state_phase() .. " pick=" .. tostring(cancelPick ~= nil)
+      .. " msg=" .. tostring(msgOk) .. " hist=" .. histNew:sub(1, 120))
 end
-run_ticks(2)
-local rallyPrepared = count_events("ke_prepare")
-events = {}
-sent = {}
-ke_onRallyUnavailable(pick and pick.pid or 0, "length 800")
-report("rally_unavailable_cancels_countdown",
-  pick ~= nil and rallyPrepared >= 1 and state_phase() == "idle"
-    and chat_has("Ралли отменено") and chat_has("length 800")
-    and count_events("ke_stop") >= 1,
-  "pick=" .. tostring(pick ~= nil) .. " prep=" .. tostring(rallyPrepared)
-    .. " phase=" .. state_phase() .. " msg=" .. tostring(chat_has("Ралли отменено")))
 
 -- ---------------------------------------------------------------------------
 -- 4. Drag NONE cancels the drag; no sprint starts, finish is unchanged.

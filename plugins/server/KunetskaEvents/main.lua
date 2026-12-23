@@ -178,12 +178,14 @@ local state = {
     race_id = nil,
     race_id_counter = 0,
     race_logged_active = false,
+    race_log_deferred = false, -- rally logs race_start at GO, not at prepare
     last_winner = nil,
     prepare_payloads = {},  -- [pid] = last ke_prepare payload for late-start recovery
     pending_random_race = nil,
     pending_start_race = nil,
     pending_drag = nil,     -- [drag] awaiting a straight-road pick from a client
     rally_surface = nil,    -- [rally] "gravel" or "asphalt" chosen for this stage
+    rally_retry = nil,      -- [rally] launch retry/fallback context across countdown
     ring_laps = 3,          -- [ring] total laps, 2..5 (start and finish share one point)
     race_selection = nil,   -- [pid] = true from the dashboard, nil/* = all players
     countdown_selection = nil, -- locked selected roster while countdown runs
@@ -2253,7 +2255,9 @@ end
 --   once the bucket is full -> rotate enabled tracks (least recently used
 --   first, favourites break ties among equally fresh tracks).
 -- `surface` optionally narrows rally to one gravel/asphalt bucket.
-function KE_TRACK.selectForRace(format, surface)
+-- `force` lets a rally fallback take any enabled track of the selected surface
+-- even while the bucket is below its limit (library mode only).
+function KE_TRACK.selectForRace(format, surface, force)
     if (state.tracks_mode or "library") ~= "library" then return nil end
     if not format or format == "derby" then return nil end
     local ctx = KE_TRACK.currentMap()
@@ -2264,18 +2268,20 @@ function KE_TRACK.selectForRace(format, surface)
         wantSurface = surface
     end
     local maxTracks = KE_TRACK.maxTracks()
-    local full
-    if format == "rally" then
-        if wantSurface then
-            full = KE_TRACK.bucketCount(rows, format, wantSurface) >= maxTracks
+    if force ~= true then
+        local full
+        if format == "rally" then
+            if wantSurface then
+                full = KE_TRACK.bucketCount(rows, format, wantSurface) >= maxTracks
+            else
+                full = KE_TRACK.bucketCount(rows, format, "gravel") >= maxTracks
+                    and KE_TRACK.bucketCount(rows, format, "asphalt") >= maxTracks
+            end
         else
-            full = KE_TRACK.bucketCount(rows, format, "gravel") >= maxTracks
-                and KE_TRACK.bucketCount(rows, format, "asphalt") >= maxTracks
+            full = KE_TRACK.bucketCount(rows, format, nil) >= maxTracks
         end
-    else
-        full = KE_TRACK.bucketCount(rows, format, nil) >= maxTracks
+        if not full then return nil end
     end
-    if not full then return nil end
     local candidates = {}
     for _, row in ipairs(rows) do
         if row.enabled and row.format == format then
@@ -3300,6 +3306,8 @@ local function startRollOnly()
     state.pending_random_race = nil
     state.race_selection = nil
     state.countdown_selection = nil
+    state.rally_retry = nil
+    state.race_log_deferred = false
     state.start_info = nil
     state.race_next_slot = 0
     clearFinishDeadline()
@@ -3357,6 +3365,8 @@ cancelPendingReady = function(reason)
     clearReadyCheck(true, true)
     state.phase = "idle"
     state.heat_final = nil
+    state.rally_retry = nil
+    state.race_log_deferred = false
     state.participants = {}
     state.prepare_payloads = {}
     state.race_next_slot = 0
@@ -3464,7 +3474,14 @@ startPendingReadyRace = function()
     end
     state.race_next_slot = slotIdx
     prepareHeatFinalStage()
-    logRaceStart()
+    if state.race_format == "rally" then
+        -- Rally stage validation happens in ke_prepare; log race_start only at
+        -- GO so an aborted countdown leaves no history records.
+        state.race_log_deferred = true
+    else
+        state.race_log_deferred = false
+        logRaceStart()
+    end
     if pending.startInfo and pending.startInfo.dist then
         broadcast(string.format(T("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Стопор %d сек...", "Everyone teleported to the shared start (~%d m to the finish)! Car: %s. Hold %d sec..."),
             math.floor(pending.startInfo.dist), state.car_name, pending.cdSec))
@@ -3496,6 +3513,8 @@ local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid)
     if total == 0 then
         state.phase = "idle"
         state.heat_final = nil
+        state.rally_retry = nil
+        state.race_log_deferred = false
         clearReadyCheck(false)
         broadcast(T("Заезд отменён: нет участников.", "Race cancelled: no participants."))
         writeStateJson()
@@ -3550,6 +3569,8 @@ local function finishReadyTimeout()
         clearReadyCheck(true, true)
         state.phase = "idle"
         state.heat_final = nil
+        state.rally_retry = nil
+        state.race_log_deferred = false
         state.participants = {}
         state.prepare_payloads = {}
         state.race_next_slot = 0
@@ -3676,17 +3697,39 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     if state.race_format ~= "rally" then state.rally_surface = nil end
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
     sendRallySurface(-1)
+    if state.race_format == "rally" then
+        local r = state.rally_retry
+        if not r then
+            r = KE_RALLY.resetForStart(allowRepair, radiusOverride, state.rally_surface,
+                nil, anySelected and selected or nil)
+        end
+        r.allow_repair = allowRepair
+        if radiusOverride ~= nil then r.radius = radiusOverride end
+        local surf = KE_RALLY.validSurface(state.rally_surface)
+        if surf then r.surface = surf end
+        if anySelected then r.selection = selected end
+        state.rally_retry = r
+        state.race_log_deferred = true
+    else
+        state.rally_retry = nil
+        state.race_log_deferred = false
+    end
 
     if anySelected then
         local lockedSelection = {}
         for pid in pairs(selected) do lockedSelection[pid] = true end
         state.countdown_selection = lockedSelection
+        if state.rally_retry then state.rally_retry.selection = lockedSelection end
     end
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
             state.participants[pid] = newRaceParticipant(pname)
             throttleAt[tostring(pid) .. "|ke_use_ability"] = nil
         end
+    end
+    if state.rally_retry then
+        local order = pickOrder(players, anySelected and selected or nil)
+        if order[1] ~= nil then state.rally_retry.reporter_pid = order[1] end
     end
     -- heat_final bookkeeping is per event: a normal race must not inherit a
     -- stale stage, and the final must keep the heat's qualifier list.
@@ -3701,10 +3744,15 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         state.heat_final = nil
     end
     sendRaceTrack(-1, true)
-    return beginReadyCheck(startInfo, cdSec, opts.skipReady, opts.startByPid)
+    local skipReady = opts.skipReady
+    if state.race_format == "rally" and state.rally_retry and state.rally_retry.skip_ready then
+        skipReady = true
+        state.rally_retry.skip_ready = nil
+    end
+    return beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid)
 end
 
-local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride)
+local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride, rallyContinue)
     loadSettings()
     -- The forced track id is one-shot: consume it before any early return so
     -- it can never leak into the next normal race.
@@ -3735,6 +3783,12 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         end
         local fmt = selection.parsed.format
         selection.record.forced = true
+        if fmt == "rally" then
+            KE_RALLY.resetForStart(allowRepair, radiusOverride, selection.parsed.surface,
+                useRandomStart, state.race_selection)
+        else
+            state.rally_retry = nil
+        end
         local startInfo = KE_TRACK.applySelection(selection, fmt)
         local started = launchRaceWithStart(allowRepair, nil, startInfo, false,
             { raceFormat = fmt })
@@ -3745,6 +3799,15 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     local configuredFormat = formatOverride or state.configured_format or state.race_format or "sprint"
     local wantDerby = (derby == true) or (derby == nil and configuredFormat == "derby")
     state.race_format = configuredFormat
+    if configuredFormat ~= "rally" then
+        state.rally_retry = nil
+    elseif not rallyContinue or not state.rally_retry then
+        KE_RALLY.resetForStart(allowRepair, radiusOverride, state.rally_surface,
+            useRandomStart, state.race_selection)
+    else
+        KE_RALLY.ensureContext(allowRepair, radiusOverride, state.rally_surface,
+            nil, state.race_selection)
+    end
     if not wantDerby and not skipFormatPick and KE_TRACK and KE_TRACK.selectForRace then
         local selection = KE_TRACK.selectForRace(configuredFormat)
         if selection then
@@ -3780,6 +3843,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             math.randomseed(os.time() + tickCounter * 17 + (state.race_id_counter or 0))
             local surface = (math.random(1, 2) == 2) and "asphalt" or "gravel"
             state.rally_surface = surface
+            if state.rally_retry then state.rally_retry.surface = surface end
             -- The client picker needs the rally format and surface before the
             -- finish/start selection; the normal broadcast happens at launch,
             -- which is too late for a proposal that overrides the panel format.
@@ -3888,6 +3952,12 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         local startAvoid = KE_TRACK.avoidForRace("start", startPending)
         startPending.start_avoid = startAvoid or ""
         state.pending_start_race = startPending
+        if configuredFormat == "rally" or state.race_format == "rally" then
+            local surface = (state.rally_retry and state.rally_retry.surface)
+                or state.rally_surface or "gravel"
+            MP.TriggerClientEvent(pid, "ke_race_format", "rally")
+            MP.TriggerClientEvent(pid, "ke_rally_surface", surface)
+        end
         MP.TriggerClientEvent(pid, "ke_pick_random_start",
             KE_TRACK.startPickPayload(state.finish, startAvoid))
         return true
@@ -3912,6 +3982,11 @@ function ke_onSendStart(playerID, data)
     local raw = tostring(data or "")
     local launchOpts = pr.race_format and { raceFormat = pr.race_format } or nil
     if raw == "NONE" or raw == "" then
+        local launchFormat = pr.race_format or state.configured_format or state.race_format
+        if launchFormat == "rally" then
+            KE_RALLY.onStartNone(playerID, pr)
+            return
+        end
         launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby, launchOpts)
         return
     end
@@ -4309,10 +4384,13 @@ end
 local function stopRace(reason, reasonCode)
     local wasActive = (state.phase ~= "idle")
     local wasReady = (state.phase == "ready")
-    if wasActive then
+    local wasDeferred = state.race_log_deferred == true
+    if wasActive and not wasDeferred then
         finalizeRaceResults(reasonCode == "timeout" and "timeout" or "stopped")
         logRaceEnd(reasonCode == "timeout" and "timeout" or "stopped")
     end
+    state.race_log_deferred = false
+    state.rally_retry = nil
     clearReadyCheck(true, wasReady)
     -- Clear catch-up/leader assist on every client that was on the grid so a
     -- stale chase tag does not survive into the next free-roam session.
@@ -4390,8 +4468,256 @@ function ke_onSprintUnavailable(playerID, data)
         .. detail .. ".")
 end
 
+-- ================= RALLY LAUNCH RETRY / LIBRARY FALLBACK =================
+-- Rally is validated by the client after ke_prepare. A bad random start or
+-- finish must not cancel the event while a usable library stage exists. The
+-- context lives on state.rally_retry (no extra top-level locals).
+KE_RALLY = {}
+KE_RALLY.MAX_ATTEMPTS = 2
+
+function KE_RALLY.validSurface(surface)
+    if surface == "gravel" or surface == "asphalt" then return surface end
+    return nil
+end
+
+function KE_RALLY.resetForStart(allowRepair, radius, surface, randomStart, selection)
+    state.rally_retry = {
+        allow_repair = allowRepair,
+        radius = radius,
+        surface = KE_RALLY.validSurface(surface),
+        random_start = randomStart,
+        attempts = 0,
+        fallback_used = false,
+        avoid = {},
+        selection = selection,
+        skip_ready = false,
+    }
+    return state.rally_retry
+end
+
+function KE_RALLY.ensureContext(allowRepair, radius, surface, randomStart, selection)
+    local r = state.rally_retry
+    if not r then
+        return KE_RALLY.resetForStart(allowRepair, radius, surface, randomStart, selection)
+    end
+    if type(r.avoid) ~= "table" then r.avoid = {} end
+    if r.attempts == nil then r.attempts = 0 end
+    r.allow_repair = allowRepair
+    if radius ~= nil then r.radius = radius end
+    local surf = KE_RALLY.validSurface(surface)
+    if surf then r.surface = surf end
+    if selection ~= nil and r.selection == nil then r.selection = selection end
+    return r
+end
+
+function KE_RALLY.addAvoid(retry, finish)
+    if not retry or not finish then return end
+    local x, y = tonumber(finish.x), tonumber(finish.y)
+    if not x or not y or x ~= x or y ~= y then return end
+    retry.avoid = retry.avoid or {}
+    if KE_TRACK and KE_TRACK.addAvoidPoint then
+        KE_TRACK.addAvoidPoint(retry.avoid, x, y)
+    end
+end
+
+function KE_RALLY.finishAvoid(retry, pending, mode)
+    local parts = {}
+    local base = KE_TRACK.avoidForRace("finish", pending, mode)
+    if type(base) == "string" and base ~= "" then
+        base = base:match("^avoid=(.*)$") or base
+        if base ~= "" then parts[#parts + 1] = base end
+    end
+    for _, p in ipairs((retry and retry.avoid) or {}) do
+        if #parts >= 48 then break end
+        parts[#parts + 1] = string.format("%.1f:%.1f", p.x, p.y)
+    end
+    if #parts == 0 then return "" end
+    return "avoid=" .. table.concat(parts, ";")
+end
+
+function KE_RALLY.abortCountdown(savedSel)
+    if moduleFlags.powerups then
+        for pid in pairs(state.participants or {}) do
+            MP.TriggerClientEvent(pid, "ke_balance", "off|0|0|0")
+        end
+    end
+    if abilityOffToParticipants then abilityOffToParticipants() end
+    clearReadyCheck(true, false)
+    state.phase = "idle"
+    state.countdown_left = 0
+    state.countdown_announced = {}
+    state.pending_start_race = nil
+    state.pending_random_race = nil
+    state.pending_drag = nil
+    state.map_vote_pending = nil
+    state.race_proposal_pending = nil
+    duelCancelAllInvites()
+    if closeProposal then closeProposal(nil, true) end
+    state.heat_final = nil
+    if KE_TRACK and KE_TRACK.clearRace then KE_TRACK.clearRace() end
+    state.participants = {}
+    if moduleFlags.powerups then state.taken_powerups = {} end
+    state.prepare_payloads = {}
+    state.countdown_selection = nil
+    state.start_info = nil
+    state.race_next_slot = 0
+    state.finish_order = {}
+    state.results_finalized = false
+    state.race_log_deferred = false
+    clearFinishDeadline()
+    if savedSel ~= nil then state.race_selection = savedSel end
+    MP.TriggerClientEvent(-1, "ke_stop", "")
+    writeStateJson()
+end
+
+function KE_RALLY.cancel(why)
+    why = tostring(why or ""):gsub("[|\r\n]", " "):sub(1, 60)
+    local msg = T("Ралли отменено: этап не прошёл проверку длины/финиша/покрытия",
+        "Rally cancelled: the stage failed the length/finish/surface check")
+        .. (why ~= "" and (" [" .. why .. "]") or "") .. "."
+    state.rally_retry = nil
+    state.pending_random_race = nil
+    state.pending_start_race = nil
+    state.pending_drag = nil
+    state.race_selection = nil
+    state.countdown_selection = nil
+    if state.phase == "ready" or state.phase == "countdown" then
+        KE_RALLY.abortCountdown(nil)
+    end
+    state.race_log_deferred = false
+    broadcast(msg)
+    writeStateJson()
+end
+
+function KE_RALLY.tryLibrary(retry, allowRepair, radius, skipReady, savedSel)
+    if not retry or not KE_TRACK or not KE_TRACK.selectForRace then return false end
+    local surface = KE_RALLY.validSurface(retry.surface)
+        or KE_RALLY.validSurface(state.rally_surface) or "gravel"
+    local selection = KE_TRACK.selectForRace("rally", surface, true)
+    if not selection then return false end
+    local prevFinish = state.finish
+    local prevSurface = state.rally_surface
+    local prevPending = state.pending_library_track
+    retry.fallback_used = true
+    retry.surface = surface
+    if savedSel ~= nil then
+        retry.selection = savedSel
+        state.race_selection = savedSel
+    end
+    state.rally_surface = surface
+    local startInfo = KE_TRACK.applySelection(selection, "rally")
+    local opts = { raceFormat = "rally" }
+    if skipReady then opts.skipReady = true end
+    local started = launchRaceWithStart(allowRepair, radius, startInfo, false, opts)
+    if not started then
+        state.finish = prevFinish
+        state.rally_surface = prevSurface
+        state.pending_library_track = prevPending
+        return false
+    end
+    return true
+end
+
+function KE_RALLY.requestRetryFinish(retry, pickerPid, why)
+    if not retry then
+        KE_RALLY.cancel(why or "no_stage")
+        return false
+    end
+    retry.attempts = (retry.attempts or 0) + 1
+    if retry.attempts > KE_RALLY.MAX_ATTEMPTS then
+        KE_RALLY.cancel(why or "no_stage")
+        return false
+    end
+    local surface = KE_RALLY.validSurface(retry.surface)
+        or KE_RALLY.validSurface(state.rally_surface) or "gravel"
+    retry.surface = surface
+    KE_RALLY.addAvoid(retry, state.finish)
+    state.rally_surface = surface
+    if retry.selection ~= nil then state.race_selection = retry.selection end
+    local mode = (surface == "asphalt") and "rally_asphalt" or "rally_gravel"
+    local pending = {
+        allow_repair = retry.allow_repair,
+        radius = retry.radius,
+        race_format = "rally",
+        derby = false,
+        random_start = retry.random_start,
+        skip_format_pick = true,
+        surface = surface,
+        deadline = os.time() + 4,
+        rally_retry = true,
+    }
+    pending.finish_avoid = KE_RALLY.finishAvoid(retry, pending, mode)
+    state.pending_random_race = pending
+    if not requestRandomFinish(pickerPid, mode, 700, 3200) then
+        state.pending_random_race = nil
+        KE_RALLY.cancel(why or "no_finish")
+        return false
+    end
+    writeStateJson()
+    if surface == "asphalt" then
+        broadcast(T("Ралли: ищу другой асфальтовый финиш...", "Rally: looking for another asphalt finish..."))
+    else
+        broadcast(T("Ралли: ищу другой проселочный финиш...", "Rally: looking for another dirt finish..."))
+    end
+    return true
+end
+
+function KE_RALLY.onStartNone(playerID, pr)
+    local r = KE_RALLY.ensureContext(pr.allow_repair, pr.radius, state.rally_surface,
+        nil, state.race_selection)
+    r.reporter_pid = playerID
+    if not r.fallback_used
+        and KE_RALLY.tryLibrary(r, pr.allow_repair, pr.radius, false, state.race_selection) then
+        broadcast(T("Ралли: для случайного финиша не нашлось валидного старта — беру готовую трассу из библиотеки.",
+            "Rally: no valid start for the random finish — using a ready library track."))
+        return
+    end
+    KE_RALLY.addAvoid(r, state.finish)
+    KE_RALLY.requestRetryFinish(r, playerID, "start_not_found")
+end
+
+function KE_RALLY.onCountdownUnavailable(playerID, why)
+    local r = state.rally_retry
+    if not r then
+        ke_cancelRouteStart(playerID, "rally",
+            T("Ралли отменено: этап не прошёл проверку длины/финиша/покрытия",
+              "Rally cancelled: the stage failed the length/finish/surface check")
+            .. (why ~= "" and (" [" .. why .. "]") or "") .. ".")
+        return
+    end
+    local savedSel = r.selection or state.countdown_selection or state.race_selection
+    if savedSel ~= nil then r.selection = savedSel end
+    KE_RALLY.abortCountdown(savedSel)
+    r.skip_ready = true
+    if not r.fallback_used
+        and KE_RALLY.tryLibrary(r, r.allow_repair, r.radius, true, savedSel) then
+        r.suppress_tick = tickCounter
+        r.suppress_clock = os.clock()
+        broadcast(T("Ралли: этап отклонён", "Rally: stage rejected")
+            .. (why ~= "" and (" [" .. why .. "]") or "")
+            .. T(" — беру готовую трассу из библиотеки.", " — using a ready library track."))
+        return
+    end
+    KE_RALLY.addAvoid(r, state.finish)
+    KE_RALLY.requestRetryFinish(r, playerID, why)
+    r.suppress_tick = tickCounter
+    r.suppress_clock = os.clock()
+end
+
 function ke_onRallyUnavailable(playerID, data)
     local why = tostring(data or ""):gsub("[|\r\n]", " "):sub(1, 60)
+    if state.phase == "countdown" and state.race_format == "rally" then
+        local r = state.rally_retry
+        if r and state.participants[playerID] then
+            if r.suppress_tick == tickCounter
+                and (os.clock() - (r.suppress_clock or 0)) < 0.05 then
+                return
+            end
+            if r.reporter_pid ~= nil and playerID ~= r.reporter_pid then return end
+            KE_RALLY.onCountdownUnavailable(playerID, why)
+            return
+        end
+    end
     ke_cancelRouteStart(playerID, "rally",
         T("Ралли отменено: этап не прошёл проверку длины/финиша/покрытия",
           "Rally cancelled: the stage failed the length/finish/surface check")
@@ -4563,6 +4889,25 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
     end
     if pending.race_format == "ring" then
         MP.TriggerClientEvent(order[1], "ke_race_format", "ring")
+    elseif pending.race_format == "rally" then
+        local surface = pending.surface
+        if surface ~= "gravel" and surface ~= "asphalt" then
+            surface = state.rally_surface
+            if surface ~= "gravel" and surface ~= "asphalt" then
+                if m == "rally_asphalt" or m == "asphalt" then
+                    surface = "asphalt"
+                elseif m == "rally_gravel" or m == "gravel" or m == "dirt" then
+                    surface = "gravel"
+                else
+                    math.randomseed(os.time() + tickCounter * 17 + (state.race_id_counter or 0))
+                    surface = (math.random(1, 2) == 2) and "asphalt" or "gravel"
+                end
+            end
+            pending.surface = surface
+            state.rally_surface = surface
+        end
+        MP.TriggerClientEvent(order[1], "ke_race_format", "rally")
+        MP.TriggerClientEvent(order[1], "ke_rally_surface", surface)
     end
     MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
         KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid))
@@ -5549,6 +5894,8 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
         derby = derby,
         random_start = useRandomStart,
     }
+    state.rally_retry = nil
+    state.race_log_deferred = false
 
     if not requestRandomFinish(targetPid, "auto", 700, 3200) then
         state.pending_random_race = nil
@@ -5582,6 +5929,10 @@ function ke_onSendPos(playerID, data)
     if raw == "NONE" or raw == "" then
         local pending = state.pending_random_race
         state.pending_random_race = nil
+        if pending and pending.rally_retry then
+            KE_RALLY.cancel("finish_not_found")
+            return
+        end
         if pending and state.finish then
             broadcast(T("Случайный финиш не выбран — стартуем с текущей точки.", "No random finish picked — starting from the current point."))
             local raceFormat = pending.race_format
@@ -5589,7 +5940,7 @@ function ke_onSendPos(playerID, data)
                 pending.skip_format_pick or raceFormat == "rally" or raceFormat == "ring"
                     or (state.configured_format or state.race_format) == "rally"
                     or (state.configured_format or state.race_format) == "ring",
-                raceFormat)
+                raceFormat, true)
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Клиент не смог выбрать точку финиша — отмена.", "[Kunetska] The client could not pick a finish point — cancelled."))
         end
@@ -5611,8 +5962,13 @@ function ke_onSendPos(playerID, data)
         end
     end
     if not x or not y or not z then
-        MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
+        local badPending = state.pending_random_race
         state.pending_random_race = nil
+        if badPending and badPending.rally_retry then
+            KE_RALLY.cancel("bad_finish")
+        else
+            MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
+        end
         return
     end
     local r = (state.finish and state.finish.radius) or state.finish_radius or 15
@@ -5639,7 +5995,7 @@ function ke_onSendPos(playerID, data)
             racePending.skip_format_pick or raceFormat == "rally" or raceFormat == "ring"
                 or (state.configured_format or state.race_format) == "rally"
                 or (state.configured_format or state.race_format) == "ring",
-            raceFormat)
+            raceFormat, true)
     end
 end
 
@@ -7523,8 +7879,13 @@ function ke_onPlayerDisconnect(playerID)
             pr.race_format and { raceFormat = pr.race_format } or nil)
     end
     if state.pending_random_race and state.pending_random_race.asked_pid == playerID then
+        local lostPending = state.pending_random_race
         state.pending_random_race = nil
-        MP.SendChatMessage(-1, T("[Кунецка] Клиент выбора финиша вышел — запуск отменён.", "[Kunetska] The player picking the finish left — launch cancelled."))
+        if lostPending.rally_retry then
+            KE_RALLY.cancel("picker_left")
+        else
+            MP.SendChatMessage(-1, T("[Кунецка] Клиент выбора финиша вышел — запуск отменён.", "[Kunetska] The player picking the finish left — launch cancelled."))
+        end
     end
     -- Drop this player's vote from a running proposal and refresh the HUD.
     proposalProposeAt[playerID] = nil
@@ -8059,6 +8420,8 @@ local function processCommandLine(line)
                 end
             else
                 if rs == "0" or rs == "1" then state.random_start = (rs == "1") end
+                state.rally_retry = nil
+                state.race_log_deferred = false
                 state.pending_random_race = {
                     allow_repair = (rep == "1"),
                     radius = tonumber(rad) or 15,
@@ -8334,6 +8697,12 @@ function ke_onTick(playerID)
             pr.candidate_index = idx + 1
             pr.asked_pid = cands[idx + 1]
             pr.deadline = os.time() + 4
+            if pr.race_format == "rally" then
+                MP.TriggerClientEvent(pr.asked_pid, "ke_race_format", "rally")
+                MP.TriggerClientEvent(pr.asked_pid, "ke_rally_surface",
+                    (state.rally_retry and state.rally_retry.surface)
+                        or state.rally_surface or "gravel")
+            end
             MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_start",
                 KE_TRACK.startPickPayload(state.finish, pr.start_avoid))
         else
@@ -8356,6 +8725,10 @@ function ke_onTick(playerID)
             pr.deadline = os.time() + 4
             if pr.race_format == "ring" then
                 MP.TriggerClientEvent(pr.asked_pid, "ke_race_format", "ring")
+            elseif pr.race_format == "rally" then
+                MP.TriggerClientEvent(pr.asked_pid, "ke_race_format", "rally")
+                MP.TriggerClientEvent(pr.asked_pid, "ke_rally_surface",
+                    pr.surface or state.rally_surface or "gravel")
             end
             MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_finish",
                 KE_TRACK.finishPickPayload(pr.request_mode or "auto",
@@ -8363,14 +8736,16 @@ function ke_onTick(playerID)
                     pr.finish_avoid))
         else
             state.pending_random_race = nil
-            if state.finish then
+            if pr.rally_retry then
+                KE_RALLY.cancel("finish_timeout")
+            elseif state.finish then
                 broadcast(T("Клиент не ответил на выбор случайного финиша — стартуем с текущей точкой.", "The client did not answer the random finish pick — starting from the current point."))
                 local raceFormat = pr.race_format
                 startRace(pr.allow_repair, pr.radius, pr.random_start, pr.derby,
                     pr.skip_format_pick or raceFormat == "rally" or raceFormat == "ring"
                         or (state.configured_format or state.race_format) == "rally"
                         or (state.configured_format or state.race_format) == "ring",
-                    raceFormat)
+                    raceFormat, true)
             else
                 MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор финиша — запуск отменён.", "[Kunetska] The client did not answer the finish pick — launch cancelled."))
             end
@@ -8465,6 +8840,10 @@ function ke_onTick(playerID)
                     broadcastTime(-1)
                     state.race_start_time = os.time()
                     state.grace_until = os.time() + 12
+                    if state.race_log_deferred then
+                        state.race_log_deferred = false
+                        logRaceStart()
+                    end
                     -- Temporary ghosting: the first 5 seconds after GO are
                     -- pass-through for every participant (clients ghost local
                     -- vehicles, server ignores contact reports).

@@ -4064,6 +4064,45 @@ M._runoffLength = function(fPos, normal, maxDist)
     return bestRun
 end
 
+-- Shared rally stage check: hard length 1.2-6 km, detour factor <=3, a
+-- straight finish approach, >=80 m runoff in the finish direction and no
+-- crest in the last 30 m. Returns nil for a valid stage or the reason string
+-- used by ke_rally_unavailable.
+M._rallyStageIssue = function(startPos, finishPos, route, routeLen)
+    if not startPos or not finishPos then return "no_route" end
+    if not route or #route < 2 or not routeLen or routeLen <= 0 then
+        return "no_route"
+    end
+    if routeLen < 1200 or routeLen > 6000 then
+        return string.format("length %.0f", routeLen)
+    end
+    local straight = startPos:distance(finishPos)
+    if straight < 50 or routeLen / math.max(1, straight) > 3 then
+        return "detour"
+    end
+    if not M._finishApproachStraight(route, routeLen, finishPos) then
+        return "finish_not_straight"
+    end
+    local lastP = pointAtDistance(route, routeLen)
+    local prevP = pointAtDistance(route, math.max(0, routeLen - 15))
+    local a = pointAtDistance(route, math.max(0, routeLen - 30))
+    local b = pointAtDistance(route, math.max(0, routeLen - 15))
+    if not lastP or not prevP or (lastP - prevP):length() < 0.5 then
+        return "finish_direction"
+    end
+    local dxn, dyn = lastP.x - prevP.x, lastP.y - prevP.y
+    local nl = math.sqrt(dxn * dxn + dyn * dyn)
+    if nl < 1e-6 then return "finish_direction" end
+    local nrm = vec3(dxn / nl, dyn / nl, 0)
+    local run = M._runoffLength(lastP, nrm, 150)
+    if run and run < 80 then return string.format("runoff %.0f", run) end
+    if a and b and lastP
+        and math.abs(lastP.z - 2 * b.z + a.z) > 3 then
+        return "crest"
+    end
+    return nil
+end
+
 M._checkpointHit = function(idx, pos, progressOverride)
     local cpPos = checkpoints[idx]
     if not cpPos or not pos then return false end
@@ -5485,20 +5524,57 @@ local function onPickRandomStart(rawData)
         local startCg = M._blockedGraph and M._blockedGraph() or nil
         roads = M._pickAvoidFilter(roads, avoid, 250)
         local roadPool = M._pickStraightRoad(roads, fPos, true, startMap, startCg)
-        if #roadPool > 0 then
-            pick, kind = roadPool[math.random(1, #roadPool)], "road"
-        else
-            local pois = M._pickAvoidFilter(
-                collectPoiCandidates(fPos, 0, 1e9, false, true), avoid, 250)
-            local poiPool = M._pickRefine(pois, fPos, 150, true)
-            if #poiPool > 0 then
-                pick, kind = poiPool[math.random(1, #poiPool)], "poi"
+        local pick, kind = nil, nil
+        local rallyAttempts = 0
+        local rallyLastWhy = nil
+        if rallyStart then
+            -- Rally: probe candidate starts in random order and keep only one
+            -- whose full route to the chosen finish passes the stage rules.
+            -- Never fall back to a POI/current position: an invalid stage is
+            -- reported as NONE so the server can retry or use the library.
+            local attempts = math.min(#roadPool, 12)
+            local order = {}
+            for i = 1, #roadPool do order[i] = i end
+            for i = 1, attempts do
+                local j = math.random(i, #order)
+                order[i], order[j] = order[j], order[i]
             end
-        end
-        if not pick and origin and hasOrigin then
-            -- Last resort: start where the player/camera is. Better than an
-            -- empty reply; the server would only use its default start anyway.
-            pick, kind = { pos = origin, dist = fPos:distance(origin) }, "current"
+            for i = 1, attempts do
+                local cand = roadPool[order[i]]
+                rallyAttempts = rallyAttempts + 1
+                local route, routeLen = buildRoutePath(cand.pos, fPos)
+                local why = M._rallyStageIssue(cand.pos, fPos, route, routeLen)
+                if not why then
+                    pick, kind = cand, "road"
+                    break
+                end
+                rallyLastWhy = why
+            end
+            if not pick then
+                local detail = string.format(
+                    "origin=%s, anchor=%s, roads=%d (%s), avoid=%d, rally attempts=%d, last=%s",
+                    src, anchor, #roads, note, #avoid, rallyAttempts,
+                    tostring(rallyLastWhy or "no_route"))
+                M._pickDiag("rally", "no valid start", #roads, detail)
+                reply("NONE", "no valid start", #roads, detail)
+                return
+            end
+        else
+            if #roadPool > 0 then
+                pick, kind = roadPool[math.random(1, #roadPool)], "road"
+            else
+                local pois = M._pickAvoidFilter(
+                    collectPoiCandidates(fPos, 0, 1e9, false, true), avoid, 250)
+                local poiPool = M._pickRefine(pois, fPos, 150, true)
+                if #poiPool > 0 then
+                    pick, kind = poiPool[math.random(1, #poiPool)], "poi"
+                end
+            end
+            if not pick and origin and hasOrigin then
+                -- Last resort: start where the player/camera is. Better than an
+                -- empty reply; the server would only use its default start anyway.
+                pick, kind = { pos = origin, dist = fPos:distance(origin) }, "current"
+            end
         end
 
         local detail = string.format("origin=%s, anchor=%s, roads=%d (%s), avoid=%d",
@@ -7543,35 +7619,7 @@ local function onPrepare(rawData)
                 return
             end
         elseif not cachedOk and fmtKey == "rally" then
-            local why = nil
-            local straight = sp:distance(finishPos)
-            if not route or #route < 2 or routeLen <= 0 then
-                why = "no_route"
-            elseif routeLen < 1200 or routeLen > 6000 then
-                why = string.format("length %.0f", routeLen)
-            elseif straight < 50 or routeLen / math.max(1, straight) > 3 then
-                why = "detour"
-            elseif not M._finishApproachStraight(route, routeLen, finishPos) then
-                why = "finish_not_straight"
-            else
-                local lastP = pointAtDistance(route, routeLen)
-                local prevP = pointAtDistance(route, math.max(0, routeLen - 15))
-                local a = pointAtDistance(route, math.max(0, routeLen - 30))
-                local b = pointAtDistance(route, math.max(0, routeLen - 15))
-                if not lastP or not prevP or (lastP - prevP):length() < 0.5 then
-                    why = "finish_direction"
-                else
-                    local dxn, dyn = lastP.x - prevP.x, lastP.y - prevP.y
-                    local nl = math.sqrt(dxn * dxn + dyn * dyn)
-                    local nrm = vec3(dxn / nl, dyn / nl, 0)
-                    local run = M._runoffLength(lastP, nrm, 150)
-                    if run and run < 80 then why = string.format("runoff %.0f", run) end
-                    if not why and a and b and lastP
-                        and math.abs(lastP.z - 2 * b.z + a.z) > 3 then
-                        why = "crest"
-                    end
-                end
-            end
+            local why = M._rallyStageIssue(sp, finishPos, route, routeLen)
             if why then
                 if TriggerServerEvent then TriggerServerEvent("ke_rally_unavailable", tostring(why)) end
                 showToast(L("Ралли отменено", "Rally cancelled"),

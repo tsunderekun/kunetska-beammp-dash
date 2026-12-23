@@ -128,6 +128,17 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'start_track_works_in_generate_mode',
             'ring_submit_broadcasts_shared_track',
             'ring_second_submit_no_rebroadcast',
+            'rally_force_select_below_limit',
+            'rally_force_select_ignores_generate_mode',
+            'rally_send_start_none_falls_back_to_library',
+            'rally_fallback_history_deferred_before_go',
+            'rally_send_start_none_no_pending',
+            'rally_history_start_logged_at_go',
+            'rally_send_start_none_without_library_retries_finish',
+            'rally_send_start_none_retry_completes_launch',
+            'rally_countdown_unavailable_falls_back_to_library',
+            'rally_duplicate_unavailable_single_fallback',
+            'rally_countdown_fallback_no_history_before_go',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

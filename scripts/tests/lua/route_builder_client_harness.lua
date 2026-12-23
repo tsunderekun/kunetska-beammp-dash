@@ -1083,6 +1083,92 @@ report("rally_finish_picker_prefers_long_straight",
   tostring(errLong) .. " data=" .. tostring(longPick and longPick.data))
 end
 
+do
+  reset()
+  M.ke_race_format("rally")
+  M.ke_rally_surface("gravel")
+  local function linearRoute(len)
+    local route = {}
+    local n = math.max(1, math.ceil(len / 10))
+    for i = 0, n do
+      local d = len * i / n
+      route[#route + 1] = { pos = vec(0, d, 0), dist = d }
+    end
+    return route
+  end
+  local okIssue = M._rallyStageIssue(vec(0, 0, 0), vec(0, 1600, 0), linearRoute(1600), 1600)
+  local shortIssue = M._rallyStageIssue(vec(0, 0, 0), vec(0, 800, 0), linearRoute(800), 800)
+  local longIssue = M._rallyStageIssue(vec(0, 0, 0), vec(0, 6500, 0), linearRoute(6500), 6500)
+  local detourIssue = M._rallyStageIssue(vec(0, 1500, 0), vec(0, 1600, 0), linearRoute(1600), 1600)
+  report("rally_stage_issue_helper_reasons",
+    okIssue == nil
+      and shortIssue ~= nil and shortIssue:find("length", 1, true) ~= nil
+      and longIssue ~= nil and longIssue:find("length", 1, true) ~= nil
+      and detourIssue == "detour",
+    string.format("ok=%s short=%s long=%s detour=%s", tostring(okIssue),
+      tostring(shortIssue), tostring(longIssue), tostring(detourIssue)))
+end
+
+do
+  -- Rally start picker tries road candidates and skips a start whose full
+  -- route fails the stage rules (here: length 100), choosing the valid one.
+  reset()
+  lineRoad(0, 0, 0, 2600, 20, 0.4)
+  M.ke_race_format("rally")
+  M.ke_rally_surface("gravel")
+  vehicle = makeVehicle(0, 2500, 0, 0, 1, 0)
+  local savedPick = M._pickStraightRoad
+  M._pickStraightRoad = function()
+    return {
+      { id = 901, pos = vec(0, 2400, 0), dist = 100, dirt = true, rawDirt = true },
+      { id = 902, pos = vec(0, 500, 0), dist = 2000, dirt = true, rawDirt = true },
+    }
+  end
+  sent = {}
+  toasts = {}
+  logs = {}
+  local ok, err = pcall(M.ke_pick_random_start, "0.00|2500.00|0.00|1000|4000")
+  M._pickStraightRoad = savedPick
+  local startItem = lastSent()
+  local parts = split(startItem and startItem.data)
+  local sx, sy = tonumber(parts[1]), tonumber(parts[2])
+  report("rally_start_picker_chooses_valid_candidate",
+    ok and startItem and startItem.name == "ke_send_start" and parts[1] ~= "NONE"
+      and sx == 0 and sy == 500,
+    tostring(err) .. " data=" .. tostring(startItem and startItem.data))
+end
+
+do
+  -- No valid start under the chosen finish: answer NONE with diagnostics and
+  -- never fall back to a POI or the current player position.
+  reset()
+  lineRoad(0, 0, 0, 2600, 20, 0.4)
+  M.ke_race_format("rally")
+  M.ke_rally_surface("gravel")
+  vehicle = makeVehicle(0, 2500, 0, 0, 1, 0)
+  local savedPick = M._pickStraightRoad
+  M._pickStraightRoad = function()
+    return {
+      { id = 903, pos = vec(0, 2400, 0), dist = 100, dirt = true, rawDirt = true },
+    }
+  end
+  sent = {}
+  toasts = {}
+  logs = {}
+  local ok, err = pcall(M.ke_pick_random_start, "0.00|2500.00|0.00|1000|4000")
+  M._pickStraightRoad = savedPick
+  local startItem = lastSent()
+  local diag = false
+  for _, line in ipairs(logs) do
+    if line:find("pick rally: no valid start", 1, true) then diag = true end
+  end
+  report("rally_start_picker_none_without_valid_start",
+    ok and startItem and startItem.name == "ke_send_start"
+      and startItem.data == "NONE" and diag,
+    tostring(err) .. " data=" .. tostring(startItem and startItem.data)
+      .. " diag=" .. tostring(diag))
+end
+
 -- ===========================================================================
 -- 7. Spawn / recover / repair orientation follows the route tangent, not the
 --    vector toward the finish.

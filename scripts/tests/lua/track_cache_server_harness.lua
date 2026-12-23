@@ -1445,6 +1445,226 @@ report("ring_second_submit_no_rebroadcast", not secondBroadcast,
   "second_broadcast=" .. tostring(secondBroadcast))
 stop_race()
 
+-- ---------------------------------------------------------------------------
+-- 12. Rally force selection, library fallback on invalid start/countdown and
+--     deferred race_start history. Uses a global table so the harness main
+--     chunk stays under the Lua local-variable limit.
+-- ---------------------------------------------------------------------------
+RALLY_T = {}
+stop_race()
+write_current_map()
+RALLY_T.gravelText = make_track_text({
+  id = 610, format = "rally", surface = "gravel", name = "Library gravel rally",
+  route = { { 0, 0, 0 }, { 0, 500, 0 }, { 0, 1000, 0 }, { 0, 1500, 0 } },
+  finish = { 0, 1500, 0 }, start = { 0, 0, 0 },
+  checkpoints = { { 1, 0, 500, 0 } },
+})
+RALLY_T.asphaltText = make_track_text({
+  id = 611, format = "rally", surface = "asphalt", name = "Library asphalt rally",
+  route = { { 200, 0, 0 }, { 200, 500, 0 }, { 200, 1000, 0 }, { 200, 1500, 0 } },
+  finish = { 200, 1500, 0 }, start = { 200, 0, 0 },
+  checkpoints = { { 1, 200, 500, 0 } },
+})
+write_track_file(610, RALLY_T.gravelText)
+write_track_file(611, RALLY_T.asphaltText)
+write_index({
+  { id = 610, format = "rally", surface = "gravel", favorite = true, last = 10, times = 0, name = "Library gravel rally" },
+  { id = 611, format = "rally", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Library asphalt rally" },
+})
+set_format("rally", { random_start = true, mode = "library", max = 10 })
+RALLY_T.forcedGravel = KE_TRACK.selectForRace("rally", "gravel", true)
+RALLY_T.forcedAsphalt = KE_TRACK.selectForRace("rally", "asphalt", true)
+RALLY_T.plainGravel = KE_TRACK.selectForRace("rally", "gravel")
+report("rally_force_select_below_limit",
+  RALLY_T.forcedGravel and RALLY_T.forcedGravel.record and RALLY_T.forcedGravel.record.id == 610
+    and RALLY_T.forcedAsphalt and RALLY_T.forcedAsphalt.record and RALLY_T.forcedAsphalt.record.id == 611
+    and RALLY_T.plainGravel == nil,
+  "g=" .. tostring(RALLY_T.forcedGravel and RALLY_T.forcedGravel.record and RALLY_T.forcedGravel.record.id)
+    .. " a=" .. tostring(RALLY_T.forcedAsphalt and RALLY_T.forcedAsphalt.record and RALLY_T.forcedAsphalt.record.id)
+    .. " plain=" .. tostring(RALLY_T.plainGravel))
+set_format("rally", { random_start = true, mode = "generate", max = 10 })
+start_race()
+stop_race()
+report("rally_force_select_ignores_generate_mode",
+  KE_TRACK.selectForRace("rally", "gravel", true) == nil,
+  tostring(KE_TRACK.selectForRace("rally", "gravel", true)))
+set_format("rally", { random_start = true, mode = "library", max = 10 })
+
+-- ke_send_start NONE for rally: fallback to the enabled library track of the
+-- chosen surface before any retry; no history before GO.
+set_world({ 0, 1 })
+events = {}
+sent = {}
+os.remove(runtime .. "events.ndjson")
+RALLY_T.histBeforeFallback = read_file(runtime .. "events.ndjson")
+start_race()
+RALLY_T.noneFinishPick = last_event("ke_pick_random_finish")
+RALLY_T.noneMode = RALLY_T.noneFinishPick and tostring(RALLY_T.noneFinishPick.data or ""):match("^([^|]+)") or ""
+RALLY_T.noneSurface = (RALLY_T.noneMode == "rally_asphalt") and "asphalt" or "gravel"
+RALLY_T.noneTrackId = (RALLY_T.noneSurface == "asphalt") and 611 or 610
+if RALLY_T.noneFinishPick then
+  ke_onSendPos(RALLY_T.noneFinishPick.pid, "900.00|1900.00|0.00|Random rally finish|" .. RALLY_T.noneSurface)
+end
+RALLY_T.noneStartPick = last_event("ke_pick_random_start")
+if RALLY_T.noneStartPick then
+  ke_onSendStart(RALLY_T.noneStartPick.pid, "NONE")
+end
+RALLY_T.nonePrep = last_prepare_index(0)
+RALLY_T.noneChosen, RALLY_T.noneHeader = track_before_prepare(0, RALLY_T.nonePrep, state_race_id(),
+  RALLY_T.noneTrackId, "rally", RALLY_T.noneSurface)
+RALLY_T.noneHist = read_file(runtime .. "events.ndjson"):sub(#RALLY_T.histBeforeFallback + 1)
+report("rally_send_start_none_falls_back_to_library",
+  RALLY_T.noneFinishPick ~= nil and RALLY_T.noneStartPick ~= nil and state_phase() == "countdown"
+    and RALLY_T.noneHeader ~= nil and tonumber(RALLY_T.noneHeader[3]) == RALLY_T.noneTrackId
+    and RALLY_T.noneChosen == read_file(runtime .. "tracks/" .. tostring(RALLY_T.noneTrackId) .. ".trk")
+    and event_data("ke_rally_surface") == RALLY_T.noneSurface
+    and count_events("ke_pick_random_finish") == 1
+    and count_events("ke_pick_random_start") == 1,
+  "finish=" .. tostring(RALLY_T.noneFinishPick ~= nil) .. " start=" .. tostring(RALLY_T.noneStartPick ~= nil)
+    .. " phase=" .. state_phase() .. " track=" .. tostring(RALLY_T.noneHeader and RALLY_T.noneHeader[3])
+    .. " surf=" .. tostring(event_data("ke_rally_surface")))
+report("rally_fallback_history_deferred_before_go",
+  state_phase() == "countdown"
+    and RALLY_T.noneHist:find('"type":"race_start"', 1, true) == nil
+    and RALLY_T.noneHist:find('"type":"race_end"', 1, true) == nil,
+  RALLY_T.noneHist:sub(1, 160))
+RALLY_T.noneRaceId = state_race_id()
+events = {}
+advance(10)
+ke_onTick()
+report("rally_send_start_none_no_pending",
+  state_phase() == "countdown" and state_race_id() == RALLY_T.noneRaceId
+    and count_events("ke_pick_random_finish") == 0
+    and count_events("ke_pick_random_start") == 0
+    and count_events("ke_prepare") == 0,
+  "phase=" .. state_phase() .. " finish=" .. count_events("ke_pick_random_finish")
+    .. " start=" .. count_events("ke_pick_random_start")
+    .. " prep=" .. count_events("ke_prepare"))
+run_ticks(5)
+RALLY_T.noneHistGo = read_file(runtime .. "events.ndjson"):sub(#RALLY_T.histBeforeFallback + 1)
+report("rally_history_start_logged_at_go",
+  state_phase() == "racing"
+    and RALLY_T.noneHistGo:find('"type":"race_start"', 1, true) ~= nil
+    and RALLY_T.noneHistGo:find('"format":"rally"', 1, true) ~= nil
+    and RALLY_T.noneHistGo:find('"track":"Library ' .. RALLY_T.noneSurface .. ' rally"', 1, true) ~= nil,
+  "phase=" .. state_phase() .. " hist=" .. RALLY_T.noneHistGo:sub(-240))
+stop_race()
+
+-- No library: ke_send_start NONE requests another finish of the same surface,
+-- avoiding the old one, and a valid follow-up completes the launch.
+write_current_map()
+write_index({})
+set_format("rally", { random_start = true, mode = "library", max = 10 })
+set_world({ 0, 1 })
+events = {}
+sent = {}
+start_race()
+RALLY_T.noLibPick = last_event("ke_pick_random_finish")
+RALLY_T.noLibMode = RALLY_T.noLibPick and tostring(RALLY_T.noLibPick.data or ""):match("^([^|]+)") or ""
+RALLY_T.noLibSurface = (RALLY_T.noLibMode == "rally_asphalt") and "asphalt" or "gravel"
+if RALLY_T.noLibPick then
+  ke_onSendPos(RALLY_T.noLibPick.pid, "100.00|1100.00|0.00|Old rally finish|" .. RALLY_T.noLibSurface)
+end
+RALLY_T.noLibStart = last_event("ke_pick_random_start")
+if RALLY_T.noLibStart then
+  ke_onSendStart(RALLY_T.noLibStart.pid, "NONE")
+end
+RALLY_T.retryFinish = last_event("ke_pick_random_finish")
+RALLY_T.retryFinishData = RALLY_T.retryFinish and tostring(RALLY_T.retryFinish.data or "") or ""
+report("rally_send_start_none_without_library_retries_finish",
+  RALLY_T.noLibPick ~= nil and RALLY_T.noLibStart ~= nil and state_phase() == "idle"
+    and RALLY_T.retryFinish ~= nil and RALLY_T.retryFinish ~= RALLY_T.noLibPick
+    and count_events("ke_pick_random_finish") == 2
+    and RALLY_T.retryFinishData:find(RALLY_T.noLibMode, 1, true) ~= nil
+    and RALLY_T.retryFinishData:find("avoid=", 1, true) ~= nil
+    and RALLY_T.retryFinishData:find("100.0:1100.0", 1, true) ~= nil
+    and state_text():find('"rally_surface":"' .. RALLY_T.noLibSurface .. '"', 1, true) ~= nil,
+  "phase=" .. state_phase() .. " picks=" .. count_events("ke_pick_random_finish")
+    .. " data=" .. RALLY_T.retryFinishData)
+if RALLY_T.retryFinish then
+  ke_onSendPos(RALLY_T.retryFinish.pid, "120.00|1200.00|0.00|New rally finish|" .. RALLY_T.noLibSurface)
+end
+RALLY_T.retryStart = last_event("ke_pick_random_start")
+RALLY_T.prepBeforeRetryLaunch = count_events("ke_prepare")
+if RALLY_T.retryStart then
+  ke_onSendStart(RALLY_T.retryStart.pid, "10.00|20.00|30.00|0.000|1.000|1000")
+end
+report("rally_send_start_none_retry_completes_launch",
+  RALLY_T.retryFinish ~= nil and RALLY_T.retryStart ~= nil and state_phase() == "countdown"
+    and count_events("ke_prepare") > RALLY_T.prepBeforeRetryLaunch,
+  "finish=" .. tostring(RALLY_T.retryFinish ~= nil) .. " start=" .. tostring(RALLY_T.retryStart ~= nil)
+    .. " phase=" .. state_phase() .. " prep=" .. count_events("ke_prepare"))
+stop_race()
+
+-- Countdown validation failure falls back to the library track once; duplicate
+-- reports from several clients do not start a second retry.
+write_current_map()
+write_index({
+  { id = 610, format = "rally", surface = "gravel", favorite = true, last = 10, times = 0, name = "Library gravel rally" },
+  { id = 611, format = "rally", surface = "asphalt", favorite = false, last = 0, times = 0, name = "Library asphalt rally" },
+})
+set_format("rally", { random_start = true, mode = "library", max = 10 })
+write_track_file(610, RALLY_T.gravelText)
+write_track_file(611, RALLY_T.asphaltText)
+set_world({ 0, 1 })
+events = {}
+sent = {}
+os.remove(runtime .. "events.ndjson")
+RALLY_T.histBeforeDupe = read_file(runtime .. "events.ndjson")
+start_race()
+RALLY_T.cdFinish = last_event("ke_pick_random_finish")
+RALLY_T.cdMode = RALLY_T.cdFinish and tostring(RALLY_T.cdFinish.data or ""):match("^([^|]+)") or ""
+RALLY_T.cdSurface = (RALLY_T.cdMode == "rally_asphalt") and "asphalt" or "gravel"
+RALLY_T.cdTrackId = (RALLY_T.cdSurface == "asphalt") and 611 or 610
+if RALLY_T.cdFinish then
+  ke_onSendPos(RALLY_T.cdFinish.pid, "800.00|1800.00|0.00|Bad rally finish|" .. RALLY_T.cdSurface)
+end
+RALLY_T.cdStart = last_event("ke_pick_random_start")
+if RALLY_T.cdStart then
+  ke_onSendStart(RALLY_T.cdStart.pid, "10.00|20.00|30.00|0.000|1.000|1000")
+end
+RALLY_T.cdRaceId = state_race_id()
+RALLY_T.cdPrepared = count_events("ke_prepare")
+events = {}
+sent = {}
+ke_onRallyUnavailable(RALLY_T.cdStart and RALLY_T.cdStart.pid or 0, "runoff 69")
+RALLY_T.fbRaceId = state_race_id()
+RALLY_T.fbPrep = last_prepare_index(0)
+RALLY_T.fbText, RALLY_T.fbHeader = track_before_prepare(0, RALLY_T.fbPrep, RALLY_T.fbRaceId,
+  RALLY_T.cdTrackId, "rally", RALLY_T.cdSurface)
+report("rally_countdown_unavailable_falls_back_to_library",
+  RALLY_T.cdFinish ~= nil and RALLY_T.cdStart ~= nil and RALLY_T.cdPrepared >= 2
+    and state_phase() == "countdown" and RALLY_T.fbRaceId ~= RALLY_T.cdRaceId
+    and RALLY_T.fbHeader ~= nil and tonumber(RALLY_T.fbHeader[3]) == RALLY_T.cdTrackId
+    and RALLY_T.fbText == read_file(runtime .. "tracks/" .. tostring(RALLY_T.cdTrackId) .. ".trk")
+    and event_data("ke_rally_surface") == RALLY_T.cdSurface
+    and count_events("ke_pick_random_finish") == 0,
+  "phase=" .. state_phase() .. " ids=" .. tostring(RALLY_T.cdRaceId) .. "->" .. tostring(RALLY_T.fbRaceId)
+    .. " track=" .. tostring(RALLY_T.fbHeader and RALLY_T.fbHeader[3])
+    .. " prep=" .. count_events("ke_prepare"))
+RALLY_T.dupeRaceId = state_race_id()
+events = {}
+sent = {}
+ke_onRallyUnavailable(RALLY_T.cdStart and RALLY_T.cdStart.pid or 0, "runoff 69")
+ke_onRallyUnavailable(1, "runoff 69")
+report("rally_duplicate_unavailable_single_fallback",
+  state_phase() == "countdown" and state_race_id() == RALLY_T.dupeRaceId
+    and count_events("ke_pick_random_finish") == 0
+    and count_events("ke_prepare") == 0
+    and count_events("ke_track") == 0,
+  "phase=" .. state_phase() .. " id=" .. state_race_id() .. "/" .. RALLY_T.dupeRaceId
+    .. " picks=" .. count_events("ke_pick_random_finish")
+    .. " prep=" .. count_events("ke_prepare"))
+advance(1)
+ke_onTick()
+RALLY_T.histDupe = read_file(runtime .. "events.ndjson"):sub(#RALLY_T.histBeforeDupe + 1)
+report("rally_countdown_fallback_no_history_before_go",
+  state_phase() == "countdown"
+    and RALLY_T.histDupe:find('"type":"race_start"', 1, true) == nil
+    and RALLY_T.histDupe:find('"type":"race_end"', 1, true) == nil,
+  RALLY_T.histDupe:sub(1, 160))
+stop_race()
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")
