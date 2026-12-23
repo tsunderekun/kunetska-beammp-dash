@@ -370,6 +370,114 @@ report("drag_short_payload_rejected",
     .. " phase=" .. state_phase() .. " msg=" .. tostring(chat_has("неполный ответ")))
 ke_onChatMessage(0, "Player0", "/stoprace")
 
+-- ---------------------------------------------------------------------------
+-- 6. Ring picker NONE must not launch with the old finish; live settings are
+--    frozen during a ring race; drag reversed direction is rejected.
+-- ---------------------------------------------------------------------------
+do
+  set_world({ 0 })
+  set_format("ring")
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_finish")
+  if pick then ke_onSendPos(pick.pid, "NONE") end
+  local cancelled = pick ~= nil and state_phase() == "idle"
+    and count_events("ke_prepare") == 0 and chat_has("Кольцо недоступно")
+  report("ring_picker_none_cancels_without_old_finish", cancelled,
+    "pick=" .. tostring(pick ~= nil) .. " phase=" .. state_phase()
+      .. " prep=" .. count_events("ke_prepare")
+      .. " msg=" .. tostring(chat_has("Кольцо недоступно")))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+do
+  set_world({ 0, 1 })
+  set_format("ring")
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_finish")
+  if pick then ke_onSendPos(pick.pid, "0.00|0.00|0.00|Ring finish|asphalt") end
+  local f = assert(io.open(runtime .. "cmd.txt", "w"))
+  f:write("SET_RING_LAPS|5\nSET_RACE_FORMAT|sprint\n")
+  f:close()
+  advance(1)
+  ke_onTick()
+  local st = state_text()
+  report("ring_live_settings_frozen",
+    state_phase() == "countdown" and st:find('"race_format":"ring"', 1, true) ~= nil
+      and st:find('"ring_laps":3', 1, true) ~= nil,
+    "phase=" .. state_phase() .. " state=" .. st:sub(1, 200))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+do
+  set_world({ 0 })
+  set_format("drag")
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_drag")
+  if pick then
+    ke_onSendDrag(pick.pid, "0.00|0.00|0.00|0.00|402.34|0.00|0.000|-1.000|402.3|A")
+  end
+  report("drag_reversed_direction_rejected",
+    pick ~= nil and state_phase() == "idle" and count_events("ke_prepare") == 0
+      and chat_has("Драг отменён"),
+    "phase=" .. state_phase() .. " prep=" .. count_events("ke_prepare"))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+-- ---------------------------------------------------------------------------
+-- 7. Derby: checkpoints are forced off even with repair_mode=checkpoint; an
+--    instant finish is rejected; one collision pair cannot score twice.
+-- ---------------------------------------------------------------------------
+do
+  local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+  f:write(
+    "language=ru\nallow_repair=0\nrepair_mode=checkpoint\nrace_format=derby\n"
+    .. "ring_laps=3\nrandom_start=0\nready_check_enabled=0\ncountdown_sec=3\n"
+    .. "finish_timeout=30\ncheckpoints_enabled=1\ndnf_broken=0\npowerup_mode=off\n"
+    .. "balance_enabled=0\nfinish_radius=15\n")
+  f:close()
+  set_world({ 0, 1 })
+  events = {}
+  sent = {}
+  start_race()
+  run_ticks(8)
+  local prep = last_event("ke_prepare")
+  local pp = split(prep and prep.data or "")
+  local racing = state_phase() == "racing"
+  advance(1)
+  ke_onArrived(0, "")
+  local earlyChat = chat_has("слишком близко") or chat_has("too close")
+  local earlyFinished = state_text():find('"finished":true', 1, true) ~= nil
+  local earlyRejected = earlyChat and not earlyFinished
+  local earlySent = table.concat(sent or {}, " | ") .. " mode=" .. tostring(state_text():match('"mode":"([^"]*)"'))
+  vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 15, y = 0, z = 0 } }
+  vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
+  advance(6)
+  sent = {}
+  ke_onPlayerHit(0, "54|1")
+  ke_onPlayerHit(1, "54|0")
+  sent = {}
+  ke_onPlayerHit(1, "54|0")
+  local hits = 0
+  for _, msg in ipairs(sent or {}) do
+    if tostring(msg):find("таранит", 1, true) then hits = hits + 1 end
+  end
+  -- The first two calls accepted only one report; a later pair-window call
+  -- stays rejected too.
+  report("derby_no_checkpoints_and_guards",
+    racing and pp[22] == "0" and pp[23] == "checkpoint" and earlyRejected and hits == 0,
+    "racing=" .. tostring(racing) .. " cp=" .. tostring(pp[22])
+      .. " mode=" .. tostring(pp[23]) .. " earlyChat=" .. tostring(earlyChat)
+      .. " earlyFin=" .. tostring(earlyFinished) .. " lateHits=" .. tostring(hits)
+      .. " earlySent=" .. earlySent)
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

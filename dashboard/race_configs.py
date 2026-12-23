@@ -46,12 +46,12 @@ RACE_PRESET_ORDER = (
     'cut_mode', 'cut_penalty_sec', 'cut_limit',
     'drag_mode', 'drag_penalty_sec', 'drag_limit', 'ring_laps',
     'reset_limit',
-    'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
+    'finish_timeout_sec', 'finish_radius', 'random_start',
     'bomzh_filter', 'sabotage_target',
     'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
 )
 RACE_PRESET_FIELDS = frozenset(RACE_PRESET_ORDER)
-LEGACY_PRESET_FIELDS = ('enabled_mods', 'enabled_vanilla')
+LEGACY_PRESET_FIELDS = ('enabled_mods', 'enabled_vanilla', 'countdown_sec')
 
 FORMAT_NAMES = {
     'sprint': ('Спринт', 'Sprint'),
@@ -117,7 +117,7 @@ BUILTIN_PRESETS = [
         collision_mode='off', collision_both=True, dnf_broken=True,
         free_mech_repair=True, auto_dnf_delay='10', balance_enabled=True,
         powerup_mode='arcade', ready_check_enabled=False,
-        reset_limit=2, finish_timeout_sec=45, countdown_sec=10,
+        reset_limit=2, finish_timeout_sec=45,
         finish_radius=15, bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van'],
         min_power_hp=200, max_power_hp=500,
@@ -127,7 +127,7 @@ BUILTIN_PRESETS = [
         race_format='rally', checkpoints_enabled=True, repair_mode='checkpoint',
         ready_check_enabled=True, reset_limit=2, collision_mode='off',
         collision_both=True, powerup_mode='arcade', finish_timeout_sec=60,
-        countdown_sec=10, finish_radius=15, balance_enabled=True,
+        finish_radius=15, balance_enabled=True,
         dnf_broken=True, free_mech_repair=True, auto_dnf_delay='10',
         bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van', 'offroad'],
@@ -138,7 +138,7 @@ BUILTIN_PRESETS = [
         race_format='ring', checkpoints_enabled=True, ring_laps=3,
         repair_mode='checkpoint', ready_check_enabled=True, reset_limit=2,
         collision_mode='off', collision_both=True, powerup_mode='arcade',
-        finish_timeout_sec=60, countdown_sec=10, finish_radius=15,
+        finish_timeout_sec=60, finish_radius=15,
         balance_enabled=True, dnf_broken=True, free_mech_repair=True,
         auto_dnf_delay='10', bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van'],
@@ -149,7 +149,7 @@ BUILTIN_PRESETS = [
         race_format='drag', checkpoints_enabled=False, repair_mode='disq',
         ready_check_enabled=True, reset_limit=1, collision_mode='off',
         collision_both=True, powerup_mode='off', finish_timeout_sec=60,
-        countdown_sec=10, finish_radius=15, balance_enabled=False,
+        finish_radius=15, balance_enabled=False,
         dnf_broken=True, free_mech_repair=True, auto_dnf_delay='10',
         bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van'],
@@ -160,7 +160,7 @@ BUILTIN_PRESETS = [
         race_format='derby', checkpoints_enabled=False, repair_mode='allow',
         ready_check_enabled=True, reset_limit=2, collision_mode='off',
         collision_both=True, powerup_mode='arcade', finish_timeout_sec=120,
-        countdown_sec=10, finish_radius=15, balance_enabled=True,
+        finish_radius=15, balance_enabled=True,
         dnf_broken=True, free_mech_repair=True, auto_dnf_delay='10',
         bomzh_filter=True,
         vehicle_classes=['passenger', 'pickup_van', 'truck', 'offroad', 'other'],
@@ -171,7 +171,7 @@ BUILTIN_PRESETS = [
         race_format='heat_final', checkpoints_enabled=True,
         repair_mode='penalty', ready_check_enabled=True, reset_limit=2,
         collision_mode='off', collision_both=True, powerup_mode='arcade',
-        finish_timeout_sec=60, countdown_sec=10, finish_radius=15,
+        finish_timeout_sec=60, finish_radius=15,
         balance_enabled=True, dnf_broken=True, free_mech_repair=True,
         auto_dnf_delay='10', bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van'],
@@ -182,7 +182,7 @@ BUILTIN_PRESETS = [
         race_format='sprint', powerup_mode='abilities',
         checkpoints_enabled=False, repair_mode='disq',
         ready_check_enabled=False, reset_limit=2, collision_mode='off',
-        collision_both=True, finish_timeout_sec=45, countdown_sec=10,
+        collision_both=True, finish_timeout_sec=45,
         finish_radius=15, balance_enabled=True, dnf_broken=True,
         free_mech_repair=True, auto_dnf_delay='10', bomzh_filter=False,
         vehicle_classes=['passenger', 'pickup_van'],
@@ -298,7 +298,7 @@ def normalize_config(config):
             if not isinstance(value, str) or value not in AUTO_DNF_DELAYS:
                 raise ValueError('auto_dnf_delay must be one of: 0, 5, 10, 15, off')
             clean[key] = value
-        elif key in ('finish_timeout_sec', 'countdown_sec', 'finish_radius'):
+        elif key in ('finish_timeout_sec', 'finish_radius'):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f'{key} must be an integer')
             clean[key] = value

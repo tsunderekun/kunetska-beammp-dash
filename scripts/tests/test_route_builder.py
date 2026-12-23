@@ -57,6 +57,7 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'ring_picker_chooses_loop_finish',
             'ring_candidate_filter_skips_dead_ends',
             'ring_picker_finds_nearby_loop_before_window',
+            'ring_picker_no_loop_replies_none',
             'ring_unavailable_prepare_sends_event',
             'ring_checkpoints_count_and_spacing',
             'ring_cp_trigger_direction_and_progress',
@@ -81,7 +82,11 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'drag_requires_prestart_straight',
             'drag_no_road_none',
             'drag_finish_normal_uses_explicit_direction',
+            'drag_detour_route_cancelled',
             'drag_picker_respects_one_way_direction',
+            'sprint_cp_lag_window_and_height_diag',
+            'sprint_cp_swept_segment_and_teleport_guard',
+            'sprint_no_route_cancelled',
             'sprint_short_route_cancelled',
             'sprint_min_400_and_fast_500',
             'rally_stage_accepted',
@@ -167,6 +172,10 @@ class RouteGuardServerHarnessTests(unittest.TestCase):
             'drag_timeout_cancels_without_race',
             'drag_eighth_payload_accepted',
             'drag_short_payload_rejected',
+            'ring_picker_none_cancels_without_old_finish',
+            'ring_live_settings_frozen',
+            'drag_reversed_direction_rejected',
+            'derby_no_checkpoints_and_guards',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

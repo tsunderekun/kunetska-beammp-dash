@@ -585,6 +585,48 @@ local timeoutOk = event_count("ke_stop", 0) == 1 and event_count("ke_stop", 1) =
   and not duel_active_json()
 report("duel_timeout_20min_without_winner", timeoutOk, stop_text(0))
 
+EXTRA_DUEL = function()
+  local function find_event(name)
+    local found = nil
+    for _, ev in ipairs(events) do
+      if ev.event == name then found = ev end
+    end
+    return found
+  end
+  setup({ 0, 1 })
+  ke_onDuelChallenge(0, "1")
+  reset_logs()
+  write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+  advance(1)
+  ke_onTick()
+  reset_logs()
+  ke_onChatMessage(0, "Player0", "/race")
+  local firstPending = find_event("ke_pick_random_finish")
+  local pendingShown = firstPending ~= nil
+  reset_logs()
+  ke_onDuelRespond(1, "0|1")
+  local busyRejected = not duel_active_json()
+    and event_count("ke_duel_invite", 1, "hide") == 0
+    and (last_event_data("ke_duel_status", 1) or ""):find("error|", 1, true) ~= nil
+    and chat_contains("выбирается")
+  -- Clear the pending finish picker through NONE replies; the retained invite
+  -- must still be acceptable afterwards.
+  if firstPending then ke_onSendPos(firstPending.pid, "NONE") end
+  local secondPending = find_event("ke_pick_random_finish")
+  if secondPending and secondPending.pid ~= (firstPending and firstPending.pid) then
+    ke_onSendPos(secondPending.pid, "NONE")
+  end
+  reset_logs()
+  ke_onDuelRespond(1, "0|1")
+  local acceptedLater = duel_active_json() and event_count("ke_duel_pick_route", 0) == 1
+  report("duel_accept_pending_keeps_invite",
+    pendingShown and busyRejected and acceptedLater,
+    "pending=" .. tostring(pendingShown) .. " busy=" .. tostring(busyRejected)
+      .. " later=" .. tostring(acceptedLater))
+end
+EXTRA_DUEL()
+EXTRA_DUEL = nil
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

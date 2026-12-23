@@ -1665,6 +1665,167 @@ report("rally_countdown_fallback_no_history_before_go",
   RALLY_T.histDupe:sub(1, 160))
 stop_race()
 
+EXTRA_T = {}
+function EXTRA_T.run()
+  -- 13. A bad first submit must not consume the one-shot slot: a valid second
+  --     participant can still submit and create the pending track.
+  stop_race()
+  write_current_map()
+  set_world({ 0, 1 })
+  write_index({})
+  set_format("sprint", { random_start = true, mode = "library" })
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_start")
+  if pick then ke_onSendStart(pick.pid, "10.00|20.00|30.00|0.000|1.000|400") end
+  local raceId = state_race_id()
+  local validText = make_track_text({
+    id = 0, format = "sprint", surface = "asphalt", name = "Second valid",
+    finish = { 10, 400, 30 }, start = { 10, 20, 30 },
+    route = { { 10, 20, 30 }, { 10, 220, 30 }, { 10, 420, 30 } },
+    checkpoints = { { 1, 10, 220, 30 } },
+  })
+  submit_text(0, raceId, validText, { crc = "deadbeef" })
+  local afterBad = read_file(pending_path(raceId))
+  submit_text(1, raceId, validText)
+  local afterGood = read_file(pending_path(raceId))
+  report("submit_bad_crc_then_valid_second",
+    afterBad == "" and afterGood ~= "" and afterGood:find("FORMAT|sprint", 1, true) ~= nil,
+    "bad=" .. #afterBad .. " good=" .. #afterGood)
+  stop_race()
+
+  -- 14. Ring submissions without CPs or with a foreign finish are rejected.
+  write_index({})
+  set_format("ring", { random_start = true, mode = "library", max = 10 })
+  events = {}
+  sent = {}
+  start_race()
+  local ringPick = last_event("ke_pick_random_finish")
+  if ringPick then ke_onSendPos(ringPick.pid, "0.00|0.00|0.00|Ring finish|asphalt") end
+  local ringRid = state_race_id()
+  local ringNoCp = make_track_text({
+    id = 0, format = "ring", surface = "asphalt", name = "Zero CP ring",
+    route = { { 0, 0, 0 }, { 250, 0, 0 }, { 250, 250, 0 }, { 0, 250, 0 } },
+    finish = { 0, 0, 0 }, start = { 0, 0, 0 }, checkpoints = {},
+  })
+  submit_text(0, ringRid, ringNoCp)
+  local noCpPending = read_file(pending_path(ringRid))
+  local ringWrongFinish = make_track_text({
+    id = 0, format = "ring", surface = "asphalt", name = "Wrong finish ring",
+    route = { { 100, 100, 0 }, { 350, 100, 0 }, { 350, 350, 0 }, { 100, 350, 0 } },
+    finish = { 100, 100, 0 }, start = { 100, 100, 0 },
+    checkpoints = { { 1, 100, 350, 0 } },
+  })
+  submit_text(1, ringRid, ringWrongFinish)
+  local wrongFinishPending = read_file(pending_path(ringRid))
+  report("ring_submit_rejects_zero_cp_and_wrong_finish",
+    noCpPending == "" and wrongFinishPending == "",
+    "nocp=" .. #noCpPending .. " wrong=" .. #wrongFinishPending)
+  stop_race()
+
+  -- 15. Library fallback below tracks_max when a local sprint route fails.
+  write_current_map()
+  local fallbackText = make_track_text({
+    id = 20, format = "sprint", surface = "asphalt", name = "Fallback sprint",
+    finish = { 0, 800, 0 }, start = { 0, 0, 0 },
+    route = { { 0, 0, 0 }, { 0, 400, 0 }, { 0, 800, 0 } },
+    checkpoints = { { 1, 0, 400, 0 } },
+  })
+  write_track_file(20, fallbackText)
+  write_index({ { id = 20, format = "sprint", surface = "asphalt", favorite = true, name = "Fallback sprint" } })
+  set_world({ 0, 1 })
+  set_format("sprint", { random_start = true, mode = "library", max = 10 })
+  write_file(runtime .. "cmd.txt", "CLEAR_FINISH\n")
+  advance(1)
+  ke_onTick()
+  events = {}
+  sent = {}
+  start_race()
+  local fp = last_event("ke_pick_random_finish")
+  if fp then ke_onSendPos(fp.pid, "0.00|800.00|0.00|Local finish|asphalt") end
+  local sp = last_event("ke_pick_random_start")
+  if sp then ke_onSendStart(sp.pid, "0.00|0.00|0.00|0.000|1.000|800") end
+  local oldRace = state_race_id()
+  ke_onSprintUnavailable(sp and sp.pid or 0, "150|400")
+  local fbPrep = last_prepare_index(0)
+  local fbText, fbHeader = track_before_prepare(0, fbPrep, state_race_id(), 20, "sprint", "asphalt")
+  report("sprint_countdown_unavailable_library_fallback_below_max",
+    state_phase() == "countdown" and state_race_id() ~= oldRace
+      and fbHeader ~= nil and tonumber(fbHeader[3]) == 20 and fbText == fallbackText,
+    "phase=" .. state_phase() .. " id=" .. tostring(fbHeader and fbHeader[3]))
+  stop_race()
+
+  -- 16. START_RANDOM_RACE in library mode with a full bucket launches the
+  --     library track directly without asking the finish picker.
+  write_current_map()
+  local fullText = make_track_text({
+    id = 30, format = "sprint", surface = "asphalt", name = "Full bucket sprint",
+    finish = { 0, 800, 0 }, start = { 0, 0, 0 },
+    route = { { 0, 0, 0 }, { 0, 400, 0 }, { 0, 800, 0 } },
+    checkpoints = { { 1, 0, 400, 0 } },
+  })
+  write_track_file(30, fullText)
+  write_index(pad_bucket({
+    { id = 30, format = "sprint", surface = "asphalt", favorite = true, name = "Full bucket sprint" },
+  }, "sprint", "asphalt", 10))
+  set_world({ 0, 1 })
+  set_format("sprint", { random_start = true, mode = "library", max = 10 })
+  events = {}
+  sent = {}
+  write_file(runtime .. "cmd.txt", "START_RANDOM_RACE|0|15|auto|700|3200|sprint|1\n")
+  advance(1)
+  ke_onTick()
+  local directPrep = last_prepare_index(0)
+  local directText, directHeader = track_before_prepare(0, directPrep, state_race_id(), 30, "sprint", "asphalt")
+  report("start_random_race_full_bucket_skips_picker",
+    count_events("ke_pick_random_finish") == 0 and count_events("ke_pick_random_start") == 0
+      and directHeader ~= nil and tonumber(directHeader[3]) == 30 and directText == fullText,
+    "picks=" .. count_events("ke_pick_random_finish") .. "/" .. count_events("ke_pick_random_start")
+      .. " track=" .. tostring(directHeader and directHeader[3]))
+  stop_race()
+
+  -- 17. Forced library sprint track under a ring config: track format/name win,
+  --     the applied config finish_radius is sent in ke_prepare.
+  write_current_map()
+  local cfgText = make_track_text({
+    id = 40, format = "sprint", surface = "asphalt", name = "Config radius sprint",
+    finish = { 0, 800, 0 }, start = { 0, 0, 0 },
+    route = { { 0, 0, 0 }, { 0, 400, 0 }, { 0, 800, 0 } },
+    checkpoints = { { 1, 0, 400, 0 } }, radius = 15,
+  })
+  write_track_file(40, cfgText)
+  write_index(pad_bucket({
+    { id = 40, format = "sprint", surface = "asphalt", favorite = true, name = "Config radius sprint" },
+  }, "sprint", "asphalt", 10))
+  local cfgf = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+  cfgf:write("language=en\nallow_repair=0\nrepair_mode=disq\nrace_format=ring\n"
+    .. "ring_laps=3\nrandom_start=1\nready_check_enabled=0\ncountdown_sec=3\n"
+    .. "finish_timeout=30\ncheckpoints_enabled=0\ndnf_broken=0\npowerup_mode=off\n"
+    .. "balance_enabled=0\nfinish_radius=25\ntracks_mode=library\ntracks_max=10\n")
+  cfgf:close()
+  set_world({ 0, 1 })
+  events = {}
+  sent = {}
+  write_file(runtime .. "cmd.txt", "START_TRACK|40|0|25|1\n")
+  advance(1)
+  ke_onTick()
+  local cfgPrep = last_prepare_index(0)
+  local _, cfgHeader = track_before_prepare(0, cfgPrep, state_race_id(), 40, "sprint", "asphalt")
+  local cfgParts = prepare_parts(0)
+  local formatEvent = last_event("ke_race_format")
+  report("track_launch_uses_track_format_and_config_radius",
+    cfgHeader ~= nil and tonumber(cfgHeader[3]) == 40 and cfgHeader[4] == "sprint"
+      and cfgParts and tonumber(cfgParts[8]) == 25
+      and formatEvent and tostring(formatEvent.data) == "sprint",
+    "track=" .. tostring(cfgHeader and cfgHeader[3]) .. " fmt=" .. tostring(cfgHeader and cfgHeader[4])
+      .. " radius=" .. tostring(cfgParts and cfgParts[8])
+      .. " event=" .. tostring(formatEvent and formatEvent.data))
+  stop_race()
+end
+EXTRA_T.run()
+EXTRA_T = nil
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

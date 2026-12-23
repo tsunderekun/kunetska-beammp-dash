@@ -631,6 +631,39 @@ report("cached_ring_lap_and_cp_reset",
     and M._ringLap == 2 and countSent("ke_arrived") == 0 and countSent("ke_track_submit") == 0,
   string.format("lap=%s cp=%d ringLap=%s", tostring(lapPayload), countSent("ke_cp"), tostring(M._ringLap)))
 
+-- Applied config finish_radius wins over the .trk RADIUS metadata: a cached
+-- library track with RADIUS 15 must still be accepted with prepare radius 25.
+resetAll()
+send_track("race-ring-radius", 6, "ring", "asphalt", ringText, { chunkSize = 25 })
+clearCounts()
+local okRingRadius, errRingRadius = doPrepare("ring", 0, 0, 0, 0, 0, 0,
+  { checkpoints = 1, radius = 25, ringLaps = 3 })
+report("cached_track_accepts_config_finish_radius",
+  okRingRadius and M._preparedFinish and M._preparedFinish.radius == 25
+    and routePlannerCalls == 0 and M._racePath.route
+    and math.abs((M._racePath.len or 0) - 1000) < 1,
+  string.format("err=%s radius=%s planner=%d len=%s", tostring(errRingRadius),
+    tostring(M._preparedFinish and M._preparedFinish.radius), routePlannerCalls,
+    tostring(M._racePath.len)))
+
+-- A cached ring track saved without CP entries gets lap checkpoints generated
+-- locally instead of running with an empty checkpoint list.
+resetAll()
+local ringNoCpText = make_track_text({
+  id = 8, format = "ring", surface = "asphalt",
+  points = ringPoints, finish = { 0, 0, 0 }, start = { 0, 0, 0 }, cps = {},
+})
+send_track("race-ring-nocp", 8, "ring", "asphalt", ringNoCpText, { chunkSize = 25 })
+clearCounts()
+local okRingNoCp, errRingNoCp = doPrepare("ring", 0, 0, 0, 0, 0, 0,
+  { checkpoints = 1, ringLaps = 3 })
+local ringNoCpMeta = M._cpMeta or {}
+report("cached_ring_zero_cp_generated",
+  okRingNoCp and M._ringActive == true and #ringNoCpMeta >= 3
+    and (tonumber(sentData("ke_cp_total")[#sentData("ke_cp_total")] or "0") or 0) == #ringNoCpMeta,
+  string.format("err=%s meta=%d cp_total=%s", tostring(errRingNoCp), #ringNoCpMeta,
+    tostring(sentData("ke_cp_total")[#sentData("ke_cp_total")])))
+
 -- ---------------------------------------------------------------------------
 -- 4. Cached rally track: surface match, CP radius 20, no builder.
 -- ---------------------------------------------------------------------------

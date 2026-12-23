@@ -514,6 +514,24 @@ report("ring_picker_finds_nearby_loop_before_window",
   tostring(errNear) .. " data=" .. tostring(nearPick and nearPick.data))
 end
 
+-- No closed loop at all: the ring picker must reply NONE instead of silently
+-- falling back to a plain road/POI finish.
+_newTest = function()
+  reset()
+  lineRoad(0, 0, 0, 600, 50, 1.0)
+  M.ke_race_format("ring")
+  vehicle = makeVehicle(300, 0, 0, 0, 1, 0)
+  sent = {}
+  local okNoLoop, errNoLoop = pcall(M.ke_pick_random_finish, "ring|700|3200")
+  local noLoopItem = lastSent()
+  report("ring_picker_no_loop_replies_none",
+    okNoLoop and noLoopItem and noLoopItem.name == "ke_send_pos"
+      and noLoopItem.data == "NONE",
+    tostring(errNoLoop) .. " data=" .. tostring(noLoopItem and noLoopItem.data))
+end
+_newTest()
+_newTest = nil
+
 -- Ring unavailable in prepare: event to server, no route, no freeze, no synthetic.
 lineRoad(0, 0, 500, 0, 50, 1.0)
 M.ke_race_format("ring")
@@ -852,7 +870,7 @@ do
 -- finish normal so the start grid is behind the plane, never an instant finish.
 reset()
 lineRoad(0, 0, 0, 1100, 25, 1.0)
-forcedRoute = { vec(0, 0, 0), vec(0, 900, 0), vec(0, 402, 0) }
+forcedRoute = { vec(0, 0, 0), vec(0, 402, 0), vec(0, 400, 0) }
 local dragDirOk, dragDirErr = prepareRace("drag", 0, 402, 0, 0, 0, 0,
   { checkpoints = 0, route = forcedRoute })
 local dragNormal = M._racePath and M._racePath.finishNormal or nil
@@ -878,6 +896,10 @@ for i = 1, #owIds - 1 do
   mapData.nodes[b].links[a] = { drivability = 1.0, oneWay = true,
     inNode = b, outNode = a }
 end
+-- A legal short road behind the start (top edge, upward) so the grid can sit
+-- behind the line while the chosen drag run still follows the one-way road.
+mapData.nodes[owIds[#owIds - 1]].links[owIds[#owIds]] = {
+  drivability = 1.0, oneWay = true, inNode = owIds[#owIds - 1], outNode = owIds[#owIds] }
 local okOW, errOW, dataOW, partsOW = pickDrag()
 local owSx, owSy = tonumber(partsOW[1]), tonumber(partsOW[2])
 local owFx, owFy = tonumber(partsOW[4]), tonumber(partsOW[5])
@@ -893,6 +915,104 @@ end
 -- ===========================================================================
 -- 6. Sprint / rally validation and surface mismatch
 -- ===========================================================================
+-- A drag route that detours far beyond the straight chord is rejected in
+-- ke_prepare and reported to the server instead of being submitted to the cache.
+_newDragTest = function()
+  reset()
+  lineRoad(0, 0, 0, 1100, 25, 1.0)
+  forcedRoute = { vec(0, 0, 0), vec(0, 900, 0), vec(0, 402, 0) }
+  local dragDetourOk, dragDetourErr = prepareRace("drag", 0, 402, 0, 0, 0, 0,
+    { checkpoints = 0, route = forcedRoute })
+  local dragDetourRejected = dragDetourOk and countSent("ke_drag_unavailable") == 1
+    and countSent("ke_cp_total") == 0 and hasToast("Драг отменён")
+  report("drag_detour_route_cancelled", dragDetourRejected,
+    string.format("ok=%s err=%s ev=%d cp=%d toast=%s", tostring(dragDetourOk),
+      tostring(dragDetourErr), countSent("ke_drag_unavailable"), countSent("ke_cp_total"),
+      tostring(hasToast("Драг отменён"))))
+  forcedRoute = nil
+
+  -- Sprint with a routePlanner available but no built route must be cancelled,
+  -- not turned into a straight-line checkpoint race.
+  reset()
+  lineRoad(0, 0, 0, 700, 50, 1.0)
+  local savedSetupPath = _G.core_groundMarkers.routePlanner.setupPathMulti
+  _G.core_groundMarkers.routePlanner.setupPathMulti = function(self) self.path = {} end
+  local spNoRouteOk, spNoRouteErr = prepareRace("sprint", 0, 500, 0, 0, 0, 0,
+    { checkpoints = 0 })
+  _G.core_groundMarkers.routePlanner.setupPathMulti = savedSetupPath
+  report("sprint_no_route_cancelled",
+    spNoRouteOk and countSent("ke_sprint_unavailable") == 1 and countSent("ke_cp_total") == 0,
+    tostring(spNoRouteErr) .. " ev=" .. countSent("ke_sprint_unavailable")
+      .. " cp=" .. countSent("ke_cp_total"))
+end
+_newDragTest()
+_newDragTest = nil
+
+-- Sprint/heat_final checkpoints use the same 120 m lag window as rings and a
+-- swept segment check so a frame hitch cannot tunnel through a checkpoint.
+_newCpTest = function()
+  reset()
+  lineRoad(0, 0, 0, 1000, 25, 1.0)
+  local cpPrepOk, cpPrepErr = prepareRace("sprint", 0, 1000, 0, 0, 0, 0,
+    { checkpoints = 1, route = nil })
+  local cpMeta = M._cpMeta and M._cpMeta[1]
+  local hitForward = cpMeta and M._checkpointHit(1,
+    vec(cpMeta.pos.x + cpMeta.dir.x * 1, cpMeta.pos.y + cpMeta.dir.y * 1, cpMeta.pos.z), cpMeta.routeDist - 100)
+  local hitFar = cpMeta and M._checkpointHit(1,
+    vec(cpMeta.pos.x + cpMeta.dir.x * 1, cpMeta.pos.y + cpMeta.dir.y * 1, cpMeta.pos.z), cpMeta.routeDist - 140)
+  local hitHeight = cpMeta and M._checkpointHit(1,
+    vec(cpMeta.pos.x, cpMeta.pos.y, cpMeta.pos.z + 7), cpMeta.routeDist)
+  local heightDiag = false
+  for _, line in ipairs(logs) do
+    if tostring(line):find("pick cp:", 1, true) and tostring(line):find("height", 1, true) then
+      heightDiag = true
+    end
+  end
+  report("sprint_cp_lag_window_and_height_diag",
+    cpPrepOk and cpMeta ~= nil and hitForward == true and hitFar == false
+      and hitHeight == false and heightDiag,
+    tostring(cpPrepErr) .. " fwd=" .. tostring(hitForward) .. " far=" .. tostring(hitFar)
+      .. " h=" .. tostring(hitHeight) .. " diag=" .. tostring(heightDiag))
+
+  -- Swept pass: prev 20 m before the plane, one 0.4 s frame 20 m past it at
+  -- >18 m lateral radius (single-point check would miss both sides).
+  reset()
+  lineRoad(0, 0, 0, 1000, 25, 1.0)
+  prepareRace("sprint", 0, 1000, 0, 0, 0, 0, { checkpoints = 1 })
+  local meta2 = M._cpMeta and M._cpMeta[1]
+  M.ke_countdown("GO")
+  if meta2 then
+    local dir = meta2.dir or vec(0, 1, 0)
+    local prev = vec(meta2.pos.x - dir.x * 20, meta2.pos.y - dir.y * 20, meta2.pos.z)
+    local cur = vec(meta2.pos.x + dir.x * 20, meta2.pos.y + dir.y * 20, meta2.pos.z)
+    M._racePath.lastAt = meta2.routeDist - 20
+    sent = {}
+    vehicle = makeVehicle(prev.x, prev.y, prev.z)
+    M.onUpdate(0.05)
+    local before = countSent("ke_cp")
+    sent = {}
+    vehicle = makeVehicle(cur.x, cur.y, cur.z)
+    M.onUpdate(0.4)
+    local sweptHits = countSent("ke_cp")
+    local sweptPayload = sentData("ke_cp")[1]
+    -- A teleport far past the checkpoint must not count as a swept pass.
+    sent = {}
+    vehicle = makeVehicle(cur.x + 400, cur.y, cur.z)
+    M._cpPrevPos = vec(prev.x, prev.y, prev.z)
+    M.onUpdate(0.05)
+    local teleportHits = countSent("ke_cp")
+    report("sprint_cp_swept_segment_and_teleport_guard",
+      before == 0 and sweptHits == 1 and sweptPayload == "1|" .. tostring(#(M._cpMeta or {}))
+        and teleportHits == 0,
+      string.format("before=%d swept=%d payload=%s tp=%d", before, sweptHits,
+        tostring(sweptPayload), teleportHits))
+  else
+    report("sprint_cp_swept_segment_and_teleport_guard", false, "no checkpoint meta")
+  end
+end
+_newCpTest()
+_newCpTest = nil
+
 -- Sprint 350 m route is cancelled.
 lineRoad(0, 0, 0, 400, 50, 1.0)
 local spShortOk, spShortErr = prepareRace("sprint", 0, 350, 0, 0, 0, 0, { checkpoints = 0 })

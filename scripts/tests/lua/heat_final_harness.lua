@@ -291,6 +291,10 @@ ke_onTick()
 report("final_cancelled_without_two",
   state_phase() == "finished" and chat_has("Финал отменён", cancel_mark),
   state_phase() .. " | " .. table.concat(sent, " | "))
+report("final_cancelled_scores_heat",
+  state_text():find('"place":1,"name":"Player0".-,"score":11', 1, true) ~= nil
+    or state_text():find('"score":11', 1, true) ~= nil,
+  state_text():sub(1, 500))
 
 -- ---------------------------------------------------------------------------
 -- 4. Existing formats keep their behaviour.
@@ -437,6 +441,69 @@ report("picker_retry_uses_next_pid",
   tostring(first_pick_pid) .. "|" .. tostring(second_pick_pid))
 report("picker_retry_launches", state_phase() == "racing", state_phase())
 ke_onChatMessage(0, "Player0", "/stoprace")
+
+-- ---------------------------------------------------------------------------
+-- 5. heat_final checkpoint flow: cpFlag=1, progress/total, duplicate and
+--    mismatch diagnostics, incomplete finish rejected, completion accepted.
+-- ---------------------------------------------------------------------------
+do
+  local sf = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
+  sf:write(
+    "language=ru\nallow_repair=0\nrepair_mode=disq\nrace_format=heat_final\n"
+    .. "random_start=0\nready_check_enabled=0\ncountdown_sec=3\nfinish_timeout=30\n"
+    .. "checkpoints_enabled=1\ndnf_broken=0\npowerup_mode=off\nbalance_enabled=0\n"
+    .. "finish_radius=15\ncut_mode=penalty\ncut_penalty_sec=10\ncut_limit=3\n"
+  )
+  sf:close()
+  set_world({ 0, 1 })
+  sent = {}
+  events = {}
+  start_race()
+  run_ticks(8)
+  local function split_pipe(data)
+    local parts = {}
+    for token in (tostring(data or "") .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = token end
+    return parts
+  end
+  local prep = nil
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_prepare" then prep = ev end
+  end
+  local cpFlag = prep and split_pipe(prep.data)[22]
+  ke_onCpTotal(0, "4")
+  ke_onCheckpoint(0, "1|4")
+  ke_onCheckpoint(0, "1|4")
+  local hist = events_text()
+  local dupLogged = hist:find('"kind":"cp_ignored"', 1, true) ~= nil
+    and hist:find("duplicate", 1, true) ~= nil
+  ke_onCpTotal(0, "8")
+  local changedLogged = events_text():find("cp_total_changed", 1, true) ~= nil
+  ke_onCpTotal(0, "4")
+  ke_onCheckpoint(0, "2|8")
+  hist = events_text()
+  local mismatchLogged = hist:find("cp_total_mismatch", 1, true) ~= nil
+  local keptTotal = state_text():find('"cp_total":4', 1, true) ~= nil
+  advance(6)
+  sent = {}
+  ke_onArrived(0, "")
+  local rejected = chat_has("не пройдены чекпоинты", 0)
+  ke_onCheckpoint(0, "3|4")
+  ke_onCheckpoint(0, "4|4")
+  advance(1)
+  sent = {}
+  ke_onArrived(0, "")
+  local st = state_text()
+  local finishedOk = st:find('"cp_progress":4', 1, true) ~= nil
+    and st:find('"cp_total":4', 1, true) ~= nil
+    and st:find('"pid":0,"name":"Player0","finished":true', 1, true) ~= nil
+  report("heat_final_cp_flow_and_diagnostics",
+    state_phase() == "racing" and cpFlag == "1" and dupLogged and changedLogged
+      and mismatchLogged and keptTotal and rejected and finishedOk,
+    string.format("phase=%s cpFlag=%s dup=%s changed=%s mismatch=%s kept=%s rejected=%s finished=%s",
+      state_phase(), tostring(cpFlag), tostring(dupLogged), tostring(changedLogged),
+      tostring(mismatchLogged), tostring(keptTotal), tostring(rejected), tostring(finishedOk)))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
 
 results_text = table.concat(lines, "\n")
 results_fail = failures

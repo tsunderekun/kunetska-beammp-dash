@@ -85,7 +85,10 @@ class HeatFinalHarnessTests(unittest.TestCase):
         self._passes('small_field_no_final')
 
     def test_final_is_cancelled_when_finalists_leave(self):
-        self._passes('final_cancelled_without_two')
+        self._passes('final_cancelled_without_two', 'final_cancelled_scores_heat')
+
+    def test_heat_final_checkpoint_flow(self):
+        self._passes('heat_final_cp_flow_and_diagnostics')
 
     def test_existing_formats_are_unchanged(self):
         self._passes('sprint_unchanged', 'rally_checkpoints', 'drag_no_checkpoints',

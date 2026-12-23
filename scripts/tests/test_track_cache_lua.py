@@ -139,6 +139,11 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'rally_countdown_unavailable_falls_back_to_library',
             'rally_duplicate_unavailable_single_fallback',
             'rally_countdown_fallback_no_history_before_go',
+            'submit_bad_crc_then_valid_second',
+            'ring_submit_rejects_zero_cp_and_wrong_finish',
+            'sprint_countdown_unavailable_library_fallback_below_max',
+            'start_random_race_full_bucket_skips_picker',
+            'track_launch_uses_track_format_and_config_radius',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
@@ -199,6 +204,8 @@ class TrackCacheClientHarnessTests(unittest.TestCase):
             'cached_ring_no_builders_and_bounds',
             'cached_ring_finish_plane',
             'cached_ring_lap_and_cp_reset',
+            'cached_track_accepts_config_finish_radius',
+            'cached_ring_zero_cp_generated',
             'cached_rally_surface_and_cp_radius',
             'cached_drag_applies_without_builder',
             'cached_heat_final_maps_format',

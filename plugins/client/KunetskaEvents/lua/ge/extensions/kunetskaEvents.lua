@@ -3814,8 +3814,14 @@ M._buildRingRoute = function(finishPos, skipRefine)
 
     if not skipRefine then
         local dense = M._refinePolyline(best.pts, 80)
-        if dense and #dense >= 4 and M._ringGeometryValid(dense) then
-            best.pts = dense
+        if dense and #dense >= 4 then
+            local denseLen = M._ringLength(dense)
+            local denseOk = M._ringGeometryValid(dense)
+            -- Refinement is cosmetic: keep the raw graph loop when the denser
+            -- client-side route would leave the 600..2000 m bounds.
+            if denseOk and denseLen >= 600 and denseLen <= 2000 then
+                best.pts = dense
+            end
         end
     end
     local route, total = {}, 0
@@ -3871,7 +3877,9 @@ M._ringPickFromCandidates = function(items, maxTries)
         local j = math.random(1, i)
         list[i], list[j] = list[j], list[i]
     end
+    local deadline = os.clock() + 1.5
     for i = 1, tries do
+        if os.clock() > deadline then break end
         local item = list[i]
         local quick = M._buildRingRoute(item.pos, true)
         if quick then
@@ -4103,6 +4111,37 @@ M._rallyStageIssue = function(startPos, finishPos, route, routeLen)
     return nil
 end
 
+-- One diagnostic line per checkpoint/reason: written to the normal client log
+-- via _pickDiag so a missed checkpoint can be investigated from the live log.
+M._checkpointRefuse = function(idx, reason, meta, pos)
+    local key = tostring(idx) .. ":" .. tostring(reason)
+    M._cpDiagLogged = M._cpDiagLogged or {}
+    if M._cpDiagLogged[key] then return end
+    M._cpDiagLogged[key] = true
+    local dx, dy, dz = 0, 0, 0
+    local hdist, at, diff, dot = -1, racePath and racePath.lastAt or nil, nil, nil
+    if meta and pos and meta.pos then
+        dx, dy, dz = pos.x - meta.pos.x, pos.y - meta.pos.y, pos.z - meta.pos.z
+        hdist = math.sqrt(dx * dx + dy * dy)
+        diff = (at ~= nil and meta.routeDist) and (at - meta.routeDist) or nil
+        if meta.dir then dot = dx * meta.dir.x + dy * meta.dir.y end
+    end
+    local speed = nil
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        local v = veh and veh:getVelocity()
+        if v then speed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end
+    end)
+    local detail = string.format(
+        "lastAt=%s routeDist=%s diff=%s hdist=%.1f dz=%.1f dot=%s dt=%s speed=%s fmt=%s cp=%d/%d ring=%s",
+        tostring(at), tostring(meta and meta.routeDist), tostring(diff), hdist or -1, math.abs(dz),
+        dot ~= nil and string.format("%.1f", dot) or "nil",
+        tostring(M._lastFrameDt), speed and string.format("%.0f", speed) or "nil",
+        tostring(M._raceFormatKey), tonumber(currentCpIdx) or 0, #(checkpoints or {}),
+        tostring(M._ringActive == true))
+    M._pickDiag("cp", tostring(idx) .. ":" .. tostring(reason), idx, detail)
+end
+
 M._checkpointHit = function(idx, pos, progressOverride)
     local cpPos = checkpoints[idx]
     if not cpPos or not pos then return false end
@@ -4110,20 +4149,66 @@ M._checkpointHit = function(idx, pos, progressOverride)
     if not meta then return pos:distance(cpPos) <= 30 end
     local dx, dy, dz = pos.x - meta.pos.x, pos.y - meta.pos.y, pos.z - meta.pos.z
     local r = meta.radius or 18
-    if dx * dx + dy * dy > r * r then return false end
-    if math.abs(dz) > 6 then return false end
+    local h2 = dx * dx + dy * dy
+    if h2 > r * r then
+        if h2 <= (r + 10) * (r + 10) then M._checkpointRefuse(idx, "radius", meta, pos) end
+        return false
+    end
+    if math.abs(dz) > 6 then
+        M._checkpointRefuse(idx, "height", meta, pos)
+        return false
+    end
     local dir = meta.dir
-    if dir and (dx * dir.x + dy * dir.y) < -2 then return false end
+    local dot = dir and (dx * dir.x + dy * dir.y) or 0
+    if dir and dot < -2 then
+        M._checkpointRefuse(idx, "behind_plane", meta, pos)
+        return false
+    end
     local at = progressOverride
     if at == nil then at = racePath.lastAt end
     if at ~= nil and meta.routeDist then
-        -- Route progress is refreshed every 0.5 s, so at ring speeds (and
-        -- with frame hitches) it can lag behind the checkpoint plane. Keep a
-        -- tighter window on linears and a wider one on rings, where the
-        -- radius+direction check already prevents taking another branch.
-        local tol = M._ringActive and 120 or 60
-        if math.abs(at - meta.routeDist) > tol then return false end
+        -- Progress is refreshed on ~0.5 s frames; keep the same 120 m window
+        -- for sprint/heat_final as for rings so a lagging sample does not
+        -- silently reject a real pass.
+        local tol = 120
+        if math.abs(at - meta.routeDist) > tol then
+            M._checkpointRefuse(idx, "progress", meta, pos)
+            return false
+        end
     end
+    return true
+end
+
+-- Swept checkpoint test: a frame hitch can jump the car from before the
+-- checkpoint plane to beyond the trigger radius. Detect a forward plane
+-- crossing on the segment prevPos..pos (short segments only, so a teleport is
+-- never counted).
+M._checkpointSweptHit = function(idx, prevPos, pos, dt)
+    if not prevPos or not pos then return false end
+    local meta = M._cpMeta and M._cpMeta[idx]
+    if not meta or not meta.dir or not meta.routeDist then return false end
+    local segLen = prevPos:distance(pos)
+    if segLen < 0.01 or segLen > 150 then return false end
+    local pdx, pdy = prevPos.x - meta.pos.x, prevPos.y - meta.pos.y
+    local cdx, cdy = pos.x - meta.pos.x, pos.y - meta.pos.y
+    local prevDot = pdx * meta.dir.x + pdy * meta.dir.y
+    local curDot = cdx * meta.dir.x + cdy * meta.dir.y
+    if not (prevDot < -2 and curDot >= -2) then return false end
+    local span = curDot - prevDot
+    local t = span ~= 0 and ((-2 - prevDot) / span) or 1
+    t = math.max(0, math.min(1, t))
+    local ix = prevPos.x + (pos.x - prevPos.x) * t
+    local iy = prevPos.y + (pos.y - prevPos.y) * t
+    local iz = prevPos.z + (pos.z - prevPos.z) * t
+    local dx, dy, dz = ix - meta.pos.x, iy - meta.pos.y, iz - meta.pos.z
+    local r = meta.radius or 18
+    if dx * dx + dy * dy > r * r then return false end
+    if math.abs(dz) > 6 then return false end
+    local at = racePath.lastAt
+    if at ~= nil and math.abs(at - meta.routeDist) > 120 then return false end
+    M._pickDiag("cp", tostring(idx) .. ":swept_hit", idx,
+        string.format("seg=%.1f dt=%s lastAt=%s routeDist=%s", segLen,
+            tostring(dt or M._lastFrameDt), tostring(at), tostring(meta.routeDist)))
     return true
 end
 
@@ -4411,6 +4496,7 @@ clearMarkers = function()
     racePath.finishLockedAt = 0
     racePath.lastAt = nil
     racePath.lastPos = nil
+    M._cpPrevPos = nil
     pendingTeleport = nil
     tempFreezeTimer = 0
     setVehicleFreeze(false)
@@ -5351,19 +5437,29 @@ local function onPickRandomFinish(rawData)
             if #ringRoads == 0 then ringRoads = roads end
             local checked = M._pickAvoidFilter(ringRoads, avoid, 180)
             local found = M._ringPickFromCandidates(checked, 256)
-            if found then
-                local item = found.item
-                pick = {
-                    id = item.id,
-                    pos = found.route.finishPos or item.pos,
-                    dist = item.dist,
-                    neighbor = item.neighbor,
-                    maxDriv = item.maxDriv,
-                    dirt = item.dirt, asphalt = item.asphalt,
-                    rawDirt = item.rawDirt, rawAsphalt = item.rawAsphalt,
-                }
-                kind = "road"
+            if not found then
+                -- A ring must be a real closed loop. Never fall through to a
+                -- normal road/POI: that finish would be rejected later in
+                -- ke_prepare after ready-check/teleport.
+                local ringDetail = string.format("mode=%s, origin=%s, ring candidates=%d, avoid=%d",
+                    tostring(mode), src, #checked, #avoid)
+                M._pickDiag("ring", "no simple loop", #checked, ringDetail)
+                reply("NONE", "no ring loop", #checked, ringDetail)
+                showMsg(L("На карте нет простой замкнутой петли 600–2000 м.",
+                    "The map has no simple 600–2000 m closed loop."), 4)
+                return
             end
+            local item = found.item
+            pick = {
+                id = item.id,
+                pos = found.route.finishPos or item.pos,
+                dist = item.dist,
+                neighbor = item.neighbor,
+                maxDriv = item.maxDriv,
+                dirt = item.dirt, asphalt = item.asphalt,
+                rawDirt = item.rawDirt, rawAsphalt = item.rawAsphalt,
+            }
+            kind = "road"
         end
         if not pick then
             if mode == "poi" then
@@ -5560,20 +5656,55 @@ local function onPickRandomStart(rawData)
                 return
             end
         else
+            local fmtKey = M._raceFormatKey or ""
+            local minStart = 0
+            if fmtKey == "sprint" or fmtKey == "heatfinal" then
+                minStart = 400
+            elseif fmtKey == "derby" then
+                minStart = 250
+            end
+            local function farEnough(pos)
+                if not pos then return false end
+                if minStart <= 0 then return true end
+                local dx, dy, dz = pos.x - fPos.x, pos.y - fPos.y, pos.z - fPos.z
+                return math.sqrt(dx * dx + dy * dy + dz * dz) >= minStart
+            end
             if #roadPool > 0 then
-                pick, kind = roadPool[math.random(1, #roadPool)], "road"
-            else
+                local valid = {}
+                for i = 1, #roadPool do
+                    if farEnough(roadPool[i].pos) then valid[#valid + 1] = roadPool[i] end
+                end
+                if #valid > 0 then
+                    pick, kind = valid[math.random(1, #valid)], "road"
+                end
+            end
+            if not pick and kind == nil then
                 local pois = M._pickAvoidFilter(
                     collectPoiCandidates(fPos, 0, 1e9, false, true), avoid, 250)
                 local poiPool = M._pickRefine(pois, fPos, 150, true)
-                if #poiPool > 0 then
-                    pick, kind = poiPool[math.random(1, #poiPool)], "poi"
+                local validPoi = {}
+                for i = 1, #poiPool do
+                    if farEnough(poiPool[i].pos) then validPoi[#validPoi + 1] = poiPool[i] end
+                end
+                if #validPoi > 0 then
+                    pick, kind = validPoi[math.random(1, #validPoi)], "poi"
                 end
             end
-            if not pick and origin and hasOrigin then
+            if not pick and minStart <= 0 and origin and hasOrigin then
                 -- Last resort: start where the player/camera is. Better than an
                 -- empty reply; the server would only use its default start anyway.
                 pick, kind = { pos = origin, dist = fPos:distance(origin) }, "current"
+            end
+            if not pick and minStart > 0 and origin and hasOrigin and farEnough(origin) then
+                pick, kind = { pos = origin, dist = fPos:distance(origin) }, "current"
+            end
+            if not pick and minStart > 0 then
+                local msg = string.format(
+                    "origin=%s, anchor=%s, roads=%d (%s), avoid=%d, minStart=%d, no valid start",
+                    src, anchor, #roads, note, #avoid, minStart)
+                M._pickDiag("start", "no valid start distance", #roads, msg)
+                reply("NONE", "no valid start distance", #roads, msg)
+                return
             end
         end
 
@@ -5672,6 +5803,9 @@ M.ke_pick_drag = function(rawData)
         local COS8 = math.cos(math.rad(8))
         local COS12 = math.cos(math.rad(12))
         local COS7 = math.cos(math.rad(7))
+        -- Bounded synchronous work: the server gives the picker 4 s and a huge
+        -- road graph must not freeze the client thread or miss the deadline.
+        local pickDeadline = os.clock() + 1.8
 
         local function buildAdj(minDriv)
             local adj = {}
@@ -5680,7 +5814,9 @@ M.ke_pick_drag = function(rawData)
                 for _, edge in ipairs(rg.adj[id] or {}) do
                     local nbId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
-                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
+                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg)
+                        and M._linkAllowsTravel(link, id, nbId)
+                        and M._nodeAllowed(cg, nbId, nodes[nbId]) then
                         local nbPos = posOf(nbId)
                         if nbPos then
                             list[#list + 1] = { id = nbId, pos = nbPos, driv = driv, link = link }
@@ -5703,7 +5839,7 @@ M.ke_pick_drag = function(rawData)
                 steps = steps + 1
                 local best, bestDot = nil, COS8
                 for _, nb in ipairs(adj[curId] or {}) do
-                    if nb.id ~= prevId then
+                    if nb.id ~= prevId and M._linkAllowsTravel(nb.link, curId, nb.id) then
                         local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
                         local l = flatLen(vx, vy)
                         if l > 0.5 then
@@ -5809,11 +5945,13 @@ M.ke_pick_drag = function(rawData)
             end
             local best, examined = nil, 0
             for oi = 1, #order do
+                if os.clock() > pickDeadline then return best end
                 local sid = order[oi]
                 local startPos = posOf(sid)
                 local startAdj = adj[sid]
                 if startPos and startAdj then
                     for ai = 1, #startAdj do
+                        if os.clock() > pickDeadline then return best end
                         local first = startAdj[ai]
                         local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
                         local fl = flatLen(fdx, fdy)
@@ -5827,6 +5965,9 @@ M.ke_pick_drag = function(rawData)
                                 local steps = 0
                                 while total < limit and steps < 260 do
                                     steps = steps + 1
+                                    if steps >= 32 and steps % 32 == 0 and os.clock() > pickDeadline then
+                                        return best
+                                    end
                                     local curAdj = adj[curId]
                                     if not curAdj then break end
                                     local curPos = pathPts[#pathPts]
@@ -5867,6 +6008,7 @@ M.ke_pick_drag = function(rawData)
                                 end
                                 examined = examined + 1
                                 if examined > 5000 and best then return best end
+                                if examined > 20000 then return best end
                             end
                         end
                     end
@@ -6838,7 +6980,7 @@ M._trackParse = function(text)
     if d.race_id ~= "" and not d.race_id:match("^[%w_%.%-]+$") then return nil end
     local bounds = ({
         sprint = { 50, 30000 }, heat_final = { 50, 30000 },
-        rally = { 100, 50000 }, ring = { 100, 20000 }, drag = { 50, 2000 },
+        rally = { 100, 50000 }, ring = { 600, 2000 }, drag = { 150, 500 },
     })[d.format]
     if not bounds then return nil end
     local surfaces = { asphalt = true, gravel = true, mixed = true, dirt = true, snow = true }
@@ -6864,6 +7006,26 @@ M._trackParse = function(text)
         local dy = d.start.y - d.finish.y
         local dz = d.start.z - d.finish.z
         if math.sqrt(dx * dx + dy * dy + dz * dz) > 2.0 then return nil end
+        local f0 = d.route[1]
+        local fx, fy, fz = f0.x - d.finish.x, f0.y - d.finish.y, f0.z - d.finish.z
+        if math.sqrt(fx * fx + fy * fy + fz * fz) > 30 then return nil end
+        local pts = {}
+        for i = 1, #d.route do
+            local p = d.route[i]
+            pts[#pts + 1] = vec3(p.x, p.y, p.z)
+        end
+        local a, b = pts[1], pts[#pts]
+        if a:distance(b) > 0.5 then pts[#pts + 1] = vec3(a.x, a.y, a.z) end
+        if not M._ringGeometryValid(pts) then return nil end
+    elseif d.format == "drag" then
+        local route = {}
+        for i = 1, #d.route do
+            local p = d.route[i]
+            route[i] = { pos = vec3(p.x, p.y, p.z) }
+        end
+        local sp = vec3(d.start.x, d.start.y, d.start.z)
+        local fp = vec3(d.finish.x, d.finish.y, d.finish.z)
+        if M._dragRouteIssue(route, total, sp, fp, nil, nil) then return nil end
     end
     d.total_length = total
     return d
@@ -6969,22 +7131,45 @@ function M.ke_track(raw)
 end
 
 M._trackValidateForPrepare = function(track, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius, posTol)
-    if not track then return false end
-    if track.algo ~= "ke-route-v1" then return false end
-    local mapped = (track.format == "heat_final") and "heatfinal" or track.format
-    if fmtKey == "" or fmtKey ~= mapped then return false end
-    if track.format == "rally" and (M._rallySurface == nil or track.surface ~= M._rallySurface) then
+    local function fail(reason)
+        M._trackValidateReason = reason
         return false
     end
+    M._trackValidateReason = nil
+    if not track then return fail("no_track") end
+    if track.algo ~= "ke-route-v1" then return fail("algo") end
+    local mapped = (track.format == "heat_final") and "heatfinal" or track.format
+    if fmtKey == "" or fmtKey ~= mapped then return fail("format") end
+    if track.format == "rally" and (M._rallySurface == nil or track.surface ~= M._rallySurface) then
+        return fail("surface")
+    end
     local curMap = M._trackMapPath()
-    if not curMap or curMap ~= track.map_path then return false end
+    if not curMap or curMap ~= track.map_path then return fail("map") end
     local tol = tonumber(posTol) or 2.0
     local dx, dy, dz = track.finish.x - fx, track.finish.y - fy, track.finish.z - fz
-    if math.sqrt(dx * dx + dy * dy + dz * dz) > tol then return false end
-    if math.abs((tonumber(radius) or 15) - track.radius) > 1.0 then return false end
-    if not hasStart then return false end
+    if math.sqrt(dx * dx + dy * dy + dz * dz) > tol then return fail("finish") end
+    -- The finish radius comes from ke_prepare (the applied config); the .trk
+    -- RADIUS is validated by the parser (2..150) but must not reject a library
+    -- track when the applied config changed finish_radius.
+    if not hasStart then return fail("has_start") end
     local ex, ey, ez = track.start.x - sx, track.start.y - sy, track.start.z - sz
-    if math.sqrt(ex * ex + ey * ey + ez * ez) > tol then return false end
+    if math.sqrt(ex * ex + ey * ey + ez * ez) > tol then return fail("start") end
+    if track.format == "ring" then
+        local total = tonumber(track.total_length) or tonumber(track.length) or 0
+        if total < 600 - 0.01 or total > 2000 + 0.01 then return fail("ring_length") end
+        if #(track.route or {}) < 4 then return fail("ring_route") end
+    elseif track.format == "drag" then
+        local hx, hy = track.finish.x - track.start.x, track.finish.y - track.start.y
+        local hdist = math.sqrt(hx * hx + hy * hy)
+        if hdist < 1 then return fail("drag_length") end
+        if not M._dragRouteIssue(track.route, tonumber(track.total_length) or tonumber(track.length),
+            vec3(track.start.x, track.start.y, track.start.z),
+            vec3(track.finish.x, track.finish.y, track.finish.z), hx / hdist, hy / hdist) then
+            return fail("drag_geometry")
+        end
+    elseif track.format == "sprint" or track.format == "heat_final" then
+        if (tonumber(track.length) or 0) < 400 - 0.01 then return fail("length") end
+    end
     return true
 end
 
@@ -7002,6 +7187,10 @@ M._trackTakeForPrepare = function(fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radi
             M._track.active = ready
             return ready
         end
+        M._pickDiag("track_cache", tostring(M._trackValidateReason or "race_id"), tonumber(ready.race_id ~= M._track.race_id and 1 or 0),
+            string.format("race=%s fmt=%s cached=%s expected=%s reason=%s",
+                tostring(M._track.race_id), tostring(fmtKey), tostring(ready.format),
+                tostring(fmtKey), tostring(M._trackValidateReason)))
         M._track.active = nil
         return nil
     end
@@ -7010,6 +7199,10 @@ M._trackTakeForPrepare = function(fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radi
         if M._trackValidateForPrepare(active, fmtKey, fx, fy, fz, sx, sy, sz, hasStart, radius) then
             return active
         end
+        M._pickDiag("track_cache", tostring(M._trackValidateReason or "rejected"), 0,
+            string.format("race=%s fmt=%s active=%s reason=%s",
+                tostring(M._track.race_id), tostring(fmtKey), tostring(active.format),
+                tostring(M._trackValidateReason)))
         M._track.active = nil
     end
     return nil
@@ -7076,7 +7269,9 @@ M._applyLiveRingTrack = function(track)
     local route, total = M._trackApply(track)
     if not route or not total or total <= 0 then return false end
     finishPos = vec3(track.finish.x, track.finish.y, track.finish.z)
-    finishRadius = tonumber(track.radius) or finishRadius
+    -- The applied config owns finish_radius (ke_prepare); never replace it with
+    -- the track file's RADIUS metadata.
+    finishRadius = tonumber(er) or finishRadius
     local sp = vec3(track.start.x, track.start.y, track.start.z)
     racePath.route = route
     racePath.len = total
@@ -7099,6 +7294,19 @@ M._applyLiveRingTrack = function(track)
         pendingTeleport.routeDir = startDir
         pendingTeleport.gridOpts = racePath.grid
         pendingTeleport.force = true
+        teleportTimer = 0.4
+        teleportElapsed = 0
+    elseif not raceActive then
+        -- The first prepare's teleport already expired while the shared route
+        -- arrived late: place the car on the updated grid slot before GO.
+        pendingTeleport = {
+            pos = vec3(finishPos.x, finishPos.y, finishPos.z),
+            dx = startDir.x, dy = startDir.y,
+            slot = M._preparedSlot or 0,
+            routeDir = startDir,
+            gridOpts = racePath.grid,
+            force = true,
+        }
         teleportTimer = 0.4
         teleportElapsed = 0
     end
@@ -7200,7 +7408,7 @@ M._trackMakeSubmit = function(raceId, fmtKey, route, routeLen, sp, finishPos, fi
     if sampledLen <= 0 then return nil end
     local bounds = ({
         sprint = { 50, 30000 }, heat_final = { 50, 30000 },
-        rally = { 100, 50000 }, ring = { 100, 20000 }, drag = { 50, 2000 },
+        rally = { 100, 50000 }, ring = { 600, 2000 }, drag = { 150, 500 },
     })[fmt]
     if not bounds or sampledLen < bounds[1] or sampledLen > bounds[2] then return nil end
     local lines = {
@@ -7284,6 +7492,49 @@ M._trackMaybeSubmit = function(fmtKey, route, routeLen, sp, finishPos, finishRad
     end
 end
 
+-- Drag route validation shared by ke_prepare and cached straight tracks.
+M._dragRouteIssue = function(route, routeLen, sp, fPos, dx, dy)
+    if not route or #route < 2 or not routeLen or routeLen <= 0 or not sp or not fPos then
+        return "no_route"
+    end
+    local hx, hy = fPos.x - sp.x, fPos.y - sp.y
+    local hdist = math.sqrt(hx * hx + hy * hy)
+    local quarter = math.abs(hdist - 402.336) <= 15
+    local eighth = math.abs(hdist - 201.168) <= 15
+    if hdist < 50 then return "too_short" end
+    if not quarter and not eighth then return "bad_length" end
+    if math.abs((tonumber(routeLen) or 0) - hdist) > math.max(22, hdist * 0.12) then
+        return "bad_route_length"
+    end
+    local ux, uy = hx / hdist, hy / hdist
+    if dx and dy then
+        local dl = math.sqrt(dx * dx + dy * dy)
+        if dl > 0.01 then
+            if (dx * ux + dy * uy) / dl < 0.7 then return "direction" end
+        end
+    end
+    local p0 = route[1] and route[1].pos or nil
+    local pn = route[#route] and route[#route].pos or nil
+    if not p0 or not pn then return "no_route" end
+    if p0:distance(sp) > 25 then return "start_endpoint" end
+    if pn:distance(fPos) > 25 then return "finish_endpoint" end
+    local maxLat = 0
+    for i = 1, #route do
+        local p = route[i].pos
+        if p then
+            local px, py = p.x - sp.x, p.y - sp.y
+            local lat = math.abs(px * uy - py * ux)
+            if lat > maxLat then maxLat = lat end
+        end
+    end
+    if maxLat > 15 then return "not_straight" end
+    local a, b = route[1].pos, route[2].pos
+    local sx, sy = b.x - a.x, b.y - a.y
+    local sl = math.sqrt(sx * sx + sy * sy)
+    if sl < 0.01 or (sx * ux + sy * uy) / sl < 0.7 then return "direction" end
+    return nil
+end
+
 local function onPrepare(rawData)
     if type(rawData) ~= "string" then return end
     local parts = {}
@@ -7327,6 +7578,7 @@ local function onPrepare(rawData)
     local dx = tonumber(parts[15]) or 0
     local dy = tonumber(parts[16]) or 1
     local slot = tonumber(parts[17]) or 0
+    M._preparedSlot = slot
     local bomzhFilter = (parts[18] ~= "0")
     -- A recovery ke_prepare can arrive after the roulette already picked the
     -- paint. Keep that paint for the same race instead of rolling a new colour.
@@ -7335,7 +7587,8 @@ local function onPrepare(rawData)
     collisionMode = (parts[19] ~= nil and parts[19] ~= "") and parts[19] or "off"
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
-    checkpointsEnabled = (parts[22] == "1")
+    local isDerbyPrepare = (mode == "derby" or M._raceFormatKey == "derby")
+    checkpointsEnabled = (parts[22] == "1") and not isDerbyPrepare
     -- Required parts[24]/[25] carry the auto-DNF delay and whether a complete
     -- mechanical breakdown makes the next repair free.
     local rawAutoDnf = tostring(parts[24]):lower()
@@ -7377,6 +7630,8 @@ local function onPrepare(rawData)
     derbyMode = (mode == "derby")
     localFinished = false
     finishFreeze = false
+    M._cpPrevPos = nil
+    M._cpDiagLogged = nil
     local prepareSeed = tonumber(parts[3])
     -- A playlist added while the game is running is picked up on the next race.
     getRaceMusicFiles(true)
@@ -7519,21 +7774,28 @@ local function onPrepare(rawData)
         end
         finishPos = cachedOk and vec3(cachedTrack.finish.x, cachedTrack.finish.y, cachedTrack.finish.z)
             or vec3(fx, fy, fz)
-        finishRadius = cachedOk and cachedTrack.radius or radius
+        -- The applied config owns finish_radius: ke_prepare carries the radius
+        -- to use, while the cached track's RADIUS is only metadata.
+        finishRadius = radius
         local roadGrid, roadCell = M._buildRoadGrid(64)
         if not cachedOk then
             -- Repair a finish left over from another map (or a floating spawn POI)
-            -- before the route and the checkpoints are derived from it.
-            local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, finishPos, 100, 15)
-            if finishMoved then
-                finishPos = snappedFinish
-                M._pickDiag("finish", "snapped to road", 0, string.format(
-                    "old=%.1f,%.1f,%.1f new=%.1f,%.1f,%.1f",
-                    fx, fy, fz, finishPos.x, finishPos.y, finishPos.z))
-                showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
-                    "The finish was airborne — moved it to the nearest road."),
-                    L("Похоже, точка осталась от другой карты.", "The point was probably left over from another map."),
-                    "warning", 6)
+            -- before the route and the checkpoints are derived from it. Drag and
+            -- duel pick the finish for an exact road edge/straight: a horizontal
+            -- snap would move it to another level/road.
+            local snapOk = M._raceFormatKey ~= "drag" and M._raceFormatKey ~= "duel"
+            if snapOk then
+                local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, finishPos, 100, 15)
+                if finishMoved then
+                    finishPos = snappedFinish
+                    M._pickDiag("finish", "snapped to road", 0, string.format(
+                        "old=%.1f,%.1f,%.1f new=%.1f,%.1f,%.1f",
+                        fx, fy, fz, finishPos.x, finishPos.y, finishPos.z))
+                    showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
+                        "The finish was airborne — moved it to the nearest road."),
+                        L("Похоже, точка осталась от другой карты.", "The point was probably left over from another map."),
+                        "warning", 6)
+                end
             end
         end
         raceActive = false
@@ -7602,18 +7864,40 @@ local function onPrepare(rawData)
             route, routeLen = buildRoutePath(sp, finishPos)
         end
         local fmtKey = M._raceFormatKey
-        if not cachedOk and (fmtKey == "sprint" or fmtKey == "heatfinal") then
+        if fmtKey == "derby" then checkpointsEnabled = false end
+        if fmtKey == "sprint" or fmtKey == "heatfinal" then
             local straight = sp:distance(finishPos)
-            local effective = (route and #route >= 2 and routeLen > 0) and routeLen or straight
+            local hasRoute = route ~= nil and #route >= 2 and (tonumber(routeLen) or 0) > 0
             local minLen = ((configPowerHp(model, chosenCfg) or 0) >= 500) and 500 or 400
-            if effective < minLen then
+            local rp = core_groundMarkers and core_groundMarkers.routePlanner
+            local plannerAvailable = rp ~= nil and rp.setupPathMulti ~= nil
+            local effective = hasRoute and routeLen or straight
+            if (not hasRoute and plannerAvailable) or effective < minLen then
                 if TriggerServerEvent then
-                    TriggerServerEvent("ke_sprint_unavailable", string.format("%.0f|%d", effective, minLen))
+                    TriggerServerEvent("ke_sprint_unavailable",
+                        string.format("%.0f|%d", hasRoute and effective or 0, minLen))
                 end
                 showToast(L("Спринт отменён", "Sprint cancelled"),
-                    string.format(L("Трасса короче минимальной длины: %.0f м (нужно %d м).",
-                        "Track is too short: %.0f m (need %d m)."), effective, minLen), "warning", 6)
-                M._pickDiag("sprint", "track too short", 0, string.format("%.0f<%d", effective, minLen))
+                    (not hasRoute and plannerAvailable)
+                        and L("Не удалось построить маршрут до финиша.",
+                            "The route to the finish could not be built.")
+                        or string.format(L("Трасса короче минимальной длины: %.0f м (нужно %d м).",
+                            "Track is too short: %.0f m (need %d m)."), effective, minLen),
+                    "warning", 6)
+                M._pickDiag("sprint", (not hasRoute and plannerAvailable) and "no route" or "track too short",
+                    0, string.format("%.0f<%d", hasRoute and effective or 0, minLen))
+                hideRaceIntro()
+                clearMarkers()
+                return
+            end
+        elseif fmtKey == "drag" then
+            local dragIssue = M._dragRouteIssue(route, routeLen, sp, finishPos, dx, dy)
+            if dragIssue then
+                if TriggerServerEvent then TriggerServerEvent("ke_drag_unavailable", tostring(dragIssue)) end
+                showToast(L("Драг отменён", "Drag cancelled"),
+                    L("Прямая не прошла проверку маршрута: ", "The straight failed route validation: ")
+                        .. tostring(dragIssue), "warning", 6)
+                M._pickDiag("drag", "route rejected", 0, tostring(dragIssue))
                 hideRaceIntro()
                 clearMarkers()
                 return
@@ -7645,7 +7929,8 @@ local function onPrepare(rawData)
         racePath.lastPos = nil
         racePath.startAt = nil
         M._setFinishNormal(route, finishPos)
-        if M._raceFormatKey == "duel" or M._raceFormatKey == "drag" then
+        if M._raceFormatKey == "duel" or M._raceFormatKey == "drag"
+            or (M._raceFormatKey == "derby" and (hasStart or (route and #route >= 2))) then
             -- The route planner may snap a mid-edge duel/drag finish past a
             -- long edge and return a reversed final tail. The explicit
             -- start->finish direction from the server is authoritative: it
@@ -7694,14 +7979,20 @@ local function onPrepare(rawData)
                 slot = slot,
                 routeDir = startDir,
                 gridOpts = racePath.grid,
-                -- A duel starts behind a straight grid segment: always place
-                -- both cars on their slots instead of keeping a nearby old car.
-                force = (M._raceFormatKey == "duel"),
+                -- Duel/drag/ring always place every car on its computed slot:
+                -- a car within 35 m of the finish/start line must not stay in
+                -- front of it or hold a random old heading.
+                force = (M._raceFormatKey == "duel") or (M._raceFormatKey == "drag") or ringMode,
             }
             teleportTimer = 1.2
             teleportElapsed = 0
         else
             pendingTeleport = nil
+        end
+        if cachedOk and ringMode and #checkpoints == 0 then
+            -- Library ring tracks saved without CP entries must not run with
+            -- an empty checkpoint list: generate the lap checkpoints locally.
+            M._generateRingCheckpoints(route, routeLen)
         end
         if checkpointsEnabled then
             if cachedOk then
@@ -7716,6 +8007,17 @@ local function onPrepare(rawData)
             end
         else
             clearCheckpoints()
+        end
+        do
+            local source = "none"
+            if cachedOk then source = "cached"
+            elseif route and #route >= 2 and routeLen > 0 then source = "local_route"
+            elseif sp and finishPos then source = "straight" end
+            M._routeSource = source
+            M._pickDiag("prepare", source, #checkpoints,
+                string.format("len=%.1f cpFlag=%s fmt=%s cached=%s route=%s",
+                    tonumber(routeLen) or 0, tostring(checkpointsEnabled), tostring(fmtKey),
+                    tostring(cachedOk), tostring(route ~= nil)))
         end
         -- The server needs the checkpoint count to reject a finish that skips
         -- the checkpoints; 0 also tells it that this race has none. Duels have
@@ -7777,6 +8079,7 @@ local function onCountdown(val)
     if not finishPos then return end
     if val == "GO" then
         pendingTeleport = nil
+        M._cpPrevPos = nil
         if not finishPos then
             -- Joined during the countdown without ke_prepare: there is no
             -- route to drive, so do not enter race mode.
@@ -8283,6 +8586,7 @@ M.ke_duel_pick_route = function(rawData)
         local function flatLen(x, y) return math.sqrt(x * x + y * y) end
         local COS8 = math.cos(math.rad(8))
         local COS12 = math.cos(math.rad(12))
+        local pickDeadline = os.clock() + 3.5
 
         local function buildAdj(minDriv)
             local adj = {}
@@ -8291,7 +8595,9 @@ M.ke_duel_pick_route = function(rawData)
                 for _, edge in ipairs(rg.adj[id] or {}) do
                     local nbId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
-                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg) then
+                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg)
+                        and M._linkAllowsTravel(link, id, nbId)
+                        and M._nodeAllowed(cg, nbId, nodes[nbId]) then
                         local nbPos = posOf(nbId)
                         if nbPos then
                             list[#list + 1] = { id = nbId, pos = nbPos, driv = driv, link = link }
@@ -8314,7 +8620,7 @@ M.ke_duel_pick_route = function(rawData)
                 steps = steps + 1
                 local best, bestDot = nil, COS8
                 for _, nb in ipairs(adj[curId] or {}) do
-                    if nb.id ~= prevId then
+                    if nb.id ~= prevId and M._linkAllowsTravel(nb.link, curId, nb.id) then
                         local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
                         local l = flatLen(vx, vy)
                         if l > 0.5 then
@@ -8418,11 +8724,13 @@ M.ke_duel_pick_route = function(rawData)
             end
             local best, examined = nil, 0
             for oi = 1, #order do
+                if os.clock() > pickDeadline then return best end
                 local sid = order[oi]
                 local startPos = posOf(sid)
                 local startAdj = adj[sid]
                 if startPos and startAdj then
                     for ai = 1, #startAdj do
+                        if os.clock() > pickDeadline then return best end
                         local first = startAdj[ai]
                         local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
                         local fl = flatLen(fdx, fdy)
@@ -8436,6 +8744,9 @@ M.ke_duel_pick_route = function(rawData)
                                 local steps = 0
                                 while total < limit and steps < 260 do
                                     steps = steps + 1
+                                    if steps >= 32 and steps % 32 == 0 and os.clock() > pickDeadline then
+                                        return best
+                                    end
                                     local curAdj = adj[curId]
                                     if not curAdj then break end
                                     local curPos = pathPts[#pathPts]
@@ -8476,6 +8787,7 @@ M.ke_duel_pick_route = function(rawData)
                                 end
                                 examined = examined + 1
                                 if examined > 5000 and best then return best end
+                                if examined > 20000 then return best end
                             end
                         end
                     end
@@ -8738,6 +9050,7 @@ end
 
 function M.onUpdate(dt)
     local ok, err = pcall(function()
+    M._lastFrameDt = tonumber(dt) or 0
     M._nodegrabTick(dt)
     M._fairnessRequestTick(dt)
     M._ghostTick = (M._ghostTick or 0) - (tonumber(dt) or 0)
@@ -8909,6 +9222,9 @@ function M.onUpdate(dt)
 
     local pos = veh:getPosition()
     if not pos then return end
+    local cpPrev = M._cpPrevPos
+    if pendingTeleport or pendingRepairVel or recovering or freezeActive then cpPrev = nil end
+    M._cpPrevPos = vec3(pos.x, pos.y, pos.z)
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip
     -- frozen/teleport/repair frames so a teleport cannot add hundreds of meters.
@@ -8943,11 +9259,16 @@ function M.onUpdate(dt)
         M._ringCooldown = math.max(0, M._ringCooldown - dt)
     end
     if checkpointsEnabled and currentCpIdx <= #checkpoints then
-        if M._checkpointHit(currentCpIdx, pos) then
+        local checkIdx = currentCpIdx
+        local cpHit = M._checkpointHit(checkIdx, pos)
+        if not cpHit and cpPrev then
+            cpHit = M._checkpointSweptHit(checkIdx, cpPrev, pos, dt)
+        end
+        if cpHit then
             playEventSound("powerup")
-            showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", currentCpIdx, #checkpoints), string.format("Passed %d of %d", currentCpIdx, #checkpoints)), "info", 3)
-            local passedCpIdx = currentCpIdx
-            currentCpIdx = currentCpIdx + 1
+            showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", checkIdx, #checkpoints), string.format("Passed %d of %d", checkIdx, #checkpoints)), "info", 3)
+            local passedCpIdx = checkIdx
+            currentCpIdx = checkIdx + 1
             -- Checkpoint evidence: send the passed index once per checkpoint.
             -- The server keeps its own progress and writes a cut incident on a
             -- gap; it never gates the finish on this event.
@@ -9709,6 +10030,7 @@ end
 M._resetAfterTeleport = function(protectSec)
     racePath.lastAt = nil
     racePath.lastPos = nil
+    M._cpPrevPos = nil
     M._routeIdx = 2
     pendingTeleport = nil
     updateTimer = 0

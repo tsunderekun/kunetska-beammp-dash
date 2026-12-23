@@ -47,6 +47,7 @@ SERVER_PASSES = (
     'duel_chat_dnf_surrenders',
     'duel_disconnect_stops_duel',
     'duel_timeout_20min_without_winner',
+    'duel_accept_pending_keeps_invite',
 )
 
 CLIENT_PASSES = (
