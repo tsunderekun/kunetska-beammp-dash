@@ -31,7 +31,17 @@ MP = {
   IsPlayerGuest = function() return false end,
   IsPlayerConnected = function(pid) return online[pid] ~= nil end,
 }
-Util = { JsonDecode = function() return false, "no json" end }
+Util = {
+  JsonDecode = function(raw)
+    if type(raw) ~= "string" or not raw:find('"configs"', 1, true) then
+      return false, "no json"
+    end
+    return { configs = {
+      { id = "builtin:sprint", name = "Спринт", name_en = "Sprint", format = "sprint",
+        builtin = true, summary = "Гонка до финиша", summary_en = "Point-to-point" },
+    } }
+  end,
+}
 print = function() end
 
 -- Never read, move or delete a real server's legacy files during this test.
@@ -49,6 +59,11 @@ os.rename = function(source, target)
 end
 dofile("Resources/Server/KunetskaEvents/main.lua")
 local runtime = "Resources/Server/KunetskaEvents/runtime/"
+do
+  local f = assert(real_open(runtime .. "race_configs.json", "w"))
+  f:write('{"configs":[{"id":"builtin:sprint","name":"Спринт","name_en":"Sprint","format":"sprint","builtin":true,"summary":"Гонка до финиша","summary_en":"Point-to-point"}]}')
+  f:close()
+end
 
 local lines = {}
 local failures = 0

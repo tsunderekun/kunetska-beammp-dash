@@ -40,10 +40,13 @@ class ThemeLayoutFixTests(unittest.TestCase):
 
     def test_preset_highlight_uses_theme_tokens(self):
         self.assertIn('--preset-active-accent', self.p0)
-        self.assertIn('background: var(--preset-active-accent)', self.p0)
-        self.assertIn('box-shadow: inset 3px 0 0 var(--preset-active-accent)', self.p0)
-        self.assertIn('.ev-preset-card.is-active .ev-preset-title { color: var(--preset-active-text); }', self.p0)
-        self.assertNotIn('var(--rc-ok)', self.p0[self.p0.index('.ev-preset-dot'):self.p0.index('.ev-preset-cards')])
+        self.assertIn('background: var(--preset-active-bg)', self.p0)
+        self.assertIn('box-shadow: inset 2px 0 0 var(--preset-active-accent)', self.p0)
+        self.assertIn('.race-preset-badge[data-kind="builtin"] {', self.p0)
+        badge = self.p0[self.p0.index('.race-preset-badge[data-kind="builtin"]'):]
+        badge = badge[:badge.index('}')]
+        self.assertIn('color: var(--preset-active-text)', badge)
+        self.assertNotIn('var(--rc-ok)', badge)
         for theme in ('ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass',
                       'beamng-classic', 'beamng-modern', 'beamng-legacy'):
             block = re.search(r'html\[data-theme="%s"\]\s*\{(.*?)\n\}' % theme, self.tokens, re.S)

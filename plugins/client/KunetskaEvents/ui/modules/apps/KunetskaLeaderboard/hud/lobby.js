@@ -4,44 +4,66 @@ export function createLobby(core, state) {
   const { engineLua, t, toNumber } = core
   const { phase } = state
 
-// Player-proposed race. Lua pushes { show, proposer, seconds, yes, no,
-// format } via KunetskaRaceProposal; the HUD only mirrors it and sends votes
-// back. The same format allowlist is enforced by the server.
-const PROPOSAL_FORMAT_OPTIONS = [
-  { key: 'random', name: ['Случайный заезд', 'Random race'], desc: ['Случайные финиш и старт', 'Random finish and start'] },
-  { key: 'sprint', name: ['Спринт', 'Sprint'], desc: ['Гонка от старта до финиша', 'Point-to-point race'] },
-  { key: 'derby', name: ['Дерби', 'Derby'], desc: ['Таран соперников, очки за урон', 'Ram rivals, score for damage'] },
-  { key: 'rally', name: ['Ралли', 'Rally'], desc: ['Гравий или асфальт, длинная трасса', 'Gravel or asphalt stage'] },
-  { key: 'ring', name: ['Кольцо', 'Ring'], desc: ['Замкнутая петля, 2–5 кругов', 'Closed loop, 2–5 laps'] },
-  { key: 'heat_final', name: ['Хит + финал', 'Heat + final'], desc: ['Отбор, пауза и финал для лучших', 'Qualifying heat, then final'] },
-  { key: 'drag', name: ['Драг', 'Drag'], desc: ['Прямая 1/4 или 1/8 мили', '1/4 or 1/8 mile straight'] },
-]
-const PROPOSAL_FORMAT_MAP = {
-  random: PROPOSAL_FORMAT_OPTIONS[0],
-  sprint: PROPOSAL_FORMAT_OPTIONS[1],
-  derby: PROPOSAL_FORMAT_OPTIONS[2],
-  rally: PROPOSAL_FORMAT_OPTIONS[3],
-  ring: PROPOSAL_FORMAT_OPTIONS[4],
-  heat_final: PROPOSAL_FORMAT_OPTIONS[5],
-  drag: PROPOSAL_FORMAT_OPTIONS[6],
+// Player-proposed race config. Lua pushes the config list via
+// KunetskaProposalConfigs (built-in presets + user configs from the
+// dashboard) and the vote state via KunetskaRaceProposal. The picker always
+// keeps "random" first: the server picks a random built-in config.
+const PROPOSAL_FORMAT_LABELS = {
+  random: ['Случайный заезд', 'Random race'],
+  sprint: ['Спринт', 'Sprint'],
+  derby: ['Дерби', 'Derby'],
+  rally: ['Ралли', 'Rally'],
+  ring: ['Кольцо', 'Ring'],
+  heat_final: ['Хит + финал', 'Heat + final'],
+  drag: ['Драг', 'Drag'],
 }
+const proposalConfigs = ref([])
 const proposalOpen = ref(false)
 const proposalProposer = ref('')
 const proposalFormat = ref('random')
+const proposalConfigId = ref('')
+const proposalConfigName = ref('')
+const proposalConfigNameEn = ref('')
+const proposalSummary = ref('')
+const proposalSummaryEn = ref('')
 const proposalSeconds = ref(0)
 const proposalYes = ref(0)
 const proposalNo = ref(0)
 const proposalVoted = ref(false)
 const proposalPickerOpen = ref(false)
 const proposalPickerSelection = ref('random')
-const proposalFormatOptions = computed(() => PROPOSAL_FORMAT_OPTIONS.map(item => ({
-  key: item.key,
-  name: t(item.name[0], item.name[1]),
-  desc: t(item.desc[0], item.desc[1]),
-})))
+const proposalFormatOptions = computed(() => {
+  const options = [{
+    key: 'random',
+    name: t('Случайный заезд', 'Random race'),
+    desc: t('Случайный встроенный конфиг', 'Random built-in preset'),
+  }]
+  for (const config of proposalConfigs.value) {
+    const nameRu = String(config.name || '')
+    const nameEn = String(config.nameEn || '')
+    const summaryRu = String(config.summary || '')
+    const summaryEn = String(config.summaryEn || '')
+    const fallback = t(
+      (PROPOSAL_FORMAT_LABELS[config.format] || PROPOSAL_FORMAT_LABELS.random)[0],
+      (PROPOSAL_FORMAT_LABELS[config.format] || PROPOSAL_FORMAT_LABELS.random)[1])
+    const name = (nameRu || nameEn) ? t(nameRu || nameEn, nameEn || nameRu) : fallback
+    const desc = (summaryRu || summaryEn) ? t(summaryRu || summaryEn, summaryEn || summaryRu) : fallback
+    options.push({ key: config.id, name, desc })
+  }
+  return options
+})
 const proposalFormatLabel = computed(() => {
-  const item = PROPOSAL_FORMAT_MAP[proposalFormat.value] || PROPOSAL_FORMAT_MAP.random
-  return t(item.name[0], item.name[1])
+  const ru = String(proposalConfigName.value || '').trim()
+  const en = String(proposalConfigNameEn.value || '').trim()
+  if (ru || en) return t(ru || en, en || ru)
+  const item = PROPOSAL_FORMAT_LABELS[proposalFormat.value] || PROPOSAL_FORMAT_LABELS.random
+  return t(item[0], item[1])
+})
+const proposalSummaryLabel = computed(() => {
+  const ru = String(proposalSummary.value || '').trim()
+  const en = String(proposalSummaryEn.value || '').trim()
+  if (!ru && !en) return ''
+  return t(ru || en, en || ru)
 })
 
 // Player-proposed map change. Lua pushes the map list via KunetskaMapOptions
@@ -85,12 +107,37 @@ let duelInviteTimer = null
 let duelPlayersTimer = null
 
 /* ===== Player-proposed race ===== */
-// Payload from Lua: { show, proposer, seconds, yes, no, format }. show=false
-// closes the vote.
+// Payload from Lua: { configs: [{ id, name, nameEn, format, builtin,
+// summary, summaryEn }] }. The list is capped and sanitized locally too.
+function applyProposalConfigs(payload) {
+  const list = payload && Array.isArray(payload.configs) ? payload.configs : []
+  const cleaned = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const id = String(item.id || '').trim().slice(0, 80)
+    if (!id) continue
+    const format = String(item.format || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40)
+    cleaned.push({
+      id,
+      name: String(item.name || '').trim().slice(0, 80),
+      nameEn: String(item.nameEn || '').trim().slice(0, 80),
+      format,
+      builtin: item.builtin === true,
+      summary: String(item.summary || '').trim().slice(0, 240),
+      summaryEn: String(item.summaryEn || '').trim().slice(0, 240),
+    })
+    if (cleaned.length >= 100) break
+  }
+  proposalConfigs.value = cleaned
+  if (proposalPickerSelection.value !== 'random'
+      && !cleaned.some(item => item.id === proposalPickerSelection.value)) {
+    proposalPickerSelection.value = 'random'
+  }
+}
+
 function normalizeProposalFormat(value) {
   const key = String(value || '').toLowerCase().replace(/[^a-z0-9_]/g, '')
-  if (key === 'heat' || key === 'heatfinal') return 'heat_final'
-  return Object.prototype.hasOwnProperty.call(PROPOSAL_FORMAT_MAP, key) ? key : 'random'
+  return Object.prototype.hasOwnProperty.call(PROPOSAL_FORMAT_LABELS, key) ? key : 'random'
 }
 
 function clearProposalTimer() {
@@ -103,6 +150,12 @@ function hideProposal() {
   clearProposalTimer()
   proposalOpen.value = false
   proposalVoted.value = false
+  proposalConfigId.value = ''
+  proposalConfigName.value = ''
+  proposalConfigNameEn.value = ''
+  proposalSummary.value = ''
+  proposalSummaryEn.value = ''
+  proposalFormat.value = 'random'
 }
 
 function startProposalTimer() {
@@ -118,14 +171,18 @@ function openProposalPicker() {
   mapPickerOpen.value = false
   proposalPickerSelection.value = 'random'
   proposalPickerOpen.value = true
+  engineLua('ke_proposal_configs_request()')
 }
 
 function closeProposalPicker() {
   proposalPickerOpen.value = false
 }
 
-function selectProposalFormat(key) {
-  if (PROPOSAL_FORMAT_MAP[key]) proposalPickerSelection.value = key
+function selectProposalConfig(key) {
+  const id = String(key || '')
+  if (id === 'random' || proposalConfigs.value.some(item => item.id === id)) {
+    proposalPickerSelection.value = id
+  }
 }
 
 function applyProposal(payload) {
@@ -144,6 +201,11 @@ function applyProposal(payload) {
   if (!proposalOpen.value) proposalVoted.value = false
   proposalProposer.value = String(payload.proposer || '')
   proposalFormat.value = normalizeProposalFormat(payload.format)
+  proposalConfigId.value = String(payload.configId || '')
+  proposalConfigName.value = String(payload.configName || '')
+  proposalConfigNameEn.value = String(payload.configNameEn || '')
+  proposalSummary.value = String(payload.summary || '')
+  proposalSummaryEn.value = String(payload.summaryEn || '')
   proposalSeconds.value = Math.max(0, Math.round(toNumber(payload.seconds, 0)))
   proposalYes.value = Math.max(0, Math.round(toNumber(payload.yes, 0)))
   proposalNo.value = Math.max(0, Math.round(toNumber(payload.no, 0)))
@@ -151,12 +213,12 @@ function applyProposal(payload) {
   startProposalTimer()
 }
 
-function proposeRace(format) {
-  const raw = typeof format === 'string' ? format : proposalPickerSelection.value
-  const key = normalizeProposalFormat(raw)
+function proposeRace(key) {
+  const raw = typeof key === 'string' ? key : proposalPickerSelection.value
+  const safe = String(raw || '').trim().replace(/[^A-Za-z0-9_:.-]/g, '').slice(0, 80) || 'random'
   proposalPickerOpen.value = false
   // modScript defines a no-op stub, so early clicks cannot fatal.
-  engineLua(`ke_propose_race('${key}')`)
+  engineLua(`ke_propose_race('${safe}')`)
 }
 
 function voteRace(vote) {
@@ -486,9 +548,11 @@ function applyDuelStatus(payload) {
   }
 }
 
-  return { PROPOSAL_FORMAT_OPTIONS, PROPOSAL_FORMAT_MAP, proposalOpen, proposalProposer,
-    proposalFormat, proposalSeconds, proposalYes, proposalNo, proposalVoted, proposalPickerOpen,
-    proposalPickerSelection, proposalFormatOptions, proposalFormatLabel, mapOptions,
+  return { proposalConfigs, proposalOpen, proposalProposer,
+    proposalFormat, proposalConfigId, proposalConfigName, proposalConfigNameEn,
+    proposalSummary, proposalSummaryEn, proposalSeconds, proposalYes, proposalNo,
+    proposalVoted, proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
+    proposalFormatLabel, proposalSummaryLabel, mapOptions,
     mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapVoteOpen,
     mapVoteProposer, mapVoteSeconds, mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath,
     mapVoteTargetName, mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection,
@@ -496,7 +560,8 @@ function applyDuelStatus(payload) {
     duelInviteFromPid, duelInviteFromName, duelInviteSeconds, proposalTimer, mapVoteTimer,
     mapVoteKey, duelWaitTimer, duelInviteTimer, duelPlayersTimer, normalizeProposalFormat,
     clearProposalTimer, hideProposal, startProposalTimer, openProposalPicker,
-    closeProposalPicker, selectProposalFormat, applyProposal, proposeRace, voteRace,
+    closeProposalPicker, selectProposalConfig, applyProposalConfigs, applyProposal,
+    proposeRace, voteRace,
     mapOptionMeta, selectMapOption, ensureMapSelection, applyMapOptions, openMapPicker,
     closeMapPicker, proposeMapChange, clearMapVoteTimer, hideMapVote, startMapVoteTimer,
     applyMapVote, voteMap, clearDuelWaitTimer, clearDuelInviteTimer, clearDuelPlayersTimer,

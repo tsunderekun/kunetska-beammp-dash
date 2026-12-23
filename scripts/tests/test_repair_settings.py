@@ -297,15 +297,23 @@ class RepairSettingsUiTests(unittest.TestCase):
         self.assertIn("const free_mech_repair = document.getElementById('ev-free-mech-repair').checked", self.script)
         self.assertIn("const autoDnfEl = document.getElementById('ev-auto-dnf-delay')", self.script)
         self.assertIn('free_mech_repair, auto_dnf_delay,', self.script)
-        self.assertIn("free_mech_repair: { id: 'ev-free-mech-repair', type: 'checked' }", self.script)
-        self.assertIn("auto_dnf_delay: { id: 'ev-auto-dnf-delay', type: 'value' }", self.script)
-        for preset_id in ('standard', 'friendly', 'hardcore', 'rally', 'drag', 'heat_final', 'abilities'):
-            start = self.script.index("id: '%s'" % preset_id)
-            end = self.script.index('fields: {', start)
-            block_end = self.script.index('}', end)
-            block = self.script[end:block_end]
-            self.assertIn('free_mech_repair: true', block, preset_id)
-            self.assertIn("auto_dnf_delay: '10'", block, preset_id)
+        for control_id in ('ev-free-mech-repair', 'ev-auto-dnf-delay', 'ev-ring-laps'):
+            self.assertIn('id="%s"' % control_id, self.html)
+        # Built-in presets now come from GET /api/p0/presets; the form still
+        # persists repair settings and exposes them in the preset config.
+        self.assertIn("p0Api('/api/p0/presets')", self.p0_js)
+        self.assertNotIn('EV_RACE_PRESETS', self.script)
+        self.assertNotIn('EV_RACE_PRESET_CONTROLS', self.script)
+        start = self.p0_js.index('function p0RacePresetFormConfig()')
+        end = self.p0_js.index('function p0LoadModules()', start)
+        body = self.p0_js[start:end]
+        for marker in (
+                "free_mech_repair: checked('ev-free-mech-repair')",
+                "auto_dnf_delay: value('ev-auto-dnf-delay') || '10'",
+                "ring_laps: Number(value('ev-ring-laps'))",
+                "ready_check_enabled: checked('ev-ready-check')",
+                "reset_limit: Number(value('ev-reset-limit'))"):
+            self.assertIn(marker, body)
 
     def test_p0_js_preset_form_includes_new_fields(self):
         start = self.p0_js.index('function p0RacePresetFormConfig()')

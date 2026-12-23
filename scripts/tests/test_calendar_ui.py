@@ -1,4 +1,4 @@
-"""Calendar tab, event kinds and the "My scenarios" preset cards."""
+"""Calendar tab, event kinds and the unified race config cards."""
 
 import io
 import json
@@ -52,8 +52,15 @@ class CalendarMarkupTests(unittest.TestCase):
                 'id="p0-calendar-race-fields"', 'id="p0-calendar-description"',
                 'id="p0-calendar-announce"', 'id="p0-calendar-note"',
                 'id="p0-calendar-refresh"', 'id="p0-calendar-list"',
-                'maxlength="500"', 'onchange="p0CalendarKindChanged()"'):
+                'maxlength="500"', 'onchange="p0CalendarKindChanged()"',
+                'Конфиг заезда', '<option value="">Выберите конфиг</option>',
+                'Формат и правила берутся из выбранного конфига. Конфиг обязателен для заезда.',
+                'id="p0-calendar-format" class="input-field" disabled'):
             self.assertIn(marker, pane)
+        self.assertNotIn('Без пресета', pane)
+        self.assertRegex(
+            pane,
+            r'<select id="p0-calendar-preset"[^>]*\brequired\b')
         self.assertEqual(1, pane.count('<input type="datetime-local" id="p0-calendar-ends" class="input-field"'))
         for kind in ('race', 'free_roam', 'custom'):
             self.assertIn('<option value="%s">' % kind, pane)
@@ -70,27 +77,32 @@ class CalendarMarkupTests(unittest.TestCase):
         self.assertNotIn('id="p0-calendar-refresh"', events_pane)
         self.assertNotIn('Календарь ивентов', events_pane)
 
-    def test_events_pane_has_my_scenarios_block(self):
+    def test_events_pane_has_unified_race_configs_block(self):
         events_start = self.html.index('<section id="pane-events"')
         next_section = self.html.index('<section', events_start + len('<section'))
         events_pane = self.html[events_start:next_section]
         for marker in (
-                'id="race-preset-panel"', 'Мои сценарии',
-                'Готовые конфиги выше меняют только правила.',
+                'id="race-preset-panel"', 'Конфиги заезда',
+                'Встроенные и свои конфиги: правила заезда и характеристики пула.',
                 'id="race-preset-name-input"', 'id="race-preset-save"',
                 'id="race-preset-cards"', 'id="race-presets-note"',
                 'data-p0-min-role="operator"'):
             self.assertIn(marker, events_pane)
+        self.assertNotIn('Мои сценарии', events_pane)
+        self.assertNotIn('Готовые конфиги выше меняют только правила.', events_pane)
         self.assertNotIn('id="p0-race-now-note"', self.html)
         self.assertNotIn('id="race-preset-select"', self.html)
         for old_id in ('race-preset-apply', 'race-preset-apply-start',
                        'race-preset-delete', 'p0-race-now'):
             self.assertNotIn('id="%s"' % old_id, self.html)
 
-    def test_events_pane_still_has_ready_preset_cards(self):
+    def test_rule_editor_replaces_old_preset_cards(self):
         for marker in ('ev-preset-panel', 'ev-preset-cards', 'selectRacePreset',
-                       'ev-custom-rules'):
-            self.assertIn(marker, self.html)
+                       'ev-preset-card', 'Готовые конфиги заезда'):
+            self.assertNotIn(marker, self.html)
+        self.assertIn('ev-custom-rules', self.html)
+        self.assertRegex(
+            self.html, r'<div id="ev-custom-rules" class="ev-custom-rules">')
 
 
 class CalendarScriptTests(unittest.TestCase):
@@ -130,22 +142,27 @@ class CalendarScriptTests(unittest.TestCase):
             self.assertIn(marker, self.script)
 
     def test_delegated_preset_actions_are_handled(self):
-        for action in ('preset-apply', 'preset-apply-start', 'preset-delete'):
+        for action in ('preset-apply', 'preset-apply-start', 'preset-copy',
+                       'preset-overwrite', 'preset-delete'):
             self.assertIn("action === '%s'" % action, self.script)
         self.assertNotIn("action === 'preset-run'", self.script)
         self.assertIn("data-p0-action=\"preset-apply\"", self.script)
         self.assertIn("data-p0-action=\"preset-apply-start\"", self.script)
         self.assertNotIn("data-p0-action=\"preset-run\"", self.script)
+        self.assertIn("data-p0-action=\"preset-copy\"", self.script)
         self.assertIn("data-p0-action=\"preset-delete\"", self.script)
         self.assertIn("p0ApplyRacePresetById(el.getAttribute('data-id'), false, el)", self.script)
         self.assertIn("p0ApplyRacePresetById(el.getAttribute('data-id'), true, el)", self.script)
         self.assertNotIn("p0RaceNowById(el.getAttribute('data-id'), el)", self.script)
+        self.assertIn("p0CopyRacePresetById(el.getAttribute('data-id'), el)", self.script)
+        self.assertIn("p0OverwriteRacePresetById(el.getAttribute('data-id'), el)", self.script)
         self.assertIn("p0DeleteRacePresetById(el.getAttribute('data-id'), el)", self.script)
         card_start = self.script.index('function p0RenderRacePresetCard(')
         card_end = self.script.index('function p0RenderRacePresets(', card_start)
         card = self.script[card_start:card_end]
         self.assertIn("p0T('Применить')", card)
         self.assertIn("p0T('Запустить')", card)
+        self.assertIn("p0T('Сохранить копию')", card)
         self.assertNotIn('preset-run', card)
         self.assertNotIn('На сервере', card)
 
@@ -154,19 +171,29 @@ class CalendarScriptTests(unittest.TestCase):
         end = self.script.index('function p0CalendarAction(', start)
         body = self.script[start:end]
         for marker in ('kind: kind', 'description:', 'announce_min:',
-                       'preset_id: presetId', 'format: eventFormat',
+                       'config_id: kind === \'race\' ? configId : null',
                        'ends_at:', 'p0-calendar-ends',
                        'Окончание должно быть позже начала',
                        'endsDate.getTime() <= startsDate.getTime()',
                        'p0-calendar-announce', "announce.value = '10'",
-                       'p0CalendarKindChanged()', 'p0LoadCalendar()'):
+                       'p0CalendarKindChanged()', 'p0LoadCalendar()',
+                       'Выберите конфиг заезда'):
             self.assertIn(marker, body)
-        self.assertIn("presetId = kind === 'race' && preset && preset.value ? Number(preset.value) : null", body)
-        self.assertIn("eventFormat = kind === 'race' && !presetId", body)
+        self.assertIn("configId = kind === 'race' && preset && preset.value ? String(preset.value) : null", body)
+        self.assertIn("if (kind === 'race' && !configId)", body)
+        self.assertNotIn('preset_id:', body)
+        self.assertNotIn('eventFormat', body)
         self.assertIn("ends_at: endsIso", body)
         self.assertIn("if (ends) ends.value = ''", body)
 
     def test_calendar_kind_toggle_hides_race_fields(self):
+        start = self.script.index('function p0CalendarPresetChanged()')
+        end = self.script.index('window.p0CalendarKindChanged =', start)
+        preset_body = self.script[start:end]
+        self.assertIn("preset.disabled = kind !== 'race'", preset_body)
+        self.assertIn("preset.required = kind === 'race'", preset_body)
+        self.assertIn('format.disabled = true', preset_body)
+        self.assertIn("field.hidden = kind !== 'race'", preset_body)
         start = self.script.index('function p0CalendarKindChanged()')
         end = self.script.index('window.p0CalendarKindChanged =', start)
         body = self.script[start:end]
@@ -180,7 +207,9 @@ class CalendarScriptTests(unittest.TestCase):
         body = self.script[start:end]
         self.assertIn("$('p0-calendar-preset')", body)
         self.assertIn("$('race-preset-cards')", body)
+        self.assertIn("p0T('Выберите конфиг')", body)
         self.assertIn('p0CalendarPresetChanged()', body)
+        self.assertNotIn('Без пресета', body)
         self.assertNotIn('race-preset-select', body)
 
     def test_on_show_hooks(self):
@@ -210,7 +239,9 @@ class CalendarScriptTests(unittest.TestCase):
                        "status === 'started'", "kind === 'race'",
                        'Запустить ещё заезд', 'calendar-run',
                        'calendar-finish', "p0T('Завершить')",
-                       'endedByTime', 'Date.now() >= endParts.ms'):
+                       'endedByTime', 'Date.now() >= endParts.ms',
+                       'item.config_name', 'item.config_id',
+                       "p0PresetT('Конфиг: {v}'", "p0T('Конфиг удалён')"):
             self.assertIn(marker, body)
         self.assertIn("if (status === 'pending')", body)
         self.assertIn("} else if (status === 'started') {", body)
@@ -291,7 +322,8 @@ class CalendarI18nTests(unittest.TestCase):
         en = self._load('en.json')
         ru = self._load('ru.json')
         keys = (
-            'Мои сценарии', 'Название сценария', 'Сохранить текущий сценарий',
+            'Конфиги заезда', 'Название конфига', 'Сохранить текущий конфиг',
+            'Конфиг заезда', 'Выберите конфиг', 'Выберите конфиг заезда',
             'Календарь событий', 'Новое событие', 'Тип события',
             'Свободная езда', 'Своё событие', 'Добавить событие',
             'Ближайшие', 'Прошедшие', 'Запланировано', 'Запущено',
@@ -299,8 +331,8 @@ class CalendarI18nTests(unittest.TestCase):
             'Пул не сохранён', 'Моды: {mods} · Стоковые: {vanilla}',
             'Формат: {v}', 'Ремонт: {v}', 'Ресеты: {v}',
             'Чекпоинты: {v}', 'Срезы: {v}', 'Ctrl-драг: {v}',
-            'Столкновения: {v}', 'Пресет: {v}',
-            'Сохранённых сценариев пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий сценарий“.',
+            'Столкновения: {v}', 'Конфиг: {v}', 'Конфиг удалён',
+            'Мощность: {v}', 'Бомж-фильтр: {v}',
             'Пока ничего не запланировано. Создайте заезд, свободную езду или своё событие.',
             'Окончание (необязательно)', 'Необязательно',
             'Когда событие автоматически завершится',
@@ -336,10 +368,10 @@ class CalendarI18nTests(unittest.TestCase):
                 continue
             if value in ('Календарь событий', 'Новое событие', 'Тип события',
                          'Заезд', 'Свободная езда', 'Своё событие', 'Название',
-                         'Дата и время', 'Сценарий', 'Формат', 'Дерби',
+                         'Дата и время', 'Конфиг заезда', 'Формат', 'Дерби',
                          'Спринт', 'Драг', 'Ралли', 'Хит + финал',
-                         'Если выбран сценарий, формат и правила возьмутся из него. '
-                         'Без сценария используется выбранный формат.',
+                         'Формат и правила берутся из выбранного конфига. '
+                         'Конфиг обязателен для заезда.',
                          'Описание', 'Анонс, минут', 'Добавить событие',
                          'События', 'Обновить',
                          'Пока ничего не запланировано. Создайте заезд, свободную '

@@ -43,7 +43,15 @@ MP = {
   IsPlayerConnected = function(pid) return players[pid] ~= nil end,
   DropPlayer = function() end,
 }
-Util = { JsonDecode = function() return nil end }
+Util = {
+  JsonDecode = function(raw)
+    if type(raw) ~= "string" or not raw:find('"configs"', 1, true) then return nil end
+    return { configs = {
+      { id = "builtin:sprint", name = "Спринт", name_en = "Sprint", format = "sprint",
+        builtin = true, summary = "Гонка до финиша", summary_en = "Point-to-point" },
+    } }
+  end,
+}
 local printed = {}
 print = function(msg) printed[#printed + 1] = tostring(msg) end
 
@@ -61,6 +69,11 @@ os.execute = function() return true end
 
 dofile("Resources/Server/KunetskaEvents/main.lua")
 local runtime = "Resources/Server/KunetskaEvents/runtime/"
+do
+  local f = assert(real_open(runtime .. "race_configs.json", "w"))
+  f:write('{"configs":[{"id":"builtin:sprint","name":"Спринт","name_en":"Sprint","format":"sprint","builtin":true,"summary":"Гонка до финиша","summary_en":"Point-to-point"}]}')
+  f:close()
+end
 
 local lines, failures = {}, 0
 local function report(name, ok, detail)
@@ -364,7 +377,7 @@ report("duel_busy_rejects_second_challenge", busyChat and event_count("ke_duel_i
   table.concat(sent, " | "))
 
 setup({ 0, 1 })
-ke_propose_race(0, "sprint")
+ke_propose_race(0, "builtin:sprint")
 ke_onDuelChallenge(0, "1")
 local proposalBusy = chat_contains("голосование за заезд")
   and last_event_data("ke_duel_status", 0):find("error|", 1, true) ~= nil

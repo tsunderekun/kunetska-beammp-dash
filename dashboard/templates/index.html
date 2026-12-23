@@ -819,58 +819,10 @@
             <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
           </div>
 
-          <div class="ev-preset-panel">
-            <div class="ev-preset-head">
-              <div class="ev-rules-title">Готовые конфиги заезда</div>
-              <div class="ev-preset-status"><span class="ev-preset-dot" aria-hidden="true"></span><span id="ev-preset-current">Сейчас: Стандартный</span></div>
-            </div>
-            <div class="ev-preset-cards" role="group" aria-label="Готовые конфиги заезда">
-              <button type="button" class="ev-preset-card is-active" data-preset="standard" aria-pressed="true" onclick="selectRacePreset('standard')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Стандартный</span>
-                <span class="ev-preset-desc">Обычный спринт: сферы-аркада, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="friendly" aria-pressed="false" onclick="selectRacePreset('friendly')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Дружеский</span>
-                <span class="ev-preset-desc">Спокойный заезд без жёстких наказаний: ремонт разрешён, 5 ресетов, столкновения выкл, срезы +5 сек без DQ, Ctrl-драг +10 сек без DQ, поломки не выбивают.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="hardcore" aria-pressed="false" onclick="selectRacePreset('hardcore')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Хардкор</span>
-                <span class="ev-preset-desc">Строгий заезд по чекпоинтам: без сфер, ремонт запрещён, 1 ресет, столкновения +10 сек, срезы +15 сек с DQ на 2-м, Ctrl-драг +20 сек с DQ на 2-м, отсчёт 5 сек, готовность перед стартом, поломки выбивают.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="rally" aria-pressed="false" onclick="selectRacePreset('rally')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Ралли</span>
-                <span class="ev-preset-desc">Раллийный заезд по чекпоинтам: ремонт возвращает на последний чекпоинт, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="drag" aria-pressed="false" onclick="selectRacePreset('drag')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Драг</span>
-                <span class="ev-preset-desc">Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, 1 ресет, столкновения выкл, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="heat_final" aria-pressed="false" onclick="selectRacePreset('heat_final')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Хит + финал</span>
-                <span class="ev-preset-desc">Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, 2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, готовность перед стартом.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="abilities" aria-pressed="false" onclick="selectRacePreset('abilities')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Способности</span>
-                <span class="ev-preset-desc">Классовые способности в HUD без сфер: обычный спринт, 2 ресета, ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.</span>
-              </button>
-              <button type="button" class="ev-preset-card" data-preset="custom" aria-pressed="false" onclick="selectRacePreset('custom')">
-                <span class="ev-preset-check" aria-hidden="true">✓</span>
-                <span class="ev-preset-title">Кастомные правила</span>
-                <span class="ev-preset-desc">Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, столкновения, сферы, отсчёт, финиш, готовность, зимние шины и пул машин.</span>
-              </button>
-            </div>
-          </div>
-          <div id="ev-custom-rules" class="ev-custom-rules" hidden>
+          <div id="ev-custom-rules" class="ev-custom-rules">
             <div class="ev-custom-rules-head">
               <div class="ev-rules-title">Тонкая настройка правил</div>
-              <p class="ev-custom-rules-note">Изменение любого параметра переключает карточку на «Кастомные правила».</p>
+              <p class="ev-custom-rules-note">Текущие правила заезда. Кнопка «Сохранить текущий конфиг» сохранит их вместе с характеристиками пула.</p>
             </div>
           <div class="ev-rules">
             <details class="ev-rule">
@@ -1161,19 +1113,19 @@
         <div class="card race-presets-card" id="race-preset-panel">
           <div class="race-preset-header">
             <div>
-              <div class="race-preset-heading">Мои сценарии</div>
-              <p class="race-preset-subtitle">Готовые конфиги выше меняют только правила. Сценарий сохраняет ещё и выбранные машины, фильтры, классы и коробки — удобно для разных пулов машин.</p>
+              <div class="race-preset-heading">Конфиги заезда</div>
+              <p class="race-preset-subtitle">Встроенные и свои конфиги: правила заезда и характеристики пула. Примените конфиг или выберите его в календаре.</p>
             </div>
           </div>
           <div class="race-preset-save">
             <label class="p0-field race-preset-name-field" for="race-preset-name-input">
-              <span>Название сценария</span>
-              <input type="text" id="race-preset-name-input" class="input-field" maxlength="80" placeholder="Название сценария" autocomplete="off">
+              <span>Название конфига</span>
+              <input type="text" id="race-preset-name-input" class="input-field" maxlength="80" placeholder="Название конфига" autocomplete="off">
             </label>
-            <button type="button" class="btn btn-primary" id="race-preset-save" data-p0-min-role="operator">Сохранить текущий сценарий</button>
+            <button type="button" class="btn btn-primary" id="race-preset-save" data-p0-min-role="operator">Сохранить текущий конфиг</button>
           </div>
           <div id="race-preset-cards" class="race-preset-cards" data-i18n-skip>
-            <div class="race-preset-empty">Сохранённых сценариев пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий сценарий“.</div>
+            <div class="race-preset-empty">Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.</div>
           </div>
           <p id="race-presets-note" class="p0-note" hidden></p>
         </div>
@@ -1311,14 +1263,14 @@
               </div>
               <div id="p0-calendar-race-fields" class="p0-calendar-race-fields">
                 <label class="p0-field" for="p0-calendar-preset">
-                  <span>Сценарий</span>
-                  <select id="p0-calendar-preset" class="input-field" onchange="p0CalendarPresetChanged()">
-                    <option value="">Без пресета</option>
+                  <span>Конфиг заезда</span>
+                  <select id="p0-calendar-preset" class="input-field" required onchange="p0CalendarPresetChanged()">
+                    <option value="">Выберите конфиг</option>
                   </select>
                 </label>
                 <label class="p0-field" id="p0-calendar-format-field" for="p0-calendar-format">
                   <span>Формат</span>
-                  <select id="p0-calendar-format" class="input-field">
+                  <select id="p0-calendar-format" class="input-field" disabled>
                     <option value="sprint">Спринт</option>
                     <option value="drag">Драг</option>
                     <option value="rally">Ралли</option>
@@ -1327,7 +1279,7 @@
                     <option value="heat_final">Хит + финал</option>
                   </select>
                 </label>
-                <p class="p0-calendar-field-hint">Если выбран сценарий, формат и правила возьмутся из него. Без сценария используется выбранный формат.</p>
+                <p class="p0-calendar-field-hint">Формат и правила берутся из выбранного конфига. Конфиг обязателен для заезда.</p>
                 <label class="p0-calendar-auto-start-field" for="p0-calendar-auto-start">
                   <input type="checkbox" id="p0-calendar-auto-start" class="custom-check">
                   <span>Запускать автоматически при ≥2 игроках</span>

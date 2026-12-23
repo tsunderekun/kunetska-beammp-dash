@@ -9,7 +9,8 @@ if not ke_rouletteDone then function ke_rouletteDone() end end
 if not ke_musicHudReady then function ke_musicHudReady() end end
 if not ke_use_boost then function ke_use_boost() end end
 if not ke_recover_car then function ke_recover_car() end end
-if not ke_propose_race then function ke_propose_race() end end
+if not ke_proposal_configs_request then function ke_proposal_configs_request() return { configs = {} } end end
+if not ke_propose_race then function ke_propose_race() return false end end
 if not ke_vote_race then function ke_vote_race() end end
 if not ke_map_vote_request then function ke_map_vote_request() end end
 if not ke_map_vote_propose then function ke_map_vote_propose() end end

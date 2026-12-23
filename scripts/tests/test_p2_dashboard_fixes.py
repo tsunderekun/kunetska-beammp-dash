@@ -47,7 +47,7 @@ class ReadyPhaseUiTests(unittest.TestCase):
 
     def test_ready_phase_blocks_starts_and_allows_stop(self):
         start = self.script.index('function applyEventsControlState()')
-        end = self.script.index('var EV_RACE_PRESETS', start)
+        end = self.script.index('function applyRepairModeDependentControls()', start)
         body = self.script[start:end]
         self.assertIn("phase === 'ready'", body)
         self.assertIn('const phaseBusy', body)
@@ -206,7 +206,8 @@ class PresetFairnessTests(unittest.TestCase):
                 response = self._save_preset('Bad', dict({'race_format': 'sprint'}, **extra))
                 self.assertEqual(400, response.status_code, response.json)
         listing = self.client.get('/api/p0/presets').json['presets']
-        self.assertEqual([], listing)
+        self.assertEqual(7, len([item for item in listing if item.get('builtin')]))
+        self.assertEqual([], [item for item in listing if not item.get('builtin')])
 
     def test_old_preset_without_fairness_keys_is_still_accepted(self):
         response = self._save_preset('Legacy', {'race_format': 'rally', 'reset_limit': 2})
@@ -322,13 +323,17 @@ class CalendarPendingTests(unittest.TestCase):
 
     def test_pending_start_clears_after_short_race_transition(self):
         self._set_phase('idle')
-        preset = self.client.post('/api/p0/presets', json={
-            'name': 'Sprint', 'config': {'race_format': 'sprint'},
-        }).json['preset']
-        event = self.client.post('/api/p0/calendar', json={
-            'title': 'Race', 'format': 'sprint',
+        created = self.client.post('/api/p0/presets', json={
+            'name': 'Sprint scenario', 'config': {'race_format': 'sprint'},
+        })
+        self.assertEqual(201, created.status_code, created.json)
+        preset = created.json['preset']
+        event_response = self.client.post('/api/p0/calendar', json={
+            'title': 'Race', 'config_id': preset['id'],
             'starts_at': int(time.time()) + 3600,
-        }).json['event']
+        })
+        self.assertEqual(201, event_response.status_code, event_response.json)
+        event = event_response.json['event']
 
         first = self.client.post('/api/p0/calendar/%d/run' % event['id'])
         self.assertEqual(200, first.status_code, first.json)

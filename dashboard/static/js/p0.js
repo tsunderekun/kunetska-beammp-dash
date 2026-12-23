@@ -1627,11 +1627,47 @@
     return text;
   }
 
+﻿  function p0PresetIsBuiltin(preset) {
+    return !!(preset && (preset.builtin === true || String(preset.id).indexOf('builtin:') === 0));
+  }
+
+  function p0PresetText(preset, field) {
+    if (!preset) return '';
+    var ru = preset[field];
+    var en = preset[field + '_en'];
+    return p0Ru() ? (ru || en || '') : (en || ru || '');
+  }
+
+  function p0PresetPoolParts(cfg) {
+    cfg = cfg || {};
+    var parts = [];
+    if (Array.isArray(cfg.vehicle_classes) && cfg.vehicle_classes.length) {
+      parts.push(p0PresetT('Классы: {n}', { n: cfg.vehicle_classes.length }));
+    }
+    if (Array.isArray(cfg.transmissions) && cfg.transmissions.length) {
+      parts.push(p0PresetT('Коробки: {n}', { n: cfg.transmissions.length }));
+    }
+    var minP = p0Num(cfg.min_power_hp, 0);
+    var maxP = p0Num(cfg.max_power_hp, 0);
+    if (minP > 0 || maxP > 0) {
+      var range = minP > 0 && maxP > 0
+        ? p0PresetT('{min}–{max} л.с.', { min: minP, max: maxP })
+        : (minP > 0
+          ? p0PresetT('от {min} л.с.', { min: minP })
+          : p0PresetT('до {max} л.с.', { max: maxP }));
+      parts.push(p0PresetT('Мощность: {v}', { v: range }));
+    }
+    if (typeof cfg.bomzh_filter === 'boolean') {
+      parts.push(p0PresetT('Бомж-фильтр: {v}', { v: p0T(cfg.bomzh_filter ? 'вкл' : 'выкл') }));
+    }
+    return parts;
+  }
+
   function p0PresetPoolSummary(cfg) {
-    var mods = Array.isArray(cfg.enabled_mods) ? cfg.enabled_mods.length : 0;
-    var vanilla = Array.isArray(cfg.enabled_vanilla) ? cfg.enabled_vanilla.length : 0;
-    if (!mods && !vanilla) return p0T('Пул не сохранён');
-    return p0PresetT('Моды: {mods} · Стоковые: {vanilla}', { mods: mods, vanilla: vanilla });
+    cfg = cfg || {};
+    var parts = p0PresetPoolParts(cfg);
+    if (parts.length) return parts.join(' · ');
+    return Object.keys(cfg).length ? '' : p0T('Пул не сохранён');
   }
 
   function p0PresetFairnessValue(mode, penalty, limit) {
@@ -1676,32 +1712,47 @@
 
   function p0RenderRacePresetCard(preset) {
     var cfg = preset && preset.config && typeof preset.config === 'object' ? preset.config : {};
-    var id = p0Esc(preset.id);
-    var meta = '<span class="race-preset-pool">' + p0Esc(p0PresetPoolSummary(cfg)) + '</span>';
-    if (Array.isArray(cfg.vehicle_classes) && cfg.vehicle_classes.length) {
-      meta += '<span>' + p0Esc(p0PresetT('Классы: {n}', { n: cfg.vehicle_classes.length })) + '</span>';
-    }
-    if (Array.isArray(cfg.transmissions) && cfg.transmissions.length) {
-      meta += '<span>' + p0Esc(p0PresetT('Коробки: {n}', { n: cfg.transmissions.length })) + '</span>';
-    }
+    var id = p0Esc(String(preset.id));
+    var builtin = p0PresetIsBuiltin(preset);
+    var displayName = p0PresetText(preset, 'name') || '—';
+    var summary = p0PresetText(preset, 'summary');
+    var owner = preset.created_by ? String(preset.created_by) : '';
+    var mine = !builtin && (!owner || owner === state.user);
+    var badgeLabel = builtin ? p0T('Встроенный') : (mine ? p0T('Мой') : owner);
+    var badgeTitle = preset.updated_by ? p0PresetT('Обновил: {name}', { name: preset.updated_by }) : '';
+    var badge = '<span class="race-preset-badge" data-kind="' + (builtin ? 'builtin' : 'user') + '"' +
+      (badgeTitle ? ' title="' + p0Esc(badgeTitle) + '"' : '') + '>' + p0Esc(badgeLabel) + '</span>';
+    var poolSummary = p0PresetPoolSummary(cfg);
+    var meta = poolSummary ? '<span class="race-preset-pool">' + p0Esc(poolSummary) + '</span>' : '';
     var chips = p0PresetRuleChips(cfg).map(function (chip) {
       return '<span class="race-preset-chip">' + p0Esc(chip) + '</span>';
     }).join('');
     var operator = p0Can('operator');
-    var admin = state.roleKnown && state.role === 'admin';
     var opTitle = p0T('Нужна роль operator');
-    var adminTitle = p0T('Нужна роль admin');
     var startTitle = p0T('Применить настройки и запустить выбранный режим');
+    var copyTitle = p0T('Создать свою копию конфига');
+    var canDelete = !builtin && preset.can_delete === true;
+    var deleteTitle = canDelete
+      ? p0T('Удалить')
+      : (builtin ? p0T('Встроенный конфиг нельзя удалить') : p0T('Удаление доступно владельцу или admin'));
     var actions = '' +
       '<button type="button" class="btn btn-sm" data-p0-action="preset-apply" data-id="' + id + '"' +
         (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Применить')) + '</button>' +
       '<button type="button" class="btn btn-sm btn-primary" data-p0-action="preset-apply-start" data-id="' + id + '"' +
         ' title="' + p0Esc(operator ? startTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Запустить')) + '</button>' +
-      '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete" data-id="' + id + '"' +
-        (admin ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + (admin ? p0Esc(p0T('Удалить')) : p0Esc(adminTitle)) + '">' + P0_ICON_TRASH + '</button>';
-    return '<article class="race-preset-card" data-preset-id="' + id + '">' +
-      '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(preset.name || '—') + '</h3></div>' +
-      '<div class="race-preset-meta">' + meta + '</div>' +
+      '<button type="button" class="btn btn-sm" data-p0-action="preset-copy" data-id="' + id + '"' +
+        ' title="' + p0Esc(operator ? copyTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Сохранить копию')) + '</button>';
+    if (!builtin && preset.can_edit) {
+      actions += '<button type="button" class="btn btn-sm" data-p0-action="preset-overwrite" data-id="' + id + '"' +
+        ' title="' + p0Esc(p0T('Перезаписать конфиг текущими настройками из формы')) + '"' +
+        (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Перезаписать')) + '</button>';
+    }
+    actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete" data-id="' + id + '"' +
+      (canDelete ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(deleteTitle) + '">' + P0_ICON_TRASH + '</button>';
+    return '<article class="race-preset-card" data-preset-id="' + id + '" data-preset-kind="' + (builtin ? 'builtin' : 'user') + '">' +
+      '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(displayName) + '</h3>' + badge + '</div>' +
+      (summary ? '<p class="race-preset-summary">' + p0Esc(summary) + '</p>' : '') +
+      (meta ? '<div class="race-preset-meta">' + meta + '</div>' : '') +
       '<div class="race-preset-chips">' + chips + '</div>' +
       '<div class="race-preset-actions">' + actions + '</div>' +
     '</article>';
@@ -1712,17 +1763,16 @@
     if (root) {
       root.innerHTML = state.racePresets.length
         ? state.racePresets.map(p0RenderRacePresetCard).join('')
-        : '<div class="race-preset-empty">' + p0Esc(p0T('Сохранённых сценариев пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий сценарий“.')) + '</div>';
+        : '<div class="race-preset-empty">' + p0Esc(p0T('Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.')) + '</div>';
     }
     var control = $('p0-calendar-preset');
     if (control) {
       var currentValue = control.value;
-      control.innerHTML = '<option value="">' + p0Esc(p0T('Без пресета')) + '</option>' + state.racePresets.map(function (preset) {
-        return '<option data-i18n-skip value="' + p0Esc(preset.id) + '">' + p0Esc(preset.name) + '</option>';
+      control.innerHTML = '<option value="">' + p0Esc(p0T('Выберите конфиг')) + '</option>' + state.racePresets.map(function (preset) {
+        return '<option data-i18n-skip value="' + p0Esc(String(preset.id)) + '">' + p0Esc(p0PresetText(preset, 'name') || '—') + '</option>';
       }).join('');
-      if (currentValue && state.racePresets.some(function (preset) { return String(preset.id) === String(currentValue); })) {
-        control.value = currentValue;
-      }
+      var found = !!(currentValue && state.racePresets.some(function (preset) { return String(preset.id) === String(currentValue); }));
+      control.value = found ? currentValue : '';
     }
     p0CalendarPresetChanged();
   }
@@ -1735,7 +1785,7 @@
     }).catch(function (err) {
       state.racePresets = [];
       p0RenderRacePresets();
-      p0Fail('race-presets-note', err, 'Сценарии');
+      p0Fail('race-presets-note', err, 'Конфиги');
     });
   }
 
@@ -1744,61 +1794,128 @@
     var input = $('race-preset-name-input');
     var name = input ? (input.value || '').trim() : '';
     if (!name) {
-      var prompted = window.prompt(p0T('Название сценария'), '');
+      var prompted = window.prompt(p0T('Название конфига'), '');
       if (prompted === null) return;
       name = prompted.trim();
     }
-    if (!name) { p0Toast(p0T('Укажите название сценария'), 'warning'); return; }
+    if (!name) { p0Toast(p0T('Укажите название конфига'), 'warning'); return; }
     p0Busy(button, function () {
       return p0Api('/api/p0/presets', p0JsonBody({ name: name, config: p0RacePresetFormConfig() }))
         .then(function (data) {
           var savedName = (data.preset && data.preset.name) || name;
           if (input) input.value = '';
-          p0Toast(p0PresetT('Пресет «{name}» сохранён', { name: savedName }), 'success');
+          var msg = p0PresetT('Конфиг «{name}» сохранён', { name: savedName });
+          p0SetNote('race-presets-note', msg, 'ok');
+          p0Toast(msg, 'success');
           return p0LoadRacePresets();
-        }).catch(function (err) { p0Fail('race-presets-note', err, 'Сохранение сценария', true); });
+        }).catch(function (err) { p0Fail('race-presets-note', err, 'Сохранение конфига', true); });
+    });
+  }
+
+  function p0CopyRacePresetById(id, button) {
+    if (!p0Can('operator')) { p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error'); return; }
+    var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
+    if (!preset) { p0Toast(p0T('Выберите конфиг'), 'warning'); return; }
+    var baseName = p0PresetText(preset, 'name') || '—';
+    var suggested = p0PresetT('{name} (копия)', { name: baseName });
+    var prompted = window.prompt(p0T('Название конфига'), suggested);
+    if (prompted === null) return;
+    var name = prompted.trim();
+    if (!name) { p0Toast(p0T('Укажите название конфига'), 'warning'); return; }
+    var srcConfig = preset.config && typeof preset.config === 'object' ? preset.config : {};
+    var config = {};
+    Object.keys(srcConfig).forEach(function (key) {
+      if (key !== 'enabled_mods' && key !== 'enabled_vanilla') config[key] = srcConfig[key];
+    });
+    p0Busy(button, function () {
+      return p0Api('/api/p0/presets', p0JsonBody({ name: name, config: config }))
+        .then(function (data) {
+          var savedName = (data.preset && data.preset.name) || name;
+          var msg = p0PresetT('Копия конфига «{name}» создана', { name: savedName });
+          p0SetNote('race-presets-note', msg, 'ok');
+          p0Toast(msg, 'success');
+          return p0LoadRacePresets();
+        }).catch(function (err) { p0Fail('race-presets-note', err, 'Создание копии конфига', true); });
+    });
+  }
+
+  function p0OverwriteRacePresetById(id, button) {
+    if (!p0Can('operator')) { p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error'); return; }
+    var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
+    if (!preset) { p0Toast(p0T('Выберите конфиг'), 'warning'); return; }
+    if (p0PresetIsBuiltin(preset) || !preset.can_edit) {
+      p0Toast(p0T('Встроенный конфиг нельзя изменить'), 'error');
+      return;
+    }
+    var displayName = p0PresetText(preset, 'name') || String(preset.id);
+    p0Confirm({
+      title: p0T('Перезаписать конфиг?'),
+      text: p0PresetT('Конфиг «{name}» будет перезаписан текущими настройками из формы.', { name: displayName }),
+      okLabel: p0T('Перезаписать')
+    }).then(function (ok) {
+      if (!ok) return;
+      return p0Busy(button, function () {
+        return p0Api('/api/p0/presets', p0JsonBody({ name: preset.name, config: p0RacePresetFormConfig() }))
+          .then(function (data) {
+            var savedName = (data.preset && data.preset.name) || preset.name;
+            var msg = p0PresetT('Конфиг «{name}» обновлён', { name: savedName });
+            p0SetNote('race-presets-note', msg, 'ok');
+            p0Toast(msg, 'success');
+            return p0LoadRacePresets();
+          }).catch(function (err) { p0Fail('race-presets-note', err, 'Обновление конфига', true); });
+      });
     });
   }
 
   function p0ApplyRacePresetById(id, start, button) {
     if (!p0Can('operator')) { p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error'); return; }
-    if (!id) { p0Toast(p0T('Выберите пресет'), 'warning'); return; }
+    if (!id) { p0Toast(p0T('Выберите конфиг'), 'warning'); return; }
     var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
-    // Start applies the scenario and queues the race in one backend call; the
+    // Start applies the config and queues the race in one backend call; the
     // form then mirrors the returned config without saving it a second time.
-    var path = '/api/p0/presets/' + encodeURIComponent(id) + (start ? '/start' : '/apply');
+    var path = '/api/p0/presets/' + encodeURIComponent(String(id)) + (start ? '/start' : '/apply');
     p0Busy(button, function () {
       return p0Api(path, p0JsonBody({})).then(function (data) {
         if (data.config && typeof window.applyRacePresetFormConfig === 'function') {
           window.applyRacePresetFormConfig(data.config);
+        } else if (data.preset && data.preset.config && typeof window.applyRacePresetFormConfig === 'function') {
+          window.applyRacePresetFormConfig(data.preset.config);
         }
-        var name = (data.preset && data.preset.name) || (preset && preset.name) || '';
-        var applied = name ? p0PresetT('Сценарий «{name}» применён', { name: name }) : p0T('Сценарий применён');
+        var name = (data.preset && data.preset.name) || (preset ? p0PresetText(preset, 'name') : '');
+        var applied = name ? p0PresetT('Конфиг «{name}» применён', { name: name }) : p0T('Конфиг применён');
         if (start) {
           p0SetNote('race-presets-note', p0T('Команда старта поставлена в очередь.'), 'ok');
         } else {
           p0SetNote('race-presets-note', applied, 'ok');
         }
         p0Toast(applied, 'success');
-      }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение сценария', true); });
+      }).catch(function (err) { p0Fail('race-presets-note', err, 'Применение конфига', true); });
     });
   }
 
   function p0DeleteRacePresetById(id, button) {
-    if (!p0Can('admin')) { p0Toast(p0T('Удаление доступно только admin'), 'error'); return; }
     var preset = state.racePresets.find(function (item) { return String(item.id) === String(id); });
-    if (!preset) { p0Toast(p0T('Выберите пресет'), 'warning'); return; }
+    if (!preset) { p0Toast(p0T('Выберите конфиг'), 'warning'); return; }
+    if (p0PresetIsBuiltin(preset)) {
+      p0Toast(p0T('Встроенный конфиг нельзя удалить'), 'error');
+      return;
+    }
+    if (preset.can_delete !== true) {
+      p0Toast(p0T('Удаление доступно владельцу или admin'), 'error');
+      return;
+    }
+    var displayName = p0PresetText(preset, 'name') || String(preset.id);
     p0Confirm({
-      title: p0T('Удалить сценарий?'),
-      text: p0PresetT('Сценарий «{name}» будет удалён.', { name: preset.name }),
+      title: p0T('Удалить конфиг?'),
+      text: p0PresetT('Конфиг «{name}» будет удалён.', { name: displayName }),
       okLabel: p0T('Удалить')
     }).then(function (ok) {
       if (!ok) return;
       return p0Busy(button, function () {
-        return p0Api('/api/p0/presets/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
-          p0Toast(p0T('Сценарий удалён'), 'success');
+        return p0Api('/api/p0/presets/' + encodeURIComponent(String(id)), { method: 'DELETE' }).then(function () {
+          p0Toast(p0T('Конфиг удалён'), 'success');
           return p0LoadRacePresets();
-        }).catch(function (err) { p0Fail('race-presets-note', err, 'Удаление сценария', true); });
+        }).catch(function (err) { p0Fail('race-presets-note', err, 'Удаление конфига', true); });
       });
     });
   }
@@ -1810,15 +1927,29 @@
   }
 
   function p0CalendarPresetChanged() {
+    var kind = p0CalendarKindValue();
     var preset = $('p0-calendar-preset');
     var format = $('p0-calendar-format');
     var field = $('p0-calendar-format-field');
-    var locked = !!(preset && preset.value);
-    if (format) {
-      format.disabled = locked;
-      format.title = locked ? p0T('Формат берётся из выбранного пресета') : '';
+    var selected = null;
+    if (preset && preset.value) {
+      selected = state.racePresets.find(function (item) { return String(item.id) === String(preset.value); });
     }
-    if (field) field.classList.toggle('p0-calendar-field-disabled', locked);
+    if (preset) {
+      preset.disabled = kind !== 'race';
+      preset.required = kind === 'race';
+    }
+    if (format) {
+      var selectedFormat = selected && selected.config && selected.config.race_format
+        ? String(selected.config.race_format) : '';
+      if (selectedFormat) format.value = selectedFormat;
+      format.disabled = true;
+      format.title = p0T('Формат берётся из выбранного конфига');
+    }
+    if (field) {
+      field.hidden = kind !== 'race';
+      field.classList.toggle('p0-calendar-field-disabled', kind === 'race');
+    }
   }
 
   function p0CalendarKindChanged() {
@@ -1919,13 +2050,19 @@
           endTimeHtml +
         '</div>'
       : '<div class="p0-calendar-date p0-calendar-date--text">' + p0Esc(p0Date(item.starts_at)) + '</div>';
-    var preset = item.preset_id ? state.racePresets.find(function (row) { return String(row.id) === String(item.preset_id); }) : null;
+    var configName = item.config_name ? String(item.config_name) : '';
+    if (!configName && item.config_id) {
+      var configPreset = state.racePresets.find(function (row) { return String(row.id) === String(item.config_id); });
+      if (configPreset) configName = p0PresetText(configPreset, 'name');
+    }
     var metaParts = [];
     if (endParts && (!parts || !endParts.sameDay)) {
       metaParts.push(p0PresetT('До: {v}', { v: endParts.full }));
     }
-    if (kind === 'race' && item.preset_id) {
-      metaParts.push(p0PresetT('Пресет: {v}', { v: preset ? preset.name : p0T('Пресет удалён') }));
+    if (kind === 'race' && configName) {
+      metaParts.push(p0PresetT('Конфиг: {v}', { v: configName }));
+    } else if (kind === 'race' && item.config_id) {
+      metaParts.push(p0T('Конфиг удалён'));
     } else if (kind === 'race') {
       metaParts.push(p0PresetT('Формат: {v}', { v: p0CalendarKindLabel(item) }));
     }
@@ -2028,13 +2165,11 @@
     var starts = $('p0-calendar-starts');
     var ends = $('p0-calendar-ends');
     var preset = $('p0-calendar-preset');
-    var format = $('p0-calendar-format');
     var titleEl = $('p0-calendar-title');
     var descriptionEl = $('p0-calendar-description');
     var announceEl = $('p0-calendar-announce');
     var autoStartEl = $('p0-calendar-auto-start');
-    var presetId = kind === 'race' && preset && preset.value ? Number(preset.value) : null;
-    var eventFormat = kind === 'race' && !presetId ? ((format && format.value) || 'sprint') : null;
+    var configId = kind === 'race' && preset && preset.value ? String(preset.value) : null;
     var startsDate = starts && starts.value ? new Date(starts.value) : null;
     var endsDate = ends && ends.value ? new Date(ends.value) : null;
     var startsValid = !!(startsDate && !isNaN(startsDate.getTime()));
@@ -2048,10 +2183,10 @@
       description: (descriptionEl && descriptionEl.value ? descriptionEl.value : '').trim(),
       announce_min: p0Num(announceEl && announceEl.value, 0),
       auto_start: !!(kind === 'race' && autoStartEl && autoStartEl.checked),
-      preset_id: presetId,
-      format: eventFormat
+      config_id: kind === 'race' ? configId : null
     };
     if (!payload.title) { p0SetNote('p0-calendar-note', p0T('Укажите название события'), 'warn'); return; }
+    if (kind === 'race' && !configId) { p0SetNote('p0-calendar-note', p0T('Выберите конфиг заезда'), 'warn'); return; }
     if (!payload.starts_at) { p0SetNote('p0-calendar-note', p0T('Укажите дату и время события'), 'warn'); return; }
     if (endsValid && startsValid && endsDate.getTime() <= startsDate.getTime()) {
       p0SetNote('p0-calendar-note', p0T('Окончание должно быть позже начала'), 'warn');
@@ -2328,8 +2463,6 @@
       random_start: true,
       bomzh_filter: checked('ev-bomzh-filter'),
       sabotage_target: value('ev-sabotage-target'),
-      enabled_mods: selected('.ev-mod-chk:checked', 'data-id'),
-      enabled_vanilla: selected('.ev-van-chk:checked', 'data-model'),
       vehicle_classes: selected('.ev-class-chk:checked', 'data-class'),
       transmissions: selected('.ev-trans-chk:checked', 'data-transmission'),
       min_power_hp: Number(value('ev-min-power')) || 0,
@@ -4309,6 +4442,10 @@
         p0ApplyRacePresetById(el.getAttribute('data-id'), false, el);
       } else if (action === 'preset-apply-start') {
         p0ApplyRacePresetById(el.getAttribute('data-id'), true, el);
+      } else if (action === 'preset-copy') {
+        p0CopyRacePresetById(el.getAttribute('data-id'), el);
+      } else if (action === 'preset-overwrite') {
+        p0OverwriteRacePresetById(el.getAttribute('data-id'), el);
       } else if (action === 'preset-delete') {
         p0DeleteRacePresetById(el.getAttribute('data-id'), el);
       } else if (action === 'restore-backup') {

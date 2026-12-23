@@ -151,7 +151,7 @@
         type="button"
         class="kl-propose"
         :disabled="proposalOpen || mapVoteOpen || proposalPickerOpen"
-        :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Выбрать тип заезда и предложить его игрокам', 'Pick a race type and propose it to players')"
+        :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Выбрать конфиг заезда и предложить его игрокам', 'Pick a race config and propose it to players')"
         @click="openProposalPicker"
       >{{ t('Предложить заезд', 'Propose race') }}</button>
       <button
@@ -496,6 +496,7 @@
             {{ t('предлагает заезд', 'proposes a race') }}
           </div>
           <div class="krp-format">{{ proposalFormatLabel }}</div>
+          <div v-if="proposalSummaryLabel" class="krp-summary">{{ proposalSummaryLabel }}</div>
           <div class="krp-timer">
             <span class="krp-secs">{{ proposalSeconds }}</span>
             <span class="krp-unit">{{ t('сек', 'sec') }}</span>
@@ -523,8 +524,8 @@
     </Transition>
   </Teleport>
 
-  <!-- Player-proposed race type picker: choose random/sprint/derby/rally/
-       ring/heat-final/drag, then the server opens the Yes/No vote. -->
+  <!-- Player-proposed race config picker: choose the random built-in preset
+       or a saved config, then the server opens the Yes/No vote. -->
   <Teleport to="body">
     <Transition name="krp-fade">
       <div v-if="proposalPickerOpen" class="krp-overlay krmf-overlay">
@@ -532,13 +533,13 @@
           class="krp-panel krmf-panel"
           :class="`kl-zoom-${hudPrefs.scale}`"
           role="dialog"
-          :aria-label="t('Тип заезда', 'Race type')"
+          :aria-label="t('Конфиг заезда', 'Race config')"
         >
           <div class="krp-head">
             <span class="krp-dot"></span>
-            <span class="krp-title">{{ t('ТИП ЗАЕЗДА', 'RACE TYPE') }}</span>
+            <span class="krp-title">{{ t('КОНФИГ ЗАЕЗДА', 'RACE CONFIG') }}</span>
           </div>
-          <div class="krmf-list" role="listbox" :aria-label="t('Выбор типа заезда', 'Race type selection')">
+          <div class="krmf-list" role="listbox" :aria-label="t('Выбор конфига заезда', 'Race config selection')">
             <button
               v-for="item in proposalFormatOptions"
               :key="item.key"
@@ -547,7 +548,7 @@
               :class="{ 'krmf-option-active': item.key === proposalPickerSelection }"
               role="option"
               :aria-selected="item.key === proposalPickerSelection"
-              @click="selectProposalFormat(item.key)"
+              @click="selectProposalConfig(item.key)"
             >
               <span class="krmf-option-name">{{ item.name }}</span>
               <span class="krmf-option-desc">{{ item.desc }}</span>
@@ -1111,13 +1112,15 @@ const { readyOpen, readySeconds, readyCount, readyTotal, readyRequired, readyVot
 const { ringLap, ringTotal, ringBestLap, ringFinished, ringPanelVisible, ringTimeValue, ringAriaLabel,
   fmtLapTime, hideRing, applyRing } = ring
 
-const { proposalOpen, proposalProposer, proposalSeconds, proposalYes, proposalNo, proposalVoted,
-  proposalPickerOpen, proposalPickerSelection, proposalFormatOptions, proposalFormatLabel, mapOptions,
+const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, proposalYes, proposalNo,
+  proposalVoted, proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
+  proposalFormatLabel, proposalSummaryLabel, mapOptions,
   mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapVoteOpen, mapVoteProposer,
   mapVoteSeconds, mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath, mapVoteTargetName,
   mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection, duelWaitingOpen, duelTargetName,
   duelWaitSeconds, duelInviteOpen, duelInviteFromName, duelInviteSeconds, clearProposalTimer,
-  openProposalPicker, closeProposalPicker, selectProposalFormat, applyProposal, proposeRace, voteRace,
+  openProposalPicker, closeProposalPicker, selectProposalConfig, applyProposalConfigs,
+  applyProposal, proposeRace, voteRace,
   mapOptionMeta, selectMapOption, applyMapOptions, openMapPicker, closeMapPicker, proposeMapChange,
   hideMapVote, applyMapVote, voteMap, closeDuelPicker, closeDuelOverlays, applyDuelPlayers,
   openDuelPicker, selectDuelPlayer, challengeDuelPlayer, cancelDuelWait, applyDuelInvite,
@@ -1144,6 +1147,7 @@ onMounted(() => {
   events.on('KunetskaMusic', applyMusicEvent)
   events.on('KunetskaBoost', applyBoost)
   events.on('KunetskaRaceProposal', applyProposal)
+  events.on('KunetskaProposalConfigs', applyProposalConfigs)
   events.on('KunetskaMapOptions', applyMapOptions)
   events.on('KunetskaMapVote', applyMapVote)
   events.on('KunetskaDuelPlayers', applyDuelPlayers)
@@ -1188,6 +1192,8 @@ onMounted(() => {
   // A HUD mounted during the ready phase must show the active vote window
   // without waiting for the next counter packet.
   engineLua('ke_readyCheckHudReady()')
+  // Ask Lua for the race config list (built-in + user presets) on mount.
+  engineLua('ke_proposal_configs_request()')
   // A HUD mounted into an active lobby map vote gets the list and current
   // proposal without waiting for the next click.
   engineLua('ke_map_vote_request()')
@@ -1229,6 +1235,7 @@ onUnmounted(() => {
   events.off('KunetskaMusic', applyMusicEvent)
   events.off('KunetskaBoost', applyBoost)
   events.off('KunetskaRaceProposal', applyProposal)
+  events.off('KunetskaProposalConfigs', applyProposalConfigs)
   events.off('KunetskaMapOptions', applyMapOptions)
   events.off('KunetskaMapVote', applyMapVote)
   events.off('KunetskaDuelPlayers', applyDuelPlayers)

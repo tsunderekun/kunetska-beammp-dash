@@ -15,8 +15,10 @@ from werkzeug.security import check_password_hash
 
 try:
     from . import track_library
+    from . import race_configs
 except ImportError:
     import track_library
+    import race_configs
 
 
 ROLES = ('admin', 'operator', 'viewer')
@@ -35,18 +37,7 @@ def role_at_least(role, minimum):
     return role_rank(role) >= role_rank(minimum)
 
 
-RACE_PRESET_FIELDS = frozenset({
-    'race_format', 'checkpoints_enabled', 'repair_mode', 'collision_mode',
-    'collision_both', 'dnf_broken', 'free_mech_repair', 'auto_dnf_delay',
-    'balance_enabled', 'powerup_mode',
-    'ready_check_enabled',
-    'cut_mode', 'cut_penalty_sec', 'cut_limit',
-    'drag_mode', 'drag_penalty_sec', 'drag_limit', 'ring_laps',
-    'reset_limit',
-    'finish_timeout_sec', 'countdown_sec', 'finish_radius', 'random_start',
-    'bomzh_filter', 'sabotage_target', 'enabled_mods', 'enabled_vanilla',
-    'vehicle_classes', 'transmissions', 'min_power_hp', 'max_power_hp',
-})
+RACE_PRESET_FIELDS = race_configs.RACE_PRESET_FIELDS
 
 _DB_LOCK = threading.RLock()
 _RBAC_DB_PATH = None
@@ -144,6 +135,7 @@ def _init_db(db_path):
               kind TEXT NOT NULL DEFAULT 'race', description TEXT NOT NULL DEFAULT '',
               status TEXT NOT NULL DEFAULT 'pending', announce_min INTEGER NOT NULL DEFAULT 0,
               auto_start INTEGER NOT NULL DEFAULT 0,
+              config_id TEXT, config_name TEXT, config_json TEXT,
               created_at INTEGER NOT NULL, created_by TEXT NOT NULL,
               started_at INTEGER, ends_at INTEGER, error TEXT
             );
@@ -178,6 +170,53 @@ def _init_db(db_path):
             conn.execute('ALTER TABLE race_events ADD COLUMN ends_at INTEGER')
         if 'auto_start' not in event_cols:
             conn.execute('ALTER TABLE race_events ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0')
+        for column in ('config_id', 'config_name', 'config_json'):
+            if column not in event_cols:
+                conn.execute(f'ALTER TABLE race_events ADD COLUMN {column} TEXT')
+        # Old "Мои сценарии" become user race configs; the model lists used to
+        # live inside their JSON and are no longer part of a config.
+        try:
+            for row in conn.execute('SELECT id,config FROM race_presets').fetchall():
+                try:
+                    raw = json.loads(row['config'])
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(raw, dict):
+                    continue
+                if any(key in raw for key in race_configs.LEGACY_PRESET_FIELDS):
+                    cleaned = race_configs.clean_legacy_config(raw)
+                    conn.execute(
+                        'UPDATE race_presets SET config=? WHERE id=?',
+                        (json.dumps(cleaned, ensure_ascii=False, separators=(',', ':')),
+                         row['id']))
+        except Exception:
+            pass
+        # Backfill calendar race events created before config snapshots existed.
+        try:
+            legacy_events = conn.execute(
+                'SELECT id,preset_id FROM race_events '
+                'WHERE config_json IS NULL AND preset_id IS NOT NULL').fetchall()
+            for event in legacy_events:
+                preset = conn.execute(
+                    'SELECT name,config FROM race_presets WHERE id=?',
+                    (event['preset_id'],)).fetchone()
+                if not preset:
+                    continue
+                try:
+                    raw = json.loads(preset['config'])
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(raw, dict):
+                    continue
+                cleaned = race_configs.clean_legacy_config(raw)
+                conn.execute(
+                    'UPDATE race_events SET config_id=?,config_name=?,config_json=? '
+                    'WHERE id=? AND config_json IS NULL',
+                    (str(event['preset_id']), preset['name'],
+                     json.dumps(cleaned, ensure_ascii=False, separators=(',', ':')),
+                     event['id']))
+        except Exception:
+            pass
         track_library.init_track_tables(conn)
 
 

@@ -2599,8 +2599,21 @@ def _call_events_route_for_preset(endpoint, payload):
 
 
 def apply_race_preset_config(config):
-    current, _vehicles = _dep.load_events_pool_config()
-    current.update(config)
+    current, vehicles = _dep.load_events_pool_config()
+    current = dict(current)
+    if isinstance(config, dict):
+        current.update(config)
+    # A race config carries only rules and pool characteristics.  Every
+    # available vehicle is enabled, then the class/transmission/power
+    # filters in the pool builder narrow it down to matching configurations.
+    current['enabled_vanilla'] = [
+        car['model'] for car in _dep.ROULETTE_VANILLA_CARS
+        if isinstance(car, dict) and car.get('model')
+    ]
+    current['enabled_mods'] = [
+        vehicle['id'] for vehicle in (vehicles or [])
+        if isinstance(vehicle, dict) and vehicle.get('id')
+    ]
     return _call_events_route_for_preset(api_events_pool, current)
 
 

@@ -469,8 +469,9 @@ class LegacyCompatibilityRemovalTests(unittest.TestCase):
     def test_client_requires_current_wire_payloads(self):
         for marker in (
             'if not model or model == "" or #parts < 26 then return end',
-            'if (parts[1] or "") == "show" and #parts >= 6 then',
-            'local parsedFormat = M._normalizeProposalFormat(parts[6])',
+            'if (parts[1] or "") == "show" and #parts >= 11 then',
+            'local parsedFormat = tostring(parts[6] or ""):lower()',
+            'configId = tostring(parts[7] or "")',
             'M.RACE_FORMAT_LABELS = {',
             'derby = "ДЕРБИ"',
             'TriggerServerEvent("ke_send_drag", payload)',
@@ -479,6 +480,7 @@ class LegacyCompatibilityRemovalTests(unittest.TestCase):
                 self.assertIn(marker, self.client)
         for marker in (
             'figure8', 'ВОСЬМЁРКА', '#parts < 10',
+            'M._normalizeProposalFormat',
             'parts[24] or ""', 'parts[23] or ""',
             'repairMode == nil', 'older payload',
             'ke_req_pos', 'onReqPos', 'вручную',

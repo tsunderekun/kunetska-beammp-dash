@@ -254,7 +254,7 @@ class MobileScreenCssTests(unittest.TestCase):
         self.assertIn('#pane-events .ev-mods-language .ev-field { width: 100%; }', self.phone)
         self.assertIn('#pane-events .race-preset-actions', self.p0_phone)
         self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr));', self.p0_phone)
-        self.assertIn('#pane-events .ev-preset-cards { grid-template-columns: 1fr; }', self.p0_phone)
+        self.assertIn('.race-preset-cards { grid-template-columns: 1fr; }', self.p0_phone)
 
     def test_events_pool_headers_wrap_and_grids_shrink(self):
         self.assertIn('id="ev-mods-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));', self.html)

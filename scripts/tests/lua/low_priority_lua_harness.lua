@@ -38,7 +38,17 @@ MP = {
   IsPlayerConnected = function(pid) return players[pid] ~= nil end,
   DropPlayer = function() end,
 }
-Util = { JsonDecode = function() return false, "no json" end }
+Util = {
+  JsonDecode = function(raw)
+    if type(raw) ~= "string" or not raw:find('"configs"', 1, true) then
+      return false, "no json"
+    end
+    return { configs = {
+      { id = "builtin:sprint", name = "Спринт", name_en = "Sprint", format = "sprint",
+        builtin = true, summary = "Гонка до финиша", summary_en = "Point-to-point" },
+    } }
+  end,
+}
 local printed = {}
 print = function(msg) printed[#printed + 1] = tostring(msg) end
 
@@ -56,6 +66,11 @@ os.execute = function() return true end
 
 dofile("Resources/Server/KunetskaEvents/main.lua")
 local runtime = "Resources/Server/KunetskaEvents/runtime/"
+do
+  local f = assert(real_open(runtime .. "race_configs.json", "w"))
+  f:write('{"configs":[{"id":"builtin:sprint","name":"Спринт","name_en":"Sprint","format":"sprint","builtin":true,"summary":"Гонка до финиша","summary_en":"Point-to-point"}]}')
+  f:close()
+end
 
 local lines = {}
 local failures = 0

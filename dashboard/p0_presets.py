@@ -1,5 +1,6 @@
-"""P0 race presets: saved race configs, apply and start APIs."""
+"""P0 race configs: read-only built-ins plus user presets, apply and start APIs."""
 import json
+import sqlite3
 import time
 
 from flask import jsonify, session
@@ -7,175 +8,303 @@ from flask import jsonify, session
 try:
     from . import p0_core as core
     from . import p0_calendar as calendar
+    from . import race_configs
 except ImportError:
     import p0_core as core
     import p0_calendar as calendar
+    import race_configs
+
+
+def _user_record(row):
+    raw = race_configs.stored_config(row['config'])
+    try:
+        clean = race_configs.normalize_config(raw)
+    except ValueError:
+        clean = raw if isinstance(raw, dict) else {}
+    summary, summary_en = race_configs.config_summaries(clean)
+    return {
+        'id': int(row['id']),
+        'name': row['name'],
+        'name_en': row['name'],
+        'config': clean,
+        'builtin': False,
+        'created_by': row['created_by'],
+        'updated_by': row['updated_by'],
+        'updated_at': int(row['updated_at'] or 0),
+        'summary': summary,
+        'summary_en': summary_en,
+    }
+
+
+def _serialize(record, username, role):
+    builtin = bool(record.get('builtin'))
+    admin = core.role_at_least(role, 'admin')
+    owner = record.get('created_by') == username
+    can_change = (not builtin) and (admin or owner)
+    summary = record.get('summary')
+    summary_en = record.get('summary_en')
+    if not summary or not summary_en:
+        summary, summary_en = race_configs.config_summaries(record.get('config') or {})
+    return {
+        'id': record['id'] if builtin else int(record['id']),
+        'name': record['name'],
+        'name_en': record.get('name_en') or record['name'],
+        'config': record.get('config') or {},
+        'builtin': builtin,
+        'created_by': record.get('created_by') or 'system',
+        'updated_by': record.get('updated_by') or ('system' if builtin else ''),
+        'updated_at': 0 if builtin else int(record.get('updated_at') or 0),
+        'summary': summary,
+        'summary_en': summary_en,
+        'can_edit': can_change,
+        'can_delete': can_change,
+    }
+
+
+def _preset_ref(record):
+    return {
+        'id': record['id'] if record.get('builtin') else int(record['id']),
+        'name': record['name'],
+        'builtin': bool(record.get('builtin')),
+        'config': record.get('config') or {},
+    }
 
 
 def register_preset_routes(app, runtime):
     db_path = runtime.db_path
 
-    def race_preset_config_by_id(preset_id):
-        with core._connect(db_path) as conn:
-            row = conn.execute('SELECT name,config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
-        if not row:
-            return None, None, core._response_error('Preset not found', 404)
+    def publish_configs():
         try:
-            config = json.loads(row['config'])
-        except (TypeError, json.JSONDecodeError):
-            return None, None, core._response_error('Preset config is invalid', 422)
-        if not isinstance(config, dict) or set(config) - core.RACE_PRESET_FIELDS:
-            return None, None, core._response_error('Preset config is invalid', 422)
-        return row, config, None
+            race_configs.publish_runtime_configs(
+                db_path, runtime.runtime_path('race_configs.json'))
+        except Exception:
+            try:
+                runtime.app.logger.warning('Failed to publish race_configs.json', exc_info=True)
+            except Exception:
+                pass
+
+    def resolve_preset(reference):
+        record, error = race_configs.resolve_config(db_path, reference)
+        if error == 'invalid_config':
+            return None, core._response_error('Preset config is invalid', 422)
+        if error or record is None:
+            return None, core._response_error('Preset not found', 404)
+        return record, None
 
     @app.get('/api/p0/presets')
     @runtime.p0_endpoint
     def p0_race_presets():
+        username = session['user']
         with core._connect(db_path) as conn:
+            role = core._role(conn, username)
             rows = [dict(row) for row in conn.execute(
-                'SELECT id,name,config,updated_at,updated_by FROM race_presets ORDER BY name')]
+                'SELECT id,name,config,created_at,updated_at,created_by,updated_by '
+                'FROM race_presets ORDER BY name COLLATE NOCASE, name')]
+        items = [_serialize(item, username, role)
+                 for item in race_configs.builtin_presets()]
         for row in rows:
-            try:
-                row['config'] = json.loads(row['config'])
-            except (TypeError, json.JSONDecodeError):
-                row['config'] = {}
-        return jsonify({'success': True, 'presets': rows})
+            items.append(_serialize(_user_record(row), username, role))
+        return jsonify({'success': True, 'presets': items})
 
     @app.post('/api/p0/presets')
     @runtime.p0_endpoint(mutate=True)
     def p0_race_preset_save():
         data = core._json_body()
-        name = data.get('name')
+        name = race_configs.validate_preset_name(data.get('name'))
         config = data.get('config')
-        if (not isinstance(name, str) or not name.strip() or len(name.strip()) > 80
-                or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)):
-            raise ValueError('A preset name of 1–80 characters is required')
-        if not isinstance(config, dict) or not config:
-            raise ValueError('A config object is required')
-        unknown = set(config) - core.RACE_PRESET_FIELDS
-        if unknown:
-            raise ValueError('Unsupported preset config field: ' + ', '.join(sorted(unknown)))
-        if 'reset_limit' in config:
-            reset_limit = config['reset_limit']
-            if isinstance(reset_limit, bool):
-                reset_limit = 2
-            elif isinstance(reset_limit, float) and reset_limit.is_integer():
-                reset_limit = int(reset_limit)
-            if not isinstance(reset_limit, int) or reset_limit not in (0, 1, 2, 3, 5):
-                reset_limit = 2
-            config['reset_limit'] = reset_limit
-        if 'race_format' in config and config['race_format'] not in calendar._CALENDAR_FORMATS:
-            raise ValueError('race_format must be one of: ' + ', '.join(calendar._CALENDAR_FORMATS))
-        for key in ('cut_mode', 'drag_mode'):
-            if key in config and config[key] not in ('off', 'penalty', 'disq'):
-                raise ValueError(f'{key} must be one of: off, penalty, disq')
-        for key, low, high in (
-                ('cut_penalty_sec', 5, 60), ('cut_limit', 0, 10),
-                ('drag_penalty_sec', 5, 120), ('drag_limit', 0, 10),
-                ('ring_laps', 2, 5)):
-            if key in config and (isinstance(config[key], bool)
-                                  or not isinstance(config[key], int)
-                                  or not low <= config[key] <= high):
-                raise ValueError(f'{key} must be an integer between {low} and {high}')
-        for key in ('enabled_mods', 'enabled_vanilla', 'vehicle_classes', 'transmissions'):
-            if key in config and (not isinstance(config[key], list)
-                                  or any(not isinstance(item, str) for item in config[key])):
-                raise ValueError(f'{key} must be a list of strings')
-        for key in ('checkpoints_enabled', 'collision_both', 'dnf_broken', 'balance_enabled',
-                    'random_start', 'bomzh_filter', 'ready_check_enabled',
-                    'free_mech_repair'):
-            if key in config and not isinstance(config[key], bool):
-                raise ValueError(f'{key} must be boolean')
-        if 'auto_dnf_delay' in config:
-            delay = config['auto_dnf_delay']
-            if not isinstance(delay, str) or delay not in ('0', '5', '10', '15', 'off'):
-                raise ValueError('auto_dnf_delay must be one of: 0, 5, 10, 15, off')
-        for key in ('finish_timeout_sec', 'countdown_sec', 'finish_radius',
-                    'min_power_hp', 'max_power_hp'):
-            if key in config and (isinstance(config[key], bool) or not isinstance(config[key], int)):
-                raise ValueError(f'{key} must be an integer')
-        clean_config = {key: config[key] for key in core.RACE_PRESET_FIELDS if key in config}
+        clean_config = race_configs.normalize_config(config)
+        config_text = json.dumps(clean_config, ensure_ascii=False, separators=(',', ':'))
         now = int(time.time())
         username = session['user']
-        with core._DB_LOCK, core._connect(db_path) as conn:
-            existing = conn.execute('SELECT id,created_at,created_by FROM race_presets WHERE name=?',
-                                    (name.strip(),)).fetchone()
-            conn.execute('''INSERT INTO race_presets(name,config,created_at,updated_at,created_by,updated_by)
-                VALUES(?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
-                config=excluded.config,updated_at=excluded.updated_at,updated_by=excluded.updated_by''',
-                (name.strip(), json.dumps(clean_config, ensure_ascii=False, separators=(',', ':')),
-                 now, now, username, username))
-            row = conn.execute('''SELECT id,name,config,created_at,updated_at,created_by,updated_by
-                                  FROM race_presets WHERE name=?''', (name.strip(),)).fetchone()
-            core._audit(conn, username, 'race.preset.save', {'id': row['id'], 'name': row['name']})
-        result = dict(row)
-        result['config'] = json.loads(result['config'])
-        return jsonify({'success': True, 'preset': result}), (200 if existing else 201)
+        raw_id = data.get('id')
+        preset_id = None
+        if raw_id is not None:
+            if isinstance(raw_id, bool):
+                raise ValueError('Preset id is invalid')
+            if isinstance(raw_id, str) and raw_id.strip().startswith('builtin:'):
+                return core._response_error('Built-in configs are read-only', 403)
+            if isinstance(raw_id, int):
+                preset_id = raw_id
+            elif isinstance(raw_id, str) and raw_id.strip().isdigit():
+                preset_id = int(raw_id.strip())
+            else:
+                raise ValueError('Preset id is invalid')
+            if preset_id is not None and preset_id < 1:
+                raise ValueError('Preset id is invalid')
 
-    @app.delete('/api/p0/presets/<int:preset_id>')
-    @runtime.p0_endpoint(admin=True, mutate=True)
-    def p0_race_preset_delete(preset_id):
+        builtin_names = race_configs.builtin_names_lower()
+        folded = name.casefold()
+        updated_existing = False
         with core._DB_LOCK, core._connect(db_path) as conn:
-            row = conn.execute('SELECT name FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+            role = core._role(conn, username)
+            admin = core.role_at_least(role, 'admin')
+            if folded in builtin_names:
+                return core._response_error(
+                    'A config with this name already exists (built-in)', 409)
+            if preset_id is not None:
+                existing = conn.execute(
+                    'SELECT id,name,created_by FROM race_presets WHERE id=?',
+                    (preset_id,)).fetchone()
+                if not existing:
+                    return core._response_error('Preset not found', 404)
+                if not admin and existing['created_by'] != username:
+                    return core._response_error(
+                        'Only the owner or an admin can edit this config', 403)
+                conflict = conn.execute(
+                    'SELECT id FROM race_presets WHERE lower(name)=lower(?) AND id<>?',
+                    (name, preset_id)).fetchone()
+                if conflict:
+                    return core._response_error(
+                        'A config with this name already exists', 409)
+                try:
+                    conn.execute(
+                        'UPDATE race_presets SET name=?,config=?,updated_at=?,updated_by=? '
+                        'WHERE id=?',
+                        (name, config_text, now, username, preset_id))
+                except sqlite3.IntegrityError:
+                    return core._response_error(
+                        'A config with this name already exists', 409)
+                updated_existing = True
+            else:
+                existing = conn.execute(
+                    'SELECT id,name,created_by FROM race_presets '
+                    'WHERE lower(name)=lower(?) ORDER BY id LIMIT 1',
+                    (name,)).fetchone()
+                if existing is not None:
+                    if existing['created_by'] != username:
+                        return core._response_error(
+                            'A config with this name already exists', 409)
+                    preset_id = int(existing['id'])
+                    try:
+                        conn.execute(
+                            'UPDATE race_presets SET name=?,config=?,updated_at=?,updated_by=? '
+                            'WHERE id=?',
+                            (name, config_text, now, username, preset_id))
+                    except sqlite3.IntegrityError:
+                        return core._response_error(
+                            'A config with this name already exists', 409)
+                    updated_existing = True
+                else:
+                    try:
+                        cursor = conn.execute(
+                            'INSERT INTO race_presets(name,config,created_at,updated_at,'
+                            'created_by,updated_by) VALUES(?,?,?,?,?,?)',
+                            (name, config_text, now, now, username, username))
+                    except sqlite3.IntegrityError:
+                        return core._response_error(
+                            'A config with this name already exists', 409)
+                    preset_id = cursor.lastrowid
+            row = conn.execute(
+                'SELECT id,name,config,created_at,updated_at,created_by,updated_by '
+                'FROM race_presets WHERE id=?', (preset_id,)).fetchone()
+            core._audit(conn, username, 'race.preset.save', {
+                'id': int(row['id']), 'name': row['name'],
+                'format': clean_config.get('race_format', 'sprint'),
+            })
+        publish_configs()
+        preset = _serialize(_user_record(dict(row)), username, role)
+        return jsonify({'success': True, 'preset': preset}), (200 if updated_existing else 201)
+
+    @app.delete('/api/p0/presets/<preset_id>')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_race_preset_delete(preset_id):
+        if isinstance(preset_id, str) and preset_id.startswith('builtin:'):
+            return core._response_error('Built-in configs are read-only', 403)
+        try:
+            target = int(preset_id)
+        except (TypeError, ValueError):
+            return core._response_error('Preset not found', 404)
+        if target < 1:
+            return core._response_error('Preset not found', 404)
+        username = session['user']
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            row = conn.execute(
+                'SELECT id,name,created_by FROM race_presets WHERE id=?',
+                (target,)).fetchone()
             if not row:
                 return core._response_error('Preset not found', 404)
-            conn.execute('DELETE FROM race_presets WHERE id=?', (preset_id,))
-            core._audit(conn, session['user'], 'race.preset.delete', {'id': preset_id, 'name': row['name']})
-        return jsonify({'success': True, 'id': preset_id})
+            role = core._role(conn, username)
+            if not core.role_at_least(role, 'admin') and row['created_by'] != username:
+                return core._response_error(
+                    'Only the owner or an admin can delete this config', 403)
+            conn.execute('DELETE FROM race_presets WHERE id=?', (target,))
+            core._audit(conn, username, 'race.preset.delete', {
+                'id': target, 'name': row['name'],
+            })
+        publish_configs()
+        return jsonify({'success': True, 'id': target})
 
-    @app.post('/api/p0/presets/<int:preset_id>/apply')
+    @app.post('/api/p0/presets/<preset_id>/apply')
     @runtime.p0_endpoint(mutate=True)
     def p0_race_preset_apply(preset_id):
         if runtime.apply_race_preset_config is None:
             return core._response_error('Race preset apply is unavailable', 503)
-        row, config, error = race_preset_config_by_id(preset_id)
+        record, error = resolve_preset(preset_id)
         if error:
             return error
+        config = record['config']
         result, status = runtime.apply_race_preset_config(config)
+        username = session['user']
         with core._DB_LOCK, core._connect(db_path) as conn:
-            core._audit(conn, session['user'], 'race.preset.apply', {
-                'id': preset_id, 'name': row['name'],
+            core._audit(conn, username, 'race.preset.apply', {
+                'id': record['id'], 'name': record['name'],
+                'format': config.get('race_format', 'sprint'),
                 'result': 'applied' if status < 400 else 'failed',
             })
         if status >= 400:
-            message = result.get('error', 'Preset apply failed') if isinstance(result, dict) else 'Preset apply failed'
+            message = (result.get('error', 'Preset apply failed')
+                       if isinstance(result, dict) else 'Preset apply failed')
             return jsonify({'success': False, 'error': message, 'result': result}), status
-        return jsonify({'success': True, 'preset': {'id': preset_id, 'name': row['name'],
-            'config': config}, 'config': result.get('config', config)}), status
+        applied = result.get('config', config) if isinstance(result, dict) else config
+        return jsonify({
+            'success': True,
+            'preset': _preset_ref(record),
+            'config': applied,
+        }), status
 
-    @app.post('/api/p0/presets/<int:preset_id>/start')
+    @app.post('/api/p0/presets/<preset_id>/start')
     @runtime.p0_endpoint(mutate=True)
     def p0_race_preset_start(preset_id):
         if runtime.apply_race_preset_config is None or runtime.start_event_action is None:
             return core._response_error('Race start is unavailable', 503)
-        row, config, error = race_preset_config_by_id(preset_id)
+        record, error = resolve_preset(preset_id)
         if error:
             return error
+        config = record['config']
         race_format = config.get('race_format', 'sprint')
         if race_format not in calendar._CALENDAR_FORMATS:
-            return core._response_error('race_format must be one of: ' + ', '.join(calendar._CALENDAR_FORMATS), 400)
+            return core._response_error(
+                'race_format must be one of: ' + ', '.join(calendar._CALENDAR_FORMATS), 400)
         username = session['user']
         if not calendar._CALENDAR_RUN_LOCK.acquire(blocking=False):
             with core._DB_LOCK, core._connect(db_path) as conn:
-                core._audit(conn, username, 'race.preset.start',
-                            {'id': preset_id, 'name': row['name'], 'result': 'busy'})
+                core._audit(conn, username, 'race.preset.start', {
+                    'id': record['id'], 'name': record['name'],
+                    'format': race_format, 'result': 'busy'})
             return jsonify({'success': False, 'error': 'Another event is being started'}), 409
         try:
             phase = calendar.calendar_phase(runtime)
             pending_start = calendar.calendar_start_is_pending(runtime)
             if phase not in ('idle', 'finished') or pending_start:
                 message = ('A race start is already queued' if pending_start else
-                    'A race is already active (phase: %s)' % (phase or 'unknown'))
+                           'A race is already active (phase: %s)' % (phase or 'unknown'))
                 with core._DB_LOCK, core._connect(db_path) as conn:
-                    core._audit(conn, username, 'race.preset.start',
-                                {'id': preset_id, 'name': row['name'], 'result': 'busy', 'phase': phase})
+                    core._audit(conn, username, 'race.preset.start', {
+                        'id': record['id'], 'name': record['name'],
+                        'format': race_format, 'result': 'busy', 'phase': phase})
                 return jsonify({'success': False, 'error': message}), 409
-            result, status = calendar.calendar_apply_and_start(runtime, config, preset_id)
+            preset_id_value = race_configs.preset_id_int(record)
+            result, status = calendar.calendar_apply_and_start(
+                runtime, config, preset_id_value)
             with core._DB_LOCK, core._connect(db_path) as conn:
                 core._audit(conn, username, 'race.preset.start', {
-                    'id': preset_id, 'name': row['name'], 'format': race_format,
+                    'id': record['id'], 'name': record['name'],
+                    'format': race_format,
                     'result': 'queued' if status < 400 else 'failed',
-                    'error': result.get('error')})
+                    'error': result.get('error') if isinstance(result, dict) else None,
+                })
+            if isinstance(result, dict) and status < 400:
+                result['preset'] = _preset_ref(record)
             return jsonify(result), status
         finally:
             calendar._CALENDAR_RUN_LOCK.release()

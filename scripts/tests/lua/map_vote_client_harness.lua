@@ -94,6 +94,7 @@ _G.log = nil
 local mapOptionsEvents = {}
 local mapVoteEvents = {}
 local raceProposalEvents = {}
+local proposalConfigsEvents = {}
 _G.guihooks = {
   trigger = function(name, payload)
     if name == "KunetskaMapOptions" then
@@ -102,6 +103,8 @@ _G.guihooks = {
       mapVoteEvents[#mapVoteEvents + 1] = payload
     elseif name == "KunetskaRaceProposal" then
       raceProposalEvents[#raceProposalEvents + 1] = payload
+    elseif name == "KunetskaProposalConfigs" then
+      proposalConfigsEvents[#proposalConfigsEvents + 1] = payload
     end
   end,
 }
@@ -299,42 +302,106 @@ report("handlers_registered_after_load",
   M.ke_map_options == M.onMapOptions and M.ke_map_proposal == M.onMapVote,
   tostring(M.ke_map_options) .. "/" .. tostring(M.ke_map_proposal))
 
--- 12. Race proposal format protocol (plain players choose the race type).
-raceProposalEvents = {}
-M.ke_race_proposal("show|Bob|20|1|0|ring")
-local racePayload = raceProposalEvents[#raceProposalEvents]
-report("race_proposal_format_ring",
-  racePayload ~= nil and racePayload.show == true and racePayload.proposer == "Bob"
-    and racePayload.seconds == 20 and racePayload.yes == 1 and racePayload.no == 0
-    and racePayload.format == "ring",
-  racePayload and tostring(racePayload.format))
+-- 12. Race proposal config protocol (players pick a saved/built-in config).
+proposalConfigsEvents = {}
+M.ke_proposal_configs(
+  "builtin:sprint|Спринт|Sprint|sprint|1|Гонка до финиша|Point-to-point~"
+  .. "user:night_ring|Ночное кольцо|Night ring|ring|0|2 круга|2 laps")
+local configsPayload = proposalConfigsEvents[#proposalConfigsEvents]
+report("proposal_configs_parse",
+  configsPayload ~= nil and type(configsPayload.configs) == "table"
+    and #configsPayload.configs == 2
+    and configsPayload.configs[1].id == "builtin:sprint"
+    and configsPayload.configs[1].name == "Спринт"
+    and configsPayload.configs[1].nameEn == "Sprint"
+    and configsPayload.configs[1].format == "sprint"
+    and configsPayload.configs[1].builtin == true
+    and configsPayload.configs[1].summary == "Гонка до финиша"
+    and configsPayload.configs[1].summaryEn == "Point-to-point"
+    and configsPayload.configs[2].id == "user:night_ring"
+    and configsPayload.configs[2].builtin == false
+    and configsPayload.configs[2].format == "ring",
+  configsPayload and tostring(#(configsPayload.configs or {})))
+
+proposalConfigsEvents = {}
+local hugeConfigs = {}
+for i = 1, 130 do
+  hugeConfigs[#hugeConfigs + 1] = "cfg:" .. tostring(i) .. "|Name " .. tostring(i) .. "|Name " .. tostring(i) .. "|sprint|1||||"
+end
+M.ke_proposal_configs(table.concat(hugeConfigs, "~"))
+local hugePayload = proposalConfigsEvents[#proposalConfigsEvents]
+M.ke_proposal_configs("|NoId|N|sprint|1|S|S~")
+local badConfigPayload = proposalConfigsEvents[#proposalConfigsEvents]
+report("proposal_configs_capped_and_invalid_skipped",
+  hugePayload ~= nil and #hugePayload.configs == M._PROPOSAL_MAX_CONFIGS
+    and #hugePayload.configs <= 100
+    and badConfigPayload ~= nil and #badConfigPayload.configs == 0,
+  hugePayload and tostring(#(hugePayload.configs or {})))
+
+sent = {}
+local cfgReqOk = M.requestProposalConfigs()
+report("configs_request_sends_event",
+  cfgReqOk == true and #sent == 1
+    and sent[1].name == "ke_proposal_configs_req" and sent[1].data == "",
+  "sent=" .. tostring(#sent) .. " data=" .. tostring(sent[1] and sent[1].data))
+
+sent = {}
+ke_proposal_configs_request()
+report("configs_request_global_bridge",
+  #sent == 1 and sent[1].name == "ke_proposal_configs_req" and sent[1].data == ""
+    and M.ke_proposal_configs_request == ke_proposal_configs_request,
+  "sent=" .. tostring(#sent))
 
 raceProposalEvents = {}
-M.ke_race_proposal("show|Ann|15|0|1")
+M.ke_race_proposal("show|Bob|20|1|0|ring|builtin:ring|Кольцо|Ring|2–5 кругов|2–5 laps")
+local racePayload = raceProposalEvents[#raceProposalEvents]
+report("race_proposal_show_11_fields",
+  racePayload ~= nil and racePayload.show == true and racePayload.proposer == "Bob"
+    and racePayload.seconds == 20 and racePayload.yes == 1 and racePayload.no == 0
+    and racePayload.format == "ring"
+    and racePayload.configId == "builtin:ring"
+    and racePayload.configName == "Кольцо"
+    and racePayload.configNameEn == "Ring"
+    and racePayload.summary == "2–5 кругов"
+    and racePayload.summaryEn == "2–5 laps",
+  racePayload and tostring(racePayload.configId) .. "/" .. tostring(racePayload.format))
+
+raceProposalEvents = {}
+M.ke_race_proposal("show|Bob|20|1|0|sprint|builtin:sprint|Спринт|Sprint||")
+local emptySummary = raceProposalEvents[#raceProposalEvents]
+report("race_proposal_empty_summary_still_show",
+  emptySummary ~= nil and emptySummary.show == true
+    and emptySummary.configId == "builtin:sprint"
+    and emptySummary.configName == "Спринт"
+    and emptySummary.summary == "" and emptySummary.summaryEn == "",
+  emptySummary and tostring(emptySummary.show) .. "/" .. tostring(emptySummary.configId))
+
+raceProposalEvents = {}
+M.ke_race_proposal("show|Ann|15|0|1|ring")
 racePayload = raceProposalEvents[#raceProposalEvents]
-report("race_proposal_legacy_without_format_rejected",
+report("race_proposal_short_legacy_rejected",
   racePayload ~= nil and racePayload.show == false,
   racePayload and tostring(racePayload.show))
 
 raceProposalEvents = {}
-M.ke_race_proposal("show|Ann|15|0|1|heat")
-local heatPayload = raceProposalEvents[#raceProposalEvents]
-M.ke_race_proposal("show|Ann|15|0|1|garbage")
-local badPayload = raceProposalEvents[#raceProposalEvents]
-report("race_proposal_format_alias_and_invalid_rejected",
-  heatPayload ~= nil and heatPayload.show == true and heatPayload.format == "heat_final"
-    and badPayload ~= nil and badPayload.show == false,
-  tostring(heatPayload and heatPayload.format) .. "/" .. tostring(badPayload and badPayload.show))
+M.ke_race_proposal("show|Ann|15|0|1|garbage|cfg:1|Name|Name|S|S")
+local badFormatPayload = raceProposalEvents[#raceProposalEvents]
+M.ke_race_proposal("show|Ann|15|0|1|heat|cfg:1|Name|Name|S|S")
+local aliasPayload = raceProposalEvents[#raceProposalEvents]
+report("race_proposal_invalid_or_alias_format_rejected",
+  badFormatPayload ~= nil and badFormatPayload.show == false
+    and aliasPayload ~= nil and aliasPayload.show == false,
+  tostring(badFormatPayload and badFormatPayload.show) .. "/" .. tostring(aliasPayload and aliasPayload.show))
 
 sent = {}
-local proposeDerby = M.proposeRace("derby")
+local proposeSprint = M.proposeRace("builtin:sprint")
+local proposeUser = M.proposeRace("user:my_config")
 local proposeRandom = M.proposeRace("random")
-local proposeHeat = M.proposeRace("heat")
-report("propose_sends_format",
-  proposeDerby == true and proposeRandom == true and proposeHeat == true and #sent == 3
-    and sent[1].name == "ke_propose_race" and sent[1].data == "derby"
-    and sent[2].name == "ke_propose_race" and sent[2].data == "random"
-    and sent[3].name == "ke_propose_race" and sent[3].data == "heat_final",
+report("propose_sends_config_id",
+  proposeSprint == true and proposeUser == true and proposeRandom == true and #sent == 3
+    and sent[1].name == "ke_propose_race" and sent[1].data == "builtin:sprint"
+    and sent[2].name == "ke_propose_race" and sent[2].data == "user:my_config"
+    and sent[3].name == "ke_propose_race" and sent[3].data == "random",
   "sent=" .. tostring(#sent)
     .. " " .. tostring(sent[1] and sent[1].data)
     .. "/" .. tostring(sent[2] and sent[2].data)
@@ -342,17 +409,35 @@ report("propose_sends_format",
 
 sent = {}
 local proposeEmpty = M.proposeRace()
-local proposeBad = M.proposeRace("bogus")
-report("propose_empty_random_and_reject_unknown",
-  proposeEmpty == true and proposeBad == false and #sent == 1
-    and sent[1].name == "ke_propose_race" and sent[1].data == "random",
-  "ok=" .. tostring(proposeEmpty) .. "/" .. tostring(proposeBad) .. " sent=" .. tostring(#sent))
+local proposeNil = M.proposeRace(nil)
+local proposeAuto = M.proposeRace("auto")
+report("propose_empty_is_random_and_auto_kept",
+  proposeEmpty == true and proposeNil == true and proposeAuto == true and #sent == 3
+    and sent[1].name == "ke_propose_race" and sent[1].data == "random"
+    and sent[2].data == "random" and sent[3].data == "auto",
+  "sent=" .. tostring(#sent)
+    .. " " .. tostring(sent[1] and sent[1].data)
+    .. "/" .. tostring(sent[2] and sent[2].data)
+    .. "/" .. tostring(sent[3] and sent[3].data))
 
 sent = {}
-ke_propose_race("drag")
-report("propose_global_bridge_passes_format",
-  #sent == 1 and sent[1].name == "ke_propose_race" and sent[1].data == "drag",
+local proposeInjection = M.proposeRace("bad id'); os.exit()")
+local proposeLong = M.proposeRace(string.rep("a", 81))
+local proposeNumber = M.proposeRace(123)
+report("propose_rejects_invalid_config_id",
+  proposeInjection == false and proposeLong == false and proposeNumber == false and #sent == 0,
+  "ok=" .. tostring(proposeInjection) .. "/" .. tostring(proposeLong)
+    .. "/" .. tostring(proposeNumber) .. " sent=" .. tostring(#sent))
+
+sent = {}
+ke_propose_race("builtin:derby")
+report("propose_global_bridge_passes_config_id",
+  #sent == 1 and sent[1].name == "ke_propose_race" and sent[1].data == "builtin:derby",
   "sent=" .. tostring(#sent) .. " data=" .. tostring(sent[1] and sent[1].data))
+
+report("proposal_configs_handler_registered",
+  M.ke_proposal_configs == M.onProposalConfigs,
+  tostring(M.ke_proposal_configs) .. "/" .. tostring(M.onProposalConfigs))
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

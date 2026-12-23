@@ -23,6 +23,8 @@ try:
     from . import p0_admin as _admin
     from . import p0_scheduler as _scheduler
     from . import p0_runtime as _runtime
+    from . import race_configs as _race_configs
+    from . import race_proposal as _race_proposal
 except ImportError:
     import p0_core as _core
     import p0_history as _history
@@ -37,10 +39,13 @@ except ImportError:
     import p0_admin as _admin
     import p0_scheduler as _scheduler
     import p0_runtime as _runtime
+    import race_configs as _race_configs
+    import race_proposal as _race_proposal
 
 
 _DOMAIN_MODULES = (_core, _history, _analytics, _manifest, _backups, _modules,
-                   _calendar, _presets, _crash, _mods, _admin, _scheduler)
+                   _calendar, _presets, _crash, _mods, _admin, _scheduler,
+                   _race_configs, _race_proposal)
 _INTERNAL_NAMES = frozenset({
     '__builtins__', '__cached__', '__doc__', '__file__', '__loader__',
     '__name__', '__package__', '__spec__', '__all__',
@@ -48,7 +53,8 @@ _INTERNAL_NAMES = frozenset({
     '_P0FacadeModule',
     '_os', '_sys', '_types', '_core', '_history', '_analytics', '_manifest',
     '_backups', '_modules', '_calendar', '_presets', '_crash', '_mods',
-    '_admin', '_scheduler', '_runtime', 'register_p0_routes',
+    '_admin', '_scheduler', '_runtime', '_race_configs', '_race_proposal',
+    'register_p0_routes',
 })
 _EXPORT_OWNERS = {}
 _EXPORT_TARGETS = {}
@@ -156,10 +162,16 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     _modules.register_module_routes(app, runtime)
     _history.register_history_routes(app, runtime)
     _analytics.register_analytics_routes(app, runtime)
+    try:
+        _race_configs.publish_runtime_configs(
+            db_path, runtime.runtime_path('race_configs.json'))
+    except Exception:
+        app.logger.warning('Failed to publish race_configs.json', exc_info=True)
     _presets.register_preset_routes(app, runtime)
     runtime.calendar_tick = _calendar.register_calendar_routes(app, runtime)
     if start_background:
         _scheduler.start_background(runtime)
+        _race_proposal.start_background(runtime)
     app.extensions['p0_calendar_tick'] = runtime.calendar_tick
 
 

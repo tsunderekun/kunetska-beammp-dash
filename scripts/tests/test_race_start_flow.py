@@ -125,7 +125,7 @@ class RaceStartFlowTests(unittest.TestCase):
 
     def test_preset_start_rejects_busy_phase_and_pending_queue(self):
         self._set_phase('racing')
-        preset = self._save_preset('Sprint', {'race_format': 'sprint'})
+        preset = self._save_preset('Sprint scenario', {'race_format': 'sprint'})
         busy = self.client.post('/api/p0/presets/%d/start' % preset['id'], json={})
         self.assertEqual(409, busy.status_code, busy.json)
         self.assertIn('already active', busy.json['error'])
@@ -146,7 +146,7 @@ class RaceStartFlowTests(unittest.TestCase):
 
     def test_preset_start_roles_and_missing_preset(self):
         self._set_phase('idle')
-        preset = self._save_preset('Sprint', {'race_format': 'sprint'})
+        preset = self._save_preset('Sprint scenario', {'race_format': 'sprint'})
         missing = self.client.post('/api/p0/presets/99999/start', json={})
         self.assertEqual(404, missing.status_code)
 
@@ -208,17 +208,62 @@ class RaceStartFlowTests(unittest.TestCase):
         self.assertEqual(1, len(runs))
         self.assertEqual('start_race', runs[0]['detail']['action'])
 
-    def test_calendar_format_without_preset_uses_format_only(self):
+    def test_calendar_format_without_config_is_rejected(self):
         self._set_phase('idle')
-        event = self.client.post('/api/p0/calendar', json={
+        response = self.client.post('/api/p0/calendar', json={
             'title': 'Drag', 'format': 'drag',
             'starts_at': int(time.time()) + 3600,
-        }).json['event']
-        self.assertIsNone(event['preset_id'])
-        response = self.client.post('/api/p0/calendar/%d/run' % event['id'])
-        self.assertEqual(200, response.status_code, response.json)
-        self.assertEqual([{'race_format': 'drag'}], self.applied)
+        })
+        self.assertEqual(400, response.status_code, response.json)
+        self.assertIn('config_id', response.json['error'])
+        self.assertEqual([], self.applied)
+        self.assertEqual([], self.started_actions)
+
+    def test_builtin_apply_and_start(self):
+        self._set_phase('idle')
+        applied = self.client.post('/api/p0/presets/builtin:rally/apply', json={})
+        self.assertEqual(200, applied.status_code, applied.json)
+        self.assertTrue(applied.json['preset']['builtin'])
+        self.assertEqual('builtin:rally', applied.json['preset']['id'])
+        self.assertEqual('Ралли', applied.json['preset']['name'])
+        self.assertEqual('rally', applied.json['config']['race_format'])
+        self.assertEqual(1, len(self.applied))
+
+        started = self.client.post('/api/p0/presets/builtin:sprint/start', json={})
+        self.assertEqual(200, started.status_code, started.json)
+        self.assertTrue(started.json['success'])
+        self.assertTrue(started.json['queued'])
+        self.assertEqual('builtin:sprint', started.json['preset']['id'])
+        self.assertEqual('sprint', started.json['config']['race_format'])
         self.assertEqual(['start_race'], self.started_actions)
+        rows = self._audit('race.preset.start')
+        self.assertEqual('builtin:sprint', rows[-1]['detail']['id'])
+        self.assertEqual('sprint', rows[-1]['detail']['format'])
+
+    def test_calendar_snapshot_survives_preset_edit_and_delete(self):
+        self._set_phase('idle')
+        preset = self._save_preset('Rally snapshot', {
+            'race_format': 'rally', 'checkpoints_enabled': True, 'reset_limit': 3,
+        })
+        event = self.client.post('/api/p0/calendar', json={
+            'title': 'Snap', 'config_id': preset['id'],
+            'starts_at': int(time.time()) + 3600,
+        }).json['event']
+        self.assertEqual(str(preset['id']), event['config_id'])
+        self.assertEqual('Rally snapshot', event['config_name'])
+        self.assertEqual(preset['id'], event['preset_id'])
+        updated = self.client.post('/api/p0/presets', json={
+            'id': preset['id'], 'name': 'Rally snapshot',
+            'config': {'race_format': 'rally', 'reset_limit': 5},
+        })
+        self.assertEqual(200, updated.status_code, updated.json)
+        removed = self.client.delete('/api/p0/presets/%d' % preset['id'])
+        self.assertEqual(200, removed.status_code, removed.json)
+        run = self.client.post('/api/p0/calendar/%d/run' % event['id'])
+        self.assertEqual(200, run.status_code, run.json)
+        self.assertEqual(1, len(self.applied))
+        self.assertEqual(3, self.applied[0]['reset_limit'])
+        self.assertEqual('rally', self.applied[0]['race_format'])
 
     def _calendar_status(self, event_id):
         with backend._connect(self.db_path) as conn:

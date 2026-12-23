@@ -10,8 +10,10 @@ from flask import jsonify, request, session
 
 try:
     from . import p0_core as core
+    from . import race_configs
 except ImportError:
     import p0_core as core
+    import race_configs
 
 
 _CALENDAR_RUN_LOCK = threading.Lock()
@@ -97,14 +99,16 @@ def calendar_apply_and_start(runtime, config, preset_id=None):
         return {'success': False, 'error': 'Race start is unavailable'}, 503
     result, status = runtime.apply_race_preset_config(config)
     if status >= 400:
-        return {'success': False, 'error': (result or {}).get('error', 'Preset apply failed')}, status
+        return {'success': False, 'stage': 'apply',
+                'error': (result or {}).get('error', 'Preset apply failed')}, status
     applied_config = result.get('config', config) if isinstance(result, dict) else config
     # Derby is a race format now: one start action covers every format and
     # the plugin picks the mode from race_format.
     action = 'start_race'
     start_result, start_status = runtime.start_event_action(action)
     if start_status >= 400:
-        return {'success': False, 'error': (start_result or {}).get('error', 'Race start failed'),
+        return {'success': False, 'stage': 'start',
+                'error': (start_result or {}).get('error', 'Race start failed'),
                 'applied': True, 'config': applied_config}, start_status
     _CALENDAR_START_PENDING_UNTIL = int(time.time()) + 120
     _CALENDAR_START_PENDING_SIGNATURE = (calendar_phase(runtime), calendar_state_signature(runtime))
@@ -112,27 +116,47 @@ def calendar_apply_and_start(runtime, config, preset_id=None):
             'preset_id': preset_id, 'config': applied_config}, start_status
 
 
+def _validated_snapshot_config(raw, label='Race config is invalid'):
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            raise ValueError(label)
+    else:
+        parsed = raw
+    if not isinstance(parsed, dict):
+        raise ValueError(label)
+    try:
+        return race_configs.normalize_config(
+            race_configs.clean_legacy_config(parsed))
+    except ValueError:
+        raise ValueError(label)
+
+
 def calendar_config_for_event(runtime, event):
     if (event.get('kind') or 'race') != 'race':
         raise ValueError('Only race calendar events have a race config')
-    if event.get('preset_id') is not None:
+    event_format = event.get('format')
+    if event_format not in _CALENDAR_FORMATS:
+        raise ValueError('format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
+    snapshot = event.get('config_json')
+    if isinstance(snapshot, str) and snapshot.strip():
+        config = _validated_snapshot_config(snapshot)
+    elif event.get('preset_id') is not None:
+        # Legacy calendar rows without a snapshot fall back to the preset.
         with core._connect(runtime.db_path) as conn:
             preset = conn.execute('SELECT config FROM race_presets WHERE id=?',
                                   (event['preset_id'],)).fetchone()
         if not preset:
             raise LookupError('Selected race preset no longer exists')
-        try:
-            config = json.loads(preset['config'])
-        except (TypeError, json.JSONDecodeError):
-            raise ValueError('Race preset config is invalid')
-        if not isinstance(config, dict) or set(config) - core.RACE_PRESET_FIELDS:
-            raise ValueError('Race preset config is invalid')
+        config = _validated_snapshot_config(preset['config'],
+                                            'Race preset config is invalid')
     else:
-        config = {'race_format': event['format']}
-    # Calendar's format is the event's mode contract; keep it authoritative
-    # if a preset was edited after the calendar entry was created.
+        # Legacy format-only rows predate config snapshots.
+        config = {'race_format': event_format}
+    # Calendar's format is the event's mode contract; keep it authoritative.
     config = dict(config)
-    config['race_format'] = event['format']
+    config['race_format'] = event_format
     return config
 
 
@@ -214,6 +238,8 @@ def calendar_record(row):
     item = dict(row)
     item['preset_id'] = int(item['preset_id']) if item.get('preset_id') is not None else None
     item['kind'] = item.get('kind') or 'race'
+    item['config_id'] = item.get('config_id')
+    item['config_name'] = item.get('config_name') or ''
     description = item.get('description')
     item['description'] = description if isinstance(description, str) else ''
     item['ends_at'] = int(item['ends_at']) if item.get('ends_at') is not None else None
@@ -367,42 +393,48 @@ def register_calendar_routes(app, runtime):
         if len(description) > 500:
             raise ValueError('description must be 500 characters or fewer')
         if kind == 'race':
-            preset_id = core._number(data.get('preset_id'), None, True)
-            event_format = data.get('format')
-            if preset_id is not None and preset_id < 1:
-                raise ValueError('preset_id must be a positive integer')
-            if preset_id is not None:
-                with core._connect(db_path) as conn:
-                    preset = conn.execute('SELECT config FROM race_presets WHERE id=?', (preset_id,)).fetchone()
-                if not preset:
-                    raise ValueError('Preset not found')
-                if event_format is None:
-                    try:
-                        event_format = json.loads(preset['config']).get('race_format', 'sprint')
-                    except (TypeError, json.JSONDecodeError, AttributeError):
-                        raise ValueError('Preset config is invalid')
-            elif event_format is None:
-                raise ValueError('format is required when no preset is selected')
-            if event_format is None:
-                event_format = 'sprint'
+            reference = data.get('config_id')
+            if reference is None:
+                reference = data.get('preset_id')
+            if reference is None or (isinstance(reference, str) and not reference.strip()):
+                raise ValueError('config_id is required for race events')
+            record, resolve_error = race_configs.resolve_config(db_path, reference)
+            if resolve_error == 'invalid_config':
+                raise ValueError('Race config is invalid')
+            if resolve_error or record is None:
+                raise ValueError('Race config not found')
+            config_snapshot = record['config']
+            event_format = config_snapshot.get('race_format', 'sprint')
             if event_format not in _CALENDAR_FORMATS:
                 raise ValueError('format must be one of: ' + ', '.join(_CALENDAR_FORMATS))
+            preset_id = race_configs.preset_id_int(record)
+            config_id_value = race_configs.config_id_string(record)
+            config_name_value = record['name']
+            config_json_value = json.dumps(
+                config_snapshot, ensure_ascii=False, separators=(',', ':'))
         else:
-            # Free roam and custom events are informational: preset/format
+            # Free roam and custom events are informational: config/format
             # inputs are ignored and the format mirrors the kind.
             preset_id = None
             event_format = kind
+            config_id_value = None
+            config_name_value = ''
+            config_json_value = None
 
         now = int(time.time())
         with core._DB_LOCK, core._connect(db_path) as conn:
             cursor = conn.execute('''INSERT INTO race_events
-                (title,starts_at,ends_at,preset_id,format,kind,description,status,announce_min,auto_start,created_at,created_by)
-                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?)''',
+                (title,starts_at,ends_at,preset_id,format,kind,description,status,announce_min,auto_start,
+                 config_id,config_name,config_json,created_at,created_by)
+                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?,?)''',
                 (title, starts_at, ends_at, preset_id, event_format, kind, description,
-                 announce_min, 1 if auto_start else 0, now, session['user']))
+                 announce_min, 1 if auto_start else 0, config_id_value, config_name_value,
+                 config_json_value, now, session['user']))
             event_id = cursor.lastrowid
             row = conn.execute('SELECT * FROM race_events WHERE id=?', (event_id,)).fetchone()
-            core._audit(conn, session['user'], 'calendar.create', {'id': event_id, 'preset_id': preset_id,
+            core._audit(conn, session['user'], 'calendar.create', {
+                'id': event_id, 'preset_id': preset_id, 'config_id': config_id_value,
+                'config_name': config_name_value,
                 'format': event_format, 'kind': kind, 'description': description,
                 'starts_at': starts_at, 'ends_at': ends_at, 'auto_start': auto_start})
         return jsonify({'success': True, 'event': calendar_record(row)}), 201

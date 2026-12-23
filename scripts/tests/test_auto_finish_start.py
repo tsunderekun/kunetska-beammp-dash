@@ -66,9 +66,9 @@ class AutoFinishUiTests(unittest.TestCase):
 
     def test_preset_form_keeps_random_start_always_on(self):
         self.assertIn('random_start: true,', self.p0)
-        self.assertIn('state.random_start = true;', self.html)
-        self.assertIn("race_format: { id: 'ev-race-format', type: 'value' },", self.html)
-        self.assertIn("const random_start = true;", self.html)
+        self.assertIn("race_format: value('ev-race-format'),", self.p0)
+        self.assertIn('id="ev-race-format"', self.html)
+        self.assertNotIn('ev-random-start', self.html)
 
     def test_new_i18n_keys_cover_all_locales(self):
         keys = (

@@ -1,5 +1,5 @@
-"""Player race proposals with an explicit race type: server allowlist/launch,
-client Lua protocol and the HUD picker + vote label."""
+"""Player race proposals based on race configs: server config list/handoff,
+client Lua protocol and the HUD config picker + vote summary."""
 
 import importlib
 import os
@@ -15,6 +15,8 @@ PLUGIN = ROOT / 'plugins' / 'server' / 'KunetskaEvents'
 SERVER = PLUGIN / 'main.lua'
 CLIENT = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'lua' / 'ge'
           / 'extensions' / 'kunetskaEvents.lua')
+MOD_SCRIPT = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'scripts'
+              / 'KunetskaEvents' / 'modScript.lua')
 VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
        / 'apps' / 'KunetskaLeaderboard' / 'app.vue')
 CLIENT_HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'map_vote_client_harness.lua'
@@ -35,98 +37,153 @@ class ProposalFormatStaticTests(unittest.TestCase):
     def setUp(self):
         self.server = SERVER.read_text(encoding='utf-8')
         self.client = CLIENT.read_text(encoding='utf-8')
+        self.mod_script = MOD_SCRIPT.read_text(encoding='utf-8')
         self.vue = hud_assets().vue
 
-    def test_server_allowlist_and_protocol(self):
+    def test_server_config_protocol_and_handoff(self):
         for marker in (
-            'KE_PROPOSAL_FORMATS = {',
-            'random = true,',
-            'sprint = true,',
-            'derby = true,',
-            'rally = true,',
-            'ring = true,',
-            'heat_final = true,',
-            'drag = true,',
-            'function keProposalFormatKey(raw)',
-            'function keProposalFormatLabel(key)',
-            'local format = keProposalFormatKey(data)',
-            'format = format,',
-            'return string.format("show|%s|%d|%d|%d|%s",',
-            'local format = keProposalFormatKey(pr.format) or "random"',
-            'if format == "drag" or format == "rally" or format == "ring" then',
-            'local started = startRace(allowRepair, radius, true, false, false, format)',
-            'race_format = format ~= "random" and format or nil,',
-            'local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride)',
-            'race_format = configuredFormat,',
-            'MP.TriggerClientEvent(-1, "ke_race_format", configuredFormat)',
-            'pr.race_format and { raceFormat = pr.race_format } or nil',
+            'function keProposalReadConfigs()',
+            'runtimePath("race_configs.json", "race_configs.json")',
+            'function keProposalConfigsPayload()',
+            'function ke_onProposalConfigsReq(playerID, data)',
+            'MP.TriggerClientEvent(playerID, "ke_proposal_configs", keProposalConfigsPayload())',
+            'MP.RegisterEvent("ke_proposal_configs_req", "ke_onProposalConfigsReq")',
+            'function keProposalPickConfig(rawId)',
+            'if id == "" or low == "auto" or low == "random" then',
+            'local pool = #builtins > 0 and builtins or configs',
+            'function proposalSanitizeText(value, maxLen)',
+            'proposalSanitizeText(pr.config_id, 80),',
+            'proposalSanitizeText(pr.summary, 240),',
+            'function proposalWriteRequest(pr, total, now)',
+            'runtimePath("race_request.json", "race_request.json")',
+            'runtimePath("race_request_result.json", "race_request_result.json")',
+            'state.race_proposal_pending = {',
+            'expires_at = now + 15,',
+            'function proposalPendingResolve()',
+            'function proposalPendingTick()',
+            'proposalPendingTick()',
+            'T("случайный заезд: ", "random race: ")',
+            'T("Заезд не запущен: дашборд не ответил.", "Race was not started: the dashboard did not respond.")',
+            'and not state.race_proposal_pending',
         ):
             self.assertIn(marker, self.server)
+        for gone in (
+            'KE_PROPOSAL_FORMATS',
+            'KE_PROPOSAL_FORMAT_LABELS',
+            'function keProposalFormatKey',
+            'function keProposalFormatLabel',
+        ):
+            self.assertNotIn(gone, self.server)
+        # startProposalRace must only write the request and wait for the
+        # dashboard, never launch a race or ask for a finish picker itself.
+        start = self.server.index('local function startProposalRace()')
+        end = self.server.index('function ke_propose_race(playerID, data)', start)
+        block = self.server[start:end]
+        self.assertIn('proposalWriteRequest(', block)
+        self.assertNotIn('requestRandomFinish', block)
+        self.assertNotIn('startRace(', block)
+        self.assertNotIn('ke_pick_random_finish', block)
 
     def test_server_rejects_unknown_before_rate_limit(self):
         start = self.server.index('function ke_propose_race(playerID, data)')
         end = self.server.index('function ke_vote_race(', start)
         block = self.server[start:end]
-        format_check = block.index('if not format then')
+        config_check = block.index('keProposalPickConfig(data)')
         rate_limit = block.index('PROPOSE_RATE_LIMIT')
-        self.assertLess(format_check, rate_limit)
-        self.assertIn('Неизвестный формат заезда', block)
+        self.assertLess(config_check, rate_limit)
+        self.assertIn('Неизвестный конфиг заезда', block)
+        self.assertIn('Список конфигов заезда пуст', block)
         self.assertNotIn('guardAdminCommand', block)
 
-    def test_client_parses_and_sends_format(self):
+    def test_client_parses_configs_and_sends_ids(self):
         for marker in (
+            'M._PROPOSAL_MAX_CONFIGS = 100',
             'M._PROPOSAL_FORMATS = {',
             'heat_final = true,',
-            'M._normalizeProposalFormat = function(raw)',
-            'if key == "heat" or key == "heatfinal" then key = "heat_final" end',
-            'M._emitRaceProposal = function(show, proposer, seconds, yes, no, format)',
-            'format = M._normalizeProposalFormat(format) or "random",',
-            'if (parts[1] or "") == "show" and #parts >= 6 then',
-            'local parsedFormat = M._normalizeProposalFormat(parts[6])',
-            'function M.proposeRace(format)',
-            'key = "random"',
-            'if not key then return false end',
-            'TriggerServerEvent("ke_propose_race", key)',
-            'function ke_propose_race(format)',
-            'return M.proposeRace(format)',
+            'function M.onProposalConfigs(raw)',
+            'guihooks.trigger("KunetskaProposalConfigs", { configs = configs or {} })',
+            'function M.requestProposalConfigs()',
+            'TriggerServerEvent("ke_proposal_configs_req", "")',
+            'function ke_proposal_configs_request()',
+            'M.ke_proposal_configs_request = ke_proposal_configs_request',
+            'function M._emitRaceProposal(show, proposer, seconds, yes, no, format,',
+            'configId = tostring(configId or ""),',
+            'summaryEn = tostring(summaryEn or ""),',
+            'if (parts[1] or "") == "show" and #parts >= 11 then',
+            'configId = tostring(parts[7] or "")',
+            'configName = tostring(parts[8] or "")',
+            'configNameEn = tostring(parts[9] or "")',
+            'summary = tostring(parts[10] or "")',
+            'summaryEn = tostring(parts[11] or "")',
+            'function M.proposeRace(configId)',
+            'if #id > 80 then return false end',
+            'if not id:match("^[%w_:%.%-]+$") then return false end',
+            'TriggerServerEvent("ke_propose_race", id)',
+            'function ke_propose_race(configId)',
+            'addSafeHandler("ke_proposal_configs", M.onProposalConfigs)',
+            'M.ke_proposal_configs = M.onProposalConfigs',
         ):
             self.assertIn(marker, self.client)
+        for gone in (
+            'M._normalizeProposalFormat',
+            'if key == "heat" or key == "heatfinal" then key = "heat_final" end',
+        ):
+            self.assertNotIn(gone, self.client)
 
-    def test_hud_picker_and_vote_label(self):
+    def test_mod_script_has_early_config_stub(self):
+        self.assertIn(
+            'if not ke_proposal_configs_request then function ke_proposal_configs_request(',
+            self.mod_script)
+
+    def test_hud_config_picker_and_vote_summary(self):
         for marker in (
-            'PROPOSAL_FORMAT_OPTIONS',
-            "{ key: 'random', name: ['Случайный заезд', 'Random race']",
-            "{ key: 'sprint', name: ['Спринт', 'Sprint']",
-            "{ key: 'derby', name: ['Дерби', 'Derby']",
-            "{ key: 'rally', name: ['Ралли', 'Rally']",
-            "{ key: 'ring', name: ['Кольцо', 'Ring']",
-            "{ key: 'heat_final', name: ['Хит + финал', 'Heat + final']",
-            "{ key: 'drag', name: ['Драг', 'Drag']",
+            'const proposalConfigs = ref([])',
+            'function applyProposalConfigs(payload)',
+            'proposalConfigs.value = cleaned',
+            'item.id === proposalPickerSelection.value',
+            'Случайный заезд',
+            'Случайный встроенный конфиг',
+            'Random built-in preset',
+            'const proposalFormatOptions = computed',
+            'const proposalFormatLabel = computed',
+            'const proposalSummaryLabel = computed',
+            'const proposalConfigId = ref(\'\')',
+            'const proposalConfigName = ref(\'\')',
+            'const proposalConfigNameEn = ref(\'\')',
+            'const proposalSummary = ref(\'\')',
+            'const proposalSummaryEn = ref(\'\')',
+            'proposalConfigId.value = String(payload.configId || \'\')',
+            'proposalSummary.value = String(payload.summary || \'\')',
+            'proposalSummaryEn.value = String(payload.summaryEn || \'\')',
             'const proposalPickerOpen = ref(false)',
             'const proposalFormat = ref(\'random\')',
-            'const proposalFormatLabel = computed',
             '@click="openProposalPicker"',
             'v-if="proposalPickerOpen"',
             'class="krp-overlay krmf-overlay"',
             'class="krp-panel krmf-panel"',
-            'ТИП ЗАЕЗДА',
-            'RACE TYPE',
+            'КОНФИГ ЗАЕЗДА',
+            'RACE CONFIG',
             'class="krmf-list"',
             'class="krmf-option"',
             'krmf-option-active',
-            '@click="selectProposalFormat(item.key)"',
+            '@click="selectProposalConfig(item.key)"',
             '@click="closeProposalPicker"',
             '@click="proposeRace(proposalPickerSelection)"',
             'class="krp-format"',
+            'class="krp-summary"',
             '{{ proposalFormatLabel }}',
+            '{{ proposalSummaryLabel }}',
             'function openProposalPicker()',
             'function closeProposalPicker()',
-            'function selectProposalFormat(key)',
+            'function selectProposalConfig(key)',
             'proposalPickerOpen.value = false',
-            "engineLua(`ke_propose_race('${key}')`)",
-            'proposalFormat.value = normalizeProposalFormat(payload.format)',
+            "engineLua('ke_proposal_configs_request()')",
+            "engineLua(`ke_propose_race('${safe}')`)",
+            "events.on('KunetskaProposalConfigs', applyProposalConfigs)",
+            "events.off('KunetskaProposalConfigs', applyProposalConfigs)",
             'else if (proposalPickerOpen.value) closeProposalPicker()',
             '.krp-format {',
+            '.krp-summary {',
             '.krmf-panel {',
             '.krmf-list {',
             '.krmf-option {',
@@ -134,6 +191,9 @@ class ProposalFormatStaticTests(unittest.TestCase):
             '.krmf-option:focus-visible',
         ):
             self.assertIn(marker, self.vue)
+        self.assertNotIn('PROPOSAL_FORMAT_OPTIONS', self.vue)
+        self.assertNotIn('PROPOSAL_FORMAT_MAP', self.vue)
+        self.assertNotIn('ТИП ЗАЕЗДА', self.vue)
         # Opening either picker closes the other one.
         self.assertIn('mapPickerOpen.value = false\n  proposalPickerSelection.value = \'random\'', self.vue)
         self.assertIn('proposalPickerOpen.value = false\n  mapPickerOpen.value = true', self.vue)
@@ -160,12 +220,19 @@ class ProposalClientHarnessTests(unittest.TestCase):
         finally:
             os.chdir(previous)
         for name in (
-            'race_proposal_format_ring',
-            'race_proposal_legacy_without_format_rejected',
-            'race_proposal_format_alias_and_invalid_rejected',
-            'propose_sends_format',
-            'propose_empty_random_and_reject_unknown',
-            'propose_global_bridge_passes_format',
+            'proposal_configs_parse',
+            'proposal_configs_capped_and_invalid_skipped',
+            'configs_request_sends_event',
+            'configs_request_global_bridge',
+            'race_proposal_show_11_fields',
+            'race_proposal_empty_summary_still_show',
+            'race_proposal_short_legacy_rejected',
+            'race_proposal_invalid_or_alias_format_rejected',
+            'propose_sends_config_id',
+            'propose_empty_is_random_and_auto_kept',
+            'propose_rejects_invalid_config_id',
+            'propose_global_bridge_passes_config_id',
+            'proposal_configs_handler_registered',
         ):
             self.assertIn('PASS ' + name, text)
         self.assertEqual(0, failures, text)
@@ -185,7 +252,6 @@ class ProposalServerHarnessTests(unittest.TestCase):
         (plugin / 'admins.txt').write_text('999999\n', encoding='utf-8')
         (plugin / 'finish_point.txt').write_text('0.00|0.00|0.00|15.0|Test Finish\n', encoding='utf-8')
         (plugin / 'active_pool.txt').write_text('covet|Ibishu Covet|base_a\n', encoding='utf-8')
-        # The panel format is rally on purpose: explicit proposals must override it.
         (plugin / 'settings.txt').write_text(
             'language=ru\n'
             'allow_repair=0\n'
@@ -215,19 +281,33 @@ class ProposalServerHarnessTests(unittest.TestCase):
             os.chdir(previous)
             shutil.rmtree(temp, ignore_errors=True)
         for name in (
-            'invalid_formats_rejected',
-            'empty_payload_is_random_format',
-            'random_proposal_timeout_hides',
-            'sprint_requests_finish_pick',
-            'sprint_starts_with_chosen_format',
-            'ring_requests_finish_only',
-            'ring_starts_with_chosen_format',
-            'derby_starts_with_chosen_format',
-            'heat_final_starts_with_chosen_format',
-            'drag_uses_straight_picker',
-            'drag_starts_with_chosen_format',
-            'rally_picks_surface_before_finish',
-            'rally_starts_with_chosen_format',
+            'missing_configs_no_crash',
+            'empty_configs_rejected',
+            'configs_payload_protocol',
+            'configs_payload_sanitized',
+            'unknown_id_rejected_before_rate_limit',
+            'direct_config_show_11_fields',
+            'rate_limit_after_valid_proposal',
+            'random_selects_builtin_empty',
+            'random_proposal_timeout_hides_empty',
+            'random_selects_builtin_random',
+            'random_proposal_timeout_hides_random',
+            'random_selects_builtin_auto',
+            'random_proposal_timeout_hides_auto',
+            'custom_config_proposal_show',
+            'vote_writes_race_request',
+            'vote_does_not_launch_race_itself',
+            'pending_blocks_proposal_and_map_vote',
+            'pending_ignores_mismatched_id_and_created',
+            'started_result_clears_pending_silently',
+            'rejected_result_reports_reason',
+            'rejected_reason_codes_localized',
+            'pending_timeout_reports_dashboard_silent',
+            'clear_finish_clears_pending_request',
+            'rally_proposal_show',
+            'proposal_timeout_fails_without_votes',
+            'cooldown_blocks_after_vote_closed',
+            'cooldown_expires',
         ):
             self.assertIn('PASS ' + name, text)
         self.assertEqual(0, failures, text)

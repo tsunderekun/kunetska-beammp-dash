@@ -209,6 +209,7 @@ local state = {
     proposal = nil,         -- player-proposed random race: { active, votes, ... }
     map_vote = nil,         -- server map vote for the HUD: { active, votes, target_path, ... }
     map_vote_pending = nil, -- { id, target_path, target_name, created, deadline } awaiting dashboard ack
+    race_proposal_pending = nil, -- { id, created, config_id, ... } awaiting dashboard race_request_result.json
     map_propose_at = {},    -- [pid] = os.time() of the last map proposal attempt
     powerups_enabled = moduleFlags.powerups,
     powerup_mode = moduleFlags.powerups and "arcade" or "off",
@@ -2647,6 +2648,9 @@ function ke_onPlayerJoin(playerID)
     if state.proposal and state.proposal.active and proposalPayload then
         MP.TriggerClientEvent(playerID, "ke_race_proposal", proposalPayload(state.proposal, os.time()))
     end
+    if keProposalConfigsPayload then
+        MP.TriggerClientEvent(playerID, "ke_proposal_configs", keProposalConfigsPayload())
+    end
     -- Send the map voting options and the current map vote state (if any).
     mapVoteOnJoin(playerID)
     writePlayersJson()
@@ -2777,6 +2781,9 @@ local function duelBusyReason()
     if state.proposal and state.proposal.active then
         return T("Уже идёт голосование за заезд — дуэль недоступна.", "A race vote is already running — duels are unavailable.")
     end
+    if state.race_proposal_pending then
+        return T("Заезд уже запускается по голосованию — дуэль недоступна.", "A voted race is already being started — duels are unavailable.")
+    end
     if (state.map_vote and state.map_vote.active) or state.map_vote_pending then
         return T("Идёт голосование за смену карты — дуэль недоступна.", "A map vote is running — duels are unavailable.")
     end
@@ -2899,6 +2906,8 @@ local function duelRespond(responderPid, fromPid, accept)
         busy = T("Сейчас уже идёт другой заезд.", "Another race is already running.")
     elseif (state.map_vote and state.map_vote.active) or state.map_vote_pending then
         busy = T("Сейчас идёт голосование за смену карты.", "A map vote is running.")
+    elseif state.race_proposal_pending then
+        busy = T("Заезд уже запускается по голосованию.", "A voted race is already being started.")
     end
     if busy then
         MP.SendChatMessage(responderPid, T("[Дуэль] ", "[Duel] ") .. busy)
@@ -3610,6 +3619,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     end
 
     state.map_vote_pending = nil
+    state.race_proposal_pending = nil
     if allowRepair ~= nil then
         state.allow_repair = allowRepair
     end
@@ -4319,6 +4329,7 @@ local function stopRace(reason, reasonCode)
     state.pending_random_race = nil
     state.pending_drag = nil
     state.map_vote_pending = nil
+    state.race_proposal_pending = nil
     duelCancelAllInvites()
     if closeProposal then closeProposal(nil, true) end
     state.heat_final = nil
@@ -4559,49 +4570,110 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
 end
 
 -- ================= PLAYER-PROPOSED RACE =================
--- Any player may propose a race when nothing else is running and choose its
--- type (random, sprint, derby, rally, ring, heat_final, drag). The proposal
--- is accepted by a simple majority vote in the HUD; no admin needed.
+-- Any player may propose a race config when nothing else is running. The
+-- configs come from runtime/race_configs.json written by the dashboard (all
+-- built-in presets plus user configs). "random" picks a random built-in
+-- config on the server. The vote passes by simple majority in the HUD; then
+-- the server writes runtime/race_request.json and waits for the dashboard
+-- watcher to apply the config and launch the race via START_RACE.
 local PROPOSAL_DURATION = 20
 local PROPOSAL_COOLDOWN = 60
 local PROPOSE_RATE_LIMIT = 10
 
 local proposalProposeAt = {} -- [pid] = os.time() of the last proposal attempt
 
--- Format allowlist for player proposals: the client sends a key, the server
--- validates it instead of trusting arbitrary text.
-KE_PROPOSAL_FORMATS = {
-    random = true,
-    sprint = true,
-    derby = true,
-    rally = true,
-    ring = true,
-    heat_final = true,
-    drag = true,
-}
-KE_PROPOSAL_FORMAT_LABELS = {
-    random = { "случайный заезд", "random race" },
-    sprint = { "спринт", "sprint" },
-    derby = { "дерби", "derby" },
-    rally = { "ралли", "rally" },
-    ring = { "кольцо", "ring" },
-    heat_final = { "хит + финал", "heat + final" },
-    drag = { "драг", "drag" },
-}
-
-function keProposalFormatKey(raw)
-    local key = tostring(raw or ""):lower()
-    key = key:gsub("^%s+", ""):gsub("%s+$", "")
-    key = key:gsub("[^%w_]", "")
-    if key == "" or key == "auto" or key == "random" then return "random" end
-    if key == "heat" or key == "heatfinal" then key = "heat_final" end
-    if KE_PROPOSAL_FORMATS[key] then return key end
-    return nil
+-- Accept only plain printable fields: separators for the wire payloads and
+-- control characters become spaces; lengths are capped per field.
+function proposalSanitizeText(value, maxLen)
+    local s = tostring(value or "")
+    s = s:gsub("[|~%%\r\n%c]", " ")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if maxLen and #s > maxLen then s = s:sub(1, maxLen) end
+    return s
 end
 
-function keProposalFormatLabel(key)
-    local item = KE_PROPOSAL_FORMAT_LABELS[key] or KE_PROPOSAL_FORMAT_LABELS.random
-    return T(item[1], item[2])
+function keProposalReadConfigs()
+    local configs = {}
+    local ok = pcall(function()
+        local path = runtimePath("race_configs.json", "race_configs.json")
+        local f = io.open(path, "r")
+        if not f then return end
+        local content = f:read("*a") or ""
+        f:close()
+        if not Util or type(Util.JsonDecode) ~= "function" then return end
+        local decoded, data = pcall(Util.JsonDecode, content)
+        if not decoded or type(data) ~= "table" or type(data.configs) ~= "table" then return end
+        for _, item in ipairs(data.configs) do
+            if #configs >= 100 then break end
+            if type(item) == "table" then
+                local id = proposalSanitizeText(item.id, 80)
+                if id ~= "" then
+                    local format = tostring(item.format or ""):lower():gsub("[^%w_]", "")
+                    local rawBuiltin = item.builtin
+                    local builtin = rawBuiltin == true or rawBuiltin == 1
+                        or rawBuiltin == "1" or rawBuiltin == "true"
+                    configs[#configs + 1] = {
+                        id = id,
+                        name = proposalSanitizeText(item.name, 80),
+                        name_en = proposalSanitizeText(item.name_en, 80),
+                        format = proposalSanitizeText(format, 40),
+                        builtin = builtin,
+                        summary = proposalSanitizeText(item.summary, 240),
+                        summary_en = proposalSanitizeText(item.summary_en, 240),
+                    }
+                end
+            end
+        end
+    end)
+    if not ok then return {} end
+    return configs
+end
+
+function keProposalConfigsPayload()
+    local configs = keProposalReadConfigs()
+    local parts = {}
+    for _, cfg in ipairs(configs) do
+        parts[#parts + 1] = table.concat({
+            cfg.id, cfg.name, cfg.name_en, cfg.format, cfg.builtin and "1" or "0",
+            cfg.summary, cfg.summary_en,
+        }, "|")
+    end
+    return table.concat(parts, "~")
+end
+
+function ke_onProposalConfigsReq(playerID, data)
+    MP.TriggerClientEvent(playerID, "ke_proposal_configs", keProposalConfigsPayload())
+end
+
+function keProposalPickConfig(rawId)
+    local configs = keProposalReadConfigs()
+    if #configs == 0 then return nil, "empty" end
+    local id = tostring(rawId or "")
+    id = id:gsub("^%s+", ""):gsub("%s+$", "")
+    local low = id:lower()
+    if id == "" or low == "auto" or low == "random" then
+        local builtins = {}
+        for _, cfg in ipairs(configs) do
+            if cfg.builtin then builtins[#builtins + 1] = cfg end
+        end
+        local pool = #builtins > 0 and builtins or configs
+        math.randomseed(os.time() + tickCounter * 17 + math.random(1, 100000))
+        return pool[math.random(1, #pool)], nil, true
+    end
+    if #id > 80 or not id:match("^[%w_:%.%-]+$") then return nil, "invalid", false end
+    for _, cfg in ipairs(configs) do
+        if cfg.id == id then return cfg, nil, false end
+    end
+    return nil, "unknown", false
+end
+
+function proposalConfigDisplayName(name, nameEn)
+    local ru = tostring(name or "")
+    local en = tostring(nameEn or "")
+    if ru == "" then ru = en end
+    if en == "" then en = ru end
+    return T(ru, en)
 end
 
 local function proposalPlayerCount()
@@ -4617,14 +4689,25 @@ local function proposalRequiredYes(online)
 end
 
 local function proposalSanitizeName(name)
-    return tostring(name or ""):gsub("[|\r\n]", " ")
+    return proposalSanitizeText(name, 80)
 end
 
 proposalPayload = function(pr, now)
     local left = math.max(0, math.ceil((pr.expires_at or 0) - (now or os.time())))
-    local format = KE_PROPOSAL_FORMATS[pr.format or ""] and pr.format or "random"
-    return string.format("show|%s|%d|%d|%d|%s",
-        proposalSanitizeName(pr.proposer_name), left, pr.yes or 0, pr.no or 0, format)
+    local format = proposalSanitizeText(pr.format or "", 40)
+    return table.concat({
+        "show",
+        proposalSanitizeName(pr.proposer_name),
+        tostring(left),
+        tostring(tonumber(pr.yes) or 0),
+        tostring(tonumber(pr.no) or 0),
+        format,
+        proposalSanitizeText(pr.config_id, 80),
+        proposalSanitizeText(pr.config_name, 80),
+        proposalSanitizeText(pr.config_name_en, 80),
+        proposalSanitizeText(pr.summary, 240),
+        proposalSanitizeText(pr.summary_en, 240),
+    }, "|")
 end
 
 local function proposalRecount(pr)
@@ -4649,6 +4732,7 @@ end
 local function proposalCanStart()
     return (state.phase == "idle" or state.phase == "finished")
         and not duelState.active
+        and not state.race_proposal_pending
 end
 
 -- Clears the proposal and starts the global 60s cooldown. Silent when a race
@@ -4665,6 +4749,12 @@ closeProposal = function(reason, silent)
     pr.yes = 0
     pr.no = 0
     pr.format = nil
+    pr.config_id = nil
+    pr.config_name = nil
+    pr.config_name_en = nil
+    pr.summary = nil
+    pr.summary_en = nil
+    pr.random_pick = nil
     pr.last_show_sec = nil
     if wasActive then
         pr.cooldown_until = os.time() + PROPOSAL_COOLDOWN
@@ -4675,16 +4765,113 @@ closeProposal = function(reason, silent)
     end
 end
 
+function proposalWriteRequest(pr, total, now)
+    local written = false
+    local targetPath = runtimePath("race_request.json", "race_request.json")
+    local id = tostring(now) .. "-" .. tostring(math.random(100000, 999999))
+    local payload = string.format(
+        '{"id":"%s","config_id":"%s","config_name":"%s","format":"%s","proposer":"%s","yes":%d,"total":%d,"created":%d}',
+        jsonEscape(id), jsonEscape(proposalSanitizeText(pr.config_id, 80)),
+        jsonEscape(proposalSanitizeText(pr.config_name, 80)),
+        jsonEscape(proposalSanitizeText(pr.format, 40)),
+        jsonEscape(proposalSanitizeName(pr.proposer_name)),
+        tonumber(pr.yes) or 0, tonumber(total) or 0, tonumber(now) or os.time())
+    pcall(function()
+        local tmp = tmpPathFor(targetPath)
+        if not tmp then return end
+        local f = io.open(tmp, "w")
+        if not f then return end
+        local okWrite = f:write(payload)
+        f:close()
+        if not okWrite then os.remove(tmp); return end
+        if not os.rename(tmp, targetPath) then os.remove(tmp); return end
+        written = true
+    end)
+    return written, id
+end
+
+function proposalReadResult()
+    local ok, result = pcall(function()
+        local path = runtimePath("race_request_result.json", "race_request_result.json")
+        local f = io.open(path, "r")
+        if not f then return nil end
+        local raw = f:read("*a") or ""
+        f:close()
+        local function strField(name)
+            return raw:match('"' .. name .. '"%s*:%s*"([^"]*)"')
+        end
+        local id = strField("id")
+        local status = strField("status")
+        if not id or not status then return nil end
+        return {
+            id = id,
+            status = status,
+            reason = strField("reason") or "",
+            created = tonumber(raw:match('"created"%s*:%s*(%-?%d+)')),
+        }
+    end)
+    if not ok then return nil end
+    return result
+end
+
+function proposalReasonText(reason)
+    local code = tostring(reason or "")
+    if code == "config_missing" or code == "invalid_config" then
+        return T("конфиг недоступен", "the race config is unavailable")
+    elseif code == "busy" then
+        return T("сервер занят", "the server is busy")
+    elseif code == "apply_failed" then
+        return T("не удалось применить конфиг", "the config could not be applied")
+    elseif code == "start_failed" then
+        return T("не удалось запустить заезд", "the race could not be started")
+    elseif code == "stale_request" or code == "invalid_request" or code == "invalid_json" then
+        return T("запрос устарел или повреждён", "the request is stale or malformed")
+    end
+    return code ~= "" and code or T("неизвестная ошибка", "unknown error")
+end
+
+function proposalPendingResolve()
+    local pending = state.race_proposal_pending
+    if type(pending) ~= "table" then return false end
+    local result = proposalReadResult()
+    if type(result) ~= "table" then return false end
+    if tostring(result.id or "") ~= tostring(pending.id or "") then return false end
+    local resultCreated = tonumber(result.created)
+    if not resultCreated or resultCreated ~= tonumber(pending.created) then return false end
+    state.race_proposal_pending = nil
+    local status = tostring(result.status or "")
+    if status == "rejected" then
+        broadcast(string.format(T("Заезд не запущен: %s.", "Race was not started: %s."),
+            proposalReasonText(result.reason)))
+    elseif status ~= "started" then
+        broadcast(string.format(T("Заезд не запущен: %s.", "Race was not started: %s."),
+            proposalReasonText(result.reason)))
+    end
+    return true
+end
+
+function proposalPendingTick()
+    local pending = state.race_proposal_pending
+    if type(pending) ~= "table" then return end
+    if proposalPendingResolve() then return end
+    if os.time() > (pending.expires_at or 0) then
+        state.race_proposal_pending = nil
+        broadcast(T("Заезд не запущен: дашборд не ответил.", "Race was not started: the dashboard did not respond."))
+    end
+end
+
 local function startProposalRace()
     local pr = state.proposal
     if not pr or not pr.active then return false end
     local name = pr.proposer_name
-    local proposerPid = pr.proposer_pid
     local yes, no = pr.yes or 0, pr.no or 0
-    local format = keProposalFormatKey(pr.format) or "random"
-    local formatName = keProposalFormatLabel(format)
-    -- Close before launching so the HUD is clear and a second start cannot
-    -- reuse the same vote.
+    local configId = pr.config_id or ""
+    local configName = pr.config_name or ""
+    local configNameEn = pr.config_name_en or ""
+    local format = pr.format or ""
+    local online = proposalPlayerCount()
+    -- Close before requesting the launch so the HUD is clear and a second
+    -- vote cannot reuse the same result.
     closeProposal(nil, true)
     if not proposalCanStart() then
         broadcast(T("Голосование за заезд закрыто: уже идёт другой ивент.", "Race vote closed: another event is running."))
@@ -4694,54 +4881,49 @@ local function startProposalRace()
         broadcast(T("Голосование за заезд закрыто: уже запускается другой заезд.", "Race vote closed: another race is already starting."))
         return false
     end
-    local online = proposalPlayerCount()
     if online < 2 then
         broadcast(T("Голосование за заезд отменено: недостаточно игроков.", "Race vote cancelled: not enough players."))
         return false
     end
-    local allowRepair = state.allow_repair
-    local radius = state.finish_radius or 15
-    -- Drag, rally and ring pick their own road (straight / surface stage /
-    -- closed loop) instead of using the generic random finish picker.
-    if format == "drag" or format == "rally" or format == "ring" then
-        local started = startRace(allowRepair, radius, true, false, false, format)
-        if started then
-            broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
-                "Vote passed (Yes: %d, No: %d)! %s starts a race: %s..."), yes, no, name, formatName))
-            return true
-        end
-        broadcast(T("Голосование прошло, но запустить заезд не удалось: нет игроков/точки финиша.",
-            "The vote passed but the race did not start: no players/finish point."))
+    local now = os.time()
+    local written, requestId = proposalWriteRequest({
+        config_id = configId,
+        config_name = configName,
+        format = format,
+        proposer_name = name,
+        yes = yes,
+    }, online, now)
+    if not written then
+        broadcast(T("Голосование прошло, но не удалось записать запрос на запуск заезда.",
+            "The vote passed, but the race request could not be written."))
         return false
     end
-    state.pending_random_race = {
-        allow_repair = allowRepair,
-        radius = radius,
-        random_start = true,
-        derby = format == "derby",
-        proposal = true,
-        race_format = format ~= "random" and format or nil,
+    state.race_proposal_pending = {
+        id = tostring(requestId or ""),
+        created = now,
+        config_id = configId,
+        config_name = configName,
+        config_name_en = configNameEn,
+        format = format,
+        proposer_name = proposalSanitizeName(name),
+        expires_at = now + 15,
     }
-    if requestRandomFinish(proposerPid, "auto", 700, 3200) then
-        broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
-            "Vote passed (Yes: %d, No: %d)! %s starts a race: %s..."), yes, no, name, formatName))
-        return true
-    end
-    state.pending_random_race = nil
-    if state.finish then
-        broadcast(T("Не удалось запросить случайный финиш — стартуем с текущей точкой.", "Could not request a random finish — starting from the current point."))
-        return startRace(allowRepair, radius, true, format == "derby", false,
-            format ~= "random" and format or nil)
-    end
-    broadcast(T("Голосование прошло, но запустить заезд не удалось: нет игроков/точки финиша.", "The vote passed but the race did not start: no players/finish point."))
-    return false
+    local displayName = proposalConfigDisplayName(configName, configNameEn)
+    broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
+        "Vote passed (Yes: %d, No: %d)! %s starts a race: %s..."), yes, no, name, displayName))
+    return true
 end
 
 function ke_propose_race(playerID, data)
-    local format = keProposalFormatKey(data)
-    if not format then
-        MP.SendChatMessage(playerID, T("[Кунецка] Неизвестный формат заезда. Доступны: спринт, дерби, ралли, кольцо, хит + финал, драг.",
-            "[Kunetska] Unknown race format. Available: sprint, derby, rally, ring, heat + final, drag."))
+    local cfg, pickErr, isRandom = keProposalPickConfig(data)
+    if not cfg then
+        if pickErr == "empty" then
+            MP.SendChatMessage(playerID, T("[Кунецка] Список конфигов заезда пуст — попробуйте позже.",
+                "[Kunetska] The race config list is empty — try again later."))
+        else
+            MP.SendChatMessage(playerID, T("[Кунецка] Неизвестный конфиг заезда — выберите другой в HUD.",
+                "[Kunetska] Unknown race config — pick another one in the HUD."))
+        end
         return
     end
     local now = os.time()
@@ -4769,6 +4951,11 @@ function ke_propose_race(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Смена карты уже подтверждается панелью — предложение заезда недоступно.", "[Kunetska] A map change is already being confirmed by the dashboard — race proposals are unavailable."))
         return
     end
+    if state.race_proposal_pending then
+        MP.SendChatMessage(playerID, T("[Кунецка] Заезд уже запускается по голосованию — подождите результата.",
+            "[Kunetska] A voted race is already being started — wait for the result."))
+        return
+    end
     local pr = state.proposal
     if pr and pr.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за заезд — голосуй в HUD.", "[Kunetska] A race vote is already running — vote in the HUD."))
@@ -4790,11 +4977,18 @@ function ke_propose_race(playerID, data)
         return
     end
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    local displayName = proposalConfigDisplayName(cfg.name, cfg.name_en)
     state.proposal = {
         active = true,
         proposer_pid = playerID,
         proposer_name = pname,
-        format = format,
+        config_id = cfg.id,
+        config_name = cfg.name,
+        config_name_en = cfg.name_en,
+        summary = cfg.summary,
+        summary_en = cfg.summary_en,
+        format = cfg.format,
+        random_pick = isRandom and true or false,
         expires_at = now + PROPOSAL_DURATION,
         votes = {},
         yes = 0,
@@ -4802,8 +4996,12 @@ function ke_propose_race(playerID, data)
         cooldown_until = (pr and pr.cooldown_until) or 0,
         last_show_sec = nil,
     }
+    local announceName = displayName
+    if isRandom then
+        announceName = T("случайный заезд: ", "random race: ") .. displayName
+    end
     broadcast(string.format(T("%s предлагает заезд: %s! Голосуйте в HUD: Да/Нет (20с).", "%s proposes a race: %s! Vote in the HUD: Yes/No (20s)."),
-        pname, keProposalFormatLabel(format)))
+        pname, announceName))
     broadcastProposalShow()
 end
 
@@ -4935,6 +5133,7 @@ function mapVoteCanStart()
         and not state.pending_start_race and not state.pending_random_race
         and not (state.proposal and state.proposal.active)
         and not state.map_vote_pending
+        and not state.race_proposal_pending
 end
 
 function mapVotePayload(mv, now, online)
@@ -5217,6 +5416,10 @@ function ke_propose_map(playerID, data)
     end
     if state.map_vote_pending then
         MP.SendChatMessage(playerID, T("[Кунецка] Смена карты уже подтверждается панелью — подожди результата.", "[Kunetska] A map change is already being confirmed by the dashboard — wait for the result."))
+        return
+    end
+    if state.race_proposal_pending then
+        MP.SendChatMessage(playerID, T("[Кунецка] Заезд уже запускается по голосованию — подожди результата.", "[Kunetska] A voted race is already being started — wait for the result."))
         return
     end
     if state.phase ~= "idle" and state.phase ~= "finished" then
@@ -7916,6 +8119,9 @@ local function processCommandLine(line)
         if not mapVotePendingResolve() then
             state.map_vote_pending = nil
         end
+        if proposalPendingResolve and not proposalPendingResolve() then
+            state.race_proposal_pending = nil
+        end
         broadcast(T("Точка финиша сброшена: карта сменилась. Сервер выберет новую автоматически.",
                     "Finish point cleared: the map changed. The server will pick a new one automatically."))
         writeStateJson()
@@ -8186,6 +8392,10 @@ function ke_onTick(playerID)
         end
     end
 
+    -- Resolve the dashboard handoff for a passed race-config proposal before
+    -- checking for a new vote in the same tick.
+    proposalPendingTick()
+
     -- Player-proposed random race: close on a conflicting event, start when
     -- the yes threshold is reached, otherwise expire after the 20s window.
     if state.proposal and state.proposal.active then
@@ -8370,6 +8580,7 @@ function ke_onInit()
     os.remove(CMD_FILE)
     os.remove(CMD_FILE .. ".processing")
     state.map_vote_pending = nil
+    state.race_proposal_pending = nil
     MP.RegisterEvent("onPlayerAuth", "ke_onPlayerAuth")
     MP.RegisterEvent("onChatMessage", "ke_onChatMessage")
     MP.RegisterEvent("onConsoleInput", "ke_onConsoleInput")
@@ -8417,6 +8628,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_offroute", "ke_onOffroute")
     MP.RegisterEvent("ke_fairness_req", "ke_onFairnessReq")
     MP.RegisterEvent("ke_recover_req", "ke_onRecoverReq")
+    MP.RegisterEvent("ke_proposal_configs_req", "ke_onProposalConfigsReq")
     MP.RegisterEvent("ke_propose_race", "ke_propose_race")
     MP.RegisterEvent("ke_vote_race", "ke_vote_race")
     MP.RegisterEvent("ke_map_options_req", "ke_onMapOptionsReq")

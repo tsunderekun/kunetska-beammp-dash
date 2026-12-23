@@ -161,7 +161,6 @@ class RingDashboardConstantsTests(unittest.TestCase):
         self.assertEqual(2, html.count('<option value="ring">Кольцо</option>'))
         self.assertIn('id="ev-ring-laps"', html)
         self.assertIn("case 'ring'", html)
-        self.assertIn("ring_laps: { id: 'ev-ring-laps', type: 'value' }", html)
         js = P0_JS.read_text(encoding='utf-8')
         self.assertIn("ring: 'Кольцо'", js)
         self.assertIn("ring_laps: Number(value('ev-ring-laps'))", js)
@@ -322,7 +321,7 @@ class RingPresetTests(unittest.TestCase):
 
     def test_preset_accepts_ring_and_validates_laps(self):
         response = self.client.post('/api/p0/presets', json={
-            'name': 'Ring', 'config': {'race_format': 'ring', 'ring_laps': 5}})
+            'name': 'Ring custom', 'config': {'race_format': 'ring', 'ring_laps': 5}})
         self.assertEqual(201, response.status_code, response.json)
         self.assertEqual(5, response.json['preset']['config']['ring_laps'])
         for bad in (1, 6, 2.5, True, '3'):

@@ -1,0 +1,269 @@
+"""Unified race configs UI: cards, copy/delete rules, calendar config_id."""
+
+import json
+import os
+import re
+import unittest
+
+from scripts.dashboard_assets import inline_script as _asset_inline_script
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
+P0_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js')
+APP_EVENTS_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'app-events.js')
+P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
+I18N_DIR = os.path.join(ROOT, 'dashboard', 'static', 'i18n')
+LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
+
+REQUIRED_CONFIG_KEYS = (
+    'race_format', 'checkpoints_enabled', 'ready_check_enabled', 'repair_mode',
+    'collision_mode', 'collision_both', 'dnf_broken', 'free_mech_repair',
+    'auto_dnf_delay', 'balance_enabled', 'powerup_mode', 'cut_mode',
+    'cut_penalty_sec', 'cut_limit', 'drag_mode', 'drag_penalty_sec',
+    'drag_limit', 'ring_laps', 'reset_limit', 'finish_timeout_sec',
+    'countdown_sec', 'finish_radius', 'random_start', 'bomzh_filter',
+    'sabotage_target', 'vehicle_classes', 'transmissions', 'min_power_hp',
+    'max_power_hp',
+)
+
+NEW_I18N_KEYS = (
+    'Конфиги заезда',
+    'Конфиг заезда',
+    'Выберите конфиг',
+    'Выберите конфиг заезда',
+    'Название конфига',
+    'Сохранить текущий конфиг',
+    'Встроенный',
+    'Мой',
+    'Сохранить копию',
+    'Перезаписать',
+    'Перезаписать конфиг?',
+    'Удалить конфиг?',
+    'Конфиг удалён',
+    'Конфиг: {v}',
+    'Мощность: {v}',
+    'Бомж-фильтр: {v}',
+    '{min}–{max} л.с.',
+    'от {min} л.с.',
+    'до {max} л.с.',
+    '{name} (копия)',
+    'Копия конфига «{name}» создана',
+    'Встроенный конфиг нельзя удалить',
+    'Удаление доступно владельцу или admin',
+    'Встроенный конфиг нельзя изменить',
+    'Формат берётся из выбранного конфига',
+)
+
+
+def read(path):
+    with open(path, encoding='utf-8') as handle:
+        return handle.read()
+
+
+def function_block(script, name, next_name):
+    start = script.index('function %s(' % name)
+    end = script.index('function %s(' % next_name, start)
+    return script[start:end]
+
+
+class UnifiedRaceConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.html = read(INDEX_HTML)
+        self.script = read(P0_JS)
+        self.inline = _asset_inline_script(self.html)
+        self.app_events = read(APP_EVENTS_JS)
+
+    def test_single_configs_block_without_old_cards(self):
+        for marker in (
+                'id="race-preset-panel"', 'Конфиги заезда',
+                'id="race-preset-name-input"', 'id="race-preset-save"',
+                'Сохранить текущий конфиг', 'id="race-preset-cards"',
+                'id="race-presets-note"'):
+            self.assertIn(marker, self.html)
+        for marker in (
+                'ev-preset-panel', 'ev-preset-card', 'data-preset=',
+                'selectRacePreset', 'Мои сценарии',
+                'Готовые конфиги заезда', 'Без пресета'):
+            self.assertNotIn(marker, self.html)
+        for marker in (
+                'EV_RACE_PRESETS', 'EV_RACE_PRESET_CONTROLS',
+                'selectRacePreset', 'applyActiveRacePresetCard',
+                'syncRacePresetCardFromControls'):
+            self.assertNotIn(marker, self.script)
+            self.assertNotIn(marker, self.app_events)
+            self.assertNotIn(marker, self.inline)
+
+    def test_rule_editor_is_always_visible(self):
+        self.assertIn('id="ev-custom-rules" class="ev-custom-rules">', self.html)
+        self.assertNotIn('id="ev-custom-rules" class="ev-custom-rules" hidden', self.html)
+        self.assertIn('Тонкая настройка правил', self.html)
+        self.assertEqual(4, self.html.count('<details class="ev-rule">'))
+
+    def test_builtin_cards_are_read_only_and_support_copy(self):
+        card = function_block(self.script, 'p0RenderRacePresetCard', 'p0RenderRacePresets')
+        for marker in (
+                "p0PresetIsBuiltin(preset)", "p0T('Встроенный')",
+                "p0T('Мой')", "data-p0-action=\"preset-copy\"",
+                "p0T('Сохранить копию')",
+                'canDelete = !builtin && preset.can_delete === true',
+                "data-p0-action=\"preset-delete\"",
+                "p0T('Встроенный конфиг нельзя удалить')",
+                "p0T('Удаление доступно владельцу или admin')",
+                "(canDelete ? '' : ' disabled')",
+                "data-p0-action=\"preset-overwrite\"",
+                'preset.can_edit'):
+            self.assertIn(marker, card)
+        self.assertIn("p0PresetPoolSummary(cfg)", card)
+
+    def test_copy_uses_prompt_default_and_posts_config(self):
+        copy = function_block(self.script, 'p0CopyRacePresetById', 'p0OverwriteRacePresetById')
+        for marker in (
+                "p0PresetT('{name} (копия)'", 'window.prompt(',
+                "p0Api('/api/p0/presets', p0JsonBody({ name: name, config: config }))",
+                'p0LoadRacePresets()', 'p0Fail('):
+            self.assertIn(marker, copy)
+        self.assertNotIn('enabled_mods:', copy)
+        self.assertNotIn('enabled_vanilla:', copy)
+
+    def test_delete_requires_can_delete_and_rejects_builtin(self):
+        delete = function_block(self.script, 'p0DeleteRacePresetById', 'p0CalendarKindValue')
+        for marker in (
+                "p0PresetIsBuiltin(preset)", "p0T('Встроенный конфиг нельзя удалить')",
+                'preset.can_delete !== true',
+                "p0T('Удаление доступно владельцу или admin')",
+                "method: 'DELETE'", 'encodeURIComponent(String(id))', 'p0Confirm'):
+            self.assertIn(marker, delete)
+        self.assertNotIn("p0Can('admin')", delete)
+
+    def test_overwrite_updates_own_config_from_form(self):
+        overwrite = function_block(self.script, 'p0OverwriteRacePresetById', 'p0ApplyRacePresetById')
+        for marker in (
+                'p0PresetIsBuiltin(preset)', '!preset.can_edit',
+                "name: preset.name, config: p0RacePresetFormConfig()",
+                "p0T('Перезаписать конфиг?')", 'p0LoadRacePresets()'):
+            self.assertIn(marker, overwrite)
+
+    def test_apply_and_start_work_for_string_ids(self):
+        apply = function_block(self.script, 'p0ApplyRacePresetById', 'p0DeleteRacePresetById')
+        self.assertIn("encodeURIComponent(String(id))", apply)
+        self.assertIn("(start ? '/start' : '/apply')", apply)
+        self.assertIn('applyRacePresetFormConfig', apply)
+
+    def test_form_config_has_rules_and_pool_characteristics_only(self):
+        form = function_block(self.script, 'p0RacePresetFormConfig', 'p0LoadModules')
+        for key in REQUIRED_CONFIG_KEYS:
+            with self.subTest(key=key):
+                self.assertIn(key + ':', form)
+        self.assertIn("selected('.ev-class-chk:checked', 'data-class')", form)
+        self.assertIn("selected('.ev-trans-chk:checked', 'data-transmission')", form)
+        self.assertNotIn('enabled_mods', form)
+        self.assertNotIn('enabled_vanilla', form)
+
+    def test_apply_form_config_does_not_require_old_pool_lists(self):
+        start = self.app_events.index('function applyRacePresetFormConfig(cfg)')
+        end = self.app_events.index('window.applyRacePresetFormConfig', start)
+        body = self.app_events[start:end]
+        for marker in (
+                'applyEventsPoolControls(cfg)',
+                'renderPoolClassChips()', 'renderPoolTransmissionChips()',
+                'applyPoolClassFilter()', "getElementById('ev-min-power')",
+                "getElementById('ev-max-power')", 'updatePoolCounter()',
+                'fetchEventsPool()'):
+            self.assertIn(marker, body)
+        self.assertNotIn('enabled_mods', body)
+        self.assertNotIn('enabled_vanilla', body)
+        self.assertIn("setChecked('ev-bomzh-filter', d.bomzh_filter !== false)", self.app_events)
+        self.assertIn("setValue('ev-min-power', d.min_power_hp || 0)", self.app_events)
+        self.assertIn("setValue('ev-max-power', d.max_power_hp || 0)", self.app_events)
+
+    def test_calendar_requires_config_and_sends_config_id(self):
+        create = function_block(self.script, 'p0CreateCalendarEvent', 'p0CalendarAction')
+        self.assertIn("configId = kind === 'race' && preset && preset.value ? String(preset.value) : null", create)
+        self.assertIn("config_id: kind === 'race' ? configId : null", create)
+        self.assertIn("if (kind === 'race' && !configId)", create)
+        self.assertIn("p0T('Выберите конфиг заезда')", create)
+        self.assertNotIn('preset_id', create)
+        self.assertNotIn('format:', create)
+        self.assertNotIn('p0-calendar-format', create)
+        calendar_html = self.html[self.html.index('<section id="pane-calendar"'):]
+        calendar_html = calendar_html[:calendar_html.index('</section>')]
+        self.assertIn('<option value="">Выберите конфиг</option>', calendar_html)
+        self.assertNotIn('Без пресета', calendar_html)
+        self.assertRegex(calendar_html, r'<select id="p0-calendar-preset"[^>]*\brequired\b')
+        self.assertIn('id="p0-calendar-format" class="input-field" disabled', calendar_html)
+
+    def test_calendar_preset_select_and_kind_toggle(self):
+        render = function_block(self.script, 'p0RenderRacePresets', 'p0LoadRacePresets')
+        self.assertIn("p0T('Выберите конфиг')", render)
+        self.assertIn('state.racePresets.map', render)
+        self.assertIn("$('p0-calendar-preset')", render)
+        changed = function_block(self.script, 'p0CalendarPresetChanged', 'p0CalendarKindChanged')
+        self.assertIn("state.racePresets.find(", changed)
+        self.assertIn("preset.disabled = kind !== 'race'", changed)
+        self.assertIn("preset.required = kind === 'race'", changed)
+        self.assertIn('format.disabled = true', changed)
+        self.assertIn("field.hidden = kind !== 'race'", changed)
+        kind = function_block(self.script, 'p0CalendarKindChanged', 'p0CalendarEventKind')
+        self.assertIn("raceFields.hidden = kind !== 'race'", kind)
+        self.assertIn('p0CalendarPresetChanged()', kind)
+
+    def test_calendar_card_shows_config_name_or_format(self):
+        card = function_block(self.script, 'p0RenderCalendarCard', 'p0CalendarSortMs')
+        for marker in (
+                'item.config_name', 'item.config_id',
+                "p0PresetT('Конфиг: {v}'", "p0T('Конфиг удалён')",
+                "p0PresetT('Формат: {v}'"):
+            self.assertIn(marker, card)
+        self.assertNotIn('preset_id', card)
+
+    def test_mobile_configs_grid_is_single_column(self):
+        css = read(P0_CSS)
+        phone = css[css.index('@media (max-width: 640px)'):]
+        self.assertIn('.race-preset-cards { grid-template-columns: 1fr; }', phone)
+        self.assertIn('.race-preset-badge[data-kind="builtin"]', css)
+        self.assertIn('var(--preset-active-accent)', css)
+        self.assertNotIn('.ev-preset-card', css)
+        self.assertNotIn('.ev-preset-panel', css)
+
+
+class RaceConfigI18nTests(unittest.TestCase):
+    def _load(self, name):
+        return json.loads(read(os.path.join(I18N_DIR, name + '.json')))
+
+    def test_all_locales_have_same_keys_and_cover_new_strings(self):
+        dictionaries = {code: self._load(code) for code in LOCALES}
+        en_keys = set(dictionaries['en'])
+        for code in LOCALES:
+            self.assertEqual(en_keys, set(dictionaries[code]), code)
+        for key in NEW_I18N_KEYS:
+            with self.subTest(key=key):
+                self.assertIn(key, dictionaries['en'])
+                self.assertIn(key, dictionaries['ru'])
+                self.assertTrue(dictionaries['en'][key].strip())
+                self.assertEqual(key, dictionaries['ru'][key])
+                self.assertNotEqual(key, dictionaries['en'][key])
+                for code in LOCALES:
+                    self.assertTrue(dictionaries[code][key].strip(), (code, key))
+
+    def test_static_config_strings_are_in_en_dictionary(self):
+        en = self._load('en')
+        html = read(INDEX_HTML)
+        for text in (
+                'Конфиги заезда',
+                'Встроенные и свои конфиги: правила заезда и характеристики пула. '
+                'Примените конфиг или выберите его в календаре.',
+                'Название конфига',
+                'Сохранить текущий конфиг',
+                'Конфигов пока нет. Выберите машины и правила, затем нажмите '
+                '„Сохранить текущий конфиг“.',
+                'Текущие правила заезда. Кнопка «Сохранить текущий конфиг» сохранит их '
+                'вместе с характеристиками пула.',
+                'Конфиг заезда',
+                'Выберите конфиг',
+                'Формат и правила берутся из выбранного конфига. Конфиг обязателен для заезда.'):
+            self.assertIn(text, html)
+            self.assertIn(text, en)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -107,9 +107,9 @@ By default boost is bound to `T`. It is a separate `keyboard_kunetska.diff` and 
 
 ## Race proposal
 
-In the waiting state or after the finish the HUD has a "Propose race" button. It opens a type picker: random race, sprint, derby, rally, ring, heat + final, drag. After a choice the HUD sends `ke_propose_race|type` (empty or `random` means a random race), and every player gets a voting window with the author's name, race type, a timer and counters.
+In the waiting state or after the finish the HUD has a "Propose race" button. It opens a picker with race configs: all built-in and user configs from `runtime/race_configs.json` plus a "Random race" option. The HUD requests the list via `ke_proposal_configs_request()` (`ke_proposal_configs_req`), the server answers with `ke_proposal_configs`, and the HUD receives `KunetskaProposalConfigs`; after a choice it sends `ke_propose_race|id` (empty or `random` means a random built-in config), and every player gets a voting window with the author's name, config name, rule/pool summary, a timer and counters.
 
-The server sends `ke_race_proposal` as `show|author|seconds|yes|no|type`; a payload without a type or with an unknown type is hidden. The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
+The server sends `ke_race_proposal` as `show|author|seconds|yes|no|format|config_id|name|name_en|summary|summary_en`; old short payloads and an unknown format are hidden. The "Yes" and "No" buttons send `ke_vote_race`. A vote can be changed. The server counts the result, the HUD only shows state. The rule details are in [events.md](events.md).
 
 ## Map change vote
 

@@ -1,4 +1,4 @@
-"""Race preset cards and the language selector moved into the System tab."""
+"""Unified race config UI, rule editor and interface language selector."""
 
 import json
 import os
@@ -10,12 +10,9 @@ from scripts.dashboard_assets import inline_script as _asset_inline_script
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX_HTML = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
+P0_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'p0.js')
+APP_EVENTS_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'app-events.js')
 I18N_DIR = os.path.join(ROOT, 'dashboard', 'static', 'i18n')
-
-PRESET_IDS = (
-    'standard', 'friendly', 'hardcore', 'rally', 'drag', 'heat_final',
-    'abilities', 'custom',
-)
 
 RULE_IDS = (
     'ev-race-format', 'ev-bomzh-filter', 'ev-balance',
@@ -30,128 +27,49 @@ RULE_IDS = (
     'ev-language', 'ev-min-power', 'ev-max-power',
 )
 
-EXPECTED_PRESETS = {
-    'standard': {
-        'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
-        'balance_enabled': True, 'checkpoints_enabled': False,
-        'ready_check_enabled': False, 'dnf_broken': True,
-        'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'arcade', 'sabotage_target': 'top_self',
-        'repair_mode': 'disq', 'reset_limit': 2, 'collision_mode': 'off',
-        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
-        'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
-        'finish_radius': 15,
-    },
-    'friendly': {
-        'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
-        'balance_enabled': True, 'checkpoints_enabled': False,
-        'ready_check_enabled': True, 'dnf_broken': False,
-        'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'arcade', 'sabotage_target': 'top_self',
-        'repair_mode': 'allow', 'reset_limit': 5, 'collision_mode': 'off',
-        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 5,
-        'cut_limit': 0, 'drag_mode': 'penalty', 'drag_penalty_sec': 10,
-        'drag_limit': 0, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
-        'finish_radius': 15,
-    },
-    'hardcore': {
-        'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
-        'balance_enabled': False, 'checkpoints_enabled': True,
-        'ready_check_enabled': True, 'dnf_broken': True,
-        'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'off', 'sabotage_target': 'top_self',
-        'repair_mode': 'disq', 'reset_limit': 1, 'collision_mode': 'penalty',
-        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 15,
-        'cut_limit': 2, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 2, 'ring_laps': 3, 'countdown_sec': 5, 'finish_timeout_sec': 45,
-        'finish_radius': 15,
-    },
-    'rally': {
-        'race_format': 'rally', 'random_start': True, 'bomzh_filter': True,
-        'balance_enabled': True, 'checkpoints_enabled': True,
-        'ready_check_enabled': True, 'dnf_broken': True,
-        'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'arcade', 'sabotage_target': 'top_self',
-        'repair_mode': 'checkpoint', 'reset_limit': 2, 'collision_mode': 'off',
-        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
-        'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
-        'finish_radius': 15,
-    },
-    'drag': {
-        'race_format': 'drag', 'random_start': True, 'bomzh_filter': True,
-        'balance_enabled': False, 'checkpoints_enabled': False,
-        'ready_check_enabled': True, 'dnf_broken': True,
-        'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'off', 'sabotage_target': 'top_self',
-        'repair_mode': 'disq', 'reset_limit': 1, 'collision_mode': 'off',
-        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
-        'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 60,
-        'finish_radius': 15,
-    },
-    'heat_final': {
-        'race_format': 'heat_final', 'random_start': True,
-        'bomzh_filter': True, 'balance_enabled': True,
-        'checkpoints_enabled': True, 'ready_check_enabled': True,
-        'dnf_broken': True, 'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'arcade',
-        'sabotage_target': 'top_self', 'repair_mode': 'penalty',
-        'reset_limit': 2, 'collision_mode': 'off', 'collision_both': True,
-        'cut_mode': 'penalty', 'cut_penalty_sec': 10, 'cut_limit': 3,
-        'drag_mode': 'penalty', 'drag_penalty_sec': 20, 'drag_limit': 3, 'ring_laps': 3,
-        'countdown_sec': 10, 'finish_timeout_sec': 60, 'finish_radius': 15,
-    },
-    'abilities': {
-        'race_format': 'sprint', 'random_start': True, 'bomzh_filter': True,
-        'balance_enabled': True, 'checkpoints_enabled': False,
-        'ready_check_enabled': False, 'dnf_broken': True,
-        'free_mech_repair': True, 'auto_dnf_delay': '10',
-        'powerup_mode': 'abilities', 'sabotage_target': 'top_self',
-        'repair_mode': 'disq', 'reset_limit': 2, 'collision_mode': 'off',
-        'collision_both': True, 'cut_mode': 'penalty', 'cut_penalty_sec': 10,
-        'cut_limit': 3, 'drag_mode': 'penalty', 'drag_penalty_sec': 20,
-        'drag_limit': 3, 'ring_laps': 3, 'countdown_sec': 10, 'finish_timeout_sec': 45,
-        'finish_radius': 15,
-    },
-}
-
 NEW_I18N_KEYS = (
-    'Интерфейс',
-    'Язык интерфейса',
-    'Готовые конфиги заезда',
-    'Сейчас: Стандартный',
-    'Стандартный',
-    'Обычный спринт: сферы-аркада, 2 ресета, ремонт запрещён, '
-    'срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м нарушении.',
-    'Дружеский',
-    'Спокойный заезд без жёстких наказаний: ремонт разрешён, 5 ресетов, '
-    'столкновения выкл, срезы +5 сек без DQ, Ctrl-драг +10 сек без DQ, '
-    'поломки не выбивают.',
-    'Хардкор',
-    'Строгий заезд по чекпоинтам: без сфер, ремонт запрещён, 1 ресет, '
-    'столкновения +10 сек, срезы +15 сек с DQ на 2-м, Ctrl-драг +20 сек '
-    'с DQ на 2-м, отсчёт 5 сек, готовность перед стартом, поломки выбивают.',
-    'Раллийный заезд по чекпоинтам: ремонт возвращает на последний '
-    'чекпоинт, 2 ресета, столкновения выкл, срезы +10 сек, '
-    'Ctrl-драг +20 сек.',
-    'Драг на 1/4 мили: без сфер и бустов, без чекпоинтов, ремонт запрещён, '
-    '1 ресет, столкновения выкл, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м.',
-    'Хит + финал',
-    'Отборочный заезд и финал для лучших: чекпоинты, ремонт +15 сек, '
-    '2 ресета, столкновения выкл, срезы +10 сек, Ctrl-драг +20 сек, '
-    'готовность перед стартом.',
-    'Способности',
-    'Классовые способности в HUD без сфер: обычный спринт, 2 ресета, '
-    'ремонт запрещён, срезы +10 сек и Ctrl-драг +20 сек с DQ на 3-м '
-    'нарушении.',
-    'Кастомные правила',
-    'Свои параметры: формат, чекпоинты, ремонт, ресеты, срезы, Ctrl-драг, '
-    'столкновения, сферы, отсчёт, финиш, готовность, зимние шины и пул машин.',
-    'Тонкая настройка правил',
-    'Изменение любого параметра переключает карточку на '
-    '«Кастомные правила».',
+    'Конфиги заезда',
+    'Встроенные и свои конфиги: правила заезда и характеристики пула. '
+    'Примените конфиг или выберите его в календаре.',
+    'Название конфига',
+    'Сохранить текущий конфиг',
+    'Конфигов пока нет. Выберите машины и правила, затем нажмите '
+    '„Сохранить текущий конфиг“.',
+    'Текущие правила заезда. Кнопка «Сохранить текущий конфиг» сохранит их '
+    'вместе с характеристиками пула.',
+    'Конфиг заезда',
+    'Выберите конфиг',
+    'Выберите конфиг заезда',
+    'Формат и правила берутся из выбранного конфига. Конфиг обязателен для заезда.',
+    'Формат берётся из выбранного конфига',
+    'Встроенный',
+    'Мой',
+    'Обновил: {name}',
+    'Мощность: {v}',
+    'Бомж-фильтр: {v}',
+    '{min}–{max} л.с.',
+    'от {min} л.с.',
+    'до {max} л.с.',
+    'Сохранить копию',
+    'Создать свою копию конфига',
+    'Перезаписать',
+    'Перезаписать конфиг?',
+    'Перезаписать конфиг текущими настройками из формы',
+    'Конфиг «{name}» будет перезаписан текущими настройками из формы.',
+    'Конфиг «{name}» обновлён',
+    'Удалить конфиг?',
+    'Конфиг «{name}» будет удалён.',
+    'Конфиг удалён',
+    'Конфиг: {v}',
+    'Конфиг «{name}» применён',
+    'Конфиг применён',
+    'Конфиг «{name}» сохранён',
+    'Укажите название конфига',
+    'Копия конфига «{name}» создана',
+    'Встроенный конфиг нельзя удалить',
+    'Удаление доступно владельцу или admin',
+    'Встроенный конфиг нельзя изменить',
+    '{name} (копия)',
 )
 
 
@@ -160,57 +78,46 @@ def read_index():
         return handle.read()
 
 
+def read(path):
+    with open(path, encoding='utf-8') as handle:
+        return handle.read()
+
+
 def inline_script(html):
     return _asset_inline_script(html)
 
 
-def parse_preset_fields(script, preset_id):
-    match = re.search(
-        r"id:\s*'%s'[\s\S]*?fields:\s*\{([^}]*)\}" % re.escape(preset_id),
-        script)
-    if not match:
-        return None
-    fields = {}
-    for part in match.group(1).split(','):
-        part = part.strip()
-        if not part:
-            continue
-        key, raw = part.split(':', 1)
-        key = key.strip().strip("'\"")
-        raw = raw.strip()
-        if raw == 'true':
-            value = True
-        elif raw == 'false':
-            value = False
-        elif re.fullmatch(r'-?\d+', raw):
-            value = int(raw)
-        else:
-            value = raw.strip("'\"")
-        fields[key] = value
-    return fields
-
-
-class RacePresetCardsMarkupTests(unittest.TestCase):
+class RaceConfigMarkupTests(unittest.TestCase):
     def setUp(self):
         self.html = read_index()
 
-    def test_preset_cards_and_custom_rules_container(self):
+    def test_unified_configs_block_and_name_form(self):
+        events_start = self.html.index('<section id="pane-events"')
+        next_section = self.html.index('<section', events_start + len('<section'))
+        pane = self.html[events_start:next_section]
         for fragment in (
+                'id="race-preset-panel"', 'class="card race-presets-card"',
+                'race-preset-heading', 'Конфиги заезда',
+                'Встроенные и свои конфиги: правила заезда и характеристики пула.',
+                'id="race-preset-name-input"', 'id="race-preset-save"',
+                'Сохранить текущий конфиг', 'id="race-preset-cards"',
+                'id="race-presets-note"', 'data-p0-min-role="operator"'):
+            self.assertIn(fragment, pane)
+
+    def test_old_ready_preset_cards_are_gone(self):
+        for marker in (
                 'ev-preset-panel', 'ev-preset-head', 'ev-preset-status',
-                'ev-preset-dot', 'ev-preset-cards', 'ev-preset-check',
-                'id="ev-preset-current"', 'id="ev-custom-rules"',
-                'class="ev-custom-rules"', 'hidden',
-                'Тонкая настройка правил'):
-            self.assertIn(fragment, self.html)
-        for preset_id in PRESET_IDS:
-            self.assertEqual(
-                1, self.html.count('data-preset="%s"' % preset_id),
-                preset_id)
+                'ev-preset-card', 'ev-preset-cards', 'data-preset=',
+                'selectRacePreset', 'ev-preset-current', 'ev-preset-desc',
+                'Готовые конфиги заезда', 'Сейчас: Стандартный',
+                'Мои сценарии', 'Кастомные правила'):
+            self.assertNotIn(marker, self.html, marker)
+
+    def test_rule_editor_is_visible_and_contains_all_rule_details(self):
+        self.assertEqual(1, self.html.count('id="ev-custom-rules"'))
         self.assertRegex(
             self.html,
-            r'<div id="ev-custom-rules"[^>]*\bhidden\b')
-
-    def test_custom_rules_contain_all_rule_details(self):
+            r'<div id="ev-custom-rules" class="ev-custom-rules">')
         custom_start = self.html.index('id="ev-custom-rules"')
         participants = self.html.index('id="ev-participants-box"')
         rules_start = self.html.index('<div class="ev-rules">')
@@ -220,6 +127,7 @@ class RacePresetCardsMarkupTests(unittest.TestCase):
         for match in re.finditer(r'<details class="ev-rule">', self.html):
             self.assertGreater(match.start(), custom_start)
             self.assertLess(match.start(), participants)
+        self.assertIn('Тонкая настройка правил', self.html)
 
     def test_rule_control_ids_preserved(self):
         for element_id in RULE_IDS:
@@ -261,86 +169,75 @@ class RacePresetScriptTests(unittest.TestCase):
     def setUp(self):
         self.html = read_index()
         self.script = inline_script(self.html)
+        self.p0 = read(P0_JS)
+        self.app_events = read(APP_EVENTS_JS)
 
-    def test_preset_definitions_and_functions_exist(self):
+    def test_dead_builtin_preset_logic_is_removed(self):
         for marker in (
                 'EV_RACE_PRESETS', 'EV_RACE_PRESET_CONTROLS',
                 'readRacePresetControlState', 'racePresetMatchesControlState',
                 'findMatchingRacePreset', 'applyActiveRacePresetCard',
                 'syncRacePresetCardFromControls', 'selectRacePreset'):
-            self.assertIn(marker, self.script)
-        for preset_id in PRESET_IDS:
-            self.assertIn("id: '%s'" % preset_id, self.script)
-        self.assertIn(
-            "{ id: 'custom', title: 'Кастомные правила' }", self.script)
-        self.assertGreaterEqual(
-            self.script.count('syncRacePresetCardFromControls();'), 2)
+            self.assertNotIn(marker, self.script, marker)
+            self.assertNotIn(marker, self.app_events, marker)
 
-    def test_each_ready_preset_has_exact_fields(self):
-        for preset_id, expected in EXPECTED_PRESETS.items():
-            with self.subTest(preset=preset_id):
-                self.assertEqual(
-                    expected, parse_preset_fields(self.script, preset_id))
+    def test_unified_preset_functions_exist(self):
+        for marker in (
+                'function p0RenderRacePresets()', 'function p0RenderRacePresetCard(',
+                'function p0PresetIsBuiltin(', 'function p0PresetPoolSummary(',
+                'function p0LoadRacePresets()', 'function p0SaveRacePreset(button)',
+                'function p0CopyRacePresetById(', 'function p0OverwriteRacePresetById(',
+                'function p0ApplyRacePresetById(', 'function p0DeleteRacePresetById(',
+                'function p0RacePresetFormConfig()'):
+            self.assertIn(marker, self.p0)
+        for action in (
+                'preset-apply', 'preset-apply-start', 'preset-copy',
+                'preset-overwrite', 'preset-delete'):
+            self.assertIn("action === '%s'" % action, self.p0)
+        self.assertIn("data-p0-action=\"preset-copy\"", self.p0)
+        self.assertIn("data-p0-action=\"preset-delete\"", self.p0)
+        self.assertIn("encodeURIComponent(String(id))", self.p0)
 
-    def test_abilities_preset_is_standard_with_abilities_powerup_mode(self):
-        abilities = parse_preset_fields(self.script, 'abilities')
-        standard = parse_preset_fields(self.script, 'standard')
-        self.assertEqual('abilities', abilities['powerup_mode'])
-        self.assertTrue(abilities['free_mech_repair'])
-        self.assertEqual('10', abilities['auto_dnf_delay'])
-        differing = {
-            key for key in abilities
-            if abilities.get(key) != standard.get(key)
-        }
-        self.assertEqual({'powerup_mode'}, differing)
-        self.assertIn("title: 'Способности'", self.script)
-        self.assertIn(
-            "powerup_mode: { id: 'ev-powerup-mode', type: 'value' }",
-            self.script)
-        self.assertIn('<option value="abilities">', self.html)
-
-    def test_abilities_card_applies_preset(self):
-        self.assertIn(
-            'data-preset="abilities" aria-pressed="false" '
-            "onclick=\"selectRacePreset('abilities')\"", self.html)
-
-    def test_standard_matches_app_defaults(self):
-        standard = parse_preset_fields(self.script, 'standard')
-        self.assertEqual('disq', standard['repair_mode'])
-        self.assertEqual(2, standard['reset_limit'])
-        self.assertEqual('arcade', standard['powerup_mode'])
-        self.assertEqual(10, standard['cut_penalty_sec'])
-        self.assertEqual(3, standard['cut_limit'])
-        self.assertEqual(20, standard['drag_penalty_sec'])
-        self.assertEqual(3, standard['drag_limit'])
-        self.assertFalse(standard['ready_check_enabled'])
-        self.assertFalse(standard['checkpoints_enabled'])
-        self.assertEqual('off', standard['collision_mode'])
-        self.assertTrue(standard['free_mech_repair'])
-        self.assertEqual('10', standard['auto_dnf_delay'])
-
-    def test_initial_controls_match_standard_preset(self):
-        self.assertIn(
-            '<input type="checkbox" id="ev-ready-check" class="custom-check" '
-            'onchange="saveEventsPool(true)">', self.html)
-        self.assertIn('<option value="top_self" selected>', self.html)
-        self.assertNotIn(
-            '<input type="checkbox" id="ev-ready-check" '
-            'class="custom-check" checked', self.html)
+    def test_form_config_includes_pool_characteristics_without_old_pool_lists(self):
+        start = self.p0.index('function p0RacePresetFormConfig()')
+        end = self.p0.index('function p0LoadModules()', start)
+        body = self.p0[start:end]
+        for marker in (
+                "vehicle_classes: selected('.ev-class-chk:checked', 'data-class')",
+                "transmissions: selected('.ev-trans-chk:checked', 'data-transmission')",
+                "min_power_hp: Number(value('ev-min-power')) || 0",
+                "max_power_hp: Number(value('ev-max-power')) || 0",
+                "bomzh_filter: checked('ev-bomzh-filter')",
+                'race_format:', 'checkpoints_enabled:', 'ready_check_enabled:',
+                'repair_mode:', 'collision_mode:', 'collision_both:',
+                'dnf_broken:', 'free_mech_repair:', 'auto_dnf_delay:',
+                'balance_enabled:', 'powerup_mode:', 'cut_mode:',
+                'cut_penalty_sec:', 'cut_limit:', 'drag_mode:',
+                'drag_penalty_sec:', 'drag_limit:', 'ring_laps:',
+                'reset_limit:', 'finish_timeout_sec:', 'countdown_sec:',
+                'finish_radius:', 'random_start:', 'sabotage_target:'):
+            self.assertIn(marker, body)
+        self.assertNotIn('enabled_mods', body)
+        self.assertNotIn('enabled_vanilla', body)
 
 
 class RacePresetStylesTests(unittest.TestCase):
-    def test_preset_card_styles(self):
-        with open(P0_CSS, encoding='utf-8') as handle:
-            css = handle.read()
+    def test_unified_config_card_styles(self):
+        css = read(P0_CSS)
         for fragment in (
-                '.ev-preset-panel', '.ev-preset-head', '.ev-preset-status',
-                '.ev-preset-dot', '.ev-preset-cards', '.ev-preset-card',
-                '.ev-preset-title', '.ev-preset-desc', '.ev-preset-check',
-                '.ev-preset-card.is-active', '.ev-preset-card:focus-visible',
+                '.race-presets-card', '.race-preset-header',
+                '.race-preset-subtitle', '.race-preset-save',
+                '.race-preset-cards', '.race-preset-card',
+                '.race-preset-card-head', '.race-preset-card-title',
+                '.race-preset-badge', '.race-preset-badge[data-kind="builtin"]',
+                '.race-preset-summary', '.race-preset-meta',
+                '.race-preset-chips', '.race-preset-chip',
+                '.race-preset-actions', '.race-preset-empty',
                 '.ev-custom-rules', '.ev-custom-rules[hidden]',
-                'grid-template-columns', 'var(--rc-ok)', 'opacity: 0'):
+                'var(--preset-active-accent)', 'var(--preset-active-bg)'):
             self.assertIn(fragment, css)
+        self.assertNotIn('.ev-preset-card', css)
+        self.assertNotIn('.ev-preset-panel', css)
 
 
 class PresetI18nTests(unittest.TestCase):
@@ -359,29 +256,23 @@ class PresetI18nTests(unittest.TestCase):
                 self.assertIn(key, ru)
                 self.assertEqual(key, ru[key])
 
-    def test_abilities_preset_strings_cover_all_locales(self):
+    def test_new_strings_cover_all_locales(self):
         for name in ('en.json', 'ru.json', 'de.json', 'es.json', 'fr.json',
                      'pl.json', 'pt-br.json'):
             data = self._load(name)
-            for key in ('Способности',
-                        'Классовые способности в HUD без сфер: обычный '
-                        'спринт, 2 ресета, ремонт запрещён, срезы +10 сек '
-                        'и Ctrl-драг +20 сек с DQ на 3-м нарушении.'):
+            for key in NEW_I18N_KEYS:
                 with self.subTest(locale=name, key=key):
                     self.assertIn(key, data)
+                    self.assertIsInstance(data[key], str)
                     self.assertTrue(data[key].strip())
 
-    def test_static_html_preset_strings_have_en_translations(self):
+    def test_static_config_heading_has_en_translation(self):
         en = self._load('en.json')
         html = read_index()
-        for match in re.finditer(
-                r'<span class="ev-preset-title">([^<]+)</span>', html):
-            title = match.group(1).strip()
-            self.assertIn(title, en)
-        for match in re.finditer(
-                r'<span class="ev-preset-desc">([^<]+)</span>', html):
-            desc = match.group(1).strip()
-            self.assertIn(desc, en)
+        for text in ('Конфиги заезда', 'Название конфига',
+                     'Сохранить текущий конфиг'):
+            self.assertIn(text, html)
+            self.assertIn(text, en)
 
 
 if __name__ == '__main__':

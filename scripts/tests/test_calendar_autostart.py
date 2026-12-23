@@ -138,6 +138,9 @@ class CalendarAutoStartApiTests(unittest.TestCase):
     def _create(self, **payload):
         payload.setdefault('title', 'Event')
         payload.setdefault('starts_at', int(time.time()) + 3600)
+        if (payload.get('kind', 'race') == 'race'
+                and 'config_id' not in payload and 'preset_id' not in payload):
+            payload['config_id'] = 'builtin:sprint'
         return self.client.post('/api/p0/calendar', json=payload)
 
     def _audit(self, action=None):

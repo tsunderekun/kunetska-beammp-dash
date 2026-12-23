@@ -99,27 +99,30 @@ class I18nCoverageTests(unittest.TestCase):
 
 
 class PresetDescriptionTests(unittest.TestCase):
-    def test_preset_descriptions_match_fields(self):
+    def test_old_ready_preset_descriptions_are_gone(self):
         html = read(INDEX_HTML)
-        drag = re.search(
-            r'<span class="ev-preset-desc">(Драг на 1/4 мили:[^<]+)</span>', html)
-        self.assertIsNotNone(drag)
-        self.assertIn('срезы +10 сек', drag.group(1))
-        self.assertNotIn('срезы и Ctrl-драг', drag.group(1))
-        hardcore = re.search(
-            r'<span class="ev-preset-desc">(Строгий заезд[^<]+)</span>', html)
-        self.assertIsNotNone(hardcore)
-        self.assertIn('без сфер', hardcore.group(1))
-        self.assertIn('отсчёт 5 сек', hardcore.group(1))
-        custom = re.search(
-            r'<span class="ev-preset-desc">(Свои параметры:[^<]+)</span>', html)
-        self.assertIsNotNone(custom)
-        self.assertIn('зимние шины', custom.group(1))
-        abilities = re.search(
-            r'<span class="ev-preset-desc">(Классовые способности[^<]+)</span>',
-            html)
-        self.assertIsNotNone(abilities)
-        self.assertIn('без сфер', abilities.group(1))
+        self.assertNotIn('class="ev-preset-desc"', html)
+        self.assertNotIn('data-preset="', html)
+        self.assertNotIn('selectRacePreset', html)
+
+    def test_unified_config_ui_describes_rules_and_pool(self):
+        html = read(INDEX_HTML)
+        for fragment in (
+                'Конфиги заезда',
+                'Встроенные и свои конфиги: правила заезда и характеристики пула.',
+                'Текущие правила заезда. Кнопка «Сохранить текущий конфиг» '
+                'сохранит их вместе с характеристиками пула.',
+                'Формат и правила берутся из выбранного конфига. '
+                'Конфиг обязателен для заезда.',
+                'id="ev-free-mech-repair"', 'id="ev-auto-dnf-delay"'):
+            self.assertIn(fragment, html)
+        p0 = read(P0_JS)
+        for marker in (
+                'function p0PresetRuleChips(cfg)',
+                'function p0PresetPoolSummary(cfg)',
+                "'Мощность: {v}'", "'Бомж-фильтр: {v}'",
+                "'Классы: {n}'", "'Коробки: {n}'"):
+            self.assertIn(marker, p0)
 
 
 class ModalAndA11yTests(unittest.TestCase):

@@ -1,4 +1,6 @@
 """Shared runtime context for the P0 domain modules."""
+import os
+
 from flask import jsonify, request, session
 
 try:
@@ -44,6 +46,15 @@ class P0Runtime:
         self.restart_scheduler = restart_scheduler
         self.online_count = online_count
         self.calendar_tick = None
+        if events_state_path:
+            self.runtime_dir = os.path.dirname(os.path.abspath(events_state_path))
+        else:
+            self.runtime_dir = os.path.join(
+                beammp_dir, 'Resources', 'Server', 'KunetskaEvents', 'runtime')
+
+    def runtime_path(self, name):
+        """Absolute path to a file in the KunetskaEvents runtime directory."""
+        return os.path.join(self.runtime_dir, name)
 
     def notify(self, event, data):
         try:

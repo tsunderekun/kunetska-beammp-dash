@@ -132,13 +132,15 @@ class CalendarKindsApiTests(unittest.TestCase):
         payload.setdefault('starts_at', int(time.time()) + 3600)
         return self.client.post('/api/p0/calendar', json=payload)
 
-    def test_create_race_with_format_and_with_preset(self):
-        response = self._create(format='sprint')
-        self.assertEqual(201, response.status_code)
+    def test_create_race_with_config_and_with_preset(self):
+        response = self._create(config_id='builtin:sprint')
+        self.assertEqual(201, response.status_code, response.json)
         event = response.json['event']
         self.assertEqual('race', event['kind'])
         self.assertEqual('', event['description'])
         self.assertEqual('sprint', event['format'])
+        self.assertEqual('builtin:sprint', event['config_id'])
+        self.assertEqual('Спринт', event['config_name'])
         self.assertIsNone(event['preset_id'])
         self.assertEqual('pending', event['status'])
 
@@ -147,11 +149,20 @@ class CalendarKindsApiTests(unittest.TestCase):
         self.assertEqual(201, preset.status_code)
         preset_id = preset.json['preset']['id']
         response = self._create(title='Preset race', preset_id=preset_id)
-        self.assertEqual(201, response.status_code)
+        self.assertEqual(201, response.status_code, response.json)
         event = response.json['event']
         self.assertEqual('race', event['kind'])
         self.assertEqual('rally', event['format'])
+        self.assertEqual(str(preset_id), event['config_id'])
+        self.assertEqual('Rally preset', event['config_name'])
         self.assertEqual(preset_id, event['preset_id'])
+
+        builtin_drag = self._create(title='Builtin drag', config_id='builtin:drag')
+        self.assertEqual(201, builtin_drag.status_code, builtin_drag.json)
+        self.assertEqual('drag', builtin_drag.json['event']['format'])
+        self.assertEqual('builtin:drag', builtin_drag.json['event']['config_id'])
+        self.assertEqual('Драг', builtin_drag.json['event']['config_name'])
+        self.assertIsNone(builtin_drag.json['event']['preset_id'])
 
     def test_create_free_roam_and_custom_ignore_preset_and_format(self):
         response = self._create(title='Roam', kind='free_roam',
@@ -180,7 +191,7 @@ class CalendarKindsApiTests(unittest.TestCase):
 
     def test_create_accepts_iso_datetime(self):
         # The browser sends datetime-local values as ISO strings via toISOString().
-        response = self._create(title='ISO event', format='sprint',
+        response = self._create(title='ISO event', config_id='builtin:sprint',
                                 starts_at='2026-12-18T11:35:00.000Z')
         self.assertEqual(201, response.status_code, response.json)
         event = response.json['event']
@@ -202,8 +213,9 @@ class CalendarKindsApiTests(unittest.TestCase):
         exact = self._create(kind='custom', description='x' * 500)
         self.assertEqual(201, exact.status_code)
 
-        race_without_format = self._create()
-        self.assertEqual(400, race_without_format.status_code)
+        race_without_config = self._create()
+        self.assertEqual(400, race_without_config.status_code)
+        self.assertIn('config_id', race_without_config.json['error'])
 
         missing_preset = self._create(preset_id=12345)
         self.assertEqual(400, missing_preset.status_code)
@@ -250,7 +262,7 @@ class CalendarKindsApiTests(unittest.TestCase):
         self.assertIn('calendar.run', actions)
 
     def test_manual_run_race_still_uses_lock(self):
-        response = self._create(format='sprint')
+        response = self._create(config_id='builtin:sprint')
         event_id = response.json['event']['id']
         response = self._create(kind='custom')
         custom_id = response.json['event']['id']
@@ -268,7 +280,7 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_tick_starts_due_non_race_during_active_race_and_marks_race_missed(self):
         self._set_phase('racing')
         now = int(time.time())
-        race = self._create(title='Race', format='sprint', starts_at=now - 30).json['event']
+        race = self._create(title='Race', config_id='builtin:sprint', starts_at=now - 30).json['event']
         roam = self._create(title='Roam', kind='free_roam', starts_at=now - 20).json['event']
         custom = self._create(title='Custom', kind='custom', starts_at=now - 10).json['event']
 
@@ -286,7 +298,7 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_tick_starts_race_and_non_race_when_idle(self):
         self._set_phase('idle')
         now = int(time.time())
-        race = self._create(title='Race', format='sprint', starts_at=now - 30).json['event']
+        race = self._create(title='Race', config_id='builtin:sprint', starts_at=now - 30).json['event']
         roam = self._create(title='Roam', kind='free_roam', starts_at=now - 20).json['event']
 
         self.app.extensions['p0_calendar_tick'](now)
@@ -310,7 +322,7 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_create_with_ends_at_iso_and_timestamp_for_all_kinds(self):
         now = int(time.time())
         cases = [
-            ('race', {'format': 'sprint', 'starts_at': now + 100, 'ends_at': now + 3600}),
+            ('race', {'config_id': 'builtin:sprint', 'starts_at': now + 100, 'ends_at': now + 3600}),
             ('free_roam', {'kind': 'free_roam', 'starts_at': '2026-12-18T11:00:00.000Z',
                            'ends_at': '2026-12-18T12:30:00.000Z'}),
             ('custom', {'kind': 'custom', 'starts_at': now + 100, 'ends_at': now + 7200}),
@@ -364,7 +376,7 @@ class CalendarKindsApiTests(unittest.TestCase):
         for kind in ('custom', 'free_roam', 'race'):
             payload = {'title': kind, 'kind': kind}
             if kind == 'race':
-                payload['format'] = 'sprint'
+                payload['config_id'] = 'builtin:sprint'
             event = self._create(**payload).json['event']
             run = self.client.post('/api/p0/calendar/%d/run' % event['id'])
             self.assertEqual(200, run.status_code, run.json)
@@ -382,7 +394,7 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_manual_rerun_started_race_until_ends_at(self):
         self._set_phase('idle')
         now = int(time.time())
-        event = self._create(title='Race', format='sprint',
+        event = self._create(title='Race', config_id='builtin:sprint',
                              starts_at=now - 10, ends_at=now + 3600).json['event']
         first = self.client.post('/api/p0/calendar/%d/run' % event['id'])
         self.assertEqual(200, first.status_code, first.json)
@@ -406,7 +418,7 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_manual_run_started_race_past_ends_at_ends_event(self):
         self._set_phase('idle')
         now = int(time.time())
-        event = self._create(title='Race', format='sprint',
+        event = self._create(title='Race', config_id='builtin:sprint',
                              starts_at=now - 200, ends_at=now - 100).json['event']
         first = self.client.post('/api/p0/calendar/%d/run' % event['id'])
         self.assertEqual(200, first.status_code, first.json)
@@ -426,12 +438,12 @@ class CalendarKindsApiTests(unittest.TestCase):
 
     def test_manual_run_cancelled_and_ended_race_rejected(self):
         self._set_phase('idle')
-        event = self._create(title='Race', format='sprint').json['event']
+        event = self._create(title='Race', config_id='builtin:sprint').json['event']
         self.assertEqual(200, self.client.post('/api/p0/calendar/%d/cancel' % event['id']).status_code)
         cancelled = self.client.post('/api/p0/calendar/%d/run' % event['id'])
         self.assertEqual(409, cancelled.status_code)
 
-        finished = self._create(title='Race 2', format='sprint').json['event']
+        finished = self._create(title='Race 2', config_id='builtin:sprint').json['event']
         self.assertEqual(200, self.client.post('/api/p0/calendar/%d/run' % finished['id']).status_code)
         self.assertEqual(200, self.client.post('/api/p0/calendar/%d/finish' % finished['id']).status_code)
         ended = self.client.post('/api/p0/calendar/%d/run' % finished['id'])
@@ -450,11 +462,11 @@ class CalendarKindsApiTests(unittest.TestCase):
         now = int(time.time())
         expire_roam = self._create(title='Expire roam', kind='free_roam',
                                    starts_at=now - 100, ends_at=now - 10).json['event']
-        expire_race = self._create(title='Expire race', format='sprint',
+        expire_race = self._create(title='Expire race', config_id='builtin:sprint',
                                    starts_at=now - 100, ends_at=now - 10).json['event']
         alive_roam = self._create(title='Alive roam', kind='free_roam',
                                   starts_at=now - 100, ends_at=now + 100).json['event']
-        alive_race = self._create(title='Alive race', format='sprint',
+        alive_race = self._create(title='Alive race', config_id='builtin:sprint',
                                   starts_at=now - 100, ends_at=now + 100).json['event']
         future_pending = self._create(title='Future', kind='custom',
                                       starts_at=now + 500, ends_at=now + 900).json['event']

@@ -9279,12 +9279,14 @@ end
 M.ke_use_boost = ke_use_boost
 
 -- ================= PLAYER-PROPOSED RACE =================
--- Protocol: client -> ke_propose_race|format (or empty for random),
--- ke_vote_race|1 / ke_vote_race|0.
--- Inbound ke_race_proposal: "show|proposer|seconds|yes|no|format" or "hide"/"0".
--- The six-field show payload is required; shorter or invalid payloads are hidden.
+-- Protocol: client -> ke_proposal_configs_req (empty),
+-- ke_propose_race|<config_id or random>, ke_vote_race|1 / ke_vote_race|0.
+-- Inbound ke_proposal_configs: records "~", fields "|":
+--   id|name|name_en|format|builtin(1/0)|summary|summary_en
+-- Inbound ke_race_proposal (11 fields) or "hide"/"0":
+--   show|proposer|seconds|yes|no|format|config_id|name|name_en|summary|summary_en
+-- Shorter show payloads are rejected and hidden.
 M._PROPOSAL_FORMATS = {
-    random = true,
     sprint = true,
     derby = true,
     rally = true,
@@ -9292,18 +9294,77 @@ M._PROPOSAL_FORMATS = {
     heat_final = true,
     drag = true,
 }
+M._PROPOSAL_MAX_CONFIGS = 100
 
-M._normalizeProposalFormat = function(raw)
-    local key = tostring(raw or ""):lower()
-    key = key:gsub("^%s+", ""):gsub("%s+$", "")
-    key = key:gsub("[^%w_]", "")
-    if key == "" or key == "auto" or key == "random" then return "random" end
-    if key == "heat" or key == "heatfinal" then key = "heat_final" end
-    if M._PROPOSAL_FORMATS[key] then return key end
-    return nil
+M._splitProposalFields = function(line)
+    local out = {}
+    local text = tostring(line or "")
+    local start = 1
+    while true do
+        local pos = text:find("|", start, true)
+        if not pos then
+            out[#out + 1] = text:sub(start)
+            break
+        end
+        out[#out + 1] = text:sub(start, pos - 1)
+        start = pos + 1
+    end
+    return out
 end
 
-M._emitRaceProposal = function(show, proposer, seconds, yes, no, format)
+M._emitProposalConfigs = function(configs)
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaProposalConfigs", { configs = configs or {} })
+        end
+    end)
+end
+
+function M.onProposalConfigs(raw)
+    local text = tostring(raw or "")
+    local configs = {}
+    local ok = pcall(function()
+        if text == "" then return end
+        local start = 1
+        while true do
+            local pos = text:find("~", start, true)
+            local record = pos and text:sub(start, pos - 1) or text:sub(start)
+            if pos == nil then
+                -- Last record without a trailing separator.
+                if record == "" then break end
+            end
+            if record ~= "" and #configs < M._PROPOSAL_MAX_CONFIGS then
+                local fields = M._splitProposalFields(record)
+                local id = tostring(fields[1] or ""):sub(1, 80)
+                if id ~= "" then
+                    local format = tostring(fields[4] or ""):lower()
+                    format = format:gsub("[^%w_]", ""):sub(1, 40)
+                    configs[#configs + 1] = {
+                        id = id,
+                        name = tostring(fields[2] or ""):sub(1, 80),
+                        nameEn = tostring(fields[3] or ""):sub(1, 80),
+                        format = format,
+                        builtin = tostring(fields[5] or "") == "1",
+                        summary = tostring(fields[6] or ""):sub(1, 240),
+                        summaryEn = tostring(fields[7] or ""):sub(1, 240),
+                    }
+                end
+            end
+            if pos == nil or #configs >= M._PROPOSAL_MAX_CONFIGS then break end
+            start = pos + 1
+        end
+    end)
+    if not ok then configs = {} end
+    if M._emitProposalConfigs then M._emitProposalConfigs(configs) end
+end
+
+function M.requestProposalConfigs()
+    if TriggerServerEvent then TriggerServerEvent("ke_proposal_configs_req", "") end
+    return true
+end
+
+function M._emitRaceProposal(show, proposer, seconds, yes, no, format,
+    configId, configName, configNameEn, summary, summaryEn)
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceProposal", {
@@ -9312,7 +9373,12 @@ M._emitRaceProposal = function(show, proposer, seconds, yes, no, format)
                 seconds = tonumber(seconds) or 0,
                 yes = tonumber(yes) or 0,
                 no = tonumber(no) or 0,
-                format = M._normalizeProposalFormat(format) or "random",
+                format = M._PROPOSAL_FORMATS[format or ""] and format or "",
+                configId = tostring(configId or ""),
+                configName = tostring(configName or ""),
+                configNameEn = tostring(configNameEn or ""),
+                summary = tostring(summary or ""),
+                summaryEn = tostring(summaryEn or ""),
             })
         end
     end)
@@ -9320,39 +9386,50 @@ end
 
 function M.onRaceProposal(raw)
     local text = tostring(raw or "")
-    local show, proposer, seconds, yes, no, format = false, "", 0, 0, 0, "random"
+    local show, proposer, seconds, yes, no, format = false, "", 0, 0, 0, ""
+    local configId, configName, configNameEn, summary, summaryEn = "", "", "", "", ""
     local ok = pcall(function()
-        local parts = {}
-        for token in (text .. "|"):gmatch("([^|]*)|") do
-            parts[#parts + 1] = token
-        end
-        if (parts[1] or "") == "show" and #parts >= 6 then
-            local parsedFormat = M._normalizeProposalFormat(parts[6])
-            if parsedFormat then
+        local parts = M._splitProposalFields(text)
+        if (parts[1] or "") == "show" and #parts >= 11 then
+            local parsedFormat = tostring(parts[6] or ""):lower()
+            if M._PROPOSAL_FORMATS[parsedFormat] then
                 show = true
                 proposer = tostring(parts[2] or "")
                 seconds = tonumber(parts[3]) or 0
                 yes = tonumber(parts[4]) or 0
                 no = tonumber(parts[5]) or 0
                 format = parsedFormat
+                configId = tostring(parts[7] or "")
+                configName = tostring(parts[8] or "")
+                configNameEn = tostring(parts[9] or "")
+                summary = tostring(parts[10] or "")
+                summaryEn = tostring(parts[11] or "")
             end
         end
     end)
-    if not ok then show = false end
+    if not ok then
+        show, proposer, seconds, yes, no, format = false, "", 0, 0, 0, ""
+        configId, configName, configNameEn, summary, summaryEn = "", "", "", "", ""
+    end
     if M._emitRaceProposal then
-        M._emitRaceProposal(show, proposer, seconds, yes, no, format)
+        M._emitRaceProposal(show, proposer, seconds, yes, no, format,
+            configId, configName, configNameEn, summary, summaryEn)
     end
 end
 
-function M.proposeRace(format)
-    local key
-    if format == nil or format == "" then
-        key = "random"
+function M.proposeRace(configId)
+    local id
+    if configId == nil or configId == "" then
+        id = "random"
+    elseif type(configId) == "string" then
+        id = configId:gsub("^%s+", ""):gsub("%s+$", "")
+        if id == "" then id = "random" end
     else
-        key = M._normalizeProposalFormat(format)
-        if not key then return false end
+        return false
     end
-    if TriggerServerEvent then TriggerServerEvent("ke_propose_race", key) end
+    if #id > 80 then return false end
+    if not id:match("^[%w_:%.%-]+$") then return false end
+    if TriggerServerEvent then TriggerServerEvent("ke_propose_race", id) end
     return true
 end
 
@@ -9365,8 +9442,13 @@ function M.voteRace(vote)
 end
 
 -- Global bridges for engineLua. modScript owns no-op stubs for early clicks.
-function ke_propose_race(format)
-    return M.proposeRace(format)
+function ke_proposal_configs_request()
+    return M.requestProposalConfigs()
+end
+M.ke_proposal_configs_request = ke_proposal_configs_request
+
+function ke_propose_race(configId)
+    return M.proposeRace(configId)
 end
 M.ke_propose_race = ke_propose_race
 
@@ -10527,6 +10609,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_roulette", M.ke_roulette)
         addSafeHandler("ke_balance", M.ke_balance)
         addSafeHandler("ke_race_proposal", M.onRaceProposal)
+        addSafeHandler("ke_proposal_configs", M.onProposalConfigs)
         addSafeHandler("ke_map_options", M.onMapOptions)
         addSafeHandler("ke_map_proposal", M.onMapVote)
         addSafeHandler("ke_ability_roster", M.onAbilityRoster)
@@ -10576,6 +10659,7 @@ M.ke_music_seed = onMusicSeed
 M.ke_night_track = onNightTrack
 M.ke_dynasty_track = M.onDynastyTrack
 M.ke_race_proposal = M.onRaceProposal
+M.ke_proposal_configs = M.onProposalConfigs
 M.ke_map_options = M.onMapOptions
 M.ke_map_proposal = M.onMapVote
 M.ke_ability_roster = M.onAbilityRoster
