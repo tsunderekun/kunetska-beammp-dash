@@ -2612,17 +2612,10 @@ def apply_race_preset_config(config):
         }
         current.update({key: value for key, value in config.items()
                         if key not in blocked})
-    # A race config carries only rules and pool characteristics.  Every
-    # available vehicle is enabled, then the class/transmission/power
-    # filters in the pool builder narrow it down to matching configurations.
-    current['enabled_vanilla'] = [
-        car['model'] for car in _dep.ROULETTE_VANILLA_CARS
-        if isinstance(car, dict) and car.get('model')
-    ]
-    current['enabled_mods'] = [
-        vehicle['id'] for vehicle in (vehicles or [])
-        if isinstance(vehicle, dict) and vehicle.get('id')
-    ]
+    # A race config carries only rules and pool characteristics.  The specific
+    # vehicle selection (enabled_vanilla/enabled_mods) is a global pool setting:
+    # applying a config keeps the operator's checked cars and only applies the
+    # class/transmission/power/beater filters on top of that selected pool.
     return _call_events_route_for_preset(api_events_pool, current)
 
 

@@ -711,7 +711,7 @@ class RaceConfigsApiTests(unittest.TestCase):
         self.assertTrue(created[0]['daemon'])
 
 
-class ApplyAllVehiclesTests(unittest.TestCase):
+class ApplyPreservesPoolSelectionTests(unittest.TestCase):
     def setUp(self):
         from dashboard import app as dashboard
         self.dashboard = dashboard
@@ -759,7 +759,14 @@ class ApplyAllVehiclesTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_apply_sets_all_available_vehicles_and_keeps_characteristics(self):
+    def test_apply_keeps_selected_vehicles_and_applies_characteristics(self):
+        selected_vanilla = ['pickup', 'autobello']
+        selected_mods = ['ModPack.zip::modcar']
+        base = self.dashboard._build_events_pool_config(self.mod_vehicles)[0]
+        base['enabled_vanilla'] = selected_vanilla
+        base['enabled_mods'] = selected_mods
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump(base, handle)
         config = {
             'race_format': 'rally', 'vehicle_classes': ['passenger', 'offroad'],
             'transmissions': ['manual', 'automatic'],
@@ -769,9 +776,10 @@ class ApplyAllVehiclesTests(unittest.TestCase):
         result, status = self.dashboard.apply_race_preset_config(config)
         self.assertEqual(200, status, result)
         captured = self.captured[-1]
-        expected_vanilla = [car['model'] for car in self.dashboard.ROULETTE_VANILLA_CARS]
-        self.assertEqual(expected_vanilla, captured['enabled_vanilla'])
-        self.assertEqual(['ModPack.zip::modcar'], captured['enabled_mods'])
+        self.assertEqual(selected_vanilla, captured['enabled_vanilla'])
+        self.assertEqual(selected_mods, captured['enabled_mods'])
+        self.assertEqual(selected_vanilla, result['config']['enabled_vanilla'])
+        self.assertEqual(selected_mods, result['config']['enabled_mods'])
         self.assertEqual(['passenger', 'offroad'], captured['vehicle_classes'])
         self.assertEqual(['manual', 'automatic'], captured['transmissions'])
         self.assertEqual(100, captured['min_power_hp'])
@@ -784,8 +792,10 @@ class ApplyAllVehiclesTests(unittest.TestCase):
         result, status = self.dashboard.apply_race_preset_config(derby)
         self.assertEqual(200, status, result)
         captured = self.captured[-1]
-        self.assertEqual(expected_vanilla, captured['enabled_vanilla'])
-        self.assertEqual(['ModPack.zip::modcar'], captured['enabled_mods'])
+        self.assertEqual(selected_vanilla, captured['enabled_vanilla'])
+        self.assertEqual(selected_mods, captured['enabled_mods'])
+        self.assertEqual(selected_vanilla, result['config']['enabled_vanilla'])
+        self.assertEqual(selected_mods, result['config']['enabled_mods'])
         self.assertIs(True, captured['bomzh_filter'])
         self.assertEqual(['passenger', 'pickup_van', 'truck', 'offroad', 'other'],
                          captured['vehicle_classes'])
