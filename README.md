@@ -108,17 +108,26 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 
 ```text
 ├── dashboard/
-│   ├── app.py                       # Flask backend
-│   ├── p0_backend.py                # SQLite, history, backups, RBAC
+│   ├── app.py                       # Flask entry point, shared routes and background threads
+│   ├── panel_api.py, server_control.py, mods_api.py, events_api.py,
+│   │   track_api.py, map_vote.py    # domain API modules
+│   ├── race_configs.py, race_proposal.py  # unified race configs and proposal watcher
+│   ├── p0_backend.py                # compatibility facade over p0_*.py
+│   ├── p0_*.py                      # SQLite/RBAC/audit, history, analytics, backups, modules,
+│   │                                # calendar, presets, crash, mods, admin, scheduler, runtime
+│   ├── audio_module.py, audio_store.py, notify.py, proxy.py, moderation.py,
+│   │   game_admins.py, metrics.py, prometheus.py, mod_versions.py, track_library.py
+│   ├── vanilla_power_ps.json, vanilla_transmission.json, vendor/
 │   ├── requirements.txt
-│   ├── static/                      # tokens, themes, p0.js, placeholders, previews
+│   ├── static/                      # tokens, themes, JS modules, i18n, previews/placeholders
 │   └── templates/                   # dashboard and PAM login
-├── deploy/                          # installers and a systemd unit example
-├── docs/                            # documentation and screenshots
+├── deploy/                          # installers, systemd example, Docker
+├── docs/                            # docs, contracts, releases, screenshots
 ├── plugins/
-│   ├── server/KunetskaEvents/       # server mod
-│   └── client/KunetskaEvents/       # client mod, HUD, sounds
-├── scripts/                         # UI audit, LuaJIT limit check
+│   ├── server/KunetskaEvents/       # main.lua, modules.json
+│   └── client/KunetskaEvents/       # Lua client, HUD app, sounds, input maps
+├── scripts/                         # LuaJIT check, asset builders, UI audit, tests, pack builders
+├── .github/workflows/checks.yml     # CI checks
 ├── AGENTS.md                        # working memory for agents
 └── README.md
 ```

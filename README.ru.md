@@ -108,17 +108,26 @@ sudo systemctl restart beammp
 
 ```text
 ├── dashboard/
-│   ├── app.py                       # Flask backend
-│   ├── p0_backend.py                # SQLite, история, бэкапы, RBAC
+│   ├── app.py                       # точка входа Flask, общие маршруты и фоновые потоки
+│   ├── panel_api.py, server_control.py, mods_api.py, events_api.py,
+│   │   track_api.py, map_vote.py    # доменные API-модули
+│   ├── race_configs.py, race_proposal.py  # единые конфиги заезда и watcher предложений
+│   ├── p0_backend.py                # фасад совместимости над p0_*.py
+│   ├── p0_*.py                      # SQLite/RBAC/аудит, история, аналитика, бэкапы, модули,
+│   │                                # календарь, пресеты, crash, моды, админ, планировщик, runtime
+│   ├── audio_module.py, audio_store.py, notify.py, proxy.py, moderation.py,
+│   │   game_admins.py, metrics.py, prometheus.py, mod_versions.py, track_library.py
+│   ├── vanilla_power_ps.json, vanilla_transmission.json, vendor/
 │   ├── requirements.txt
-│   ├── static/                      # токены, темы, p0.js, плейсхолдеры, превью
+│   ├── static/                      # токены, темы, JS-модули, i18n, превью/плейсхолдеры
 │   └── templates/                   # панель и PAM-логин
-├── deploy/                          # установщики и пример systemd-юнита
-├── docs/                            # документация и скриншоты
+├── deploy/                          # установщики, пример systemd-юнита, Docker
+├── docs/                            # документация, контракты, релизы, скриншоты
 ├── plugins/
-│   ├── server/KunetskaEvents/       # серверный мод
-│   └── client/KunetskaEvents/       # клиентский мод, HUD, звуки
-├── scripts/                         # UI-аудит, проверка лимитов LuaJIT
+│   ├── server/KunetskaEvents/       # main.lua, modules.json
+│   └── client/KunetskaEvents/       # Lua-клиент, HUD, звуки, input maps
+├── scripts/                         # проверка LuaJIT, сборка ассетов, UI-аудит, тесты, паки
+├── .github/workflows/checks.yml     # CI-проверки
 ├── AGENTS.md                        # рабочая память для агентов
 └── README.md
 ```
