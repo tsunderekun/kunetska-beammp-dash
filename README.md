@@ -16,6 +16,8 @@ The dashboard is built for a local network and locked behind login: Linux PAM ac
 
 The current version is `v1.6.0`: unified race configs (built-in and user configs with rules and pool characteristics), config snapshots in the calendar, and race proposals that choose a config in the HUD. What changed and how to update: [docs/en/releases/v1.6.0.md](docs/en/releases/v1.6.0.md).
 
+Post-release reliability and design fixes are on `main`: rally, sprint, heat_final, ring and drag validate their route before the countdown and fall back to a library track or retry the picker; the start countdown is a global setting that configs never overwrite; checkpoints use a 120 m route-progress window with a swept plane check and diagnostics; derby and duel edge cases are fixed; and the dashboard and HUD received the design-audit polish (navigation, roles, modals, compact/phase hierarchy, isolated timers, ready-check and vote progress, accessible pickers).
+
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
 ![Server status](docs/screenshots/status.png)
@@ -23,8 +25,8 @@ English documentation is canonical. The Russian docs are the original source; ot
 ## What is inside
 
 - Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, telemetry, statistics and Prometheus `/metrics`. Ten themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern and BeamNG Legacy), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
-- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, unified race configs (rules and pool characteristics), calendar snapshots, config-based race proposals, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync.
-- Client mod: HUD leaderboard, ring lap timer and best lap, HUD opacity and ability-bar position, race music, boost charges, race voting, sounds and markers.
+- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, unified race configs (rules and pool characteristics), calendar snapshots, config-based race proposals, pre-countdown route validation with library fallback, swept checkpoint detection, global start countdown, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync.
+- Client mod: HUD leaderboard with a two-line race header and compact mode, isolated ring/elapsed timers, ready-check and vote progress, ability/boost timers, filterable result and track pickers, `/ke` settings groups, HUD opacity/scale and ability-bar position, race music, boost charges, race voting, duels, sounds and markers.
 
 The race music library is an optional panel module (`dashboard/audio_module.py` and `dashboard/static/js/audio.js`). It is enabled by default; set `KUNETSKA_AUDIO=0` or omit `audio_module.py` and the rest of the panel keeps working with `/api/audio/*` returning 404.
 
