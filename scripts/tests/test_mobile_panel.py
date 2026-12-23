@@ -165,7 +165,7 @@ class QuickNavStyleTests(unittest.TestCase):
         self.assertRegex(self.mobile, r'\.mobile-quicknav-btn\s*\{[^}]*touch-action:\s*manipulation')
         self.assertIn('.mobile-quicknav-btn.active {', self.mobile)
         self.assertIn('border-top-color: var(--accent);', self.mobile)
-        self.assertIn('.mobile-quicknav-btn[aria-current] { color: #ffffff; }', self.mobile)
+        self.assertIn('.mobile-quicknav-btn[aria-current] { color: var(--text-on-color); }', self.mobile)
 
 
 class QuickNavScriptTests(unittest.TestCase):

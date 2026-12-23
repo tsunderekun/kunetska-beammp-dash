@@ -25,6 +25,27 @@
     let evFilterSaveTimer = null;
     let evPlayersRenderedSig = '';
     let evParticipantsRenderedSig = '';
+    // Countdown is a global settings.txt value, not part of race configs.
+    // Keep a draft across in-flight saves and external config refreshes.
+    let evCountdownLastServer = null;
+    let evCountdownDraftSent = null;
+    let eventsStatusConfigSig = '';
+    const EVENTS_CONFIG_SIG_KEYS = [
+      'enabled_mods', 'enabled_vanilla', 'vehicle_classes', 'transmissions',
+      'min_power_hp', 'max_power_hp', 'repair_mode', 'race_format', 'reset_limit',
+      'powerup_mode', 'powerups_enabled', 'sabotage_target', 'bomzh_filter',
+      'balance_enabled', 'dnf_broken', 'free_mech_repair', 'auto_dnf_delay',
+      'checkpoints_enabled', 'ready_check_enabled', 'collision_mode', 'collision_both',
+      'cut_mode', 'cut_penalty_sec', 'cut_limit', 'drag_mode', 'drag_penalty_sec',
+      'drag_limit', 'ring_laps', 'countdown_sec', 'finish_timeout_sec', 'finish_radius',
+      'language', 'winter_tires_mode', 'winter_maps', 'tracks_mode', 'tracks_max',
+      'tracks_dedupe'
+    ];
+
+    function eventsConfigSignature(cfg) {
+      if (!cfg || typeof cfg !== 'object') return '';
+      return JSON.stringify(EVENTS_CONFIG_SIG_KEYS.map(key => [key, cfg[key] === undefined ? null : cfg[key]]));
+    }
 
     function setEventsActionsEnabled(enabled) {
       evControlState.poolLoaded = !!enabled;
@@ -333,7 +354,22 @@
       setChecked('ev-ready-check', !!d.ready_check_enabled);
       setValue('ev-collision-mode', d.collision_mode || 'off');
       setChecked('ev-collision-both', d.collision_both !== false);
-      setValue('ev-countdown-sec', d.countdown_sec || 10);
+      // Never reset the global countdown when a partial preset config omits it.
+      const countdownEl = document.getElementById('ev-countdown-sec');
+      if (countdownEl && d.countdown_sec !== undefined && d.countdown_sec !== null) {
+        const nextCountdown = String(d.countdown_sec || 10);
+        const sent = evCountdownDraftSent;
+        if (sent !== null) evCountdownDraftSent = null;
+        const hasDraft = evCountdownLastServer !== null
+          && countdownEl.value !== evCountdownLastServer
+          && !(sent !== null && countdownEl.value === sent);
+        if (!hasDraft) {
+          if (countdownEl.value !== nextCountdown) countdownEl.value = nextCountdown;
+          evCountdownLastServer = nextCountdown;
+        } else if (countdownEl.value === nextCountdown) {
+          evCountdownLastServer = nextCountdown;
+        }
+      }
       setValue('ev-finish-timeout', d.finish_timeout_sec || 45);
       setValue('ev-finish-radius', d.finish_radius || 15);
       setValue('ev-language', d.language === 'ru' ? 'ru' : 'en');
@@ -388,6 +424,76 @@
       fetchEventsPool();
     }
     window.applyRacePresetFormConfig = applyRacePresetFormConfig;
+
+    // Keep the form in step with a config applied outside this tab (proposal
+    // watcher or calendar). Never replace what the user is editing right now.
+    function applyExternalEventsConfig(cfg) {
+      if (!cfg || typeof cfg !== 'object') return;
+      const active = document.activeElement;
+      let preserve = null;
+      if (active && active.id && active.closest && active.closest('#pane-events')
+          && (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA')) {
+        preserve = {
+          id: active.id,
+          value: active.value,
+          checked: active.checked,
+          start: active.selectionStart,
+          end: active.selectionEnd
+        };
+      }
+      applyEventsPoolControls(cfg);
+      if (Array.isArray(cfg.vehicle_classes)) {
+        const classes = new Set(cfg.vehicle_classes.map(String));
+        document.querySelectorAll('.ev-class-chk').forEach(chk => {
+          const on = classes.has(String(chk.getAttribute('data-class')));
+          chk.checked = on;
+          const chip = chk.closest('.ev-class-chip');
+          if (chip) chip.classList.toggle('is-on', on);
+        });
+      }
+      if (Array.isArray(cfg.transmissions)) {
+        const transmissions = new Set(cfg.transmissions.map(String));
+        document.querySelectorAll('.ev-trans-chk').forEach(chk => {
+          const on = transmissions.has(String(chk.getAttribute('data-transmission')));
+          chk.checked = on;
+          const chip = chk.closest('.ev-class-chip');
+          if (chip) chip.classList.toggle('is-on', on);
+        });
+      }
+      if (Array.isArray(cfg.enabled_mods)) {
+        const enabled = new Set(cfg.enabled_mods.map(String));
+        if (Array.isArray(evPoolData.mods)) {
+          evPoolData.mods.forEach(m => { m.enabled = enabled.has(String(m.id)); });
+        }
+        document.querySelectorAll('.ev-mod-chk').forEach(chk => {
+          chk.checked = enabled.has(String(chk.getAttribute('data-id')));
+        });
+      }
+      if (Array.isArray(cfg.enabled_vanilla)) {
+        const enabled = new Set(cfg.enabled_vanilla.map(String));
+        if (Array.isArray(evPoolData.vanilla)) {
+          evPoolData.vanilla.forEach(v => { v.enabled = enabled.has(String(v.model)); });
+        }
+        document.querySelectorAll('.ev-van-chk').forEach(chk => {
+          chk.checked = enabled.has(String(chk.getAttribute('data-model')));
+        });
+      }
+      applyPoolClassFilter();
+      updatePoolCounter();
+      if (preserve) {
+        const el = document.getElementById(preserve.id);
+        if (el) {
+          if (el.type === 'checkbox' || el.type === 'radio') el.checked = preserve.checked;
+          else el.value = preserve.value;
+          try {
+            if (typeof preserve.start === 'number' && el.type !== 'checkbox'
+                && typeof el.setSelectionRange === 'function') {
+              el.setSelectionRange(preserve.start, preserve.end);
+            }
+          } catch (e) { /* some input types do not support selection ranges */ }
+        }
+      }
+    }
 
     function renderPoolDataWarnings(d) {
       const el = document.getElementById('ev-data-warning');
@@ -1200,6 +1306,8 @@
           return null;
         }
 
+        const countdownEl = document.getElementById('ev-countdown-sec');
+        if (countdownEl) evCountdownDraftSent = String(countdownEl.value);
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -1215,6 +1323,7 @@
           evPoolData.vehicle_classes = d.config.vehicle_classes || evPoolData.vehicle_classes;
           evPoolData.transmissions = d.config.transmissions || evPoolData.transmissions;
           applyEventsPoolControls(d.config);
+          eventsStatusConfigSig = eventsConfigSignature(d.config);
         }
         if (languageSeq !== evLanguageSeq) {
           // A newer language choice landed while this save was in flight.
@@ -1524,6 +1633,16 @@
         const d = await api('/api/events/status');
         const st = d.state || {};
         const phase = st.phase || 'idle';
+
+        const statusCfg = d.config && typeof d.config === 'object' ? d.config : null;
+        if (statusCfg) {
+          const cfgSig = eventsConfigSignature(statusCfg);
+          if (cfgSig && cfgSig !== eventsStatusConfigSig
+              && evSaveInFlight <= 0 && !evSaveQueued && !evFilterSaveTimer) {
+            eventsStatusConfigSig = cfgSig;
+            applyExternalEventsConfig(statusCfg);
+          }
+        }
 
         evControlState.online = !!d.online;
         evControlState.poolCount = Number(d.pool_count) || 0;

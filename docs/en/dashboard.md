@@ -28,7 +28,7 @@ A separate “Load” card draws CPU, RAM and player sparklines for the last 30 
 
 ## Quick actions
 
-Clicking a player name in Online, history, moderation or the leaderboard opens a card: BeamMP ID, races/wins/podiums, best time, ban/mute/whitelist and quick actions. The card caches profile requests while it is open.
+Clicking a player name in Online, history, moderation or the leaderboard opens a card: BeamMP ID, races/wins/podiums, best time, ban/mute/whitelist and quick actions. The card caches profile requests while it is open. Kick, mute and ban ask for a reason and duration in the panel's modal input (the duration is validated before sending), while unmute/unban and whitelist actions use the same confirmation dialog; the card does not use native `prompt()` or `confirm()`.
 
 Power restart, map change with restart and config save use a 30-second countdown: chat warning, Cancel button, and a second restart is blocked. Cancel stops the restart only; files already written for the map/config stay for the next start.
 
@@ -74,6 +74,8 @@ A config row shows its name, type, one line of pool facts and up to five key chi
 
 The track library is collapsed by default and shows counters in its summary. Inside are the mode (`library` "From library" or `generate` "Random"), the per-format limit (10/25/50/75/100, per surface for rally), and collapsible format groups with `active/limit` counters (rally has "Gravel" and "Asphalt" subgroups). Favourites and manual tracks stay pinned inside groups; limit-hidden tracks remain in the database and return when the limit is raised. Duplicate merging is always enabled. While the Events tab is open and visible the list refreshes quietly every 4 seconds without overlapping requests or toasts, and only when data changes. Track row actions are compact icons: favourite star, Play and delete with confirmation.
 
+The same card does not change the global start countdown (`countdown_sec`): it belongs to `settings.txt` and the pool, not to a race config. Built-in and user configs leave it alone, and the "Start countdown (sec)" field saves directly through the pool. When a config is applied outside this tab (a HUD proposal or the calendar), the panel notices the changed `config` in `/api/events/status` and refreshes the form and pool fields without dropping focus or unfinished input.
+
 A config stores rules and pool characteristics (classes, power, transmissions, beater filter); specific models are not saved and the pool is built from all available vehicles. The "Derby" format is chosen in the race format list; there is no separate derby launch mode. Manual finish and start controls are gone: before the start the panel checks online players and the pool, while the server picks a random finish on a straight road and the shared random start itself. A separate button stops the race. The "1×1 duels" block notes that challenges start from the HUD "Duel" button or `/duel Nick` → `/accept`.
 
 The event calendar lives in its own "Calendar" tab. Desktop keeps two columns: the form on the left and the list on the right. At ≤1000px the "Upcoming" list comes first and the creation form opens from the "Schedule event" button. You can schedule a race by config (built-in or user), free roam, or a custom event with a description, start time, optional end time and announcement. A race event is created only from a config and stores a snapshot of its rules and pool, so later config edits or deletion do not change the scheduled run. Under the config selector a read-only "Format · Config: …" line and chips show that config's rules and pool; the format no longer looks like a grey disabled select. Form errors appear next to the field and move focus there.
@@ -94,7 +96,7 @@ The full description of modes, formats, rules and spheres is in [events.md](even
 
 ## Modules and plugins
 
-The "Modules & plugins" tab shows the `KunetskaEvents` registry (dependencies, versions, state and restart policy) and module presets; below that, admin-only, is the `Resources/Server` server plugins card with upload, enable, edit and delete. There is no separate "Server plugins" tab. `powerups`, `history`, `time` and `hud` can be disabled; `race` and `admin` remain on.
+The "Modules & plugins" tab shows the `KunetskaEvents` registry (dependencies, versions, state and restart policy) and module presets; below that, admin-only, is the `Resources/Server` server plugins card with upload, enable, edit and delete. There is no separate "Server plugins" tab. `powerups`, `history`, `time` and `hud` can be disabled; `race` and `admin` remain on. The registry table no longer repeats a health column: normal enabled modules show one state badge, warnings (`Waiting for restart`, `Degraded`, etc.) appear next to it, and "Always enabled" is not duplicated in the actions column. The bulk-selection strip appears only for admins and after a module is selected, and a registry load error offers Retry instead of an endless loading row.
 
 A toggle writes `modules.json` and `modules.runtime`. `powerups`, `time` and `hud` apply after a BeamMP restart and client reconnect; `history` applies immediately: ingest stops, History endpoints return 409, data and offset are kept. The flag contract is in [contracts/modules-runtime.md](../contracts/modules-runtime.md).
 
@@ -102,7 +104,7 @@ When `time` is off, the time card is unavailable and POST `/api/time` returns 40
 
 ## History and seasons
 
-The "History and seasons" tab shows recent races: format, winner, participants, time and stop reason. The same tab has the season table, player profiles with best times, and incidents in one card with "Feed" and "Table" modes.
+The "History and seasons" tab shows recent races: format, winner, participants, time and stop reason. The same tab has the season table, player profiles with best times, and incidents in one card with "Feed" and "Table" modes. Compact jump links at the top ("Analytics", "Standings", "Race history", "Players", "Incidents") move straight to the needed block without scrolling the whole sheet.
 
 The panel flags implausible results: a short finish, a time far below the track and format median, or many cuts or resets. The badge is a hint, not proof, and does not disqualify anyone. Thresholds are constants in `dashboard/p0_history.py`; for an even sample, the median is the average of the two middle values.
 
@@ -114,7 +116,7 @@ History is read from SQLite. Incidents come from the server NDJSON log, so conta
 
 ## System and access
 
-The "System and access" tab is split into three groups: "State", "Releases and files", "Access". The first has failures, backups and restart/backup schedules. The second has bundle versions, snapshot/rollback and a shared table of client mods with integrity; the mod table and the audit trail scroll inside their cards with a sticky header instead of stretching the whole tab. The third has `admin` / `operator` / `viewer` roles and audit.
+The "System and access" tab is split into three groups: "State", "Releases and files", "Access". Jump links at the top ("Interface", "State", "Releases and files", "Access") move to the matching group. The first has failures, backups and restart/backup schedules. The second has bundle versions, snapshot/rollback and a shared table of client mods with integrity; the mod table and the audit trail scroll inside their cards with a sticky header instead of stretching the whole tab. The third has `admin` / `operator` / `viewer` roles and audit. The two role editors are labelled explicitly: the "PAM and RBAC" table changes system account roles and shared overrides, while "Local panel accounts" creates and manages local accounts; PAM users are listed there for reference only.
 
 Under Access → Game permissions, a dashboard admin can enter a BeamMP ID or select an online player. The list is stored in `Resources/Server/KunetskaEvents/admins.txt`, one ID per line; changes apply without restarting the server. An empty list leaves the command cooldown in place instead of denying commands.
 
@@ -162,7 +164,7 @@ No audio ships with the repository. The night and dynasty effects work without a
 
 ## Telemetry and statistics
 
-The Telemetry tab shows session statistics and nominations: mileage, top speed and crash count, plus a crash kill-feed. In game `/stats` returns the same data.
+The Telemetry tab shows session statistics and nominations: mileage, top speed and crash count, plus a crash kill-feed. In game `/stats` returns the same data. Empty states explain that data appears after the first laps and crashes; nomination cards use normal theme tokens without emoji or inline colours.
 
 ## Mobile version
 

@@ -123,7 +123,7 @@
       const close = document.createElement('button');
       close.type = 'button';
       close.className = 'toast-close';
-      close.setAttribute('aria-label', 'Закрыть уведомление');
+      close.setAttribute('aria-label', window.ki18n ? window.ki18n.t('Закрыть уведомление') : 'Закрыть уведомление');
       close.textContent = '×';
       t.appendChild(close);
 
@@ -182,6 +182,16 @@
         });
       }
       return Promise.resolve(confirm(message));
+    }
+
+    // One pluralisation helper for simple counted nouns (mods, players, ...).
+    // The caller passes translated forms keyed by Intl.PluralRules categories.
+    function pluralForm(count, forms) {
+      var n = Math.abs(Number(count) || 0);
+      var lang = document.documentElement.lang || 'en';
+      var category = 'other';
+      try { category = new Intl.PluralRules(lang).select(n); } catch (e) {}
+      return forms[category] || forms.other || forms.many || forms.one || '';
     }
 
     // Shared API helper: checks res.ok, parses JSON safely, throws on {error}.

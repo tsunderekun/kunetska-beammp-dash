@@ -1478,15 +1478,15 @@
     body.innerHTML = users.map(function (row) {
       var isSelf = row.user === state.user;
       return '<tr>' +
-        '<td>' + p0Esc(row.user) + (isSelf ? ' <span class="p0-dim">(вы)</span>' : '') + '</td>' +
+        '<td>' + p0Esc(row.user) + (isSelf ? ' <span class="p0-dim">' + p0Esc(p0T('(вы)')) + '</span>' : '') + '</td>' +
         '<td><select class="input-field p0-role-select" data-p0-role-user="' + p0Esc(row.user) + '"' +
-          (admin ? '' : ' disabled title="Изменять роли может только admin"') + '>' +
+          (admin ? '' : ' disabled title="' + p0Esc(p0T('Изменять роли может только admin')) + '"') + '>' +
           p0RenderRoleOptions(row.role) +
         '</select></td>' +
         '<td class="p0-actions">' +
           '<button type="button" class="btn btn-sm" data-p0-action="save-role" data-user="' + p0Esc(row.user) + '"' +
-          (admin ? '' : ' disabled title="Изменять роли может только admin"') +
-          '>Сохранить</button>' +
+          (admin ? '' : ' disabled title="' + p0Esc(p0T('Изменять роли может только admin')) + '"') +
+          '>' + p0Esc(p0T('Сохранить')) + '</button>' +
         '</td>' +
         '</tr>';
     }).join('');
@@ -1619,11 +1619,11 @@
       var interval = '—';
       if (task.seconds !== null && task.seconds > 0) {
         interval = task.seconds % 60 === 0
-          ? 'каждые ' + p0Esc(task.seconds / 60) + ' мин'
-          : 'каждые ' + p0Esc(task.seconds) + ' сек';
+          ? p0Esc(p0PresetT('каждые {v} мин', { v: task.seconds / 60 }))
+          : p0Esc(p0PresetT('каждые {v} сек', { v: task.seconds }));
       }
       var next = task.nextRun ? p0Date(task.nextRun) : '—';
-      var actionLabel = task.action === 'restart' ? 'Перезапуск' : task.action === 'backup' ? 'Бэкап' : (task.action || '—');
+      var actionLabel = task.action === 'restart' ? p0T('Перезапуск') : task.action === 'backup' ? p0T('Бэкап') : (task.action || '—');
       var taskLabel = task.name || actionLabel;
       return '<tr>' +
         '<td class="p0-mono">' + p0Esc(task.id) + '</td>' +
@@ -1631,7 +1631,7 @@
           (task.name ? ' <span class="p0-dim">(' + p0Esc(actionLabel) + ')</span>' : '') + '</td>' +
         '<td>' + interval + '</td>' +
         '<td class="p0-mono">' + p0Esc(next) + '</td>' +
-        '<td>' + (task.enabled ? 'Активно' : 'Выключено') + '</td>' +
+        '<td>' + p0Esc(p0T(task.enabled ? 'Активно' : 'Выключено')) + '</td>' +
         '<td class="p0-actions">' +
           '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="delete-schedule" data-id="' + id + '"' +
             (canDelete ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + (canDelete ? p0Esc(p0T('Удалить')) : 'Удаление доступно ролям operator и admin') + '">' + P0_ICON_TRASH + '</button>' +
@@ -1654,9 +1654,9 @@
     state.modules = modules;
     var admin = state.roleKnown && state.role === 'admin';
     var bulk = $('p0-modules-bulk');
-    if (bulk) bulk.hidden = !admin;
+    if (bulk) bulk.hidden = !admin || !modules.some(function (module) { return module.optional === true; });
     if (!modules.length) {
-      body.innerHTML = p0EmptyRow(8, 'Список модулей недоступен.');
+      body.innerHTML = p0EmptyRow(7, p0T('Список модулей недоступен.'));
       return;
     }
     body.innerHTML = modules.map(function (module) {
@@ -1668,24 +1668,33 @@
         return modules.some(function (candidate) { return candidate.id === id && candidate.enabled; });
       });
       if (dependents.length) requires += ' · используют: ' + dependents.join(', ');
-      var health = String(module.health || (module.enabled ? 'enabled' : 'disabled'));
-      var healthState = health;
-      var stateLabel = module.optional === false ? 'Всегда включён' : (module.enabled ? 'Включён' : 'Выключен');
-      health = ({ enabled: 'Работает', disabled: 'Выключен', pending_restart: 'Ждёт перезапуска', degraded: 'Нарушена работа', version_mismatch: 'Несовпадение версий', manifest_error: 'Ошибка манифеста', recovery_required: 'Требуется восстановление' })[health] || health;
+      var healthKey = String(module.health || (module.enabled ? 'enabled' : 'disabled'));
+      var healthLabel = p0T(({ enabled: 'Работает', disabled: 'Выключен', pending_restart: 'Ждёт перезапуска', degraded: 'Нарушена работа', version_mismatch: 'Несовпадение версий', manifest_error: 'Ошибка манифеста', recovery_required: 'Требуется восстановление' })[healthKey] || healthKey);
+      var alwaysOn = module.optional === false;
+      var stateLabel = alwaysOn ? 'Всегда включён' : (module.enabled ? 'Включён' : 'Выключен');
+      var healthExtra = (healthKey !== 'enabled' && healthKey !== 'disabled')
+        ? ' <span class="p0-module-health" data-health="' + p0Esc(healthKey) + '">' + p0Esc(healthLabel) + '</span>'
+        : '';
       var action = module.enabled ? 'disable' : 'enable';
       var canToggle = module.optional === true;
+      var actionCell;
+      if (canToggle) {
+        actionCell = admin
+          ? '<button type="button" class="btn btn-sm" data-p0-action="module-toggle" data-id="' + p0Esc(module.id) + '" data-action="' + action + '">' + p0Esc(p0T(module.enabled ? 'Выключить' : 'Включить')) + '</button>'
+          : '<span class="p0-dim">' + p0Esc(p0T('Только чтение')) + '</span>';
+      } else if (alwaysOn) {
+        actionCell = '<span class="p0-dim" aria-hidden="true">—</span>';
+      } else {
+        actionCell = '<span class="p0-dim">' + p0Esc(p0T('Нет переключателя')) + '</span>';
+      }
       return '<tr>' +
-        '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="Выбрать ' + p0Esc(module.name || module.id) + '">' : '') + '</td>' +
+        '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="' + p0Esc(p0T('Выбрать модули')) + ': ' + p0Esc(module.name || module.id) + '">' : '') + '</td>' +
         '<td><strong>' + p0Esc(({core: p0T('Ядро'), race: p0T('Заезды'), time: p0T('Время суток'), powerups: p0T('Бонусы и свободная езда'), hud: p0T('HUD и интерфейс клиента'), history: p0T('История и статистика'), admin: p0T('Управление и доступ')})[module.id] || module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
         '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
-        '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? 'в составе ' + (state.bundleVersion || module.version) : (module.version || '—')) + '</td>' +
-        '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + stateLabel + '</span></td>' +
-        '<td><span class="p0-module-health" data-health="' + p0Esc(healthState) + '">' + p0Esc(health) + '</span></td>' +
-        '<td class="p0-module-deps" title="' + p0Esc('Зависимости: ' + requires) + '">' + p0Esc(({dashboard_reload: 'Сразу в панели', server_restart: 'Перезапуск сервера', server_restart_and_client_reconnect: 'Перезапуск сервера и переподключение клиентов'})[module.restart_policy] || module.restart_policy || '—') + '</td>' +
-        '<td class="p0-actions">' + (canToggle ?
-          (admin ? '<button type="button" class="btn btn-sm" data-p0-action="module-toggle" data-id="' + p0Esc(module.id) + '" data-action="' + action + '">' + (module.enabled ? 'Выключить' : 'Включить') + '</button>' : '<span class="p0-dim">Только чтение</span>') :
-          '<span class="p0-dim">' + (module.optional === false ? 'Всегда включён' : 'Нет переключателя') + '</span>') +
-        '</td>' +
+        '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? p0T('в составе') + ' ' + (state.bundleVersion || module.version) : (module.version || '—')) + '</td>' +
+        '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + p0Esc(p0T(stateLabel)) + '</span>' + healthExtra + '</td>' +
+        '<td class="p0-module-deps" title="' + p0Esc(p0T('Зависимости:') + ' ' + requires) + '">' + p0Esc(({dashboard_reload: p0T('Сразу в панели'), server_restart: p0T('Перезапуск сервера'), server_restart_and_client_reconnect: p0T('Перезапуск сервера и переподключение клиентов')})[module.restart_policy] || module.restart_policy || '—') + '</td>' +
+        '<td class="p0-actions">' + actionCell + '</td>' +
         '</tr>';
     }).join('');
     p0UpdateModuleSelection();
@@ -1695,6 +1704,8 @@
     var selected = document.querySelectorAll('[data-module-select]:checked');
     var label = $('p0-modules-selected');
     if (label) label.textContent = p0T('Выбрано:') + ' ' + selected.length;
+    var bulk = $('p0-modules-bulk');
+    if (bulk) bulk.dataset.selected = selected.length ? '1' : '0';
     ['p0-modules-enable-selected', 'p0-modules-disable-selected'].forEach(function (id) {
       var button = $(id);
       if (button && button.dataset.busy !== '1') button.disabled = !selected.length || !state.roleKnown || state.role !== 'admin';
@@ -2838,7 +2849,6 @@
       balance_enabled: checked('ev-balance'),
       powerup_mode: value('ev-powerup-mode'),
       finish_timeout_sec: Number(value('ev-finish-timeout')),
-      countdown_sec: Number(value('ev-countdown-sec')),
       finish_radius: Number(value('ev-finish-radius')),
       random_start: true,
       bomzh_filter: checked('ev-bomzh-filter'),
@@ -2873,7 +2883,7 @@
         return p0LoadModulePresets();
       }).catch(function (err) {
         var body = $('p0-modules-body');
-        if (body) body.innerHTML = p0EmptyRow(8, 'Не удалось прочитать реестр модулей.');
+        if (body) body.innerHTML = '<tr class="p0-empty"><td colspan="7"><span>' + p0Esc(p0T('Не удалось прочитать реестр модулей.')) + '</span> <button type="button" class="btn btn-sm" data-p0-action="modules-retry">' + p0Esc(p0T('Повторить')) + '</button></td></tr>';
         p0Fail('p0-modules-note', err, 'Модули');
       });
     });
@@ -4072,52 +4082,82 @@
       });
     }
 
+    var minutesError = p0T('Укажите целое число минут от 0 до 52560000.');
+    function validMinutes(value) {
+      if (!/^\d+$/.test(String(value || '')) || Number(value) > 52560000) return minutesError;
+      return '';
+    }
+
     if (action === 'kick') {
-      var kickReason = window.prompt(p0T('Причина кика (необязательно):'), '');
-      if (kickReason === null) return;
-      payload.reason = kickReason;
-      p0Confirm({ title: 'Кикнуть игрока?', text: current.name + ' будет отключён от сервера.', okLabel: 'Кикнуть' }).then(function (ok) {
-        if (ok) send(payload);
+      p0Prompt({
+        title: p0T('Кикнуть игрока?'),
+        text: current.name + ' ' + p0T('будет отключён от сервера.'),
+        label: p0T('Причина кика (необязательно):'),
+        required: false,
+        okLabel: p0T('Кикнуть'),
+        tone: 'danger'
+      }).then(function (reason) {
+        if (reason === null) return;
+        payload.reason = String(reason || '');
+        return send(payload);
       });
       return;
     }
     if (action === 'mute') {
-      var minutes = window.prompt(p0T('Минуты мута (0 — навсегда):'), '60');
-      if (minutes === null) return;
-      if (!/^\d+$/.test(minutes.trim()) || Number(minutes) > 52560000) {
-        p0SetNote('p0-card-note', p0T('Укажите целое число минут от 0 до 52560000.'), 'error');
-        return;
-      }
-      var muteReason = window.prompt(p0T('Причина мута (необязательно):'), '');
-      if (muteReason === null) return;
-      payload.minutes = Number(minutes);
-      payload.reason = muteReason;
-      summary = 'Мут: ' + (Number(minutes) === 0 ? 'навсегда' : minutes + ' мин');
-    } else if (action === 'ban') {
-      var banMinutes = window.prompt(p0T('Срок бана в минутах (0 — навсегда):'), '1440');
-      if (banMinutes === null) return;
-      if (!/^\d+$/.test(banMinutes.trim()) || Number(banMinutes) > 52560000) {
-        p0SetNote('p0-card-note', p0T('Укажите целое число минут от 0 до 52560000.'), 'error');
-        return;
-      }
-      var banReason = window.prompt(p0T('Причина бана (необязательно):'), '');
-      if (banReason === null) return;
-      payload.minutes = Number(banMinutes);
-      payload.reason = banReason;
-      summary = 'Бан: ' + (Number(banMinutes) === 0 ? 'навсегда' : banMinutes + ' мин');
-    } else if (action === 'unmute' || action === 'unban') {
-      summary = action === 'unmute' ? 'Снять мут?' : 'Снять бан?';
+      p0Prompt({
+        title: p0T('Замутить игрока?'),
+        text: current.name,
+        label: p0T('Минуты мута (0 — навсегда):'),
+        value: '60',
+        inputMode: 'numeric',
+        extraLabel: p0T('Причина мута (необязательно):'),
+        okLabel: p0T('Замутить'),
+        tone: 'primary',
+        validate: validMinutes
+      }).then(function (values) {
+        if (!values) return;
+        payload.minutes = Number(values.value);
+        payload.reason = values.extra || '';
+        return send(payload);
+      });
+      return;
+    }
+    if (action === 'ban') {
+      p0Prompt({
+        title: p0T('Забанить игрока?'),
+        text: current.name,
+        label: p0T('Срок бана в минутах (0 — навсегда):'),
+        value: '1440',
+        inputMode: 'numeric',
+        extraLabel: p0T('Причина бана (необязательно):'),
+        okLabel: p0T('Забанить'),
+        tone: 'danger',
+        validate: validMinutes
+      }).then(function (values) {
+        if (!values) return;
+        payload.minutes = Number(values.value);
+        payload.reason = values.extra || '';
+        return send(payload);
+      });
+      return;
+    }
+    if (action === 'unmute' || action === 'unban') {
+      summary = action === 'unmute' ? p0T('Снять мут?') : p0T('Снять бан?');
     } else if (action === 'whitelist-add' || action === 'whitelist-remove') {
       payload.action = action === 'whitelist-add' ? 'add' : 'remove';
       path = '/api/moderation/whitelist';
-      summary = action === 'whitelist-add' ? 'Добавить в whitelist?' : 'Убрать из whitelist?';
+      summary = action === 'whitelist-add' ? p0T('Добавить в whitelist?') : p0T('Убрать из whitelist?');
     }
 
     var confirmText = summary +
-      (payload.reason ? ' · ' + p0T('Причина:') + ' ' + payload.reason : '') +
       (action === 'unban' && current.bans.length ? ' · ' + p0T('Записей:') + ' ' + current.bans.length : '') +
       (action === 'unmute' && current.mutes.length ? ' · ' + p0T('Записей:') + ' ' + current.mutes.length : '');
-    p0Confirm({ title: 'Подтверждение', text: confirmText, okLabel: 'Подтвердить' }).then(function (ok) {
+    p0Confirm({
+      title: p0T('Подтверждение'),
+      text: confirmText,
+      okLabel: p0T('Подтвердить'),
+      tone: action === 'whitelist-remove' ? 'danger' : 'primary'
+    }).then(function (ok) {
       if (ok) send(payload, path);
     });
   }
@@ -4221,12 +4261,16 @@
       var text = $('p0-prompt-text');
       var label = $('p0-prompt-label');
       var input = $('p0-prompt-input');
+      var extraWrap = $('p0-prompt-extra-wrap');
+      var extraLabel = $('p0-prompt-extra-label');
+      var extraInput = $('p0-prompt-extra');
       var error = $('p0-prompt-error');
       var ok = $('p0-prompt-ok');
       var cancel = $('p0-prompt-cancel');
       var tools = $('p0-prompt-password-tools');
       var reveal = $('p0-prompt-reveal');
       var isPassword = options.inputType === 'password';
+      var hasExtra = !!options.extraLabel;
       if (title) title.textContent = options.title || p0T('Ввод');
       if (text) {
         text.textContent = options.text || '';
@@ -4239,7 +4283,19 @@
         input.placeholder = options.placeholder || '';
         input.setAttribute('aria-label', options.label || p0T('Значение'));
         input.removeAttribute('aria-invalid');
+        if (options.inputMode) input.setAttribute('inputmode', options.inputMode);
+        else input.removeAttribute('inputmode');
         if (options.maxLength > 0) input.maxLength = options.maxLength; else input.removeAttribute('maxlength');
+      }
+      if (extraWrap) extraWrap.hidden = !hasExtra;
+      if (extraLabel) extraLabel.textContent = hasExtra ? options.extraLabel : '';
+      if (extraInput) {
+        extraInput.value = hasExtra && options.extraValue !== undefined && options.extraValue !== null
+          ? String(options.extraValue) : '';
+        extraInput.placeholder = hasExtra ? (options.extraPlaceholder || '') : '';
+        extraInput.setAttribute('aria-label', hasExtra ? options.extraLabel : '');
+        if (options.extraMaxLength > 0) extraInput.maxLength = options.extraMaxLength;
+        else extraInput.removeAttribute('maxlength');
       }
       if (error) { error.textContent = ''; error.hidden = true; }
       if (ok) {
@@ -4265,6 +4321,7 @@
   function p0ClosePrompt(result) {
     var modal = $('p0PromptModal');
     var input = $('p0-prompt-input');
+    var extraInput = $('p0-prompt-extra');
     var error = $('p0-prompt-error');
     if (result === true) {
       var value = input ? input.value : '';
@@ -4283,7 +4340,9 @@
         if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
         return;
       }
-      result = value;
+      result = options.extraLabel
+        ? { value: value, extra: extraInput ? String(extraInput.value || '').trim() : '' }
+        : value;
     } else {
       result = null;
     }
@@ -4292,6 +4351,7 @@
       input.type = 'text';
       input.removeAttribute('aria-invalid');
     }
+    if (extraInput) extraInput.removeAttribute('aria-invalid');
     p0RestoreBackground();
     var returnTo = promptReturnFocus;
     promptReturnFocus = null;
@@ -4517,7 +4577,16 @@
     var gameAdminsList = $('p0-game-admins-list');
     if (gameAdminsList) gameAdminsList.addEventListener('click', function (event) {
       var button = event.target.closest('[data-game-admin-id]');
-      if (button && window.confirm(p0T('Удалить BeamMP ID из списка?'))) p0ChangeGameAdmin(button.dataset.gameAdminId, button, true);
+      if (!button) return;
+      var gameAdminId = button.dataset.gameAdminId;
+      p0Confirm({
+        title: p0T('Удалить BeamMP ID из списка?'),
+        text: p0T('Удалить BeamMP ID из списка?'),
+        okLabel: p0T('Удалить'),
+        tone: 'danger'
+      }).then(function (ok) {
+        if (ok) p0ChangeGameAdmin(gameAdminId, button, true);
+      });
     });
     var gameAdminsOnline = $('p0-game-admins-add-online');
     if (gameAdminsOnline) gameAdminsOnline.addEventListener('click', function () {
@@ -4893,6 +4962,10 @@
       if (promptInput) promptInput.addEventListener('keydown', function (event) {
         if (event.key === 'Enter') { event.preventDefault(); p0ClosePrompt(true); }
       });
+      var promptExtra = $('p0-prompt-extra');
+      if (promptExtra) promptExtra.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); p0ClosePrompt(true); }
+      });
       if (promptReveal) promptReveal.addEventListener('click', function () {
         var input = $('p0-prompt-input');
         if (!input) return;
@@ -5012,6 +5085,8 @@
         p0DeleteSchedule(el.getAttribute('data-id'), el);
       } else if (action === 'mods-retry') {
         p0LoadMods();
+      } else if (action === 'modules-retry') {
+        p0LoadModules();
       } else if (action === 'presets-retry') {
         p0LoadRacePresets();
       } else if (action === 'calendar-retry') {
@@ -5181,12 +5256,26 @@
     return p0LoadRacePresets().then(p0LoadCalendar);
   }
 
+  function p0JumpTo(targetId) {
+    if (!targetId) return;
+    var target = document.getElementById(targetId);
+    if (!target) return;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    var focusable = target.hasAttribute('tabindex')
+      || /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(target.tagName || '');
+    if (focusable && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+
   function p0Init() {
     var userEl = $('p0-current-user');
     state.user = userEl ? (userEl.textContent || '').trim() : '';
     p0MobileLabels();
     p0BindEvents();
     p0CalendarKindChanged();
+    document.querySelectorAll('[data-p0-jump]').forEach(function (btn) {
+      btn.addEventListener('click', function () { p0JumpTo(btn.getAttribute('data-p0-jump')); });
+    });
     window.addEventListener('resize', p0CalendarApplyResponsive);
     $('mods-update-check').addEventListener('click', p0CheckModUpdates);
     p0UpdateBadgeState(modsUpdate.state);
@@ -5209,6 +5298,7 @@
     refreshRole: p0LoadRbac,
     checkModUpdates: p0CheckModUpdates,
     applyRoleGating: p0ApplyRoleGating,
+    jumpTo: p0JumpTo,
     t: p0T,
     esc: p0Esc,
     size: p0Size,

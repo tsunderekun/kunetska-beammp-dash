@@ -35,10 +35,11 @@
     if (p0().size) return p0().size(bytes);
     var n = Number(bytes);
     if (!isFinite(n) || n < 0) return '—';
-    if (n < 1024) return n + ' Б';
-    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' КБ';
-    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' МБ';
-    return (n / (1024 * 1024 * 1024)).toFixed(2) + ' ГБ';
+    var ru = (document.documentElement.lang || 'en') === 'ru';
+    if (n < 1024) return n + (ru ? ' Б' : ' B');
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + (ru ? ' КБ' : ' KB');
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + (ru ? ' МБ' : ' MB');
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + (ru ? ' ГБ' : ' GB');
   }
 
   function date(value) {

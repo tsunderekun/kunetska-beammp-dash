@@ -137,14 +137,32 @@ class RingHudVueTests(unittest.TestCase):
             ':aria-label="ringAriaLabel"',
             'class="kl-ring-lap"',
             "t(`КРУГ ${ringLap}/${ringTotal}`, `LAP ${ringLap}/${ringTotal}`)",
-            'class="kl-ring-time"',
-            'fmtLapTime(ringTimeValue)',
             'class="kl-ring-best"',
             "t('ЛУЧШИЙ КРУГ', 'BEST LAP')",
             "ringBestLap !== null ? fmtLapTime(ringBestLap) : '—'",
             "t('ФИНИШ', 'FINISH')",
+            'v-if="ringLastLap !== null" class="kl-ring-best kl-ring-last"',
+            "t('ПОСЛЕДНИЙ КРУГ', 'LAST LAP')",
+            'fmtLapTime(ringLastLap)',
         ):
             self.assertIn(marker, self.vue)
+
+    def test_lap_clock_is_isolated_from_root_rerender(self):
+        # The 10 Hz clock lives in a tiny child render function; the root
+        # template/script never reads the ticking value directly.
+        self.assertIn("class: 'kl-ring-time'", self.script)
+        self.assertIn('RingClock', self.vue)
+        self.assertIn('<RingClock :source="ringClockSource" />', self.vue)
+        self.assertIn('const ringClockSource = { time: ringTimeValue, fmt: fmtLapTime }',
+                      self.script)
+        self.assertNotIn('fmtLapTime(ringTimeValue)', self.vue)
+        # The aria-label is static: no running time, so it does not re-render
+        # the root HUD ten times a second.
+        start = self.script.index('const ringAriaLabel = computed(')
+        block = self.script[start:self.script.index('let ringTimer', start)]
+        self.assertNotIn('ringTimeValue', block)
+        self.assertIn('ringBestLap', block)
+        self.assertIn('ringLastLap', block)
 
     def test_panel_uses_hud_zoom_opacity_and_compact_styles(self):
         for marker in (
@@ -154,8 +172,11 @@ class RingHudVueTests(unittest.TestCase):
             '.kl-ring-lap',
             '.kl-ring-time',
             '.kl-ring-best',
+            '.kl-ring-last',
+            '.kl-ring-last-val',
             'var(--kl-hud-opacity, 1)',
             '.kl-compact .kl-ring {',
+            '.kl-compact .kl-ring-last',
             'tabular-nums',
         ):
             self.assertIn(marker, self.style)

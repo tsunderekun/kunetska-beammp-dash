@@ -150,7 +150,7 @@
   /* ------------------------------------------------------------------------
      Typography — exact scale requested for migration
      ------------------------------------------------------------------------ */
-  --rc-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+  --rc-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI",
     Roboto, Helvetica, Arial, sans-serif;
   --rc-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New",
     monospace;
@@ -204,6 +204,16 @@
   /* Layout */
   --rc-form-max: 1040px;
   --rc-safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Power-class chip palette (shared by every theme; ink uses --rc-text-inverse) */
+  --rc-power-unknown: #4b5563;
+  --rc-power-d: #4aa3df;
+  --rc-power-c: #d9a916;
+  --rc-power-b: #f2994a;
+  --rc-power-a: #eb5757;
+  --rc-power-s1: #bb6bd9;
+  --rc-power-s2: #2d9cdb;
+  --rc-power-x: #6fcf97;
 }
 
 

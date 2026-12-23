@@ -42,10 +42,14 @@ const formatLabel = computed(() => {
   const entry = FORMAT_LABELS[raceFormat.value]
   return entry ? t(entry[0], entry[1]) : ''
 })
+// Header title merges mode and format into one tag (derby format already
+// equals the derby mode); the phase sits next to it, so the header never reads
+// "RACE RACING".
+const headerTitle = computed(() => formatLabel.value || modeLabel.value)
 const phaseLabel = computed(() => {
   switch (phase.value) {
     case 'countdown': return t('СТАРТ', 'START')
-    case 'racing': return t('В ГОНКЕ', 'RACING')
+    case 'racing': return t('В ГОНКЕ', 'LIVE')
     case 'intermission': return t('ПАУЗА', 'PAUSE')
     case 'finished': return t('ФИНИШ', 'FINISH')
     case 'idle': return t('ОЖИДАНИЕ', 'WAITING')
@@ -150,7 +154,7 @@ function rowClass(p) {
 
   return { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, countdown,
     countdownVisible, resultVisible, raceFormat, trackName, isDerby, rowModeClass, modeLabel,
-    FORMAT_LABELS, formatLabel, phaseLabel, emptyLabel, proposeVisible, isCountdownGo,
+    FORMAT_LABELS, formatLabel, headerTitle, phaseLabel, emptyLabel, proposeVisible, isCountdownGo,
     dragCountdown, resultFooter, normalizePlayer, applyRaceFormat, applyRaceTrack, fmtTime, fmtDist, fmtScore,
     fmtPenalty, rowClass }
 }

@@ -63,6 +63,16 @@ function abilityTone(id) {
   return (id === 'nitro' || id === 'shield' || id === 'trampoline') ? 'buff' : 'attack'
 }
 
+// 0..1 share of the cooldown still remaining, used by the conic-gradient ring
+// that darkens only the outer arc while the icon stays visible.
+function abilityCoolPct(item) {
+  if (!item) return 0
+  const remaining = Math.max(0, toNumber(item.remaining, 0))
+  const cooldown = Math.max(0, toNumber(item.cooldown, 0))
+  if (remaining <= 0 || cooldown <= 0) return 0
+  return Math.max(0, Math.min(1, remaining / cooldown))
+}
+
 function abilityTitle(item) {
   if (!item) return ''
   const parts = []
@@ -151,6 +161,6 @@ function hideAbilitiesIfActive() {
 }
 
   return { ABILITY_INFO, abilityShow, abilityList, abilitiesVisible, abilityTimer, abilityInfo,
-    abilityName, abilityDesc, abilityTone, abilityTitle, clearAbilityTimer, hideAbilities,
+    abilityName, abilityDesc, abilityTone, abilityCoolPct, abilityTitle, clearAbilityTimer, hideAbilities,
     startAbilityTimer, applyAbilities, useAbility, hideAbilitiesIfActive }
 }

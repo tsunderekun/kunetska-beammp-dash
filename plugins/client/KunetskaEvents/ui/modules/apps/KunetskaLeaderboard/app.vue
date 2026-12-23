@@ -1,9 +1,10 @@
-<template>
+﻿<template>
   <div
     class="kl-root"
     :class="[
       `kl-mode-${mode}`,
       `kl-phase-${phase}`,
+      `kl-format-${raceFormat || 'none'}`,
       `kl-zoom-${hudPrefs.scale}`,
       { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen },
     ]"
@@ -12,11 +13,11 @@
     <header class="kl-header">
       <div class="kl-head-main">
         <div class="kl-head-left">
-          <span class="kl-mode">{{ modeLabel }}</span>
+          <span class="kl-mode">{{ headerTitle }}</span>
           <span class="kl-phase">{{ phaseLabel }}</span>
         </div>
         <div class="kl-head-right">
-          <span class="kl-elapsed">{{ fmtTime(elapsed) }}</span>
+          <ElapsedClock :source="elapsedSource" />
           <button
             v-if="resultReopenVisible"
             type="button"
@@ -32,21 +33,17 @@
             :aria-label="t('Настройки HUD', 'HUD settings')"
             :aria-expanded="settingsOpen"
             @click="toggleSettings"
-          >⚙</button>
+          ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zm7.6 4.7v-2.2l-2-.5a5.8 5.8 0 0 0-.7-1.6l1.1-1.8-1.6-1.6-1.8 1.1a5.8 5.8 0 0 0-1.6-.7l-.5-2H9.3l-.5 2a5.8 5.8 0 0 0-1.6.7L5.4 7 3.8 8.6 4.9 10.4a5.8 5.8 0 0 0-.7 1.6l-2 .5v2.2l2 .5c.2.6.4 1.1.7 1.6l-1.1 1.8 1.6 1.6 1.8-1.1c.5.3 1 .5 1.6.7l.5 2h2.2l.5-2c.6-.2 1.1-.4 1.6-.7l1.8 1.1 1.6-1.6-1.1-1.8c.3-.5.5-1 .7-1.6l2-.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
       <div
-        v-if="(!isCompact && ((formatLabel && formatLabel !== modeLabel) || trackName || fairnessLimit > 0 || fairnessViolationText)) || phase === 'racing'"
+        v-if="phase === 'racing' || (!isCompact && (trackName || fairnessLimit > 0 || fairnessViolationText))"
         class="kl-head-extra"
       >
         <div class="kl-chips">
           <span
-            v-if="formatLabel && formatLabel !== modeLabel"
-            class="kl-format"
-            :title="t(`Формат заезда: ${formatLabel}`, `Race format: ${formatLabel}`)"
-          >{{ formatLabel }}</span>
-          <span
             v-if="trackName"
+            v-show="!isCompact && phase !== 'racing' && phase !== 'countdown'"
             class="kl-track"
             :title="t(`Трасса: ${trackName}`, `Track: ${trackName}`)"
           >{{ trackName }}</span>
@@ -88,11 +85,15 @@
       <div class="kl-ring-main">
         <span class="kl-ring-lap">{{ t(`КРУГ ${ringLap}/${ringTotal}`, `LAP ${ringLap}/${ringTotal}`) }}</span>
         <span v-if="ringFinished" class="kl-ring-fin">{{ t('ФИНИШ', 'FINISH') }}</span>
-        <span class="kl-ring-time">{{ fmtLapTime(ringTimeValue) }}</span>
+        <RingClock :source="ringClockSource" />
       </div>
       <div class="kl-ring-best">
         <span>{{ t('ЛУЧШИЙ КРУГ', 'BEST LAP') }}</span>
         <span class="kl-ring-best-val">{{ ringBestLap !== null ? fmtLapTime(ringBestLap) : '—' }}</span>
+      </div>
+      <div v-if="ringLastLap !== null" class="kl-ring-best kl-ring-last" :class="{ 'kl-ring-last-best': ringLastLap === ringBestLap }">
+        <span>{{ t('ПОСЛЕДНИЙ КРУГ', 'LAST LAP') }}</span>
+        <span class="kl-ring-last-val">{{ fmtLapTime(ringLastLap) }}</span>
       </div>
     </div>
 
@@ -109,50 +110,6 @@
       >{{ fairnessNotice.text }}</div>
     </Transition>
 
-    <div v-if="hudPrefs.showLeaderboard && players.length" class="kl-table">
-      <div class="kl-row kl-head" :class="rowModeClass">
-        <span class="kl-cell kl-place">#</span>
-        <span class="kl-cell kl-name">{{ t('Пилот', 'Driver') }}</span>
-        <template v-if="isDerby">
-          <span class="kl-cell kl-score">{{ t('Очки', 'Score') }}</span>
-        </template>
-        <template v-else>
-          <span v-if="!isCompact" class="kl-cell kl-dist">{{ t('Дист.', 'Dist.') }}</span>
-          <span class="kl-cell kl-time">{{ t('Время', 'Time') }}</span>
-          <span v-if="!isCompact" class="kl-cell kl-pen">{{ t('Штр.', 'Pen.') }}</span>
-        </template>
-      </div>
-
-      <div
-        v-for="p in players"
-        :key="p.key"
-        class="kl-row kl-data"
-        :class="[rowModeClass, rowClass(p)]"
-      >
-        <span class="kl-cell kl-place">{{ p.disq ? '—' : p.place }}</span>
-        <span class="kl-cell kl-name" :title="p.name">
-          <span class="kl-name-text">{{ p.name || '—' }}</span>
-          <span v-if="p.finished" class="kl-flag kl-finish-mark">✓</span>
-          <span v-else-if="p.disq" class="kl-flag kl-disq-mark">✕</span>
-        </span>
-
-        <template v-if="isDerby">
-          <span class="kl-cell kl-score">{{ fmtScore(p.score) }}</span>
-          <span v-if="!isCompact" class="kl-detail">
-            {{ t('урон', 'damage') }} {{ fmtScore(p.damage) }} · {{ t('время', 'time') }} {{ fmtScore(p.timePoints) }} · {{ t('ремонт', 'repair') }} {{ fmtScore(p.repair) }}
-          </span>
-        </template>
-
-        <template v-else>
-          <span v-if="!isCompact" class="kl-cell kl-dist">{{ fmtDist(p.dist) }}</span>
-          <span class="kl-cell kl-time">{{ p.finished ? fmtTime(p.finishTime) : '—' }}</span>
-          <span v-if="!isCompact" class="kl-cell kl-pen" :class="{ 'kl-pen-active': p.penalty > 0 }">{{ fmtPenalty(p.penalty) }}</span>
-        </template>
-      </div>
-    </div>
-
-    <div v-else-if="hudPrefs.showLeaderboard" class="kl-empty">{{ emptyLabel }}</div>
-
     <div v-if="proposeVisible" class="kl-lobby-actions">
       <button
         type="button"
@@ -167,7 +124,7 @@
         :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen"
         :title="mapVoteOpen ? t('Голосование за карту уже идёт', 'A map vote is already running') : (proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Сменить карту голосованием', 'Vote to change the map'))"
         @click="openMapPicker"
-      >🗺 {{ t('Карта', 'Map') }}</button>
+      ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg> {{ t('Карта', 'Map') }}</button>
       <button
         type="button"
         class="kl-propose kl-propose-duel"
@@ -177,6 +134,51 @@
         @click="openDuelPicker"
       >{{ t('Дуэль', 'Duel') }}</button>
     </div>
+
+    <div v-if="hudPrefs.showLeaderboard && players.length" class="kl-table" role="table" :aria-label="t('Таблица лидеров', 'Leaderboard')">
+      <div class="kl-row kl-head" :class="rowModeClass" role="row">
+        <span class="kl-cell kl-place" role="columnheader">#</span>
+        <span class="kl-cell kl-name" role="columnheader">{{ t('Пилот', 'Driver') }}</span>
+        <template v-if="isDerby">
+          <span class="kl-cell kl-score" role="columnheader">{{ t('Очки', 'Score') }}</span>
+        </template>
+        <template v-else>
+          <span v-if="!isCompact" class="kl-cell kl-dist" role="columnheader">{{ t('Дист.', 'Dist.') }}</span>
+          <span class="kl-cell kl-time" role="columnheader">{{ t('Время', 'Time') }}</span>
+          <span v-if="!isCompact" class="kl-cell kl-pen" role="columnheader">{{ t('Штр.', 'Pen.') }}</span>
+        </template>
+      </div>
+
+      <div
+        v-for="p in players"
+        :key="p.key"
+        class="kl-row kl-data"
+        :class="[rowModeClass, rowClass(p)]"
+        role="row"
+      >
+        <span class="kl-cell kl-place" role="cell">{{ p.disq ? '—' : p.place }}</span>
+        <span class="kl-cell kl-name" :title="p.name" role="cell">
+          <span class="kl-name-text">{{ p.name || '—' }}</span>
+          <span v-if="p.finished" class="kl-flag kl-finish-mark">✓</span>
+          <span v-else-if="p.disq" class="kl-flag kl-disq-mark">✕</span>
+        </span>
+
+        <template v-if="isDerby">
+          <span class="kl-cell kl-score" role="cell">{{ fmtScore(p.score) }}</span>
+          <span v-if="!isCompact" class="kl-detail" role="cell">
+            {{ t('урон', 'damage') }} {{ fmtScore(p.damage) }} · {{ t('время', 'time') }} {{ fmtScore(p.timePoints) }} · {{ t('ремонт', 'repair') }} {{ fmtScore(p.repair) }}
+          </span>
+        </template>
+
+        <template v-else>
+          <span v-if="!isCompact" class="kl-cell kl-dist" role="cell">{{ fmtDist(p.dist) }}</span>
+          <span class="kl-cell kl-time" role="cell">{{ p.finished ? fmtTime(p.finishTime) : '—' }}</span>
+          <span v-if="!isCompact" class="kl-cell kl-pen" :class="{ 'kl-pen-active': p.penalty > 0 }" role="cell">{{ fmtPenalty(p.penalty) }}</span>
+        </template>
+      </div>
+    </div>
+
+    <div v-else-if="hudPrefs.showLeaderboard" class="kl-empty">{{ emptyLabel }}</div>
 
     <div v-if="isDerby && players.length && !isCompact" class="kl-footnote">
       {{ t('Очки = урон + время − ремонт', 'Score = damage + time − repair') }}
@@ -197,7 +199,7 @@
           :aria-label="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')"
           :aria-pressed="musicMuted"
           @click="toggleMusicMute"
-        >♪</button>
+        ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path v-if="!musicMuted" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path v-else d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
         <input
           class="kl-music-range"
           type="range"
@@ -222,7 +224,7 @@
       v-else-if="hudPrefs.showMusic && !isCompact && musicNoTracks"
       class="kl-music kl-music-empty"
       :title="t('Локальный плейлист не найден: добавь треки в art/sound/race', 'No local playlist: add tracks to art/sound/race')"
-    >{{ t('♪ нет треков', '♪ no tracks') }}</div>
+    >{{ t('нет треков', 'no tracks') }}</div>
   </div>
 
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
@@ -329,7 +331,7 @@
                 :title="t('Закрыть', 'Close')"
                 :aria-label="t('Закрыть результаты', 'Close results')"
                 @click="dismissResult"
-              >✕</button>
+              ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
             </div>
           </header>
           <div v-if="trackName" class="kr-track" :title="trackName">{{ trackName }}</div>
@@ -389,7 +391,7 @@
         <div class="kmz-reel">
           <span :key="`${mysteryRunId}-${mysteryLabel}`" class="kmz-value">{{ mysteryLabel }}</span>
         </div>
-        <div class="kmz-bar">
+        <div class="kmz-bar" role="progressbar" :aria-label="t('Таймер загадочной сферы', 'Mystery sphere timer')">
           <span
             :key="`bar-${mysteryRunId}`"
             class="kmz-bar-fill"
@@ -412,9 +414,9 @@
           @click="useBoost"
         >
           <span class="kb-label">{{ t('БУСТ', 'BOOST') }}</span>
-          <span class="kb-count">×{{ boostCharges }}</span>
+          <span class="kb-key" aria-hidden="true">T</span>
         </button>
-        <div class="kb-pips">
+        <div class="kb-pips" :aria-label="t(`Заряды буста: ${boostCharges} из ${boostMax}`, `Boost charges: ${boostCharges} of ${boostMax}`)">
           <span
             v-for="i in boostMax"
             :key="i"
@@ -422,10 +424,10 @@
             :class="{ 'kb-pip-on': i <= boostCharges }"
           ></span>
         </div>
-        <div class="kb-bar">
+        <div class="kb-bar" role="progressbar" :aria-label="t('Заряд буста', 'Boost charge')" :aria-valuenow="Math.round(boostBarPct * 100)">
           <span class="kb-bar-fill" :style="{ transform: 'scaleX(' + boostBarPct + ')' }"></span>
         </div>
-        <span class="kb-meta">{{ boostCharges }}/{{ boostMax }}<template v-if="boostLevel > 0"> · LV{{ boostLevel }}</template> · T</span>
+        <span v-if="boostLevel > 0" class="kb-meta">{{ t('уровень', 'level') }} {{ boostLevel }}</span>
       </div>
     </Transition>
   </Teleport>
@@ -448,6 +450,7 @@
           type="button"
           class="kl-ability"
           :class="[`kl-ability-${abilityTone(item.id)}`, { 'kl-ability-cooling': item.remaining > 0 }]"
+          :style="{ '--kl-cool': abilityCoolPct(item) }"
           :disabled="item.remaining > 0"
           :title="abilityTitle(item)"
           :aria-label="abilityTitle(item)"
@@ -518,6 +521,9 @@
             <span class="krp-secs">{{ proposalSeconds }}</span>
             <span class="krp-unit">{{ t('сек', 'sec') }}</span>
           </div>
+          <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="proposalBarPercent">
+            <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + proposalBarPct + ')' }"></span>
+          </div>
           <div class="krp-counts">
             <span class="krp-yes-count">{{ t('Да', 'Yes') }} {{ proposalYes }}</span>
             <span class="krp-no-count">{{ t('Нет', 'No') }} {{ proposalNo }}</span>
@@ -562,26 +568,32 @@
           <div v-if="proposalConfigsLoading" class="krm-loading" role="status">
             {{ t('Загрузка конфигов…', 'Loading configs…') }}
           </div>
-          <div class="krmf-list" role="listbox" :aria-label="t('Выбор конфига заезда', 'Race config selection')">
-            <button
-              v-for="(item, index) in proposalFormatOptions"
-              :key="item.key"
-              type="button"
-              class="krmf-option"
-              :class="{ 'krmf-option-active': item.key === proposalPickerSelection }"
-              role="option"
-              :aria-selected="item.key === proposalPickerSelection"
-              :tabindex="item.key === proposalPickerSelection ? 0 : -1"
-              @keydown="proposalPickerKeydown($event, index)"
-              @click="selectProposalConfig(item.key)"
-            >
-              <span class="krmf-option-name">{{ item.name }}</span>
-              <span class="krmf-option-desc">{{ item.desc }}</span>
-            </button>
-          </div>
-          <div v-if="proposalConfigsError" class="krm-empty" role="status">
+          <div v-else-if="proposalConfigsError" class="krm-empty" role="status">
             {{ t('Список конфигов не загрузился', 'Config list did not load') }}
+            <button type="button" class="krm-retry" @click="retryProposalConfigs">{{ t('Повторить', 'Retry') }}</button>
           </div>
+          <template v-else>
+            <div v-if="proposalFilterOptions.length > 2" class="krm-chips" role="group" :aria-label="t('Фильтр по формату', 'Filter by format')">
+              <button v-for="f in proposalFilterOptions" :key="f.key" type="button" class="krm-chip" :class="{ 'krm-chip-on': proposalFilter === f.key }" :aria-pressed="proposalFilter === f.key" @click="setProposalFilter(f.key)">{{ f.label }}</button>
+            </div>
+            <div class="krmf-list" role="listbox" :aria-label="t('Выбор конфига заезда', 'Race config selection')">
+              <button
+                v-for="(item, index) in proposalVisibleOptions"
+                :key="item.key"
+                type="button"
+                class="krmf-option"
+                :class="{ 'krmf-option-active': item.key === proposalPickerSelection }"
+                role="option"
+                :aria-selected="item.key === proposalPickerSelection"
+                :tabindex="item.key === proposalPickerSelection ? 0 : -1"
+                @keydown="proposalPickerKeydown($event, index)"
+                @click="selectProposalConfig(item.key)"
+              >
+                <span class="krmf-option-name">{{ item.name }}</span>
+                <span class="krmf-option-desc">{{ item.desc }}</span>
+              </button>
+            </div>
+          </template>
           <div class="krp-actions krmf-actions">
             <button
               type="button"
@@ -621,31 +633,35 @@
           <div v-if="mapOptionsLoading" class="krm-loading" role="status">
             {{ t('Загрузка карт…', 'Loading maps…') }}
           </div>
-          <div
-            v-else-if="mapOptions.length"
-            class="krm-list"
-            role="listbox"
-            :aria-label="t('Выбор карты', 'Map selection')"
-          >
-            <button
-              v-for="(item, index) in mapOptions"
-              :key="item.path"
-              type="button"
-              class="krm-option"
-              :class="{
-                'krm-option-active': item.path === mapPickerSelection,
-                'krm-option-current': item.path === mapCurrentPath,
-              }"
-              role="option"
-              :aria-selected="item.path === mapPickerSelection"
-              :tabindex="item.path === mapPickerSelection ? 0 : -1"
-              @keydown="mapPickerKeydown($event, index)"
-              @click="selectMapOption(item.path)"
-            >
-              <span class="krm-option-name">{{ item.name || item.path }}</span>
-              <span class="krm-option-meta">{{ mapOptionMeta(item) }}</span>
-            </button>
+          <div v-else-if="mapOptionsError" class="krm-empty" role="status">
+            {{ t('Список карт недоступен', 'Map list is unavailable') }}
+            <button type="button" class="krm-retry" @click="retryMapOptions">{{ t('Повторить', 'Retry') }}</button>
           </div>
+          <template v-else-if="mapOptions.length">
+            <div v-if="mapTypeOptions.length" class="krm-chips" role="group" :aria-label="t('Фильтр по типу карты', 'Filter by map type')">
+              <button v-for="f in mapTypeOptions" :key="f.key" type="button" class="krm-chip" :class="{ 'krm-chip-on': mapFilter === f.key }" :aria-pressed="mapFilter === f.key" @click="setMapFilter(f.key)">{{ f.label }}</button>
+            </div>
+            <div class="krm-list" role="listbox" :aria-label="t('Выбор карты', 'Map selection')">
+              <button
+                v-for="(item, index) in mapVisibleOptions"
+                :key="item.path"
+                type="button"
+                class="krm-option"
+                :class="{
+                  'krm-option-active': item.path === mapPickerSelection,
+                  'krm-option-current': item.path === mapCurrentPath,
+                }"
+                role="option"
+                :aria-selected="item.path === mapPickerSelection"
+                :tabindex="item.path === mapPickerSelection ? 0 : -1"
+                @keydown="mapPickerKeydown($event, index)"
+                @click="selectMapOption(item.path)"
+              >
+                <span class="krm-option-name">{{ item.name || item.path }}</span>
+                <span class="krm-option-meta">{{ mapOptionMeta(item) }}</span>
+              </button>
+            </div>
+          </template>
           <div v-else class="krm-empty">{{ t('Список карт недоступен', 'Map list is unavailable') }}</div>
           <div class="krp-actions krm-actions">
             <button
@@ -689,13 +705,16 @@
             <span class="krp-secs">{{ mapVoteSeconds }}</span>
             <span class="krp-unit">{{ t('сек', 'sec') }}</span>
           </div>
+          <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="mapVoteBarPercent">
+            <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + mapVoteBarPct + ')' }"></span>
+          </div>
           <div class="krp-counts krmv-counts">
             <span class="krp-yes-count">{{ t('Да', 'Yes') }} {{ mapVoteYes }}</span>
             <span class="krp-no-count">{{ t('Нет', 'No') }} {{ mapVoteNo }}</span>
             <span class="krmv-online">{{ t('Онлайн', 'Online') }} {{ mapVoteOnline }}</span>
           </div>
           <div class="krmv-rule">
-            {{ t(`Нужно 100%: ${mapVoteYes} из ${mapVoteOnline}`, `All players: ${mapVoteYes}/${mapVoteOnline}`) }}
+            {{ t(`Нужно 100% (согласие всех): ${mapVoteYes} из ${mapVoteOnline}`, `All players: ${mapVoteYes}/${mapVoteOnline} must agree`) }}
           </div>
           <div class="krp-actions">
             <button
@@ -742,6 +761,7 @@
           </div>
           <div v-else-if="duelPlayersError" class="krm-empty" role="status">
             {{ t('Не удалось получить список игроков', 'Could not load the player list') }}
+            <button type="button" class="krm-retry" @click="retryDuelPlayers">{{ t('Повторить', 'Retry') }}</button>
           </div>
           <div
             v-else-if="duelPlayers.length"
@@ -805,6 +825,9 @@
             <span class="krp-secs">{{ duelWaitSeconds }}</span>
             <span class="krp-unit">{{ t('сек', 'sec') }}</span>
           </div>
+          <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="Math.round(duelWaitPct * 100)">
+            <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + duelWaitPct + ')' }"></span>
+          </div>
           <div class="krp-actions">
             <button
               type="button"
@@ -839,6 +862,9 @@
             <span class="krp-secs">{{ duelInviteSeconds }}</span>
             <span class="krp-unit">{{ t('сек', 'sec') }}</span>
           </div>
+          <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="Math.round(duelInvitePct * 100)">
+            <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + duelInvitePct + ')' }"></span>
+          </div>
           <div class="krp-actions">
             <button
               type="button"
@@ -867,12 +893,20 @@
             <span class="krc-dot"></span>
             <span class="krc-title">{{ t('ГОТОВНОСТЬ К ЗАЕЗДУ', 'RACE READY CHECK') }}</span>
           </header>
+          <div class="krc-score">
+            <span class="krc-count-big">{{ readyCount }}/{{ readyTotal }}</span>
+            <span class="krc-count-label">{{ t('Готовы', 'Ready') }}</span>
+          </div>
+          <div class="krc-status" :class="{ 'krc-status-ok': readyReached }">
+            {{ readyReached ? t('Можно стартовать', 'Ready to start') : t('Нужно ещё ' + readyRemaining, 'Need ' + readyRemaining + ' more') }}
+          </div>
+          <div class="krc-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="readyBarPercent">
+            <span class="krc-bar-fill" :style="{ transform: 'scaleX(' + readyBarPct + ')' }"></span>
+          </div>
           <div class="krc-timer">
             <span class="krc-secs">{{ readySeconds }}</span>
             <span class="krc-unit">{{ t('сек', 'sec') }}</span>
           </div>
-          <div class="krc-count">{{ t('Готовы', 'Ready') }} <strong>{{ readyCount }}/{{ readyTotal }}</strong></div>
-          <div class="krc-bar"><span class="krc-bar-fill" :style="{ transform: 'scaleX(' + readyBarPct + ')' }"></span></div>
           <div class="krc-actions">
             <button
               type="button"
@@ -916,109 +950,50 @@
               :title="t('Закрыть', 'Close')"
               :aria-label="t('Закрыть настройки', 'Close settings')"
               @click="closeSettings"
-            >✕</button>
+            ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           </header>
 
-          <div v-for="row in toggleRows" :key="row.key" class="kst-row">
-            <span class="kst-label">{{ row.label }}</span>
-            <button
-              type="button"
-              class="kst-toggle"
-              :class="{ 'kst-toggle-on': hudPrefs[row.key] }"
-              :aria-pressed="hudPrefs[row.key]"
-              @click="setToggle(row.key)"
-            >{{ hudPrefs[row.key] ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
-          </div>
+          <template v-for="group in toggleGroups" :key="group.key">
+            <div class="kst-group-title">{{ group.title }}</div>
+            <div v-for="row in group.rows" :key="row.key" class="kst-row">
+              <span class="kst-label">{{ row.label }}</span>
+              <button type="button" class="kst-toggle" :class="{ 'kst-toggle-on': hudPrefs[row.key] }" :aria-pressed="hudPrefs[row.key]" @click="setToggle(row.key)">{{ hudPrefs[row.key] ? t('ВКЛ', 'ON') : t('ВЫКЛ', 'OFF') }}</button>
+            </div>
+          </template>
 
           <div class="kst-group">
-            <span class="kst-label">{{ t('Масштаб', 'Scale') }}</span>
+            <span class="kst-group-title">{{ t('Масштаб', 'Scale') }}</span>
             <div class="kst-seg">
-              <button
-                v-for="value in [100, 120]"
-                :key="value"
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': hudPrefs.scale === value }"
-                :aria-pressed="hudPrefs.scale === value"
-                @click="setScale(value)"
-              >{{ value }}%</button>
+              <button v-for="value in [100, 120]" :key="value" type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.scale === value }" :aria-pressed="hudPrefs.scale === value" @click="setScale(value)">{{ value }}%</button>
             </div>
           </div>
 
           <div class="kst-group">
-            <span class="kst-label">{{ t('Прозрачность', 'Opacity') }}</span>
+            <span class="kst-group-title">{{ t('Прозрачность', 'Opacity') }}</span>
             <div class="kst-slider">
-              <input
-                class="kst-range"
-                type="range"
-                min="85"
-                max="100"
-                step="5"
-                :value="opacityPercent"
-                :aria-label="t('Прозрачность панелей HUD', 'HUD panel opacity')"
-                :aria-valuetext="`${opacityPercent}%`"
-                @input="onOpacityInput"
-              />
+              <input class="kst-range" type="range" min="85" max="100" step="5" :value="opacityPercent" :aria-label="t('Прозрачность панелей HUD', 'HUD panel opacity')" :aria-valuetext="`${opacityPercent}%`" @input="onOpacityInput" />
               <span class="kst-slider-val">{{ opacityPercent }}%</span>
             </div>
+            <div class="kst-note">{{ t('Ниже 85% нельзя: текст должен читаться на светлом небе', 'Floor 85%: text must stay readable over a bright sky') }}</div>
           </div>
 
           <div class="kst-group">
-            <span class="kst-label">{{ t('Панель способностей', 'Abilities panel') }}</span>
-            <div
-              class="kst-seg"
-              role="group"
-              :aria-label="t('Положение панели способностей', 'Abilities panel position')"
-            >
-              <button
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'left' }"
-                :aria-pressed="hudPrefs.abilitiesPos === 'left'"
-                @click="setAbilitiesPos('left')"
-              >{{ t('Слева', 'Left') }}</button>
-              <button
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'center' }"
-                :aria-pressed="hudPrefs.abilitiesPos === 'center'"
-                @click="setAbilitiesPos('center')"
-              >{{ t('По центру', 'Center') }}</button>
-              <button
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'right' }"
-                :aria-pressed="hudPrefs.abilitiesPos === 'right'"
-                @click="setAbilitiesPos('right')"
-              >{{ t('Справа', 'Right') }}</button>
+            <span class="kst-group-title">{{ t('Панель способностей', 'Abilities panel') }}</span>
+            <div class="kst-seg" role="group" :aria-label="t('Положение панели способностей', 'Abilities panel position')">
+              <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'left' }" :aria-pressed="hudPrefs.abilitiesPos === 'left'" @click="setAbilitiesPos('left')">{{ t('Слева', 'Left') }}</button>
+              <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'center' }" :aria-pressed="hudPrefs.abilitiesPos === 'center'" @click="setAbilitiesPos('center')">{{ t('По центру', 'Center') }}</button>
+              <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'right' }" :aria-pressed="hudPrefs.abilitiesPos === 'right'" @click="setAbilitiesPos('right')">{{ t('Справа', 'Right') }}</button>
             </div>
           </div>
 
           <div class="kst-group">
-            <span class="kst-label">{{ t('Язык', 'Language') }}</span>
+            <span class="kst-group-title">{{ t('Язык', 'Language') }}</span>
             <div class="kst-seg">
-              <button
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': !hudPrefs.lang }"
-                :aria-pressed="!hudPrefs.lang"
-                @click="setLang('')"
-              >{{ t('АВТО', 'AUTO') }}</button>
-              <button
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': hudPrefs.lang === 'en' }"
-                :aria-pressed="hudPrefs.lang === 'en'"
-                @click="setLang('en')"
-              >EN</button>
-              <button
-                type="button"
-                class="kst-seg-btn"
-                :class="{ 'kst-seg-on': hudPrefs.lang === 'ru' }"
-                :aria-pressed="hudPrefs.lang === 'ru'"
-                @click="setLang('ru')"
-              >RU</button>
+              <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': !hudPrefs.lang }" :aria-pressed="!hudPrefs.lang" @click="setLang('')">{{ t('АВТО', 'AUTO') }}</button>
+              <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.lang === 'en' }" :aria-pressed="hudPrefs.lang === 'en'" @click="setLang('en')">EN</button>
+              <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.lang === 'ru' }" :aria-pressed="hudPrefs.lang === 'ru'" @click="setLang('ru')">RU</button>
             </div>
+            <div class="kst-note">{{ t('Язык и маркеры BeamNG меняют только твой HUD, не панель', 'Language and BeamNG markers only change your HUD, not the dashboard') }}</div>
           </div>
 
           <div class="kst-foot">
@@ -1047,6 +1022,7 @@ import { createRing } from './hud/ring.js'
 import { createLobby } from './hud/lobby.js'
 import { createResult } from './hud/result.js'
 import { createRace } from './hud/race.js'
+import { createClocks } from './hud/clock.js'
 
 const events = useEvents()
 const { api: bridgeApi } = useBridge()
@@ -1070,7 +1046,7 @@ const { hudPrefs, settingsOpen, isCompact, t, hudStyleVars, opacityPercent, abil
   applyUiCommand, applyUiSync, localizeModeLabel, engineLua } = core
 
 const { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, countdown,
-  countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, trackName, phaseLabel,
+  countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, headerTitle, trackName, phaseLabel,
   emptyLabel, proposeVisible, isCountdownGo, dragCountdown, resultFooter, applyRaceFormat,
   applyRaceTrack, fmtTime, fmtDist, fmtScore, fmtPenalty, rowClass } = state
 
@@ -1085,49 +1061,70 @@ const { rouletteVisible, rouletteStage, rouletteDone, rouletteModel, rouletteCon
 const { boostVisible, boostCharges, boostMax, boostLevel, boostBarPct, applyBoost, useBoost,
   clearRecoverTimer, useRecover } = boost
 
-const { abilityList, abilitiesVisible, abilityTone, abilityTitle, hideAbilities, applyAbilities,
-  useAbility } = abilities
+const { abilityList, abilitiesVisible, abilityTone, abilityCoolPct, abilityTitle, hideAbilities,
+  applyAbilities, useAbility } = abilities
 
 const { fairnessResets, fairnessLimit, fairnessNotice, fairnessViolation, fairnessViolationText,
   fairnessViolationTitle, resetFairnessHud, resetFairnessViolation, applyFairnessViolation,
   applyFairnessReset } = fairness
 
 const { readyOpen, readySeconds, readyCount, readyTotal, readyRequired, readyVote, readyBarPct,
-  hideReadyCheck, voteReady, applyReadyCheck } = ready
+  readyBarPercent, readyRemaining, hideReadyCheck, voteReady, applyReadyCheck } = ready
 
-const { ringLap, ringTotal, ringBestLap, ringFinished, ringPanelVisible, ringTimeValue, ringAriaLabel,
-  fmtLapTime, hideRing, applyRing } = ring
+const { ringLap, ringTotal, ringLastLap, ringBestLap, ringFinished, ringPanelVisible, ringTimeValue,
+  ringAriaLabel, fmtLapTime, hideRing, applyRing } = ring
 
 const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, proposalYes, proposalNo,
-  proposalVoted, proposalChoice, proposalConfigsLoading, proposalConfigsError,
-  proposalPickerOpen, proposalPickerSelection, proposalFormatOptions,
+  proposalVoted, proposalChoice, proposalBarPct, proposalBarPercent, proposalConfigsLoading,
+  proposalConfigsError, proposalPickerOpen, proposalPickerSelection, proposalFilter,
+  proposalFilterOptions, proposalVisibleOptions, proposalFormatOptions,
   proposalFormatLabel, proposalSummaryLabel, mapOptions, mapOptionsLoading, mapOptionsError,
-  mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapVoteOpen, mapVoteProposer,
-  mapVoteSeconds, mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath, mapVoteTargetName,
+  mapCurrentPath, mapCurrentName, mapPickerOpen, mapPickerSelection, mapFilter, mapTypeOptions,
+  mapVisibleOptions, mapVoteOpen, mapVoteProposer, mapVoteSeconds, mapVoteBarPct, mapVoteBarPercent,
+  mapVoteYes, mapVoteNo, mapVoteOnline, mapVoteTargetPath, mapVoteTargetName,
   mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection, duelWaitingOpen, duelTargetName,
-  duelWaitSeconds, duelInviteOpen, duelInviteFromName, duelInviteSeconds, clearProposalTimer,
-  clearProposalConfigsTimer, clearMapOptionsTimer, clearDuelLoadTimer,
+  duelWaitSeconds, duelWaitPct, duelInviteOpen, duelInviteFromName, duelInviteSeconds, duelInvitePct,
+  clearProposalTimer, clearProposalConfigsTimer, clearMapOptionsTimer, clearDuelLoadTimer,
   duelPlayersLoading, duelPlayersError,
-  openProposalPicker, closeProposalPicker, selectProposalConfig, applyProposalConfigs,
-  applyProposal, proposeRace, voteRace,
-  mapOptionMeta, selectMapOption, applyMapOptions, openMapPicker, closeMapPicker, proposeMapChange,
-  hideMapVote, applyMapVote, voteMap, closeDuelPicker, closeDuelOverlays, applyDuelPlayers,
-  openDuelPicker, selectDuelPlayer, challengeDuelPlayer, cancelDuelWait, applyDuelInvite,
-  respondDuelInvite, applyDuelStatus } = lobby
+  openProposalPicker, closeProposalPicker, retryProposalConfigs, selectProposalConfig,
+  setProposalFilter, applyProposalConfigs, applyProposal, proposeRace, voteRace,
+  mapOptionMeta, selectMapOption, setMapFilter, applyMapOptions, openMapPicker, closeMapPicker,
+  retryMapOptions, proposeMapChange, hideMapVote, applyMapVote, voteMap, closeDuelPicker,
+  closeDuelOverlays, applyDuelPlayers, openDuelPicker, selectDuelPlayer, retryDuelPlayers,
+  challengeDuelPlayer, cancelDuelWait, applyDuelInvite, respondDuelInvite, applyDuelStatus } = lobby
 
 const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
   pauseResultAutoHide, resumeResultAutoHide, reopenResult } = result
 
+// Isolated clock widgets: updates to the 10 Hz ring clock and 1 Hz elapsed
+// timer stay inside the tiny child components instead of re-rendering the root.
+const { RingClock, ElapsedClock } = createClocks()
+const ringClockSource = { time: ringTimeValue, fmt: fmtLapTime }
+const elapsedSource = { time: elapsed, fmt: fmtTime }
+
 const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
 
-// Settings toggles are data-driven so the template stays inside its budget.
-const toggleRows = computed(() => [
-  { key: 'showLeaderboard', label: t('Лидерборд', 'Leaderboard') },
-  { key: 'showBoost', label: t('Буст', 'Boost') },
-  { key: 'showMusic', label: t('Музыка', 'Music') },
-  { key: 'showOverlays', label: t('Интро и результаты', 'Intro & results') },
-  { key: 'compact', label: t('Компактный режим', 'Compact mode') },
-  { key: 'nativeMarkers', label: t('Маркеры BeamNG', 'BeamNG markers') },
+// Settings toggles are grouped and data-driven so the template stays inside
+// its budget and `/ke` reads as one short list of labelled sections.
+const toggleGroups = computed(() => [
+  {
+    key: 'show',
+    title: t('Показывать', 'Show'),
+    rows: [
+      { key: 'showLeaderboard', label: t('Лидерборд', 'Leaderboard') },
+      { key: 'showBoost', label: t('Буст', 'Boost') },
+      { key: 'showMusic', label: t('Музыка', 'Music') },
+      { key: 'showOverlays', label: t('Интро и результаты', 'Intro & results') },
+      { key: 'nativeMarkers', label: t('Маркеры BeamNG', 'BeamNG markers') },
+    ],
+  },
+  {
+    key: 'layout',
+    title: t('Вид', 'Layout'),
+    rows: [
+      { key: 'compact', label: t('Компактный режим', 'Compact mode') },
+    ],
+  },
 ])
 
 /* ===== Picker keyboard navigation (roving tabindex) ===== */
@@ -1148,7 +1145,7 @@ function focusPickerOption(parent, index) {
 }
 
 function proposalPickerKeydown(event, index) {
-  const list = proposalFormatOptions.value
+  const list = proposalVisibleOptions.value
   const next = pickerNextIndex(event, index, list.length)
   if (next === null) return
   event.preventDefault()
@@ -1158,7 +1155,7 @@ function proposalPickerKeydown(event, index) {
 }
 
 function mapPickerKeydown(event, index) {
-  const list = mapOptions.value
+  const list = mapVisibleOptions.value
   const next = pickerNextIndex(event, index, list.length)
   if (next === null) return
   event.preventDefault()

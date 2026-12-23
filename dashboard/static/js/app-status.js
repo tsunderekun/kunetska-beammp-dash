@@ -313,14 +313,16 @@
           });
           if (!d.success) return;
           if (stateEl) {
-            const stamp = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
-            stateEl.innerText = `Синхронизировано в ${stamp}`;
+            const stamp = new Date().toLocaleTimeString(document.documentElement.lang || undefined, {hour: '2-digit', minute: '2-digit'});
+            const text = window.ki18n ? window.ki18n.t('Синхронизировано в {value}') : 'Синхронизировано в {value}';
+            stateEl.innerText = text.replace('{value}', stamp);
           }
-          toast('Текущее время отправлено клиентам', 'success');
+          toast(window.ki18n ? window.ki18n.t('Текущее время отправлено клиентам') : 'Текущее время отправлено клиентам', 'success');
           updateStatus();
         } catch (e) {
-          if (stateEl) stateEl.innerText = 'Синхронизация не удалась';
-          toast(`Ошибка синхронизации: ${e.message}`, 'error');
+          if (stateEl) stateEl.innerText = window.ki18n ? window.ki18n.t('Синхронизация не удалась') : 'Синхронизация не удалась';
+          const errPrefix = window.ki18n ? window.ki18n.t('Ошибка синхронизации') : 'Ошибка синхронизации';
+          toast(`${errPrefix}: ${e.message}`, 'error');
         }
       });
     }

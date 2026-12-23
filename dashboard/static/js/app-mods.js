@@ -44,7 +44,16 @@
         const sizeUnit = totalBytes >= 1024 ** 3
           ? (totalBytes / 1024 ** 3).toFixed(2) + (sizeRu ? ' ГБ' : ' GB')
           : (totalBytes / 1024 ** 2).toFixed(1) + (sizeRu ? ' МБ' : ' MB');
-        document.getElementById('mods-count-total-header').innerText = (window.ki18n ? window.ki18n.t('{count} модов · {size}') : '{count} модов · {size}').replace('{count}', rawActiveMods.length + rawDisabledMods.length).replace('{size}', sizeUnit);
+        const tr = text => (window.ki18n ? window.ki18n.t(text) : text);
+        const modCount = rawActiveMods.length + rawDisabledMods.length;
+        const modUnit = pluralForm(modCount, {
+          one: tr('мод'),
+          few: tr('мода'),
+          many: tr('модов'),
+          other: tr('модов')
+        });
+        document.getElementById('mods-count-total-header').innerText = tr('{count} {unit} · {size}')
+          .replace('{count}', modCount).replace('{unit}', modUnit).replace('{size}', sizeUnit);
         const warning = document.getElementById('mods-size-warning');
         warning.hidden = totalBytes <= 500 * 1024 ** 2;
         warning.textContent = 'Модпак больше 500 МБ: подключение игроков может занять больше времени.';
@@ -163,11 +172,12 @@
       const tbody = document.getElementById('modsTableBody');
 
       if (list.length === 0) {
-        let emptyText = 'Моды не найдены';
+        const tr = text => (window.ki18n ? window.ki18n.t(text) : text);
+        let emptyText = tr('Моды не найдены');
         if (!modsLoaded) {
           emptyText = modsLoadError
-            ? 'Не удалось загрузить моды. Нажмите «Повторить».'
-            : 'Загрузка списка модов…';
+            ? tr('Не удалось загрузить моды. Нажмите «Повторить».')
+            : tr('Загрузка списка модов…');
         }
         tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 18px;">${emptyText}</td></tr>`;
         updateSelectionUI();
@@ -457,7 +467,8 @@
         document.getElementById('modUploadProgress').hidden = false;
         xhr.open('POST', '/api/mods/upload');
         xhr.upload.onprogress = e => {
-          document.getElementById('modUploadText').textContent = `Передано ${(e.loaded / 1024 ** 2).toFixed(1)} / ${(e.total / 1024 ** 2).toFixed(1)} МБ`;
+          const unit = document.documentElement.lang === 'ru' ? ' МБ' : ' MB';
+          document.getElementById('modUploadText').textContent = `${window.ki18n ? window.ki18n.t('Передано') : 'Передано'} ${(e.loaded / 1024 ** 2).toFixed(1)} / ${(e.total / 1024 ** 2).toFixed(1)}${unit}`;
         };
         xhr.onload = () => {
           modUploadRequest = null;
@@ -641,7 +652,7 @@
         serverPluginsLoaded = true;
         serverPluginsStale = false;
         serverPluginsLoadError = '';
-        serverPluginsUpdatedAt = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        serverPluginsUpdatedAt = new Date().toLocaleTimeString(document.documentElement.lang || undefined, {hour: '2-digit', minute: '2-digit'});
         if (badge) badge.hidden = true;
         renderServerPluginsTable();
       } catch (e) {
@@ -665,14 +676,16 @@
     function renderServerPluginsTable() {
       const tbody = document.getElementById('serverPluginsTableBody');
       if (!serverPluginsLoaded) {
+        const tr = text => (window.ki18n ? window.ki18n.t(text) : text);
         const message = serverPluginsLoadError
-          ? 'Не удалось загрузить серверные плагины. Нажмите «Повторить».'
-          : 'Загрузка серверных плагинов...';
+          ? tr('Не удалось загрузить серверные плагины. Нажмите «Повторить».')
+          : tr('Загрузка серверных плагинов...');
         tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">${message}</td></tr>`;
         return;
       }
       if (serverPlugins.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">Серверные плагины не найдены</td></tr>';
+        const emptyLabel = window.ki18n ? window.ki18n.t('Серверные плагины не найдены') : 'Серверные плагины не найдены';
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 18px;">${emptyLabel}</td></tr>`;
         return;
       }
 

@@ -764,7 +764,7 @@
       margin-bottom: 10px;
     }
     .panel-title {
-      font-size: 14px;
+      font-size: 16px;
       font-weight: 700;
       letter-spacing: -0.1px;
       color: var(--text-heading);
@@ -1147,7 +1147,7 @@
       width: 100%;
       border-collapse: collapse;
       text-align: left;
-      font-size: 12.5px;
+      font-size: 13px;
     }
 
     th {
@@ -1606,7 +1606,6 @@
     .time-control-label {
       font-size: 12px;
       font-weight: 700;
-      text-transform: uppercase;
       color: var(--text-muted);
     }
     .time-control-value {
@@ -1658,7 +1657,7 @@
     .log-state {
       padding: 10px 2px;
       font-family: var(--font);
-      font-size: 12.5px;
+      font-size: 13px;
       line-height: 1.5;
       color: var(--text-muted);
     }
@@ -1702,8 +1701,6 @@
       font-size: 12px;
       font-weight: 700;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.7px;
       margin-bottom: 4px;
     }
     .ev-phase-value {
@@ -1733,8 +1730,6 @@
       font-size: 12px;
       font-weight: 600;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
     }
     .ev-phase-timer {
       font-family: var(--mono);
@@ -1761,12 +1756,10 @@
       font-size: 12px;
       font-weight: 600;
       color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
       margin-bottom: 4px;
     }
     .ev-info-value {
-      font-size: 13.5px;
+      font-size: 14px;
       font-weight: 600;
       overflow-wrap: anywhere;
     }
@@ -1799,8 +1792,6 @@
       font-size: 12px;
       font-weight: 700;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
     }
     .ev-action-buttons {
       display: flex;
@@ -1854,8 +1845,6 @@
       font-size: 12px;
       font-weight: 700;
       color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.7px;
     }
     .ev-field {
       display: flex;
@@ -1876,14 +1865,12 @@
       font-size: 12px;
       font-weight: 600;
       color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
     }
     .ev-check {
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      font-size: 12.5px;
+      font-size: 13px;
       line-height: 1.35;
       cursor: pointer;
       margin-bottom: 10px;
@@ -1929,8 +1916,6 @@
       font-size: 12px;
       font-weight: 700;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
     }
     .ev-class-chips {
       display: flex;
@@ -1993,17 +1978,17 @@
       font-weight: 800;
       letter-spacing: 0.02em;
       color: var(--text-strong);
-      background: #7a8797;
+      background: var(--rc-power-unknown);
       flex: 0 0 auto;
     }
-    .ev-power-class[data-class="d"] { background: #4aa3df; color: #0a0b0d; }
-    .ev-power-class[data-class="c"] { background: #d9a916; color: #0a0b0d; }
-    .ev-power-class[data-class="b"] { background: #f2994a; color: #0a0b0d; }
-    .ev-power-class[data-class="a"] { background: #eb5757; color: #0a0b0d; }
-    .ev-power-class[data-class="s1"] { background: #bb6bd9; color: #0a0b0d; }
-    .ev-power-class[data-class="s2"] { background: #2d9cdb; color: #0a0b0d; }
-    .ev-power-class[data-class="x"] { background: #6fcf97; color: #0a0b0d; }
-    .ev-power-class[data-class="unknown"] { background: #4b5563; }
+    .ev-power-class[data-class="d"] { background: var(--rc-power-d); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="c"] { background: var(--rc-power-c); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="b"] { background: var(--rc-power-b); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="a"] { background: var(--rc-power-a); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="s1"] { background: var(--rc-power-s1); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="s2"] { background: var(--rc-power-s2); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="x"] { background: var(--rc-power-x); color: var(--rc-text-inverse); }
+    .ev-power-class[data-class="unknown"] { background: var(--rc-power-unknown); }
     .ev-power-class-sep { color: var(--text-dim); font-size: 12px; line-height: 1; }
     .ev-power-legend {
       display: flex;
@@ -2250,7 +2235,7 @@
       #chatInput,
       #consoleCmdInput { font-size: 16px; min-height: 44px; }
       .log-search-status { font-size: 12px; }
-      .logs-title-row .panel-title { font-size: 15px; }
+      .logs-title-row .panel-title { font-size: 16px; }
       .terminal { font-size: 12px; line-height: 1.55; }
       .log-line { overflow-wrap: anywhere; }
       .log-state { font-size: 13px; }
@@ -2386,7 +2371,7 @@
         outline: 2px solid var(--focus-outline);
         outline-offset: -3px;
       }
-      .mobile-quicknav-btn[aria-current] { color: #ffffff; }
+      .mobile-quicknav-btn[aria-current] { color: var(--text-on-color); }
       body.drawer-open .mobile-quicknav { visibility: hidden; }
 
       /* Comfortable touch targets. */
@@ -2563,7 +2548,7 @@
     }
     .toast {
       padding: 10px 16px;
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 600;
       color: var(--toast-text);
       background: var(--toast-bg);

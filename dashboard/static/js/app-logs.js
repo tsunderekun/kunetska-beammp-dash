@@ -171,9 +171,11 @@
     function setLogUpdated(elId) {
       const el = document.getElementById(elId);
       if (el) {
-        el.textContent = 'обновлено в ' + new Date().toLocaleTimeString('ru-RU', {
+        const stamp = new Date().toLocaleTimeString(document.documentElement.lang || undefined, {
           hour: '2-digit', minute: '2-digit', second: '2-digit'
         });
+        const template = window.ki18n ? window.ki18n.t('обновлено в {value}') : 'обновлено в {value}';
+        el.textContent = template.replace('{value}', stamp);
       }
     }
 

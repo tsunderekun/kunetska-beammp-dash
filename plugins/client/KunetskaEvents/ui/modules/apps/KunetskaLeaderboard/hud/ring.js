@@ -18,9 +18,16 @@ const ringNow = ref(0)
 const ringPanelVisible = computed(() => ringVisible.value
   && (phase.value === 'racing' || phase.value === 'finished'))
 const ringTimeValue = computed(() => ringNow.value)
-const ringAriaLabel = computed(() => t(
-  `Круг ${ringLap.value}/${ringTotal.value}, время круга ${fmtLapTime(ringTimeValue.value)}, лучший круг ${ringBestLap.value !== null ? fmtLapTime(ringBestLap.value) : '—'}`,
-  `Lap ${ringLap.value}/${ringTotal.value}, lap time ${fmtLapTime(ringTimeValue.value)}, best lap ${ringBestLap.value !== null ? fmtLapTime(ringBestLap.value) : '—'}`))
+// Static label: the running lap clock is intentionally left out, otherwise the
+// root HUD would re-render 10 times a second just to refresh the aria-label.
+const ringAriaLabel = computed(() => {
+  const best = ringBestLap.value !== null ? fmtLapTime(ringBestLap.value) : '—'
+  const last = ringLastLap.value !== null ? `, последний круг ${fmtLapTime(ringLastLap.value)}` : ''
+  const lastEn = ringLastLap.value !== null ? `, last lap ${fmtLapTime(ringLastLap.value)}` : ''
+  return t(
+    `Круг ${ringLap.value}/${ringTotal.value}, лучший круг ${best}${last}`,
+    `Lap ${ringLap.value}/${ringTotal.value}, best lap ${best}${lastEn}`)
+})
 
 let ringTimer = null
 let ringStartedAt = 0

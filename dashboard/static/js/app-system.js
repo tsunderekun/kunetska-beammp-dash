@@ -1,8 +1,20 @@
     // ================= TELEMETRY =================
+    function telemetryTr(text) {
+      return window.ki18n ? window.ki18n.t(text) : text;
+    }
+
     function renderTelemetryAvailability() {
       const available = !currentServerStale && currentServerOnline && !telemetryStale;
       const note = document.getElementById('tel-updated');
-      if (note) note.textContent = (window.ki18n ? window.ki18n.t(currentServerStale ? 'Нет связи · данные устарели' : !currentServerOnline ? 'Сервер не в сети' : telemetryStale ? 'Данные устарели' : 'Данные актуальны') : 'Данные актуальны') + (telemetryUpdated ? ' · ' + (window.ki18n ? window.ki18n.t('обновлено в {value}') : 'обновлено в {value}').replace('{value}', telemetryUpdated) : '');
+      if (note) {
+        const stateText = telemetryTr(currentServerStale ? 'Нет связи · данные устарели'
+          : !currentServerOnline ? 'Сервер не в сети'
+            : telemetryStale ? 'Данные устарели' : 'Данные актуальны');
+        const updatedText = telemetryUpdated
+          ? ' · ' + telemetryTr('обновлено в {value}').replace('{value}', telemetryUpdated)
+          : '';
+        note.textContent = stateText + updatedText;
+      }
       const resetBtn = document.getElementById('tel-reset');
       if (resetBtn && resetBtn.dataset.busy !== '1') resetBtn.disabled = !available;
     }
@@ -12,7 +24,9 @@
         const res = await fetch('/api/telemetry/stats');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
-        telemetryUpdated = new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        telemetryUpdated = new Date().toLocaleTimeString(document.documentElement.lang || undefined, {
+          hour: '2-digit', minute: '2-digit'
+        });
         telemetryStale = false;
         renderTelemetryAvailability();
         const stats = d.stats || [];
@@ -22,40 +36,50 @@
         const tblEl = document.getElementById('tel-stats-table');
         if (stats.length === 0) {
           nomEl.innerHTML = '';
-          tblEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">' + escapeHtml(window.ki18n.t('Пока нет данных за сессию — покатайтесь по карте!')) + '</div>';
+          tblEl.innerHTML = `
+            <div class="telemetry-empty" role="status">
+              <strong>${escapeHtml(telemetryTr('Сессия ещё не началась'))}</strong>
+              <span>${escapeHtml(telemetryTr('Заезды, скорость и аварии появятся здесь после первых кругов.'))}</span>
+            </div>`;
         } else {
           const topSpd = [...stats].sort((a,b) => b.max_speed - a.max_speed)[0];
           const topCrash = [...stats].sort((a,b) => b.crashes - a.crashes)[0];
           const topDist = [...stats].sort((a,b) => b.dist_km - a.dist_km)[0];
           nomEl.innerHTML = `
-            <div style="background:var(--action-soft); border:1px solid var(--action-soft-border); padding:10px; border-radius:var(--radius-card);">
-              <div style="font-size:11px; color:var(--text-muted);">⚡ ${escapeHtml(window.ki18n.t('Самый быстрый'))}</div>
-              <div style="font-size:14px; font-weight:700;">${escapeHtml(topSpd.name)} — ${topSpd.max_speed} ${escapeHtml(window.ki18n.t('км/ч'))}</div>
+            <div class="telemetry-nom" data-kind="speed">
+              <div class="telemetry-nom-label">${escapeHtml(telemetryTr('Самый быстрый'))}</div>
+              <div class="telemetry-nom-value">${escapeHtml(topSpd.name)} — ${topSpd.max_speed} ${escapeHtml(telemetryTr('км/ч'))}</div>
             </div>
-            <div style="background:var(--danger-soft-10); border:1px solid var(--danger-border-30); padding:10px; border-radius:var(--radius-card);">
-              <div style="font-size:11px; color:var(--text-muted);">💥 ${escapeHtml(window.ki18n.t('Главный крашер'))}</div>
-              <div style="font-size:14px; font-weight:700;">${escapeHtml(topCrash.name)} — ${topCrash.crashes} ${escapeHtml(window.ki18n.t('аварий'))}</div>
+            <div class="telemetry-nom" data-kind="crash">
+              <div class="telemetry-nom-label">${escapeHtml(telemetryTr('Главный крашер'))}</div>
+              <div class="telemetry-nom-value">${escapeHtml(topCrash.name)} — ${topCrash.crashes} ${escapeHtml(telemetryTr('аварий'))}</div>
             </div>
-            <div style="background:var(--success-soft-10); border:1px solid var(--success-border); padding:10px; border-radius:var(--radius-card);">
-              <div style="font-size:11px; color:var(--text-muted);">🛣 ${escapeHtml(window.ki18n.t('Дальнобойщик'))}</div>
-              <div style="font-size:14px; font-weight:700;">${escapeHtml(topDist.name)} — ${topDist.dist_km.toFixed(2)} ${escapeHtml(window.ki18n.t('км'))}</div>
+            <div class="telemetry-nom" data-kind="distance">
+              <div class="telemetry-nom-label">${escapeHtml(telemetryTr('Дальнобойщик'))}</div>
+              <div class="telemetry-nom-value">${escapeHtml(topDist.name)} — ${topDist.dist_km.toFixed(2)} ${escapeHtml(telemetryTr('км'))}</div>
             </div>
           `;
           tblEl.innerHTML = [...stats].sort((a,b) => b.dist_km - a.dist_km).map(s => `
             <div class="telemetry-stat-row">
               <strong>${escapeHtml(s.name)}</strong>
-              <span>${escapeHtml(window.ki18n.t('Дистанция:'))} ${s.dist_km.toFixed(2)} ${escapeHtml(window.ki18n.t('км'))}</span><span>${escapeHtml(window.ki18n.t('Макс. скорость:'))} ${s.max_speed} ${escapeHtml(window.ki18n.t('км/ч'))}</span><span>${escapeHtml(window.ki18n.t('Аварии:'))} ${s.crashes}</span>
+              <span>${escapeHtml(telemetryTr('Дистанция:'))} ${s.dist_km.toFixed(2)} ${escapeHtml(telemetryTr('км'))}</span>
+              <span>${escapeHtml(telemetryTr('Макс. скорость:'))} ${s.max_speed} ${escapeHtml(telemetryTr('км/ч'))}</span>
+              <span>${escapeHtml(telemetryTr('Аварии:'))} ${s.crashes}</span>
             </div>
           `).join('');
         }
 
         const fEl = document.getElementById('tel-feed-list');
         if (feed.length === 0) {
-          fEl.innerHTML = '<div style="color:var(--text-muted);">' + escapeHtml(window.ki18n.t('Событий пока нет')) + '</div>';
+          fEl.innerHTML = `
+            <div class="telemetry-empty" role="status">
+              <strong>${escapeHtml(telemetryTr('События пока не записаны'))}</strong>
+              <span>${escapeHtml(telemetryTr('Килл-фид появится после первых аварий.'))}</span>
+            </div>`;
         } else {
           fEl.innerHTML = feed.map(ev => `
-            <div style="padding:6px 8px; border-radius:var(--radius-card); background:var(--tint); border-left:3px solid ${ev.type === 'crash' ? 'var(--danger)' : 'var(--warning)'};">
-              <span style="color:var(--text-muted); font-family:var(--mono);">[${escapeHtml(ev.ts)}]</span> ${escapeHtml(ev.text)}
+            <div class="telemetry-feed-item" data-kind="${ev.type === 'crash' ? 'crash' : 'warn'}">
+              <span class="telemetry-feed-time">[${escapeHtml(ev.ts)}]</span> ${escapeHtml(ev.text)}
             </div>
           `).join('');
         }
@@ -66,7 +90,7 @@
     }
 
     async function resetTelemetryStats(btn) {
-      if (!(await uiConfirm('Сбросить статистику и номинации за текущую сессию?', { title: 'Сброс статистики', okLabel: 'Сбросить', tone: 'danger' }))) return;
+      if (!(await uiConfirm(telemetryTr('Сбросить статистику и номинации за текущую сессию?'), { title: telemetryTr('Сброс статистики'), okLabel: telemetryTr('Сбросить'), tone: 'danger' }))) return;
       return withBusy(btn, async () => {
         try {
           await api('/api/telemetry/action', {
@@ -74,10 +98,10 @@
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ action: 'reset_stats' })
           });
-          toast('Статистика сброшена', 'success');
+          toast(telemetryTr('Статистика сброшена'), 'success');
           setTimeout(fetchTelemetryStats, 400);
         } catch (e) {
-          toast(`Ошибка сброса статистики: ${e.message}`, 'error');
+          toast(`${telemetryTr('Ошибка сброса статистики')}: ${e.message}`, 'error');
         }
       });
     }

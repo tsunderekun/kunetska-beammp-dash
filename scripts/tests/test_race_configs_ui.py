@@ -3,6 +3,9 @@
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from scripts.dashboard_assets import inline_script as _asset_inline_script
@@ -21,7 +24,7 @@ REQUIRED_CONFIG_KEYS = (
     'auto_dnf_delay', 'balance_enabled', 'powerup_mode', 'cut_mode',
     'cut_penalty_sec', 'cut_limit', 'drag_mode', 'drag_penalty_sec',
     'drag_limit', 'ring_laps', 'reset_limit', 'finish_timeout_sec',
-    'countdown_sec', 'finish_radius', 'random_start', 'bomzh_filter',
+    'finish_radius', 'random_start', 'bomzh_filter',
     'sabotage_target', 'vehicle_classes', 'transmissions', 'min_power_hp',
     'max_power_hp',
 )
@@ -167,6 +170,8 @@ class UnifiedRaceConfigTests(unittest.TestCase):
         for key in REQUIRED_CONFIG_KEYS:
             with self.subTest(key=key):
                 self.assertIn(key + ':', form)
+        self.assertNotIn('countdown_sec:', form)
+        self.assertNotIn('ev-countdown-sec', form)
         self.assertIn("selected('.ev-class-chk:checked', 'data-class')", form)
         self.assertIn("selected('.ev-trans-chk:checked', 'data-transmission')", form)
         self.assertNotIn('enabled_mods', form)
@@ -237,6 +242,93 @@ class UnifiedRaceConfigTests(unittest.TestCase):
         self.assertIn('var(--preset-active-accent)', css)
         self.assertNotIn('.ev-preset-card', css)
         self.assertNotIn('.ev-preset-panel', css)
+
+
+class CountdownGlobalSettingTests(unittest.TestCase):
+    def setUp(self):
+        self.script = read(APP_EVENTS_JS)
+
+    def test_countdown_is_not_part_of_race_config_form(self):
+        p0 = read(P0_JS)
+        form = p0[p0.index('function p0RacePresetFormConfig()'):]
+        form = form[:form.index('function p0LoadModules()')]
+        self.assertNotIn('countdown_sec', form)
+        self.assertIn('ev-countdown-sec', read(INDEX_HTML))
+
+    def test_apply_pool_controls_keeps_countdown_global_and_draft_safe(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        body = function_block(self.script, 'applyEventsPoolControls', 'applyRacePresetFormConfig')
+        harness = '\n'.join((
+            "var elements = { 'ev-countdown-sec': { value: '30' } };",
+            'var evPoolData = {};',
+            'var evSaveInFlight = 0;',
+            'var evCountdownLastServer = null;',
+            'var evCountdownDraftSent = null;',
+            'var document = { getElementById: function (id) { return elements[id] || null; } };',
+            'function updateRaceFormatNote() {}',
+            'function onFairnessModeChange() {}',
+            'function onWinterModeChange() {}',
+            'function applyRepairModeDependentControls() {}',
+            body,
+            'function assertValue(expected, label) {',
+            "  if (elements['ev-countdown-sec'].value !== expected) {",
+            "    throw new Error(label + ': got ' + elements['ev-countdown-sec'].value);",
+            '  }',
+            '}',
+            "applyEventsPoolControls({ countdown_sec: 30 });",
+            "assertValue('30', 'initial');",
+            "applyEventsPoolControls({ race_format: 'rally' });",
+            "assertValue('30', 'config without countdown');",
+            "elements['ev-countdown-sec'].value = '60';",
+            'evSaveInFlight = 1;',
+            "applyEventsPoolControls({ countdown_sec: 30 });",
+            "assertValue('60', 'draft kept while another save is in flight');",
+            "evCountdownDraftSent = '60';",
+            "applyEventsPoolControls({ countdown_sec: 60 });",
+            "assertValue('60', 'sent draft');",
+            "if (evCountdownLastServer !== '60') throw new Error('server baseline not updated');",
+            'evSaveInFlight = 0;',
+            "elements['ev-countdown-sec'].value = '60';",
+            "evCountdownDraftSent = '60';",
+            "applyEventsPoolControls({ countdown_sec: 30 });",
+            "assertValue('30', 'server clamp after sent save');",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'check.js')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(harness)
+            result = subprocess.run([node, path], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_status_poll_applies_external_config_once_per_change(self):
+        start = self.script.index('async function fetchEventsStatus()')
+        end = self.script.index('setInterval(', start)
+        body = self.script[start:end]
+        for marker in (
+                'eventsConfigSignature(statusCfg)',
+                'cfgSig !== eventsStatusConfigSig',
+                'evSaveInFlight <= 0 && !evSaveQueued && !evFilterSaveTimer',
+                'eventsStatusConfigSig = cfgSig;',
+                'applyExternalEventsConfig(statusCfg);'):
+            self.assertIn(marker, body)
+        for marker in ('applyPoolClassFilter();', 'updatePoolCounter();'):
+            self.assertIn(marker, self.script)
+        helper = self.script[self.script.index('function applyExternalEventsConfig('):]
+        helper = helper[:helper.index('function renderPoolDataWarnings(')]
+        self.assertIn("active.closest('#pane-events')", helper)
+        self.assertIn('el.value = preserve.value;', helper)
+        self.assertIn('el.checked = preserve.checked;', helper)
+        self.assertNotIn('fetchEventsPool()', helper)
+        sig = self.script[self.script.index('function eventsConfigSignature('):]
+        sig = sig[:sig.index('function applyEventsPoolControls(')]
+        self.assertIn('EVENTS_CONFIG_SIG_KEYS.map', sig)
+        self.assertNotIn('_warnings', sig)
+        save = self.script[self.script.index('async function saveEventsPool('):]
+        save = save[:save.index('async function ensureEventsPoolSaved(')]
+        self.assertIn('evCountdownDraftSent = String(countdownEl.value);', save)
+        self.assertIn('eventsStatusConfigSig = eventsConfigSignature(d.config);', save)
 
 
 class RaceConfigI18nTests(unittest.TestCase):

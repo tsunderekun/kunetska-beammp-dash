@@ -214,9 +214,10 @@ class RacePresetScriptTests(unittest.TestCase):
                 'balance_enabled:', 'powerup_mode:', 'cut_mode:',
                 'cut_penalty_sec:', 'cut_limit:', 'drag_mode:',
                 'drag_penalty_sec:', 'drag_limit:', 'ring_laps:',
-                'reset_limit:', 'finish_timeout_sec:', 'countdown_sec:',
-                'finish_radius:', 'random_start:', 'sabotage_target:'):
+                'reset_limit:', 'finish_timeout_sec:', 'finish_radius:',
+                'random_start:', 'sabotage_target:'):
             self.assertIn(marker, body)
+        self.assertNotIn('countdown_sec:', body)
         self.assertNotIn('enabled_mods', body)
         self.assertNotIn('enabled_vanilla', body)
 

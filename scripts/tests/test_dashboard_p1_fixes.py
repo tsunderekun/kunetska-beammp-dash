@@ -143,7 +143,9 @@ class ModalAndA11yTests(unittest.TestCase):
         self.assertRegex(
             html, r'<button[^>]*id="p0-whitelist-toggle"[^>]*aria-label="[^"]+"')
         js = read(P0_JS)
-        self.assertIn("window.confirm(p0T('Удалить BeamMP ID из списка?'))", js)
+        self.assertIn("p0T('Удалить BeamMP ID из списка?')", js)
+        self.assertIn("p0Confirm({", js)
+        self.assertNotIn("window.confirm(p0T('Удалить BeamMP ID из списка?'))", js)
         self.assertIn("whitelistToggle.setAttribute('aria-label', whitelistLabel)", js)
 
 

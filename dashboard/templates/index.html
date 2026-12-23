@@ -85,15 +85,14 @@
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           <span data-i18n="nav.calendar">Календарь</span>
         </button>
-        <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-          <span data-i18n="nav.telemetry">Телеметрия</span>
-        </button>
-
         <div class="nav-section-title" role="presentation">Статистика</div>
         <button type="button" class="nav-item" id="nav-tab-history" role="tab" data-tab="history" aria-selected="false" aria-controls="pane-history" tabindex="-1" onclick="switchNavTab('history')">
           <svg class="icon" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/><polyline points="12 7 12 12 15.5 14"/></svg>
           <span data-i18n="nav.history">История и сезоны</span>
+        </button>
+        <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+          <span data-i18n="nav.telemetry">Телеметрия</span>
         </button>
 
         <div class="nav-section-title" role="presentation">Контент и моды</div>
@@ -110,7 +109,7 @@
         </button>
         <button type="button" class="nav-item" id="nav-tab-config" role="tab" data-tab="config" aria-selected="false" aria-controls="pane-config" tabindex="-1" onclick="switchNavTab('config')">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span data-i18n="nav.config">Конфигурация</span>
+          <span data-i18n="nav.config">Конфигурация сервера</span>
         </button>
         <button type="button" class="nav-item" id="nav-tab-modules" role="tab" data-tab="modules" aria-selected="false" aria-controls="pane-modules" tabindex="-1" onclick="switchNavTab('modules')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="5"/></svg>
@@ -305,8 +304,8 @@
           </div>
           <div class="table-container p0-modules-table">
             <table>
-              <thead><tr><th><span class="p0-dim">Выбор</span></th><th>Модуль</th><th>Сторона</th><th>Версия</th><th>Состояние</th><th>Здоровье</th><th>Требования</th><th>Действие</th></tr></thead>
-              <tbody id="p0-modules-body"><tr class="p0-empty"><td colspan="8">Загрузка…</td></tr></tbody>
+              <thead><tr><th><span class="p0-dim">Выбор</span></th><th>Модуль</th><th>Сторона</th><th>Версия</th><th>Состояние</th><th>Применение</th><th>Действие</th></tr></thead>
+              <tbody id="p0-modules-body"><tr class="p0-empty"><td colspan="7">Загрузка…</td></tr></tbody>
             </table>
           </div>
           <div class="p0-note" id="p0-modules-note" role="status" aria-live="polite" hidden></div>
@@ -383,7 +382,7 @@
 
             <!-- Step Buttons -->
             <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
-              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Сдвиг</div>
+              <div style="font-size: 12px; color: var(--text-muted); font-weight: 600;">Сдвиг</div>
               <div class="time-step-btn-group">
                 <button class="btn btn-sm" onclick="stepTimeMinutes(-60)" title="Сдвинуть время на час назад">−1 час</button>
                 <button class="btn btn-sm" onclick="stepTimeMinutes(-15)" title="Сдвинуть время на 15 минут назад">−15 мин</button>
@@ -424,7 +423,7 @@
 
           <!-- Slider -->
           <div class="time-slider-wrap">
-            <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin-bottom: 8px; flex-wrap: wrap;">
+            <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-muted); font-family: var(--mono); margin-bottom: 8px; flex-wrap: wrap;">
               <span>00:00 · ночь</span>
               <span>06:00 · рассвет</span>
               <span>12:00 · день</span>
@@ -494,7 +493,7 @@
 
           <div style="display: flex; flex-direction: column; gap: 14px;">
             <div>
-              <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
+              <label style="font-size: 12px; font-weight: 600; margin-bottom: 6px; display: block; color: var(--text-muted);">
                 Выберите карту из списка (стандартные и моды):
               </label>
               <select id="mapSelect" aria-label="Выбор карты" class="input-field" onchange="onMapSelectChange(this.value)" style="padding: 10px 12px; font-size: 13px;">
@@ -506,7 +505,7 @@
 
               <details id="custom-map-details">
                 <summary>Другая карта по пути</summary>
-                <label style="font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; display: block; color: var(--text-muted);">
+                <label style="font-size: 12px; font-weight: 600; margin-bottom: 6px; display: block; color: var(--text-muted);">
                   Или укажите произвольный путь к info.json:
                 </label>
                 <input type="text" id="customMapInput" aria-label="Путь к карте" class="input-field" placeholder="/levels/my_custom_map/info.json" style="font-family: var(--mono);">
@@ -597,7 +596,7 @@
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px;">
                   <div>
                     <strong id="syncDiffSummary" style="font-size: 13px; color: var(--text-strong);">Сравнение завершено</strong>
-                    <div id="syncDiskInfo" style="font-size: 11px; color: var(--text-muted);"></div>
+                    <div id="syncDiskInfo" style="font-size: 12px; color: var(--text-muted);"></div>
                   </div>
                   <div style="display: flex; gap: 6px;">
                     <button class="btn btn-success btn-sm" id="btnStartSync" onclick="startSyncProcess()">Начать загрузку</button>
@@ -607,7 +606,7 @@
 
                 <!-- Progress bar -->
                 <div id="syncProgressContainer" style="display: none; margin: 10px 0;">
-                  <div style="display: flex; justify-content: space-between; font-size: 11px; font-family: var(--mono); color: var(--text-muted); margin-bottom: 4px;">
+                  <div style="display: flex; justify-content: space-between; font-size: 12px; font-family: var(--mono); color: var(--text-muted); margin-bottom: 4px;">
                     <span id="syncCurrentFile">Передача...</span>
                     <span id="syncProgressStats">0%</span>
                   </div>
@@ -864,7 +863,7 @@
                   <option value="off">Выключено</option>
                 </select>
               </label>
-              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
                 Сферы — классические баффы и дебаффы на трассе (в дерби свой набор); Способности машин — 3–5 классовых способностей с кулдауном, активация в HUD или Alt+1…Alt+5; Выключено — без сфер и способностей.
               </div>
               <label class="ev-field">
@@ -874,7 +873,7 @@
                   <option value="top_self" selected>Лучший соперник (лидер)</option>
                 </select>
               </label>
-              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
                 Куда бьют вражеские способности и сферы «Порча».
               </div>
               </div>
@@ -907,14 +906,14 @@
                 <input type="checkbox" id="ev-balance" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Баланс заезда (накопление бустов + щит лидеру)</span>
               </label>
-              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
                 Бусты копятся зарядами — игрок активирует их кнопкой в игре; лидер периодически получает щит.
               </div>
               <label class="ev-check">
                 <input type="checkbox" id="ev-checkpoints" class="custom-check" onchange="saveEventsPool(true)">
                 <span>Гонка по чекпоинтам (3–16 точек)</span>
               </label>
-              <div id="ev-checkpoints-note" class="ev-subtle" style="display:none; font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;"></div>
+              <div id="ev-checkpoints-note" class="ev-subtle" style="display:none; font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;"></div>
               <label class="ev-field" for="ev-winter-tires-mode">
                 <span class="ev-field-label">Зимние шины</span>
                 <select id="ev-winter-tires-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onWinterModeChange(); saveEventsPool(true);">
@@ -1070,7 +1069,7 @@
                   <option value="120">120 сек</option>
                 </select>
               </label>
-              <div style="font-size:11px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
                 Отсчёт запускается, когда финиширует первый участник. Незавершившие дистанцию игроки получают DQ, и заезд останавливается.
               </div>
               <label class="ev-field">
@@ -1154,7 +1153,7 @@
           <div class="card-title">
             <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано / в пуле <span id="ev-pool-in-pool">—</span>)</span>
             <div class="ev-pool-actions">
-              <label class="ev-check" style="font-size:11px; color:var(--text-muted);" title="Разрешает сохранить пул без машин. Заезд без машин запускается только после отдельного подтверждения.">
+              <label class="ev-check" style="font-size:12px; color:var(--text-muted);" title="Разрешает сохранить пул без машин. Заезд без машин запускается только после отдельного подтверждения.">
                 <input type="checkbox" id="ev-allow-empty" class="custom-check" onchange="onAllowEmptyChange(this)">
                 <span>Разрешить пустой пул</span>
               </label>
@@ -1327,21 +1326,30 @@
       </section>
 
       <section id="pane-telemetry" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-telemetry" aria-hidden="true">
-        <div class="card" style="margin-bottom: 16px;">
+        <div class="card p0-telemetry-card">
           <div class="card-title">
             <span>Статистика вечера и номинации (в игре: /stats)</span>
             <button id="tel-reset" class="btn btn-sm btn-danger-ghost btn-icon" onclick="resetTelemetryStats(this)" disabled aria-label="Сбросить статистику" title="Сбросить статистику"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
           </div>
           <p id="tel-updated" class="p0-note" role="status">Нет данных</p>
-          <div id="tel-nominations" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:14px;"></div>
-          <div id="tel-stats-table" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+          <div id="tel-nominations" class="telemetry-noms" aria-live="polite">
+            <div class="p0-empty-cell">Загрузка…</div>
+          </div>
+          <div id="tel-stats-table" class="telemetry-stats">
+            <div class="telemetry-empty" role="status">
+              <strong>Сессия ещё не началась</strong>
+              <span>Заезды, скорость и аварии появятся здесь после первых кругов.</span>
+            </div>
+          </div>
         </div>
 
-        <div class="card">
+        <div class="card p0-telemetry-card">
           <div class="card-title">
             <span>Килл-фид аварий</span>
           </div>
-          <div id="tel-feed-list" data-i18n-skip style="display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:360px; overflow-y:auto;"></div>
+          <div id="tel-feed-list" class="telemetry-feed">
+            <div class="telemetry-empty" role="status">События пока не записаны</div>
+          </div>
         </div>
       </section>
 
@@ -1362,6 +1370,13 @@
 
       <!-- ================= TAB: HISTORY / SEASONS / INCIDENTS ================= -->
       <section id="pane-history" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-history" aria-hidden="true">
+        <nav class="p0-section-nav" aria-label="Разделы истории">
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-analytics" aria-controls="p0-analytics">Аналитика</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-history-season" aria-controls="p0-history-season">Таблица очков</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-history-races" aria-controls="p0-history-races">История заездов</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-history-players" aria-controls="p0-history-players">Игроки</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-incidents-card" aria-controls="p0-incidents-card">Инциденты</button>
+        </nav>
         <section class="card" id="p0-analytics" aria-labelledby="p0-analytics-title">
           <div class="card-title">
             <span id="p0-analytics-title">Аналитика</span>
@@ -1431,7 +1446,7 @@
           </details>
         </section>
 
-        <div class="card">
+        <div class="card" id="p0-history-season">
           <div class="card-title">
             <span>Таблица очков · сезон</span>
             <div class="p0-toolbar">
@@ -1475,7 +1490,7 @@
           <div class="p0-note" id="p0-season-note" hidden></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="p0-history-races">
           <div class="card-title">
             <span>История заездов</span>
             <div class="p0-toolbar">
@@ -1509,7 +1524,7 @@
           <div class="p0-note" id="p0-history-note" hidden></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="p0-history-players">
           <div class="card-title">
             <span>Игроки · всё время</span>
             <div class="p0-toolbar">
@@ -1591,6 +1606,12 @@
       <!-- ================= TAB: SYSTEM / MODS / BACKUPS / RBAC ================= -->
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
         <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm btn-icon" id="p0-system-refresh" aria-label="Обновить всё" title="Обновить всё"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></div>
+        <nav class="p0-section-nav" aria-label="Разделы системы">
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-interface-card" aria-controls="p0-interface-card">Интерфейс</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-group-state" aria-controls="p0-group-state">Состояние</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-group-files" aria-controls="p0-group-files">Релизы и файлы</button>
+          <button type="button" class="p0-jump-link" data-p0-jump="p0-group-access" aria-controls="p0-group-access">Доступ</button>
+        </nav>
         <div class="card p0-system-interface" id="p0-interface-card">
           <div class="card-title"><span data-i18n="Интерфейс">Интерфейс</span></div>
           <div class="p0-interface-grid">
@@ -1636,9 +1657,9 @@
             </div>
           </div>
         </div>
-        <h2 class="p0-system-group p0-group-state">Состояние</h2>
-        <h2 class="p0-system-group p0-group-files">Релизы и файлы</h2>
-        <h2 class="p0-system-group p0-group-access">Доступ</h2>
+        <h2 class="p0-system-group p0-group-state" id="p0-group-state">Состояние</h2>
+        <h2 class="p0-system-group p0-group-files" id="p0-group-files">Релизы и файлы</h2>
+        <h2 class="p0-system-group p0-group-access" id="p0-group-access">Доступ</h2>
         <div class="card p0-system-notify" id="p0-notify-card" data-admin-only>
           <div class="card-title"><span>Уведомления</span></div>
           <p class="p0-note">Пустые поля URL, секрета и токена сохраняют прежние значения.</p>
@@ -1942,8 +1963,10 @@
             </div>
           </div>
           <div class="p0-hint">Роли: admin — всё, включая конфигурацию, уведомления, бэкапы, restore и RBAC; operator — заезды, модерация, чат и логи; viewer — только чтение. Незнакомый пользователь получает viewer.</div>
+          <h3 class="p0-subhead" id="p0-rbac-title">PAM и RBAC: роли системных учётных записей</h3>
+          <p class="p0-hint">Таблица ниже меняет роль для входа через PAM (Linux) и общие RBAC-переопределения. Локальные учётные записи панели создаются ниже и здесь не редактируются.</p>
           <div class="table-container" data-admin-only>
-            <table>
+            <table aria-labelledby="p0-rbac-title">
               <thead>
                 <tr>
                   <th>Пользователь</th>
@@ -1958,8 +1981,8 @@
           </div>
           <div class="p0-note" id="p0-rbac-note" hidden></div>
           <section class="p0-users" aria-labelledby="p0-users-title">
-            <h3 id="p0-users-title">Пользователи</h3>
-            <p class="p0-hint">Локальными пользователями управляет панель; учётные записи PAM изменяются вне панели.</p>
+            <h3 class="p0-subhead" id="p0-users-title">Локальные учётные записи панели</h3>
+            <p class="p0-hint"><span>Пользователи из PAM показаны для справки; их роль меняется в таблице ролей выше.</span> <span>Пароль и включение меняются только у локальных учётных записей.</span></p>
             <div id="p0-users-list" class="p0-users-list"></div>
             <div class="p0-note" id="p0-users-note" role="status" hidden></div>
             <form id="p0-users-form" class="p0-inline-form">
@@ -2076,8 +2099,8 @@
       </div>
       <div class="modal-body">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <span style="font-size: 11px; color: var(--text-muted); font-family: var(--mono);" id="modalEditorPath">file</span>
-          <select id="modalFileSelect" class="input-field" aria-label="Файл плагина" style="width: auto; padding: 3px 8px; font-size: 11px;" onchange="loadPluginFile(this.value)">
+          <span style="font-size: 12px; color: var(--text-muted); font-family: var(--mono);" id="modalEditorPath">file</span>
+          <select id="modalFileSelect" class="input-field" aria-label="Файл плагина" style="width: auto; padding: 3px 8px; font-size: 12px;" onchange="loadPluginFile(this.value)">
           </select>
         </div>
         <textarea id="modalEditorContent" class="input-field" aria-label="Содержимое файла плагина" style="height: 380px; font-family: var(--mono); font-size: 12px; line-height: 1.4;"></textarea>
@@ -2137,6 +2160,10 @@
         <label class="p0-field" for="p0-prompt-input">
           <span id="p0-prompt-label">Значение</span>
           <input type="text" id="p0-prompt-input" class="input-field" autocomplete="off">
+        </label>
+        <label class="p0-field" id="p0-prompt-extra-wrap" for="p0-prompt-extra" hidden>
+          <span id="p0-prompt-extra-label">Причина</span>
+          <input type="text" id="p0-prompt-extra" class="input-field" autocomplete="off">
         </label>
         <div class="p0-note is-error" id="p0-prompt-error" role="alert" hidden></div>
         <div class="p0-prompt-tools" id="p0-prompt-password-tools" hidden>

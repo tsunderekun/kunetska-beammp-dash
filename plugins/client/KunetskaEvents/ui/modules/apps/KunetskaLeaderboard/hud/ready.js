@@ -20,6 +20,10 @@ const readyBarPct = computed(() => {
   if (!duration || duration <= 0) return 0
   return Math.max(0, Math.min(1, readySeconds.value / duration))
 })
+const readyBarPercent = computed(() => Math.round(readyBarPct.value * 100))
+// "Нужно ещё X" vs "Можно стартовать": the server still owns the final start.
+const readyRemaining = computed(() => Math.max(0, readyRequired.value - readyCount.value))
+const readyReached = computed(() => readyRequired.value > 0 && readyCount.value >= readyRequired.value)
 
 let readyTimer = null
 
@@ -99,6 +103,6 @@ function applyReadyCheck(payload) {
 }
 
   return { readyOpen, readyRaceId, readySeconds, readyDuration, readyCount, readyTotal,
-    readyRequired, readyVote, readyBarPct, readyTimer, clearReadyTimer, hideReadyCheck,
-    voteReady, applyReadyCheck }
+    readyRequired, readyVote, readyBarPct, readyBarPercent, readyRemaining, readyReached,
+    readyTimer, clearReadyTimer, hideReadyCheck, voteReady, applyReadyCheck }
 }
