@@ -2156,12 +2156,12 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
 @media (max-width: 640px) {
   #pane-events .ev-inline-row { align-items: stretch; }
   #pane-events .race-preset-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
-  #pane-events .race-preset-actions .btn { width: 100%; }
-  #pane-events .race-preset-actions .btn.btn-icon { width: 44px; flex: 0 0 44px; }
+  #pane-events .race-preset-actions .btn { width: 44px; flex: 0 0 44px; }
+  #pane-events .race-preset-actions .btn.btn-icon { width: 44px; height: 44px; flex: 0 0 44px; }
   #pane-events .ev-action-buttons { flex-direction: column; align-items: stretch; }
   #pane-events .ev-action-buttons .btn { width: 100%; }
   #pane-events .ev-mini-actions { flex-direction: column; align-items: stretch; }

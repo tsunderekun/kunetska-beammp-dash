@@ -259,7 +259,7 @@ class MobileScreenCssTests(unittest.TestCase):
         self.assertIn('#pane-events .ev-tracks-card .card-title > .ev-mini-actions {', self.p0_phone)
         self.assertIn('width: auto;', self.p0_phone)
         self.assertIn('#pane-events .race-preset-actions', self.p0_phone)
-        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr));', self.p0_phone)
+        self.assertIn('#pane-events .race-preset-actions .btn { width: 44px; flex: 0 0 44px; }', self.p0_phone)
         self.assertIn('.race-preset-cards { grid-template-columns: 1fr; }', self.p0_phone)
 
     def test_events_pool_headers_wrap_and_grids_shrink(self):

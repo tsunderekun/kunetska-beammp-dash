@@ -81,6 +81,10 @@
   var P0_ICON_TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
   var P0_ICON_RESTORE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
   var P0_ICON_REFRESH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+  var P0_ICON_CHECK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="20 6 9 17 4 12"/></svg>';
+  var P0_ICON_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
+  var P0_ICON_COPY = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  var P0_ICON_SAVE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>';
 
   /* ------------------------------------------------------------------ util */
 
@@ -1731,21 +1735,26 @@
     var opTitle = p0T('Нужна роль operator');
     var startTitle = p0T('Применить настройки и запустить выбранный режим');
     var copyTitle = p0T('Создать свою копию конфига');
+    var applyTitle = operator ? p0T('Применить') : opTitle;
     var canDelete = !builtin && preset.can_delete === true;
     var deleteTitle = canDelete
       ? p0T('Удалить')
       : (builtin ? p0T('Встроенный конфиг нельзя удалить') : p0T('Удаление доступно владельцу или admin'));
     var actions = '' +
-      '<button type="button" class="btn btn-sm" data-p0-action="preset-apply" data-id="' + id + '"' +
-        (operator ? '' : ' disabled title="' + p0Esc(opTitle) + '"') + '>' + p0Esc(p0T('Применить')) + '</button>' +
-      '<button type="button" class="btn btn-sm btn-primary" data-p0-action="preset-apply-start" data-id="' + id + '"' +
-        ' title="' + p0Esc(operator ? startTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Запустить')) + '</button>' +
-      '<button type="button" class="btn btn-sm" data-p0-action="preset-copy" data-id="' + id + '"' +
-        ' title="' + p0Esc(operator ? copyTitle : opTitle) + '"' + (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Сохранить копию')) + '</button>';
+      '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-apply" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Применить')) + '" title="' + p0Esc(applyTitle) + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_CHECK + '</button>' +
+      '<button type="button" class="btn btn-sm btn-primary btn-icon" data-p0-action="preset-apply-start" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Запустить')) + '" title="' + p0Esc(operator ? startTitle : opTitle) + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_PLAY + '</button>' +
+      '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-copy" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Сохранить копию')) + '" title="' + p0Esc(operator ? copyTitle : opTitle) + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_COPY + '</button>';
     if (!builtin && preset.can_edit) {
-      actions += '<button type="button" class="btn btn-sm" data-p0-action="preset-overwrite" data-id="' + id + '"' +
-        ' title="' + p0Esc(p0T('Перезаписать конфиг текущими настройками из формы')) + '"' +
-        (operator ? '' : ' disabled') + '>' + p0Esc(p0T('Перезаписать')) + '</button>';
+      actions += '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-overwrite" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Перезаписать')) + '" title="' +
+        p0Esc(operator ? p0T('Перезаписать конфиг текущими настройками из формы') : opTitle) + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_SAVE + '</button>';
     }
     actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete" data-id="' + id + '"' +
       (canDelete ? '' : ' disabled') + ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(deleteTitle) + '">' + P0_ICON_TRASH + '</button>';

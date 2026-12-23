@@ -105,6 +105,7 @@ class UnifiedRaceConfigTests(unittest.TestCase):
                 "p0PresetIsBuiltin(preset)", "p0T('Встроенный')",
                 "p0T('Мой')", "data-p0-action=\"preset-copy\"",
                 "p0T('Сохранить копию')",
+                "p0T('Применить')", "p0T('Запустить')",
                 'canDelete = !builtin && preset.can_delete === true',
                 "data-p0-action=\"preset-delete\"",
                 "p0T('Встроенный конфиг нельзя удалить')",
@@ -114,6 +115,15 @@ class UnifiedRaceConfigTests(unittest.TestCase):
                 'preset.can_edit'):
             self.assertIn(marker, card)
         self.assertIn("p0PresetPoolSummary(cfg)", card)
+        for marker in (
+                'class="btn btn-sm btn-icon" data-p0-action="preset-apply"',
+                'class="btn btn-sm btn-primary btn-icon" data-p0-action="preset-apply-start"',
+                'class="btn btn-sm btn-icon" data-p0-action="preset-copy"',
+                'class="btn btn-sm btn-icon" data-p0-action="preset-overwrite"',
+                'class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete"',
+                'P0_ICON_CHECK', 'P0_ICON_PLAY', 'P0_ICON_COPY', 'P0_ICON_SAVE',
+                'P0_ICON_TRASH'):
+            self.assertIn(marker, card)
 
     def test_copy_uses_prompt_default_and_posts_config(self):
         copy = function_block(self.script, 'p0CopyRacePresetById', 'p0OverwriteRacePresetById')
