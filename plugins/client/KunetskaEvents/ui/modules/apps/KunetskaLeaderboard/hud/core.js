@@ -34,6 +34,9 @@ const hudPrefs = reactive({ ...HUD_PREFS_DEFAULTS })
 // payload arrived yet, per the project requirement.
 const serverLang = ref('en')
 const settingsOpen = ref(false)
+// Two-step reset: the first click arms the destructive action, the second one
+// applies it. Closing the popover or cancelling disarms it.
+const resetArmed = ref(false)
 const isCompact = computed(() => hudPrefs.compact === true)
 const lang = computed(() => {
   if (hudPrefs.lang === 'ru' || hudPrefs.lang === 'en') return hudPrefs.lang
@@ -177,7 +180,16 @@ function setAbilitiesPos(value) {
   saveHudPrefs()
 }
 
+function askResetHudPrefs() {
+  resetArmed.value = true
+}
+
+function cancelResetHudPrefs() {
+  resetArmed.value = false
+}
+
 function resetHudPrefs() {
+  resetArmed.value = false
   Object.assign(hudPrefs, HUD_PREFS_DEFAULTS)
   saveHudPrefs()
   pushLanguageToLua()
@@ -193,6 +205,7 @@ watch(() => hudPrefs.opacity, () => {
 
 function setSettingsOpen(value) {
   settingsOpen.value = value === true
+  if (!settingsOpen.value) resetArmed.value = false
   // Keep Lua's /ke toggle in sync when the panel is closed with the X or Esc;
   // otherwise the next /ke would need two presses.
   engineLua(`ke_uiSettingsState(${settingsOpen.value})`)
@@ -272,10 +285,11 @@ function toNumber(value, fallback = 0) {
 
   return { HUD_PREFS_KEY, HUD_OPACITY_MIN, HUD_OPACITY_MAX, HUD_OPACITY_DEFAULT,
     HUD_OPACITY_STEPS, HUD_SCALES, ABILITY_POSITIONS, ABILITY_POSITION_DEFAULT, HUD_PREFS_DEFAULTS,
-    hudPrefs, serverLang, settingsOpen, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
+    hudPrefs, serverLang, settingsOpen, resetArmed, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
     hudStyleVars, opacityPercent, abilitiesPosClass, applyHudOpacity, loadHudPrefs,
     saveHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
-    onOpacityInput, setOpacity, setAbilitiesPos, resetHudPrefs, setSettingsOpen, toggleSettings,
+    onOpacityInput, setOpacity, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs,
+    resetHudPrefs, setSettingsOpen, toggleSettings,
     closeSettings, applyLanguage, applyUiCommand, applyUiSync, localizeModeLabel, luaBool,
     engineLua, toNumber }
 }

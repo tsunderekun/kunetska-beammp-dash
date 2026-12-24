@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -67,6 +68,53 @@ class I18nGapTests(unittest.TestCase):
             self.assertIn(fragment, js)
         # The suffix pattern must not swallow the general exact lookup.
         self.assertIn('/^(.+) свободно$/', js)
+
+    def test_toast_literals_and_dynamic_patterns_are_in_every_locale(self):
+        dictionaries = {
+            code: json.loads(read(os.path.join(I18N, code + '.json')))
+            for code in LOCALES
+        }
+        js_dir = os.path.join(ROOT, 'dashboard', 'static', 'js')
+        i18n = read(I18N_JS)
+        pattern_keys = set(re.findall(r"\[/.+?/\s*,\s*'([^']+)'\]", i18n))
+        self.assertTrue(pattern_keys)
+        for key in pattern_keys:
+            for code in LOCALES:
+                self.assertIn(key, dictionaries[code], (code, key))
+        toast_re = re.compile(
+            r"(?<![\w.])(?:p0Toast|toast)\(\s*(?:p0T\(\s*)?'((?:[^'\\]|\\.)*)'")
+        for name in sorted(os.listdir(js_dir)):
+            if not name.endswith('.js') or name == 'i18n.js':
+                continue
+            source = read(os.path.join(js_dir, name))
+            for match in toast_re.finditer(source):
+                key = match.group(1).replace("\\'", "'").replace('\\"', '"')
+                if key in pattern_keys:
+                    continue
+                if any(item.startswith(key) and '{' in item
+                       for item in dictionaries['en']):
+                    continue
+                for code in LOCALES:
+                    self.assertIn(key, dictionaries[code], (name, code, key))
+
+    def test_dynamic_toast_patterns_translate_known_messages(self):
+        js = read(I18N_JS)
+        for fragment in (
+            "[/^Ошибка сохранения: (.+)$/, 'Ошибка сохранения: {value}']",
+            "[/^Не удалось загрузить трассы: (.+)$/, 'Не удалось загрузить трассы: {value}']",
+            "[/^Мод (.+): включен\\. Отсчёт перезапуска запущен\\.$/, "
+            "'Мод {value}: включен. Отсчёт перезапуска запущен.']",
+            "[/^Загружено (\\d+) из (\\d+); ошибок: (\\d+)\\.$/, "
+            "'Загружено {value} из {size}; ошибок: {count}.']",
+            "[/^Установка времени: (.+)\\.\\.\\.$/, 'Установка времени: {value}...']",
+            "[/^Роль обновлена: (.+)$/, 'Роль обновлена: {value}']",
+        ):
+            self.assertIn(fragment, js)
+        en = json.loads(read(os.path.join(I18N, 'en.json')))
+        self.assertEqual('Save error: {value}', en['Ошибка сохранения: {value}'])
+        self.assertEqual('Could not load tracks: {value}',
+                         en['Не удалось загрузить трассы: {value}'])
+        self.assertEqual('Restart is already scheduled.', en['Перезапуск уже запланирован.'])
 
     def test_mod_language_row_aligns_field_and_hint(self):
         css = read(P0_CSS)

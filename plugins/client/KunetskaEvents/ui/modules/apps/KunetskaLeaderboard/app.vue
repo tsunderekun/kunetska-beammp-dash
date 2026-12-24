@@ -336,17 +336,24 @@
           </header>
           <div v-if="trackName" class="kr-track" :title="trackName">{{ trackName }}</div>
 
-          <div v-if="players.length" class="kr-table">
-            <div class="kr-row kr-th" :class="rowModeClass">
-              <span>#</span>
-              <span>{{ t('Пилот', 'Driver') }}</span>
+          <div
+            v-if="players.length"
+            class="kr-table"
+            role="table"
+            :aria-label="t('Итоги заезда', 'Race results')"
+            :aria-rowcount="players.length + 1"
+            :aria-colcount="isDerby ? 3 : 5"
+          >
+            <div class="kr-row kr-th" :class="rowModeClass" role="row">
+              <span role="columnheader">#</span>
+              <span role="columnheader">{{ t('Пилот', 'Driver') }}</span>
               <template v-if="isDerby">
-                <span>{{ t('Очки', 'Score') }}</span>
+                <span role="columnheader">{{ t('Очки', 'Score') }}</span>
               </template>
               <template v-else>
-                <span>{{ t('Дист.', 'Dist.') }}</span>
-                <span>{{ t('Время', 'Time') }}</span>
-                <span>{{ t('Штр.', 'Pen.') }}</span>
+                <span role="columnheader">{{ t('Дист.', 'Dist.') }}</span>
+                <span role="columnheader">{{ t('Время', 'Time') }}</span>
+                <span role="columnheader">{{ t('Штр.', 'Pen.') }}</span>
               </template>
             </div>
 
@@ -355,20 +362,21 @@
               :key="p.key"
               class="kr-row"
               :class="[rowModeClass, rowClass(p)]"
+              role="row"
             >
-              <span class="kr-place">{{ p.disq ? '—' : p.place }}</span>
-              <span class="kr-name" :title="p.name">
+              <span class="kr-place" role="cell">{{ p.disq ? '—' : p.place }}</span>
+              <span class="kr-name" :title="p.name" role="cell">
                 {{ p.name || '—' }}
-                <span v-if="p.finished" class="kr-mark kr-ok">✓</span>
-                <span v-else-if="p.disq" class="kr-mark kr-bad">✕</span>
+                <span v-if="p.finished" class="kr-mark kr-ok" aria-hidden="true">✓</span>
+                <span v-else-if="p.disq" class="kr-mark kr-bad" aria-hidden="true">✕</span>
               </span>
               <template v-if="isDerby">
-                <span class="kr-score">{{ fmtScore(p.score) }}</span>
+                <span class="kr-score" role="cell">{{ fmtScore(p.score) }}</span>
               </template>
               <template v-else>
-                <span>{{ p.finished ? '—' : fmtDist(p.dist) }}</span>
-                <span>{{ p.finished ? fmtTime(p.finishTime) : '—' }}</span>
-                <span :class="{ 'kr-pen': p.penalty > 0 }">{{ fmtPenalty(p.penalty) }}</span>
+                <span role="cell">{{ p.finished ? '—' : fmtDist(p.dist) }}</span>
+                <span role="cell">{{ p.finished ? fmtTime(p.finishTime) : '—' }}</span>
+                <span :class="{ 'kr-pen': p.penalty > 0 }" role="cell">{{ fmtPenalty(p.penalty) }}</span>
               </template>
             </div>
           </div>
@@ -997,7 +1005,15 @@
           </div>
 
           <div class="kst-foot">
-            <button type="button" class="kst-reset" @click="resetHudPrefs">{{ t('Сбросить настройки', 'Reset settings') }}</button>
+            <div class="kst-reset-row">
+              <button
+                type="button"
+                class="kst-reset"
+                :class="{ 'kst-reset-armed': resetArmed }"
+                @click="resetArmed ? resetHudPrefs() : askResetHudPrefs()"
+              >{{ resetArmed ? t('Подтвердить сброс?', 'Confirm reset?') : t('Сбросить настройки', 'Reset settings') }}</button>
+              <button v-if="resetArmed" type="button" class="kst-reset kst-reset-cancel" @click="cancelResetHudPrefs">{{ t('Отмена', 'Cancel') }}</button>
+            </div>
             <span class="kst-hint">/ke</span>
           </div>
         </div>
@@ -1040,9 +1056,10 @@ const lobby = createLobby(core, state)
 const result = createResult(state, effects, lobby)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
 
-const { hudPrefs, settingsOpen, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
+const { hudPrefs, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
   applyHudOpacity, loadHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
-  onOpacityInput, setAbilitiesPos, resetHudPrefs, toggleSettings, closeSettings, applyLanguage,
+  onOpacityInput, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs, resetHudPrefs,
+  toggleSettings, closeSettings, applyLanguage,
   applyUiCommand, applyUiSync, localizeModeLabel, engineLua } = core
 
 const { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, countdown,

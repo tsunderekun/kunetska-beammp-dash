@@ -172,7 +172,7 @@ At 900px and below the sidebar moves off-screen and opens from the top menu butt
 
 Status collapses to one column: the status rail, metrics and player list wrap, and long addresses and names break inside their cards. Races stack the phase, compact config rows with visible icon + label actions (touch targets at least 44px), then rules/participants; Race settings holds the global settings, winter tyres and the collapsed track library; the vehicle pool goes one card per row. On mobile Calendar shows the event list first and opens the form with the “Schedule event” button. Logs fill the height between the top bar and the bottom nav, long lines wrap inside the terminal, and the command field and send button stay reachable. Inputs and selects use 16px text so iOS does not zoom the page, modals are constrained to the viewport and scroll inside. Tables and closed settings disclosures do not stretch the page horizontally: at 320–390px `scrollWidth` matches the screen width, and wide tables scroll inside their own container.
 
-The interface language is chosen in System → Interface as described above; it applies to navigation, the main screens and their dynamic labels, while server text, logs, HUD and user-entered content are not translated.
+The interface language is chosen in System → Interface as described above; it applies to navigation, the main screens and their dynamic labels, while server text, logs, HUD and user-entered content are not translated. Toast texts (including `p0Toast`) and dynamic error messages with placeholders such as `{value}` are covered in all 7 locale dictionaries; placeholder templates are translated in `i18n.js` by regular-expression patterns.
 
 ## Styling
 

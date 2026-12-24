@@ -194,6 +194,30 @@ class HudSettingsTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.style)
 
+    def test_reset_is_two_step_and_disarms(self):
+        self.assertIn('const resetArmed = ref(false)', self.script)
+        self.assertIn('function askResetHudPrefs() {', self.script)
+        self.assertIn('function cancelResetHudPrefs() {', self.script)
+        start = self.script.index('function resetHudPrefs() {')
+        block = self.script[start:self.script.index('}', start)]
+        self.assertIn('resetArmed.value = false', block)
+        start = self.script.index('function setSettingsOpen(value) {')
+        block = self.script[start:self.script.index('}', start)]
+        self.assertIn('if (!settingsOpen.value) resetArmed.value = false', block)
+        for marker in (
+            'class="kst-reset-row"',
+            ':class="{ \'kst-reset-armed\': resetArmed }"',
+            '@click="resetArmed ? resetHudPrefs() : askResetHudPrefs()"',
+            "{{ resetArmed ? t('Подтвердить сброс?', 'Confirm reset?') "
+            ": t('Сбросить настройки', 'Reset settings') }}",
+            'v-if="resetArmed"',
+            '@click="cancelResetHudPrefs"',
+            "{{ t('Отмена', 'Cancel') }}",
+        ):
+            self.assertIn(marker, self.vue)
+        for selector in ('.kst-reset-row {', '.kst-reset-armed {', '.kst-reset-cancel {'):
+            self.assertIn(selector, self.style)
+
     def test_escape_still_closes_the_settings(self):
         # The new controls live inside the existing dialog: the Escape handler
         # must keep closing it.

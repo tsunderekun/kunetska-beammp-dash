@@ -16,6 +16,7 @@ class HudAccessibilityTests(unittest.TestCase):
         assets = hud_assets()
         cls.vue = assets.vue
         cls.app_vue = assets.app_vue
+        cls.template = assets.template
         cls.script = assets.script
         cls.style = assets.style
 
@@ -65,6 +66,24 @@ class HudAccessibilityTests(unittest.TestCase):
         self.assertIn('@focusout="resumeResultAutoHide"', self.vue)
         self.assertIn('v-if="resultReopenVisible"', self.vue)
         self.assertIn('@click="reopenResult"', self.vue)
+
+    def test_result_table_has_full_aria_grid(self):
+        start = self.template.index('class="kr-table"')
+        block = self.template[start:self.template.index('class="kr-foot"', start)]
+        for marker in (
+            'role="table"',
+            ':aria-label="t(\'Итоги заезда\', \'Race results\')"',
+            ':aria-rowcount="players.length + 1"',
+            ':aria-colcount="isDerby ? 3 : 5"',
+            'role="row"',
+            'role="columnheader"',
+            'role="cell"',
+            'aria-hidden="true"',
+        ):
+            self.assertIn(marker, block)
+        self.assertGreaterEqual(block.count('role="row"'), 2)
+        self.assertGreaterEqual(block.count('role="columnheader"'), 3)
+        self.assertGreaterEqual(block.count('role="cell"'), 3)
 
     def test_music_and_settings_controls_have_accessible_names(self):
         for marker in (

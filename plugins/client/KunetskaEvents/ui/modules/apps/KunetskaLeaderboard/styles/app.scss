@@ -2820,6 +2820,28 @@
   background: rgba(255, 92, 92, 0.22);
 }
 
+.kst-reset-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.kst-reset-armed {
+  background: rgba(255, 92, 92, 0.28);
+  color: #ffd0d0;
+}
+
+.kst-reset-cancel {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0f0f0;
+}
+
+.kst-reset-cancel:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
 .kst-hint {
   font-size: 0.72rem;
   color: rgba(255, 255, 255, 0.75);
