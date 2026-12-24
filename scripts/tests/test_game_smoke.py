@@ -23,6 +23,57 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("covet|Ibishu Covet|race", game_smoke.FIXTURE_ACTIVE_POOL)
         self.assertEqual(7, len(game_smoke.FIXTURE_MODULES_RUNTIME.splitlines()))
 
+    def test_fixture_settings_follow_format(self):
+        for fmt in ("sprint", "rally", "ring", "heat_final"):
+            with self.subTest(fmt=fmt):
+                text = game_smoke.render_fixture_settings(fmt)
+                self.assertIn(f"race_format={fmt}\n", text)
+                self.assertIn("checkpoints_enabled=1\n", text)
+        for fmt in ("drag", "derby"):
+            with self.subTest(fmt=fmt):
+                text = game_smoke.render_fixture_settings(fmt)
+                self.assertIn(f"race_format={fmt}\n", text)
+                self.assertIn("checkpoints_enabled=0\n", text)
+        ring = game_smoke.render_fixture_settings("ring", ring_laps=5)
+        self.assertIn("ring_laps=5\n", ring)
+        self.assertIn("repair_mode=allow\n", ring)
+        self.assertIn("cut_mode=off\n", ring)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.render_fixture_settings("nascar")
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.render_fixture_settings("ring", ring_laps=6)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.render_fixture_settings("ring", ring_laps=1)
+
+    def test_ssh_fixture_writer_uses_selected_format(self):
+        import subprocess
+
+        class RecordingServer(game_smoke.SshServer):
+            def __init__(self):
+                super().__init__("user@example")
+                self.writes = {}
+
+            def run(self, body, check=True):
+                return subprocess.CompletedProcess(["ssh"], 0, b"", b"")
+
+            def write_text(self, relative, text):
+                self.writes[relative] = text
+
+        server = RecordingServer()
+        server.write_fixture_files("drag", ring_laps=4)
+        settings = server.writes["Resources/Server/KunetskaEvents/settings.txt"]
+        self.assertIn("race_format=drag\n", settings)
+        self.assertIn("checkpoints_enabled=0\n", settings)
+        self.assertIn("ring_laps=4\n", settings)
+        self.assertEqual(
+            game_smoke.FIXTURE_ACTIVE_POOL,
+            server.writes["Resources/Server/KunetskaEvents/active_pool.txt"],
+        )
+        self.assertEqual(
+            game_smoke.FIXTURE_MODULES_RUNTIME,
+            server.writes["Resources/Server/KunetskaEvents/modules.runtime"],
+        )
+
     def test_server_config_requires_key_and_formats_toml(self):
         with self.assertRaises(game_smoke.SmokeError):
             game_smoke.render_server_config("  ")
@@ -73,6 +124,10 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("rp.route[#rp.route].pos", finish)
         self.assertIn("finishNormal", finish)
         self.assertIn("spawn.safeTeleport", finish)
+        self.assertIn("_preparedFinish", finish)
+        self.assertIn("_preparedFinish", game_smoke.LUA_ROUTE_READY)
+        self.assertIn("return 'ready'", game_smoke.LUA_ROUTE_READY)
+        self.assertIn("_ringCooldown", game_smoke.LUA_RING_COOLDOWN)
 
     def test_source_has_no_private_host_or_key(self):
         source = (game_smoke.ROOT / "scripts" / "game_smoke.py").read_text(encoding="utf-8")
@@ -82,18 +137,21 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(game_smoke.AUTH_KEY_ENV, "KUNETSKA_SMOKE_AUTH_KEY")
 
 
-def make_events(race_id="smoke-1", **overrides):
+def make_events(race_id="smoke-1", race_format="sprint", stage=None, **overrides):
     finish = {
         "race_id": race_id, "pid": 0, "name": "tester", "place": 1,
         "time": 12.5, "penalty_sec": 0, "score": 11, "cp_progress": 2,
         "cp_total": 2, "dnf": False, "disq": False,
     }
     finish.update(overrides.pop("finish", {}))
+    start = {
+        "race_id": race_id, "mode": "race", "format": race_format,
+        "track": "random road (~972m)", "participants": [{"pid": 0, "name": "tester"}],
+    }
+    if stage:
+        start["stage"] = stage
     events = [
-        {"ts": 1, "type": "race_start", "data": {
-            "race_id": race_id, "mode": "race", "format": "sprint",
-            "track": "random road (~972m)", "participants": [{"pid": 0, "name": "tester"}],
-        }},
+        {"ts": 1, "type": "race_start", "data": start},
         {"ts": 2, "type": "race_finish", "data": finish},
         {"ts": 2, "type": "race_end", "data": {
             "race_id": race_id, "reason": "all_finished", "track": "random road (~972m)",
@@ -113,6 +171,49 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(1, report["place"])
         self.assertEqual("all_finished", report["reason"])
         self.assertEqual([1, 2], report["observed_progress"])
+
+    def test_valid_ring_and_format_checks(self):
+        events = make_events(race_format="ring")
+        report = game_smoke.validate_smoke_result(
+            "smoke-1", events, 2, [1, 2, 1, 2, 1, 2],
+            race_format="ring", laps=3, ring_laps=3)
+        self.assertEqual(3, report["laps_total"])
+        self.assertNotIn("laps_done", report)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.validate_smoke_result(
+                "smoke-1", events, 2, [1, 2], race_format="ring", laps=3)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.validate_smoke_result(
+                "smoke-1", events, 2, [1, 2, 1, 2, 1, 2],
+                race_format="ring", laps=3, ring_laps=2)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.validate_smoke_result(
+                "smoke-1", make_events(), 2, [1, 2], race_format="rally")
+
+    def test_valid_no_checkpoint_formats(self):
+        for fmt in ("drag", "derby"):
+            with self.subTest(fmt=fmt):
+                report = game_smoke.validate_smoke_result(
+                    "smoke-1",
+                    make_events(race_format=fmt, finish={"cp_progress": 0, "cp_total": 0}),
+                    0, [], race_format=fmt)
+                self.assertEqual(fmt, report["format"])
+                self.assertEqual([], report["observed_progress"])
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.validate_smoke_result(
+                "smoke-1",
+                make_events(race_format="drag", finish={"cp_progress": 0, "cp_total": 0}),
+                1, [1], race_format="drag")
+
+    def test_heat_final_requires_single_stage(self):
+        ok = game_smoke.validate_smoke_result(
+            "smoke-1", make_events(race_format="heat_final", stage="single"),
+            2, [1, 2], race_format="heat_final")
+        self.assertEqual("single", ok["stage"])
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.validate_smoke_result(
+                "smoke-1", make_events(race_format="heat_final"),
+                2, [1, 2], race_format="heat_final")
 
     def test_rejects_missing_finish_and_end(self):
         with self.assertRaises(game_smoke.SmokeError):
@@ -152,11 +253,17 @@ class FakeClock:
 
 
 class FakeServer:
-    def __init__(self):
+    def __init__(self, race_format="sprint", cp_total=2, ring_laps=3,
+                 retry_first=False):
         self.phase = "finished"
-        self.race_id = "smoke-1"
-        self.cp_total = 2
+        self.race_id = None
+        self.race_format = race_format
+        self.cp_total = cp_total
         self.cp_progress = 0
+        self.ring_laps = ring_laps
+        self.ring_laps_done = 0
+        self.retry_first = retry_first
+        self.starts = 0
         self.disq = False
         self.event_log = [{"ts": 0, "type": "race_start", "data": {"race_id": "old-race"}}]
         self.commands = []
@@ -165,15 +272,37 @@ class FakeServer:
         self.commands.append(line)
         if line == "START_RACE|1|15|1":
             self.phase = "racing"
-            self.event_log.append({"ts": 1, "type": "race_start", "data": {
-                "race_id": self.race_id, "format": "sprint", "track": "test track"}})
+            if self.retry_first:
+                self.starts += 1
+                canceled = f"smoke-{self.starts}"
+                self.event_log.append({"ts": self.starts, "type": "race_start", "data": {
+                    "race_id": canceled, "format": self.race_format,
+                    "track": "test track"}})
+                self.event_log.append({"ts": self.starts, "type": "race_end", "data": {
+                    "race_id": canceled, "reason": "stopped", "results": []}})
+            self.starts += 1
+            self.race_id = f"smoke-{self.starts}"
+            self.cp_progress = 0
+            self.ring_laps_done = 0
+            self.disq = False
+            data = {
+                "race_id": self.race_id, "format": self.race_format,
+                "track": "test track",
+            }
+            if self.race_format == "heat_final":
+                data["stage"] = "single"
+            self.event_log.append({"ts": self.starts, "type": "race_start", "data": data})
 
     def state(self):
         return {
             "phase": self.phase,
+            "race_id": self.race_id or "",
+            "race_format": self.race_format,
+            "ring_laps": self.ring_laps,
             "participants": [{
                 "pid": 0, "cp_progress": self.cp_progress,
                 "cp_total": self.cp_total, "disq": self.disq,
+                "ring_laps_done": self.ring_laps_done,
             }],
         }
 
@@ -206,7 +335,16 @@ class FakeGame:
         import re
         if code == game_smoke.LUA_COUNT_META:
             return str(self.server.cp_total)
+        if code == game_smoke.LUA_ROUTE_READY:
+            return "ready"
+        if code == game_smoke.LUA_RING_COOLDOWN:
+            return "0"
         if code == game_smoke.LUA_FINISH_TELEPORT:
+            if self.server.race_format == "ring":
+                self.server.ring_laps_done += 1
+                if self.server.ring_laps_done < self.server.ring_laps:
+                    self.server.cp_progress = 0
+                    return "true"
             self.server.finish()
             return "true"
         match = re.search(r"E\._cpMeta\[(\d+)\]", code)
@@ -228,6 +366,7 @@ class RunSmokeTests(unittest.TestCase):
             finish_timeout=1, clock=clk.clock, sleep=clk.sleep, poll=0.1)
         self.assertTrue(game.ready)
         self.assertEqual("smoke-1", report["race_id"])
+        self.assertEqual("sprint", report["format"])
         self.assertEqual([1, 2], report["observed_progress"])
         self.assertEqual(["START_RACE|1|15|1"], server.commands)
         self.assertEqual(2, server.cp_progress)
@@ -242,6 +381,107 @@ class RunSmokeTests(unittest.TestCase):
             game_smoke.run_smoke(
                 server, game, timeout=2, cp_delay=0.05, cp_timeout=0.5,
                 finish_timeout=0.5, clock=clk.clock, sleep=clk.sleep, poll=0.1)
+
+    def test_run_smoke_rally_and_heat_final(self):
+        for fmt in ("rally", "heat_final"):
+            with self.subTest(fmt=fmt):
+                clk = FakeClock()
+                server = FakeServer(race_format=fmt)
+                game = FakeGame(server)
+                report = game_smoke.run_smoke(
+                    server, game, race_format=fmt, timeout=5, cp_delay=0.05,
+                    cp_timeout=1, finish_timeout=1, clock=clk.clock,
+                    sleep=clk.sleep, poll=0.1)
+                self.assertEqual(fmt, report["format"])
+                self.assertEqual([1, 2], report["observed_progress"])
+                if fmt == "heat_final":
+                    self.assertEqual("single", report["stage"])
+
+    def test_run_smoke_ring_laps(self):
+        clk = FakeClock()
+        server = FakeServer(race_format="ring", cp_total=2, ring_laps=3)
+        game = FakeGame(server)
+        report = game_smoke.run_smoke(
+            server, game, race_format="ring", ring_laps=3, timeout=5,
+            cp_delay=0.05, cp_timeout=1, finish_timeout=1,
+            clock=clk.clock, sleep=clk.sleep, poll=0.1)
+        self.assertEqual("ring", report["format"])
+        self.assertEqual([1, 2, 1, 2, 1, 2], report["observed_progress"])
+        self.assertEqual(3, report["laps_total"])
+        self.assertEqual(3, report["laps_done"])
+        self.assertEqual(3, server.ring_laps_done)
+
+    def test_run_smoke_drag_and_derby_have_no_checkpoints(self):
+        for fmt in ("drag", "derby"):
+            with self.subTest(fmt=fmt):
+                clk = FakeClock()
+                server = FakeServer(race_format=fmt, cp_total=0)
+                game = FakeGame(server)
+                report = game_smoke.run_smoke(
+                    server, game, race_format=fmt, timeout=5, cp_delay=0.05,
+                    cp_timeout=1, finish_timeout=1, clock=clk.clock,
+                    sleep=clk.sleep, poll=0.1)
+                self.assertEqual(fmt, report["format"])
+                self.assertEqual(0, report["cp_total"])
+                self.assertEqual([], report["observed_progress"])
+                self.assertEqual(1, report["place"])
+
+    def test_run_smoke_rejects_checkpoints_in_drag_or_derby(self):
+        clk = FakeClock()
+        server = FakeServer(race_format="drag", cp_total=2)
+        game = FakeGame(server)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.run_smoke(
+                server, game, race_format="drag", timeout=5,
+                cp_delay=0.05, cp_timeout=1, finish_timeout=1,
+                clock=clk.clock, sleep=clk.sleep, poll=0.1)
+
+    def test_run_smoke_ring_laps_mismatch_fails(self):
+        clk = FakeClock()
+        server = FakeServer(race_format="ring", cp_total=2, ring_laps=3)
+
+        class BadRingGame(FakeGame):
+            def lua(self, code, timeout=2.0):
+                result = super().lua(code, timeout)
+                if code == game_smoke.LUA_FINISH_TELEPORT and self.server.phase == "finished":
+                    self.server.ring_laps_done = self.server.ring_laps - 1
+                return result
+
+        game = BadRingGame(server)
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.run_smoke(
+                server, game, race_format="ring", ring_laps=3, timeout=5,
+                cp_delay=0.05, cp_timeout=1, finish_timeout=1,
+                clock=clk.clock, sleep=clk.sleep, poll=0.1)
+
+    def test_run_smoke_repeat_creates_new_race(self):
+        clk = FakeClock()
+        server = FakeServer()
+        game = FakeGame(server)
+        reports = [
+            game_smoke.run_smoke(
+                server, game, race_format="sprint", timeout=5, cp_delay=0.05,
+                cp_timeout=1, finish_timeout=1, clock=clk.clock,
+                sleep=clk.sleep, poll=0.1)
+            for _ in range(2)
+        ]
+        self.assertEqual(["smoke-1", "smoke-2"], [r["race_id"] for r in reports])
+        self.assertEqual(["START_RACE|1|15|1"] * 2, server.commands)
+
+    def test_run_smoke_uses_active_race_after_route_retry(self):
+        clk = FakeClock()
+        server = FakeServer(retry_first=True)
+        game = FakeGame(server)
+        report = game_smoke.run_smoke(
+            server, game, race_format="sprint", timeout=5, cp_delay=0.05,
+            cp_timeout=1, finish_timeout=1, clock=clk.clock,
+            sleep=clk.sleep, poll=0.1)
+        self.assertEqual("smoke-2", report["race_id"])
+
+    def test_run_smoke_unknown_format_fails(self):
+        server = FakeServer()
+        with self.assertRaises(game_smoke.SmokeError):
+            game_smoke.run_smoke(server, FakeGame(server), race_format="nascar")
 
 
 class CliTests(unittest.TestCase):
@@ -258,12 +498,46 @@ class CliTests(unittest.TestCase):
         self.assertIn("checkpoints: 2/2 passed  place: 1  time: 12.5s", text)
         self.assertIn("end: all_finished", text)
 
+    def test_report_format_repeat_and_ring(self):
+        report = {
+            "race_id": "smoke-2", "format": "ring", "track": "loop",
+            "cp_total": 2, "observed_progress": [1, 2, 1, 2],
+            "place": 1, "time": 20.0, "penalty_sec": 0, "score": 11,
+            "reason": "all_finished", "laps_done": 2, "laps_total": 2,
+        }
+        text = game_smoke.format_report(report, index=2, total=3)
+        self.assertTrue(text.startswith("GAME SMOKE PASS\nrun: 2/3\n"))
+        self.assertIn("race_id: smoke-2  format: ring", text)
+        self.assertIn("laps: 2/2", text)
+
     def test_defaults_never_target_live_port(self):
         args = game_smoke.parse_args(["--ssh", "user@example"])
         self.assertEqual(game_smoke.PORT_DEFAULT, args.port)
         self.assertEqual(30815, args.port)
         self.assertEqual(game_smoke.REMOTE_DIR_DEFAULT, args.remote_dir)
         self.assertFalse(args.setup_server)
+        self.assertEqual("sprint", args.format)
+        self.assertEqual(1, args.repeat)
+        self.assertEqual(game_smoke.RING_LAPS_DEFAULT, args.ring_laps)
+
+    def test_cli_format_repeat_and_ring_laps(self):
+        args = game_smoke.parse_args([
+            "--ssh", "user@example", "--format", "ring",
+            "--ring-laps", "4", "--repeat", "3",
+        ])
+        self.assertEqual("ring", args.format)
+        self.assertEqual(4, args.ring_laps)
+        self.assertEqual(3, args.repeat)
+        alias = game_smoke.parse_args([
+            "--ssh", "user@example", "--scenario", "derby",
+        ])
+        self.assertEqual("derby", alias.format)
+        with self.assertRaises(SystemExit):
+            game_smoke.parse_args(["--ssh", "user@example", "--format", "nascar"])
+        with self.assertRaises(SystemExit):
+            game_smoke.parse_args(["--ssh", "user@example", "--repeat", "0"])
+        with self.assertRaises(SystemExit):
+            game_smoke.parse_args(["--ssh", "user@example", "--ring-laps", "6"])
 
     def test_ssh_requires_target(self):
         with self.assertRaises(SystemExit):

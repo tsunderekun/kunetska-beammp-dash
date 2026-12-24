@@ -3,8 +3,10 @@
 
 The driver launches BeamMP Launcher and BeamNG.drive itself, joins the isolated
 BeamMP test server through `MPCoreNetwork.connectToServer`, drives the client
-over `-luastdin` (no window focus, clicks or clipboard), runs one `sprint` race
-and checks every checkpoint plus the finish on the server.
+over `-luastdin` (no window focus, clicks or clipboard), runs a race in the
+requested format (`sprint` by default) and checks the server events for that
+format.  The whole run can be repeated against the same test server with
+`--repeat N` (each repeat creates a new race).
 
 Desktop app lifecycle goes through `agent-desktop`
 (https://github.com/vercel-labs/agent-desktop, `npm install -g agent-desktop`)
@@ -42,19 +44,30 @@ AUTH_KEY_ENV = "KUNETSKA_SMOKE_AUTH_KEY"
 CLIENT_ZIP_TARGETS = ("scripts", "lua", "art", "ui", "settings")
 ACTIVE_RACE_PHASES = {"ready", "countdown", "racing", "intermission"}
 LAUNCHER_PORT = 4444
+SUPPORTED_FORMATS = ("sprint", "rally", "ring", "drag", "derby", "heat_final")
+CHECKPOINT_FORMATS = {"sprint", "rally", "ring", "heat_final"}
+NO_CHECKPOINT_FORMATS = {"drag", "derby"}
+DEFAULT_FORMAT = "sprint"
+RING_LAPS_DEFAULT = 3
+RING_LAPS_MIN = 2
+RING_LAPS_MAX = 5
+# Server MIN_FINISH_SECONDS is 5 (3 for a 1/8-mile drag).  Wait a little longer
+# so a scripted finish is never rejected as "too close to the start".
+MIN_FINISH_WAIT = 5.2
 
 # Teleport fixture: one fast stock car, no powerups, cut checks off and repair
-# allowed so scripted teleports cannot disqualify the run.
-FIXTURE_SETTINGS = """\
+# allowed so scripted teleports cannot disqualify the run.  Format-specific
+# fields (race_format, checkpoints_enabled, ring_laps) are filled per scenario.
+FIXTURE_SETTINGS_TEMPLATE = """\
 allow_repair=1
 repair_mode=allow
-race_format=sprint
-ring_laps=3
+race_format={race_format}
+ring_laps={ring_laps}
 reset_limit=5
 dnf_broken=1
 free_mech_repair=1
 auto_dnf_delay=10
-checkpoints_enabled=1
+checkpoints_enabled={checkpoints_enabled}
 ready_check_enabled=0
 balance_enabled=0
 sabotage_target=top_self
@@ -95,6 +108,43 @@ admin=1
 
 class SmokeError(RuntimeError):
     """A failed smoke assertion or environment precondition."""
+
+
+def normalize_format(value: str) -> str:
+    fmt = str(value or "").strip().lower()
+    if fmt not in SUPPORTED_FORMATS:
+        raise SmokeError(
+            f"unsupported smoke format {value!r}; expected one of: "
+            + ", ".join(SUPPORTED_FORMATS)
+        )
+    return fmt
+
+
+def normalize_ring_laps(value) -> int:
+    try:
+        laps = int(value)
+    except (TypeError, ValueError) as exc:
+        raise SmokeError(f"ring_laps must be an integer, got {value!r}") from exc
+    if laps < RING_LAPS_MIN or laps > RING_LAPS_MAX:
+        raise SmokeError(
+            f"ring_laps must be between {RING_LAPS_MIN} and {RING_LAPS_MAX}, got {laps}"
+        )
+    return laps
+
+
+def render_fixture_settings(race_format: str = DEFAULT_FORMAT,
+                            ring_laps: int = RING_LAPS_DEFAULT) -> str:
+    fmt = normalize_format(race_format)
+    laps = normalize_ring_laps(ring_laps)
+    checkpoints = "0" if fmt in NO_CHECKPOINT_FORMATS else "1"
+    return FIXTURE_SETTINGS_TEMPLATE.format(
+        race_format=fmt,
+        ring_laps=laps,
+        checkpoints_enabled=checkpoints,
+    )
+
+
+FIXTURE_SETTINGS = render_fixture_settings(DEFAULT_FORMAT, RING_LAPS_DEFAULT)
 
 
 def render_server_config(auth_key: str, port: int = PORT_DEFAULT,
@@ -222,15 +272,32 @@ LUA_COUNT_META = (
 LUA_FINISH_TELEPORT = (
     "local E=extensions.kunetskaEvents; "
     "local v=be:getPlayerVehicle(0); "
+    "assert(E and E._racePath, 'no race path'); "
     "local rp=E._racePath; "
-    "assert(rp and rp.route and #rp.route > 0, 'no race route'); "
-    "local f=rp.route[#rp.route].pos; "
-    "local n=rp.finishNormal or vec3(0,1,0); "
-    "local p=vec3(f.x + n.x*2, f.y + n.y*2, f.z); "
-    "local rot=quatFromDir(n, vec3(0,0,1)); "
+    "local f; "
+    "if rp.route and #rp.route > 0 then f=rp.route[#rp.route].pos end; "
+    "if not f and E._preparedFinish then "
+    "f=vec3(E._preparedFinish.x, E._preparedFinish.y, E._preparedFinish.z) end; "
+    "assert(f, 'no race route'); "
+    "local n=rp.finishNormal; "
+    "local p; "
+    "if n then p=vec3(f.x + n.x*2, f.y + n.y*2, f.z) "
+    "else p=vec3(f.x, f.y, f.z + 0.5) end; "
+    "local dir=n or vec3(0,1,0); "
+    "local rot=quatFromDir(dir, vec3(0,0,1)); "
     "local ok=pcall(spawn.safeTeleport, v, p, rot, nil,nil,nil,nil,false); "
     "if not ok then v:setPositionRotation(p.x,p.y,p.z+0.8,rot.x,rot.y,rot.z,rot.w) end; "
     "E._resetAfterTeleport(3); return true"
+)
+
+LUA_ROUTE_READY = (
+    "local E=extensions.kunetskaEvents; "
+    "if E and E._preparedFinish and E._racePath then return 'ready' end; "
+    "return 'wait'"
+)
+LUA_RING_COOLDOWN = (
+    "local E=extensions.kunetskaEvents; "
+    "return tostring(E and E._ringCooldown or 0)"
 )
 
 
@@ -375,10 +442,12 @@ class SshServer:
                 raise SmokeError("test server did not initialize KunetskaEvents:\n" + tail)
             sleep(0.25)
 
-    def write_fixture_files(self) -> None:
+    def write_fixture_files(self, race_format: str = DEFAULT_FORMAT,
+                            ring_laps: int = RING_LAPS_DEFAULT) -> None:
         server_rel = "Resources/Server/KunetskaEvents"
+        settings = render_fixture_settings(race_format, ring_laps)
         self.run(f'mkdir -p "$D"/{shlex.quote(server_rel)} "$D"/Resources/Client\n')
-        self.write_text(f"{server_rel}/settings.txt", FIXTURE_SETTINGS)
+        self.write_text(f"{server_rel}/settings.txt", settings)
         self.write_text(f"{server_rel}/active_pool.txt", FIXTURE_ACTIVE_POOL)
         self.write_text(f"{server_rel}/modules.runtime", FIXTURE_MODULES_RUNTIME)
 
@@ -835,7 +904,11 @@ def participant_for(state: dict, pid: int = 0) -> dict:
 
 
 def validate_smoke_result(race_id: str, events: list[dict], cp_total: int,
-                          observed_progress: list[int]) -> dict:
+                          observed_progress: list[int], *,
+                          race_format: str | None = None,
+                          laps: int = 1,
+                          ring_laps: int | None = None,
+                          expected_stage: str | None = None) -> dict:
     starts = race_events(events, "race_start", race_id)
     if not starts:
         raise SmokeError(f"race_start event missing for race {race_id}")
@@ -851,29 +924,53 @@ def validate_smoke_result(race_id: str, events: list[dict], cp_total: int,
     ]
     if dqs:
         raise SmokeError("unexpected DQ incident: " + json.dumps(dqs[-1], ensure_ascii=False))
-    expected = list(range(1, int(cp_total) + 1))
+    start = starts[-1].get("data") or {}
+    actual_format = str(start.get("format") or "")
+    if race_format is not None:
+        expected_format = normalize_format(race_format)
+        if actual_format != expected_format:
+            raise SmokeError(
+                f"race_start format mismatch: got {actual_format!r}, expected {expected_format!r}"
+            )
+    total = int(cp_total)
+    if total < 0:
+        raise SmokeError(f"cp_total must be non-negative, got {cp_total}")
+    total_laps = max(1, int(laps))
+    if race_format == "ring" and ring_laps is not None:
+        if int(ring_laps) != total_laps:
+            raise SmokeError(
+                f"ring_laps mismatch between run ({total_laps}) and validation ({ring_laps})"
+            )
+    expected = list(range(1, total + 1)) * total_laps
     if observed_progress != expected:
         raise SmokeError(
             f"checkpoint progress mismatch: observed {observed_progress}, expected {expected}"
         )
+    if computed_stage := expected_stage or (
+        "single" if race_format == "heat_final" else None
+    ):
+        actual_stage = str(start.get("stage") or "")
+        if actual_stage != computed_stage:
+            raise SmokeError(
+                f"race_start stage mismatch: got {actual_stage!r}, expected {computed_stage!r}"
+            )
     finish = finishes[-1].get("data") or {}
     if finish.get("disq") or finish.get("dnf"):
         raise SmokeError("race_finish is disqualified/DNF: " + json.dumps(finish, ensure_ascii=False))
     if finish.get("place") is None or int(finish.get("place") or 0) < 1:
         raise SmokeError("race_finish has no place: " + json.dumps(finish, ensure_ascii=False))
-    if int(finish.get("cp_progress") or 0) != int(cp_total):
+    if int(finish.get("cp_progress") or 0) != total:
         raise SmokeError("race_finish checkpoint progress != total: " + json.dumps(finish, ensure_ascii=False))
-    if int(finish.get("cp_total") or 0) != int(cp_total):
+    if int(finish.get("cp_total") or 0) != total:
         raise SmokeError("race_finish cp_total mismatch: " + json.dumps(finish, ensure_ascii=False))
     end = ends[-1].get("data") or {}
     if end.get("reason") != "all_finished":
         raise SmokeError("unexpected race_end reason: " + json.dumps(end, ensure_ascii=False))
-    start = starts[-1].get("data") or {}
-    return {
+    report = {
         "race_id": str(race_id),
-        "format": start.get("format") or "",
+        "format": actual_format,
         "track": start.get("track") or finish.get("track") or "",
-        "cp_total": int(cp_total),
+        "cp_total": total,
         "place": int(finish.get("place")),
         "time": finish.get("time"),
         "penalty_sec": finish.get("penalty_sec", 0),
@@ -881,12 +978,85 @@ def validate_smoke_result(race_id: str, events: list[dict], cp_total: int,
         "reason": end.get("reason"),
         "observed_progress": observed_progress,
     }
+    stage = start.get("stage")
+    if stage:
+        report["stage"] = str(stage)
+    if race_format == "ring":
+        report["laps_total"] = total_laps
+    return report
 
 
-def run_smoke(server, game, *, timeout: float = 60.0, cp_delay: float = 0.7,
+def _wait_finish_elapsed(started_at: float, minimum: float,
+                         clock, sleep, poll: float) -> None:
+    while True:
+        remaining = minimum - (clock() - started_at)
+        if remaining <= 0:
+            return
+        sleep(min(poll, remaining))
+
+
+def _wait_checkpoint(server, game, index: int, *, cp_delay: float,
+                     cp_timeout: float, clock, sleep, poll: float) -> int:
+    game.lua(lua_cp_teleport(index, True))
+    sleep(cp_delay)
+    game.lua(lua_cp_teleport(index, False))
+
+    def cp_seen():
+        current = server.state()
+        pt = participant_for(current, 0)
+        if pt.get("disq"):
+            raise SmokeError(
+                f"participant disqualified at CP {index}: " + json.dumps(pt, ensure_ascii=False)
+            )
+        progress = int(pt.get("cp_progress") or 0)
+        if progress >= index:
+            return progress
+        return None
+
+    progress = wait_for(f"server cp_progress >= {index}", cp_seen,
+                        timeout=cp_timeout, clock=clock, sleep=sleep, poll=poll)
+    return int(progress)
+
+
+def _wait_ring_cooldown(game, *, clock, sleep, poll: float,
+                        timeout: float = 6.0) -> None:
+    def ready():
+        try:
+            value = float(str(game.lua(LUA_RING_COOLDOWN)).strip() or 0)
+        except (SmokeError, TypeError, ValueError):
+            return None
+        return True if value <= 0.05 else None
+
+    wait_for("ring lap cooldown", ready, timeout=timeout,
+             clock=clock, sleep=sleep, poll=poll)
+
+
+def _wait_ring_lap(server, lap_index: int, *, timeout: float, clock, sleep, poll: float) -> int:
+    def seen():
+        pt = participant_for(server.state(), 0)
+        if pt.get("disq"):
+            raise SmokeError(
+                f"participant disqualified before ring lap {lap_index}: "
+                + json.dumps(pt, ensure_ascii=False)
+            )
+        done = int(pt.get("ring_laps_done") or 0)
+        if done >= lap_index:
+            return done
+        return None
+
+    return int(wait_for(f"server ring_laps_done >= {lap_index}", seen,
+                        timeout=timeout, clock=clock, sleep=sleep, poll=poll))
+
+
+def run_smoke(server, game, *, race_format: str = DEFAULT_FORMAT,
+              ring_laps: int = RING_LAPS_DEFAULT,
+              timeout: float = 60.0, cp_delay: float = 0.7,
               cp_timeout: float = 5.0, finish_timeout: float = 12.0,
               clock=time.monotonic, sleep=time.sleep, poll: float = 0.25) -> dict:
-    """Run one sprint smoke against `server`/`game` adapters and return a report."""
+    """Run one race of `race_format` against `server`/`game` adapters."""
+    fmt = normalize_format(race_format)
+    laps = normalize_ring_laps(ring_laps) if fmt == "ring" else 1
+    expect_checkpoints = fmt in CHECKPOINT_FORMATS
     state = server.state()
     if str(state.get("phase") or "") in ACTIVE_RACE_PHASES:
         server.append_cmd("STOP_RACE")
@@ -907,53 +1077,79 @@ def run_smoke(server, game, *, timeout: float = 60.0, cp_delay: float = 0.7,
                 return event
         return None
 
-    start_event = wait_for("race_start event", find_new_start, timeout=15.0,
-                           clock=clock, sleep=sleep, poll=poll)
-    race_id = str((start_event.get("data") or {}).get("race_id"))
-
     def racing_state():
         current = server.state()
         if str(current.get("phase")) != "racing":
             return None
+        current_id = str(current.get("race_id") or "")
+        if current_id:
+            if current_id in old_ids:
+                return None
+        elif find_new_start() is None:
+            return None
         participant = participant_for(current, 0)
-        if int(participant.get("cp_total") or 0) <= 0:
+        if expect_checkpoints and int(participant.get("cp_total") or 0) <= 0:
             return None
         return current
 
     racing = wait_for("racing phase", racing_state, timeout=timeout,
                       clock=clock, sleep=sleep, poll=poll)
+    # Give the client frame loop a moment to process ke_go before teleporting.
+    sleep(min(0.3, max(0.05, poll)))
+    racing_at = clock()
+    race_id = str(racing.get("race_id") or "")
+    if not race_id:
+        start_event = find_new_start()
+        if start_event is None:
+            raise SmokeError("race_start event missing for the active race")
+        race_id = str((start_event.get("data") or {}).get("race_id") or "")
+    if not race_id:
+        raise SmokeError("active race has no race_id")
     participant = participant_for(racing, 0)
-    cp_total = int(participant.get("cp_total"))
+    cp_total = int(participant.get("cp_total") or 0)
     if participant.get("disq"):
         raise SmokeError("participant is already disqualified at race start")
-
-    wait_for("client checkpoint metadata", lambda: (
-        int(str(game.lua(LUA_COUNT_META)).strip() or 0) >= cp_total
-    ), timeout=10.0, clock=clock, sleep=sleep, poll=0.3)
+    if not expect_checkpoints and cp_total != 0:
+        raise SmokeError(
+            f"{fmt} race must not have checkpoints, client reported cp_total={cp_total}"
+        )
 
     observed = []
-    for index in range(1, cp_total + 1):
-        game.lua(lua_cp_teleport(index, True))
-        sleep(cp_delay)
-        game.lua(lua_cp_teleport(index, False))
+    if expect_checkpoints:
+        if cp_total <= 0:
+            raise SmokeError(f"{fmt} race reported no checkpoints (cp_total={cp_total})")
+        wait_for("client checkpoint metadata", lambda: (
+            int(str(game.lua(LUA_COUNT_META)).strip() or 0) >= cp_total
+        ), timeout=10.0, clock=clock, sleep=sleep, poll=0.3)
+        if fmt == "ring":
+            for lap in range(1, laps + 1):
+                for index in range(1, cp_total + 1):
+                    observed.append(_wait_checkpoint(
+                        server, game, index, cp_delay=cp_delay,
+                        cp_timeout=cp_timeout, clock=clock, sleep=sleep, poll=poll,
+                    ))
+                _wait_ring_cooldown(game, clock=clock, sleep=sleep, poll=poll)
+                if lap == laps:
+                    _wait_finish_elapsed(racing_at, MIN_FINISH_WAIT, clock, sleep, poll)
+                game.lua(LUA_FINISH_TELEPORT)
+                if lap < laps:
+                    _wait_ring_lap(server, lap, timeout=finish_timeout,
+                                   clock=clock, sleep=sleep, poll=poll)
+        else:
+            for index in range(1, cp_total + 1):
+                observed.append(_wait_checkpoint(
+                    server, game, index, cp_delay=cp_delay,
+                    cp_timeout=cp_timeout, clock=clock, sleep=sleep, poll=poll,
+                ))
+            _wait_finish_elapsed(racing_at, MIN_FINISH_WAIT, clock, sleep, poll)
+            game.lua(LUA_FINISH_TELEPORT)
+    else:
+        wait_for("client route ready", lambda: (
+            str(game.lua(LUA_ROUTE_READY)).strip() == "ready"
+        ), timeout=10.0, clock=clock, sleep=sleep, poll=poll)
+        _wait_finish_elapsed(racing_at, MIN_FINISH_WAIT, clock, sleep, poll)
+        game.lua(LUA_FINISH_TELEPORT)
 
-        def cp_seen(idx=index):
-            current = server.state()
-            pt = participant_for(current, 0)
-            if pt.get("disq"):
-                raise SmokeError(
-                    f"participant disqualified at CP {idx}: " + json.dumps(pt, ensure_ascii=False)
-                )
-            progress = int(pt.get("cp_progress") or 0)
-            if progress >= idx:
-                return progress
-            return None
-
-        progress = wait_for(f"server cp_progress >= {index}", cp_seen,
-                            timeout=cp_timeout, clock=clock, sleep=sleep, poll=poll)
-        observed.append(int(progress))
-
-    game.lua(LUA_FINISH_TELEPORT)
     wait_for(
         "race_finish event",
         lambda: (race_events(server.events(), "race_finish", race_id) or [None])[-1],
@@ -964,20 +1160,39 @@ def run_smoke(server, game, *, timeout: float = 60.0, cp_delay: float = 0.7,
         lambda: bool(race_events(server.events(), "race_end", race_id)),
         timeout=finish_timeout, clock=clock, sleep=sleep, poll=poll,
     )
-    return validate_smoke_result(race_id, server.events(), cp_total, observed)
+    report = validate_smoke_result(
+        race_id, server.events(), cp_total, observed,
+        race_format=fmt, laps=laps,
+        ring_laps=laps if fmt == "ring" else None,
+    )
+    if fmt == "ring":
+        final_pt = participant_for(server.state(), 0)
+        done = int(final_pt.get("ring_laps_done") or 0)
+        if done != laps:
+            raise SmokeError(
+                f"ring laps mismatch: server ring_laps_done={done}, expected {laps}"
+            )
+        report["laps_done"] = done
+    return report
 
 
-def format_report(report: dict) -> str:
-    return (
-        "GAME SMOKE PASS\n"
-        "race_id: {race_id}  format: {format}  track: {track}\n"
+def format_report(report: dict, *, index: int | None = None,
+                  total: int | None = None) -> str:
+    lines = ["GAME SMOKE PASS"]
+    if index is not None and total is not None:
+        lines.append(f"run: {index}/{total}")
+    lines.append(
+        "race_id: {race_id}  format: {format}  track: {track}".format(
+            race_id=report.get("race_id", ""),
+            format=report.get("format", ""),
+            track=report.get("track", ""),
+        )
+    )
+    summary = (
         "checkpoints: {passed}/{total} passed  place: {place}  time: {time}s  "
         "penalty: {penalty_sec}s  score: {score}  end: {reason}".format(
             passed=len(report.get("observed_progress") or []),
             total=report.get("cp_total"),
-            race_id=report.get("race_id", ""),
-            format=report.get("format", ""),
-            track=report.get("track", ""),
             place=report.get("place"),
             time=report.get("time"),
             penalty_sec=report.get("penalty_sec", 0),
@@ -985,11 +1200,43 @@ def format_report(report: dict) -> str:
             reason=report.get("reason", ""),
         )
     )
+    extra = []
+    if report.get("laps_total"):
+        extra.append("laps: {done}/{total}".format(
+            done=report.get("laps_done", "?"), total=report.get("laps_total")))
+    if report.get("stage"):
+        extra.append(f"stage: {report['stage']}")
+    if extra:
+        summary += "  " + "  ".join(extra)
+    lines.append(summary)
+    return "\n".join(lines)
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}") from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {number}")
+    return number
+
+
+def _ring_laps_arg(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected an integer, got {value!r}") from exc
+    if number < RING_LAPS_MIN or number > RING_LAPS_MAX:
+        raise argparse.ArgumentTypeError(
+            f"expected {RING_LAPS_MIN}..{RING_LAPS_MAX} laps, got {number}"
+        )
+    return number
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run one end-to-end sprint smoke test on a disposable BeamMP test server.",
+        description="Run end-to-end race smoke tests on a disposable BeamMP test server.",
     )
     parser.add_argument("--ssh", required=True,
                         help="SSH target of the test server host, e.g. user@host")
@@ -1012,6 +1259,14 @@ def parse_args(argv=None):
                         help="BeamNG.drive.x64.exe (default: from BeamNG.drive.ini installPath)")
     parser.add_argument("--launcher-exe", default=None,
                         help="BeamMP-Launcher.exe (default: BEAMMP_LAUNCHER or common paths)")
+    parser.add_argument("--format", "--scenario", dest="format",
+                        choices=SUPPORTED_FORMATS, default=DEFAULT_FORMAT,
+                        help="race format/scenario to smoke (default: sprint)")
+    parser.add_argument("--ring-laps", type=_ring_laps_arg, default=RING_LAPS_DEFAULT,
+                        help=f"laps for --format ring, {RING_LAPS_MIN}..{RING_LAPS_MAX} "
+                             f"(default: {RING_LAPS_DEFAULT})")
+    parser.add_argument("--repeat", type=_positive_int, default=1,
+                        help="number of separate races to run in this session (default: 1)")
     parser.add_argument("--timeout", type=float, default=60.0,
                         help="race start/countdown timeout in seconds")
     parser.add_argument("--connect-timeout", type=float, default=90.0,
@@ -1030,6 +1285,7 @@ def main(argv=None) -> int:
     game = None
     launcher = None
     desktop = None
+    current_repeat = 0
     try:
         desktop = AgentDesktop()
         desktop.status()
@@ -1038,7 +1294,7 @@ def main(argv=None) -> int:
 
         if args.setup_server:
             server.setup(auth_key)
-        server.write_fixture_files()
+        server.write_fixture_files(args.format, args.ring_laps)
         server.ensure_running()
 
         user_path = Path(args.user_path) if args.user_path else read_beamng_user_folder()
@@ -1072,13 +1328,20 @@ def main(argv=None) -> int:
             timeout=args.connect_timeout, poll=0.5,
         )
         game.wait_map_loaded(timeout=args.connect_timeout)
-        report = run_smoke(
-            server, game, timeout=args.timeout, cp_delay=args.cp_delay,
-        )
-        print(format_report(report))
+        for current_repeat in range(1, args.repeat + 1):
+            report = run_smoke(
+                server, game, race_format=args.format, ring_laps=args.ring_laps,
+                timeout=args.timeout, cp_delay=args.cp_delay,
+            )
+            print(format_report(report, index=current_repeat, total=args.repeat))
+            sys.stdout.flush()
         return 0
     except SmokeError as exc:
-        print(f"SMOKE FAILED: {exc}", file=sys.stderr)
+        print(
+            "SMOKE FAILED (format={}, repeat={}/{}): {}".format(
+                args.format, current_repeat or 1, args.repeat, exc),
+            file=sys.stderr,
+        )
         try:
             state = server.state()
             if state:

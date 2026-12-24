@@ -1,6 +1,6 @@
 # Игровой smoke-прогон
 
-`scripts/game_smoke.py` запускает один короткий `sprint` в настоящем BeamNG.drive и проверяет всю цепочку: подключение к тестовому BeamMP-серверу, `race_start`, отсчёт/GO, `ke_cp` по каждому чекпоинту, финиш `ke_arrived` и события `race_finish` / `race_end` с `cp_progress == cp_total`.
+`scripts/game_smoke.py` запускает заезды в настоящем BeamNG.drive и проверяет всю цепочку: подключение к тестовому BeamMP-серверу, `race_start`, отсчёт/GO, чекпоинты `ke_cp`, финиш (`ke_arrived` или `ke_lap` у кольца) и события `race_finish` / `race_end`. Формат выбирается флагом `--format` (`--scenario`), число заездов подряд — флагом `--repeat`.
 
 Живой сервер не используется: нужен отдельный одноразовый каталог BeamMP-сервера и свободный порт (по умолчанию `30815`). Прогон полностью автоматический — игру и лаунчер скрипт запускает и закрывает сам, подходит для ночных запусков.
 
@@ -21,36 +21,76 @@ $env:KUNETSKA_SMOKE_AUTH_KEY = "<ключ отдельного тестовог�
 python scripts/game_smoke.py --ssh <user>@<host> --setup-server
 ```
 
-Повторный прогон без перезаписи кода сервера и клиентского мода:
+Повторный `sprint` без перезаписи кода сервера и клиентского мода:
 
 ```powershell
 python scripts/game_smoke.py --ssh <user>@<host>
 ```
 
-Полезные флаги: `--remote-dir` (по умолчанию `~/ke_smoke_server`), `--port` (`30815`), `--map` (`/levels/west_coast_usa/info.json`), `--game-host` (по умолчанию хост из `--ssh`), `--user-path`, `--game-exe`, `--launcher-exe`, `--timeout`, `--connect-timeout`, `--cp-delay`, `--no-desktop-cleanup`.
+Другие форматы и повторы:
 
-Успешный прогон печатает `GAME SMOKE PASS` и строку с `race_id`, форматом, трассой, числом пройденных CP, местом, временем, штрафом, очками и причиной окончания. При ошибке — `SMOKE FAILED`, состояние сервера и хвост `Server.log`, код возврата `1`.
+```powershell
+python scripts/game_smoke.py --ssh <user>@<host> --format ring --ring-laps 3 --repeat 2
+python scripts/game_smoke.py --ssh <user>@<host> --format rally --repeat 3
+python scripts/game_smoke.py --ssh <user>@<host> --format drag --repeat 2
+python scripts/game_smoke.py --ssh <user>@<host> --format derby
+python scripts/game_smoke.py --ssh <user>@<host> --format heat_final
+```
+
+Ночной набор по всем форматам (останавливается на первом упавшем запуске, код возврата `1`):
+
+```powershell
+foreach ($fmt in "sprint", "ring", "rally", "drag", "derby", "heat_final") {
+    python scripts/game_smoke.py --ssh <user>@<host> --format $fmt --repeat 2
+    if ($LASTEXITCODE -ne 0) { throw "game smoke failed: $fmt" }
+}
+```
+
+Полезные флаги:
+
+- `--format` (`--scenario`) — `sprint` (по умолчанию), `rally`, `ring`, `drag`, `derby`, `heat_final`.
+- `--repeat N` — число отдельных заездов за один запуск игры (по умолчанию `1`); каждый повтор шлёт новый `START_RACE` и получает новый `race_id`. При ошибке любого повтора скрипт печатает диагностику и завершается с кодом `1`, остальные повторы не запускаются.
+- `--ring-laps N` — число кругов для `ring`, `2..5` (по умолчанию `3`); пишется в фикстуру `ring_laps` и проверяется по `ring_laps_done` на сервере.
+- `--remote-dir` (по умолчанию `~/ke_smoke_server`), `--port` (`30815`), `--map` (`/levels/west_coast_usa/info.json`), `--game-host` (по умолчанию хост из `--ssh`), `--user-path`, `--game-exe`, `--launcher-exe`, `--timeout`, `--connect-timeout`, `--cp-delay`, `--no-desktop-cleanup`.
+
+Каждый успешный заезд печатает `GAME SMOKE PASS`, при `--repeat` — строку `run: i/N`, затем `race_id`, формат, трассу, число пройденных CP, место, время, штраф, очки, причину окончания; для `ring` добавляется `laps: done/total`, для `heat_final` — `stage`. При ошибке — `SMOKE FAILED (format=..., repeat=i/N)`, состояние сервера и хвост `Server.log`, код возврата `1`.
+
+## Сценарии и проверки
+
+Фикстура `settings.txt` собирается под выбранный формат: `race_format`, `checkpoints_enabled` (`1` для `sprint`/`rally`/`ring`/`heat_final`, `0` для `drag`/`derby`) и `ring_laps`; `active_pool.txt` и `modules.runtime` общие (одна машина `Ibishu Covet`, конфиг `race`). Флаг `repair_mode=allow`, `cut_mode=off`, `cut_limit=0` остаётся для всех форматов, потому что прогон телепортирует машину между точками.
+
+- **`sprint`** — старт `START_RACE|1|15|1`, ожидание фазы `racing` и `cp_total > 0`, телепорт через каждый CP (за 8 м до плоскости и на 3 м после, затем ожидание роста серверного `cp_progress`), финиш телепортом за плоскость финиша. Проверяются `race_start` формата `sprint`, `race_finish` (`disq=false`, `dnf=false`, `place>=1`, `cp_progress==cp_total`), `race_end` с `reason=all_finished` и отсутствие `dq`-инцидента.
+- **`rally`** — та же цепочка CP/финиш; сервер сам выбирает покрытие и этап (возможно, с ретраями пикера/библиотеки), `race_start` пишется на `GO`. Проверяется формат `rally` в `race_start`.
+- **`ring`** — `ring_laps` кругов; на каждом круге проходятся все CP (`1..cp_total`), затем ожидается кулдаун кольца на клиенте (`_ringCooldown`), телепорт на плоскость старта/финиша и для промежуточных кругов — рост серверного `ring_laps_done` и сброс `cp_progress`. На последнем круге перед финишем выдерживается минимальное время заезда. Проверяются `race_start` формата `ring`, события `race_finish`/`race_end`, `cp_progress==cp_total`, последовательность CP по кругам и совпадение `ring_laps_done` с `--ring-laps`.
+- **`drag`** — без CP (`cp_total` должен быть `0`); клиент выбирает прямую 1/4 или 1/8 мили, прогон ждёт готовность маршрута, выдерживает минимальное время заезда (сервер отклоняет слишком ранний финиш) и телепортирует за плоскость финиша. Проверяются `race_start` формата `drag`, `race_finish` с `cp_progress==cp_total==0`, `race_end` `all_finished`, отсутствие DQ.
+- **`derby`** — формат заезда `derby` (`mode=derby`), без CP; финиш по плоскости после минимального времени заезда, проверяются `race_start` формата `derby`, `race_finish`/`race_end` и отсутствие DQ. Очки/время считает сервер; контакты, урон и щиты не проверяются.
+- **`heat_final`** — при одном клиенте сервер переводит событие в стадию `single` (меньше трёх участников — один заезд без финала): проверяются `race_start` формата `heat_final` со `stage=single`, CP/финиш и пара `race_finish`/`race_end`. Полный сценарий «отбор → пауза 10 с → финал» требует минимум трёх участников и этим одноклиентским smoke не покрывается.
 
 ## Как это устроено
 
 - **Desktop.** Скрипт проверяет `agent-desktop status`, закрывает оставшиеся окна BeamNG через `agent-desktop list-windows`/`close-app`, запускает `BeamMP-Launcher.exe --no-launch --no-update --user-path <path>` через `agent-desktop launch` и ждёт порт лаунчера `4444`. Если лаунчер уже запущен, он переиспользуется.
-- **Игра.** `BeamNG.drive.x64.exe` запускается напрямую с `-userpath <path> -gfx d3d12 -gfxfallback -luastdin -flushLogErrors -nosfx -batch -noninteractive`. Команды Lua идут в stdin процесса, ответ — в `ke_smoke_ack.txt` в `current` пользователя BeamNG. Фокус окна, клики, буфер обмена и консоль `~` не нужны.
+- **Игра.** `BeamNG.drive.x64.exe` запускается напрямую с `-userpath <path> -gfx d3d12 -gfxfallback -luastdin -flushLogErrors -nosfx -batch -noninteractive`. Команды Lua идут в stdin процесса, ответ — в `ke_smoke_ack.txt` в `current` пользователя BeamNG. Фокус окна, клики, буфер обмена и консоль `~` не нужны. Одна сессия игры переиспользуется для всех повторов `--repeat`.
 - **Подключение.** Скрипт ждёт в `beamng.log` строки `MPCoreNetwork.loginReceived`/`Login successful`, вызывает из Lua `extensions.MPCoreNetwork.connectToServer(host, port, "Kunetska Smoke Test", true)`, затем ждёт в логе тестового сервера `is now synced!` и загрузку карты в клиенте (`getMissionFilename()`).
 - **Сервер.** По SSH: скрипт пишет фикстуру в тестовый каталог (`settings.txt`, `active_pool.txt`, `modules.runtime`), запускает `BeamMP-Server`, кладёт команды в `runtime/cmd.txt`, читает `runtime/state.json`, `runtime/players.json` и `runtime/events.ndjson`. В `--setup-server` также загружает `main.lua`, `modules.json`, собирает `Resources/Client/KunetskaEvents.zip` из `plugins/client/KunetskaEvents` и перезапускает сервер.
-- **Гонка.** `START_RACE|1|15|1`; ожидание `race_start` и фазы `racing`; перед каждым CP машина переносится на 8 м до его плоскости через `spawn.safeTeleport` с ориентацией `quatFromDir`, затем на 3 м после; клиентский триггер/свейп сам отправляет `ke_cp`, скрипт ждёт роста серверного `cp_progress`. Финиш — перенос на 2 м за плоскость финиша; проверяются `race_finish` (`disq=false`, `dnf=false`, `place>=1`, `cp_progress==cp_total`), `race_end` (`all_finished`) и отсутствие `dq`-инцидента.
+- **Определение забега.** После `START_RACE|1|15|1` скрипт ждёт фазу `racing` (у `drag`/`derby` без требования `cp_total > 0`) и берёт `race_id` из активного `state.json`, поэтому отменённый из-за ретрая маршрута отсчёт с отдельной парой `race_start`/`race_end` не ломает проверку. Перед финишем выдерживается не меньше `5.2` с от `racing`, чтобы сервер не отклонил финиш как слишком ранний (`MIN_FINISH_SECONDS=5`, для 1/8 мили — `3`).
+- **Телепорты.** CP — `spawn.safeTeleport` на 8 м до плоскости чекпоинта и на 3 м после с `_resetAfterTeleport(3)`. Финиш — `spawn.safeTeleport` на 2 м за плоскость финиша (по `finishNormal`) с тем же сбросом; если маршрута/нормали нет, используется `_preparedFinish`. У `ring` промежуточные круги идут через тот же телепорт финиша после всех CP круга.
 - **Завершение.** Игра закрывается процессом скрипта; если лаунчер был запущен скриптом, он тоже закрывается. Уже работавший до запуска лаунчер остаётся.
 
 ## Почему не MCP BeamNG
 
 Встроенный MCP-сервер BeamNG (`enableMcp`, порт `29292`) в проверенной сборке 0.41.0.0 поднимает порт и отвечает на `GET /`, но запросы `GET/POST /mcp` зависают (HTTP-обработчик не забирается расширением `mcp_server`). Поэтому транспорт — `-luastdin`; когда MCP починят, его можно добавить отдельным транспортом, не меняя проверки и фикстуру. `Ctrl+L` в игре не использовать: перезагрузка Lua рвёт BeamMP-сессию и выкидывает с сервера.
 
-## Ограничения фикстуры
+## Ограничения
 
-Скрипт проверяет протокол и клиентскую логику чекпоинтов/финиша, а не физику вождения. Поэтому в тестовом `settings.txt` выставлены `cut_mode=off`, `repair_mode=allow`, `cut_limit=0` — телепорты между CP создают `route jump`, которые не должны дисквалифицировать прогон. На живом сервере эти правила остаются боевыми.
+Скрипт проверяет протокол и клиентскую логику форматов/чекпоинтов/финиша, а не физику вождения. Телепорты между CP создают `route jump`, поэтому в тестовом `settings.txt` всегда `cut_mode=off`, `repair_mode=allow`, `cut_limit=0`; на живом сервере эти правила остаются боевыми.
 
-- одна машина (`Ibishu Covet`, конфиг `race`), один игрок, стоковая карта `west_coast_usa`;
+- один клиент, одна машина (`Ibishu Covet`, конфиг `race`), один игрок, стоковая карта `west_coast_usa`;
 - сферы выключены, `tracks_mode=generate`;
-- тест не проверяет `rally`/`ring`/`drag`/`derby`/`heat_final`, дуэли, ready-check и штрафы за срез — для них нужны отдельные сценарии;
+- `heat_final` проверяет только стадию `single`; отбор + пауза + финал (нужно ≥3 участников) и две пары `race_start`/`race_end` этим прогоном не проверяются;
+- `derby` проверяет только запуск и финиш без CP; тараны, начисление очков за урон/время/ремонт и щиты не автоматизированы;
+- `ring` использует телепорты по CP и плоскости финиша, а не реальные круги; проверяется число кругов и CP, но не время круга и не HUD;
+- не проверяются дуэли, ready-check, штрафы за срез, DNF по поломке, голосования и предложение заезда;
 - используется существующий профиль BeamNG (`userFolder`); для полной изоляции можно передать отдельный `--user-path` с установленным BeamMP-модом;
+- при смене формата между запусками на одном тестовом сервере сохраняется последний `finish_point.txt`; сервер при необходимости сам перестраивает/перевыбирает финиш и старт (с ретраями);
 - во время прогона игра занимает экран/GPU этой машины; запускать ночью или когда компьютер свободен;
 - `agent-desktop` должен работать в интерактивной сессии пользователя (не из SSH-сессии/сервиса Session 0), иначе `status` вернёт отказ доступа к UI Automation.
