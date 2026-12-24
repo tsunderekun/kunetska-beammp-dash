@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Wersja](https://img.shields.io/badge/version-v1.8.2-3B82F6)](docs/en/releases/v1.8.2.md)
+[![Wersja](https://img.shields.io/badge/version-v1.8.3-3B82F6)](docs/en/releases/v1.8.3.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -47,6 +47,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
+| [Release v1.8.3](docs/en/releases/v1.8.3.md) | Checkpoint route matching fix |
 | [Release v1.8.2](docs/en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
 | [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
 | [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |

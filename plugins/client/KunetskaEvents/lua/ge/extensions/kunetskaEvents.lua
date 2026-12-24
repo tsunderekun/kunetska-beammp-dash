@@ -9910,6 +9910,13 @@ function M.onUpdate(dt)
                 -- which the server rightly treats as a route jump. Prefer the
                 -- current part of the route unless the car is actually far off it.
                 local score = d
+                if not lastAt then
+                    -- With no anchor yet (start / free scan) a route can cross
+                    -- itself: prefer the earlier leg at nearly the same spot
+                    -- so a sprint/rally start never latches onto a later leg
+                    -- and blocks real checkpoints by the 120 m window.
+                    score = d + (tonumber(candAt) or 0) * 0.02
+                end
                 if maxAdvance and candAt > lastAt + maxAdvance then
                     score = d + 60
                 end

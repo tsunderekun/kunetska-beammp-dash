@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Версия](https://img.shields.io/badge/version-v1.8.2-3B82F6)](docs/releases/v1.8.2.md)
+[![Версия](https://img.shields.io/badge/version-v1.8.3-3B82F6)](docs/releases/v1.8.3.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
