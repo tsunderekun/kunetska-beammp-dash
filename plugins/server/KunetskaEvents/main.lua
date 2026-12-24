@@ -71,6 +71,7 @@ KE.files.TELEMETRY_STATS_FILE = runtimePath("telemetry_stats.json", "telemetry_s
 KE.files.CMD_FILE   = runtimePath("cmd.txt", "events_cmd.txt")
 KE.files.STATE_FILE = runtimePath("state.json", "events_state.json")
 KE.files.EVENTS_LOG_FILE = runtimePath("events.ndjson", "events.ndjson")
+KE.files.TRACK_VOTES_FILE = runtimePath("track_votes.ndjson", "track_votes.ndjson")
 KE.files.TIME_STATE_FILE = PLUGIN_DIR .. "/time_state.json"
 KE.files.PLAYERS_FILE = runtimePath("players.json", "players.json")
 KE.files.FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
@@ -244,6 +245,7 @@ local state = {
     tracks_dedupe = true,
     current_track = nil,        -- cached track record used by the current race
     pending_library_track = nil, -- selected library track waiting for launch
+    track_vote = nil,           -- active post-race track rating prompt snapshot
     track_assemblies = {},      -- [race_id] = incoming ke_track_submit chunks
     track_submit_done = {},     -- [race_id] = one submission attempt accepted
 }
@@ -2079,6 +2081,7 @@ function KE_TRACK.makeRecord(parsed, text, id, source, raceId)
         id = tonumber(id) or tonumber(parsed.id) or 0,
         source = source or "library",
         race_id = raceId or "",
+        vote_ref_race_id = (source == "submit") and tostring(raceId or "") or nil,
         format = parsed.format,
         surface = parsed.surface,
         algo = parsed.algo or "ke-route-v1",
@@ -2436,6 +2439,46 @@ end
 -- `surface` optionally narrows rally to one gravel/asphalt bucket.
 -- `force` lets a rally fallback take any enabled track of the selected surface
 -- even while the bucket is below its limit (library mode only).
+-- Sidecar written by the dashboard with per-track vote weights for the
+-- current map context: header KERATE|1|<algo>|<map_fp>|<map_sig>, rows
+-- <track_id>|<score>|<likes>|<dislikes>. Missing/mismatched/empty sidecar
+-- returns an empty table so selection keeps its plain LRU order.
+function KE_TRACK.readRatings(ctx)
+    local out = {}
+    if not ctx then return out end
+    local text = KE_TRACK.readText(runtimePath("tracks_rating.txt", "tracks_rating.txt"), 262144)
+    if not text then return out end
+    local headerOk = false
+    local body = text:gsub("\r", "")
+    if body:sub(-1) == "\n" then body = body:sub(1, -2) end
+    for raw in (body .. "\n"):gmatch("(.-)\n") do
+        local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        if line ~= "" and line:sub(1, 1) ~= "#" then
+            local parts = KE_TRACK.split(line, "|")
+            if not headerOk then
+                if parts[1] ~= "KERATE" or parts[2] ~= "1"
+                    or parts[3] ~= ctx.algo or parts[4] ~= ctx.map_fp or parts[5] ~= ctx.map_sig then
+                    return {}
+                end
+                headerOk = true
+            else
+                local id = tonumber(parts[1])
+                if id and id > 0 and id == math.floor(id) then
+                    local score = finiteNum(parts[2])
+                    if score and score > 0 then
+                        out[id] = {
+                            score = score,
+                            likes = tonumber(parts[3]) or 0,
+                            dislikes = tonumber(parts[4]) or 0,
+                        }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
 function KE_TRACK.selectForRace(format, surface, force, minLen)
     if (state.tracks_mode or "library") ~= "library" then return nil end
     if not format or format == "derby" then return nil end
@@ -2486,6 +2529,67 @@ function KE_TRACK.selectForRace(format, surface, force, minLen)
         if at ~= bt then return at < bt end
         return a.id < b.id
     end)
+    local ratings = KE_TRACK.readRatings(ctx)
+    local hasWeights = false
+    for _, entry in pairs(ratings) do
+        if tonumber(entry.score) and tonumber(entry.score) > 0 then hasWeights = true; break end
+    end
+    if hasWeights then
+        -- Hard priorities stay: never prefer a recent track when a non-recent
+        -- one is available, and prefer favourites when any favourite remains.
+        local nonRecent = {}
+        for _, row in ipairs(candidates) do
+            if recentRank[row.id] == nil then nonRecent[#nonRecent + 1] = row end
+        end
+        local base = #nonRecent > 0 and nonRecent or candidates
+        local hasFavorite = false
+        for _, row in ipairs(base) do
+            if row.favorite then hasFavorite = true; break end
+        end
+        local pool = {}
+        for _, row in ipairs(base) do
+            if (not hasFavorite) or row.favorite then pool[#pool + 1] = row end
+        end
+        table.sort(pool, function(a, b)
+            local al, bl = tonumber(a.last_used) or 0, tonumber(b.last_used) or 0
+            if al ~= bl then return al < bl end
+            local at, bt = tonumber(a.times_used) or 0, tonumber(b.times_used) or 0
+            if at ~= bt then return at < bt end
+            return a.id < b.id
+        end)
+        local window = {}
+        local k = math.max(3, math.ceil(#pool / 4))
+        if k > #pool then k = #pool end
+        for i = 1, k do window[i] = pool[i] end
+        while #window > 0 do
+            local total = 0
+            local weights = {}
+            for i, row in ipairs(window) do
+                local entry = ratings[row.id]
+                local score = entry and tonumber(entry.score) or 1.0
+                if score <= 0 then score = 1.0 end
+                local weight = math.max(score, 0.05)
+                weights[i] = weight
+                total = total + weight
+            end
+            local pick = 1
+            if total > 0 then
+                local roll = math.random() * total
+                local acc = 0
+                for i = 1, #window do
+                    acc = acc + weights[i]
+                    pick = i
+                    if roll < acc then break end
+                end
+            end
+            local row = window[pick]
+            table.remove(window, pick)
+            local selection = KE_TRACK.loadLibraryTrack(ctx, row)
+            if selection and (not needLen or (tonumber(selection.parsed.length) or 0) >= needLen - 0.01) then
+                return selection
+            end
+        end
+    end
     for _, row in ipairs(candidates) do
         local selection = KE_TRACK.loadLibraryTrack(ctx, row)
         if selection and (not needLen or (tonumber(selection.parsed.length) or 0) >= needLen - 0.01) then
@@ -2571,6 +2675,13 @@ function KE_TRACK.beginRace(opts)
         -- A shared final grid can reuse the heat track cache. Per-finalist
         -- starts (startByPid) cannot: the cached .trk carries the heat START.
         if rec and rec.format == "heat_final" and opts.startByPid == nil then
+            -- Keep the original submit race id for vote resolution; the
+            -- library track always references the current race.
+            if rec.source ~= "submit" then
+                rec.vote_ref_race_id = raceId
+            else
+                rec.vote_ref_race_id = rec.vote_ref_race_id or rec.race_id
+            end
             rec.race_id = raceId
             if rec.source == "library" then KE_TRACK.writeUsed(rec, raceId) end
         else
@@ -2582,6 +2693,7 @@ function KE_TRACK.beginRace(opts)
         if rec then
             rec.race_id = raceId
             rec.source = "library"
+            rec.vote_ref_race_id = raceId
             state.current_track = rec
             KE_TRACK.writeUsed(rec, raceId)
         else
@@ -2828,6 +2940,132 @@ function KE_TRACK.tick()
     for raceId, entry in pairs(state.track_assemblies) do
         if now > (entry.deadline or 0) then state.track_assemblies[raceId] = nil end
     end
+end
+
+-- ================= POST-RACE TRACK RATING =================
+-- After a completed race on a library/forced or submitted library track the
+-- server shows a short HUD prompt to every participant (including DNF/DQ):
+--   S->C ke_track_vote: show|<race_id>|<seconds> | hide
+--   C->S ke_vote_track: <race_id>|<vote>  (vote = 1, -1 or 0)
+-- Accepted votes are appended to runtime/track_votes.ndjson for the dashboard
+-- to ingest into SQLite and to project runtime/tracks_rating.txt.
+KE.trackVote = {}
+
+KE.trackVote.TTL = 30
+
+KE.trackVote.snapshot = function()
+    if state.mode ~= "race" then return nil end
+    local fmt = state.race_format or state.configured_format or "sprint"
+    if fmt == "derby" or state.mode == "derby" then return nil end
+    if state.duel_active or (KE.duelState and KE.duelState.active) then return nil end
+    -- Never ask for a vote between the heat and the final: only the final or
+    -- single race result (or a cancelled final scored by the heat) counts.
+    if state.heat_final and state.heat_final.stage == "heat" then return nil end
+    local rec = state.current_track
+    if not rec then return nil end
+    local trackId = tonumber(rec.id) or 0
+    local isSubmit = (rec.source == "submit") and trackId <= 0
+        and (state.tracks_mode or "library") == "library"
+    if trackId <= 0 and not isSubmit then return nil end
+    local raceId = tostring(state.race_id or "")
+    if raceId == "" then return nil end
+    local ref = raceId
+    if rec.source == "submit" then
+        ref = tostring(rec.vote_ref_race_id or rec.race_id or raceId)
+        if ref == "" then ref = raceId end
+    end
+    local allowed = {}
+    for pid, p in pairs(state.participants or {}) do
+        allowed[pid] = {
+            name = (p and p.name) or MP.GetPlayerName(pid) or ("ID " .. tostring(pid)),
+        }
+    end
+    if next(allowed) == nil then return nil end
+    local ctx = KE_TRACK.currentMap()
+    return {
+        race_id = raceId,
+        vote_ref_race_id = ref,
+        track_id = trackId > 0 and math.floor(trackId) or 0,
+        map_path = (ctx and ctx.map_path) or "",
+        deadline = os.time() + (KE.trackVote.TTL or 30),
+        allowed = allowed,
+        voted = {},
+    }
+end
+
+KE.trackVote.hide = function()
+    local tv = state.track_vote
+    if not tv then return end
+    state.track_vote = nil
+    for pid in pairs(tv.allowed or {}) do
+        MP.TriggerClientEvent(pid, "ke_track_vote", "hide")
+    end
+end
+
+KE.trackVote.activate = function(snap)
+    if not snap then return false end
+    KE.trackVote.hide()
+    state.track_vote = snap
+    local seconds = math.max(1, math.floor((snap.deadline or os.time()) - os.time()))
+    local payload = "show|" .. tostring(snap.race_id) .. "|" .. tostring(seconds)
+    for pid in pairs(snap.allowed or {}) do
+        MP.TriggerClientEvent(pid, "ke_track_vote", payload)
+    end
+    return true
+end
+
+KE.trackVote.open = function()
+    return KE.trackVote.activate(KE.trackVote.snapshot())
+end
+
+KE.trackVote.tick = function()
+    local tv = state.track_vote
+    if not tv then return end
+    if os.time() >= (tv.deadline or 0) then KE.trackVote.hide() end
+end
+
+KE.trackVote.appendVote = function(tv, pid, vote)
+    pcall(function()
+        local name = (tv.allowed and tv.allowed[pid] and tv.allowed[pid].name)
+            or MP.GetPlayerName(pid) or ""
+        local line = string.format(
+            '{"race_id":"%s","vote_ref_race_id":"%s","track_id":%d,"pid":%d,"name":"%s","vote":%d,"map_path":"%s","created":%d}\n',
+            jsonEscape(tostring(tv.race_id or "")), jsonEscape(tostring(tv.vote_ref_race_id or "")),
+            math.floor(tonumber(tv.track_id) or 0), math.floor(tonumber(pid) or 0),
+            jsonEscape(tostring(name)), math.floor(tonumber(vote) or 0),
+            jsonEscape(tostring(tv.map_path or "")), os.time())
+        local f = io.open(KE.files.TRACK_VOTES_FILE, "a")
+        if not f then return end
+        f:write(line)
+        f:close()
+    end)
+end
+
+function ke_onVoteTrack(playerID, data)
+    local tv = state.track_vote
+    if not tv then return end
+    local pid = tonumber(playerID) or playerID
+    if pid == nil or not tv.allowed or not tv.allowed[pid] then return end
+    if os.time() >= (tv.deadline or 0) then
+        KE.trackVote.hide()
+        return
+    end
+    local parts = {}
+    for token in (tostring(data or "") .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+        if #parts >= 2 then break end
+    end
+    local raceId, voteRaw = parts[1], parts[2]
+    if raceId ~= tostring(tv.race_id or "") then return end
+    local vote = nil
+    if voteRaw == "1" then vote = 1
+    elseif voteRaw == "-1" then vote = -1
+    elseif voteRaw == "0" then vote = 0
+    else return end
+    if tv.voted[pid] then return end
+    tv.voted[pid] = true
+    KE.trackVote.appendVote(tv, pid, vote)
+    MP.TriggerClientEvent(pid, "ke_track_vote", "hide")
 end
 
 function ke_onTrackSubmit(playerID, data)
@@ -3629,6 +3867,7 @@ local function startRollOnly()
         repairMode, autoDnfDelay, freeMechFlag, ringLaps)
     -- Language first: ke_prepare can immediately surface HUD text, and the
     -- client should already have the right locale when it does.
+    KE.trackVote.hide()
     sendLanguage(-1)
     sendRaceTrack(-1)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
@@ -3952,6 +4191,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
 
     state.map_vote_pending = nil
     state.race_proposal_pending = nil
+    KE.trackVote.hide()
     if allowRepair ~= nil then
         state.allow_repair = allowRepair
     end
@@ -4659,6 +4899,7 @@ local function finishHeatFinalEvent(reason, message)
     broadcast(message or T("Гонка завершена!", "The race is over!"))
     announceHeatFinalWinner()
     state.heat_final = nil
+    KE.trackVote.open()
     KE.writeStateJson()
 end
 
@@ -4677,6 +4918,7 @@ local function abortHeatFinal(reason)
     state.heat_final = nil
     MP.TriggerClientEvent(-1, "ke_stop", reason or T("Финал отменён.", "The final is cancelled."))
     if type(reason) == "string" and reason ~= "" then broadcast(reason) end
+    KE.trackVote.open()
     KE.writeStateJson()
 end
 
@@ -4829,7 +5071,12 @@ end
 local function stopRace(reason, reasonCode)
     local wasActive = (state.phase ~= "idle")
     local wasReady = (state.phase == "ready")
+    local wasRacing = (state.phase == "racing")
     local wasDeferred = state.race_log_deferred == true
+    local voteSnap = nil
+    if wasActive and wasRacing and reasonCode == "timeout" then
+        voteSnap = KE.trackVote.snapshot()
+    end
     if wasActive and not wasDeferred then
         finalizeRaceResults(reasonCode == "timeout" and "timeout" or "stopped")
         KE.io.logRaceEnd(reasonCode == "timeout" and "timeout" or "stopped")
@@ -4858,6 +5105,7 @@ local function stopRace(reason, reasonCode)
     state.race_proposal_pending = nil
     KE.duel.duelCancelAllInvites()
     if KE.closeProposal then KE.closeProposal(nil, true) end
+    KE.trackVote.hide()
     state.heat_final = nil
     if KE_TRACK and KE_TRACK.clearRace then KE_TRACK.clearRace() end
     state.participants = {}
@@ -4876,6 +5124,7 @@ local function stopRace(reason, reasonCode)
         KE.duel.stopDuel(reason or T("Заезд остановлен", "Race stopped"))
     end
     MP.TriggerClientEvent(-1, "ke_stop", reason or T("Заезд остановлен", "Race stopped"))
+    if voteSnap then KE.trackVote.activate(voteSnap) end
     if wasActive then
         broadcast(reason or T("Заезд завершён.", "The race is finished."))
     end
@@ -5702,6 +5951,7 @@ local function checkAllFinished()
         abilityOffToParticipants()
         MP.TriggerClientEvent(-1, "ke_stop", T("Все финишировали!", "Everyone finished!"))
         broadcast(T("Все участники завершили заезд!", "All participants finished the race!"))
+        KE.trackVote.open()
         KE.writeStateJson()
     end
 end
@@ -9665,6 +9915,7 @@ local function processCommandLine(line)
             KE.closeProposal(T("Голосование за заезд отменено: карта меняется из дашборда.",
                 "Race vote cancelled: the map is changing from the dashboard."))
         end
+        KE.trackVote.hide()
         KE.mapVote.mapVoteClose(T("Голосование за смену карты отменено: карта меняется из дашборда.",
             "Map vote cancelled: the map is changing from the dashboard."))
         if not KE.mapVote.mapVotePendingResolve() then
@@ -9805,6 +10056,7 @@ function ke_onTick(playerID)
     if callerPid and callerPid > 0 then return end
     KE.rt.tickCounter = KE.rt.tickCounter + 1
     if KE_TRACK and KE_TRACK.tick then KE_TRACK.tick() end
+    if KE.trackVote then KE.trackVote.tick() end
     if state.pending_powerup_mode and not powerupModeLocked() then
         local pendingMode = state.pending_powerup_mode
         state.pending_powerup_mode = nil
@@ -10126,6 +10378,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_use_ability", "ke_onUseAbility")
     MP.RegisterEvent("ke_ready", "ke_onReady")
     MP.RegisterEvent("ke_track_submit", "ke_onTrackSubmit")
+    MP.RegisterEvent("ke_vote_track", "ke_onVoteTrack")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
     if moduleFlags.powerups then
         MP.RegisterEvent("ke_powerup_claim", "ke_onPowerupClaim")
