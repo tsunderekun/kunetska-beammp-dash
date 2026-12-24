@@ -31,7 +31,7 @@ class ModuleFlagsTests(unittest.TestCase):
         self.assertIn('time = true', defaults)
         self.assertIn('hud = true', defaults)
         self.assertIn('"ke_modules"', self.server)
-        self.assertIn('moduleFlags.time', self.server.split('local function broadcastTime', 1)[1].split('local function setClockTime', 1)[0])
+        self.assertIn('moduleFlags.time', self.server.split('KE.time.broadcastTime = function', 1)[1].split('KE.time.setClockTime = function', 1)[0])
         self.assertIn('moduleFlags.time', self.server.split('KE.writeStateJson = function()', 1)[1].split('local function', 1)[0])
         self.assertGreater(self.server.count('moduleFlags.time'), 5)
         self.assertGreater(self.server.count('moduleFlags.hud'), 0)

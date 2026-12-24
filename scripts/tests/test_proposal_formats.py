@@ -42,25 +42,25 @@ class ProposalFormatStaticTests(unittest.TestCase):
 
     def test_server_config_protocol_and_handoff(self):
         for marker in (
-            'function keProposalReadConfigs()',
+            'KE.proposal.keProposalReadConfigs = function()',
             'runtimePath("race_configs.json", "race_configs.json")',
-            'function keProposalConfigsPayload()',
+            'KE.proposal.keProposalConfigsPayload = function()',
             'function ke_onProposalConfigsReq(playerID, data)',
-            'MP.TriggerClientEvent(playerID, "ke_proposal_configs", keProposalConfigsPayload())',
+            'MP.TriggerClientEvent(playerID, "ke_proposal_configs", KE.proposal.keProposalConfigsPayload())',
             'MP.RegisterEvent("ke_proposal_configs_req", "ke_onProposalConfigsReq")',
-            'function keProposalPickConfig(rawId)',
+            'KE.proposal.keProposalPickConfig = function(rawId)',
             'if id == "" or low == "auto" or low == "random" then',
             'local pool = #builtins > 0 and builtins or configs',
-            'function proposalSanitizeText(value, maxLen)',
-            'proposalSanitizeText(pr.config_id, 80),',
-            'proposalSanitizeText(pr.summary, 240),',
-            'function proposalWriteRequest(pr, total, now)',
+            'KE.proposal.proposalSanitizeText = function(value, maxLen)',
+            'KE.proposal.proposalSanitizeText(pr.config_id, 80),',
+            'KE.proposal.proposalSanitizeText(pr.summary, 240),',
+            'KE.proposal.proposalWriteRequest = function(pr, total, now)',
             'runtimePath("race_request.json", "race_request.json")',
             'runtimePath("race_request_result.json", "race_request_result.json")',
             'state.race_proposal_pending = {',
             'expires_at = now + 15,',
-            'function proposalPendingResolve()',
-            'function proposalPendingTick()',
+            'KE.proposal.proposalPendingResolve = function()',
+            'KE.proposal.proposalPendingTick = function()',
             'proposalPendingTick()',
             'T("случайный заезд: ", "random race: ")',
             'T("Заезд не запущен: дашборд не ответил.", "Race was not started: the dashboard did not respond.")',
@@ -76,7 +76,7 @@ class ProposalFormatStaticTests(unittest.TestCase):
             self.assertNotIn(gone, self.server)
         # startProposalRace must only write the request and wait for the
         # dashboard, never launch a race or ask for a finish picker itself.
-        start = self.server.index('local function startProposalRace()')
+        start = self.server.index('KE.proposal.startProposalRace = function()')
         end = self.server.index('function ke_propose_race(playerID, data)', start)
         block = self.server[start:end]
         self.assertIn('proposalWriteRequest(', block)

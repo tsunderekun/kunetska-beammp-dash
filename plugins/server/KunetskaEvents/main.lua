@@ -18,7 +18,10 @@ end
 if not runtimeReady then
     print("[KunetskaEvents] WARNING: private runtime unavailable; using /tmp")
 end
-local KE = { files = {}, const = {}, rt = {}}
+local KE = {
+    files = {}, const = {}, rt = {},
+    time = {}, duel = {}, proposal = {}, mapVote = {},
+}
 local function runtimePath(name, old)
     return runtimeReady and (RUNTIME_DIR .. "/" .. name) or ("/tmp/kunetska_" .. old)
 end
@@ -695,7 +698,7 @@ local function logRaceFinish(pid, p)
     end)
 end
 
-local function validTime(value)
+KE.time.validTime = function(value)
     local hh, mm = tostring(value or ""):match("^(%d%d):(%d%d)$")
     hh, mm = tonumber(hh), tonumber(mm)
     if not hh or not mm or hh > 23 or mm > 59 then return nil end
@@ -705,35 +708,35 @@ end
 KE.writeStateJson = nil
 KE.currentClockTime = function() end
 KE.timeState = { base_todo = nil, base_epoch = nil, day_length = 1800, frozen = false, override = nil }
-local function timeToTodo(value)
-    local time = validTime(value)
+KE.time.timeToTodo = function(value)
+    local time = KE.time.validTime(value)
     if not time then return nil end
     local hh, mm = time:match("^(%d%d):(%d%d)$")
     return ((tonumber(hh) * 60 + tonumber(mm)) / 1440 + 0.5) % 1
 end
 
-local function todoToTime(todo)
+KE.time.todoToTime = function(todo)
     local minutes = math.floor((((todo + 0.5) % 1) * 1440) + 0.5) % 1440
     return string.format("%02d:%02d", math.floor(minutes / 60), minutes % 60)
 end
 
-local function baseTodoNow()
+KE.time.baseTodoNow = function()
     if KE.timeState.base_todo == nil then return nil end
     if KE.timeState.frozen then return KE.timeState.base_todo end
     return (KE.timeState.base_todo + (os.time() - (KE.timeState.base_epoch or os.time())) / (KE.timeState.day_length or 1800)) % 1
 end
 
-local function nowTodo()
-    if KE.timeState.override then return timeToTodo(KE.timeState.override) end
-    return baseTodoNow()
+KE.time.nowTodo = function()
+    if KE.timeState.override then return KE.time.timeToTodo(KE.timeState.override) end
+    return KE.time.baseTodoNow()
 end
 
 KE.currentClockTime = function()
-    local todo = nowTodo()
-    return todo and todoToTime(todo) or nil
+    local todo = KE.time.nowTodo()
+    return todo and KE.time.todoToTime(todo) or nil
 end
 
-local function persistTimeState()
+KE.time.persistTimeState = function()
     if not moduleFlags.time then return end
     if KE.timeState.base_todo == nil or not KE.timeState.base_epoch then return end
     local tmp = tmpPathFor(KE.files.TIME_STATE_FILE)
@@ -746,7 +749,7 @@ local function persistTimeState()
     os.rename(tmp, KE.files.TIME_STATE_FILE)
 end
 
-local function loadTimeState()
+KE.time.loadTimeState = function()
     if not moduleFlags.time then return end
     local f = io.open(KE.files.TIME_STATE_FILE, "r")
     if f then
@@ -766,19 +769,19 @@ local function loadTimeState()
             KE.timeState.frozen = frozen
             if not frozen then KE.timeState.base_todo = (todo + (os.time() - epoch) / KE.timeState.day_length) % 1 end
             KE.timeState.base_epoch = os.time()
-            persistTimeState()
+            KE.time.persistTimeState()
             return
         end
     end
-    KE.timeState.base_todo = timeToTodo("12:00")
+    KE.timeState.base_todo = KE.time.timeToTodo("12:00")
     KE.timeState.base_epoch = os.time()
     KE.timeState.day_length = 1800
     KE.timeState.frozen = false
     KE.timeState.override = nil
-    persistTimeState()
+    KE.time.persistTimeState()
 end
 
-local function broadcastTime(playerID)
+KE.time.broadcastTime = function(playerID)
     if not moduleFlags.time then return end
     local current = KE.currentClockTime()
     if not current then return end
@@ -787,14 +790,14 @@ local function broadcastTime(playerID)
     MP.TriggerClientEvent(playerID or -1, "ke_time_sync", payload)
 end
 
-local function setClockTime(value)
+KE.time.setClockTime = function(value)
     if not moduleFlags.time then return false end
-    local todo = timeToTodo(value)
+    local todo = KE.time.timeToTodo(value)
     if not todo then return false end
     KE.timeState.base_todo, KE.timeState.base_epoch, KE.timeState.override = todo, os.time(), nil
-    state.current_time = validTime(value)
-    persistTimeState()
-    broadcastTime(-1)
+    state.current_time = KE.time.validTime(value)
+    KE.time.persistTimeState()
+    KE.time.broadcastTime(-1)
     KE.writeStateJson()
     return true
 end
@@ -2809,7 +2812,7 @@ function ke_onPlayerJoin(playerID)
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     logEvent("player_join", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(joinName)))
     sendModuleFlags(playerID)
-    broadcastTime(playerID)
+    KE.time.broadcastTime(playerID)
     if state.race_format then MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format) end
     sendRallySurface(playerID)
     sendRaceTrack(playerID)
@@ -2852,11 +2855,11 @@ function ke_onPlayerJoin(playerID)
     if state.proposal and state.proposal.active and KE.proposalPayload then
         MP.TriggerClientEvent(playerID, "ke_race_proposal", KE.proposalPayload(state.proposal, os.time()))
     end
-    if keProposalConfigsPayload then
-        MP.TriggerClientEvent(playerID, "ke_proposal_configs", keProposalConfigsPayload())
+    if KE.proposal.keProposalConfigsPayload then
+        MP.TriggerClientEvent(playerID, "ke_proposal_configs", KE.proposal.keProposalConfigsPayload())
     end
     -- Send the map voting options and the current map vote state (if any).
-    mapVoteOnJoin(playerID)
+    KE.mapVote.mapVoteOnJoin(playerID)
     writePlayersJson()
 end
 
@@ -2874,7 +2877,7 @@ function ke_onTimeRequest(playerID, data)
         MP.SendChatMessage(playerID, T("[time] Модуль времени выключен", "[time] The time module is off"))
         return
     end
-    broadcastTime(playerID)
+    KE.time.broadcastTime(playerID)
 end
 
 function ke_onRaceFormatRequest(playerID, data)
@@ -2925,7 +2928,7 @@ KE.duelState = {
     invite_ttl = 30,
 }
 
-local function findPlayerByPartialName(query, excludePid)
+KE.duel.findPlayerByPartialName = function(query, excludePid)
     local q = tostring(query or ""):lower()
     if q == "" then return nil end
     local players = MP.GetPlayers() or {}
@@ -2952,7 +2955,7 @@ end
 
 -- Protocol fields use `|`, `~` and `;` as separators; strip them and control
 -- characters before sending names to the HUD.
-local function duelCleanName(name)
+KE.duel.duelCleanName = function(name)
     local s = tostring(name or "")
     s = s:gsub("[|~;]", " ")
     s = s:gsub("[%z\1-\31\127]", " ")
@@ -2961,28 +2964,28 @@ local function duelCleanName(name)
     return s
 end
 
-local function duelStatus(pid, payload)
+KE.duel.duelStatus = function(pid, payload)
     if pid ~= nil then MP.TriggerClientEvent(pid, "ke_duel_status", tostring(payload or "")) end
 end
 
-local function duelHideInvite(pid)
+KE.duel.duelHideInvite = function(pid)
     if pid ~= nil then MP.TriggerClientEvent(pid, "ke_duel_invite", "hide") end
 end
 
-local function duelNameOf(pid, fallback)
+KE.duel.duelNameOf = function(pid, fallback)
     local players = MP.GetPlayers() or {}
     return tostring(players[pid] or MP.GetPlayerName(pid) or fallback or ("ID " .. tostring(pid)))
 end
 
-local function duelCancelAllInvites()
+KE.duel.duelCancelAllInvites = function()
     for tPid, inv in pairs(KE.duelInvites) do
         KE.duelInvites[tPid] = nil
-        duelHideInvite(tPid)
-        duelStatus(inv.from_pid, "cancelled|" .. duelCleanName(duelNameOf(tPid)))
+        KE.duel.duelHideInvite(tPid)
+        KE.duel.duelStatus(inv.from_pid, "cancelled|" .. KE.duel.duelCleanName(KE.duel.duelNameOf(tPid)))
     end
 end
 
-local function duelBusyReason()
+KE.duel.duelBusyReason = function()
     if state.phase ~= "idle" and state.phase ~= "finished" then
         if state.phase == "ready" then
             return T("Сейчас идёт проверка готовности к заезду!", "A race ready check is running!")
@@ -3008,7 +3011,7 @@ local function duelBusyReason()
     return nil
 end
 
-local function duelChallenge(fromPid, targetPid)
+KE.duel.duelChallenge = function(fromPid, targetPid)
     fromPid = tonumber(fromPid)
     targetPid = tonumber(targetPid)
     local players = MP.GetPlayers() or {}
@@ -3016,48 +3019,48 @@ local function duelChallenge(fromPid, targetPid)
     if not targetPid or not players[targetPid] then
         local msg = T("Игрок не найден или вышел с сервера.", "The player was not found or left the server.")
         MP.SendChatMessage(fromPid, T("[Дуэль] ", "[Duel] ") .. msg)
-        duelStatus(fromPid, "error|" .. duelCleanName(msg))
+        KE.duel.duelStatus(fromPid, "error|" .. KE.duel.duelCleanName(msg))
         return false
     end
     if fromPid == targetPid then
         local msg = T("Нельзя вызвать самого себя.", "You cannot challenge yourself.")
         MP.SendChatMessage(fromPid, T("[Дуэль] ", "[Duel] ") .. msg)
-        duelStatus(fromPid, "error|" .. duelCleanName(msg))
+        KE.duel.duelStatus(fromPid, "error|" .. KE.duel.duelCleanName(msg))
         return false
     end
-    local busy = duelBusyReason()
+    local busy = KE.duel.duelBusyReason()
     if busy then
         MP.SendChatMessage(fromPid, T("[Дуэль] ", "[Duel] ") .. busy)
-        duelStatus(fromPid, "error|" .. duelCleanName(busy))
+        KE.duel.duelStatus(fromPid, "error|" .. KE.duel.duelCleanName(busy))
         return false
     end
-    local fromName = duelNameOf(fromPid, "P1")
-    local targetName = duelNameOf(targetPid, "P2")
+    local fromName = KE.duel.duelNameOf(fromPid, "P1")
+    local targetName = KE.duel.duelNameOf(targetPid, "P2")
     -- One active outgoing invite per challenger: a new challenge replaces the
     -- old one and tells both sides instead of leaving a stale overlay on screen.
     for pid, inv in pairs(KE.duelInvites) do
         if inv.from_pid == fromPid and tonumber(pid) ~= targetPid then
             KE.duelInvites[pid] = nil
-            duelHideInvite(pid)
-            duelStatus(pid, "cancelled|" .. duelCleanName(fromName))
+            KE.duel.duelHideInvite(pid)
+            KE.duel.duelStatus(pid, "cancelled|" .. KE.duel.duelCleanName(fromName))
             MP.SendChatMessage(pid, T("[Дуэль] ", "[Duel] ") .. fromName .. T(" отменил вызов.", " cancelled the challenge."))
         end
     end
     local existing = KE.duelInvites[targetPid]
     if existing and existing.from_pid ~= fromPid then
-        duelStatus(existing.from_pid, "cancelled|" .. duelCleanName(targetName))
+        KE.duel.duelStatus(existing.from_pid, "cancelled|" .. KE.duel.duelCleanName(targetName))
         MP.SendChatMessage(existing.from_pid, T("[Дуэль] Твой вызов заменён другим игроком.", "[Duel] Your challenge was replaced by another player."))
     end
     local ttl = KE.duelState.invite_ttl or 30
     KE.duelInvites[targetPid] = { from_pid = fromPid, from_name = fromName, expires_at = os.time() + ttl }
     MP.SendChatMessage(fromPid, T("[Дуэль] Вызов отправлен игроку ", "[Duel] Challenge sent to ") .. targetName .. T(" (ожидание 30 сек).", " (waiting 30 sec)."))
     MP.SendChatMessage(targetPid, T("[Дуэль] ", "[Duel] ") .. fromName .. T(" вызывает тебя на дуэль 1x1! Пиши /accept или /decline", " challenges you to a 1x1 duel! Type /accept or /decline"))
-    duelStatus(fromPid, string.format("sent|%d|%s|%d", targetPid, duelCleanName(targetName), ttl))
-    MP.TriggerClientEvent(targetPid, "ke_duel_invite", string.format("show|%d|%s|%d", fromPid, duelCleanName(fromName), ttl))
+    KE.duel.duelStatus(fromPid, string.format("sent|%d|%s|%d", targetPid, KE.duel.duelCleanName(targetName), ttl))
+    MP.TriggerClientEvent(targetPid, "ke_duel_invite", string.format("show|%d|%s|%d", fromPid, KE.duel.duelCleanName(fromName), ttl))
     return true
 end
 
-local function stopDuel(reason)
+KE.duel.stopDuel = function(reason)
     if not KE.duelState.active then return end
     local msg = reason or T("Дуэль завершена.", "Duel is over.")
     if KE.duelState.p1 then MP.TriggerClientEvent(KE.duelState.p1, "ke_stop", msg) end
@@ -3085,7 +3088,7 @@ local function stopDuel(reason)
     if KE.writeStateJson then KE.writeStateJson() end
 end
 
-local function duelRespond(responderPid, fromPid, accept)
+KE.duel.duelRespond = function(responderPid, fromPid, accept)
     responderPid = tonumber(responderPid)
     if not responderPid then return false end
     fromPid = tonumber(fromPid)
@@ -3094,15 +3097,15 @@ local function duelRespond(responderPid, fromPid, accept)
     if not inv then
         if accept then
             MP.SendChatMessage(responderPid, T("[Дуэль] Нет активного вызова на дуэль.", "[Duel] No active duel challenge."))
-            duelStatus(responderPid, "expired")
+            KE.duel.duelStatus(responderPid, "expired")
         end
         return false
     end
     if now > (inv.expires_at or 0) then
         KE.duelInvites[responderPid] = nil
-        duelHideInvite(responderPid)
-        duelStatus(responderPid, "expired")
-        duelStatus(inv.from_pid, "expired")
+        KE.duel.duelHideInvite(responderPid)
+        KE.duel.duelStatus(responderPid, "expired")
+        KE.duel.duelStatus(inv.from_pid, "expired")
         MP.SendChatMessage(responderPid, T("[Дуэль] Вызов истёк.", "[Duel] The challenge expired."))
         MP.SendChatMessage(inv.from_pid, T("[Дуэль] Вызов истёк (30 сек).", "[Duel] The challenge expired (30 sec)."))
         if accept then
@@ -3112,17 +3115,17 @@ local function duelRespond(responderPid, fromPid, accept)
     end
     if fromPid and fromPid ~= tonumber(inv.from_pid) then
         local msg = T("Приглашение устарело.", "The invite is stale.")
-        duelStatus(responderPid, "error|" .. duelCleanName(msg))
+        KE.duel.duelStatus(responderPid, "error|" .. KE.duel.duelCleanName(msg))
         return false
     end
-    local responderName = duelNameOf(responderPid, "P2")
-    local challengerName = duelNameOf(inv.from_pid, inv.from_name or "P1")
+    local responderName = KE.duel.duelNameOf(responderPid, "P2")
+    local challengerName = KE.duel.duelNameOf(inv.from_pid, inv.from_name or "P1")
     if not accept then
         KE.duelInvites[responderPid] = nil
-        duelHideInvite(responderPid)
+        KE.duel.duelHideInvite(responderPid)
         MP.SendChatMessage(inv.from_pid, T("[Дуэль] ", "[Duel] ") .. responderName .. T(" отклонил вызов.", " declined the challenge."))
         MP.SendChatMessage(responderPid, T("[Дуэль] Вызов отклонён.", "[Duel] Challenge declined."))
-        duelStatus(inv.from_pid, "declined|" .. duelCleanName(responderName))
+        KE.duel.duelStatus(inv.from_pid, "declined|" .. KE.duel.duelCleanName(responderName))
         return true
     end
     -- Check busy state BEFORE consuming the invite: a failed accept must leave
@@ -3146,15 +3149,15 @@ local function duelRespond(responderPid, fromPid, accept)
     if busy then
         MP.SendChatMessage(responderPid, T("[Дуэль] ", "[Duel] ") .. busy)
         MP.SendChatMessage(inv.from_pid, T("[Дуэль] Вызов пока не принят: ", "[Duel] Challenge not accepted yet: ") .. busy)
-        duelStatus(responderPid, "error|" .. duelCleanName(busy))
+        KE.duel.duelStatus(responderPid, "error|" .. KE.duel.duelCleanName(busy))
         return false
     end
     if state.phase == "ready" then
         KE.cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting."))
     end
     KE.duelInvites[responderPid] = nil
-    duelHideInvite(responderPid)
-    duelCancelAllInvites()
+    KE.duel.duelHideInvite(responderPid)
+    KE.duel.duelCancelAllInvites()
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.pending_drag = nil
@@ -3179,23 +3182,23 @@ local function duelRespond(responderPid, fromPid, accept)
     MP.SendChatMessage(-1, string.format(
         T("[Дуэль 1x1] %s vs %s! Выбираю ровную прямую трассу...", "[Duel 1x1] %s vs %s! Picking a flat straight route..."),
         challengerName, responderName))
-    duelStatus(inv.from_pid, string.format("accepted|%d|%s", responderPid, duelCleanName(responderName)))
-    duelStatus(responderPid, string.format("accepted|%d|%s", tonumber(inv.from_pid) or 0, duelCleanName(challengerName)))
+    KE.duel.duelStatus(inv.from_pid, string.format("accepted|%d|%s", responderPid, KE.duel.duelCleanName(responderName)))
+    KE.duel.duelStatus(responderPid, string.format("accepted|%d|%s", tonumber(inv.from_pid) or 0, KE.duel.duelCleanName(challengerName)))
     if KE.writeStateJson then KE.writeStateJson() end
     local routeSeq = KE_TRACK.nextPickSeq(KE.duelState)
     MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_route", "seq=" .. tostring(routeSeq))
     return true
 end
 
-local function duelTickInvites()
+KE.duel.duelTickInvites = function()
     local now = os.time()
     for pid, inv in pairs(KE.duelInvites) do
         if now > (inv.expires_at or 0) then
             KE.duelInvites[pid] = nil
-            duelHideInvite(pid)
-            duelStatus(pid, "expired")
-            duelStatus(inv.from_pid, "expired")
-            local fromName = duelNameOf(inv.from_pid, inv.from_name)
+            KE.duel.duelHideInvite(pid)
+            KE.duel.duelStatus(pid, "expired")
+            KE.duel.duelStatus(inv.from_pid, "expired")
+            local fromName = KE.duel.duelNameOf(inv.from_pid, inv.from_name)
             MP.SendChatMessage(inv.from_pid, T("[Дуэль] Вызов истёк (30 сек).", "[Duel] The challenge expired (30 sec)."))
             MP.SendChatMessage(pid, T("[Дуэль] Вызов от ", "[Duel] Challenge from ") .. fromName .. T(" истёк.", " expired."))
         end
@@ -3204,7 +3207,7 @@ end
 
 -- ke_prepare payload for one duelist: shared car/seed/start/finish, slot 0 or
 -- 1, no checkpoints, no collision/powerups, repair/reset freeze5.
-local function duelPreparePayload(slotIdx, model, cfg, seed, name, startInfo, finish)
+KE.duel.duelPreparePayload = function(slotIdx, model, cfg, seed, name, startInfo, finish)
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local dnfFlag = state.dnf_broken and "1" or "0"
     local autoDnfDelay = state.auto_dnf_delay or "10"
@@ -3236,7 +3239,7 @@ function ke_onDuelFinish(playerID, data)
     state.countdown_selection = nil
     if KE.closeProposal then KE.closeProposal(nil, true) end
     if raw == "NONE" or raw == "" then
-        stopDuel(T("Не удалось найти ровную прямую дорогу для дуэли.", "Could not find a flat straight road for the duel."))
+        KE.duel.stopDuel(T("Не удалось найти ровную прямую дорогу для дуэли.", "Could not find a flat straight road for the duel."))
         return
     end
     local parts = {}
@@ -3253,7 +3256,7 @@ function ke_onDuelFinish(playerID, data)
     local maxLen = KE.duelState.route_max or 1000
     local len = finiteNum(parts[9], minLen, maxLen)
     if not (sx and sy and sz and fx and fy and fz and dxN and dyN and len) then
-        stopDuel(T("Ошибка маршрута дуэли: неверные координаты или длина.", "Invalid duel route: bad coordinates or length."))
+        KE.duel.stopDuel(T("Ошибка маршрута дуэли: неверные координаты или длина.", "Invalid duel route: bad coordinates or length."))
         return
     end
     local hx, hy = fx - sx, fy - sy
@@ -3262,7 +3265,7 @@ function ke_onDuelFinish(playerID, data)
     if hdist < minLen * 0.9 or hdist > maxLen * 1.1
         or math.abs(len - hdist) > math.max(40, len * 0.25)
         or dz > math.max(6, len * 0.03) then
-        stopDuel(T("Маршрут дуэли не прошёл проверку: нужна ровная прямая 150–1000 м.", "Duel route rejected: a flat 150–1000 m straight is required."))
+        KE.duel.stopDuel(T("Маршрут дуэли не прошёл проверку: нужна ровная прямая 150–1000 м.", "Duel route rejected: a flat 150–1000 m straight is required."))
         return
     end
     if dxN == 0 and dyN == 0 then
@@ -3273,13 +3276,13 @@ function ke_onDuelFinish(playerID, data)
     end
     if dxN * hx + dyN * hy < 0 then dxN, dyN = -dxN, -dyN end
     if (dxN * hx + dyN * hy) < 0.5 * hdist then
-        stopDuel(T("Ошибка маршрута дуэли: направление не совпадает со стартом и финишем.", "Invalid duel route: direction does not match start and finish."))
+        KE.duel.stopDuel(T("Ошибка маршрута дуэли: направление не совпадает со стартом и финишем.", "Invalid duel route: direction does not match start and finish."))
         return
     end
 
     local model, name, cfg, seed = pickRandomCar(true)
     if not model then
-        stopDuel(T("Пул пуст: все машины отсеяны фильтром классов/мощности.", "Car pool is empty: every car was filtered out by class/power."))
+        KE.duel.stopDuel(T("Пул пуст: все машины отсеяны фильтром классов/мощности.", "Car pool is empty: every car was filtered out by class/power."))
         return
     end
     local startInfo = { x = sx, y = sy, z = sz, dx = dxN, dy = dyN, dist = len }
@@ -3296,8 +3299,8 @@ function ke_onDuelFinish(playerID, data)
     KE.duelState.route_len = len
     if KE.writeStateJson then KE.writeStateJson() end
 
-    local p1Payload = duelPreparePayload(0, model, cfg, seed, name, startInfo, finish)
-    local p2Payload = duelPreparePayload(1, model, cfg, seed, name, startInfo, finish)
+    local p1Payload = KE.duel.duelPreparePayload(0, model, cfg, seed, name, startInfo, finish)
+    local p2Payload = KE.duel.duelPreparePayload(1, model, cfg, seed, name, startInfo, finish)
     -- No ke_roulette for duels: both cars must spawn and be teleported to the
     -- grid before the countdown starts, not after a spin delay.
     sendLanguage(KE.duelState.p1)
@@ -3309,8 +3312,8 @@ function ke_onDuelFinish(playerID, data)
     MP.TriggerClientEvent(KE.duelState.p1, "ke_prepare", p1Payload)
     MP.TriggerClientEvent(KE.duelState.p2, "ke_prepare", p2Payload)
 
-    local n1 = duelNameOf(KE.duelState.p1, "P1")
-    local n2 = duelNameOf(KE.duelState.p2, "P2")
+    local n1 = KE.duel.duelNameOf(KE.duelState.p1, "P1")
+    local n2 = KE.duel.duelNameOf(KE.duelState.p2, "P2")
     local cdSec = math.floor((KE.duelState.countdown_left or 18) / 2)
     MP.SendChatMessage(-1, string.format(T("[Дуэль 1x1] %s vs %s! Тачка: %s, дистанция ~%s м. Старт через %d сек!", "[Duel 1x1] %s vs %s! Car: %s, distance ~%s m. Start in %d sec!"), n1, n2, name, tostring(math.floor(len + 0.5)), cdSec))
 end
@@ -3328,7 +3331,7 @@ function ke_onDuelRequest(playerID, data)
     table.sort(list, function(a, b) return a.pid < b.pid end)
     local entries = {}
     for _, item in ipairs(list) do
-        entries[#entries + 1] = string.format("%d|%s", item.pid, duelCleanName(item.name))
+        entries[#entries + 1] = string.format("%d|%s", item.pid, KE.duel.duelCleanName(item.name))
     end
     MP.TriggerClientEvent(playerID, "ke_duel_players", table.concat(entries, "~"))
 end
@@ -3337,16 +3340,16 @@ function ke_onDuelChallenge(playerID, data)
     local targetPid = tonumber(tostring(data or ""):match("^%s*(%d+)%s*$"))
     if not targetPid then
         local msg = T("Не выбран игрок для дуэли.", "No duel target selected.")
-        duelStatus(playerID, "error|" .. duelCleanName(msg))
+        KE.duel.duelStatus(playerID, "error|" .. KE.duel.duelCleanName(msg))
         return
     end
-    duelChallenge(playerID, targetPid)
+    KE.duel.duelChallenge(playerID, targetPid)
 end
 
 function ke_onDuelRespond(playerID, data)
     local fromStr, acc = tostring(data or ""):match("^%s*(%-?%d+)%s*|%s*([01])%s*$")
     if not fromStr or not acc then return end
-    duelRespond(playerID, tonumber(fromStr), acc == "1")
+    KE.duel.duelRespond(playerID, tonumber(fromStr), acc == "1")
 end
 
 function ke_onDuelCancel(playerID, data)
@@ -3356,17 +3359,17 @@ function ke_onDuelCancel(playerID, data)
         if inv.from_pid == playerID and (not targetPid or tonumber(pid) == targetPid) then
             found = true
             KE.duelInvites[pid] = nil
-            duelHideInvite(pid)
-            local fromName = duelNameOf(playerID, inv.from_name)
-            local targetName = duelNameOf(pid, "P2")
-            duelStatus(pid, "cancelled|" .. duelCleanName(fromName))
-            duelStatus(playerID, "cancelled|" .. duelCleanName(targetName))
+            KE.duel.duelHideInvite(pid)
+            local fromName = KE.duel.duelNameOf(playerID, inv.from_name)
+            local targetName = KE.duel.duelNameOf(pid, "P2")
+            KE.duel.duelStatus(pid, "cancelled|" .. KE.duel.duelCleanName(fromName))
+            KE.duel.duelStatus(playerID, "cancelled|" .. KE.duel.duelCleanName(targetName))
             MP.SendChatMessage(pid, T("[Дуэль] ", "[Duel] ") .. fromName .. T(" отменил вызов.", " cancelled the challenge."))
             MP.SendChatMessage(playerID, T("[Дуэль] Вызов отменён.", "[Duel] Challenge cancelled."))
             break
         end
     end
-    if not found then duelStatus(playerID, "cancelled") end
+    if not found then KE.duel.duelStatus(playerID, "cancelled") end
 end
 
 local function broadcast(msg)
@@ -3877,7 +3880,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         return false
     end
     -- A new group race owns the lobby: pending duel invites are stale.
-    duelCancelAllInvites()
+    KE.duel.duelCancelAllInvites()
     if state.race_format == "ring" then
         -- Ring: start and finish share the saved finish point; the grid is
         -- built behind it along the loop direction on the client.
@@ -3942,7 +3945,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         -- the next /race cannot inherit it.
         state.race_format = "sprint"
     end
-    broadcastTime(-1)
+    KE.time.broadcastTime(-1)
     state.mode = derby and "derby" or "race"
     state.checkpoints_enabled = state.checkpoints_default or state.repair_mode == "checkpoint"
     if state.race_format == "rally" or state.race_format == "ring" then state.checkpoints_enabled = true
@@ -4816,7 +4819,7 @@ local function stopRace(reason, reasonCode)
     state.pending_drag = nil
     state.map_vote_pending = nil
     state.race_proposal_pending = nil
-    duelCancelAllInvites()
+    KE.duel.duelCancelAllInvites()
     if KE.closeProposal then KE.closeProposal(nil, true) end
     state.heat_final = nil
     if KE_TRACK and KE_TRACK.clearRace then KE_TRACK.clearRace() end
@@ -4833,7 +4836,7 @@ local function stopRace(reason, reasonCode)
     -- A night/dynasty event may still be running: keep its track retry state
     -- alive so the next tick can re-send it after ke_stop cleared the client.
     if KE.duelState.active then
-        stopDuel(reason or T("Заезд остановлен", "Race stopped"))
+        KE.duel.stopDuel(reason or T("Заезд остановлен", "Race stopped"))
     end
     MP.TriggerClientEvent(-1, "ke_stop", reason or T("Заезд остановлен", "Race stopped"))
     if wasActive then
@@ -4997,7 +5000,7 @@ function KE_RALLY.abortCountdown(savedSel)
     state.pending_drag = nil
     state.map_vote_pending = nil
     state.race_proposal_pending = nil
-    duelCancelAllInvites()
+    KE.duel.duelCancelAllInvites()
     if KE.closeProposal then KE.closeProposal(nil, true) end
     state.heat_final = nil
     if KE_TRACK and KE_TRACK.clearRace then KE_TRACK.clearRace() end
@@ -5799,7 +5802,7 @@ KE.proposalProposeAt = {} -- [pid] = os.time() of the last proposal attempt
 
 -- Accept only plain printable fields: separators for the wire payloads and
 -- control characters become spaces; lengths are capped per field.
-function proposalSanitizeText(value, maxLen)
+KE.proposal.proposalSanitizeText = function(value, maxLen)
     local s = tostring(value or "")
     s = s:gsub("[|~%%\r\n%c]", " ")
     s = s:gsub("%s+", " ")
@@ -5808,7 +5811,7 @@ function proposalSanitizeText(value, maxLen)
     return s
 end
 
-function keProposalReadConfigs()
+KE.proposal.keProposalReadConfigs = function()
     local configs = {}
     local ok = pcall(function()
         local path = runtimePath("race_configs.json", "race_configs.json")
@@ -5822,7 +5825,7 @@ function keProposalReadConfigs()
         for _, item in ipairs(data.configs) do
             if #configs >= 100 then break end
             if type(item) == "table" then
-                local id = proposalSanitizeText(item.id, 80)
+                local id = KE.proposal.proposalSanitizeText(item.id, 80)
                 if id ~= "" then
                     local format = tostring(item.format or ""):lower():gsub("[^%w_]", "")
                     local rawBuiltin = item.builtin
@@ -5830,12 +5833,12 @@ function keProposalReadConfigs()
                         or rawBuiltin == "1" or rawBuiltin == "true"
                     configs[#configs + 1] = {
                         id = id,
-                        name = proposalSanitizeText(item.name, 80),
-                        name_en = proposalSanitizeText(item.name_en, 80),
-                        format = proposalSanitizeText(format, 40),
+                        name = KE.proposal.proposalSanitizeText(item.name, 80),
+                        name_en = KE.proposal.proposalSanitizeText(item.name_en, 80),
+                        format = KE.proposal.proposalSanitizeText(format, 40),
                         builtin = builtin,
-                        summary = proposalSanitizeText(item.summary, 240),
-                        summary_en = proposalSanitizeText(item.summary_en, 240),
+                        summary = KE.proposal.proposalSanitizeText(item.summary, 240),
+                        summary_en = KE.proposal.proposalSanitizeText(item.summary_en, 240),
                     }
                 end
             end
@@ -5845,8 +5848,8 @@ function keProposalReadConfigs()
     return configs
 end
 
-function keProposalConfigsPayload()
-    local configs = keProposalReadConfigs()
+KE.proposal.keProposalConfigsPayload = function()
+    local configs = KE.proposal.keProposalReadConfigs()
     local parts = {}
     for _, cfg in ipairs(configs) do
         parts[#parts + 1] = table.concat({
@@ -5858,11 +5861,11 @@ function keProposalConfigsPayload()
 end
 
 function ke_onProposalConfigsReq(playerID, data)
-    MP.TriggerClientEvent(playerID, "ke_proposal_configs", keProposalConfigsPayload())
+    MP.TriggerClientEvent(playerID, "ke_proposal_configs", KE.proposal.keProposalConfigsPayload())
 end
 
-function keProposalPickConfig(rawId)
-    local configs = keProposalReadConfigs()
+KE.proposal.keProposalPickConfig = function(rawId)
+    local configs = KE.proposal.keProposalReadConfigs()
     if #configs == 0 then return nil, "empty" end
     local id = tostring(rawId or "")
     id = id:gsub("^%s+", ""):gsub("%s+$", "")
@@ -5883,7 +5886,7 @@ function keProposalPickConfig(rawId)
     return nil, "unknown", false
 end
 
-function proposalConfigDisplayName(name, nameEn)
+KE.proposal.proposalConfigDisplayName = function(name, nameEn)
     local ru = tostring(name or "")
     local en = tostring(nameEn or "")
     if ru == "" then ru = en end
@@ -5891,7 +5894,7 @@ function proposalConfigDisplayName(name, nameEn)
     return T(ru, en)
 end
 
-local function proposalPlayerCount()
+KE.proposal.proposalPlayerCount = function()
     local players = MP.GetPlayers() or {}
     local n = 0
     for _ in pairs(players) do n = n + 1 end
@@ -5899,33 +5902,33 @@ local function proposalPlayerCount()
 end
 
 -- Required yes votes: majority of online players, but never fewer than two.
-local function proposalRequiredYes(online)
+KE.proposal.proposalRequiredYes = function(online)
     return math.max(2, math.ceil(online / 2))
 end
 
-local function proposalSanitizeName(name)
-    return proposalSanitizeText(name, 80)
+KE.proposal.proposalSanitizeName = function(name)
+    return KE.proposal.proposalSanitizeText(name, 80)
 end
 
 KE.proposalPayload = function(pr, now)
     local left = math.max(0, math.ceil((pr.expires_at or 0) - (now or os.time())))
-    local format = proposalSanitizeText(pr.format or "", 40)
+    local format = KE.proposal.proposalSanitizeText(pr.format or "", 40)
     return table.concat({
         "show",
-        proposalSanitizeName(pr.proposer_name),
+        KE.proposal.proposalSanitizeName(pr.proposer_name),
         tostring(left),
         tostring(tonumber(pr.yes) or 0),
         tostring(tonumber(pr.no) or 0),
         format,
-        proposalSanitizeText(pr.config_id, 80),
-        proposalSanitizeText(pr.config_name, 80),
-        proposalSanitizeText(pr.config_name_en, 80),
-        proposalSanitizeText(pr.summary, 240),
-        proposalSanitizeText(pr.summary_en, 240),
+        KE.proposal.proposalSanitizeText(pr.config_id, 80),
+        KE.proposal.proposalSanitizeText(pr.config_name, 80),
+        KE.proposal.proposalSanitizeText(pr.config_name_en, 80),
+        KE.proposal.proposalSanitizeText(pr.summary, 240),
+        KE.proposal.proposalSanitizeText(pr.summary_en, 240),
     }, "|")
 end
 
-local function proposalRecount(pr)
+KE.proposal.proposalRecount = function(pr)
     local players = MP.GetPlayers() or {}
     local yes, no = 0, 0
     for pid, vote in pairs(pr.votes) do
@@ -5938,13 +5941,13 @@ local function proposalRecount(pr)
     pr.yes, pr.no = yes, no
 end
 
-local function broadcastProposalShow()
+KE.proposal.broadcastProposalShow = function()
     local pr = state.proposal
     if not pr or not pr.active then return end
     MP.TriggerClientEvent(-1, "ke_race_proposal", KE.proposalPayload(pr, os.time()))
 end
 
-local function proposalCanStart()
+KE.proposal.proposalCanStart = function()
     return (state.phase == "idle" or state.phase == "finished")
         and not KE.duelState.active
         and not state.race_proposal_pending
@@ -5982,16 +5985,16 @@ KE.closeProposal = function(reason, silent)
     end
 end
 
-function proposalWriteRequest(pr, total, now)
+KE.proposal.proposalWriteRequest = function(pr, total, now)
     local written = false
     local targetPath = runtimePath("race_request.json", "race_request.json")
     local id = tostring(now) .. "-" .. tostring(math.random(100000, 999999))
     local payload = string.format(
         '{"id":"%s","config_id":"%s","config_name":"%s","format":"%s","proposer":"%s","yes":%d,"total":%d,"created":%d}',
-        jsonEscape(id), jsonEscape(proposalSanitizeText(pr.config_id, 80)),
-        jsonEscape(proposalSanitizeText(pr.config_name, 80)),
-        jsonEscape(proposalSanitizeText(pr.format, 40)),
-        jsonEscape(proposalSanitizeName(pr.proposer_name)),
+        jsonEscape(id), jsonEscape(KE.proposal.proposalSanitizeText(pr.config_id, 80)),
+        jsonEscape(KE.proposal.proposalSanitizeText(pr.config_name, 80)),
+        jsonEscape(KE.proposal.proposalSanitizeText(pr.format, 40)),
+        jsonEscape(KE.proposal.proposalSanitizeName(pr.proposer_name)),
         tonumber(pr.yes) or 0, tonumber(total) or 0, tonumber(now) or os.time())
     pcall(function()
         local tmp = tmpPathFor(targetPath)
@@ -6007,7 +6010,7 @@ function proposalWriteRequest(pr, total, now)
     return written, id
 end
 
-function proposalReadResult()
+KE.proposal.proposalReadResult = function()
     local ok, result = pcall(function()
         local path = runtimePath("race_request_result.json", "race_request_result.json")
         local f = io.open(path, "r")
@@ -6031,7 +6034,7 @@ function proposalReadResult()
     return result
 end
 
-function proposalReasonText(reason)
+KE.proposal.proposalReasonText = function(reason)
     local code = tostring(reason or "")
     if code == "config_missing" or code == "invalid_config" then
         return T("конфиг недоступен", "the race config is unavailable")
@@ -6047,10 +6050,10 @@ function proposalReasonText(reason)
     return code ~= "" and code or T("неизвестная ошибка", "unknown error")
 end
 
-function proposalPendingResolve()
+KE.proposal.proposalPendingResolve = function()
     local pending = state.race_proposal_pending
     if type(pending) ~= "table" then return false end
-    local result = proposalReadResult()
+    local result = KE.proposal.proposalReadResult()
     if type(result) ~= "table" then return false end
     if tostring(result.id or "") ~= tostring(pending.id or "") then return false end
     local resultCreated = tonumber(result.created)
@@ -6059,25 +6062,25 @@ function proposalPendingResolve()
     local status = tostring(result.status or "")
     if status == "rejected" then
         broadcast(string.format(T("Заезд не запущен: %s.", "Race was not started: %s."),
-            proposalReasonText(result.reason)))
+            KE.proposal.proposalReasonText(result.reason)))
     elseif status ~= "started" then
         broadcast(string.format(T("Заезд не запущен: %s.", "Race was not started: %s."),
-            proposalReasonText(result.reason)))
+            KE.proposal.proposalReasonText(result.reason)))
     end
     return true
 end
 
-function proposalPendingTick()
+KE.proposal.proposalPendingTick = function()
     local pending = state.race_proposal_pending
     if type(pending) ~= "table" then return end
-    if proposalPendingResolve() then return end
+    if KE.proposal.proposalPendingResolve() then return end
     if os.time() > (pending.expires_at or 0) then
         state.race_proposal_pending = nil
         broadcast(T("Заезд не запущен: дашборд не ответил.", "Race was not started: the dashboard did not respond."))
     end
 end
 
-local function startProposalRace()
+KE.proposal.startProposalRace = function()
     local pr = state.proposal
     if not pr or not pr.active then return false end
     local name = pr.proposer_name
@@ -6086,11 +6089,11 @@ local function startProposalRace()
     local configName = pr.config_name or ""
     local configNameEn = pr.config_name_en or ""
     local format = pr.format or ""
-    local online = proposalPlayerCount()
+    local online = KE.proposal.proposalPlayerCount()
     -- Close before requesting the launch so the HUD is clear and a second
     -- vote cannot reuse the same result.
     KE.closeProposal(nil, true)
-    if not proposalCanStart() then
+    if not KE.proposal.proposalCanStart() then
         broadcast(T("Голосование за заезд закрыто: уже идёт другой ивент.", "Race vote closed: another event is running."))
         return false
     end
@@ -6103,7 +6106,7 @@ local function startProposalRace()
         return false
     end
     local now = os.time()
-    local written, requestId = proposalWriteRequest({
+    local written, requestId = KE.proposal.proposalWriteRequest({
         config_id = configId,
         config_name = configName,
         format = format,
@@ -6122,17 +6125,17 @@ local function startProposalRace()
         config_name = configName,
         config_name_en = configNameEn,
         format = format,
-        proposer_name = proposalSanitizeName(name),
+        proposer_name = KE.proposal.proposalSanitizeName(name),
         expires_at = now + 15,
     }
-    local displayName = proposalConfigDisplayName(configName, configNameEn)
+    local displayName = KE.proposal.proposalConfigDisplayName(configName, configNameEn)
     broadcast(string.format(T("Голосование принято (Да: %d, Нет: %d)! %s запускает заезд: %s...",
         "Vote passed (Yes: %d, No: %d)! %s starts a race: %s..."), yes, no, name, displayName))
     return true
 end
 
 function ke_propose_race(playerID, data)
-    local cfg, pickErr, isRandom = keProposalPickConfig(data)
+    local cfg, pickErr, isRandom = KE.proposal.keProposalPickConfig(data)
     if not cfg then
         if pickErr == "empty" then
             MP.SendChatMessage(playerID, T("[Кунецка] Список конфигов заезда пуст — попробуйте позже.",
@@ -6188,13 +6191,13 @@ function ke_propose_race(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Сейчас уже выбирается финиш/старт — попробуй через пару секунд.", "[Kunetska] A finish/start is being picked — try again in a couple of seconds."))
         return
     end
-    local online = proposalPlayerCount()
+    local online = KE.proposal.proposalPlayerCount()
     if online < 2 then
         MP.SendChatMessage(playerID, T("[Кунецка] Для заезда нужно минимум 2 игрока онлайн.", "[Kunetska] A race needs at least 2 players online."))
         return
     end
     local pname = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-    local displayName = proposalConfigDisplayName(cfg.name, cfg.name_en)
+    local displayName = KE.proposal.proposalConfigDisplayName(cfg.name, cfg.name_en)
     state.proposal = {
         active = true,
         proposer_pid = playerID,
@@ -6219,13 +6222,13 @@ function ke_propose_race(playerID, data)
     end
     broadcast(string.format(T("%s предлагает заезд: %s! Голосуйте в HUD: Да/Нет (20с).", "%s proposes a race: %s! Vote in the HUD: Yes/No (20s)."),
         pname, announceName))
-    broadcastProposalShow()
+    KE.proposal.broadcastProposalShow()
 end
 
 function ke_vote_race(playerID, data)
     local pr = state.proposal
     if not pr or not pr.active then return end
-    if not proposalCanStart() then
+    if not KE.proposal.proposalCanStart() then
         KE.closeProposal(T("Голосование за заезд отменено: уже идёт другой ивент.", "Race vote cancelled: another event is running."))
         return
     end
@@ -6238,17 +6241,17 @@ function ke_vote_race(playerID, data)
     else
         return
     end
-    local _, players = proposalPlayerCount()
+    local _, players = KE.proposal.proposalPlayerCount()
     if not players[playerID] then return end
     -- One vote per player; voting again replaces the previous choice.
     pr.votes[playerID] = vote
-    proposalRecount(pr)
-    local online = proposalPlayerCount()
-    if online >= 2 and pr.yes >= proposalRequiredYes(online) then
-        startProposalRace()
+    KE.proposal.proposalRecount(pr)
+    local online = KE.proposal.proposalPlayerCount()
+    if online >= 2 and pr.yes >= KE.proposal.proposalRequiredYes(online) then
+        KE.proposal.startProposalRace()
     else
         pr.last_show_sec = nil
-        broadcastProposalShow()
+        KE.proposal.broadcastProposalShow()
     end
 end
 
@@ -6257,22 +6260,22 @@ end
 -- (written by the dashboard). The vote passes only with 100% Yes among all
 -- online players. On success the server writes runtime/map_request.json and
 -- the dashboard watcher performs the actual map change and restart.
-mapVoteConfig = { duration = 30, cooldown = 60, rate_limit = 10, ack_timeout = 15 }
+KE.mapVote.mapVoteConfig = { duration = 30, cooldown = 60, rate_limit = 10, ack_timeout = 15 }
 
-function mapVoteSanitize(value)
+KE.mapVote.mapVoteSanitize = function(value)
     local s = tostring(value or "")
     s = s:gsub("[%c|~]", " ")
     return s
 end
 
-function mapVoteValidPath(path)
+KE.mapVote.mapVoteValidPath = function(path)
     if type(path) ~= "string" then return false end
     if #path > 200 then return false end
     if path:find("..", 1, true) then return false end
     return path:match("^/levels/[%w_%.%-]+/info%.json$") ~= nil
 end
 
-function mapVoteReadOptions()
+KE.mapVote.mapVoteReadOptions = function()
     local currentPath, currentName = "", ""
     local maps = {}
     local ok = pcall(function()
@@ -6290,17 +6293,17 @@ function mapVoteReadOptions()
             if line ~= "" then
                 if line:sub(1, 8) == "CURRENT|" then
                     local p, n = line:sub(9):match("^([^|]*)|([^|]*)$")
-                    if p and mapVoteValidPath(p) then
+                    if p and KE.mapVote.mapVoteValidPath(p) then
                         currentPath = p
-                        currentName = mapVoteSanitize(n or "")
+                        currentName = KE.mapVote.mapVoteSanitize(n or "")
                     end
                 elseif line:sub(1, 4) == "MAP|" then
                     local p, n, kind = line:sub(5):match("^([^|]+)|([^|]*)|([^|]*)$")
-                    if p and mapVoteValidPath(p) then
+                    if p and KE.mapVote.mapVoteValidPath(p) then
                         maps[#maps + 1] = {
                             path = p,
-                            name = mapVoteSanitize(n or ""),
-                            type = mapVoteSanitize(kind or ""),
+                            name = KE.mapVote.mapVoteSanitize(n or ""),
+                            type = KE.mapVote.mapVoteSanitize(kind or ""),
                         }
                     end
                 end
@@ -6312,17 +6315,17 @@ function mapVoteReadOptions()
     return currentPath, currentName, maps
 end
 
-function mapVoteOptionsPayload()
-    local currentPath, currentName, maps = mapVoteReadOptions()
-    local parts = { "current|" .. mapVoteSanitize(currentPath) .. "|" .. mapVoteSanitize(currentName) }
+KE.mapVote.mapVoteOptionsPayload = function()
+    local currentPath, currentName, maps = KE.mapVote.mapVoteReadOptions()
+    local parts = { "current|" .. KE.mapVote.mapVoteSanitize(currentPath) .. "|" .. KE.mapVote.mapVoteSanitize(currentName) }
     for _, item in ipairs(maps) do
-        parts[#parts + 1] = "~" .. mapVoteSanitize(item.path) .. "|"
-            .. mapVoteSanitize(item.name) .. "|" .. mapVoteSanitize(item.type or "")
+        parts[#parts + 1] = "~" .. KE.mapVote.mapVoteSanitize(item.path) .. "|"
+            .. KE.mapVote.mapVoteSanitize(item.name) .. "|" .. KE.mapVote.mapVoteSanitize(item.type or "")
     end
     return table.concat(parts)
 end
 
-function mapVoteState()
+KE.mapVote.mapVoteState = function()
     local mv = state.map_vote
     if type(mv) ~= "table" then
         mv = {
@@ -6344,7 +6347,7 @@ function mapVoteState()
     return mv
 end
 
-function mapVoteCanStart()
+KE.mapVote.mapVoteCanStart = function()
     return (state.phase == "idle" or state.phase == "finished")
         and not KE.duelState.active
         and not state.pending_start_race and not state.pending_random_race
@@ -6354,15 +6357,15 @@ function mapVoteCanStart()
         and not state.race_proposal_pending
 end
 
-function mapVotePayload(mv, now, online)
+KE.mapVote.mapVotePayload = function(mv, now, online)
     local left = math.max(0, math.ceil((mv.expires_at or 0) - (now or os.time())))
-    if online == nil then online = proposalPlayerCount() end
+    if online == nil then online = KE.proposal.proposalPlayerCount() end
     return string.format("show|%s|%d|%d|%d|%d|%s|%s",
-        mapVoteSanitize(mv.proposer_name), left, mv.yes or 0, mv.no or 0,
-        tonumber(online) or 0, mapVoteSanitize(mv.target_path), mapVoteSanitize(mv.target_name))
+        KE.mapVote.mapVoteSanitize(mv.proposer_name), left, mv.yes or 0, mv.no or 0,
+        tonumber(online) or 0, KE.mapVote.mapVoteSanitize(mv.target_path), KE.mapVote.mapVoteSanitize(mv.target_name))
 end
 
-function mapVoteRecount(mv)
+KE.mapVote.mapVoteRecount = function(mv)
     local players = MP.GetPlayers() or {}
     local yes, no = 0, 0
     for pid, vote in pairs(mv.votes or {}) do
@@ -6375,22 +6378,22 @@ function mapVoteRecount(mv)
     mv.yes, mv.no = yes, no
 end
 
-function mapVoteBroadcastShow()
+KE.mapVote.mapVoteBroadcastShow = function()
     local mv = state.map_vote
     if type(mv) ~= "table" or not mv.active then return end
     local now = os.time()
     mv.last_show_sec = math.max(0, math.ceil((mv.expires_at or 0) - now))
-    MP.TriggerClientEvent(-1, "ke_map_proposal", mapVotePayload(mv, now, proposalPlayerCount()))
+    MP.TriggerClientEvent(-1, "ke_map_proposal", KE.mapVote.mapVotePayload(mv, now, KE.proposal.proposalPlayerCount()))
 end
 
-function mapVoteWriteRequest(mv, total, yes, now)
+KE.mapVote.mapVoteWriteRequest = function(mv, total, yes, now)
     local written = false
     local targetPath = runtimePath("map_request.json", "map_request.json")
     local id = tostring(now) .. "-" .. tostring(math.random(100000, 999999))
     local payload = string.format(
         '{"id":"%s","map":"%s","name":"%s","proposer":"%s","yes":%d,"total":%d,"created":%d}',
-        jsonEscape(id), jsonEscape(mapVoteSanitize(mv.target_path)),
-        jsonEscape(mapVoteSanitize(mv.target_name)), jsonEscape(mapVoteSanitize(mv.proposer_name)),
+        jsonEscape(id), jsonEscape(KE.mapVote.mapVoteSanitize(mv.target_path)),
+        jsonEscape(KE.mapVote.mapVoteSanitize(mv.target_name)), jsonEscape(KE.mapVote.mapVoteSanitize(mv.proposer_name)),
         tonumber(yes) or 0, tonumber(total) or 0, tonumber(now) or os.time())
     pcall(function()
         local tmp = tmpPathFor(targetPath)
@@ -6406,7 +6409,7 @@ function mapVoteWriteRequest(mv, total, yes, now)
     return written, id
 end
 
-function mapVoteReadResult()
+KE.mapVote.mapVoteReadResult = function()
     local path = runtimePath("map_request_result.json", "map_request_result.json")
     local f = io.open(path, "r")
     if not f then return nil end
@@ -6427,7 +6430,7 @@ function mapVoteReadResult()
     }
 end
 
-function mapVoteReasonText(reason)
+KE.mapVote.mapVoteReasonText = function(reason)
     local code = tostring(reason or "")
     if code == "unknown_map" or code == "invalid_map_path" then
         return T("карта недоступна для смены", "the map is not available")
@@ -6442,10 +6445,10 @@ function mapVoteReasonText(reason)
     return code ~= "" and code or T("неизвестная ошибка", "unknown error")
 end
 
-function mapVotePendingResolve()
+KE.mapVote.mapVotePendingResolve = function()
     local pending = state.map_vote_pending
     if type(pending) ~= "table" then return false end
-    local result = mapVoteReadResult()
+    local result = KE.mapVote.mapVoteReadResult()
     if type(result) ~= "table" then return false end
     if tostring(result.id or "") ~= tostring(pending.id or "") then return false end
     local resultCreated = tonumber(result.created)
@@ -6457,33 +6460,33 @@ function mapVotePendingResolve()
     logEvent("map_vote", string.format(
         '{"action":"result","id":"%s","status":"%s","reason":"%s","map":"%s"}',
         jsonEscape(tostring(pending.id or "")), jsonEscape(status),
-        jsonEscape(reason), jsonEscape(mapVoteSanitize(pending.target_path))))
+        jsonEscape(reason), jsonEscape(KE.mapVote.mapVoteSanitize(pending.target_path))))
     if status == "changed" then
         broadcast(string.format(T("Все согласились! Карта меняется на %s.", "Everyone agreed! Changing map to %s."), targetName))
     elseif status == "skipped" then
         broadcast(string.format(T("Карта %s уже активна — смена не требуется.", "Map %s is already active — no change needed."), targetName))
     else
         broadcast(string.format(T("Смена карты на %s не применена: %s.", "Map change to %s was not applied: %s."),
-            targetName, mapVoteReasonText(reason)))
+            targetName, KE.mapVote.mapVoteReasonText(reason)))
     end
     return true
 end
 
-function mapVotePendingTick()
+KE.mapVote.mapVotePendingTick = function()
     local pending = state.map_vote_pending
     if type(pending) ~= "table" then return end
-    if mapVotePendingResolve() then return end
+    if KE.mapVote.mapVotePendingResolve() then return end
     if os.time() >= (pending.deadline or 0) then
         state.map_vote_pending = nil
         logEvent("map_vote", string.format(
             '{"action":"timeout","id":"%s","map":"%s"}',
             jsonEscape(tostring(pending.id or "")),
-            jsonEscape(mapVoteSanitize(pending.target_path))))
+            jsonEscape(KE.mapVote.mapVoteSanitize(pending.target_path))))
         broadcast(T("Панель не подтвердила смену карты — запрос отменён.", "The dashboard did not confirm the map change — request cancelled."))
     end
 end
 
-function mapVoteClose(reason, silent)
+KE.mapVote.mapVoteClose = function(reason, silent)
     local mv = state.map_vote
     if type(mv) ~= "table" then return end
     local wasActive = mv.active
@@ -6496,7 +6499,7 @@ function mapVoteClose(reason, silent)
     mv.no = 0
     mv.last_show_sec = nil
     if wasActive then
-        mv.cooldown_until = os.time() + (mapVoteConfig.cooldown or 60)
+        mv.cooldown_until = os.time() + (KE.mapVote.mapVoteConfig.cooldown or 60)
     end
     MP.TriggerClientEvent(-1, "ke_map_proposal", "hide")
     if wasActive and reason and not silent then
@@ -6504,32 +6507,32 @@ function mapVoteClose(reason, silent)
     end
     if wasActive and not silent then
         logEvent("map_vote", string.format('{"action":"closed","map":"%s","name":"%s"}',
-            jsonEscape(mapVoteSanitize(mv.target_path)), jsonEscape(mapVoteSanitize(mv.target_name))))
+            jsonEscape(KE.mapVote.mapVoteSanitize(mv.target_path)), jsonEscape(KE.mapVote.mapVoteSanitize(mv.target_name))))
     end
 end
 
-function mapVoteSucceed(online)
+KE.mapVote.mapVoteSucceed = function(online)
     local mv = state.map_vote
     if type(mv) ~= "table" or not mv.active then return false end
     local now = os.time()
-    local total = tonumber(online) or proposalPlayerCount()
+    local total = tonumber(online) or KE.proposal.proposalPlayerCount()
     local yes = mv.yes or 0
     local targetName = mv.target_name or ""
     local targetPath = mv.target_path or ""
     local proposer = mv.proposer_name or ""
-    local written, requestId = mapVoteWriteRequest(mv, total, yes, now)
+    local written, requestId = KE.mapVote.mapVoteWriteRequest(mv, total, yes, now)
     logEvent("map_vote", string.format(
         '{"action":"success","map":"%s","name":"%s","proposer":"%s","yes":%d,"total":%d,"written":%s}',
-        jsonEscape(mapVoteSanitize(targetPath)), jsonEscape(mapVoteSanitize(targetName)),
-        jsonEscape(mapVoteSanitize(proposer)), yes, total, tostring(written)))
-    mapVoteClose(nil, true)
+        jsonEscape(KE.mapVote.mapVoteSanitize(targetPath)), jsonEscape(KE.mapVote.mapVoteSanitize(targetName)),
+        jsonEscape(KE.mapVote.mapVoteSanitize(proposer)), yes, total, tostring(written)))
+    KE.mapVote.mapVoteClose(nil, true)
     if written then
         state.map_vote_pending = {
             id = tostring(requestId or ""),
             target_path = targetPath,
             target_name = targetName,
             created = now,
-            deadline = now + (mapVoteConfig.ack_timeout or 15),
+            deadline = now + (KE.mapVote.mapVoteConfig.ack_timeout or 15),
         }
         broadcast(string.format(
             T("Голосование принято, запрос на смену карты на %s отправлен панели.",
@@ -6542,27 +6545,27 @@ function mapVoteSucceed(online)
     return written
 end
 
-function mapVoteTick()
-    mapVotePendingTick()
+KE.mapVote.mapVoteTick = function()
+    KE.mapVote.mapVotePendingTick()
     local mv = state.map_vote
     if type(mv) ~= "table" or not mv.active then return end
     local now = os.time()
-    if not mapVoteCanStart() then
-        mapVoteClose(T("Голосование за смену карты отменено: уже идёт другой ивент.", "Map vote cancelled: another event is running."))
+    if not KE.mapVote.mapVoteCanStart() then
+        KE.mapVote.mapVoteClose(T("Голосование за смену карты отменено: уже идёт другой ивент.", "Map vote cancelled: another event is running."))
         return
     end
-    mapVoteRecount(mv)
-    local online = proposalPlayerCount()
+    KE.mapVote.mapVoteRecount(mv)
+    local online = KE.proposal.proposalPlayerCount()
     if online == 0 then
-        mapVoteClose(T("Голосование за смену карты отменено: нет игроков.", "Map vote cancelled: no players."))
+        KE.mapVote.mapVoteClose(T("Голосование за смену карты отменено: нет игроков.", "Map vote cancelled: no players."))
         return
     end
     if mv.yes == online and (mv.no or 0) == 0 then
-        mapVoteSucceed(online)
+        KE.mapVote.mapVoteSucceed(online)
         return
     end
     if now >= (mv.expires_at or 0) then
-        mapVoteClose(string.format(
+        KE.mapVote.mapVoteClose(string.format(
             T("Голосование за смену карты не прошло (Да: %d, Нет: %d).", "Map vote failed (Yes: %d, No: %d)."),
             mv.yes or 0, mv.no or 0))
         return
@@ -6570,46 +6573,46 @@ function mapVoteTick()
     local left = math.max(0, math.ceil((mv.expires_at or 0) - now))
     if left ~= mv.last_show_sec then
         mv.last_show_sec = left
-        mapVoteBroadcastShow()
+        KE.mapVote.mapVoteBroadcastShow()
     end
 end
 
-function mapVoteOnJoin(playerID)
-    local payload = mapVoteOptionsPayload()
+KE.mapVote.mapVoteOnJoin = function(playerID)
+    local payload = KE.mapVote.mapVoteOptionsPayload()
     MP.TriggerClientEvent(playerID, "ke_map_options", payload)
     local mv = state.map_vote
     if type(mv) == "table" and mv.active then
-        mapVoteRecount(mv)
-        mapVoteBroadcastShow()
+        KE.mapVote.mapVoteRecount(mv)
+        KE.mapVote.mapVoteBroadcastShow()
     else
         MP.TriggerClientEvent(playerID, "ke_map_proposal", "hide")
     end
 end
 
-function mapVoteOnDisconnect(playerID)
+KE.mapVote.mapVoteOnDisconnect = function(playerID)
     if type(state.map_propose_at) == "table" then state.map_propose_at[playerID] = nil end
     local mv = state.map_vote
     if type(mv) ~= "table" or not mv.active then return end
     mv.votes[playerID] = nil
-    mapVoteRecount(mv)
-    local online = proposalPlayerCount()
+    KE.mapVote.mapVoteRecount(mv)
+    local online = KE.proposal.proposalPlayerCount()
     if online == 0 then
-        mapVoteClose(T("Голосование за смену карты отменено: нет игроков.", "Map vote cancelled: no players."))
+        KE.mapVote.mapVoteClose(T("Голосование за смену карты отменено: нет игроков.", "Map vote cancelled: no players."))
     elseif mv.yes == online and (mv.no or 0) == 0 then
-        mapVoteSucceed(online)
+        KE.mapVote.mapVoteSucceed(online)
     else
-        mapVoteBroadcastShow()
+        KE.mapVote.mapVoteBroadcastShow()
     end
 end
 
 function ke_onMapOptionsReq(playerID, data)
-    MP.TriggerClientEvent(playerID, "ke_map_options", mapVoteOptionsPayload())
+    MP.TriggerClientEvent(playerID, "ke_map_options", KE.mapVote.mapVoteOptionsPayload())
 end
 
 function ke_onMapVoteStateReq(playerID, data)
     local mv = state.map_vote
     if type(mv) == "table" and mv.active then
-        MP.TriggerClientEvent(playerID, "ke_map_proposal", mapVotePayload(mv, os.time(), proposalPlayerCount()))
+        MP.TriggerClientEvent(playerID, "ke_map_proposal", KE.mapVote.mapVotePayload(mv, os.time(), KE.proposal.proposalPlayerCount()))
     else
         MP.TriggerClientEvent(playerID, "ke_map_proposal", "hide")
     end
@@ -6618,16 +6621,16 @@ end
 function ke_propose_map(playerID, data)
     local now = os.time()
     if type(playerID) ~= "number" and type(playerID) ~= "string" then return end
-    local _, players = proposalPlayerCount()
+    local _, players = KE.proposal.proposalPlayerCount()
     if not players[playerID] then return end
     if type(state.map_propose_at) ~= "table" then state.map_propose_at = {} end
     local proposeAt = state.map_propose_at
-    if now - (proposeAt[playerID] or 0) < (mapVoteConfig.rate_limit or 10) then
+    if now - (proposeAt[playerID] or 0) < (KE.mapVote.mapVoteConfig.rate_limit or 10) then
         MP.SendChatMessage(playerID, T("[Кунецка] Не так часто — предложение смены карты можно отправить раз в 10 сек.", "[Kunetska] Not so fast — one map proposal per 10 sec."))
         return
     end
     proposeAt[playerID] = now
-    local mv = mapVoteState()
+    local mv = KE.mapVote.mapVoteState()
     if mv.active then
         MP.SendChatMessage(playerID, T("[Кунецка] Уже идёт голосование за смену карты — голосуй в HUD.", "[Kunetska] A map vote is already running — vote in the HUD."))
         return
@@ -6663,11 +6666,11 @@ function ke_propose_map(playerID, data)
         return
     end
     local targetPath = tostring(data or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if not mapVoteValidPath(targetPath) then
+    if not KE.mapVote.mapVoteValidPath(targetPath) then
         MP.SendChatMessage(playerID, T("[Кунецка] Эта карта недоступна для голосования.", "[Kunetska] This map is not available for voting."))
         return
     end
-    local currentPath, _, maps = mapVoteReadOptions()
+    local currentPath, _, maps = KE.mapVote.mapVoteReadOptions()
     if currentPath ~= "" and targetPath == currentPath then
         MP.SendChatMessage(playerID, T("[Кунецка] Эта карта уже загружена.", "[Kunetska] This map is already loaded."))
         return
@@ -6683,13 +6686,13 @@ function ke_propose_map(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Эта карта недоступна для голосования.", "[Kunetska] This map is not available for voting."))
         return
     end
-    local pname = mapVoteSanitize(MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID)))
+    local pname = KE.mapVote.mapVoteSanitize(MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID)))
     mv.active = true
     mv.proposer_pid = playerID
     mv.proposer_name = pname
     mv.target_path = targetPath
     mv.target_name = targetName
-    mv.expires_at = now + (mapVoteConfig.duration or 30)
+    mv.expires_at = now + (KE.mapVote.mapVoteConfig.duration or 30)
     mv.votes = {}
     mv.yes = 0
     mv.no = 0
@@ -6700,14 +6703,14 @@ function ke_propose_map(playerID, data)
     broadcast(string.format(
         T("%s предлагает сменить карту на %s! Голосуйте в HUD: Да/Нет (30с).", "%s proposes changing the map to %s! Vote in the HUD: Yes/No (30s)."),
         pname, targetName))
-    mapVoteBroadcastShow()
+    KE.mapVote.mapVoteBroadcastShow()
 end
 
 function ke_vote_map(playerID, data)
     local mv = state.map_vote
     if type(mv) ~= "table" or not mv.active then return end
-    if not mapVoteCanStart() then
-        mapVoteClose(T("Голосование за смену карты отменено: уже идёт другой ивент.", "Map vote cancelled: another event is running."))
+    if not KE.mapVote.mapVoteCanStart() then
+        KE.mapVote.mapVoteClose(T("Голосование за смену карты отменено: уже идёт другой ивент.", "Map vote cancelled: another event is running."))
         return
     end
     local raw = tostring(data or ""):lower()
@@ -6719,19 +6722,52 @@ function ke_vote_map(playerID, data)
     else
         return
     end
-    local _, players = proposalPlayerCount()
+    local _, players = KE.proposal.proposalPlayerCount()
     if not players[playerID] then return end
     mv.votes[playerID] = vote
-    mapVoteRecount(mv)
-    local online = proposalPlayerCount()
+    KE.mapVote.mapVoteRecount(mv)
+    local online = KE.proposal.proposalPlayerCount()
     if online >= 1 and mv.yes == online and (mv.no or 0) == 0 then
-        mapVoteSucceed(online)
+        KE.mapVote.mapVoteSucceed(online)
     else
         mv.last_show_sec = nil
-        mapVoteBroadcastShow()
+        KE.mapVote.mapVoteBroadcastShow()
     end
 end
 
+
+-- Compatibility aliases for existing global helpers (server harnesses and
+-- external callers); implementations live in KE.proposal / KE.mapVote.
+proposalSanitizeText = KE.proposal.proposalSanitizeText
+keProposalReadConfigs = KE.proposal.keProposalReadConfigs
+keProposalConfigsPayload = KE.proposal.keProposalConfigsPayload
+keProposalPickConfig = KE.proposal.keProposalPickConfig
+proposalConfigDisplayName = KE.proposal.proposalConfigDisplayName
+proposalWriteRequest = KE.proposal.proposalWriteRequest
+proposalReadResult = KE.proposal.proposalReadResult
+proposalReasonText = KE.proposal.proposalReasonText
+proposalPendingResolve = KE.proposal.proposalPendingResolve
+proposalPendingTick = KE.proposal.proposalPendingTick
+mapVoteConfig = KE.mapVote.mapVoteConfig
+mapVoteSanitize = KE.mapVote.mapVoteSanitize
+mapVoteValidPath = KE.mapVote.mapVoteValidPath
+mapVoteReadOptions = KE.mapVote.mapVoteReadOptions
+mapVoteOptionsPayload = KE.mapVote.mapVoteOptionsPayload
+mapVoteState = KE.mapVote.mapVoteState
+mapVoteCanStart = KE.mapVote.mapVoteCanStart
+mapVotePayload = KE.mapVote.mapVotePayload
+mapVoteRecount = KE.mapVote.mapVoteRecount
+mapVoteBroadcastShow = KE.mapVote.mapVoteBroadcastShow
+mapVoteWriteRequest = KE.mapVote.mapVoteWriteRequest
+mapVoteReadResult = KE.mapVote.mapVoteReadResult
+mapVoteReasonText = KE.mapVote.mapVoteReasonText
+mapVotePendingResolve = KE.mapVote.mapVotePendingResolve
+mapVotePendingTick = KE.mapVote.mapVotePendingTick
+mapVoteClose = KE.mapVote.mapVoteClose
+mapVoteSucceed = KE.mapVote.mapVoteSucceed
+mapVoteTick = KE.mapVote.mapVoteTick
+mapVoteOnJoin = KE.mapVote.mapVoteOnJoin
+mapVoteOnDisconnect = KE.mapVote.mapVoteOnDisconnect
 
 -- Randomly picks derby or classic race, then asks the client for a random
 -- finish. Keeps the chosen mode in pending_random_race so ke_onSendPos can
@@ -7255,16 +7291,16 @@ end
 KE.files.NIGHT_STATE_FILE = runtimePath("night.txt", "night.txt")
 KE.files.EVENING_STATE_FILE = runtimePath("evening.txt", "evening.txt")
 
-local function restoreBaseTime()
+KE.time.restoreBaseTime = function()
     KE.timeState.override = nil
     state.pending_time_restore = false
     state.current_time = KE.currentClockTime()
-    broadcastTime(-1)
+    KE.time.broadcastTime(-1)
     KE.writeStateJson()
     return state.current_time ~= nil
 end
 
-local function persistTimedEvent(file, untilT, base, eventId)
+KE.time.persistTimedEvent = function(file, untilT, base, eventId)
     local f = io.open(file, "w")
     if not f then return end
     -- Format: until|base[|eventId]. The id is optional so files written by an
@@ -7277,7 +7313,7 @@ end
 -- Both temporary events share one restore baseline. Only the first event to
 -- start captures the clock; the second is refused so the baseline cannot be
 -- overwritten.
-local function startNightEvent(seconds)
+KE.time.startNightEvent = function(seconds)
     local now = os.time()
     if state.night_until and now < state.night_until then
         broadcast(string.format(T("Ночь уже идёт (осталось %d сек).", "Night is already running (%d sec left)."), state.night_until - now))
@@ -7295,7 +7331,7 @@ local function startNightEvent(seconds)
     return KE.beginPendingTimeEvent({ time = KE.const.NIGHT_TIME, duration = dur, kind = "night" })
 end
 
-local function restoreNightNow()
+KE.time.restoreNightNow = function()
     if not state.night_until then return end
     local restore = state.night_restore_time or state.evening_restore_time
     state.night_until = nil
@@ -7307,7 +7343,7 @@ local function restoreNightNow()
         -- Another temporary event is still running: keep its sky/time, do not
         -- overwrite it with the base restore yet.
         KE.timeState.override = KE.const.EVENING_TIME
-        broadcastTime(-1)
+        KE.time.broadcastTime(-1)
         broadcast(T("Ночь закончилась. Время остаётся вечерним («Династия» ещё идёт).", "Night is over. The clock stays at evening (Dynasty is still running)."))
         return
     end
@@ -7315,19 +7351,19 @@ local function restoreNightNow()
     state.evening_restore_time = nil
     state.evening_track_broadcast = nil
     os.remove(KE.files.EVENING_STATE_FILE)
-    restoreBaseTime()
+    KE.time.restoreBaseTime()
     broadcast(T("Ночь закончилась. Время возвращено на ", "Night is over. Clock restored to ") .. tostring(state.current_time or restore or T("прежнее", "previous")) .. ".")
 end
 
-local function tickNightEvent()
+KE.time.tickNightEvent = function()
     if state.night_until and os.time() >= state.night_until then
-        restoreNightNow()
+        KE.time.restoreNightNow()
     end
 end
 
 -- Re-send the night track until the event ends. Clients ignore retries with
 -- the same event id, so packet timing cannot leave half the server silent.
-local function tickNightTrackBroadcast()
+KE.time.tickNightTrackBroadcast = function()
     if not moduleFlags.time then
         state.night_track_broadcast = nil
         return
@@ -7348,7 +7384,7 @@ end
 
 -- "Династия": evening time + a 22 s track cut. Same shared baseline and
 -- persistence pattern as the night event.
-local function startEveningEvent(seconds)
+KE.time.startEveningEvent = function(seconds)
     local now = os.time()
     if state.evening_until and now < state.evening_until then
         broadcast(string.format(T("«Династия» уже идёт (осталось %d сек).", "Dynasty is already running (%d sec left)."), state.evening_until - now))
@@ -7379,9 +7415,9 @@ KE.beginPendingTimeEvent = function(pending)
         state.night_until = now + dur
         state.night_restore_time = KE.currentClockTime()
         KE.timeState.override = KE.const.NIGHT_TIME
-        broadcastTime(-1)
+        KE.time.broadcastTime(-1)
         local id = tostring(now) .. "-n" .. tostring(math.random(1000, 9999))
-        persistTimedEvent(KE.files.NIGHT_STATE_FILE, state.night_until, state.night_restore_time, id)
+        KE.time.persistTimedEvent(KE.files.NIGHT_STATE_FILE, state.night_until, state.night_restore_time, id)
         state.night_track_broadcast = { duration = dur, id = id, next_at = now + 1, until_at = state.night_until }
         MP.TriggerClientEvent(-1, "ke_night_track", tostring(dur) .. "|" .. id)
         broadcast(string.format(T("НОЧЬ НА ТРАССЕ! %d сек, потом время вернётся на %s.", "NIGHT ON THE TRACK! %d sec, then the clock returns to %s."), dur, state.night_restore_time))
@@ -7394,9 +7430,9 @@ KE.beginPendingTimeEvent = function(pending)
         state.evening_until = now + dur
         state.evening_restore_time = KE.currentClockTime()
         KE.timeState.override = KE.const.EVENING_TIME
-        broadcastTime(-1)
+        KE.time.broadcastTime(-1)
         local id = tostring(now) .. "-d" .. tostring(math.random(1000, 9999))
-        persistTimedEvent(KE.files.EVENING_STATE_FILE, state.evening_until, state.evening_restore_time, id)
+        KE.time.persistTimedEvent(KE.files.EVENING_STATE_FILE, state.evening_until, state.evening_restore_time, id)
         state.evening_track_broadcast = { duration = dur, id = id, next_at = now + 1, until_at = state.evening_until }
         MP.TriggerClientEvent(-1, "ke_dynasty_track", tostring(dur) .. "|" .. id)
         broadcast(string.format(T("ДИНАСТИЯ! Вечер на трассе на %d сек.", "DYNASTY! Evening on the track for %d sec."), dur))
@@ -7405,7 +7441,7 @@ KE.beginPendingTimeEvent = function(pending)
     return false
 end
 
-local function restoreEveningNow()
+KE.time.restoreEveningNow = function()
     if not state.evening_until then return end
     local restore = state.evening_restore_time or state.night_restore_time
     state.evening_until = nil
@@ -7415,7 +7451,7 @@ local function restoreEveningNow()
     local now = os.time()
     if state.night_until and now < state.night_until then
         KE.timeState.override = KE.const.NIGHT_TIME
-        broadcastTime(-1)
+        KE.time.broadcastTime(-1)
         broadcast(T("Вечер закончился. Время остаётся ночным (ночь ещё идёт).", "Evening is over. The clock stays at night (night is still running)."))
         return
     end
@@ -7423,17 +7459,17 @@ local function restoreEveningNow()
     state.night_restore_time = nil
     state.night_track_broadcast = nil
     os.remove(KE.files.NIGHT_STATE_FILE)
-    restoreBaseTime()
+    KE.time.restoreBaseTime()
     broadcast(T("Вечер закончился. Время возвращено на ", "Evening is over. Clock restored to ") .. tostring(state.current_time or restore or T("прежнее", "previous")) .. ".")
 end
 
-local function tickEveningEvent()
+KE.time.tickEveningEvent = function()
     if state.evening_until and os.time() >= state.evening_until then
-        restoreEveningNow()
+        KE.time.restoreEveningNow()
     end
 end
 
-local function tickEveningTrackBroadcast()
+KE.time.tickEveningTrackBroadcast = function()
     if not moduleFlags.time then
         state.evening_track_broadcast = nil
         return
@@ -7453,7 +7489,7 @@ local function tickEveningTrackBroadcast()
     end
 end
 
-local function readTimedEventFile(path)
+KE.time.readTimedEventFile = function(path)
     local f = io.open(path, "r")
     if not f then return nil, nil, nil end
     local line = f:read("*l") or ""
@@ -7470,7 +7506,7 @@ local function readTimedEventFile(path)
 end
 
 -- Resume or expire persistent night/evening state after a plugin restart.
-local function loadTimedEventsState()
+KE.time.loadTimedEventsState = function()
     if not moduleFlags.time then
         -- The time module owns the clock; never revive old night/evening
         -- timers or track broadcasts while it is disabled.
@@ -7486,8 +7522,8 @@ local function loadTimedEventsState()
         return
     end
     local now = os.time()
-    local nUntil, nBase, nId = readTimedEventFile(KE.files.NIGHT_STATE_FILE)
-    local eUntil, eBase, eId = readTimedEventFile(KE.files.EVENING_STATE_FILE)
+    local nUntil, nBase, nId = KE.time.readTimedEventFile(KE.files.NIGHT_STATE_FILE)
+    local eUntil, eBase, eId = KE.time.readTimedEventFile(KE.files.EVENING_STATE_FILE)
     local base = nBase or eBase
     local nightActive = (nUntil and nUntil > now) or false
     local eveningActive = (eUntil and eUntil > now) or false
@@ -7505,15 +7541,15 @@ local function loadTimedEventsState()
         os.remove(KE.files.EVENING_STATE_FILE)
     end
     if base and KE.timeState.base_todo == nil then
-        KE.timeState.base_todo, KE.timeState.base_epoch = timeToTodo(base), now
-        persistTimeState()
+        KE.timeState.base_todo, KE.timeState.base_epoch = KE.time.timeToTodo(base), now
+        KE.time.persistTimeState()
     end
 
     if nightActive then KE.timeState.override = KE.const.NIGHT_TIME
     elseif eveningActive then KE.timeState.override = KE.const.EVENING_TIME end
 
     if not nightActive and not eveningActive then
-        broadcastTime(-1)
+        KE.time.broadcastTime(-1)
         return
     end
 
@@ -7920,7 +7956,7 @@ function ke_onArrived(playerID, data)
             local msg = T("Слишком быстро — точка финиша слишком близко, дуэль отменена.",
                 "Too fast — the finish point is too close, duel cancelled.")
             MP.SendChatMessage(-1, T("[Дуэль 1x1] ", "[Duel 1x1] ") .. msg)
-            stopDuel(msg)
+            KE.duel.stopDuel(msg)
             return
         end
         local winName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
@@ -7928,7 +7964,7 @@ function ke_onArrived(playerID, data)
         local loseName = MP.GetPlayerName(loserPid) or T("Соперник", "Opponent")
         -- Duel wins stay out of /top: only group races feed the race leaderboard.
         MP.SendChatMessage(-1, string.format(T("[Дуэль 1x1] ПОБЕДА: %s обогнал %s за %s!", "[Duel 1x1] WIN: %s beat %s in %s!"), winName, loseName, formatTime(elapsed)))
-        stopDuel(T("Победил " .. winName .. " (" .. formatTime(elapsed) .. ")!", "Winner: " .. winName .. " (" .. formatTime(elapsed) .. ")!"))
+        KE.duel.stopDuel(T("Победил " .. winName .. " (" .. formatTime(elapsed) .. ")!", "Winner: " .. winName .. " (" .. formatTime(elapsed) .. ")!"))
         return
     end
     if state.phase ~= "racing" then return end
@@ -8123,7 +8159,7 @@ function ke_onDnf(playerID, data)
     local code, reason = dnfReason(data)
     if KE.duelState.active and (playerID == KE.duelState.p1 or playerID == KE.duelState.p2) then
         local name = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
-        stopDuel(name .. T(" выбыл из дуэли (", " dropped out of the duel (") .. reason .. ").")
+        KE.duel.stopDuel(name .. T(" выбыл из дуэли (", " dropped out of the duel (") .. reason .. ").")
         return
     end
     if state.phase ~= "racing" then return end
@@ -8284,9 +8320,9 @@ function ke_onPowerup(playerID, data)
             end
         end
     elseif kind == "night" then
-        startNightEvent(math.random(20, 30))
+        KE.time.startNightEvent(math.random(20, 30))
     elseif kind == "dynasty" then
-        startEveningEvent(22)
+        KE.time.startEveningEvent(22)
     elseif kind == "target_overheat" or kind == "target_fuel_leak" or kind == "target_misfire"
         or kind == "target_freeze" or kind == "target_jump" or kind == "target_trampoline"
         or kind == "target_break_panels" or kind == "target_fire" or kind == "target_flat_tire"
@@ -8898,14 +8934,14 @@ function ke_onPlayerDisconnect(playerID)
     if state.proposal and state.proposal.active then
         local pr = state.proposal
         pr.votes[playerID] = nil
-        proposalRecount(pr)
-        if proposalPlayerCount() == 0 then
+        KE.proposal.proposalRecount(pr)
+        if KE.proposal.proposalPlayerCount() == 0 then
             KE.closeProposal(T("Голосование за заезд отменено: нет игроков.", "Race vote cancelled: no players."))
         else
-            broadcastProposalShow()
+            KE.proposal.broadcastProposalShow()
         end
     end
-    mapVoteOnDisconnect(playerID)
+    KE.mapVote.mapVoteOnDisconnect(playerID)
     state.prepare_payloads[playerID] = nil
     -- Drop per-player recovery/claim timers even if the participant record is
     -- inspected again before the removal below.
@@ -8929,20 +8965,20 @@ function ke_onPlayerDisconnect(playerID)
     local leavingInvite = KE.duelInvites[playerID]
     if leavingInvite then
         KE.duelInvites[playerID] = nil
-        duelHideInvite(playerID)
-        duelStatus(leavingInvite.from_pid, "cancelled|" .. duelCleanName(leaveName))
+        KE.duel.duelHideInvite(playerID)
+        KE.duel.duelStatus(leavingInvite.from_pid, "cancelled|" .. KE.duel.duelCleanName(leaveName))
         MP.SendChatMessage(leavingInvite.from_pid, T("[Дуэль] ", "[Duel] ") .. tostring(leaveName) .. T(" вышел с сервера — вызов отменён.", " left the server — challenge cancelled."))
     end
     for pid, inv in pairs(KE.duelInvites) do
         if inv.from_pid == playerID then
             KE.duelInvites[pid] = nil
-            duelHideInvite(pid)
-            duelStatus(pid, "cancelled|" .. duelCleanName(leaveName))
+            KE.duel.duelHideInvite(pid)
+            KE.duel.duelStatus(pid, "cancelled|" .. KE.duel.duelCleanName(leaveName))
             MP.SendChatMessage(pid, T("[Дуэль] ", "[Duel] ") .. tostring(leaveName) .. T(" вышел с сервера — вызов отменён.", " left the server — challenge cancelled."))
         end
     end
     if KE.duelState.active and (playerID == KE.duelState.p1 or playerID == KE.duelState.p2) then
-        stopDuel(T("Один из дуэлянтов вышел с сервера.", "One of the duelists left the server."))
+        KE.duel.stopDuel(T("Один из дуэлянтов вышел с сервера.", "One of the duelists left the server."))
     end
     if state.participants[playerID] then
         state.participants[playerID] = nil
@@ -9099,7 +9135,7 @@ function ke_onChatMessage(playerID, playerName, message)
             KE.writeStateJson()
             checkAllFinished()
         elseif KE.duelState.active and (playerID == KE.duelState.p1 or playerID == KE.duelState.p2) then
-            stopDuel(tostring(playerName) .. T(" сдался в дуэли!", " gave up the duel!"))
+            KE.duel.stopDuel(tostring(playerName) .. T(" сдался в дуэли!", " gave up the duel!"))
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Ты сейчас не в активном заезде.", "[Kunetska] You are not in an active race."))
         end
@@ -9109,9 +9145,9 @@ function ke_onChatMessage(playerID, playerName, message)
         return 1
     elseif low:match("^/duel%s+(.+)$") then
         local targetQ = msg:match("^/[Dd][Uu][Ee][Ll]%s+(.+)$")
-        local tPid = findPlayerByPartialName(targetQ, playerID)
+        local tPid = KE.duel.findPlayerByPartialName(targetQ, playerID)
         if not tPid then
-            local busy = duelBusyReason()
+            local busy = KE.duel.duelBusyReason()
             if busy then
                 MP.SendChatMessage(playerID, T("[Дуэль] ", "[Duel] ") .. busy)
             else
@@ -9119,13 +9155,13 @@ function ke_onChatMessage(playerID, playerName, message)
             end
             return 1
         end
-        duelChallenge(playerID, tPid)
+        KE.duel.duelChallenge(playerID, tPid)
         return 1
     elseif low == "/accept" then
-        duelRespond(playerID, nil, true)
+        KE.duel.duelRespond(playerID, nil, true)
         return 1
     elseif low == "/decline" then
-        duelRespond(playerID, nil, false)
+        KE.duel.duelRespond(playerID, nil, false)
         return 1
     elseif low == "/stats" then
         sendSessionStatsToChat(playerID)
@@ -9161,38 +9197,38 @@ local function processCommandLine(line)
     elseif line == "ROLL_CAR" then
         startRollOnly()
     elseif line:match("^SET_TIME|") then
-        local requested = validTime(line:match("^SET_TIME|(.+)$"))
+        local requested = KE.time.validTime(line:match("^SET_TIME|(.+)$"))
         if requested then
-            setClockTime(requested)
+            KE.time.setClockTime(requested)
             state.pending_time_restore = false
         end
     elseif line:match("^TIME_FREEZE|[01]$") then
         local freeze = line:match("^TIME_FREEZE|(.)$") == "1"
-        local current = nowTodo()
-        if current == nil then current = timeToTodo("12:00") end
+        local current = KE.time.nowTodo()
+        if current == nil then current = KE.time.timeToTodo("12:00") end
         if current ~= nil then
             KE.timeState.base_todo = current
             KE.timeState.base_epoch = os.time()
             KE.timeState.frozen, KE.timeState.override = freeze, nil
-            persistTimeState()
-            broadcastTime(-1)
+            KE.time.persistTimeState()
+            KE.time.broadcastTime(-1)
             KE.writeStateJson()
         end
     elseif line:match("^SET_DAY_LENGTH|%d+$") then
         local length = tonumber(line:match("^SET_DAY_LENGTH|(%d+)$"))
         if length == 900 or length == 1800 or length == 7200 or length == 86400 then
-            local current = nowTodo()
-            if current == nil then current = timeToTodo("12:00") end
+            local current = KE.time.nowTodo()
+            if current == nil then current = KE.time.timeToTodo("12:00") end
             if current ~= nil then
                 KE.timeState.base_todo = current
                 KE.timeState.base_epoch, KE.timeState.day_length = os.time(), length
             end
-            persistTimeState()
-            broadcastTime(-1)
+            KE.time.persistTimeState()
+            KE.time.broadcastTime(-1)
             KE.writeStateJson()
         end
     elseif line == "TIME_SYNC" then
-        broadcastTime(-1)
+        KE.time.broadcastTime(-1)
     elseif line:match("^SET_RACE_FORMAT|") then
         local format = line:match("^SET_RACE_FORMAT|([%w_]+)$")
         if format == "sprint" or format == "heat_final" or format == "drag"
@@ -9524,12 +9560,12 @@ local function processCommandLine(line)
             KE.closeProposal(T("Голосование за заезд отменено: карта меняется из дашборда.",
                 "Race vote cancelled: the map is changing from the dashboard."))
         end
-        mapVoteClose(T("Голосование за смену карты отменено: карта меняется из дашборда.",
+        KE.mapVote.mapVoteClose(T("Голосование за смену карты отменено: карта меняется из дашборда.",
             "Map vote cancelled: the map is changing from the dashboard."))
-        if not mapVotePendingResolve() then
+        if not KE.mapVote.mapVotePendingResolve() then
             state.map_vote_pending = nil
         end
-        if proposalPendingResolve and not proposalPendingResolve() then
+        if KE.proposal.proposalPendingResolve and not KE.proposal.proposalPendingResolve() then
             state.race_proposal_pending = nil
         end
         broadcast(T("Точка финиша сброшена: карта сменилась. Сервер выберет новую автоматически.",
@@ -9672,12 +9708,12 @@ function ke_onTick(playerID)
     if KE.rt.tickCounter % 2 == 0 then
         state.current_time = KE.currentClockTime()
         KE.writeStateJson()
-        if state.current_time and KE.rt.tickCounter % 24 == 0 then broadcastTime(-1) end
+        if state.current_time and KE.rt.tickCounter % 24 == 0 then KE.time.broadcastTime(-1) end
     end
-    tickNightEvent()
-    tickNightTrackBroadcast()
-    tickEveningEvent()
-    tickEveningTrackBroadcast()
+    KE.time.tickNightEvent()
+    KE.time.tickNightTrackBroadcast()
+    KE.time.tickEveningEvent()
+    KE.time.tickEveningTrackBroadcast()
     if KE.rt.tickCounter % 4 == 0 then writePlayersJson() end
     -- Crash events mark the stats dirty; the 5 s write also flushes the
     -- session stats that telemetry updates quietly.
@@ -9704,11 +9740,11 @@ function ke_onTick(playerID)
     end
 
 
-    duelTickInvites()
+    KE.duel.duelTickInvites()
 
     if KE.duelState.active and KE.duelState.phase == "picking" and KE.duelState.picking_deadline
         and os.time() > KE.duelState.picking_deadline then
-        stopDuel(T("Клиент не ответил на выбор маршрута дуэли.", "The client did not answer the duel route pick."))
+        KE.duel.stopDuel(T("Клиент не ответил на выбор маршрута дуэли.", "The client did not answer the duel route pick."))
     end
 
     if KE.duelState.active and KE.duelState.phase == "countdown" then
@@ -9734,7 +9770,7 @@ function ke_onTick(playerID)
 
     if KE.duelState.active and KE.duelState.phase == "racing" and KE.duelState.race_deadline
         and os.time() > KE.duelState.race_deadline then
-        stopDuel(T("Время дуэли истекло (20 минут).", "Duel time is over (20 minutes)."))
+        KE.duel.stopDuel(T("Время дуэли истекло (20 минут).", "Duel time is over (20 minutes)."))
     end
 
     if state.pending_start_race and state.pending_start_race.deadline
@@ -9776,14 +9812,14 @@ function ke_onTick(playerID)
 
     -- Resolve the dashboard handoff for a passed race-config proposal before
     -- checking for a new vote in the same tick.
-    proposalPendingTick()
+    KE.proposal.proposalPendingTick()
 
     -- Player-proposed random race: close on a conflicting event, start when
     -- the yes threshold is reached, otherwise expire after the 20s window.
     if state.proposal and state.proposal.active then
         local pr = state.proposal
         local now = os.time()
-        if not proposalCanStart() or state.pending_start_race or state.pending_random_race
+        if not KE.proposal.proposalCanStart() or state.pending_start_race or state.pending_random_race
             or state.pending_drag then
             if state.pending_start_race or state.pending_random_race or state.pending_drag then
                 KE.closeProposal(T("Голосование за заезд отменено: запускается заезд.", "Race vote cancelled: the race is starting."))
@@ -9791,15 +9827,15 @@ function ke_onTick(playerID)
                 KE.closeProposal(T("Голосование за заезд отменено: уже идёт другой ивент.", "Race vote cancelled: another event is running."))
             end
         else
-            proposalRecount(pr)
-            local online = proposalPlayerCount()
+            KE.proposal.proposalRecount(pr)
+            local online = KE.proposal.proposalPlayerCount()
             if online == 0 then
                 KE.closeProposal(T("Голосование за заезд отменено: нет игроков.", "Race vote cancelled: no players."))
-            elseif pr.yes >= proposalRequiredYes(online) then
-                startProposalRace()
+            elseif pr.yes >= KE.proposal.proposalRequiredYes(online) then
+                KE.proposal.startProposalRace()
             elseif now >= (pr.expires_at or 0) then
                 if pr.yes > pr.no and pr.yes >= 2 then
-                    startProposalRace()
+                    KE.proposal.startProposalRace()
                 else
                     KE.closeProposal(string.format(
                         T("Голосование за заезд не прошло (Да: %d, Нет: %d).", "Race vote failed (Yes: %d, No: %d)."),
@@ -9809,13 +9845,13 @@ function ke_onTick(playerID)
                 local left = math.max(0, math.ceil((pr.expires_at or 0) - now))
                 if left ~= pr.last_show_sec then
                     pr.last_show_sec = left
-                    broadcastProposalShow()
+                    KE.proposal.broadcastProposalShow()
                 end
             end
         end
     end
 
-    mapVoteTick()
+    KE.mapVote.mapVoteTick()
 
     if state.phase == "ready" then
         finishReadyTimeout()
@@ -9845,7 +9881,7 @@ function ke_onTick(playerID)
                 else
                     state.phase = "racing"
                     state.countdown_selection = nil
-                    broadcastTime(-1)
+                    KE.time.broadcastTime(-1)
                     state.race_start_time = os.time()
                     state.grace_until = os.time() + 12
                     if state.race_log_deferred then
@@ -9962,8 +9998,8 @@ end
 function ke_onInit()
     loadSettings()
     loadFinishPoint()
-    loadTimeState()
-    loadTimedEventsState()
+    KE.time.loadTimeState()
+    KE.time.loadTimedEventsState()
     -- A command file left over from the previous process must not replay.
     os.remove(KE.files.CMD_FILE)
     os.remove(KE.files.CMD_FILE .. ".processing")
@@ -10026,7 +10062,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_vote_map", "ke_vote_map")
     MP.RegisterEvent("ke_tick", "ke_onTick")
     MP.CreateEventTimer("ke_tick", 500)
-    broadcastTime(-1)
+    KE.time.broadcastTime(-1)
     KE.writeStateJson()
     writePlayersJson()
     print("[KunetskaEvents] Server plugin initialized!")
