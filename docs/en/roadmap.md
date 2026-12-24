@@ -4,7 +4,7 @@
 
 Updated: 2026-12-24.
 
-Release `v1.8.1`: P0, P1 and P2 are closed. P3 is closed. What went into the release (3x3 picker grid with panel shrink and scroll; before that v1.8.0 brought car picker with fixed configs, specs and previews, sequential turns and a ±15% power window) is in [releases/v1.8.1.md](releases/v1.8.1.md) (previous — [releases/v1.8.0.md](releases/v1.8.0.md)).
+Release `v1.8.2`: P0, P1 and P2 are closed. P3 is closed. What went into the release (sphere sounds volume slider in HUD settings and a new race playlist; before that v1.8.1 brought the 3x3 picker grid and v1.8.0 the car picker with fixed configs, specs and previews, sequential turns and a ±15% power window) is in [releases/v1.8.2.md](releases/v1.8.2.md) (previous — [releases/v1.8.1.md](releases/v1.8.1.md)).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 

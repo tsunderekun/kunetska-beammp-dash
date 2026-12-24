@@ -214,6 +214,35 @@ M._const.SOUND_FALLBACK_EVENTS = {
 }
 
 M._audio.failedSoundKinds = {}
+M._audio.sphereVolume = 1.0
+M._audio.soundsSettingsPath = "/settings/kunetskaEvents_sounds.json"
+
+M._audio.loadSphereVolume = function()
+    pcall(function()
+        local data = jsonReadFile(M._audio.soundsSettingsPath)
+        if type(data) == "table" then
+            local v = tonumber(data.sphereVolume)
+            if v then
+                M._audio.sphereVolume = math.max(0, math.min(1, v))
+            end
+        end
+    end)
+end
+
+M._audio.saveSphereVolume = function()
+    pcall(function()
+        jsonWriteFile(M._audio.soundsSettingsPath, {
+            sphereVolume = M._audio.sphereVolume,
+        }, true)
+    end)
+end
+
+M._audio.soundVolumeFor = function(kind)
+    if kind == "powerup" then
+        return math.max(0, math.min(1, tonumber(M._audio.sphereVolume) or 1.0))
+    end
+    return 1.0
+end
 
 M._audio.soundFileExists = function(path)
     local ok, res = pcall(function()
@@ -222,12 +251,16 @@ M._audio.soundFileExists = function(path)
     return ok and res or false
 end
 
-M._audio.playRawSound = function(path)
+M._audio.playRawSound = function(path, volume)
     if not path then return false end
+    local vol = tonumber(volume)
+    if not vol then vol = 1.0 end
+    vol = math.max(0, math.min(1, vol))
+    if vol <= 0 then return false end
     for _, candidate in ipairs({ path, "/" .. path }) do
         if M._audio.soundFileExists(candidate) then
             local ok, res = pcall(function()
-                return Engine.Audio.playOnce("AudioGui", candidate, { volume = 1.0 })
+                return Engine.Audio.playOnce("AudioGui", candidate, { volume = vol })
             end)
             if ok and res then return true end
         end
@@ -238,12 +271,14 @@ end
 M._audio.playEventSound = function(kind)
     kind = tostring(kind or "prepare")
     if not (Engine and Engine.Audio and Engine.Audio.playOnce) then return end
+    local vol = M._audio.soundVolumeFor(kind)
+    if vol <= 0 then return end
 
-    if M._audio.playRawSound(M._const.SOUND_FILES[kind]) then return end
+    if M._audio.playRawSound(M._const.SOUND_FILES[kind], vol) then return end
 
     local eventName = M._const.SOUND_FALLBACK_EVENTS[kind] or M._const.SOUND_FALLBACK_EVENTS.prepare
     local ok, src = pcall(function()
-        return Engine.Audio.playOnce("AudioGui", eventName, { volume = 1.0 })
+        return Engine.Audio.playOnce("AudioGui", eventName, { volume = vol })
     end)
     if (not ok or not src) and not M._audio.failedSoundKinds[kind] then
         M._audio.failedSoundKinds[kind] = true
@@ -748,6 +783,18 @@ function M.isMusicMuted()
     return raceMusic.muted
 end
 
+function M.setSphereVolume(value)
+    local v = tonumber(value) or 0
+    if v > 1 then v = v / 100 end
+    M._audio.sphereVolume = math.max(0, math.min(1, v))
+    M._audio.saveSphereVolume()
+    return M._audio.sphereVolume
+end
+
+function M.getSphereVolume()
+    return M._audio.sphereVolume
+end
+
 function M.hasRaceMusic()
     return #M._audio.getRaceMusicFiles() > 0
 end
@@ -772,6 +819,14 @@ end
 
 function ke_uiSetMusicMuted(value)
     return M.setMusicMuted(value == true)
+end
+
+function ke_uiGetSphereVolume()
+    return M._audio.sphereVolume
+end
+
+function ke_uiSetSphereVolume(value)
+    return M.setSphereVolume(value)
 end
 
 local toastSeq = 0
@@ -11814,6 +11869,7 @@ function M.onExtensionLoaded()
     M._loaded = true
     print("[KunetskaEvents] Client extension loaded")
     M._audio.loadRaceMusicVolume()
+    M._audio.loadSphereVolume()
     M._audio.getRaceMusicFiles(true)
     if AddEventHandler then
         addSafeHandler("ke_modules", M.ke_modules)

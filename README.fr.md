@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.8.1-3B82F6)](docs/en/releases/v1.8.1.md)
+[![Version](https://img.shields.io/badge/version-v1.8.2-3B82F6)](docs/en/releases/v1.8.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.8.1` — la grille du sélecteur de voiture sur ordinateur est désormais 3×3 (9 cartes visibles, défilement au-delà) et se réduit à 2 ou 1 colonne lorsqu'il y a moins de voitures ou sur les écrans étroits ; les configurations fixes, caractéristiques, aperçus, tours et la fenêtre de puissance ±15% de v1.8.0 sont conservés. Changements et mise à jour : [docs/en/releases/v1.8.1.md](docs/en/releases/v1.8.1.md).
+Version actuelle : `v1.8.2` — les réglages du HUD (`/ke`) ont un curseur de volume séparé pour les sons de sphère (0–100%) de la catégorie powerup, et la playlist de course en direct a été remplacée par 42 pistes OGG normalisées. Changements et mise à jour : [docs/en/releases/v1.8.2.md](docs/en/releases/v1.8.2.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -47,6 +47,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
+| [Release v1.8.2](docs/en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
 | [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
 | [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |

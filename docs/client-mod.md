@@ -165,6 +165,8 @@ Lua передаёт их в HUD событиями `KunetskaDuelPlayers`, `Kune
 
 Звуки `ke_*.wav` лежат в `art/sound/`. Если файла нет, мод откатывается на встроенный звук. Экранные сообщения и маркеры рисуются в HUD.
 
+В настройках HUD (`/ke`) есть отдельный слайдер «Громкость звуков сфер» (0–100%, шаг 5): он регулирует категорию `powerup` — `ke_powerup.wav` и fallback `event:UI_Checkpoint` (сферы, способности, чекпоинты, круги, буст и часть бонусов), не затрагивая `prepare/countdown/go/finish/penalty/disq/crash`. По умолчанию 100%; при 0% звук powerup не играет и не пишет ошибок. Lua хранит значение в `M._audio.sphereVolume` и сохраняет в `/settings/kunetskaEvents_sounds.json` (`sphereVolume`); мосты `ke_uiGetSphereVolume`/`ke_uiSetSphereVolume` (no-op stub'ы в `modScript.lua`), HUD-модуль `hud/sounds.js` (`createSounds`), слайдер музыки работает независимо.
+
 ## Установка и обновление
 
 Установщик собирает zip из `scripts`, `lua`, `art`, `ui` и `settings` и кладёт его в `Resources/Client/KunetskaEvents.zip`. Отдельных архивов на модули нет: клиент всегда получает один zip.

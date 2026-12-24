@@ -975,6 +975,14 @@
           </div>
 
           <div class="kst-group">
+            <span class="kst-group-title">{{ t('Громкость звуков сфер', 'Sphere sounds volume') }}</span>
+            <div class="kst-slider">
+              <input class="kst-range" type="range" min="0" max="100" step="5" :value="sphereVolume" :aria-label="t('Звуки сфер', 'Sphere sounds')" :aria-valuetext="`${sphereVolume}%`" @input="onSphereVolumeInput" />
+              <span class="kst-slider-val">{{ sphereVolume }}%</span>
+            </div>
+          </div>
+
+          <div class="kst-group">
             <span class="kst-group-title">{{ t('Панель способностей', 'Abilities panel') }}</span>
             <div class="kst-seg" role="group" :aria-label="t('Положение панели способностей', 'Abilities panel position')">
               <button type="button" class="kst-seg-btn" :class="{ 'kst-seg-on': hudPrefs.abilitiesPos === 'left' }" :aria-pressed="hudPrefs.abilitiesPos === 'left'" @click="setAbilitiesPos('left')">{{ t('Слева', 'Left') }}</button>
@@ -1018,6 +1026,7 @@ import { useBridge } from '@/bridge'
 import { createCore } from './hud/core.js'
 import { createState } from './hud/state.js'
 import { createMusic } from './hud/music.js'
+import { createSounds } from './hud/sounds.js'
 import { createEffects } from './hud/effects.js'
 import { createBoost } from './hud/boost.js'
 import { createAbilities } from './hud/abilities.js'
@@ -1036,6 +1045,7 @@ const { api: bridgeApi } = useBridge()
 const core = createCore(bridgeApi)
 const state = createState(core)
 const music = createMusic(core)
+const sounds = createSounds(core)
 const effects = createEffects(core)
 const boost = createBoost(core, state)
 const abilities = createAbilities(core, state)
@@ -1061,6 +1071,9 @@ const { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, cou
 const { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, resetMusicRetries,
   loadMusicState, onMusicHintClick, onMusicVolume, toggleMusicMute, applyMusicEvent, initRaceMusic,
   disposeRaceMusic } = music
+
+const { sphereVolume, loadSphereVolume, reloadSphereVolume, onSphereVolumeInput,
+  clearSphereRetry } = sounds
 
 const { rouletteVisible, rouletteStage, rouletteDone, rouletteModel, rouletteConfig, rouletteColor,
   mysteryVisible, mysteryLabel, mysteryDurationMs, mysteryRunId, rouletteColorLabel,
@@ -1296,6 +1309,7 @@ onMounted(() => {
   // (HMR/reload) so the state probe starts clean.
   resetMusicRetries()
   loadMusicState()
+  loadSphereVolume()
   // The Lua client re-sends the active playlist if the HUD mounts late or is
   // reloaded mid-race. modScript defines a no-op stub, so a direct call is
   // safe (and parseable by engineLua) while the extension is still loading.
@@ -1304,6 +1318,7 @@ onMounted(() => {
     // before the extension loaded, retry the volume/mute state now.
     resetMusicRetries()
     if (!musicAvailable.value) loadMusicState()
+    reloadSphereVolume()
   })
   // Ask Lua for a format pushed before this app mounted (the HUD can be added
   // automatically after ke_prepare). modScript defines a no-op stub.
@@ -1331,6 +1346,7 @@ onMounted(() => {
   // preference the same way, before the first race can start.
   pushMarkersToLua()
   engineLua('ke_uiHudReady()')
+  reloadSphereVolume()
   // Esc closes local dismissible overlays; it never touches game input
   // otherwise. The server-owned vote/ready dialogs (proposalOpen, mapVoteOpen,
   // readyOpen) are deliberately not closed here: they stay pointer-transparent
@@ -1414,6 +1430,7 @@ onUnmounted(() => {
   // Stop the audio, revoke the blob URL and drop the gesture listeners.
   disposeRaceMusic()
   resetMusicRetries()
+  clearSphereRetry()
   clearRouletteTimers()
   // Invalidates and clears the mystery reel interval/hide/schedule timers.
   clearMysteryTimers()

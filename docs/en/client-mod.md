@@ -165,6 +165,8 @@ In `library` mode after a local build (context header `parts=0` or fallback), th
 
 The `ke_*.wav` sounds live in `art/sound/`. If a file is missing, the mod falls back to a built-in sound. On-screen messages and markers are drawn in the HUD.
 
+The `/ke` HUD settings have a separate "Sphere sounds volume" slider (0–100%, step 5): it controls the `powerup` category — `ke_powerup.wav` and the `event:UI_Checkpoint` fallback (spheres, abilities, checkpoints, laps, boost and part of the bonuses) — without affecting `prepare/countdown/go/finish/penalty/disq/crash`. Default is 100%; at 0% the powerup sound is skipped without errors or log spam. Lua stores the value in `M._audio.sphereVolume` and persists it in `/settings/kunetskaEvents_sounds.json` (`sphereVolume`); bridges `ke_uiGetSphereVolume`/`ke_uiSetSphereVolume` (no-op stubs in `modScript.lua`), HUD module `hud/sounds.js` (`createSounds`), and the music slider works independently.
+
 ## Install and update
 
 The installer builds the zip from `scripts`, `lua`, `art`, `ui` and `settings` and puts it in `Resources/Client/KunetskaEvents.zip`. There are no separate archives per module: the client always gets one zip.

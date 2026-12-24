@@ -5,6 +5,8 @@ if not ke_uiGetMusicVolume then function ke_uiGetMusicVolume() return 0.65 end e
 if not ke_uiIsMusicMuted then function ke_uiIsMusicMuted() return false end end
 if not ke_uiSetMusicVolume then function ke_uiSetMusicVolume() end end
 if not ke_uiSetMusicMuted then function ke_uiSetMusicMuted() end end
+if not ke_uiGetSphereVolume then function ke_uiGetSphereVolume() return 1.0 end end
+if not ke_uiSetSphereVolume then function ke_uiSetSphereVolume(value) end end
 if not ke_rouletteDone then function ke_rouletteDone() end end
 if not ke_musicHudReady then function ke_musicHudReady() end end
 if not ke_use_boost then function ke_use_boost() end end
