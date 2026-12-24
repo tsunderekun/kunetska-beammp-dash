@@ -1140,9 +1140,10 @@ lineRoad(0, 0, 300, 0, 25, 1.0, function(x) return 10 end)
 local okR, errR, dataR = pickDrag()
 report("drag_rejects_no_runoff", okR and dataR == "NONE", tostring(errR) .. " " .. tostring(dataR))
 
--- B tier: 100-150 m runoff on a lower-drivability road.
+-- B tier: 100-150 m runoff on a lower-drivability road (575 m gives a 35 m
+-- pre-start plus 402 m run and 100+ m runoff).
 reset()
-lineRoad(0, 0, 550, 0, 25, 0.4, function(x) return 10 end)
+lineRoad(0, 0, 575, 0, 25, 0.4, function(x) return 10 end)
 local okB, errB, dataB, partsB = pickDrag()
 report("drag_tier_b_runoff_100",
   okB and dataB ~= "NONE" and partsB[10] == "B" and tonumber(partsB[9]) == 402.3,
@@ -1216,10 +1217,12 @@ for i = 1, #owIds - 1 do
   mapData.nodes[b].links[a] = { drivability = 1.0, oneWay = true,
     inNode = b, outNode = a }
 end
--- A legal short road behind the start (top edge, upward) so the grid can sit
--- behind the line while the chosen drag run still follows the one-way road.
-mapData.nodes[owIds[#owIds - 1]].links[owIds[#owIds]] = {
-  drivability = 1.0, oneWay = true, inNode = owIds[#owIds - 1], outNode = owIds[#owIds] }
+-- A legal reverse edge behind the top start (40 m) so the 35 m grid fits
+-- behind the line while the chosen drag run follows the one-way road down.
+local topId = owIds[#owIds]
+addNode(9001, 0, 1140, 0, 4.0)
+mapData.nodes[9001].links[topId] = {
+  drivability = 1.0, oneWay = true, inNode = topId, outNode = 9001 }
 local okOW, errOW, dataOW, partsOW = pickDrag()
 local owSx, owSy = tonumber(partsOW[1]), tonumber(partsOW[2])
 local owFx, owFy = tonumber(partsOW[4]), tonumber(partsOW[5])
@@ -1230,6 +1233,56 @@ report("drag_picker_respects_one_way_direction",
     and owFy < owSy and helperFwd and not helperRev,
   string.format("err=%s data=%s fwd=%s rev=%s", tostring(errOW), tostring(dataOW),
     tostring(helperFwd), tostring(helperRev)))
+end
+
+do
+-- Pre-start straight is 35 m for drag and duel: a 34.9 m run-up before the
+-- only valid start must fail, while exactly 35 m passes.
+local function prestartGraph(backLen, forwardLen)
+  reset()
+  buildStraightMap({
+    { 0, 0, 0 },
+    { backLen, 0, 0 },
+    { backLen + forwardLen, 0, 0 },
+  }, 1.0)
+end
+prestartGraph(34.9, 552.4)
+sent = {}
+local okD34, errD34 = pcall(M.ke_pick_drag, "")
+local d34 = lastSent()
+report("drag_prestart_349_rejected",
+  okD34 and d34 and d34.name == "ke_send_drag" and d34.data == "NONE",
+  string.format("ok=%s data=%s err=%s", tostring(okD34),
+    tostring(d34 and d34.data), tostring(errD34)))
+prestartGraph(35, 552.4)
+sent = {}
+local okD35, errD35 = pcall(M.ke_pick_drag, "")
+local d35 = lastSent()
+local d35Parts = split(d35 and d35.data)
+report("drag_prestart_35_accepted",
+  okD35 and d35 and d35.name == "ke_send_drag" and d35.data ~= "NONE"
+    and #d35Parts == 10 and d35Parts[10] == "A",
+  string.format("ok=%s data=%s err=%s", tostring(okD35),
+    tostring(d35 and d35.data), tostring(errD35)))
+
+prestartGraph(34.9, 462.4)
+sent = {}
+local okU34, errU34 = pcall(M.ke_duel_pick_route, "")
+local u34 = lastSent()
+report("duel_prestart_349_rejected",
+  okU34 and u34 and u34.name == "ke_duel_finish" and u34.data == "NONE",
+  string.format("ok=%s data=%s err=%s", tostring(okU34),
+    tostring(u34 and u34.data), tostring(errU34)))
+prestartGraph(35, 462.4)
+sent = {}
+local okU35, errU35 = pcall(M.ke_duel_pick_route, "")
+local u35 = lastSent()
+local u35Parts = split(u35 and u35.data)
+report("duel_prestart_35_accepted",
+  okU35 and u35 and u35.name == "ke_duel_finish" and u35.data ~= "NONE"
+    and #u35Parts == 10 and u35Parts[10] == "A",
+  string.format("ok=%s data=%s err=%s", tostring(okU35),
+    tostring(u35 and u35.data), tostring(errU35)))
 end
 
 -- ===========================================================================
@@ -2314,6 +2367,141 @@ do
     prepOk2 and countSent("ke_cut") == 0 and countSent("ke_arrived") == 0
       and not hasToast("ФИНИШ ЗАКРЫТ") and not hasToast("FINISH LOCKED"),
     string.format("cut=%d arrived=%d toast=%s", countSent("ke_cut"), countSent("ke_arrived"), tostring(hasToast("ФИНИШ ЗАКРЫТ"))))
+end
+
+-- ===========================================================================
+-- 8. ke_finish_rejected: rollback of a premature local finish.
+-- ===========================================================================
+do
+  reset()
+  lineRoad(0, 0, 0, 400, 20, 1.0)
+  local prepOk = prepareRace("sprint", 0, 400, 0, 0, 0, 0, { checkpoints = 0 })
+  M.ke_countdown("GO")
+  sent = {}
+  guiEvents = {}
+  toasts = {}
+  vehicle = makeVehicle(0, 400, 0, 0, 0, 0)
+  M.onUpdate(0.1)
+  local firstArrived = countSent("ke_arrived")
+  local resultShown = false
+  for _, ev in ipairs(guiEvents) do
+    if ev.name == "KunetskaRaceResult" and ev.payload and ev.payload.show == true then
+      resultShown = true
+    end
+  end
+  local localFinishOk = prepOk and firstArrived == 1 and resultShown
+    and M._race.localFinished == true and M._race.finishFreeze == true
+    and M._arrivedSent == true and (M._finishFreezeUntil or 0) > 0
+    and vehicle._cmd and tostring(vehicle._cmd):find("setFreeze(1)", 1, true) ~= nil
+  report("finish_rejected_setup_local_finish", localFinishOk,
+    string.format("prep=%s arrived=%d result=%s local=%s freeze=%s arrivedFlag=%s cmd=%s",
+      tostring(prepOk), firstArrived, tostring(resultShown), tostring(M._race.localFinished),
+      tostring(M._race.finishFreeze), tostring(M._arrivedSent), tostring(vehicle._cmd)))
+
+  local finishPosBefore = M._race.finishPos
+  local routeBefore = M._racePath.route
+  local raceActiveBefore = M._race.raceActive
+  local goTimeBefore = M._race.raceGoTime
+  sent = {}
+  M.ke_finish_rejected("too_fast")
+  local lastResultShow = nil
+  for i = #guiEvents, 1, -1 do
+    if guiEvents[i].name == "KunetskaRaceResult" then
+      lastResultShow = guiEvents[i].payload and guiEvents[i].payload.show
+      break
+    end
+  end
+  local resetOk = M._race.localFinished == false and M._race.finishFreeze == false
+    and M._finishFreezeUntil == nil and M._arrivedSent == nil
+    and lastResultShow == false and vehicle._cmd
+    and tostring(vehicle._cmd):find("setFreeze(0)", 1, true) ~= nil
+  local raceKept = raceActiveBefore == true and M._race.raceActive == true
+    and M._race.raceGoTime >= goTimeBefore
+    and M._race.finishPos == finishPosBefore
+    and M._racePath.route == routeBefore
+  local toastSeen = hasToast("Слишком рано") or hasToast("ФИНИШ НЕ ЗАСЧИТАН")
+  vehicle = makeVehicle(0, 400, 0, 0, 0, 0)
+  M.onUpdate(0.1)
+  local secondArrived = countSent("ke_arrived")
+  local repeatOk = secondArrived == 1 and M._race.localFinished == true
+    and M._race.finishFreeze == true and M._arrivedSent == true
+    and vehicle._cmd and tostring(vehicle._cmd):find("setFreeze(1)", 1, true) ~= nil
+  report("finish_rejected_resets_and_allows_repeat",
+    resetOk and raceKept and toastSeen and repeatOk,
+    string.format("reset=%s race=%s toast=%s repeat=%s secondArrived=%d",
+      tostring(resetOk), tostring(raceKept), tostring(toastSeen),
+      tostring(repeatOk), secondArrived))
+  M.ke_stop("")
+end
+
+do
+  reset()
+  toasts = {}
+  local okNil, errNil = pcall(M.ke_finish_rejected, nil)
+  local okEmpty, errEmpty = pcall(M.ke_finish_rejected, "")
+  report("finish_rejected_safe_payload",
+    okNil and okEmpty and #toasts > 0
+      and M._race.localFinished == false and M._race.finishFreeze == false
+      and M._finishFreezeUntil == nil and M._arrivedSent == nil,
+    string.format("nil=%s/%s empty=%s/%s toasts=%d",
+      tostring(okNil), tostring(errNil), tostring(okEmpty), tostring(errEmpty), #toasts))
+end
+
+do
+  reset()
+  buildLoopMap(250, 250, 50)
+  local prepOk = prepareRace("ring", 125, 0, 0, 125, 0, 0,
+    { checkpoints = 1, ringLaps = 2 })
+  M.ke_countdown("GO")
+  M._race.currentCpIdx = #M._race.checkpoints + 1
+  M._ringLap = 2
+  M._ringLapStart = os.clock() - 5
+  M._ringCooldown = 0
+  M._racePath.lastAt = math.max(0, (M._racePath.len or 0) - 10)
+  local fp = M._race.finishPos
+  sent = {}
+  guiEvents = {}
+  toasts = {}
+  vehicle = makeVehicle(fp.x, fp.y, fp.z, 0, 0, 0)
+  M.onUpdate(0.05)
+  local firstLaps = countSent("ke_lap")
+  local finishedHud = false
+  for i = #guiEvents, 1, -1 do
+    local ev = guiEvents[i]
+    if ev.name == "KunetskaRing" and ev.payload then
+      finishedHud = ev.payload.show ~= false and ev.payload.finished == true
+      break
+    end
+  end
+  local localRingFinish = prepOk and firstLaps == 1
+    and M._race.localFinished == true and M._ringActive == false
+    and M._race.finishFreeze == true and finishedHud
+  M.ke_finish_rejected("cut")
+  local runningHud = false
+  for i = #guiEvents, 1, -1 do
+    local ev = guiEvents[i]
+    if ev.name == "KunetskaRing" and ev.payload then
+      runningHud = ev.payload.show ~= false and ev.payload.finished == false
+        and ev.payload.running == true
+      break
+    end
+  end
+  local restored = M._race.localFinished == false and M._race.finishFreeze == false
+    and M._finishFreezeUntil == nil and M._arrivedSent == nil
+    and M._ringActive == true and M._race.raceActive == true
+    and M._racePath.route ~= nil and runningHud
+  sent = {}
+  M._racePath.lastAt = math.max(0, (M._racePath.len or 0) - 10)
+  vehicle = makeVehicle(fp.x, fp.y, fp.z, 0, 0, 0)
+  M.onUpdate(0.05)
+  local secondLaps = countSent("ke_lap")
+  local lapPayload = sentData("ke_lap")[1]
+  report("finish_rejected_ring_restores_final_lap",
+    prepOk and localRingFinish and restored and secondLaps == 1 and lapPayload == "2|2",
+    string.format("prep=%s first=%s restored=%s second=%d payload=%s",
+      tostring(prepOk), tostring(localRingFinish),
+      tostring(restored), secondLaps, tostring(lapPayload)))
+  M.ke_stop("")
 end
 
 _G.results_text = table.concat(results, "\n")

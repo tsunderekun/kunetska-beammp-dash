@@ -483,13 +483,14 @@ report("old_duel_finish_picker_removed",
   tostring(M.ke_duel_pick_finish) .. "/" .. tostring(M.ke_duel_pick_route))
 
 -- ---------------------------------------------------------------------------
--- Picker time budget and adjacency cache: a 300 m road misses 402 m on both
--- tiers and picks 201 m tier A; the A adjacency built for the 402 m pass is
--- reused instead of rebuilt. A dense graph with a ticking clock aborts inside
--- buildAdj's deadline checks and still answers.
+-- Picker time budget and adjacency cache: a 325 m road misses 402 m on both
+-- tiers and picks 201 m tier A (with the 35 m pre-start and 60 m runoff); the
+-- A adjacency built for the 402 m pass is reused instead of rebuilt. A dense
+-- graph with a ticking clock aborts inside buildAdj's deadline checks and
+-- still answers.
 -- ---------------------------------------------------------------------------
 do
-  buildStraightRoad(300, 25, 0)
+  buildStraightRoad(325, 25, 0)
   M._roadGraphCache = nil
   resetLogs()
   local savedAllowed = M._nodeAllowed

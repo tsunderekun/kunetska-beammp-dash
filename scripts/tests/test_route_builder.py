@@ -91,6 +91,10 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'drag_finish_normal_uses_explicit_direction',
             'drag_detour_route_cancelled',
             'drag_picker_respects_one_way_direction',
+            'drag_prestart_349_rejected',
+            'drag_prestart_35_accepted',
+            'duel_prestart_349_rejected',
+            'duel_prestart_35_accepted',
             'sprint_cp_lag_window_and_height_diag',
             'sprint_cp_swept_segment_and_teleport_guard',
             'sprint_no_route_cancelled',
@@ -139,6 +143,10 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'grid_duel_slot_snaps_to_nearest_road',
             'grid_duel_no_near_road_falls_back_to_line',
             'grid_no_road_graph_keeps_slot',
+            'finish_rejected_setup_local_finish',
+            'finish_rejected_resets_and_allows_repeat',
+            'finish_rejected_safe_payload',
+            'finish_rejected_ring_restores_final_lap',
         ):
             self.assertIn('PASS ' + name, text)
         self.assertEqual(0, failures, text + '\n--- prints ---\n' + prints)

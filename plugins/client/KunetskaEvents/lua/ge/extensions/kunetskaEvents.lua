@@ -4622,6 +4622,7 @@ end
 M._markerWanted = function()
     local st = M._markerState
     if M.ui.markers == false or st.failed then return false end
+    if M._race.localFinished then return false end
     return M._race.raceActive or M._race.finishPos ~= nil
 end
 
@@ -4630,6 +4631,7 @@ end
 -- shares start/finish; checkpoint-less formats show the finish immediately.
 M._finishMarkerVisible = function()
     if not M._race.finishPos then return false end
+    if M._race.localFinished then return false end
     if M._ringActive or not M._race.checkpointsEnabled then return true end
     return M._race.currentCpIdx > #M._race.checkpoints
 end
@@ -4802,6 +4804,20 @@ M._clearMarkers = function()
             guihooks.trigger("KunetskaMystery", { show = false })
         end
     end)
+    pcall(function()
+        if core_groundMarkers and core_groundMarkers.setPath then
+            core_groundMarkers.setPath(nil)
+        end
+    end)
+end
+
+-- Local finish hides markers/ring panel without throwing away the race state:
+-- a server ke_finish_rejected can then clear localFinished and let the player
+-- cross the finish again with route/checkpoints/timers still intact.
+M._finishLocalView = function()
+    if M._markerClear then M._markerClear() end
+    if M._emitRingHud then M._emitRingHud({ show = false }) end
+    M._ringActive = false
     pcall(function()
         if core_groundMarkers and core_groundMarkers.setPath then
             core_groundMarkers.setPath(nil)
@@ -6236,7 +6252,7 @@ end
 --      runoff >= 150 m, asphalt (drivability >= 0.75).
 --   B: lateral <= 6 m, every segment <= 5 deg, |dz| <= 2%, runoff >= 100 m,
 --      drivability >= 0.35.
--- Also requires a ~20 m straight before the start (for the grid) and runoff
+-- Also requires a ~35 m straight before the start (for the grid) and runoff
 -- after the finish within 7 deg and 6 m laterally. Quarter mile first, then
 -- 1/8 mile (201.168 m) with the same criteria; otherwise NONE (drag cancelled).
 M.ke_pick_drag = function(rawData)
@@ -6320,12 +6336,12 @@ M.ke_pick_drag = function(rawData)
         end
 
         -- Straight road extension behind the start node in the -direction of
-        -- the first edge: at least 20 m so the grid fits behind the line.
+        -- the first edge: at least 35 m so the grid fits behind the line.
         local function preStartStraight(adj, sid, firstId, ux, uy)
             local curId, prevId = sid, firstId
             local curPos = posOf(sid)
             local total, steps = 0, 0
-            while total < 20 and steps < 12 do
+            while total < 35 and steps < 12 do
                 steps = steps + 1
                 local best, bestDot = nil, COS8
                 for _, nb in ipairs(adj[curId] or {}) do
@@ -6447,7 +6463,7 @@ M.ke_pick_drag = function(rawData)
                         local fl = flatLen(fdx, fdy)
                         if fl > 0.5 and M._linkAllowsTravel(first.link, sid, first.id) then
                             local ux, uy = fdx / fl, fdy / fl
-                            if preStartStraight(adj, sid, first.id, ux, uy) >= 20 then
+                            if preStartStraight(adj, sid, first.id, ux, uy) >= 35 then
                                 local pathPts = { startPos, first.pos }
                                 local prevId, curId = sid, first.id
                                 local total = startPos:distance(first.pos)
@@ -8750,6 +8766,51 @@ local function onPenalty(reason)
     M._showToast(L("ШТРАФ!", "PENALTY!"), tostring(reason or L("Столкновение с игроком!", "Collision with a player!")), "warning", 5)
 end
 
+-- The server rejected the local finish (too early, checkpoints/cut, etc.):
+-- clear the premature finish state, unfreeze and hide the result overlay so
+-- the player can cross the line again. The race itself, timer, route and HUD
+-- stay live; raceActive/raceGoTime are not touched.
+M.ke_finish_rejected = function(raw)
+    local reason = tostring(raw or ""):lower()
+    reason = reason:match("^%s*([%w_%-]*)") or ""
+    local hadFinishFreeze = M._race.finishFreeze == true
+    M._race.localFinished = false
+    M._race.finishFreeze = false
+    M._finishFreezeUntil = nil
+    M._arrivedSent = nil
+    if hadFinishFreeze then M._setVehicleFreeze(false) end
+    M._pushRaceResult(false)
+    M._pushRaceCountdown(nil, false)
+    M._ringCooldown = 0
+    if M._raceFormatKey == "ring" and M._race.raceActive and M._racePath.route
+        and #M._racePath.route >= 3 then
+        M._ringActive = true
+        local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
+        local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
+        local lapTime = 0
+        if M._ringLapStart then lapTime = math.max(0, os.clock() - M._ringLapStart) end
+        M._emitRingHud(M._ringHudPayload(lapNow, lapsTotal, lapTime,
+            M._ringLastLap, M._ringBestLap, false, true))
+    end
+    if M._race.raceActive then
+        if M._markerSync then M._markerSync(true) end
+        pcall(function() M._updateActiveGpsTarget() end)
+    end
+    local msg
+    if reason == "too_fast" then
+        msg = L("Слишком рано для финиша — пересеките линию ещё раз.",
+            "Finish is too early — cross the line again.")
+    elseif reason == "checkpoints" then
+        msg = L("Сначала пройдите все чекпоинты.", "Pass all checkpoints first.")
+    elseif reason == "cut" then
+        msg = L("Финиш отклонён: срез трассы.", "Finish rejected: cut course.")
+    else
+        msg = L("Финиш не засчитан — пересеките линию ещё раз.",
+            "Finish not counted — cross the line again.")
+    end
+    M._showToast(L("ФИНИШ НЕ ЗАСЧИТАН", "FINISH NOT COUNTED"), msg, "warning", 4)
+end
+
 -- ================= TELEMETRY & CRASH KILL-FEED =================
 M._rt.telTimer = 0
 M._rt.lastTelPos = nil
@@ -9185,13 +9246,13 @@ M.ke_duel_pick_route = function(rawData)
             return adj
         end
 
-        -- At least 20 m straight behind the start line so both grid slots fit
+        -- At least 35 m straight behind the start line so both grid slots fit
         -- on the road before the line.
         local function preStartStraight(adj, sid, firstId, ux, uy)
             local curId, prevId = sid, firstId
             local curPos = posOf(sid)
             local total, steps = 0, 0
-            while total < 20 and steps < 12 do
+            while total < 35 and steps < 12 do
                 if os.clock() > pickDeadline then return 0 end
                 steps = steps + 1
                 local best, bestDot = nil, COS8
@@ -9319,7 +9380,7 @@ M.ke_duel_pick_route = function(rawData)
                         local fl = flatLen(fdx, fdy)
                         if fl > 0.5 and M._linkAllowsTravel(first.link, sid, first.id) then
                             local ux, uy = fdx / fl, fdy / fl
-                            if preStartStraight(adj, sid, first.id, ux, uy) >= 20 then
+                            if preStartStraight(adj, sid, first.id, ux, uy) >= 35 then
                                 local pathPts = { startPos, first.pos }
                                 local prevId, curId = sid, first.id
                                 local total = startPos:distance(first.pos)
@@ -9431,7 +9492,7 @@ function M.onPreRender(dt)
         local veh = be and be:getPlayerVehicle(0)
         local vp = veh and veh:getPosition()
 
-        if M._race.raceActive then
+        if M._race.raceActive and not M._race.localFinished then
             for _, pu in ipairs(powerups) do
                 if pu.active and (not vp or vp:distance(pu.pos) <= 600) then
                     local meta = M._const.POWERUP_META[pu.type] or M._const.POWERUP_META.boost
@@ -9449,7 +9510,7 @@ function M.onPreRender(dt)
         -- marker (or the HUD toggle) falls back to the beam for that point.
         local ms = M._markerState
         if M._markerSync then M._markerSync() end
-        if M._race.raceActive and M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints and not ms.cp then
+        if M._race.raceActive and not M._race.localFinished and M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints and not ms.cp then
             local cp = M._race.checkpoints[M._race.currentCpIdx]
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
@@ -9463,7 +9524,7 @@ function M.onPreRender(dt)
         end
         if ms.cp or ms.finish then M._markerUpdate(dt) end
 
-        if M._race.raceActive then
+        if M._race.raceActive and not M._race.localFinished then
             if vp then
                 if M._rt.shieldTimer > 0 then
                     -- Ground ring instead of a sphere: a 2.4 m translucent bubble
@@ -9912,12 +9973,12 @@ function M.onUpdate(dt)
                     TriggerServerEvent("ke_lap", ringPayload)
                 end
                 M._race.localFinished = true
-                M._clearMarkers()
+                M._finishLocalView()
                 if M._clearOffRoute then M._clearOffRoute() end
                 M._race.finishFreeze = true
                 M._finishFreezeUntil = os.clock() + 20
                 M._setVehicleFreeze(true)
-                -- clearMarkers hid the ring panel; show the frozen final lap.
+                -- finish view hid the ring panel; show the frozen final lap.
                 M._emitRingHud(M._ringHudPayload(lapsTotal, lapsTotal, lapTime, lapTime, bestLap, true, false))
                 M._audio.playEventSound("finish")
                 M._showMsg(L("ФИНИШ!", "FINISH!"), 5)
@@ -9931,7 +9992,7 @@ function M.onUpdate(dt)
         -- One finish attempt = one ke_arrived and one freeze/result hand-off.
         local localFinished = M._race.localFinished
         if localFinished then return end
-        M._clearMarkers()
+        M._finishLocalView()
         M._race.localFinished = true
         if M._clearOffRoute then M._clearOffRoute() end
         M._race.finishFreeze = true
@@ -11539,6 +11600,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_stop", onStop)
         addSafeHandler("ke_disq", onDisq)
         addSafeHandler("ke_penalty", onPenalty)
+        addSafeHandler("ke_finish_rejected", M.ke_finish_rejected)
         addSafeHandler("ke_pick_random_finish", onPickRandomFinish)
         addSafeHandler("ke_pick_random_start", onPickRandomStart)
         addSafeHandler("ke_pick_drag", M.ke_pick_drag)
