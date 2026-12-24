@@ -6,6 +6,8 @@ Updated: 2026-12-24.
 
 Release `v1.6.2`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.6.2.md](releases/v1.6.2.md) (previous — [releases/v1.6.1.md](releases/v1.6.1.md)).
 
+After `v1.6.2` in `main` (no new release yet; `bundle_version` and the live server are still `v1.6.2`): **player track ratings** — post-race votes in the HUD, SQLite `track_votes`, a smoothed rating and exploration for new tracks in library rotation, and the percentage/vote count with a "New" badge in the dashboard.
+
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
 ## P0 — done
@@ -85,9 +87,8 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## Ideas
 
-- **Player track ratings.** After a race players rate the track with like, dislike or skip. This is separate from the operator "Pin" flag: the rating is a soft weight in rotation (smoothed, with exploration for new tracks) and does not cancel no-repeat rotation; only race participants vote, skip is an abstention, votes live in SQLite and show in the dashboard. For freshly generated tracks the vote is linked after ingest by `race_id`, or only library tracks are rated.
-- **Speed Trap / Speed Zone.** A future challenge within tracks: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
-- **Player car choice.** The dashboard selects the car delivery mode: random from the pool (as now) or player choice. Active filters (classes, power, transmissions, `bomzh_filter` and other config/pool limits) remain mandatory and narrow the list of cars available for selection: the player picks only from the allowed pool.
+- **Player car choice.** Next step: every player picks their own car from the allowed pool. The mode is global — `car_pick_mode` on the "Race settings" tab: random from the pool (as now) or player choice. Active filters and config/pool limits remain mandatory and narrow the list of cars available for selection: the player picks only from the allowed pool.
+- **Speed Trap / Speed Zone.** Later, Phase 1 only: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
 
 ## What we do not do
 

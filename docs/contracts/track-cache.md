@@ -1,6 +1,6 @@
 # Track cache contract
 
-Обновлено: 2026-12-22.
+Обновлено: 2026-12-24.
 
 Расширяет `docs/contracts/p0.md` и `docs/contracts/race-formats.md`. Цель — не строить маршрут заново на каждом заезде: панель хранит библиотеку трасс в SQLite, сервер получает компактную проекцию в `Resources/Server/KunetskaEvents/runtime/`, клиент — готовый `.trk` через событие `ke_track`. Клиентская генерация остаётся fallback-ом и источником новых трасс.
 
@@ -181,6 +181,89 @@ tracks_dedupe=1
 - `generate` («Рандомные») — библиотека не используется: сервер не шлёт трассу через `ke_track`, клиент всегда генерирует маршрут сам и не пополняет библиотеку; `ke_track_submit` в этом режиме не пишет `track_pending` (сервер игнорирует), а панель не ингестит pending-файлы (удаляет/игнорирует их, считая в `ignored`). Повторов генерация избегает по недавним сгенерированным трассам, которые сервер держит в памяти сессии (см. `avoid` ниже). Библиотека в БД при этом сохраняется, но в проекции для `generate` сервер не выбирает трассы.
 
 `tracks_dedupe` всегда равен `1` (true): склейка дублей в библиотеке всегда включена, ключ остаётся в конфиге/`settings.txt` только для совместимости, панель принудительно пишет `tracks_dedupe=1` и возвращает `dedupe: true` в API. Опции отключения дедупликации в UI нет.
+
+## Оценка трасс и рейтинг
+
+Голоса после заезда, агрегация в SQLite и sidecar рейтингов расширяют ротацию библиотеки. `tracks_index.txt` и формат `INDEX|1` при этом не меняются: рейтинг живёт в отдельном файле `runtime/tracks_rating.txt` и читается только `selectForRace`.
+
+### События
+
+- Сервер → клиенту: `ke_track_vote` с payload `show|<race_id>|<seconds>` (TTL 30 секунд, `seconds` — остаток окна) или `hide`. Промпт открывается после завершения заезда (`all_finished`/`timeout`), финала или одиночного `heat_final`, а также после отменённого финала, итог которого посчитан по отбору; всем участникам заезда из снимка, включая DNF/DQ.
+- Клиент → серверу: `ke_vote_track` с payload `<race_id>|<vote>`, где `vote` — `1` (нравится), `-1` (не нравится) или `0` (пропуск). Сервер проверяет активное окно, `race_id`, отправителя в снимке участников и дедлайн; повторный голос одного `pid` в окне игнорируется. Принятый голос дописывается в NDJSON, и этому игроку уходит `hide`.
+- `hide` также приходит при новом старте, `/roll`, смене карты, `stopRace` и истечении TTL. Голосование не открывается для `derby`, дуэлей, `/roll`, ручной остановки (`stopped`), отбора `heat_final` (стадия `heat`), а также `generate` без forced id: нужна трасса с `track_id > 0` или `source=submit` в режиме `library`. При отменённом финале после отбора сервер открывает окно по итогу отбора.
+
+### `runtime/track_votes.ndjson`
+
+Сервер (`KE.trackVote.appendVote`) дописывает одну JSON-строку на каждый принятый голос:
+
+```json
+{"race_id":"r1","vote_ref_race_id":"r1","track_id":12,"pid":3,"name":"Nick","vote":1,"map_path":"/levels/utah/info.json","created":1766500000}
+```
+
+- `race_id` — заезд, в котором показано голосование;
+- `vote_ref_race_id` — заезд-источник трассы: для `source=submit` и финала `heat_final` сохраняется до перезаписи `rec.race_id` (id заезда отбора/отправки `ke_track_submit`), для библиотечной трассы равен текущему заезду;
+- `track_id` — `> 0` для библиотечной или принудительной трассы, `0` для сгенерированной через `ke_track_submit`;
+- `pid`, `name` — игрок из снимка участников;
+- `vote` — `1`, `-1` или `0`;
+- `map_path` — путь карты из `current_map.txt` на момент голосования;
+- `created` — unix seconds.
+
+Файл забирает панель (`consume_track_votes`) атомарным rename в `.processing`; битые строки и невалидные значения пропускаются.
+
+### SQLite `track_votes`
+
+Таблица создаётся идемпотентно в `TRACK_SCHEMA_SQL` (`dashboard/track_library.py`):
+
+```sql
+CREATE TABLE IF NOT EXISTS track_votes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  race_id TEXT NOT NULL,
+  vote_ref_race_id TEXT NOT NULL DEFAULT '',
+  track_id INTEGER,
+  pid INTEGER NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  vote INTEGER NOT NULL DEFAULT 0,
+  map_path TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS track_votes_race_pid_idx
+  ON track_votes(race_id, pid);
+CREATE INDEX IF NOT EXISTS track_votes_track_idx ON track_votes(track_id);
+CREATE INDEX IF NOT EXISTS track_votes_race_idx ON track_votes(race_id);
+CREATE INDEX IF NOT EXISTS track_votes_ref_idx ON track_votes(vote_ref_race_id);
+```
+
+- `consume_track_votes(db_path, runtime_dir)` валидирует строки (`race_id`, `pid >= 0`, `vote` из `-1/0/1`) и делает upsert по `(race_id, pid)`: повторный голос в том же заезде заменяет предыдущий выбор.
+- `track_id > 0` сохраняется как есть; при `track_id <= 0` панель ищет трассу в `track_seen` по `vote_ref_race_id`, затем по `race_id`, затем в `tracks.race_id`. Если `track_seen` ещё не появился (например, `track_pending` ещё не заингестен), голос сохраняется с `track_id IS NULL` и резолвится позже при следующем пересчёте (`compute_track_ratings`, `resolve_unresolved_track_votes`).
+- Агрегат `compute_track_ratings`: для каждой пары `(track_id, pid)` берётся последний голос по `(created, id)`; `vote=1` → `likes`, `vote=-1` → `dislikes`, `vote=0` → `skips` (в `rating_votes`, процент и score не входит). `rating_votes = likes + dislikes`, `rating_percent = round(100 * likes / rating_votes)` или `null` при нуле голосов, `rating_new = rating_votes < 3`.
+- Формула score: `base = (5 + likes) / (10 + likes + dislikes)`, `explore = 0.15 * max(0, 1 - (likes + dislikes) / 3)`, `score = base + explore`. Сглаживание тянет трассу к 0.5 при малом числе голосов, надбавка даёт обкатку новым трассам до `+0.15`.
+- `delete_track` удаляет голоса трассы и её нерезолвленные голоса по заездам `track_seen`; `purge_tracks` очищает `track_votes` полностью или голоса трасс, их заездов и нерезолвленные голоса карты. `_track_watch_tick` забирает `track_votes.ndjson` (`summary['votes']`) и при наличии голосов форсит публикацию проекции; `summary['votes']` также возвращает ручной ingest.
+
+### `runtime/tracks_rating.txt`
+
+Sidecar для Lua, пишется атомарно в `build_runtime_projection` (`write_track_ratings`) вместе с `current_map.txt`/`tracks_index.txt`:
+
+```text
+KERATE|1|<algo>|<map_fp>|<map_sig>
+<track_id>|<score>|<likes>|<dislikes>
+...
+```
+
+- Заголовок привязан к контексту карты: `algo` (`ke-route-v1`), `map_fp`, `map_sig` из `current_map.txt`. При несовпадении заголовка, отсутствии или пустом файле `KE_TRACK.readRatings(ctx)` возвращает пустую таблицу.
+- Строки — только трассы текущей карты и контекста (`map_path`, `map_fp`, `map_sig`, `algo_version`) с `rating_votes > 0` (есть лайки или дизлайки; одни пропуски не попадают), сортировка по `track_id` по возрастанию, `score` с 4 знаками после запятой. Без голосов файл содержит только заголовок.
+
+### Алгоритм выбора `selectForRace`
+
+Без валидных весов (sidecar отсутствует, заголовок не совпал, нет ни одной строки) порядок прежний: кандидаты сортируются по `recentRank` (недавние в конце), затем `favorite`, затем `last_used`/`times_used`/`id`, и первый валидный с учётом `minLen` выбирается по порядку.
+
+С весами (`hasWeights`):
+
+1. `recentIds` (последние 4) исключаются, пока есть хотя бы одна не-recent трасса; если все кандидаты недавние, берутся все.
+2. Если среди базы есть `favorite`, пул сужается до любимых; иначе берутся все.
+3. Пул сортируется по `last_used` (по возрастанию), затем `times_used`, затем `id`.
+4. Рассматривается окно `K = min(#pool, max(3, ceil(#pool / 4)))` самых старых кандидатов. Внутри окна выбирается взвешенно случайно: вес = `max(score, 0.05)`, для трассы без строки в sidecar — `1.0`. Невалидная или слишком короткая (`minLen`) трасса удаляется из окна и выбор повторяется; если окно опустело, срабатывает fallback на прежний перебор всех кандидатов.
+
+При недоборе лимита бакета `selectForRace` не вызывается (кроме `force`), поэтому голоса начинают влиять только на заполненном бакете и принудительном fallback.
 
 ## Генерация и avoid-список
 

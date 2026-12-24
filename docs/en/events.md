@@ -36,6 +36,18 @@ The cached track name goes into `state.finish.label`, then into `race_start` and
 
 In the dashboard "Track library" a specific track can be started with the Play button: `POST /api/events/tracks/<id>/run` (operator+) checks enabled, the current map context, a supported format and that the track is part of the active projection (not hidden by the limit), republishes the projection, writes the active pool and queues `START_TRACK|<id>|<rep>|<rad>|1`. The server takes exactly that id through `KE_TRACK.selectById` (no rotation or recent list; works in `generate` too), applies the track format, name and route, and passes `rad` from the command as the finish radius; the pool and other rules come from the applied config. `ke_track` and `ke_race_track` are sent to clients. An unknown, disabled or foreign id does not start a race; the id is one-shot and does not affect the next start. Details: [contracts/track-cache.md](../contracts/track-cache.md).
 
+## Track ratings
+
+After a race on a library track (including a forced launch from the dashboard and a library fallback) participants get a short 30-second vote: three buttons in a row under the results — Like, Dislike and Skip. Every race participant can vote, including DNF and DQ; there is one vote per player and race, and a repeated vote in the same window is ignored. The row lives in the results footer; if the results are already hidden or the player did not finish, the "Results" button in the header stays available while the vote is open. The RU/EN labels come from the standard HUD translation.
+
+The vote is not shown for derby, duels, `/roll`, a manual race stop (`stopped`), the `heat_final` heat (the pause between stages) or a local `generate` race without a forced track from the dashboard. In `heat_final` the vote appears only after the final or a single race (and after a cancelled final whose result is scored from the heat). The window closes on a new start, `/roll`, map change, race stop and when the 30 seconds expire.
+
+A track generated in `library` arrives through `ke_track_submit`: the server writes the vote with `track_id=0` and the race id, and the dashboard links it to the track through `track_seen` by race after ingest (for a `heat_final` final it uses the heat race). A library track is voted on directly by its `track_id`.
+
+Votes affect only library selection when the bucket is full (or a forced fallback runs) and do not cancel the hard rotation rules: the last 4 tracks are still not repeated while others exist, and a favourite track still has priority. Among the remaining candidates the server takes the oldest window by last use, use count and id (`K = max(3, ceil(N/4))`) and picks a track at random weighted by the smoothed rating `base = (5 + likes) / (10 + likes + dislikes)` plus an exploration bonus up to `+0.15` for tracks with fewer than three ratings. With no valid weights (no votes yet or the ratings file does not match the map context) selection keeps the earlier order.
+
+The server appends accepted votes to `runtime/track_votes.ndjson`; the dashboard consumes the file into SQLite (`track_votes`) and rebuilds `runtime/tracks_rating.txt` for the current map. In the track library a row shows the percentage and vote count (`{percent}% · {count} votes`) or "No ratings yet", and tracks with fewer than three ratings get a "New" badge («Обкатка» in Russian). A skip is stored but is not counted in the rating. Contract and formulas: [contracts/track-cache.md](../contracts/track-cache.md).
+
 ## Race formats
 
 The format is chosen in the dashboard rules and arrives in the HUD as a separate chip.
