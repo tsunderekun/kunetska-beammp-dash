@@ -133,6 +133,9 @@ M._boostCharges = 0
 M._boostProgress = 0
 M._boostLevel = 0
 
+M._const = {}
+M._audio = {}
+M._rt = {}
 local finishPos = nil
 local finishRadius = 15
 local raceActive = false
@@ -159,14 +162,14 @@ local teleportElapsed = 0
 
 local collisionMode = "off" -- off | penalty | disq
 local raceGoTime = 0
-local lastVel = nil
-local hitCooldown = 0
-local crashSampleTimer = 0
-local prevSampleVel = nil
-local prevSampleSpeed = 0
-local crashCooldown = 0
+M._rt.lastVel = nil
+M._rt.hitCooldown = 0
+M._rt.crashSampleTimer = 0
+M._rt.prevSampleVel = nil
+M._rt.prevSampleSpeed = 0
+M._rt.crashCooldown = 0
 
-local BAD_CFG_KEYWORDS = {
+M._const.BAD_CFG_KEYWORDS = {
     "drag", "race", "track", "drift", "rally", "hillclimb", "timeattack", "time_attack",
     "gt3", "gt4", "jato", "jet", "rocket", "81v8", "496", "turbine", "prostock",
     "supercar", "hyper", "tuned", "stage3", "stage_3", "biturbo", "twinturbo",
@@ -178,7 +181,7 @@ local freezeActive = false
 local freezeReapplyTimer = 0
 local finishFreeze = false -- hold the car after the local player finishes
 
-local SOUND_FILES = {
+M._const.SOUND_FILES = {
     prepare   = "art/sound/ke_prepare.wav",
     countdown = "art/sound/ke_beep.wav",
     go        = "art/sound/ke_go.wav",
@@ -191,7 +194,7 @@ local SOUND_FILES = {
 
 -- Game-owned FMOD events are used as a guaranteed fallback: raw .wav playback
 -- via Engine.Audio.playOnce is version dependent, while event: sounds always work.
-local SOUND_FALLBACK_EVENTS = {
+M._const.SOUND_FALLBACK_EVENTS = {
     prepare   = "event:>UI>Missions>Info_Open",
     countdown = "event:UI_Countdown1",
     go        = "event:UI_CountdownGo",
@@ -202,19 +205,19 @@ local SOUND_FALLBACK_EVENTS = {
     powerup   = "event:UI_Checkpoint",
 }
 
-local failedSoundKinds = {}
+M._audio.failedSoundKinds = {}
 
-local function soundFileExists(path)
+M._audio.soundFileExists = function(path)
     local ok, res = pcall(function()
         return FS and FS.fileExists and FS:fileExists(path)
     end)
     return ok and res or false
 end
 
-local function playRawSound(path)
+M._audio.playRawSound = function(path)
     if not path then return false end
     for _, candidate in ipairs({ path, "/" .. path }) do
-        if soundFileExists(candidate) then
+        if M._audio.soundFileExists(candidate) then
             local ok, res = pcall(function()
                 return Engine.Audio.playOnce("AudioGui", candidate, { volume = 1.0 })
             end)
@@ -224,18 +227,18 @@ local function playRawSound(path)
     return false
 end
 
-local function playEventSound(kind)
+M._audio.playEventSound = function(kind)
     kind = tostring(kind or "prepare")
     if not (Engine and Engine.Audio and Engine.Audio.playOnce) then return end
 
-    if playRawSound(SOUND_FILES[kind]) then return end
+    if M._audio.playRawSound(M._const.SOUND_FILES[kind]) then return end
 
-    local eventName = SOUND_FALLBACK_EVENTS[kind] or SOUND_FALLBACK_EVENTS.prepare
+    local eventName = M._const.SOUND_FALLBACK_EVENTS[kind] or M._const.SOUND_FALLBACK_EVENTS.prepare
     local ok, src = pcall(function()
         return Engine.Audio.playOnce("AudioGui", eventName, { volume = 1.0 })
     end)
-    if (not ok or not src) and not failedSoundKinds[kind] then
-        failedSoundKinds[kind] = true
+    if (not ok or not src) and not M._audio.failedSoundKinds[kind] then
+        M._audio.failedSoundKinds[kind] = true
         print("[KunetskaEvents] Could not play sound for '" .. kind .. "' (" .. eventName .. ")")
     end
 end
@@ -243,25 +246,25 @@ end
 -- ================= NIGHT TRACK =================
 -- Optional local ambience for the "night" pickup. The asset may not exist in
 -- every install, so every step is guarded and silently skipped when missing.
-local NIGHT_TRACK_FILES = {
+M._const.NIGHT_TRACK_FILES = {
     "art/sound/ke_night.ogg",
     "art/sound/ke_night.mp3",
 }
-local NIGHT_TRACK_VOLUME = 1.00
+M._const.NIGHT_TRACK_VOLUME = 1.00
 -- ke_dynasty.ogg is mastered ~4.7 LU louder than ke_night.ogg (-5.3 vs
 -- -10.0 LUFS); scale it down so both event tracks play at the same maximum
 -- perceived level without clipping.
-local DYNASTY_TRACK_VOLUME = 0.58
-local nightTrackId = nil
-local nightTrackTimeLeft = 0
-local nightTrackEventId = nil
-local nightTrackVolume = NIGHT_TRACK_VOLUME
-local setRaceMusicDuck -- forward declaration, defined with the race soundtrack
+M._const.DYNASTY_TRACK_VOLUME = 0.58
+M._audio.nightTrackId = nil
+M._audio.nightTrackTimeLeft = 0
+M._audio.nightTrackEventId = nil
+M._audio.nightTrackVolume = M._const.NIGHT_TRACK_VOLUME
+M._audio.setRaceMusicDuck = nil -- forward declaration, defined with the race soundtrack
 
-local function findSoundFile(path)
+M._audio.findSoundFile = function(path)
     if not path then return nil end
     for _, candidate in ipairs({ path, "/" .. path }) do
-        if soundFileExists(candidate) then return candidate end
+        if M._audio.soundFileExists(candidate) then return candidate end
     end
     return nil
 end
@@ -280,24 +283,24 @@ M._mysteryTrackFiles = {
 -- Availability probes for the effect toasts. The time-of-day effect must run
 -- even when the optional track is absent; only the wording changes.
 M._hasNightTrack = function()
-    for _, candidate in ipairs(NIGHT_TRACK_FILES) do
-        if findSoundFile(candidate) then return true end
+    for _, candidate in ipairs(M._const.NIGHT_TRACK_FILES) do
+        if M._audio.findSoundFile(candidate) then return true end
     end
     return false
 end
 M._hasDynastyTrack = function()
     for _, candidate in ipairs(M._dynastyTrackFiles) do
-        if findSoundFile(candidate) then return true end
+        if M._audio.findSoundFile(candidate) then return true end
     end
     return false
 end
 
-local function stopNightTrack()
-    nightTrackTimeLeft = 0
-    nightTrackVolume = NIGHT_TRACK_VOLUME
-    if setRaceMusicDuck then setRaceMusicDuck(false) end
-    local id = nightTrackId
-    nightTrackId = nil
+M._audio.stopNightTrack = function()
+    M._audio.nightTrackTimeLeft = 0
+    M._audio.nightTrackVolume = M._const.NIGHT_TRACK_VOLUME
+    if M._audio.setRaceMusicDuck then M._audio.setRaceMusicDuck(false) end
+    local id = M._audio.nightTrackId
+    M._audio.nightTrackId = nil
     if not id then return end
     pcall(function()
         local snd = scenetree and scenetree.findObjectById and scenetree.findObjectById(id)
@@ -311,9 +314,9 @@ local function stopNightTrack()
     end)
 end
 
-local function startNightTrack(duration, customFile, volumeOverride)
-    stopNightTrack()
-    local volume = tonumber(volumeOverride) or NIGHT_TRACK_VOLUME
+M._audio.startNightTrack = function(duration, customFile, volumeOverride)
+    M._audio.stopNightTrack()
+    local volume = tonumber(volumeOverride) or M._const.NIGHT_TRACK_VOLUME
     if not (Engine and Engine.Audio and Engine.Audio.createSource
         and scenetree and scenetree.findObjectById) then
         return false
@@ -325,13 +328,13 @@ local function startNightTrack(duration, customFile, volumeOverride)
         -- (ogg first, then mp3) so either format of the same track works.
         local candidates = type(customFile) == "table" and customFile or { customFile }
         for _, candidate in ipairs(candidates) do
-            file = findSoundFile(candidate)
+            file = M._audio.findSoundFile(candidate)
             if file then break end
         end
         if not file then return false end
     else
-        for _, candidate in ipairs(NIGHT_TRACK_FILES) do
-            file = findSoundFile(candidate)
+        for _, candidate in ipairs(M._const.NIGHT_TRACK_FILES) do
+            file = M._audio.findSoundFile(candidate)
             if file then break end
         end
     end
@@ -363,20 +366,20 @@ local function startNightTrack(duration, customFile, volumeOverride)
         return false
     end
 
-    nightTrackId = id
-    nightTrackTimeLeft = tonumber(duration) or 25
-    nightTrackVolume = volume
-    if setRaceMusicDuck then setRaceMusicDuck(true) end
+    M._audio.nightTrackId = id
+    M._audio.nightTrackTimeLeft = tonumber(duration) or 25
+    M._audio.nightTrackVolume = volume
+    if M._audio.setRaceMusicDuck then M._audio.setRaceMusicDuck(true) end
     return true
 end
 
-local function updateNightTrack(dt)
-    if nightTrackTimeLeft <= 0 then return end
+M._audio.updateNightTrack = function(dt)
+    if M._audio.nightTrackTimeLeft <= 0 then return end
     -- AudioMusic is a 2D bus: the source must stay unpositioned. Calling
     -- setTransform here moves it behind/at the camera and makes the cabin
     -- sound like a bucket, so only the timer is updated.
-    nightTrackTimeLeft = nightTrackTimeLeft - dt
-    if nightTrackTimeLeft <= 0 then stopNightTrack() end
+    M._audio.nightTrackTimeLeft = M._audio.nightTrackTimeLeft - dt
+    if M._audio.nightTrackTimeLeft <= 0 then M._audio.stopNightTrack() end
 end
 
 -- Custom maps toggle their whole DynamicLights/MissionLights groups from
@@ -426,20 +429,20 @@ M._tickEventMapLights = function()
     if due then M._suppressEventMapLights() end
 end
 
-local function onNightTrack(raw)
+M._audio.onNightTrack = function(raw)
     -- Packet: duration|eventId. Retries from the server share the id and must
     -- not restart the track for players who already received it. Night and
     -- dynasty share the same single AudioMusic source/timer, so an event id
     -- already playing on either path is not restarted.
     local duration, eventId = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     duration = tonumber(duration) or 25
-    if eventId ~= "" and nightTrackTimeLeft > 0
-        and (eventId == nightTrackEventId or eventId == M._dynastyTrackEventId) then
+    if eventId ~= "" and M._audio.nightTrackTimeLeft > 0
+        and (eventId == M._audio.nightTrackEventId or eventId == M._dynastyTrackEventId) then
         return
     end
-    nightTrackEventId = (eventId ~= "" and eventId) or nil
+    M._audio.nightTrackEventId = (eventId ~= "" and eventId) or nil
     M._scheduleEventMapLightsOff(eventId)
-    startNightTrack(duration)
+    M._audio.startNightTrack(duration)
 end
 
 -- ================= RACE SOUNDTRACK =================
@@ -477,7 +480,7 @@ M._emitRaceMusic = function(payload)
     end)
 end
 
-local function loadRaceMusicVolume()
+M._audio.loadRaceMusicVolume = function()
     pcall(function()
         local data = jsonReadFile(raceMusic.settingsPath)
         if type(data) == "table" then
@@ -490,7 +493,7 @@ local function loadRaceMusicVolume()
     end)
 end
 
-local function saveRaceMusicVolume()
+M._audio.saveRaceMusicVolume = function()
     pcall(function()
         jsonWriteFile(raceMusic.settingsPath, {
             volume = raceMusic.volume,
@@ -499,7 +502,7 @@ local function saveRaceMusicVolume()
     end)
 end
 
-local function getRaceMusicFiles(rescan)
+M._audio.getRaceMusicFiles = function(rescan)
     if not rescan and raceMusic.files and #raceMusic.files > 0 then
         return raceMusic.files
     end
@@ -567,32 +570,32 @@ local function getRaceMusicFiles(rescan)
     return files
 end
 
-local function applyRaceMusicVolume()
+M._audio.applyRaceMusicVolume = function()
     if M._emitRaceMusic then
         M._emitRaceMusic({ action = "volume", volume = raceMusic.volume, muted = raceMusic.muted })
     end
     -- Night/dynasty tracks are event audio, not part of the race soundtrack:
     -- keep them at their own fixed level and never mute them with race music.
     -- Only the HUD race player is affected by volume/mute/duck.
-    if nightTrackId then
+    if M._audio.nightTrackId then
         pcall(function()
-            local ns = scenetree and scenetree.findObjectById and scenetree.findObjectById(nightTrackId)
+            local ns = scenetree and scenetree.findObjectById and scenetree.findObjectById(M._audio.nightTrackId)
             if ns and type(ns.setVolume) == "function" then
-                ns:setVolume(nightTrackVolume or NIGHT_TRACK_VOLUME)
+                ns:setVolume(M._audio.nightTrackVolume or M._const.NIGHT_TRACK_VOLUME)
             end
         end)
     end
 end
 
-setRaceMusicDuck = function(duck)
+M._audio.setRaceMusicDuck = function(duck)
     raceMusic.ducked = duck and true or false
     if M._emitRaceMusic then
         M._emitRaceMusic({ action = "duck", ducked = raceMusic.ducked })
     end
-    applyRaceMusicVolume()
+    M._audio.applyRaceMusicVolume()
 end
 
-local function stopRaceMusic()
+M._audio.stopRaceMusic = function()
     raceMusic.active = false
     raceMusic.order = nil
     raceMusic.hudReady = false
@@ -602,7 +605,7 @@ end
 
 -- Deterministic shuffle shared by every client: the server sends the race
 -- seed, so all players hear the same track at the same time.
-local function buildMusicOrder(seed, count)
+M._audio.buildMusicOrder = function(seed, count)
     local order = {}
     for i = 1, count do order[i] = i end
     local state = math.floor(math.abs(tonumber(seed) or 1)) % 2147483647
@@ -618,15 +621,15 @@ local function buildMusicOrder(seed, count)
     return order
 end
 
-local function startRaceMusic(seed)
+M._audio.startRaceMusic = function(seed)
     if raceMusic.active then return true end
     -- Start is a natural rescan point: the playlist may have been mounted while
     -- the countdown was running.
-    local files = getRaceMusicFiles(true)
+    local files = M._audio.getRaceMusicFiles(true)
     if #files == 0 then return false end
     if seed ~= nil then raceMusic.seed = tonumber(seed) end
     raceMusic.seed = raceMusic.seed or 1
-    raceMusic.order = buildMusicOrder(raceMusic.seed, #files)
+    raceMusic.order = M._audio.buildMusicOrder(raceMusic.seed, #files)
 
     -- Hand the HUD an ordered list of VFS-root paths; it XHRs each file itself.
     local tracks = {}
@@ -661,7 +664,7 @@ function ke_musicHudReady()
     raceMusic.hudReady = true
     raceMusic.hudSeen = true
     if not raceMusic.active then return end
-    local files = getRaceMusicFiles(true)
+    local files = M._audio.getRaceMusicFiles(true)
     if #files == 0 then return end
     local tracks = {}
     for _, fileIndex in ipairs(raceMusic.order or {}) do
@@ -683,24 +686,24 @@ function ke_musicHudReady()
 end
 M.ke_musicHudReady = ke_musicHudReady
 
-local function onMusicSeed(raw)
+M._audio.onMusicSeed = function(raw)
     local seed = tonumber(raw)
     if not seed then return end
     if raceMusic.active and raceMusic.seed ~= seed then
-        stopRaceMusic()
+        M._audio.stopRaceMusic()
     end
     raceMusic.seed = seed
     -- Store only. Playback starts at GO (onCountdown calls startRaceMusic), so
     -- the soundtrack never leaks into the countdown / intro.
-    if raceActive then startRaceMusic(seed) end
+    if raceActive then M._audio.startRaceMusic(seed) end
 end
 
-local function updateRaceMusic(dt)
+M._audio.updateRaceMusic = function(dt)
     -- Playback and track advancement live in the HUD CEF player; Lua only
     -- persists the volume setting (debounced via saveTimer).
     if raceMusic.saveTimer > 0 then
         raceMusic.saveTimer = raceMusic.saveTimer - dt
-        if raceMusic.saveTimer <= 0 then saveRaceMusicVolume() end
+        if raceMusic.saveTimer <= 0 then M._audio.saveRaceMusicVolume() end
     end
     -- No Lua fallback and no double-play: if the HUD music player never
     -- reports ready, the soundtrack simply stays silent. Log it once so a
@@ -717,7 +720,7 @@ function M.setMusicVolume(value)
     local v = tonumber(value) or 0
     if v > 1 then v = v / 100 end
     raceMusic.volume = math.max(0, math.min(1, v))
-    applyRaceMusicVolume()
+    M._audio.applyRaceMusicVolume()
     raceMusic.saveTimer = 0.6
     return raceMusic.volume
 end
@@ -728,7 +731,7 @@ end
 
 function M.setMusicMuted(value)
     raceMusic.muted = value == true
-    applyRaceMusicVolume()
+    M._audio.applyRaceMusicVolume()
     raceMusic.saveTimer = 0.6
     return raceMusic.muted
 end
@@ -738,13 +741,13 @@ function M.isMusicMuted()
 end
 
 function M.hasRaceMusic()
-    return #getRaceMusicFiles() > 0
+    return #M._audio.getRaceMusicFiles() > 0
 end
 
 -- Global bridges for the HUD app. engineLua runs commands as statements, so
 -- simple function calls are used instead of `a and b` expressions.
 function ke_uiHasRaceMusic()
-    return #getRaceMusicFiles() > 0
+    return #M._audio.getRaceMusicFiles() > 0
 end
 
 function ke_uiGetMusicVolume()
@@ -816,7 +819,7 @@ local function setVehicleFreeze(state)
 end
 
 local function onSound(kind)
-    playEventSound(tostring(kind or "prepare"))
+    M._audio.playEventSound(tostring(kind or "prepare"))
 end
 
 local function showMsg(txt, ttl)
@@ -839,13 +842,13 @@ function M.onDynastyTrack(raw)
     duration = tonumber(duration) or 22
     -- Night and dynasty share one track timer/source; do not restart an event
     -- track that is already playing for the same id on either path.
-    if eventId ~= "" and nightTrackTimeLeft > 0
-        and (eventId == M._dynastyTrackEventId or eventId == nightTrackEventId) then
+    if eventId ~= "" and M._audio.nightTrackTimeLeft > 0
+        and (eventId == M._dynastyTrackEventId or eventId == M._audio.nightTrackEventId) then
         return
     end
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
     M._scheduleEventMapLightsOff(eventId)
-    if startNightTrack(duration, M._dynastyTrackFiles, DYNASTY_TRACK_VOLUME) then
+    if M._audio.startNightTrack(duration, M._dynastyTrackFiles, M._const.DYNASTY_TRACK_VOLUME) then
         showToast(L("ДИНАСТИЯ", "DYNASTY"), L("Вечер на трассе...", "Evening on the track..."), "info", 4)
     end
 end
@@ -867,7 +870,7 @@ local raceDistance = 0
 local nextDebuffDistance = 0
 local lastDistancePos = nil
 
-local DEBUFF_DURATION = {
+M._const.DEBUFF_DURATION = {
     fuel_leak = 20,
     oil_burn  = 18,
     overheat  = 15,
@@ -875,9 +878,9 @@ local DEBUFF_DURATION = {
     misfire   = 12,
 }
 
-local HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
+M._const.HARDCORE_DEBUFFS = { "fuel_leak", "oil_burn", "overheat", "high_fuel", "misfire" }
 -- Targeted pickups: the player who takes it sabotages a random rival.
-local TARGET_PICKUPS = {
+M._const.TARGET_PICKUPS = {
     target_overheat  = { base = "overheat",  label = "ПЕРЕГРЕВ", labelEn = "OVERHEAT" },
     target_fuel_leak = { base = "fuel_leak", label = "ПРОТЕЧКА БАКА", labelEn = "FUEL LEAK" },
     target_misfire   = { base = "misfire",   label = "ТРОИТ ДВИЖОК", labelEn = "MISFIRE" },
@@ -890,14 +893,14 @@ local TARGET_PICKUPS = {
     derby_steal      = { base = "score_steal", label = "ОТЖАТЬ ОЧКИ", labelEn = "STEAL POINTS" },
     troll_boost      = { base = "boost",     label = "ВНЕЗАПНОЕ УСКОРЕНИЕ", labelEn = "SUDDEN BOOST" },
 }
-local HARDCORE_PICKUPS = {
+M._const.HARDCORE_PICKUPS = {
     "target_overheat", "target_fuel_leak", "target_misfire", "target_freeze", "target_jump",
     "target_trampoline", "target_break_panels", "target_fire", "target_flat_tire", "troll_boost",
     "night",
 }
 
 -- Dedicated derby pool: every row has at least one self and one targeted orb.
-local DERBY_PICKUPS = {
+M._const.DERBY_PICKUPS = {
     "derby_rage",
     "target_freeze",
     "derby_repair",
@@ -916,15 +919,15 @@ local DERBY_PICKUPS = {
 -- harmless if a server ever sends one directly.
 -- field_repair no longer spawns in any pool: repairs go through the checkpoint
 -- penalty flow instead. Its handler stays for old saves that still send it.
-local BUFF_TYPES = {
+M._const.BUFF_TYPES = {
     "shield", "time_bonus", "freeze_leader", "clear_penalties", "refuel", "dynasty",
 }
-local PICKUP_RADIUS = 2.2
+M._const.PICKUP_RADIUS = 2.2
 -- Only show the floating powerup/debuff name when the driver is close enough.
-local POWERUP_LABEL_RADIUS = 250
+M._const.POWERUP_LABEL_RADIUS = 250
 local jokeEffects = { cigarette = 0, disco = 0, confetti = 0 }
 
-local DEBUFF_INFO = {
+M._const.DEBUFF_INFO = {
     fuel_leak = { title = "ПРОТЕЧКА БАКА", titleEn = "FUEL LEAK",
         desc = "Топливо вытекает на дорогу!", descEn = "Fuel is leaking onto the road!" },
     oil_burn  = { title = "МАСЛОЖОР", titleEn = "OIL BURN",
@@ -937,7 +940,7 @@ local DEBUFF_INFO = {
         desc = "Пропуски зажигания, мотор дёргается!", descEn = "Ignition misses, the engine stutters!" },
 }
 
-local POWERUP_META = {
+M._const.POWERUP_META = {
     -- Arcade buffs
     boost           = { label = "НИТРО БУСТ",     labelEn = "NITRO BOOST",     color = ColorF(0.2, 0.6, 1.0, 0.55) },
     shield          = { label = "ЩИТ (10с)",       labelEn = "SHIELD (10s)",       color = ColorF(0.2, 0.95, 0.6, 0.55) },
@@ -1223,7 +1226,7 @@ M._mysteryBagSeed = nil
 M._playMysterySound = function()
     local file = nil
     for _, candidate in ipairs(M._mysteryTrackFiles) do
-        file = findSoundFile(candidate)
+        file = M._audio.findSoundFile(candidate)
         if file then break end
     end
     if not file then return false end
@@ -1304,7 +1307,7 @@ end
 -- Mod cars without any flashPoint nodes have nothing to ignite, so the call
 -- is a safe no-op there. extinguishVehicleSlowly() is deliberately NOT used:
 -- it zeroes chemEnergy permanently and later fire pickups would do nothing.
-local FIRE_DURATION = 10
+M._const.FIRE_DURATION = 10
 local fireTimeLeft = 0
 
 local function setPlayerVehicleFire(ignite)
@@ -1906,26 +1909,26 @@ local function pickPickupType(mode, row, slot, isDerby)
     end
 
     if isDerby then
-        return draw("derby", DERBY_PICKUPS)
+        return draw("derby", M._const.DERBY_PICKUPS)
     end
     if mode == "mystery" then
         return "mystery"
     end
     if mode == "hardcore" then
-        return draw("hardcore", HARDCORE_PICKUPS)
+        return draw("hardcore", M._const.HARDCORE_PICKUPS)
     elseif mode == "arcade" then
-        return draw("buff", BUFF_TYPES)
+        return draw("buff", M._const.BUFF_TYPES)
     end
     -- Mixed: each row always has at least one buff and one debuff, plus a
     -- random third slot, so the player can actually choose while driving.
     local buffSlot = (row % 2 == 0) and 2 or 1
     local debuffSlot = (buffSlot == 1) and 2 or 1
     if slot == buffSlot then
-        return draw("buff", BUFF_TYPES)
+        return draw("buff", M._const.BUFF_TYPES)
     elseif slot == debuffSlot then
-        return draw("hardcore", HARDCORE_PICKUPS)
+        return draw("hardcore", M._const.HARDCORE_PICKUPS)
     else
-        return (math.random(1, 2) == 1) and draw("buff", BUFF_TYPES) or draw("hardcore", HARDCORE_PICKUPS)
+        return (math.random(1, 2) == 1) and draw("buff", M._const.BUFF_TYPES) or draw("hardcore", M._const.HARDCORE_PICKUPS)
     end
 end
 
@@ -1947,9 +1950,9 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
             return out
         end
         M._pickupDecks = {
-            buff = shuffled(BUFF_TYPES),
-            hardcore = shuffled(HARDCORE_PICKUPS),
-            derby = shuffled(DERBY_PICKUPS),
+            buff = shuffled(M._const.BUFF_TYPES),
+            hardcore = shuffled(M._const.HARDCORE_PICKUPS),
+            derby = shuffled(M._const.DERBY_PICKUPS),
             buffPos = 1,
             hardcorePos = 1,
             derbyPos = 1,
@@ -2051,7 +2054,7 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
 end
 
 local function notifyDebuff(title, desc, noReport)
-    playEventSound("penalty")
+    M._audio.playEventSound("penalty")
     showToast(title, desc, "error", 5)
     -- Server-originated sabotage is already announced by the server; only
     -- locally picked traps/devices report ke_debuff_hit back to the chat.
@@ -2142,9 +2145,9 @@ local function refuelCar()
 end
 
 local function applyTimedDebuff(kind, prefix, durationOverride, noReport)
-    local info = DEBUFF_INFO[kind]
+    local info = M._const.DEBUFF_INFO[kind]
     if not info then return end
-    local duration = tonumber(durationOverride) or DEBUFF_DURATION[kind] or 15
+    local duration = tonumber(durationOverride) or M._const.DEBUFF_DURATION[kind] or 15
     activeDebuffs[kind] = duration
     local title = L(info.title, info.titleEn or info.title)
     local desc = L(info.desc, info.descEn or info.desc)
@@ -2200,9 +2203,9 @@ local function applyPowerup(pu)
         showToast("???", L("Колесо судьбы крутится... Что выпадет?", "The wheel of fate spins... what will you get?"), "info", 5)
         return
     end
-    local targetInfo = TARGET_PICKUPS[pu.type]
+    local targetInfo = M._const.TARGET_PICKUPS[pu.type]
     if targetInfo then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("ПОДЛОЖИЛ СВИНЬЮ!", "YOU SET A TRAP!"),
             L(targetInfo.label .. " — цель выбирает сервер.", (targetInfo.labelEn or targetInfo.label) .. " — the server picks the target."),
             "warning", 4)
@@ -2226,22 +2229,22 @@ local function applyPowerup(pu)
         showToast(L("КОНФЕТТИ!", "CONFETTI!"), L("Салют из машины на 12 сек.", "Fireworks from the car for 12 s."), "info", 4)
         return
     elseif pu.type == "honk" then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("БИ-БИП!", "BEEP!"), L("Просто би-бип. Ни на что не влияет.", "Just a beep. No effect."), "info", 3)
         return
     elseif pu.type == "night" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
         -- The server broadcasts ke_night_track to every client, so the
         -- caller only starts the track locally in single-player.
         if TriggerServerEvent then
             TriggerServerEvent("ke_powerup", serverPayload("night"))
         else
-            startNightTrack(25)
+            M._audio.startNightTrack(25)
         end
         return
     elseif pu.type == "dynasty" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         local hasDynastyTrack = M._hasDynastyTrack and M._hasDynastyTrack()
         if hasDynastyTrack then
             showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)
@@ -2256,46 +2259,46 @@ local function applyPowerup(pu)
         return
     elseif pu.type == "jump" then
         local h = 2.0 + math.random() * 1.0
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ПРЫЖОК!", "JUMP!"), L("Машину подкинуло на ~2-3 метра!", "The car was launched ~2-3 m up!"), "warning", 4)
         launchCar(h)
         return
     elseif pu.type == "trampoline" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ТРАМПЛИН!", "RAMP!"), L("Машину запустило под 25° вверх!", "The car was launched at 25° upward!"), "warning", 4)
         trampolineLaunch()
         return
     elseif pu.type == "break_panels" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ОТВАЛ ПАНЕЛЕЙ!", "PANELS OFF!"), L("Двери, капот и багажник улетели, но подвеска цела!", "Doors, hood and trunk flew off, the suspension is fine!"), "warning", 5)
         breakPanels()
         return
     elseif pu.type == "refuel" then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("ДОЛИВ ТОПЛИВА!", "REFUELED!"), L("Бак заполнен под пробку.", "The tank is filled to the brim."), "success", 4)
         refuelCar()
         return
     elseif pu.type == "derby_rage" then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("ЯРОСТЬ!", "RAGE!"), L("Очки за таран x1.5 на 12 сек.", "Ramming score x1.5 for 12 s."), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_rage")) end
         return
     elseif pu.type == "derby_repair" then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("РЕМОНТНЫЙ ЩИТ!", "REPAIR SHIELD!"), L("Следующая замена деталей / ресет — без штрафа.", "The next parts swap / reset has no penalty."), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_repair")) end
         return
     elseif pu.type == "derby_time" then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("ХРОНО-БОНУС!", "CHRONO BONUS!"), L("+30 к очкам времени на финише.", "+30 time points at the finish."), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_time")) end
         return
     elseif pu.type == "derby_armor" then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("БРОНЯ!", "ARMOR!"), L("12 сек диверсии не проходят.", "Sabotage is blocked for 12 s."), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_armor")) end
         return
-    elseif DEBUFF_DURATION[pu.type] then
+    elseif M._const.DEBUFF_DURATION[pu.type] then
         applyTimedDebuff(pu.type)
         return
     elseif pu.type == "flat_tire" then
@@ -2303,12 +2306,12 @@ local function applyPowerup(pu)
         deflatePlayerTire()
         return
     elseif pu.type == "fire" then
-        fireTimeLeft = FIRE_DURATION
+        fireTimeLeft = M._const.FIRE_DURATION
         setPlayerVehicleFire(true)
-        notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Машина горит! Потухнет сама через " .. FIRE_DURATION .. " сек.", "The car is on fire! It burns out in " .. FIRE_DURATION .. " s."))
+        notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Машина горит! Потухнет сама через " .. M._const.FIRE_DURATION .. " сек.", "The car is on fire! It burns out in " .. M._const.FIRE_DURATION .. " s."))
         return
     end
-    playEventSound("powerup")
+    M._audio.playEventSound("powerup")
     if pu.type == "boost" then
         local impulse = 16
         showToast(L("НИТРО БУСТ!", "NITRO BOOST!"), L("Ускорение +55 км/ч!", "+55 km/h!"), "success", 3)
@@ -2497,7 +2500,7 @@ function M.onAbilityEffect(raw)
         pcall(function() applyPowerup({ type = "boost" }) end)
     elseif kind == "shield" then
         shieldTimer = 10.0
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("Щит активен!", "SHIELD ACTIVE!"),
             L("10 с: блокирует саботаж и первый таран.", "10 s: blocks sabotage and the first ram."),
             "info", 4)
@@ -2510,7 +2513,7 @@ end
 function M.onAbilityDenied(raw)
     local code = tostring(raw or "")
     if code == "cooldown" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("Способность перезаряжается", "Ability is on cooldown"),
             L("Подожди, пока кулдаун закончится.", "Wait until the cooldown finishes."), "warning", 3)
     elseif code == "no_target" then
@@ -2561,7 +2564,7 @@ local function maybeApplyDistanceDebuff()
     end
     if raceDistance < nextDebuffDistance then return end
 
-    local kind = HARDCORE_DEBUFFS[math.random(1, #HARDCORE_DEBUFFS)]
+    local kind = M._const.HARDCORE_DEBUFFS[math.random(1, #M._const.HARDCORE_DEBUFFS)]
     applyTimedDebuff(kind, L(string.format("На %d м дистанции: ", math.floor(raceDistance)),
         string.format("At %d m: ", math.floor(raceDistance))))
     nextDebuffDistance = raceDistance + 1200 + math.random(0, 1200)
@@ -2571,20 +2574,20 @@ local function onFreezeTemp(secStr)
     local sec = tonumber(secStr) or 2.0
     tempFreezeTimer = sec
     setVehicleFreeze(true)
-    playEventSound("penalty")
+    M._audio.playEventSound("penalty")
     showToast(L("СТОПОР!", "FREEZE!"), L("Машина остановлена на " .. tostring(sec) .. " сек!", "The car is stopped for " .. tostring(sec) .. " s!"), "warning", sec + 1)
 end
 
 local function onTargetDebuff(raw)
     if shieldTimer > 0 then
-        playEventSound("powerup")
+        M._audio.playEventSound("powerup")
         showToast(L("ЩИТ ВЫДЕРЖАЛ", "SHIELD HELD"), L("Порча не прошла.", "The sabotage was blocked."), "info", 3)
         return
     end
     local kind, dur = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     kind = tostring(kind or "")
     if kind == "boost" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ВНЕЗАПНОЕ УСКОРЕНИЕ!", "SUDDEN BOOST!"), L("Кто-то подтолкнул твою машину вперёд!", "Someone pushed your car forward!"), "warning", 4)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
@@ -2602,24 +2605,24 @@ local function onTargetDebuff(raw)
         onFreezeTemp(dur ~= "" and dur or "2")
     elseif kind == "jump" then
         local h = 2.0 + math.random() * 1.0
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ТЕБЯ ПОДКИНУЛО!", "YOU WERE LAUNCHED!"), L("Прыжок на ~2-3 метра!", "A ~2-3 m jump!"), "warning", 4)
         launchCar(h)
     elseif kind == "trampoline" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ТЕБЯ ЗАПУСТИЛИ С ТРАМПЛИНА!", "YOU WERE LAUNCHED OFF A RAMP!"), L("Ускорение под 25° вверх!", "25° launch upward!"), "warning", 4)
         trampolineLaunch()
     elseif kind == "break_panels" then
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "YOUR PANELS WERE TORN OFF!"), L("Двери, капот и багажник улетели!", "Doors, hood and trunk flew off!"), "warning", 5)
         breakPanels()
     elseif kind == "score_steal" then
         local n = tonumber(dur) or 0
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ОЧКИ ОТЖАТЫ!", "POINTS STOLEN!"), L("Соперник отжал у тебя " .. n .. " очков!", "A rival stole " .. n .. " points from you!"), "warning", 4)
     elseif kind == "fire" then
         local durSec = tonumber(dur)
-        if not durSec or durSec <= 0 then durSec = FIRE_DURATION end
+        if not durSec or durSec <= 0 then durSec = M._const.FIRE_DURATION end
         fireTimeLeft = durSec
         setPlayerVehicleFire(true)
         notifyDebuff(L("ПОДЖОГ", "FIRE"), L("Кто-то поджёг твою машину! Потухнет через " .. durSec .. " сек.", "Someone set your car on fire! It burns out in " .. durSec .. " s."), true)
@@ -2633,7 +2636,7 @@ end
 
 local function onShieldBreak(attackerName)
     shieldTimer = 0
-    playEventSound("powerup")
+    M._audio.playEventSound("powerup")
     showToast(L("ЩИТ ВЫДЕРЖАЛ ТАРАН", "SHIELD ABSORBED THE RAM"),
         L("Удар " .. tostring(attackerName or "соперника") .. " не принёс очков. Щит спал.",
             "The hit from " .. tostring(attackerName or "a rival") .. " scored nothing. The shield is gone."),
@@ -2641,7 +2644,7 @@ local function onShieldBreak(attackerName)
 end
 
 local function onShieldBlocked(targetName)
-    playEventSound("penalty")
+    M._audio.playEventSound("penalty")
     local name = tostring(targetName or "")
     local text = (name ~= "")
         and L("Атака по " .. name .. " не прошла — щит выдержал.", "The attack on " .. name .. " failed — the shield held.")
@@ -2798,7 +2801,7 @@ local function updatePowerups(dt)
 
     -- Choose the nearest orb in the row, so one hit = one effect even though
     -- the three orbs are close together.
-    local best, bestDist = nil, PICKUP_RADIUS
+    local best, bestDist = nil, M._const.PICKUP_RADIUS
     for _, pu in ipairs(powerups) do
         if pu.active then
             -- While the mystery wheel is spinning, its orb must not be claimed
@@ -2920,8 +2923,8 @@ end
 function M.onTotalled(code, detail)
     if not raceActive then return end
     clearMarkers()
-    stopRaceMusic()
-    playEventSound("disq")
+    M._audio.stopRaceMusic()
+    M._audio.playEventSound("disq")
     local wire, msg = M._dnfPayload(code, detail)
     showToast(L("ВЫБЫТИЕ (DNF)", "RETIRED (DNF)"), msg, "error", 6)
     if TriggerServerEvent then
@@ -4501,11 +4504,11 @@ clearMarkers = function()
     pendingTeleport = nil
     tempFreezeTimer = 0
     setVehicleFreeze(false)
-    stopNightTrack()
+    M._audio.stopNightTrack()
     clearPowerups()
     clearCheckpoints()
-    lastVel = nil
-    hitCooldown = 0
+    M._rt.lastVel = nil
+    M._rt.hitCooldown = 0
     -- Catch-up boost charges only live for the duration of a race.
     M._balance = nil
     M._resetBoost(true)
@@ -4573,7 +4576,7 @@ end
 
 local function isBadConfigName(name)
     local low = tostring(name or ""):lower()
-    for _, kw in ipairs(BAD_CFG_KEYWORDS) do
+    for _, kw in ipairs(M._const.BAD_CFG_KEYWORDS) do
         if low:find(kw, 1, true) then
             return true
         end
@@ -6369,12 +6372,12 @@ function M.ke_ghost(raw)
     M._syncGhost()
 end
 
-local colSampleTimer = 0
+M._rt.colSampleTimer = 0
 
 local function checkPlayerCollision(veh, dt)
     if collisionMode == "off" and not derbyMode then return end
-    if hitCooldown > 0 then
-        hitCooldown = hitCooldown - dt
+    if M._rt.hitCooldown > 0 then
+        M._rt.hitCooldown = M._rt.hitCooldown - dt
         return
     end
     if raceGoTime < 5.0 then return end
@@ -6382,19 +6385,19 @@ local function checkPlayerCollision(veh, dt)
     if ghostNow < (M._ghostAllUntil or 0) or ghostNow < (M._ghostOwnUntil or 0) then return end
     if M._ghostApplied and M._ghostApplied[veh:getID()] then return end
 
-    colSampleTimer = colSampleTimer + dt
-    if colSampleTimer < 0.15 then return end
-    colSampleTimer = 0
+    M._rt.colSampleTimer = M._rt.colSampleTimer + dt
+    if M._rt.colSampleTimer < 0.15 then return end
+    M._rt.colSampleTimer = 0
 
     local vel = veh:getVelocity()
     if not vel then return end
-    if not lastVel then
-        lastVel = vec3(vel.x, vel.y, vel.z)
+    if not M._rt.lastVel then
+        M._rt.lastVel = vec3(vel.x, vel.y, vel.z)
         return
     end
 
-    local dv = (vel - lastVel):length()
-    lastVel = vec3(vel.x, vel.y, vel.z)
+    local dv = (vel - M._rt.lastVel):length()
+    M._rt.lastVel = vec3(vel.x, vel.y, vel.z)
 
     local myId = veh:getID()
     local myPos = veh:getPosition()
@@ -6448,7 +6451,7 @@ local function checkPlayerCollision(veh, dt)
     end)
 
     if hitId then
-        hitCooldown = 4.0
+        M._rt.hitCooldown = 4.0
         -- Send the owner player id, not the local game object id: the server
         -- needs to know whose shield (if any) was hit.
         local ownerPid = nil
@@ -6654,7 +6657,7 @@ M.ke_uiHudGone = ke_uiHudGone
 -- Forza-style power classes used by the centre HUD intro. Keep these
 -- thresholds in sync with the dashboard (D<=100, C<=200, B<=300, A<=500,
 -- S1<=700, S2<=900, X>900 hp).
-local POWER_CLASSES = {
+M._const.POWER_CLASSES = {
     { maxHp = 100, key = "d",  label = "D"  },
     { maxHp = 200, key = "c",  label = "C"  },
     { maxHp = 300, key = "b",  label = "B"  },
@@ -6667,7 +6670,7 @@ local function powerClassForHp(hp)
     if not hp or hp <= 0 then
         return { key = "unknown", label = "?" }
     end
-    for _, cls in ipairs(POWER_CLASSES) do
+    for _, cls in ipairs(M._const.POWER_CLASSES) do
         if hp <= cls.maxHp then return cls end
     end
     return { key = "x", label = "X" }
@@ -6743,13 +6746,13 @@ local function resetRaceTransientState()
     brokenStrikes = 0
     brokenCheckTimer = 0
     if M._resetMechState then M._resetMechState() end
-    colSampleTimer = 0
-    lastVel = nil
-    hitCooldown = 0
-    crashCooldown = 0
-    crashSampleTimer = 0
-    prevSampleVel = nil
-    prevSampleSpeed = 0
+    M._rt.colSampleTimer = 0
+    M._rt.lastVel = nil
+    M._rt.hitCooldown = 0
+    M._rt.crashCooldown = 0
+    M._rt.crashSampleTimer = 0
+    M._rt.prevSampleVel = nil
+    M._rt.prevSampleSpeed = 0
     tempFreezeTimer = 0
     debuffTimer = 0
     activeDebuffs = {}
@@ -7635,12 +7638,12 @@ local function onPrepare(rawData)
     M._cpDiagLogged = nil
     local prepareSeed = tonumber(parts[3])
     -- A playlist added while the game is running is picked up on the next race.
-    getRaceMusicFiles(true)
+    M._audio.getRaceMusicFiles(true)
     -- Same seed during recovery: keep the soundtrack running instead of
     -- stopping it with no later GO to restart it.
     if not (wasRacing and raceMusic.active and prepareSeed ~= nil
         and prepareSeed == raceMusic.seed) then
-        stopRaceMusic()
+        M._audio.stopRaceMusic()
     end
     raceMusic.seed = prepareSeed or raceMusic.seed
     pushRaceResult(false)
@@ -8035,7 +8038,7 @@ local function onPrepare(rawData)
         setVehicleFreeze(true)
         -- Drop leftover state from the lobby (fire, jokes, shield, night track).
         clearPowerups()
-        stopNightTrack()
+        M._audio.stopNightTrack()
         pendingSwap = nil
         -- Dashboard "Track mode": sphere modes keep the classic pickups,
         -- "abilities" gives class abilities in the HUD with no spheres, and
@@ -8045,7 +8048,7 @@ local function onPrepare(rawData)
         else
             clearPowerups()
         end
-        playEventSound("prepare")
+        M._audio.playEventSound("prepare")
         -- Required part 23: exact repair mode (allow|penalty|freeze5|
         -- checkpoint|disq).
         local repairMode = parts[23]
@@ -8071,7 +8074,7 @@ local function onPrepare(rawData)
         queueLeaderboardHud(true)
     else
         clearMarkers()
-        playEventSound("prepare")
+        M._audio.playEventSound("prepare")
         showMsg(L("Рулетка! Всем выпало: ", "Roulette! Everyone got: ") .. tostring(carName), 5)
     end
 end
@@ -8092,7 +8095,7 @@ local function onCountdown(val)
         setVehicleFreeze(false)
         -- GO unfreezes the grid: a new race attempt may report its finish.
         M._arrivedSent = nil
-        playEventSound("go")
+        M._audio.playEventSound("go")
         raceActive = true
         raceGoTime = 0
         if M._ghostAll then M._ghostAll(5) end
@@ -8101,7 +8104,7 @@ local function onCountdown(val)
         M._rouletteHud = nil
         M._rouletteHudSentAt = nil
         M._rouletteHudResent = nil
-        lastVel = nil
+        M._rt.lastVel = nil
         raceDistance = 0
         lastDistancePos = nil
         nextDebuffDistance = 1000 + math.random(0, 400)
@@ -8131,11 +8134,11 @@ local function onCountdown(val)
         hideRaceIntro()
         pushRaceCountdown("GO")
         if lastPreparedMode == "race" or lastPreparedMode == "derby" then
-            startRaceMusic(raceMusic.seed)
+            M._audio.startRaceMusic(raceMusic.seed)
         end
     else
         local remaining = tonumber(val)
-        playEventSound("countdown")
+        M._audio.playEventSound("countdown")
         if remaining and remaining <= 3 then
             -- Last three seconds: replace the intro card with a big countdown.
             hideRaceIntro()
@@ -8157,7 +8160,7 @@ local function onStop(reason)
     M._cutReported = nil
     M._arrivedSent = nil
     M._localDisq = nil
-    stopRaceMusic()
+    M._audio.stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
@@ -8190,7 +8193,7 @@ local function onDisq(reason)
     clearMarkers()
     M._localDisq = true
     M._arrivedSent = nil
-    stopRaceMusic()
+    M._audio.stopRaceMusic()
     hideRaceIntro()
     pushRaceCountdown(nil, false)
     if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
@@ -8198,20 +8201,20 @@ local function onDisq(reason)
     if not localFinished then
         pushRaceResult(false)
     end
-    playEventSound("disq")
+    M._audio.playEventSound("disq")
     showToast(L("ДИСКВАЛИФИКАЦИЯ", "DISQUALIFIED"), tostring(reason or L("Вы сняты с заезда!", "You were removed from the race!")), "error", 6)
 end
 
 local function onPenalty(reason)
-    playEventSound("penalty")
+    M._audio.playEventSound("penalty")
     showToast(L("ШТРАФ!", "PENALTY!"), tostring(reason or L("Столкновение с игроком!", "Collision with a player!")), "warning", 5)
 end
 
 -- ================= TELEMETRY & CRASH KILL-FEED =================
-local telTimer = 0
-local lastTelPos = nil
-local accDistMeters = 0
-local maxSpeedPeriod = 0
+M._rt.telTimer = 0
+M._rt.lastTelPos = nil
+M._rt.accDistMeters = 0
+M._rt.maxSpeedPeriod = 0
 
 -- ================= LIVE STANDINGS HUD =================
 local function onStandings(rawData)
@@ -8267,9 +8270,9 @@ local function onStandings(rawData)
         -- Covers players who joined after the GO countdown. The seed makes
         -- every client use the same shuffled track order.
         if data.seed and raceMusic.active and raceMusic.seed ~= data.seed then
-            stopRaceMusic()
+            M._audio.stopRaceMusic()
         end
-        startRaceMusic(data.seed)
+        M._audio.startRaceMusic(data.seed)
     end
 
     pcall(function()
@@ -8282,8 +8285,8 @@ end
 local function updateTelemetry(dt)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then
-        lastTelPos = nil
-        prevSampleVel = nil
+        M._rt.lastTelPos = nil
+        M._rt.prevSampleVel = nil
         M._telVehId = nil
         return
     end
@@ -8298,11 +8301,11 @@ local function updateTelemetry(dt)
     local vehId = veh:getID()
     if vehId ~= M._telVehId then
         M._telVehId = vehId
-        lastTelPos = vec3(pos.x, pos.y, pos.z)
-        prevSampleVel = vec3(vel.x, vel.y, vel.z)
-        prevSampleSpeed = 0
-        maxSpeedPeriod = 0
-        accDistMeters = 0
+        M._rt.lastTelPos = vec3(pos.x, pos.y, pos.z)
+        M._rt.prevSampleVel = vec3(vel.x, vel.y, vel.z)
+        M._rt.prevSampleSpeed = 0
+        M._rt.maxSpeedPeriod = 0
+        M._rt.accDistMeters = 0
         return
     end
 
@@ -8315,36 +8318,36 @@ local function updateTelemetry(dt)
     local speedOk = speedKmh == speedKmh and speedKmh >= 0 and speedKmh <= 1000
     if not speedOk or freezeActive or pendingTeleport or pendingRepairVel
         or (M._recoverUntil ~= nil and os.clock() < M._recoverUntil) then
-        lastTelPos = vec3(pos.x, pos.y, pos.z)
-        prevSampleVel = vec3(vel.x, vel.y, vel.z)
-        prevSampleSpeed = 0
-        maxSpeedPeriod = 0
+        M._rt.lastTelPos = vec3(pos.x, pos.y, pos.z)
+        M._rt.prevSampleVel = vec3(vel.x, vel.y, vel.z)
+        M._rt.prevSampleSpeed = 0
+        M._rt.maxSpeedPeriod = 0
         return
     end
 
-    if speedKmh > maxSpeedPeriod then
-        maxSpeedPeriod = speedKmh
+    if speedKmh > M._rt.maxSpeedPeriod then
+        M._rt.maxSpeedPeriod = speedKmh
     end
 
-    if lastTelPos then
-        local stepD = pos:distance(lastTelPos)
+    if M._rt.lastTelPos then
+        local stepD = pos:distance(M._rt.lastTelPos)
         if stepD < 150 and speedKmh > 3 then
-            accDistMeters = accDistMeters + stepD
+            M._rt.accDistMeters = M._rt.accDistMeters + stepD
         end
     end
-    lastTelPos = vec3(pos.x, pos.y, pos.z)
+    M._rt.lastTelPos = vec3(pos.x, pos.y, pos.z)
 
     -- Hard crash detection (outside teleport / freeze / cooldown)
-    if crashCooldown > 0 then
-        crashCooldown = crashCooldown - dt
+    if M._rt.crashCooldown > 0 then
+        M._rt.crashCooldown = M._rt.crashCooldown - dt
     else
-        crashSampleTimer = crashSampleTimer + dt
-        if crashSampleTimer >= 0.15 then
-            crashSampleTimer = 0
-            if prevSampleVel then
-                local dvKmh = (vel - prevSampleVel):length() * 3.6
-                if prevSampleSpeed >= 60 and prevSampleSpeed <= 450 and dvKmh >= 52 and dvKmh <= 450 then
-                    crashCooldown = 5.0
+        M._rt.crashSampleTimer = M._rt.crashSampleTimer + dt
+        if M._rt.crashSampleTimer >= 0.15 then
+            M._rt.crashSampleTimer = 0
+            if M._rt.prevSampleVel then
+                local dvKmh = (vel - M._rt.prevSampleVel):length() * 3.6
+                if M._rt.prevSampleSpeed >= 60 and M._rt.prevSampleSpeed <= 450 and dvKmh >= 52 and dvKmh <= 450 then
+                    M._rt.crashCooldown = 5.0
                     local myId = veh:getID()
                     local otherHit = ""
                     pcall(function()
@@ -8367,24 +8370,24 @@ local function updateTelemetry(dt)
                         end
                     end)
                     if TriggerServerEvent then
-                        TriggerServerEvent("ke_crash", string.format("%.0f|%s", prevSampleSpeed, otherHit))
+                        TriggerServerEvent("ke_crash", string.format("%.0f|%s", M._rt.prevSampleSpeed, otherHit))
                     end
                 end
             end
-            prevSampleVel = vec3(vel.x, vel.y, vel.z)
-            prevSampleSpeed = speedKmh
+            M._rt.prevSampleVel = vec3(vel.x, vel.y, vel.z)
+            M._rt.prevSampleSpeed = speedKmh
         end
     end
 
     -- Periodic telemetry every 5s
-    telTimer = telTimer + dt
-    if telTimer >= 5.0 then
-        telTimer = 0
-        if (accDistMeters >= 5 or maxSpeedPeriod >= 20) and TriggerServerEvent then
-            TriggerServerEvent("ke_telemetry", string.format("%.1f|%.0f", accDistMeters, maxSpeedPeriod))
+    M._rt.telTimer = M._rt.telTimer + dt
+    if M._rt.telTimer >= 5.0 then
+        M._rt.telTimer = 0
+        if (M._rt.accDistMeters >= 5 or M._rt.maxSpeedPeriod >= 20) and TriggerServerEvent then
+            TriggerServerEvent("ke_telemetry", string.format("%.1f|%.0f", M._rt.accDistMeters, M._rt.maxSpeedPeriod))
         end
-        accDistMeters = 0
-        maxSpeedPeriod = 0
+        M._rt.accDistMeters = 0
+        M._rt.maxSpeedPeriod = 0
     end
 end
 
@@ -8848,11 +8851,11 @@ function M.onPreRender(dt)
         if raceActive then
             for _, pu in ipairs(powerups) do
                 if pu.active and (not vp or vp:distance(pu.pos) <= 600) then
-                    local meta = POWERUP_META[pu.type] or POWERUP_META.boost
+                    local meta = M._const.POWERUP_META[pu.type] or M._const.POWERUP_META.boost
                     M._drawPickupGlyph(pu, meta, vp, colors)
                     -- Show the name only when the driver is approaching it;
                     -- otherwise labels are readable across the whole map.
-                    if not vp or vp:distance(pu.pos) <= POWERUP_LABEL_RADIUS then
+                    if not vp or vp:distance(pu.pos) <= M._const.POWERUP_LABEL_RADIUS then
                         debugDrawer:drawTextAdvanced(vec3(pu.pos.x, pu.pos.y, pu.pos.z + 2.0), L(meta.label, meta.labelEn or meta.label), colors.powerupText, true, false, colors.powerupBackground)
                     end
                 end
@@ -8893,7 +8896,7 @@ function M.onPreRender(dt)
                 end
                 for name, left in pairs(activeDebuffs) do
                     if left and left > 0 then
-                        local meta = POWERUP_META[name]
+                        local meta = M._const.POWERUP_META[name]
                         active[#active + 1] = L(meta and meta.label or name, (meta and meta.labelEn) or name) .. " " .. math.ceil(left) .. L("с", "s")
                     end
                 end
@@ -9112,11 +9115,11 @@ function M.onUpdate(dt)
         teleportTimer = 0
     end
     updateTelemetry(dt)
-    updateNightTrack(dt)
+    M._audio.updateNightTrack(dt)
     M._tickEventMapLights()
     M._timeSyncTick()
     updateLeaderboardHud(dt)
-    updateRaceMusic(dt)
+    M._audio.updateRaceMusic(dt)
     M._updateBoost(dt)
     -- Tick timed debuffs once per frame during a race.
     updateActiveDebuffs(dt)
@@ -9135,7 +9138,7 @@ function M.onUpdate(dt)
             end
         end)
         spawnOrReplaceCar(sw.model, sw.cfg)
-        playEventSound("prepare")
+        M._audio.playEventSound("prepare")
         showToast(L("НОВАЯ ТАЧКА!", "NEW CAR!"), L("Тебе выпало: ", "You got: ") .. tostring(sw.carName or sw.model), "info", 4)
     end
     if pendingRepairVel then
@@ -9266,7 +9269,7 @@ function M.onUpdate(dt)
             cpHit = M._checkpointSweptHit(checkIdx, cpPrev, pos, dt)
         end
         if cpHit then
-            playEventSound("powerup")
+            M._audio.playEventSound("powerup")
             showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", checkIdx, #checkpoints), string.format("Passed %d of %d", checkIdx, #checkpoints)), "info", 3)
             local passedCpIdx = checkIdx
             currentCpIdx = checkIdx + 1
@@ -9315,7 +9318,7 @@ function M.onUpdate(dt)
                 racePath.lastAt = 0
                 racePath.lastPos = vec3(pos.x, pos.y, pos.z)
                 updateActiveGpsTarget()
-                playEventSound("powerup")
+                M._audio.playEventSound("powerup")
                 showToast(L("КРУГ " .. tostring(lapNow) .. "/" .. tostring(lapsTotal),
                     "LAP " .. tostring(lapNow) .. "/" .. tostring(lapsTotal)),
                     L("Следующий круг!", "Next lap!"), "info", 3)
@@ -9333,7 +9336,7 @@ function M.onUpdate(dt)
                 setVehicleFreeze(true)
                 -- clearMarkers hid the ring panel; show the frozen final lap.
                 M._emitRingHud(M._ringHudPayload(lapsTotal, lapsTotal, lapTime, lapTime, bestLap, true, false))
-                playEventSound("finish")
+                M._audio.playEventSound("finish")
                 showMsg(L("ФИНИШ!", "FINISH!"), 5)
                 if M._raceFormatKey ~= "duel" then pushRaceResult(true) end
                 pushRaceCountdown(nil, false)
@@ -9350,7 +9353,7 @@ function M.onUpdate(dt)
         finishFreeze = true
         M._finishFreezeUntil = os.clock() + 20
         setVehicleFreeze(true)
-        playEventSound("finish")
+        M._audio.playEventSound("finish")
         showMsg(L("ФИНИШ!", "FINISH!"), 5)
         if M._raceFormatKey ~= "duel" then pushRaceResult(true) end
         pushRaceCountdown(nil, false)
@@ -9636,7 +9639,7 @@ function M.useBoost()
             dir.x * impulse, dir.y * impulse, dir.z * 1.5)
     end)
     M._resetCrashSampler()
-    playEventSound("powerup")
+    M._audio.playEventSound("powerup")
     showToast(L("БУСТ!", "BOOST!"), L("БУСТ! Осталось ", "BOOST! Charges left: ") .. tostring(M._boostCharges), "success", 2.5)
     M._emitBoost()
     return true
@@ -10018,11 +10021,11 @@ M.ke_map_vote_vote = ke_map_vote_vote
 -- External velocity changes (boost/nitro, ramp, jump, repair, swap, teleport)
 -- must not be mistaken for a hard crash by the telemetry sampler.
 M._resetCrashSampler = function(cooldown)
-    prevSampleVel = nil
-    prevSampleSpeed = 0
-    crashSampleTimer = 0
+    M._rt.prevSampleVel = nil
+    M._rt.prevSampleSpeed = 0
+    M._rt.crashSampleTimer = 0
     local cd = tonumber(cooldown) or 1.5
-    if cd > (crashCooldown or 0) then crashCooldown = cd end
+    if cd > (M._rt.crashCooldown or 0) then M._rt.crashCooldown = cd end
 end
 
 -- Shared cleanup after a server-driven repair/recovery teleport. Without it
@@ -10035,8 +10038,8 @@ M._resetAfterTeleport = function(protectSec)
     M._routeIdx = 2
     pendingTeleport = nil
     updateTimer = 0
-    lastVel = nil
-    hitCooldown = 0
+    M._rt.lastVel = nil
+    M._rt.hitCooldown = 0
     M._resetCrashSampler(5.0)
     lastDistancePos = nil
     if M._clearOffRoute then M._clearOffRoute() end
@@ -10146,11 +10149,11 @@ function M.ke_repair_checkpoint()
                 end
                 M._resetAfterTeleport(5)
             end
-            playEventSound("penalty")
+            M._audio.playEventSound("penalty")
             showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на старт (" .. M._repairStartChances .. "/2).", "Back to the start (" .. M._repairStartChances .. "/2)."), "warning", 4)
             return
         end
-        playEventSound("penalty")
+        M._audio.playEventSound("penalty")
         showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Шансы на старт закончились — дисквалификация.", "No start chances left — disqualified."), "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_repair_no_checkpoint", "") end
         return
@@ -10184,7 +10187,7 @@ function M.ke_repair_checkpoint()
         end
         M._resetAfterTeleport(5)
     end
-    playEventSound("penalty")
+    M._audio.playEventSound("penalty")
     showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на последний чекпоинт.", "Back to the last checkpoint."), "warning", 4)
 end
 
@@ -10393,7 +10396,7 @@ M._performRecover = function()
         end
     end)
     M._resetAfterTeleport(3)
-    playEventSound("prepare")
+    M._audio.playEventSound("prepare")
     showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERED"), L("Машина возвращена на маршрут.", "Car returned to the route."), "info", 3)
     return true
 end
@@ -10566,7 +10569,7 @@ function M.onClientEndMission()
         if M._emitRaceProposal then M._emitRaceProposal(false) end
         if M._emitMapVote then M._emitMapVote(false) end
         if M.hideAbilities then M.hideAbilities() end
-        stopRaceMusic()
+        M._audio.stopRaceMusic()
         if M._stopMysterySound then M._stopMysterySound() end
         -- Next mission asks the server for its own time of day.
         local st = M._timeState
@@ -10943,8 +10946,8 @@ function M.onExtensionLoaded()
     if M._loaded then return end
     M._loaded = true
     print("[KunetskaEvents] Client extension loaded")
-    loadRaceMusicVolume()
-    getRaceMusicFiles(true)
+    M._audio.loadRaceMusicVolume()
+    M._audio.getRaceMusicFiles(true)
     if AddEventHandler then
         addSafeHandler("ke_modules", M.ke_modules)
         addSafeHandler("ke_prepare", onPrepare)
@@ -10970,8 +10973,8 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_duel_players", M.ke_duel_players)
         addSafeHandler("ke_duel_invite", M.ke_duel_invite)
         addSafeHandler("ke_duel_status", M.ke_duel_status)
-        addSafeHandler("ke_music_seed", onMusicSeed)
-        addSafeHandler("ke_night_track", onNightTrack)
+        addSafeHandler("ke_music_seed", M._audio.onMusicSeed)
+        addSafeHandler("ke_night_track", M._audio.onNightTrack)
         addSafeHandler("ke_dynasty_track", M.onDynastyTrack)
         addSafeHandler("ke_repair_checkpoint", M.ke_repair_checkpoint)
         addSafeHandler("ke_recover_ok", M.ke_recover_ok)
@@ -11026,8 +11029,8 @@ M.ke_swap_car = onSwapCar
 M.ke_powerup_granted = onPowerupGranted
 M.ke_powerup_taken = onPowerupTaken
 M.ke_powerup_denied = onPowerupDenied
-M.ke_music_seed = onMusicSeed
-M.ke_night_track = onNightTrack
+M.ke_music_seed = M._audio.onMusicSeed
+M.ke_night_track = M._audio.onNightTrack
 M.ke_dynasty_track = M.onDynastyTrack
 M.ke_race_proposal = M.onRaceProposal
 M.ke_proposal_configs = M.onProposalConfigs
@@ -11049,7 +11052,7 @@ function M.onExtensionUnloaded()
     M._handlers = nil
     M._loaded = false
     pcall(function() clearMarkers() end)
-    pcall(stopRaceMusic)
+    pcall(M._audio.stopRaceMusic)
 end
 
 return M

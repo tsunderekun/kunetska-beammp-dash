@@ -61,8 +61,8 @@ class NightDynastyStaticTests(unittest.TestCase):
         self.server = SERVER.read_text(encoding='utf-8')
 
     def test_race_pools_restored(self):
-        hardcore = _table_items(self.client, 'local HARDCORE_PICKUPS')
-        buffs = _table_items(self.client, 'local BUFF_TYPES')
+        hardcore = _table_items(self.client, 'M._const.HARDCORE_PICKUPS')
+        buffs = _table_items(self.client, 'M._const.BUFF_TYPES')
         self.assertIn('night', hardcore)
         self.assertNotIn('dynasty', hardcore)
         self.assertIn('dynasty', buffs)
@@ -85,7 +85,7 @@ class NightDynastyStaticTests(unittest.TestCase):
         self.assertIn('startNightEvent(math.random(20, 30))', self.server)
         self.assertIn('elseif kind == "dynasty" then', self.server)
         self.assertIn('startEveningEvent(22)', self.server)
-        self.assertIn('if not pending or not currentClockTime() then return false end',
+        self.assertIn('if not pending or not KE.currentClockTime() then return false end',
                       self.server)
 
     def test_docs_no_longer_say_spheres_do_not_spawn_in_races(self):

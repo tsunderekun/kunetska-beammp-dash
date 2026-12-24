@@ -84,7 +84,7 @@ class ClientFixesTests(unittest.TestCase):
         # Refuel pictogram and positive target-fire duration.
         self.assertIn('refuel = "canister"', source)
         self.assertIn('canister = {', source)
-        self.assertIn('if not durSec or durSec <= 0 then durSec = FIRE_DURATION end', source)
+        self.assertIn('if not durSec or durSec <= 0 then durSec = M._const.FIRE_DURATION end', source)
         self.assertNotIn('durSec < 2', source)
         # Target sabotage does not echo the server's own chat announcement.
         self.assertIn('if TriggerServerEvent and not noReport then', source)
