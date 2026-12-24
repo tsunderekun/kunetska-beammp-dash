@@ -6751,10 +6751,11 @@ local function doTeleportToGrid(tp)
     return true
 end
 
--- Temporary pass-through windows: 5 s at GO and 5 s after recovery or a
+-- Temporary pass-through windows: 12 s at GO and 12 s after recovery or a
 -- checkpoint return. Ghosting is local (each client ghosts the same objects)
 -- and the server mirrors the windows for contact checks. All state lives on M
 -- to stay within the LuaJIT top-level local limit.
+M._ghostSeconds = 12
 M._ghostAllUntil = 0
 M._ghostOwnUntil = 0
 M._ghostTargets = {}
@@ -6863,14 +6864,14 @@ M._syncGhost = function()
 end
 
 M._ghostOwn = function(sec)
-    local untilAt = os.clock() + (tonumber(sec) or 5)
+    local untilAt = os.clock() + (tonumber(sec) or M._ghostSeconds or 12)
     if untilAt > (M._ghostOwnUntil or 0) then M._ghostOwnUntil = untilAt end
     M._ghostTick = 0
     M._syncGhost()
 end
 
 M._ghostAll = function(sec)
-    local untilAt = os.clock() + (tonumber(sec) or 5)
+    local untilAt = os.clock() + (tonumber(sec) or M._ghostSeconds or 12)
     if untilAt > (M._ghostAllUntil or 0) then M._ghostAllUntil = untilAt end
     M._ghostTick = 0
     M._syncGhost()
@@ -6921,7 +6922,7 @@ function M.ke_ghost(raw)
     local pid = tonumber(pidStr)
     if not pid then return end
     local dur = tonumber(durStr)
-    if not dur or dur <= 0 then dur = 5 end
+    if not dur or dur <= 0 then dur = M._ghostSeconds or 12 end
     if dur > 30 then dur = 30 end
     M._ghostTargets = M._ghostTargets or {}
     local untilAt = os.clock() + dur
@@ -6938,7 +6939,7 @@ local function checkPlayerCollision(veh, dt)
         M._rt.hitCooldown = M._rt.hitCooldown - dt
         return
     end
-    if M._race.raceGoTime < 5.0 then return end
+    if M._race.raceGoTime < 12.0 then return end
     local ghostNow = os.clock()
     if ghostNow < (M._ghostAllUntil or 0) or ghostNow < (M._ghostOwnUntil or 0) then return end
     if M._ghostApplied and M._ghostApplied[veh:getID()] then return end
@@ -8654,7 +8655,7 @@ local function onCountdown(val)
         M._audio.playEventSound("go")
         M._race.raceActive = true
         M._race.raceGoTime = 0
-        if M._ghostAll then M._ghostAll(5) end
+        if M._ghostAll then M._ghostAll(M._ghostSeconds or 12) end
         if M.requestAbilities then M.requestAbilities() end
         -- Roulette HUD has done its job once the race is live.
         M._rouletteHud = nil
@@ -10689,7 +10690,7 @@ M._resetAfterTeleport = function(protectSec)
     M._rt.lastDistancePos = nil
     if M._clearOffRoute then M._clearOffRoute() end
     M._recoverUntil = os.clock() + (tonumber(protectSec) or 4)
-    if M._ghostOwn then M._ghostOwn(5) end
+    if M._ghostOwn then M._ghostOwn(M._ghostSeconds or 12) end
 end
 
 -- Forward route tangent at (or nearest to) a point. `hintDist` selects the

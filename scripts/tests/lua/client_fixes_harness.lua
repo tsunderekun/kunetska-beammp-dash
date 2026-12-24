@@ -358,7 +358,7 @@ local colPrepOk = prepareRace()
 M.ke_countdown("GO")
 vehicle = makeVehicle(0, 0, 0, 0, 20, 0)
 objects = { makeVehicle(0, 0, 0, 0, -10, 0, 7777) }
-tick(5.0)
+tick(12.5)
 tick(0.2)
 local hitData = lastSentData("ke_player_hit")
 report("player_hit_reports_relative_speed",

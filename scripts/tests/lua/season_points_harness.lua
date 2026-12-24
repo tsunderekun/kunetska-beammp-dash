@@ -306,7 +306,7 @@ report("dnf_dq_score_zero",
 setup({ race_format = "derby" }, { 0, 1 })
 start_race_cmd("/race")
 local derbyStarted = to_racing()
-advance(10)
+advance(13)
 vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 10, y = 0, z = 0 } }
 vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
 ke_onPlayerHit(0, "0|1")

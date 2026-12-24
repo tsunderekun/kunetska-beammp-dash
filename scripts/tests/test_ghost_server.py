@@ -64,12 +64,20 @@ class GhostServerTests(unittest.TestCase):
             os.chdir(previous)
             shutil.rmtree(cls.temp, ignore_errors=True)
 
-    def test_go_ghost_ignores_contact_for_5s(self):
-        self.assertIn('PASS go_ghost_ignores_contact_for_5s', self.text)
+    def test_server_uses_12s_ghost_constant(self):
+        source = (PLUGIN / 'main.lua').read_text(encoding='utf-8')
+        self.assertIn('KE.const.GHOST_SECONDS = 12', source)
+        self.assertNotIn('ghost_until = state.race_start_time + 5', source)
+        self.assertNotIn('ghost_until or 0, os.time() + 5', source)
+        self.assertNotIn('ghost_until or 0, now + 5', source)
+        self.assertNotIn('"ke_ghost", tostring(playerID) .. "|5"', source)
 
-    def test_recover_broadcasts_ke_ghost_pid_5(self):
-        self.assertIn('PASS recover_broadcasts_ke_ghost_pid_5', self.text)
-        self.assertIn('PASS recover_ghost_ignores_attack_and_target_5s', self.text)
+    def test_go_ghost_ignores_contact_for_12s(self):
+        self.assertIn('PASS go_ghost_ignores_contact_for_12s', self.text)
+
+    def test_recover_broadcasts_ke_ghost_pid_12(self):
+        self.assertIn('PASS recover_broadcasts_ke_ghost_pid_12', self.text)
+        self.assertIn('PASS recover_ghost_ignores_attack_and_target_12s', self.text)
 
     def test_checkpoint_repair_ghost_windows(self):
         self.assertIn('PASS checkpoint_edit_broadcasts_ke_ghost_and_ignores_hit', self.text)

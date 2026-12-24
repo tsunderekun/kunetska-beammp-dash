@@ -130,6 +130,8 @@ KE.const.FINISH_TIMEOUT_MIN = 30
 KE.const.FINISH_TIMEOUT_MAX = 120
 -- A finish faster than this is a misplaced finish point, not a race.
 KE.const.MIN_FINISH_SECONDS = 5
+-- Temporary pass-through window after GO, recovery and checkpoint return.
+KE.const.GHOST_SECONDS = 12
 
 -- heat_final: a qualifying heat followed by a final for the fastest half.
 -- The final field is capped so the break does not turn into a second full race.
@@ -7679,11 +7681,12 @@ function ke_onRecoverReq(playerID, data)
     -- as a route cut or an impossibly fast sector, but keep reset accounting
     -- independent so a real reset after recovery is still counted.
     p.ignore_route_until = math.max(p.ignore_route_until or 0, os.time() + 6)
-    -- 5 s of temporary ghosting after the recovery teleport: the client ghosts
-    -- its own car and every other client ghosts the recovered player's cars.
-    p.ghost_until = math.max(p.ghost_until or 0, os.time() + 5)
+    -- Temporary ghosting after the recovery teleport: the client ghosts its
+    -- own car and every other client ghosts the recovered player's cars.
+    local ghostSec = KE.const.GHOST_SECONDS
+    p.ghost_until = math.max(p.ghost_until or 0, os.time() + ghostSec)
     KE.writeStateJson()
-    MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|5")
+    MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|" .. tostring(ghostSec))
     MP.TriggerClientEvent(playerID, "ke_recover_ok", string.format("%d", p.recoveries))
 end
 
@@ -8863,8 +8866,9 @@ function ke_onVehicleEdited(playerID, vehID, data)
         -- The client teleport back to the checkpoint must not read as a route
         -- jump or fast sector. This window is separate from reset accounting.
         p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 6)
-        p.ghost_until = math.max(p.ghost_until or 0, now + 5)
-        MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|5")
+        local ghostSec = KE.const.GHOST_SECONDS
+        p.ghost_until = math.max(p.ghost_until or 0, now + ghostSec)
+        MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|" .. tostring(ghostSec))
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s полез менять детали — возврат на последний чекпоинт!", "%s went for repairs — back to the last checkpoint!"), p.name))
         KE.writeStateJson()
@@ -8961,8 +8965,9 @@ function ke_onVehicleReset(playerID, vehID, data)
     elseif rmode == "checkpoint" then
         p.repair_checkpoint_pending_until = now + 3
         p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 6)
-        p.ghost_until = math.max(p.ghost_until or 0, now + 5)
-        MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|5")
+        local ghostSec = KE.const.GHOST_SECONDS
+        p.ghost_until = math.max(p.ghost_until or 0, now + ghostSec)
+        MP.TriggerClientEvent(-1, "ke_ghost", tostring(playerID) .. "|" .. tostring(ghostSec))
         MP.TriggerClientEvent(playerID, "ke_repair_checkpoint", "")
         broadcast(string.format(T("%s починился — возврат на последний чекпоинт!", "%s repaired — back to the last checkpoint!"), p.name))
         KE.writeStateJson()
@@ -9979,11 +9984,11 @@ function ke_onTick(playerID)
                         state.race_log_deferred = false
                         KE.io.logRaceStart()
                     end
-                    -- Temporary ghosting: the first 5 seconds after GO are
+                    -- Temporary ghosting: the first GHOST_SECONDS after GO are
                     -- pass-through for every participant (clients ghost local
                     -- vehicles, server ignores contact reports).
                     for _, p in pairs(state.participants) do
-                        p.ghost_until = state.race_start_time + 5
+                        p.ghost_until = state.race_start_time + KE.const.GHOST_SECONDS
                     end
                     MP.TriggerClientEvent(-1, "ke_countdown", "GO")
                     for pid in pairs(state.participants) do sendAbilityRoster(pid) end

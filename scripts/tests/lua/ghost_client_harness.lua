@@ -1,5 +1,5 @@
 -- Loads the real client extension with a mock BeamNG environment and checks
--- temporary ghosting: 5 s at GO, 5 s after recovery/checkpoint return,
+-- temporary ghosting: 12 s at GO, 12 s after recovery/checkpoint return,
 -- server ke_ghost targets, cleanup on stop/endMission/disq, and suppressed
 -- ke_player_hit reports while ghosted. Run from the repository root:
 --   dofile("scripts/tests/lua/ghost_client_harness.lua")
@@ -244,8 +244,9 @@ local function prepareRace(mode, repairMode)
   return ok, err
 end
 
--- 1. GO ghosts own and every local BeamNGVehicle for 5 seconds, including a
--- vehicle that appears mid-window; after 5 s all are unghosted.
+-- 1. GO ghosts own and every local BeamNGVehicle for 12 seconds, including a
+-- vehicle that appears mid-window; still active on the 11th second and
+-- unghosted after 12 s.
 local prepGoOk, prepGoErr = prepareRace("race", "allow")
 addRemote(200, 7, 5000, 5000, 0)
 addRemote(201, 8, 6000, 5000, 0)
@@ -260,27 +261,29 @@ end
 addRemote(202, 9, 7000, 5000, 0)
 tick(0.2)
 local lateGhost = ghostState[202] == true
-tick(4.7)
+tick(10.7)
+local stillAt11 = ghostState[100] == true and ghostState[202] == true
+tick(0.1)
 local stillGhost = ghostState[100] == true and ghostState[202] == true
-tick(0.2)
+tick(1.2)
 local expired = ghostState[100] == false and ghostState[200] == false
   and ghostState[201] == false and ghostState[202] == false
 report("go_ghosts_own_and_local_vehicles",
-  prepGoOk and goOwn and goRemotes and goCode and lateGhost and stillGhost,
+  prepGoOk and goOwn and goRemotes and goCode and lateGhost and stillAt11 and stillGhost,
   "prep=" .. tostring(prepGoOk) .. "/" .. tostring(prepGoErr)
     .. " own=" .. tostring(ghostState[100]) .. " r200=" .. tostring(ghostState[200])
     .. " r201=" .. tostring(ghostState[201]) .. " late=" .. tostring(ghostState[202])
-    .. " code=" .. tostring(goCode))
-report("go_ghost_expires_after_5s", expired,
+    .. " at11=" .. tostring(stillAt11) .. " code=" .. tostring(goCode))
+report("go_ghost_expires_after_12s", expired,
   "own=" .. tostring(ghostState[100]) .. " r200=" .. tostring(ghostState[200])
     .. " r201=" .. tostring(ghostState[201]) .. " r202=" .. tostring(ghostState[202]))
 M.ke_stop("")
 
--- 2. Recovery ghosts the own car for 5 seconds and blocks ke_player_hit while
--- the ghost window is active; after expiry contact is reported again.
+-- 2. Recovery ghosts the own car for 12 seconds and blocks ke_player_hit
+-- while the ghost window is active; after expiry contact is reported again.
 local prepRecOk, prepRecErr = prepareRace("race", "allow")
 M.ke_countdown("GO")
-tick(5.1)
+tick(12.5)
 resetGhostLog()
 sent = {}
 M.ke_recover_ok("")
@@ -292,14 +295,14 @@ addRemote(200, 7, 0, 0, 0, 0, -10, 0)
 tick(0.2)
 tick(0.2)
 local hitDuringGhost = countSent("ke_player_hit")
-tick(1.4)
+tick(7.5)
 local recStillGhost = ghostState[100] == true
-tick(0.3)
+tick(1.2)
 local recExpired = ghostState[100] == false
 tick(0.2)
 tick(0.2)
 local hitAfterGhost = countSent("ke_player_hit")
-report("recover_ghosts_own_for_5s",
+report("recover_ghosts_own_for_12s",
   prepRecOk and recGhost and recOnlyOwn and recStillGhost and recExpired,
   "prep=" .. tostring(prepRecOk) .. "/" .. tostring(prepRecErr)
     .. " ghost=" .. tostring(recGhost) .. " still=" .. tostring(recStillGhost)
@@ -310,20 +313,20 @@ report("recover_ghost_suppresses_hit_until_expiry",
     .. " data=" .. tostring(lastSentData("ke_player_hit")))
 M.ke_stop("")
 
--- 3. Checkpoint repair also ghosts the own car for 5 seconds.
+-- 3. Checkpoint repair also ghosts the own car for 12 seconds.
 local prepRepOk, prepRepErr = prepareRace("race", "checkpoint")
 M.ke_countdown("GO")
-tick(5.1)
+tick(12.5)
 resetGhostLog()
 lastSafeTeleport = nil
 M.ke_repair_checkpoint()
 local repGhost = ghostState[100] == true and lastSafeTeleport ~= nil
 local repOwnOnly = ghostState[200] == nil
-tick(4.8)
+tick(11.0)
 local repStill = ghostState[100] == true
-tick(0.3)
+tick(1.2)
 local repExpired = ghostState[100] == false
-report("repair_checkpoint_ghosts_own_for_5s",
+report("repair_checkpoint_ghosts_own_for_12s",
   prepRepOk and repGhost and repOwnOnly and repStill and repExpired,
   "prep=" .. tostring(prepRepOk) .. "/" .. tostring(prepRepErr)
     .. " tp=" .. tostring(lastSafeTeleport ~= nil)
@@ -331,30 +334,72 @@ report("repair_checkpoint_ghosts_own_for_5s",
     .. " expired=" .. tostring(repExpired))
 M.ke_stop("")
 
--- 4. Server ke_ghost targets vehicles of the given player pid for 5 seconds
--- (including vehicles that appear during the window) and only those vehicles.
+-- 4. Server ke_ghost targets vehicles of the given player pid for the payload
+-- duration (12 s), including vehicles that appear during the window and only
+-- those vehicles.
 local prepKgOk = prepareRace("race", "allow")
 M.ke_countdown("GO")
-tick(5.1)
+tick(12.5)
 addRemote(200, 7, 5000, 5000, 0)
 addRemote(201, 8, 6000, 5000, 0)
 resetGhostLog()
-M.ke_ghost("7|5")
+M.ke_ghost("7|12")
 local kgTarget = ghostState[200] == true
 local kgOther = ghostState[201] ~= true and ghostState[100] ~= true
 addRemote(203, 7, 7000, 5000, 0)
 tick(0.2)
 local kgLate = ghostState[203] == true
-tick(4.7)
+tick(10.7)
 local kgStill = ghostState[200] == true and ghostState[203] == true
-tick(0.3)
+tick(0.1)
+local kgStill11 = ghostState[200] == true and ghostState[203] == true
+tick(1.2)
 local kgExpired = ghostState[200] == false and ghostState[203] == false
   and ghostState[201] ~= true
-report("ke_ghost_targets_pid_for_5s",
-  prepKgOk and kgTarget and kgOther and kgLate and kgStill and kgExpired,
+report("ke_ghost_targets_pid_for_12s",
+  prepKgOk and kgTarget and kgOther and kgLate and kgStill and kgStill11 and kgExpired,
   "target=" .. tostring(ghostState[200]) .. " other=" .. tostring(ghostState[201])
     .. " own=" .. tostring(ghostState[100]) .. " late=" .. tostring(ghostState[203])
+    .. " at11=" .. tostring(kgStill11)
     .. " expired=" .. tostring(ghostState[203]))
+M.ke_stop("")
+
+-- 4b. ke_ghost takes the duration from the payload, not a hardcoded 12.
+local prepKgDurOk = prepareRace("race", "allow")
+M.ke_countdown("GO")
+tick(12.5)
+addRemote(200, 7, 5000, 5000, 0)
+resetGhostLog()
+M.ke_ghost("7|3")
+local kgDurStart = ghostState[200] == true
+tick(2.8)
+local kgDurStill = ghostState[200] == true
+tick(0.4)
+local kgDurExpired = ghostState[200] == false
+report("ke_ghost_uses_payload_duration",
+  prepKgDurOk and kgDurStart and kgDurStill and kgDurExpired,
+  "start=" .. tostring(kgDurStart) .. " still=" .. tostring(kgDurStill)
+    .. " expired=" .. tostring(kgDurExpired))
+M.ke_stop("")
+
+-- 4c. ke_ghost without a duration falls back to 12 seconds.
+local prepKgFallbackOk = prepareRace("race", "allow")
+M.ke_countdown("GO")
+tick(12.5)
+addRemote(200, 7, 5000, 5000, 0)
+resetGhostLog()
+M.ke_ghost("7")
+local kgFbStart = ghostState[200] == true
+tick(10.9)
+local kgFbStill = ghostState[200] == true
+tick(0.1)
+local kgFbStill11 = ghostState[200] == true
+tick(1.2)
+local kgFbExpired = ghostState[200] == false
+report("ke_ghost_fallback_12s",
+  prepKgFallbackOk and kgFbStart and kgFbStill and kgFbStill11 and kgFbExpired,
+  "start=" .. tostring(kgFbStart) .. " still=" .. tostring(kgFbStill)
+    .. " at11=" .. tostring(kgFbStill11) .. " expired=" .. tostring(kgFbExpired))
 M.ke_stop("")
 
 -- 5. ke_stop, ke_disq, onClientEndMission and a new prepare clear ghost state
@@ -391,10 +436,10 @@ report("stop_disq_endmission_prepare_clear_ghost",
     tostring(endPrep), tostring(endCleared), tostring(newPrep), tostring(newPrepCleared)))
 
 -- 6. Derby collision reporting is suppressed while the player is ghosted and
--- resumes after the 5 second window expires.
+-- resumes after the 12 second window expires.
 local prepDerbyOk, prepDerbyErr = prepareRace("derby", "allow")
 M.ke_countdown("GO")
-tick(5.1)
+tick(12.5)
 M.ke_repair_checkpoint()
 local derbyGhost = ghostState[100] == true
 sent = {}
@@ -403,15 +448,17 @@ addRemote(200, 7, 1, 0, 0, 0, 0, 0)
 tick(0.2)
 tick(0.2)
 local derbyDuring = countSent("ke_player_hit")
-tick(4.8)
+tick(11.0)
+local derbyStill = ghostState[100] == true
+tick(0.9)
 tick(0.2)
 tick(0.2)
 local derbyAfter = countSent("ke_player_hit")
 report("derby_ghost_suppresses_hit_until_expiry",
-  prepDerbyOk and derbyGhost and derbyDuring == 0 and derbyAfter >= 1,
+  prepDerbyOk and derbyGhost and derbyStill and derbyDuring == 0 and derbyAfter >= 1,
   "prep=" .. tostring(prepDerbyOk) .. "/" .. tostring(prepDerbyErr)
-    .. " ghost=" .. tostring(derbyGhost) .. " during=" .. tostring(derbyDuring)
-    .. " after=" .. tostring(derbyAfter))
+    .. " ghost=" .. tostring(derbyGhost) .. " at11=" .. tostring(derbyStill)
+    .. " during=" .. tostring(derbyDuring) .. " after=" .. tostring(derbyAfter))
 M.ke_stop("")
 
 _G.results_text = table.concat(results, "\n")

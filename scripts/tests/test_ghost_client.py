@@ -34,19 +34,21 @@ class GhostClientTests(unittest.TestCase):
         finally:
             os.chdir(previous)
 
-    def test_go_ghosts_own_and_local_vehicles_for_5s(self):
-        for name in ('go_ghosts_own_and_local_vehicles', 'go_ghost_expires_after_5s'):
+    def test_go_ghosts_own_and_local_vehicles_for_12s(self):
+        for name in ('go_ghosts_own_and_local_vehicles', 'go_ghost_expires_after_12s'):
             self.assertIn('PASS ' + name, self.text)
 
-    def test_recover_and_repair_checkpoint_ghost_own_5s(self):
+    def test_recover_and_repair_checkpoint_ghost_own_12s(self):
         for name in (
-            'recover_ghosts_own_for_5s',
-            'repair_checkpoint_ghosts_own_for_5s',
+            'recover_ghosts_own_for_12s',
+            'repair_checkpoint_ghosts_own_for_12s',
         ):
             self.assertIn('PASS ' + name, self.text)
 
     def test_server_ghost_event_targets_pid(self):
-        self.assertIn('PASS ke_ghost_targets_pid_for_5s', self.text)
+        self.assertIn('PASS ke_ghost_targets_pid_for_12s', self.text)
+        self.assertIn('PASS ke_ghost_uses_payload_duration', self.text)
+        self.assertIn('PASS ke_ghost_fallback_12s', self.text)
 
     def test_cleanup_on_stop_disq_endmission_prepare(self):
         self.assertIn('PASS stop_disq_endmission_prepare_clear_ghost', self.text)
@@ -65,6 +67,9 @@ class GhostClientTests(unittest.TestCase):
         self.assertIn('"obj:setGhostEnabled(false)"', source)
         self.assertIn('addSafeHandler("ke_ghost", M.ke_ghost)', source)
         self.assertIn('function M.ke_ghost(raw)', source)
+        self.assertIn('M._ghostSeconds = 12', source)
+        self.assertNotIn('M._ghostAll(5)', source)
+        self.assertNotIn('M._ghostOwn(5)', source)
         lines = source.splitlines()
         self.assertLessEqual(sum(1 for line in lines if line.startswith('local ')), 200)
 

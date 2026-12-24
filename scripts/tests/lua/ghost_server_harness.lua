@@ -1,6 +1,6 @@
 -- Loads the real server plugin with a mock BeamMP API and exercises temporary
--- ghosting: 5 s at GO, 5 s after recovery/checkpoint return, ke_ghost broadcast
--- and contact ignoring for ghosted attackers and targets. Run from a temporary
+-- ghosting: 12 s at GO, 12 s after recovery/checkpoint return, ke_ghost
+-- broadcast and contact ignoring for ghosted attackers and targets. Run from a temporary
 -- directory with Resources/Server/KunetskaEvents/{main.lua,admins.txt,...} and
 -- a writable runtime/ directory. No game client is involved.
 local fake_now = 1000000
@@ -215,8 +215,8 @@ end
 
 write_pool("covet|Ibishu Covet|base_a\n")
 
--- 1. Start ghosting: a race collision report right after GO is ignored; after
--- the 5 s window it is penalized again.
+-- 1. Start ghosting: a race collision report is ignored through the 11th
+-- second after GO; after the 12 s window it is penalized again.
 setup("sprint", false, { 0, 1 },
   "collision_mode=penalty\ncollision_both=1\n")
 ke_onChatMessage(0, players[0] or "Player0", "/race")
@@ -225,22 +225,31 @@ advance(1)
 close_fast_vehicles()
 reset_logs()
 ke_onPlayerHit(0, "50|1")
-local startIgnored = event_count("ke_penalty", 0) == 0
+local startIgnored1 = event_count("ke_penalty", 0) == 0
   and (part_num(0, "penalty_sec") or 0) == 0
   and incident_count("contact") == 0
-advance(5)
+advance(10)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local startIgnored11 = event_count("ke_penalty", 0) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+  and incident_count("contact") == 0
+local startIgnored = startIgnored1 and startIgnored11
+advance(2)
 reset_logs()
 ke_onPlayerHit(0, "50|1")
 local startAfter = event_count("ke_penalty", 0) == 1
   and part_num(0, "penalty_sec") == 10
-report("go_ghost_ignores_contact_for_5s",
+report("go_ghost_ignores_contact_for_12s",
   startRaceOk and startIgnored and startAfter,
   "race=" .. tostring(startRaceOk) .. " ignored=" .. tostring(startIgnored)
+    .. " at11=" .. tostring(startIgnored11)
     .. " after=" .. tostring(startAfter) .. " pen=" .. tostring(part_num(0, "penalty_sec")))
 stop_race()
 
--- 2. Recovery sets ghost_until, broadcasts ke_ghost pid|5 to everyone, and
--- ignores both the ghost's reports and reports against the ghost for 5 s.
+-- 2. Recovery sets ghost_until = now + 12, broadcasts ke_ghost pid|12 to
+-- everyone, and ignores both the ghost's reports and reports against the
+-- ghost through the 11th second; after 12 s contact is accepted again.
 setup("sprint", false, { 0, 1 },
   "collision_mode=penalty\ncollision_both=1\n")
 ke_onChatMessage(0, players[0] or "Player0", "/race")
@@ -249,7 +258,7 @@ advance(10)
 close_fast_vehicles()
 reset_logs()
 ke_onRecoverReq(0, "")
-local recBroadcast = event_count("ke_ghost", -1, "0|5") == 1
+local recBroadcast = event_count("ke_ghost", -1, "0|12") == 1
   and event_count("ke_recover_ok", 0) == 1
   and part_num(0, "recoveries") == 1
 local recGhostData = event_data("ke_ghost", -1)
@@ -257,30 +266,42 @@ advance(1)
 reset_logs()
 ke_onPlayerHit(0, "50|1")
 ke_onPlayerHit(1, "50|0")
-local recIgnored = event_count("ke_penalty", 0) == 0
+local recIgnored1 = event_count("ke_penalty", 0) == 0
   and event_count("ke_penalty", 1) == 0
   and (part_num(0, "penalty_sec") or 0) == 0
   and (part_num(1, "penalty_sec") or 0) == 0
   and incident_count("contact") == 0
-advance(5)
+advance(10)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+ke_onPlayerHit(1, "50|0")
+local recIgnored11 = event_count("ke_penalty", 0) == 0
+  and event_count("ke_penalty", 1) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+  and (part_num(1, "penalty_sec") or 0) == 0
+  and incident_count("contact") == 0
+local recIgnored = recIgnored1 and recIgnored11
+advance(2)
 reset_logs()
 ke_onPlayerHit(1, "50|0")
 local recAfter = event_count("ke_penalty", 1) == 1
   and part_num(1, "penalty_sec") == 10
   and (part_num(0, "penalty_sec") or 0) == 0
-report("recover_broadcasts_ke_ghost_pid_5",
-  recRaceOk and recBroadcast and recGhostData == "0|5",
+report("recover_broadcasts_ke_ghost_pid_12",
+  recRaceOk and recBroadcast and recGhostData == "0|12",
   "race=" .. tostring(recRaceOk) .. " broadcast=" .. tostring(recBroadcast)
     .. " data=" .. tostring(recGhostData))
-report("recover_ghost_ignores_attack_and_target_5s",
+report("recover_ghost_ignores_attack_and_target_12s",
   recBroadcast and recIgnored and recAfter,
-  "ignored=" .. tostring(recIgnored) .. " after=" .. tostring(recAfter)
+  "ignored=" .. tostring(recIgnored) .. " at11=" .. tostring(recIgnored11)
+    .. " after=" .. tostring(recAfter)
     .. " pen0=" .. tostring(part_num(0, "penalty_sec"))
     .. " pen1=" .. tostring(part_num(1, "penalty_sec")))
 stop_race()
 
--- 3. Checkpoint repair (edited and reset callbacks) broadcasts ke_ghost 0|5
--- and protects the returning player for 5 seconds.
+-- 3. Checkpoint repair (edited and reset callbacks) broadcasts ke_ghost 0|12
+-- and protects the returning player through the 11th second; after 12 s the
+-- contact is penalized again.
 setup("sprint", true, { 0, 1 },
   "repair_mode=checkpoint\ncollision_mode=penalty\ncollision_both=1\n")
 ke_onChatMessage(0, players[0] or "Player0", "/race")
@@ -290,13 +311,19 @@ close_fast_vehicles()
 reset_logs()
 ke_onVehicleEdited(0, "0-0", "")
 local editSent = event_count("ke_repair_checkpoint", 0) == 1
-  and event_count("ke_ghost", -1, "0|5") == 1
+  and event_count("ke_ghost", -1, "0|12") == 1
 advance(1)
 reset_logs()
 ke_onPlayerHit(0, "50|1")
-local editIgnored = event_count("ke_penalty", 0) == 0
+local editIgnored1 = event_count("ke_penalty", 0) == 0
   and (part_num(0, "penalty_sec") or 0) == 0
-advance(5)
+advance(10)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local editIgnored11 = event_count("ke_penalty", 0) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+local editIgnored = editIgnored1 and editIgnored11
+advance(2)
 reset_logs()
 ke_onPlayerHit(0, "50|1")
 local editAfter = event_count("ke_penalty", 0) == 1
@@ -304,7 +331,8 @@ local editAfter = event_count("ke_penalty", 0) == 1
 report("checkpoint_edit_broadcasts_ke_ghost_and_ignores_hit",
   editRaceOk and editSent and editIgnored and editAfter,
   "race=" .. tostring(editRaceOk) .. " sent=" .. tostring(editSent)
-    .. " ignored=" .. tostring(editIgnored) .. " after=" .. tostring(editAfter))
+    .. " ignored=" .. tostring(editIgnored) .. " at11=" .. tostring(editIgnored11)
+    .. " after=" .. tostring(editAfter))
 stop_race()
 
 setup("sprint", true, { 0, 1 }, "repair_mode=checkpoint\n")
@@ -315,14 +343,14 @@ reset_logs()
 ke_onVehicleReset(0, "0-0", "")
 report("checkpoint_reset_broadcasts_ke_ghost",
   resetRaceOk and event_count("ke_repair_checkpoint", 0) == 1
-    and event_count("ke_ghost", -1, "0|5") == 1,
+    and event_count("ke_ghost", -1, "0|12") == 1,
   "race=" .. tostring(resetRaceOk)
     .. " repair=" .. tostring(event_count("ke_repair_checkpoint", 0))
-    .. " ghost=" .. tostring(event_count("ke_ghost", -1, "0|5")))
+    .. " ghost=" .. tostring(event_count("ke_ghost", -1, "0|12")))
 stop_race()
 
 -- 4. Derby: a ghosted player neither scores ram points nor can be rammed for
--- points during the 5 s recovery window; after expiry the hit scores.
+-- points during the 12 s recovery window; after expiry the hit scores.
 setup("derby", false, { 0, 1 }, "repair_mode=disq\n")
 ke_onChatMessage(0, players[0] or "Player0", "/race")
 local derbyOk = to_racing(40)
@@ -331,7 +359,7 @@ vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
 vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 15, y = 0, z = 0 } }
 reset_logs()
 ke_onRecoverReq(0, "")
-local derbyGhostSent = event_count("ke_ghost", -1, "0|5") == 1
+local derbyGhostSent = event_count("ke_ghost", -1, "0|12") == 1
 advance(1)
 reset_logs()
 ke_onPlayerHit(0, "0|1")
@@ -340,16 +368,25 @@ local derbyAttackerIgnored = not chat_has("очков") and incident_count("cont
 ke_onPlayerHit(1, "0|0")
 local derbyTargetIgnored = not chat_has("очков") and incident_count("contact") == 0
   and (part_num(1, "damage_points") or 0) == 0
-advance(5)
+advance(10)
+reset_logs()
+ke_onPlayerHit(0, "0|1")
+ke_onPlayerHit(1, "0|0")
+local derbyStillIgnored = not chat_has("очков") and incident_count("contact") == 0
+  and (part_num(0, "damage_points") or 0) == 0
+  and (part_num(1, "damage_points") or 0) == 0
+advance(2)
 reset_logs()
 ke_onPlayerHit(1, "0|0")
 local derbyAfter = chat_has("очков") and part_num(1, "damage_points") == 21
   and incident_count("contact") == 1
 report("derby_ghost_ignores_attacker_and_target",
-  derbyOk and derbyGhostSent and derbyAttackerIgnored and derbyTargetIgnored and derbyAfter,
+  derbyOk and derbyGhostSent and derbyAttackerIgnored and derbyTargetIgnored
+    and derbyStillIgnored and derbyAfter,
   "race=" .. tostring(derbyOk) .. " sent=" .. tostring(derbyGhostSent)
     .. " attacker=" .. tostring(derbyAttackerIgnored)
     .. " target=" .. tostring(derbyTargetIgnored)
+    .. " still=" .. tostring(derbyStillIgnored)
     .. " after=" .. tostring(derbyAfter)
     .. " dmg=" .. tostring(part_num(1, "damage_points")))
 stop_race()
