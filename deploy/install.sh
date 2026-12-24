@@ -43,6 +43,11 @@ if [ -f "$REPO_DIR/dashboard/vanilla_power_ps.json" ]; then
 else
   echo "[!] WARNING: dashboard/vanilla_power_ps.json is missing - the power filter will treat all vehicles as unknown."
 fi
+if [ -f "$REPO_DIR/dashboard/vanilla_stats.json" ]; then
+  cp "$REPO_DIR/dashboard/vanilla_stats.json" "$DASHBOARD_DIR/vanilla_stats.json"
+else
+  echo "[!] WARNING: dashboard/vanilla_stats.json is missing - car picker cards will show no specs/previews for stock configs."
+fi
 if [ -f "$REPO_DIR/dashboard/vanilla_transmission.json" ]; then
   cp "$REPO_DIR/dashboard/vanilla_transmission.json" "$DASHBOARD_DIR/vanilla_transmission.json"
 else

@@ -42,6 +42,7 @@ class VehiclePoolOverlayTests(unittest.TestCase):
         os.makedirs(self.disabled_dir)
         self.vanilla_power = {'pickup': {'stock_cfg': 250.0}}
         self.vanilla_transmission = {'pickup': {'stock_cfg': 'automatic'}}
+        self.vanilla_stats = {}
         patcher = mock.patch.multiple(
             dashboard,
             MODS_DIR=self.mods_dir,
@@ -60,7 +61,8 @@ class VehiclePoolOverlayTests(unittest.TestCase):
         self.addCleanup(cache_patcher.stop)
         for name, value in (
                 ('_load_vanilla_power_ps', self.vanilla_power),
-                ('_load_vanilla_transmission', self.vanilla_transmission)):
+                ('_load_vanilla_transmission', self.vanilla_transmission),
+                ('_load_vanilla_stats', self.vanilla_stats)):
             loader = mock.patch.object(dashboard, name, return_value=value)
             loader.start()
             self.addCleanup(loader.stop)
@@ -79,10 +81,13 @@ class VehiclePoolOverlayTests(unittest.TestCase):
         for line in lines:
             if not line.strip() or line.lstrip().startswith('#'):
                 continue
-            model, name, configs = line.split('|', 2)
+            parts = line.split('|')
+            self.assertEqual(12, len(parts), line)
+            model, name, configs = parts[0], parts[1], parts[2]
             entries[model] = {
                 'name': name,
                 'configs': [c for c in configs.split(',') if c],
+                'meta': parts[3:],
             }
         return entries, stats
 

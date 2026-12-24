@@ -1,4 +1,4 @@
-"""Server per-player car picker: mode, protocol, ready-check, fallbacks."""
+"""Server per-player car picker: mode, protocol v2, turns, window, fallbacks."""
 
 import importlib
 import os
@@ -67,6 +67,7 @@ class CarPickServerHarnessTests(unittest.TestCase):
     def test_mode_settings_and_commands(self):
         self._passes(
             'car_pick_event_registered',
+            'car_pick_constants',
             'default_random_mode_no_picker',
             'command_set_car_pick_player',
             'command_player_enables_picker',
@@ -77,9 +78,11 @@ class CarPickServerHarnessTests(unittest.TestCase):
             'settings_file_unknown_mode_is_random',
         )
 
-    def test_pool_filters_and_limit(self):
+    def test_pool_metadata_and_filters(self):
         self._passes(
             'pool_limit_40_dedupe_sanitize',
+            'metadata_and_legacy_parse',
+            'picker_autogrants_single_remaining',
             'winter_picker_only_winter_models',
             'winter_picker_prepare_configs',
             'single_choice_skips_picker',
@@ -89,12 +92,21 @@ class CarPickServerHarnessTests(unittest.TestCase):
             'rally_asphalt_prepare_config',
         )
 
+    def test_hp_window_and_turns(self):
+        self._passes(
+            'player_choice_invalid_ignored',
+            'window_first_choice_narrows_and_rejects',
+            'window_finishes_with_fixed_cards',
+            'unknown_hp_first_no_window',
+        )
+
     def test_player_picker_flow(self):
         self._passes(
             'player_start_shows_picker_to_participants',
             'player_picker_waits_before_deadline',
             'player_choice_invalid_ignored',
             'player_choice_accept_hides_chosen',
+            'player_choice_updates_remaining_show',
             'player_duplicate_choice_ignored',
             'player_partial_choice_waits',
             'player_all_chosen_starts_countdown',
@@ -105,7 +117,8 @@ class CarPickServerHarnessTests(unittest.TestCase):
     def test_timeout_and_ready_check(self):
         self._passes(
             'timeout_not_early',
-            'timeout_random_fallback_and_hide',
+            'timeout_turn_auto_grants_and_passes_turn',
+            'timeout_last_turn_finishes_with_cards',
             'timeout_prepare_26_fields',
             'ready_check_defers_picker',
             'ready_partial_still_no_picker',
@@ -118,6 +131,10 @@ class CarPickServerHarnessTests(unittest.TestCase):
 
     def test_disconnect_and_cancel(self):
         self._passes(
+            'disconnect_current_passes_turn_no_autopick',
+            'disconnect_current_finishes_remaining',
+            'disconnect_non_current_updates_show_keeps_deadline',
+            'disconnect_non_current_finishes_remaining',
             'disconnect_chosen_remaining_finishes_picker',
             'disconnect_all_cancels_picker',
             'stop_hides_picker',
@@ -145,6 +162,7 @@ class CarPickServerHarnessTests(unittest.TestCase):
             'ability_roster_uses_participant_model',
             'ability_use_uses_participant_model',
             'swap_car_updates_participant_car_and_recovery_prepare',
+            'random_helpers_no_regression',
         )
 
 

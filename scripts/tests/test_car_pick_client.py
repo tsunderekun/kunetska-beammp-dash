@@ -5,7 +5,7 @@ import os
 import unittest
 from pathlib import Path
 
-from scripts.hud_assets import HUD_DIR, hud_assets, read
+from scripts.hud_assets import HUD_DIR, check_node_syntax, hud_assets, read
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'car_pick_client_harness.lua'
@@ -15,8 +15,10 @@ MODSCRIPT = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'scripts' /
              'KunetskaEvents' / 'modScript.lua')
 
 CLIENT_PASSES = (
-    'car_pick_show_payload',
-    'car_pick_clamps_seconds_and_name',
+    'car_pick_v2_payload',
+    'car_pick_v2_acting_and_turn',
+    'car_pick_clamps_fields',
+    'car_pick_v1_fallback',
     'car_pick_invalid_and_empty_hides',
     'car_pick_wire_payloads',
     'car_pick_state_and_hide',
@@ -82,6 +84,15 @@ class CarPickClientStaticTests(unittest.TestCase):
             'M.ke_send_car = ke_send_car',
             'M._carPickTick()',
             'function M.ke_car_pick(raw)',
+            'show|2|<seq>|<seconds>|<acting>|<turnName>|<baseHp>|<windowPct>|<items>',
+            'model|name|config|hp|weight|drive|trans|top|accel|torque|induction|preview',
+            'M._carPickText = function(raw, maxLen, pathMode)',
+            'M._carPickNumber = function(raw, lo, hi)',
+            'preview = M._carPickText(f[12], 160, true)',
+            'if st.acting ~= true then return false end',
+            'acting = st.acting == true',
+            'turnName = tostring(st.turnName or "")',
+            'windowPct = tonumber(st.windowPct) or 0',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.client)
@@ -124,12 +135,34 @@ class CarPickClientStaticTests(unittest.TestCase):
             "t('Выбери машину', 'Choose car')",
             "t('Выбери машину для заезда', 'Choose a car for this race')",
             "t('Выбор отправлен', 'Choice sent')",
+            "t('Ваш ход', 'Your turn')",
+            "t('Ход: ', 'Turn: ')",
+            "t('Окно мощности', 'Power window')",
+            "t('Другой игрок', 'Other player')",
             'carPickSeconds',
             'carPickBarPct',
             'carPickKeydown($event, index)',
             '@click="pickCar(item.model)"',
-            ':disabled="carPickSent"',
+            ':disabled="!carPickCanPick"',
             ":aria-selected=\"item.model === carPickChosen\"",
+            ':aria-label="carPickCardLabel(item)"',
+            ":class=\"{ 'kcp-locked': !carPickActing }\"",
+            ':src="carPickImageSrc(item)"',
+            '@error="carPickImageError(item)"',
+            'carPickHpWindow',
+            'carPickHpMin',
+            'carPickHpMax',
+            'carPickWindowPct',
+            'carPickTurnName',
+            'item.config',
+            'item.hp',
+            'item.weight',
+            'item.drive',
+            'item.trans',
+            'item.top',
+            'item.accel',
+            'item.torque',
+            'item.induction',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.template)
@@ -155,6 +188,23 @@ class CarPickClientStaticTests(unittest.TestCase):
             'carPickTimer = setInterval(',
             'clearInterval(carPickTimer)',
             'Math.max(0, Math.min(120, Math.round(toNumber(payload.seconds, 0))))',
+            'const carPickActing = ref(false)',
+            'const carPickTurnName = ref(\'\')',
+            'const carPickCanPick = computed(() => carPickOpen.value && carPickActing.value && !carPickSent.value)',
+            'const carPickHpWindow = computed(() => carPickBaseHp.value > 0 && carPickWindowPct.value > 0)',
+            'payload.acting === true || payload.acting === 1 || payload.acting === \'1\'',
+            'payload.sent === true',
+            'function normalizeCarPickModels(raw)',
+            'CAR_PICK_PREVIEW_RE',
+            'function carPickPreviewCandidates(item)',
+            'function carPickImageSrc(item)',
+            'function carPickImageError(item)',
+            'function carPickCardLabel(item)',
+            '/vehicles/',
+            'default.jpg',
+            'local://local',
+            'if (!carPickOpen.value || !carPickActing.value || carPickSent.value) return',
+            'if (attempt >= list.length) return',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.car_pick_js)
@@ -163,15 +213,26 @@ class CarPickClientStaticTests(unittest.TestCase):
         self.assertIn('hideCarPick()', unmount)
 
     def test_hud_picker_styles_and_budgets(self):
-        for marker in ('.kcp-panel {', '.kcp-option:disabled {', '.kcp-sent {'):
+        for marker in (
+            '.kcp-panel {', '.kcp-panel.kl-zoom-120 {', '.kcp-list {',
+            '.kcp-option:disabled {', '.kcp-sent {', '.kcp-thumb {',
+            '.kcp-thumb-img {', '.kcp-window {', '.kcp-turn-mine {',
+            'grid-template-columns: repeat(3, minmax(0, 1fr));',
+            '@media (max-width: 1100px)', '@media (max-width: 640px)',
+            'outline: 2px solid #ffa64d;',
+        ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.style)
         self.assertNotIn('linear-gradient', self.style)
         self.assertNotIn('box-shadow', self.style)
+        self.assertNotIn('filter:', self.style)
         self.assertLessEqual(len(self.assets.app_vue.splitlines()), 1500)
         self.assertLessEqual(len(self.assets.template.splitlines()), 1050)
         self.assertLessEqual(len(self.style.splitlines()), 3000)
         self.assertLessEqual(len(self.car_pick_js.splitlines()), 900)
+
+    def test_hud_scripts_pass_node_check(self):
+        check_node_syntax(self, [('hud/carPick.js', self.car_pick_js)])
 
 
 if __name__ == '__main__':

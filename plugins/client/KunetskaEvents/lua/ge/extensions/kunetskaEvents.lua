@@ -11493,21 +11493,54 @@ end
 M.ke_vote_track = ke_vote_track
 
 -- ================= CAR PICK (player car choice) =================
--- ke_car_pick payload is show|<seq>|<seconds>|<model>|<name>~<model>|<name>~
--- or hide. The server owns the pick window and sends hide when it closes;
--- the client mirrors the active pick in the HUD and sends the chosen model
--- back through ke_send_car as <seq>|<model>. The pick runs before ke_prepare,
--- so a fresh prepare/stop/end-mission clears it. No top-level locals here.
+-- ke_car_pick payload (v2):
+--   show|2|<seq>|<seconds>|<acting>|<turnName>|<baseHp>|<windowPct>|<items>
+-- or hide. items are "~"-separated; each item has 12 "|" fields:
+--   model|name|config|hp|weight|drive|trans|top|accel|torque|induction|preview
+-- The legacy v1 show|<seq>|<seconds>|<model>|<name>~... form is still parsed
+-- as a fallback with acting=true and empty stats. The server owns the pick
+-- window and sends hide when it closes; the client mirrors the active pick in
+-- the HUD and sends the chosen model back through ke_send_car as
+-- <seq>|<model>. The pick runs before ke_prepare, so a fresh
+-- prepare/stop/end-mission clears it. No top-level locals here.
 M._carPick = {
     show = false,
     seq = "",
     seconds = 0,
     deadline = 0,
+    acting = false,
+    turnName = "",
+    baseHp = 0,
+    windowPct = 0,
     models = {},
     sent = false,
     model = "",
     nextCheck = 0,
 }
+
+M._carPickText = function(raw, maxLen, pathMode)
+    local s = tostring(raw or "")
+    s = s:gsub("[%c]+", " ")
+    if pathMode then
+        s = s:match("^%s*(.-)%s*$") or ""
+        if #s > maxLen then s = s:sub(1, maxLen) end
+        if s == "" or s:find("[|~;\"'\\]") or s:find("%.%.") then return "" end
+        return s
+    end
+    s = s:gsub("[|~;]+", " ")
+    s = s:match("^%s*(.-)%s*$") or ""
+    if #s > maxLen then s = s:sub(1, maxLen) end
+    return s
+end
+
+M._carPickNumber = function(raw, lo, hi)
+    local s = tostring(raw or ""):match("^%s*(.-)%s*$") or ""
+    if s == "" then return 0 end
+    local n = tonumber(s)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return 0 end
+    if n < lo then n = lo elseif n > hi then n = hi end
+    return math.floor(n * 100 + 0.5) / 100
+end
 
 M._emitCarPick = function(state)
     local st = state or M._carPick
@@ -11524,6 +11557,10 @@ M._emitCarPick = function(state)
                 show = true,
                 seq = tostring(st.seq or ""),
                 seconds = remaining,
+                acting = st.acting == true,
+                turnName = tostring(st.turnName or ""),
+                baseHp = tonumber(st.baseHp) or 0,
+                windowPct = tonumber(st.windowPct) or 0,
                 models = models,
             }
             if st.sent and st.model and st.model ~= "" then
@@ -11545,6 +11582,10 @@ M._hideCarPick = function()
     st.seq = ""
     st.seconds = 0
     st.deadline = 0
+    st.acting = false
+    st.turnName = ""
+    st.baseHp = 0
+    st.windowPct = 0
     st.models = {}
     st.sent = false
     st.model = ""
@@ -11562,26 +11603,128 @@ function M.ke_car_pick(raw)
         M._hideCarPick()
         return
     end
-    local kind, seq, seconds, rest = text:match("^([^|]*)|([^|]*)|([^|]*)|(.*)$")
-    kind = tostring(kind or ""):lower()
-    seq = tostring(seq or ""):match("^%s*([%w_%.%-]+)%s*$")
-    local sec = tonumber(seconds)
-    if kind ~= "show" or not seq or seq == "-1" or not sec or sec <= 0 then
+    local function take(rest)
+        if rest == nil then return nil, nil end
+        local head, tail = rest:match("^([^|]*)|(.*)$")
+        if head == nil then return rest, nil end
+        return head, tail
+    end
+    local function splitFields(value)
+        local out = {}
+        local start = 1
+        while true do
+            local pos = value:find("|", start, true)
+            if not pos then
+                out[#out + 1] = value:sub(start)
+                break
+            end
+            out[#out + 1] = value:sub(start, pos - 1)
+            start = pos + 1
+        end
+        return out
+    end
+    local kind, rest = take(text)
+    kind = tostring(kind or ""):match("^%s*(.-)%s*$"):lower()
+    if kind ~= "show" or rest == nil then
+        M._hideCarPick()
+        return
+    end
+    local version, after = take(rest)
+    version = tostring(version or ""):match("^%s*(.-)%s*$")
+    local seqRaw, secRaw, actingRaw, turnRaw, hpRaw, pctRaw, itemsRaw
+    local function parseHeaderV2()
+        local rest2 = after
+        if rest2 == nil then return false end
+        seqRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        secRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        actingRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        turnRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        hpRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        pctRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        itemsRaw = rest2
+        return true
+    end
+    local function parseHeaderV1()
+        local rest2 = rest
+        seqRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        secRaw, rest2 = take(rest2)
+        if rest2 == nil then return false end
+        itemsRaw = rest2
+        return true
+    end
+    local v2 = false
+    if version == "2" then
+        v2 = parseHeaderV2()
+        if v2 and itemsRaw == nil then v2 = false end
+    end
+    if not v2 then
+        if not parseHeaderV1() then
+            M._hideCarPick()
+            return
+        end
+    end
+    local seq = tostring(seqRaw or ""):match("^%s*([%w_%.%-]+)%s*$")
+    local sec = tonumber(tostring(secRaw or ""):match("^%s*(.-)%s*$") or "")
+    if not seq or seq == "-1" or not sec or sec ~= sec or sec == math.huge or sec == -math.huge or sec <= 0 then
         M._hideCarPick()
         return
     end
     sec = math.max(1, math.min(120, math.floor(sec)))
+    local acting = true
+    if v2 then
+        local token = tostring(actingRaw or ""):match("^%s*(.-)%s*$") or ""
+        acting = token == "1"
+    end
     local entries = {}
-    for chunk in tostring(rest or ""):gmatch("([^~]+)") do
-        local model, name = chunk:match("^([^|]*)|([^|]*)$")
-        if model then
-            model = model:match("^%s*(.-)%s*$") or ""
-            name = (name or ""):match("^%s*(.-)%s*$") or ""
-            if model ~= "" and #model <= 64 and not model:find("[%c]") then
-                if name == "" then name = model end
-                if #name > 80 then name = name:sub(1, 80) end
-                entries[#entries + 1] = { model = model, name = name }
+    local seen = {}
+    for chunk in tostring(itemsRaw or ""):gmatch("([^~]+)") do
+        local f = splitFields(chunk)
+        local model
+        if v2 then
+            if #f == 12 then
+                model = tostring(f[1] or ""):match("^%s*(.-)%s*$") or ""
+                if model == "" or #model > 64 or model:find("[%c|~;\"'\\]") then model = nil end
             end
+        elseif #f == 2 then
+            model = tostring(f[1] or ""):match("^%s*(.-)%s*$") or ""
+            if model == "" or #model > 64 or model:find("[%c|~;\"'\\]") then model = nil end
+        end
+        if model and not seen[model] then
+            seen[model] = true
+            local name = M._carPickText(f[2], 80)
+            if name == "" then name = model end
+            local entry = { model = model, name = name }
+            if v2 then
+                entry.config = M._carPickText(f[3], 120)
+                entry.hp = M._carPickNumber(f[4], 0, 20000)
+                entry.weight = M._carPickNumber(f[5], 0, 100000)
+                entry.drive = M._carPickText(f[6], 24)
+                entry.trans = M._carPickText(f[7], 24)
+                entry.top = M._carPickNumber(f[8], 0, 1000)
+                entry.accel = M._carPickNumber(f[9], 0, 120)
+                entry.torque = M._carPickNumber(f[10], 0, 50000)
+                entry.induction = M._carPickText(f[11], 32)
+                entry.preview = M._carPickText(f[12], 160, true)
+            else
+                entry.config = ""
+                entry.hp = 0
+                entry.weight = 0
+                entry.drive = ""
+                entry.trans = ""
+                entry.top = 0
+                entry.accel = 0
+                entry.torque = 0
+                entry.induction = ""
+                entry.preview = ""
+            end
+            entries[#entries + 1] = entry
         end
     end
     if #entries == 0 then
@@ -11597,6 +11740,16 @@ function M.ke_car_pick(raw)
     st.seq = seq
     st.seconds = sec
     st.deadline = os.time() + sec
+    st.acting = acting
+    if v2 then
+        st.turnName = M._carPickText(turnRaw, 80)
+        st.baseHp = M._carPickNumber(hpRaw, 0, 20000)
+        st.windowPct = M._carPickNumber(pctRaw, 0, 100)
+    else
+        st.turnName = ""
+        st.baseHp = 0
+        st.windowPct = 0
+    end
     st.models = entries
     st.nextCheck = 0
     M._emitCarPick(st)
@@ -11623,6 +11776,7 @@ function ke_send_car(model)
         M._hideCarPick()
         return false
     end
+    if st.acting ~= true then return false end
     if st.sent then return false end
     local chosen = tostring(model or ""):match("^%s*(.-)%s*$")
     if not chosen or chosen == "" then return false end

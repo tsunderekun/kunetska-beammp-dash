@@ -38,6 +38,11 @@ class InstallDashboardFilesTests(unittest.TestCase):
         self.assertIn('p0_backend.py', copied)
         self.assertIn('game_admins.py', copied)
 
+    def test_vanilla_stats_json_is_copied(self):
+        text = INSTALL_SH.read_text(encoding='utf-8')
+        self.assertIn('dashboard/vanilla_stats.json', text)
+        self.assertTrue((DASHBOARD_DIR / 'vanilla_stats.json').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

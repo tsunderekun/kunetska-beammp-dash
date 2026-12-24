@@ -1758,19 +1758,41 @@
 }
 
 /* ===== Car pick before the start ===== */
-.kcp-panel {
-  width: min(20rem, 88vw);
-}
-
-.kcp-option:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.kcp-sent {
-  color: #5fd68a;
-  font-weight: 700;
-  text-align: center;
+.kcp-panel { box-sizing: border-box; gap: 0.5rem; width: min(46rem, 92vw); max-height: 86vh; padding: 0.8rem 0.95rem 0.9rem; border-color: rgba(255, 102, 0, 0.5); }
+.kcp-panel.kl-zoom-120 { width: min(76.67vw, 38.33rem); max-height: 73.33vh; overflow-y: auto; }
+.kcp-top { display: flex; flex-direction: column; gap: 0.35rem; }
+.kcp-timerbar { display: flex; align-items: center; gap: 0.6rem; }
+.kcp-timerbar .krp-timer { flex: 0 0 auto; }
+.kcp-timerbar .krp-bar { flex: 1 1 auto; height: 5px; }
+.kcp-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; min-height: 1.2rem; }
+.kcp-turn { font-size: 0.8rem; font-weight: 700; color: rgba(255, 255, 255, 0.82); }
+.kcp-turn-mine { color: #ffb380; }
+.kcp-sent { color: #5fd68a; font-size: 0.8rem; font-weight: 700; text-align: center; }
+.kcp-window { align-self: flex-start; padding: 0.2rem 0.45rem; border: 1px solid rgba(255, 102, 0, 0.5); border-radius: 5px; background: rgba(255, 102, 0, 0.14); color: #ffb380; font-size: 0.74rem; font-weight: 700; }
+.kcp-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 0.4rem; max-height: min(56vh, 26rem); padding: 0.35rem; }
+.kcp-option { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.3rem; padding: 0.4rem; border-color: rgba(255, 255, 255, 0.1); border-radius: 7px; background: rgba(255, 255, 255, 0.04); color: #f0f0f0; white-space: normal; }
+.kcp-option:hover:not(:disabled) { border-color: rgba(255, 102, 0, 0.55); background: rgba(255, 102, 0, 0.12); }
+.kcp-option.krm-option-active,
+.kcp-option.krm-option-active:hover:not(:disabled) { border-color: rgba(255, 102, 0, 0.85); background: rgba(255, 102, 0, 0.2); color: #ffb380; }
+.kcp-option:disabled { opacity: 0.55; cursor: default; }
+.kcp-locked .kcp-option:disabled { opacity: 0.45; }
+.kcp-thumb { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 5px; background: rgba(255, 255, 255, 0.06); }
+.kcp-thumb-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.kcp-thumb-empty { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 1.4rem; font-weight: 800; color: rgba(255, 255, 255, 0.45); }
+.kcp-card { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; min-width: 0; }
+.kcp-name { overflow: hidden; font-size: 0.82rem; font-weight: 800; color: #f0f0f0; text-overflow: ellipsis; white-space: nowrap; }
+.kcp-config { overflow: hidden; font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); text-overflow: ellipsis; white-space: nowrap; }
+.kcp-stats { display: flex; flex-wrap: wrap; gap: 0.15rem 0.45rem; font-size: 0.72rem; color: rgba(255, 255, 255, 0.74); }
+.kcp-stat { white-space: nowrap; }
+.kcp-stat b { color: #f0f0f0; font-weight: 700; }
+.kcp-option.krm-option-active .kcp-name,
+.kcp-option.krm-option-active .kcp-stat b { color: #ffb380; }
+.kcp-option:focus-visible { outline: 2px solid #ffa64d; outline-offset: 2px; }
+@media (max-width: 1100px) { .kcp-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .kcp-panel { width: 94vw; padding: 0.6rem; }
+  .kcp-panel.kl-zoom-120 { width: 78vw; }
+  .kcp-list { grid-template-columns: minmax(0, 1fr); max-height: 52vh; }
 }
 
 /* ===== Race proposal type picker ===== */
@@ -2701,23 +2723,7 @@
   font-weight: 700;
 }
 
-.kst-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.86);
-  font: inherit;
-  font-size: 0.82rem;
-  line-height: 1;
-  cursor: pointer;
-}
+.kst-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.86); font: inherit; font-size: 0.82rem; line-height: 1; cursor: pointer; }
 
 .kst-close:hover {
   background: rgba(255, 255, 255, 0.16);
@@ -2745,21 +2751,7 @@
   color: rgba(255, 255, 255, 0.9);
 }
 
-.kst-toggle {
-  flex: 0 0 auto;
-  min-width: 3.8rem;
-  min-height: 32px;
-  padding: 0.18rem 0.42rem;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.07);
-  color: rgba(255, 255, 255, 0.82);
-  font: inherit;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-}
+.kst-toggle { flex: 0 0 auto; min-width: 3.8rem; min-height: 32px; padding: 0.18rem 0.42rem; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 5px; background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.82); font: inherit; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; cursor: pointer; }
 
 .kst-toggle:hover {
   background: rgba(255, 255, 255, 0.12);

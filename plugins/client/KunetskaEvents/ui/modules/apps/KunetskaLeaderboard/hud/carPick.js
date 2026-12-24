@@ -4,17 +4,28 @@ export function createCarPick(core) {
   const { engineLua, toNumber } = core
 
 // Player car pick before the start, pushed by Lua through KunetskaCarPick as
-// { show, seq, seconds, models: [{ model, name }] }. The server owns the
-// window and sends hide when it closes; the HUD sends one choice through
-// ke_send_car and waits for hide (a local timer is the fallback).
+// { show, seq, seconds, acting, turnName, baseHp, windowPct,
+//   models: [{ model, name, config, hp, weight, drive, trans, top, accel,
+//              torque, induction, preview }], sent?, model? }.
+// The server owns the pick window and sends hide when it closes; the HUD
+// sends one choice through ke_send_car and waits for hide (a local timer is
+// the fallback).
 const carPickOpen = ref(false)
 const carPickSeq = ref('')
 const carPickSeconds = ref(0)
 const carPickDuration = ref(0)
 const carPickModels = ref([])
+const carPickActing = ref(false)
+const carPickTurnName = ref('')
+const carPickBaseHp = ref(0)
+const carPickWindowPct = ref(0)
 const carPickSent = ref(false)
 const carPickChosen = ref('')
+const carPickImageAttempts = ref({})
 let carPickTimer = null
+
+const CAR_PICK_PREVIEW_RE = /^[^|~;"'\\\u0000-\u001f]+$/
+const CAR_PICK_MODEL_RE = /[|~;'"\\\u0000-\u001f]/
 
 const carPickBarPct = computed(() => {
   const duration = carPickDuration.value
@@ -22,6 +33,14 @@ const carPickBarPct = computed(() => {
   return Math.max(0, Math.min(1, carPickSeconds.value / duration))
 })
 const carPickBarPercent = computed(() => Math.round(carPickBarPct.value * 100))
+const carPickCanPick = computed(() => carPickOpen.value && carPickActing.value && !carPickSent.value)
+const carPickHpWindow = computed(() => carPickBaseHp.value > 0 && carPickWindowPct.value > 0)
+const carPickHpMin = computed(() => (carPickHpWindow.value
+  ? Math.max(0, Math.round(carPickBaseHp.value * (1 - carPickWindowPct.value / 100)))
+  : 0))
+const carPickHpMax = computed(() => (carPickHpWindow.value
+  ? Math.max(0, Math.round(carPickBaseHp.value * (1 + carPickWindowPct.value / 100)))
+  : 0))
 
 function clearCarPickTimer() {
   if (!carPickTimer) return
@@ -36,30 +55,136 @@ function hideCarPick() {
   carPickSeconds.value = 0
   carPickDuration.value = 0
   carPickModels.value = []
+  carPickActing.value = false
+  carPickTurnName.value = ''
+  carPickBaseHp.value = 0
+  carPickWindowPct.value = 0
   carPickSent.value = false
   carPickChosen.value = ''
+  carPickImageAttempts.value = {}
+}
+
+function clampCarPickNumber(value, min, max) {
+  const n = toNumber(value, 0)
+  if (!Number.isFinite(n)) return 0
+  return Math.max(min, Math.min(max, n))
+}
+
+function roundCarPickStat(value, digits) {
+  const factor = 10 ** digits
+  return Math.round(value * factor) / factor
+}
+
+function cleanCarPickText(value, maxLen) {
+  const text = String(value ?? '')
+    .replace(/[\u0000-\u001f]+/g, ' ')
+    .replace(/[|~;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.slice(0, maxLen)
+}
+
+function cleanCarPickModel(value) {
+  const model = String(value ?? '').trim().slice(0, 64)
+  if (!model || CAR_PICK_MODEL_RE.test(model)) return ''
+  return model
 }
 
 // The server already strips |~; and newlines; stay defensive anyway. Models
-// with control characters or separators are dropped, names are plain text.
+// with control characters or separators are dropped, texts are clamped and
+// numeric stats are parsed with finite/range checks.
 function normalizeCarPickModels(raw) {
   if (!Array.isArray(raw)) return []
   const out = []
   const seen = {}
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
-    const model = String(entry.model ?? '').trim().slice(0, 64)
-    if (!model || /[|~;'"\\\u0000-\u001f]/.test(model) || seen[model]) continue
+    const model = cleanCarPickModel(entry.model)
+    if (!model || seen[model]) continue
     seen[model] = true
-    let name = String(entry.name ?? '')
-      .replace(/[|\r\n]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80)
+    let name = cleanCarPickText(entry.name, 80)
     if (!name) name = model
-    out.push({ model, name })
+    const config = cleanCarPickText(entry.config, 120)
+    const previewRaw = String(entry.preview ?? '').trim().slice(0, 160)
+    const preview = previewRaw && CAR_PICK_PREVIEW_RE.test(previewRaw)
+      && !previewRaw.includes('..') ? previewRaw : ''
+    out.push({
+      model,
+      name,
+      config,
+      hp: roundCarPickStat(clampCarPickNumber(entry.hp, 0, 20000), 0),
+      weight: roundCarPickStat(clampCarPickNumber(entry.weight, 0, 100000), 0),
+      drive: cleanCarPickText(entry.drive, 24),
+      trans: cleanCarPickText(entry.trans, 24),
+      top: roundCarPickStat(clampCarPickNumber(entry.top, 0, 1000), 0),
+      accel: roundCarPickStat(clampCarPickNumber(entry.accel, 0, 120), 1),
+      torque: roundCarPickStat(clampCarPickNumber(entry.torque, 0, 50000), 0),
+      induction: cleanCarPickText(entry.induction, 32),
+      preview,
+    })
   }
   return out
+}
+
+function carPickPathVariants(raw) {
+  const path = String(raw || '').trim()
+  if (!path) return []
+  // Same approach as music.js: try the VFS path as given, then the
+  // leading-slash and local://local forms so a different mount still works.
+  const list = [path]
+  if (path.charAt(0) !== '/') list.push('/' + path)
+  if (!path.startsWith('local://')) {
+    list.push(path.charAt(0) === '/' ? `local://local${path}` : `local://local/${path}`)
+  }
+  return list
+}
+
+function carPickPreviewCandidates(item) {
+  const out = []
+  const seen = {}
+  const add = (raw) => {
+    for (const candidate of carPickPathVariants(raw)) {
+      if (!candidate || seen[candidate]) continue
+      seen[candidate] = true
+      out.push(candidate)
+    }
+  }
+  if (item.preview) add(item.preview)
+  if (item.config) {
+    const model = encodeURIComponent(item.model)
+    const config = encodeURIComponent(item.config)
+    add(`/vehicles/${model}/${config}.jpg`)
+  }
+  add(`/vehicles/${encodeURIComponent(item.model)}/default.jpg`)
+  return out
+}
+
+function carPickImageKey(item) {
+  return `${carPickSeq.value}|${item.model}|${item.config}|${item.preview}`
+}
+
+function carPickImageSrc(item) {
+  if (!item) return ''
+  const list = carPickPreviewCandidates(item)
+  if (!list.length) return ''
+  const attempt = carPickImageAttempts.value[carPickImageKey(item)] || 0
+  return list[attempt] || ''
+}
+
+function carPickImageError(item) {
+  if (!item) return
+  const list = carPickPreviewCandidates(item)
+  const key = carPickImageKey(item)
+  const attempt = carPickImageAttempts.value[key] || 0
+  if (attempt >= list.length) return
+  carPickImageAttempts.value = { ...carPickImageAttempts.value, [key]: attempt + 1 }
+}
+
+function carPickCardLabel(item) {
+  if (!item) return ''
+  const parts = [item.name]
+  if (item.config && item.config !== item.name) parts.push(item.config)
+  return parts.join(' — ')
 }
 
 function applyCarPick(payload) {
@@ -74,21 +199,32 @@ function applyCarPick(payload) {
     hideCarPick()
     return
   }
+  const acting = payload.acting === true || payload.acting === 1 || payload.acting === '1'
+  const turnName = cleanCarPickText(payload.turnName, 80)
+  const baseHp = roundCarPickStat(clampCarPickNumber(payload.baseHp, 0, 20000), 1)
+  const windowPct = roundCarPickStat(clampCarPickNumber(payload.windowPct, 0, 100), 1)
   if (carPickSeq.value !== seq) {
     carPickSeq.value = seq
     carPickSent.value = false
     carPickChosen.value = ''
     carPickDuration.value = seconds
+    carPickImageAttempts.value = {}
   } else if (seconds > carPickDuration.value) {
     carPickDuration.value = seconds
   }
+  // A same-seq update (turn change / narrowed list) keeps a sent choice;
+  // only a new seq resets it.
   if (payload.sent === true && typeof payload.model === 'string') {
-    const chosen = payload.model.trim()
-    if (models.some((item) => item.model === chosen)) {
+    const chosen = cleanCarPickModel(payload.model)
+    if (chosen) {
       carPickSent.value = true
       carPickChosen.value = chosen
     }
   }
+  carPickActing.value = acting
+  carPickTurnName.value = turnName
+  carPickBaseHp.value = baseHp
+  carPickWindowPct.value = windowPct
   carPickModels.value = models
   carPickSeconds.value = seconds
   carPickOpen.value = true
@@ -104,8 +240,9 @@ function applyCarPick(payload) {
 }
 
 function pickCar(model) {
-  if (!carPickOpen.value || carPickSent.value) return
-  const chosen = String(model ?? '').trim()
+  if (!carPickOpen.value || !carPickActing.value || carPickSent.value) return
+  const chosen = cleanCarPickModel(model)
+  if (!chosen) return
   if (!carPickModels.value.some((item) => item.model === chosen)) return
   // Escape quotes/backslashes so engineLua stays one parseable Lua statement.
   const escaped = chosen.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
@@ -116,6 +253,7 @@ function pickCar(model) {
 }
 
 function carPickKeydown(event, index) {
+  if (!carPickOpen.value || !carPickActing.value || carPickSent.value) return
   const list = carPickModels.value
   if (!list.length) return
   let next = null
@@ -133,7 +271,10 @@ function carPickKeydown(event, index) {
 }
 
   return { carPickOpen, carPickSeq, carPickSeconds, carPickDuration, carPickModels,
-    carPickSent, carPickChosen, carPickBarPct, carPickBarPercent, carPickTimer,
-    clearCarPickTimer, hideCarPick, normalizeCarPickModels, applyCarPick, pickCar,
-    carPickKeydown }
+    carPickActing, carPickTurnName, carPickBaseHp, carPickWindowPct,
+    carPickSent, carPickChosen, carPickImageAttempts, carPickBarPct, carPickBarPercent,
+    carPickCanPick, carPickHpWindow, carPickHpMin, carPickHpMax,
+    carPickTimer, clearCarPickTimer, hideCarPick, normalizeCarPickModels,
+    carPickPathVariants, carPickPreviewCandidates, carPickImageSrc, carPickImageError,
+    carPickCardLabel, applyCarPick, pickCar, carPickKeydown }
 }

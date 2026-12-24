@@ -826,25 +826,54 @@
     </Transition>
   </Teleport>
 
-  <!-- Player car pick: choose one model from the server pool before the start. -->
+  <!-- Player car pick: turn-based choice of a fixed config from the server pool. -->
   <Teleport to="body">
     <Transition name="krp-fade">
       <div v-if="carPickOpen && !rouletteVisible" class="krp-overlay kcp-overlay">
         <div class="krp-panel kcp-panel" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Выбери машину', 'Choose car')">
           <div class="krp-head"><span class="krp-dot"></span><span class="krp-title">{{ t('Выбери машину', 'Choose car') }}</span></div>
-          <div class="krp-from">{{ t('Выбери машину для заезда', 'Choose a car for this race') }}</div>
-          <div class="krp-timer"><span class="krp-secs">{{ carPickSeconds }}</span><span class="krp-unit">{{ t('сек', 'sec') }}</span></div>
-          <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="carPickBarPercent">
-            <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + carPickBarPct + ')' }"></span>
+          <div class="kcp-top">
+            <div class="krp-from">{{ t('Выбери машину для заезда', 'Choose a car for this race') }}</div>
+            <div class="kcp-timerbar">
+              <div class="krp-timer"><span class="krp-secs">{{ carPickSeconds }}</span><span class="krp-unit">{{ t('сек', 'sec') }}</span></div>
+              <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="carPickBarPercent">
+                <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + carPickBarPct + ')' }"></span>
+              </div>
+            </div>
           </div>
-          <div class="krm-list" role="listbox" :aria-label="t('Список машин', 'Car list')">
+          <div class="kcp-status">
+            <span v-if="carPickActing && !carPickSent" class="kcp-turn kcp-turn-mine" role="status">{{ t('Ваш ход', 'Your turn') }}</span>
+            <span v-else-if="!carPickActing" class="kcp-turn" role="status">{{ t('Ход: ', 'Turn: ') }}{{ carPickTurnName || t('Другой игрок', 'Other player') }}</span>
+            <span v-if="carPickSent" class="kcp-sent" role="status">{{ t('Выбор отправлен', 'Choice sent') }}</span>
+          </div>
+          <div v-if="carPickHpWindow" class="kcp-window">{{ t('Окно мощности', 'Power window') }}: {{ carPickHpMin }}–{{ carPickHpMax }} {{ t('л.с.', 'hp') }} (±{{ carPickWindowPct }}%)</div>
+          <div class="krm-list kcp-list" :class="{ 'kcp-locked': !carPickActing }" role="listbox" :aria-label="t('Список машин', 'Car list')" :aria-disabled="!carPickActing">
             <button
-              v-for="(item, index) in carPickModels" :key="item.model" type="button" class="krm-option kcp-option"
-              :class="{ 'krm-option-active': item.model === carPickChosen }" role="option" :aria-selected="item.model === carPickChosen"
-              :disabled="carPickSent" @keydown="carPickKeydown($event, index)" @click="pickCar(item.model)"
-            ><span class="krm-option-name">{{ item.name }}</span></button>
+              v-for="(item, index) in carPickModels" :key="item.model" type="button"
+              class="krm-option kcp-option" :class="{ 'krm-option-active': item.model === carPickChosen, 'kcp-option-mine': carPickActing }"
+              role="option" :aria-selected="item.model === carPickChosen" :aria-label="carPickCardLabel(item)"
+              :disabled="!carPickCanPick" @keydown="carPickKeydown($event, index)" @click="pickCar(item.model)"
+            >
+              <span class="kcp-thumb">
+                <img v-if="carPickImageSrc(item)" class="kcp-thumb-img" :src="carPickImageSrc(item)" alt="" @error="carPickImageError(item)">
+                <span v-else class="kcp-thumb-empty" aria-hidden="true">{{ item.name.slice(0, 1) }}</span>
+              </span>
+              <span class="kcp-card">
+                <span class="kcp-name">{{ item.name }}</span>
+                <span v-if="item.config" class="kcp-config">{{ item.config }}</span>
+                <span class="kcp-stats">
+                  <span v-if="item.hp" class="kcp-stat"><b>{{ item.hp }}</b> {{ t('л.с.', 'hp') }}</span>
+                  <span v-if="item.weight" class="kcp-stat"><b>{{ item.weight }}</b> {{ t('кг', 'kg') }}</span>
+                  <span v-if="item.drive" class="kcp-stat">{{ t('привод', 'drive') }} <b>{{ item.drive }}</b></span>
+                  <span v-if="item.trans" class="kcp-stat">{{ t('КПП', 'trans') }} <b>{{ item.trans }}</b></span>
+                  <span v-if="item.top" class="kcp-stat"><b>{{ item.top }}</b> {{ t('км/ч', 'km/h') }}</span>
+                  <span v-if="item.accel" class="kcp-stat">0–100: <b>{{ item.accel }}</b> {{ t('с', 's') }}</span>
+                  <span v-if="item.torque" class="kcp-stat"><b>{{ item.torque }}</b> {{ t('Нм', 'Nm') }}</span>
+                  <span v-if="item.induction" class="kcp-stat">{{ t('впуск', 'induction') }} <b>{{ item.induction }}</b></span>
+                </span>
+              </span>
+            </button>
           </div>
-          <div v-if="carPickSent" class="krp-from kcp-sent" role="status">{{ t('Выбор отправлен', 'Choice sent') }}</div>
         </div>
       </div>
     </Transition>
@@ -1077,7 +1106,9 @@ const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
   trackVoteActive, trackVoteChoice, applyTrackVote, voteTrack, hideTrackVote } = result
 
 const { carPickOpen, carPickSeconds, carPickBarPct, carPickBarPercent, carPickModels,
-  carPickSent, carPickChosen, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
+  carPickActing, carPickTurnName, carPickWindowPct, carPickHpWindow, carPickHpMin, carPickHpMax,
+  carPickSent, carPickChosen, carPickCanPick, carPickImageSrc, carPickImageError,
+  carPickCardLabel, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
 
 // Isolated clock widgets: updates to the 10 Hz ring clock and 1 Hz elapsed
 // timer stay inside the tiny child components instead of re-rendering the root.
