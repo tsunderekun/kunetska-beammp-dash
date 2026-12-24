@@ -121,7 +121,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("m.pos + m.dir*3", after)
         self.assertNotIn("_resetAfterTeleport", after)
         finish = game_smoke.LUA_FINISH_TELEPORT
-        self.assertIn("rp.route[#rp.route].pos", finish)
+        self.assertIn("rp.route.finishPos", finish)
+        self.assertIn("E._preparedFinish", finish)
         self.assertIn("finishNormal", finish)
         self.assertIn("spawn.safeTeleport", finish)
         self.assertIn("_preparedFinish", finish)
@@ -339,7 +340,10 @@ class FakeGame:
             return "ready"
         if code == game_smoke.LUA_RING_COOLDOWN:
             return "0"
-        if code == game_smoke.LUA_FINISH_TELEPORT:
+        if code == game_smoke.LUA_RING_APPROACH:
+            return "true"
+        if code in (game_smoke.LUA_FINISH_TELEPORT,
+                    game_smoke.LUA_RING_FINISH_TELEPORT):
             if self.server.race_format == "ring":
                 self.server.ring_laps_done += 1
                 if self.server.ring_laps_done < self.server.ring_laps:
@@ -443,7 +447,8 @@ class RunSmokeTests(unittest.TestCase):
         class BadRingGame(FakeGame):
             def lua(self, code, timeout=2.0):
                 result = super().lua(code, timeout)
-                if code == game_smoke.LUA_FINISH_TELEPORT and self.server.phase == "finished":
+                if code in (game_smoke.LUA_FINISH_TELEPORT,
+                            game_smoke.LUA_RING_FINISH_TELEPORT) and self.server.phase == "finished":
                     self.server.ring_laps_done = self.server.ring_laps - 1
                 return result
 

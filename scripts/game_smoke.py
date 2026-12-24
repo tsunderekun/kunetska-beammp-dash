@@ -275,9 +275,10 @@ LUA_FINISH_TELEPORT = (
     "assert(E and E._racePath, 'no race path'); "
     "local rp=E._racePath; "
     "local f; "
-    "if rp.route and #rp.route > 0 then f=rp.route[#rp.route].pos end; "
+    "if rp.route and rp.route.finishPos then f=rp.route.finishPos end; "
     "if not f and E._preparedFinish then "
     "f=vec3(E._preparedFinish.x, E._preparedFinish.y, E._preparedFinish.z) end; "
+    "if not f and rp.route and #rp.route > 0 then f=rp.route[#rp.route].pos end; "
     "assert(f, 'no race route'); "
     "local n=rp.finishNormal; "
     "local p; "
@@ -288,6 +289,32 @@ LUA_FINISH_TELEPORT = (
     "local ok=pcall(spawn.safeTeleport, v, p, rot, nil,nil,nil,nil,false); "
     "if not ok then v:setPositionRotation(p.x,p.y,p.z+0.8,rot.x,rot.y,rot.z,rot.w) end; "
     "E._resetAfterTeleport(3); return true"
+)
+LUA_RING_FINISH_TELEPORT = LUA_FINISH_TELEPORT.replace(
+    "E._resetAfterTeleport(3); ", "")
+LUA_RING_APPROACH = (
+    "local E=extensions.kunetskaEvents; "
+    "local v=be:getPlayerVehicle(0); "
+    "local rp=E._racePath; "
+    "local route=rp and rp.route; "
+    "assert(route and #route >= 2, 'no ring route'); "
+    "local len=tonumber(rp.len) or tonumber(route[#route].dist) or 0; "
+    "assert(len > 100, 'ring route too short'); "
+    "local target=math.max(0, len-50); "
+    "local a,b; "
+    "for i=2,#route do local bd=tonumber(route[i].dist) or 0; "
+    "if bd >= target then a=route[i-1]; b=route[i]; break end end; "
+    "if not a then a=route[#route-1]; b=route[#route]; target=tonumber(b.dist) or len end; "
+    "local da=tonumber(a.dist) or 0; local db=tonumber(b.dist) or len; "
+    "local t=(db>da) and math.max(0,math.min(1,(target-da)/math.max(1e-6,db-da))) or 0; "
+    "local p=vec3(a.pos.x+(b.pos.x-a.pos.x)*t, a.pos.y+(b.pos.y-a.pos.y)*t, "
+    "a.pos.z+(b.pos.z-a.pos.z)*t); "
+    "local dx,dy=b.pos.x-a.pos.x,b.pos.y-a.pos.y; local l=math.sqrt(dx*dx+dy*dy); "
+    "local dir=(l>0.01) and vec3(dx/l,dy/l,0) or vec3(0,1,0); "
+    "local rot=quatFromDir(dir, vec3(0,0,1)); "
+    "local ok=pcall(spawn.safeTeleport, v, p, rot, nil,nil,nil,nil,false); "
+    "if not ok then v:setPositionRotation(p.x,p.y,p.z+0.8,rot.x,rot.y,rot.z,rot.w) end; "
+    "return true"
 )
 
 LUA_ROUTE_READY = (
@@ -1129,9 +1156,14 @@ def run_smoke(server, game, *, race_format: str = DEFAULT_FORMAT,
                         cp_timeout=cp_timeout, clock=clock, sleep=sleep, poll=poll,
                     ))
                 _wait_ring_cooldown(game, clock=clock, sleep=sleep, poll=poll)
+                # Let the route matcher set lastAt near the end of the loop;
+                # teleporting straight to the finish from the last CP would
+                # leave lastAt too far behind (ring finish requires progress).
+                game.lua(LUA_RING_APPROACH)
+                sleep(max(0.8, cp_delay))
                 if lap == laps:
                     _wait_finish_elapsed(racing_at, MIN_FINISH_WAIT, clock, sleep, poll)
-                game.lua(LUA_FINISH_TELEPORT)
+                game.lua(LUA_RING_FINISH_TELEPORT)
                 if lap < laps:
                     _wait_ring_lap(server, lap, timeout=finish_timeout,
                                    clock=clock, sleep=sleep, poll=poll)
@@ -1188,11 +1220,14 @@ def format_report(report: dict, *, index: int | None = None,
             track=report.get("track", ""),
         )
     )
+    observed_count = len(report.get("observed_progress") or [])
+    laps_total = max(1, int(report.get("laps_total") or 1))
+    cp_expected = int(report.get("cp_total") or 0) * laps_total
     summary = (
         "checkpoints: {passed}/{total} passed  place: {place}  time: {time}s  "
         "penalty: {penalty_sec}s  score: {score}  end: {reason}".format(
-            passed=len(report.get("observed_progress") or []),
-            total=report.get("cp_total"),
+            passed=observed_count,
+            total=cp_expected,
             place=report.get("place"),
             time=report.get("time"),
             penalty_sec=report.get("penalty_sec", 0),
