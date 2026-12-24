@@ -5507,7 +5507,21 @@ end
 function KE_ROUTE.finishExhausted(pending, why)
     if not pending then return end
     if pending.rally_retry or pending.race_format == "rally" then
-        KE_RALLY.cancel(why or "finish_timeout")
+        state.pending_random_race = nil
+        local r = state.rally_retry
+        if not r then
+            r = KE_RALLY.ensureContext(pending.allow_repair, pending.radius,
+                pending.surface or state.rally_surface, pending.random_start, state.race_selection)
+        end
+        r.reporter_pid = pending.asked_pid
+        if not r.fallback_used
+            and KE_RALLY.tryLibrary(r, pending.allow_repair, pending.radius, false, state.race_selection) then
+            broadcast(T("Ралли: для случайного финиша не нашлось валидного варианта — беру готовую трассу из библиотеки.",
+                "Rally: no valid finish was found — using a ready library track."))
+            return
+        end
+        KE_RALLY.addAvoid(r, state.finish)
+        KE_RALLY.requestRetryFinish(r, pending.asked_pid, why or "finish_timeout")
         return
     end
     if pending.route_retry then
@@ -6954,9 +6968,8 @@ function ke_onSendPos(playerID, data)
             return
         end
         state.pending_random_race = nil
-        if badPending and (badPending.rally_retry or badPending.race_format == "rally") then
-            KE_RALLY.cancel("bad_finish")
-        elseif badPending and (badPending.route_retry or badPending.race_format == "ring") then
+        if badPending and (badPending.route_retry or badPending.race_format == "ring"
+            or badPending.rally_retry or badPending.race_format == "rally") then
             KE_ROUTE.finishExhausted(badPending, "bad_finish")
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
@@ -8999,11 +9012,7 @@ function ke_onPlayerDisconnect(playerID)
         local lostPending = state.pending_random_race
         if not KE_ROUTE.advanceFinish(lostPending) then
             state.pending_random_race = nil
-            if lostPending.rally_retry then
-                KE_RALLY.cancel("picker_left")
-            else
-                KE_ROUTE.finishExhausted(lostPending, "picker_left")
-            end
+            KE_ROUTE.finishExhausted(lostPending, "picker_left")
         else
             KE.writeStateJson()
         end
@@ -9882,11 +9891,7 @@ function ke_onTick(playerID)
             KE.writeStateJson()
         else
             state.pending_random_race = nil
-            if pr.rally_retry then
-                KE_RALLY.cancel("finish_timeout")
-            else
-                KE_ROUTE.finishExhausted(pr, "finish_timeout")
-            end
+            KE_ROUTE.finishExhausted(pr, "finish_timeout")
         end
     end
 

@@ -882,8 +882,9 @@ function RALLY_RB_T.run()
     "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText()
       .. " state=" .. RALLY_RB_T.stateFinish())
 
-  -- First finish picker NONE exhaustion cancels and keeps the finish.
-  set_world({ 0, 1 })
+  -- One NONE on the first rally finish picker retries a new finish instead
+  -- of cancelling; the retry request keeps the old finish in avoid.
+  set_world({ 0 })
   set_format("rally", true)
   fileBefore = RALLY_RB_T.finishText()
   stateBefore = RALLY_RB_T.stateFinish()
@@ -892,18 +893,96 @@ function RALLY_RB_T.run()
   start_race()
   local nonePick = last_event("ke_pick_random_finish")
   if nonePick then ke_onSendPos(nonePick.pid, "NONE") end
-  local nonePickTwo = last_event("ke_pick_random_finish")
-  if nonePickTwo and nonePickTwo ~= nonePick then
-    ke_onSendPos(nonePickTwo.pid, "NONE")
-  end
+  local noneRetry = last_event("ke_pick_random_finish")
+  local noneRetryData = noneRetry and tostring(noneRetry.data or "") or ""
+  report("rally_finish_none_retries_new_finish",
+    nonePick ~= nil and noneRetry ~= nil and noneRetry ~= nonePick
+      and state_phase() == "idle"
+      and RALLY_RB_T.finishText() == fileBefore
+      and RALLY_RB_T.stateFinish() == stateBefore
+      and noneRetryData:find("avoid=", 1, true) ~= nil
+      and chat_has("ищу другой")
+      and not chat_has("Ралли отменено"),
+    "phase=" .. state_phase() .. " data=" .. noneRetryData
+      .. " file=" .. RALLY_RB_T.finishText())
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- Three NONE replies (initial + 2 retries = MAX_ATTEMPTS) cancel and
+  -- restore the pre-rally saved finish.
+  set_world({ 0 })
+  set_format("rally", true)
+  fileBefore = RALLY_RB_T.finishText()
+  stateBefore = RALLY_RB_T.stateFinish()
+  events = {}
+  sent = {}
+  start_race()
+  local nonePick1 = last_event("ke_pick_random_finish")
+  if nonePick1 then ke_onSendPos(nonePick1.pid, "NONE") end
+  local nonePick2 = last_event("ke_pick_random_finish")
+  if nonePick2 then ke_onSendPos(nonePick2.pid, "NONE") end
+  local nonePick3 = last_event("ke_pick_random_finish")
+  if nonePick3 then ke_onSendPos(nonePick3.pid, "NONE") end
   report("rally_finish_none_cancel_keeps_finish",
-    nonePick ~= nil and state_phase() == "idle"
+    nonePick1 ~= nil and nonePick2 ~= nil and nonePick3 ~= nil
+      and state_phase() == "idle"
       and RALLY_RB_T.finishText() == fileBefore
       and RALLY_RB_T.stateFinish() == stateBefore
       and chat_has("Ралли отменено"),
     "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText())
 
-  -- Finish retry timeout restores the pre-rally saved finish.
+  -- NONE -> NONE -> valid finish on the second retry launches and saves it.
+  set_world({ 0 })
+  set_format("rally", false)
+  events = {}
+  sent = {}
+  start_race()
+  local chainPick1 = last_event("ke_pick_random_finish")
+  local chainSurface = RALLY_RB_T.surfaceOf(chainPick1)
+  if chainPick1 then ke_onSendPos(chainPick1.pid, "NONE") end
+  local chainPick2 = last_event("ke_pick_random_finish")
+  if chainPick2 then
+    ke_onSendPos(chainPick2.pid, "NONE|" .. chainSurface)
+  end
+  local chainPick3 = last_event("ke_pick_random_finish")
+  if chainPick3 then
+    ke_onSendPos(chainPick3.pid,
+      "32.00|1920.00|0.00|Retry rally finish|" .. chainSurface)
+  end
+  local chainFinish = RALLY_RB_T.finishText()
+  report("rally_finish_none_retry_then_success_saves_finish",
+    chainPick3 ~= nil and state_phase() == "countdown"
+      and count_events("ke_pick_random_finish") == 3
+      and not chat_has("Ралли отменено")
+      and chainFinish:find("32.00|1920.00|0.00", 1, true) ~= nil
+      and chainFinish:find("Retry rally finish", 1, true) ~= nil
+      and RALLY_RB_T.stateFinish():find('"label":"Retry rally finish"', 1, true) ~= nil,
+    "phase=" .. state_phase() .. " picks=" .. count_events("ke_pick_random_finish")
+      .. " file=" .. chainFinish)
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- Invalid finish coordinates on rally also retry a new finish.
+  set_world({ 0 })
+  set_format("rally", true)
+  fileBefore = RALLY_RB_T.finishText()
+  stateBefore = RALLY_RB_T.stateFinish()
+  events = {}
+  sent = {}
+  start_race()
+  local badPick = last_event("ke_pick_random_finish")
+  if badPick then ke_onSendPos(badPick.pid, "nan|0|0|Bad coords") end
+  local badRetry = last_event("ke_pick_random_finish")
+  report("rally_bad_finish_retries_new_finish",
+    badPick ~= nil and badRetry ~= nil and badRetry ~= badPick
+      and state_phase() == "idle"
+      and RALLY_RB_T.finishText() == fileBefore
+      and RALLY_RB_T.stateFinish() == stateBefore
+      and not chat_has("Ралли отменено"),
+    "phase=" .. state_phase() .. " picks=" .. count_events("ke_pick_random_finish")
+      .. " file=" .. RALLY_RB_T.finishText())
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- Finish retry timeout: first timeout retries again, second exhausts
+  -- attempts, cancels and restores the pre-rally saved finish.
   set_world({ 0 })
   set_format("rally", true)
   fileBefore = RALLY_RB_T.finishText()
@@ -918,17 +997,26 @@ function RALLY_RB_T.run()
   end
   local timeoutStart = last_event("ke_pick_random_start")
   if timeoutStart then ke_onSendStart(timeoutStart.pid, "NONE") end
-  local timeoutRetry = last_event("ke_pick_random_finish")
+  local timeoutRetry1 = last_event("ke_pick_random_finish")
+  events = {}
+  sent = {}
+  advance(10)
+  ke_onTick()
+  local timeoutRetry2 = last_event("ke_pick_random_finish")
+  local firstTimeoutRetried = timeoutRetry2 ~= nil and timeoutRetry2 ~= timeoutRetry1
+    and not chat_has("Ралли отменено")
   events = {}
   sent = {}
   advance(10)
   ke_onTick()
   report("rally_finish_timeout_cancel_restores_finish",
-    timeoutPick ~= nil and timeoutRetry ~= nil and state_phase() == "idle"
+    timeoutPick ~= nil and timeoutRetry1 ~= nil and firstTimeoutRetried
+      and state_phase() == "idle"
       and RALLY_RB_T.finishText() == fileBefore
       and RALLY_RB_T.stateFinish() == stateBefore
       and chat_has("Ралли отменено"),
-    "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText())
+    "phase=" .. state_phase() .. " retry2=" .. tostring(timeoutRetry2 ~= nil)
+      .. " file=" .. RALLY_RB_T.finishText())
 
   -- Countdown rally unavailable retries exhausted -> restore original finish.
   set_world({ 0, 1 })
