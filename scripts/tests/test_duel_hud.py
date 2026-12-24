@@ -48,6 +48,9 @@ SERVER_PASSES = (
     'duel_disconnect_stops_duel',
     'duel_timeout_20min_without_winner',
     'duel_accept_pending_keeps_invite',
+    'duel_standings_clear_on_duel_start',
+    'duel_pick_route_seq_stale_ignored',
+    'duel_pick_route_none_seq_accepted',
 )
 
 CLIENT_PASSES = (
@@ -63,6 +66,8 @@ CLIENT_PASSES = (
     'duel_client_bridges_to_server',
     'duel_hud_ready_reemits_cached_invite',
     'old_duel_finish_picker_removed',
+    'duel_picker_caches_adj_per_tier',
+    'duel_picker_deadline_aborts_early',
 )
 
 

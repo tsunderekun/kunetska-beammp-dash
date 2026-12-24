@@ -123,6 +123,10 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'recover_avoids_junction_10m',
             'recover_no_safe_point_falls_back_to_cp',
             'recover_no_safe_point_falls_back_to_start',
+            'grid_drag_long_slot_fallback_on_road',
+            'grid_duel_slot_snaps_to_nearest_road',
+            'grid_duel_no_near_road_falls_back_to_line',
+            'grid_no_road_graph_keeps_slot',
         ):
             self.assertIn('PASS ' + name, text)
         self.assertEqual(0, failures, text + '\n--- prints ---\n' + prints)
@@ -182,6 +186,16 @@ class RouteGuardServerHarnessTests(unittest.TestCase):
             'sprint_start_invalid_retries_then_positions',
             'sprint_start_disconnect_retries_then_positions',
             'sprint_start_timeout_retries_then_positions',
+            'drag_cancel_single_message',
+            'ring_finish_picker_seq_stale_ignored',
+            'ring_finish_picker_none_seq_accepted',
+            'ring_finish_picker_legacy_accepted',
+            'sprint_start_picker_seq_stale_ignored',
+            'sprint_start_picker_none_seq_accepted',
+            'sprint_start_picker_legacy_accepted',
+            'drag_picker_seq_stale_ignored',
+            'drag_picker_none_seq_accepted',
+            'drag_picker_legacy_accepted',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

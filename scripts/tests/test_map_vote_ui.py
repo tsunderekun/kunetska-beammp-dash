@@ -76,7 +76,7 @@ class MapVoteLuaStaticTests(unittest.TestCase):
 
     def test_no_new_top_level_locals(self):
         count = sum(1 for line in self.lua.splitlines() if re.match(r'^local\s', line))
-        # Existing baseline is 197; LuaJIT allows at most 200 per chunk.
+        # Existing baseline is 120; LuaJIT allows at most 200 per chunk.
         self.assertLessEqual(count, 200)
 
     def test_mod_script_has_early_map_vote_stubs(self):
