@@ -6,7 +6,7 @@ Updated: 2026-12-24.
 
 Release `v1.6.2`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.6.2.md](releases/v1.6.2.md) (previous — [releases/v1.6.1.md](releases/v1.6.1.md)).
 
-After `v1.6.2` in `main` (no new release yet; `bundle_version` and the live server are still `v1.6.2`): **player track ratings** — post-race votes in the HUD, SQLite `track_votes`, a smoothed rating and exploration for new tracks in library rotation, and the percentage/vote count with a "New" badge in the dashboard.
+After `v1.6.2` in `main` (no new release yet; `bundle_version` and the live server are still `v1.6.2`): **player track ratings** — post-race votes in the HUD, SQLite `track_votes`, a smoothed rating and exploration for new tracks in library rotation, and the percentage/vote count with a "New" badge in the dashboard. **Player car choice** — global `car_pick_mode` (`random`/`player`), each player picks a model from the filtered pool in a 20-second HUD picker (those who do not choose get a random car), per-player `ke_prepare`, abilities and `race_start.participants[].car` follow the participant's car; the picker is not used in duels, `/roll` and the `heat_final` final.
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -87,7 +87,6 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## Ideas
 
-- **Player car choice.** Next step: every player picks their own car from the allowed pool. The mode is global — `car_pick_mode` on the "Race settings" tab: random from the pool (as now) or player choice. Active filters and config/pool limits remain mandatory and narrow the list of cars available for selection: the player picks only from the allowed pool.
 - **Speed Trap / Speed Zone.** Later, Phase 1 only: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
 
 ## What we do not do

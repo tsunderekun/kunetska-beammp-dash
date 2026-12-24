@@ -17,7 +17,7 @@ The client `KunetskaEvents` is installed for players in `Resources/Client/Kunets
 
 The `KunetskaLeaderboard` app shows place, derby points or distance, time and penalty in a race. It updates once per second; distance is measured along the route, not in a straight line.
 
-The HUD is split inside the app folder: `app.vue` keeps the template and imports relative `hud/*.js` modules (settings, music, roulette and mystery, boost and recovery, abilities, ring, lobby, duels, results, races, isolated clocks) plus one stylesheet at `styles/app.scss` loaded via `<style scoped lang="scss" src>`. Do not split styles into SCSS partials with `@import`/`@use`: BeamNG compiles mod UI SCSS with dart-sass but only prefetches SCSS files from its own file index (`/ui/ui-vue/src/`), so imports of mod-local partials do not resolve. The client zip build packs the whole `ui` folder.
+The HUD is split inside the app folder: `app.vue` keeps the template and imports relative `hud/*.js` modules (settings, music, roulette and mystery, car choice, boost and recovery, abilities, ring, lobby, duels, results, races, isolated clocks) plus one stylesheet at `styles/app.scss` loaded via `<style scoped lang="scss" src>`. Do not split styles into SCSS partials with `@import`/`@use`: BeamNG compiles mod UI SCSS with dart-sass but only prefetches SCSS files from its own file index (`/ui/ui-vue/src/`), so imports of mod-local partials do not resolve. The client zip build packs the whole `ui` folder.
 
 The header title with the race format, the ready-check window and the reset counter live in it too. These are separate `Kunetska*` events inside one app; there is no separate app per badge.
 
@@ -66,6 +66,14 @@ Ready-check is a separate phase before `ke_prepare`. It is off by default and en
 The server sends `ke_ready_check` with the payload `race_id|deadline_epoch|ready_count|total|required`. The HUD shows a large `N/N` counter, a "Need X more" or "Ready to start" line, a remaining-time bar, a secondary timer and "Готов" / "Не готов" (ready / not ready) buttons (the latter stays neutral until selected). The vote goes out as the `ke_ready` event (`race_id|1` or `race_id|0`), and it can be changed until the deadline. The server counts the result: everyone ready means an immediate start, on timeout those not ready are dropped, and with fewer than two ready the race is cancelled.
 
 The HUD only mirrors state. If the client did not understand the event or the HUD is not installed, it simply does not vote and drops on timeout. The overlay closes on `ke_stop` and `ke_prepare`.
+
+## Car choice
+
+With `car_pick_mode=player` the server sends `ke_car_pick` before `ke_prepare` (after ready-check or immediately): `show|<seq>|<seconds>|<model>|<name>~<model>|<name>~...` for 20 seconds or `hide`. Client Lua (`M.ke_car_pick`, state `M._carPick`) parses the event, clamps the timer to 1..120 seconds, drops invalid entries and emits the HUD event `KunetskaCarPick` `{ show, seq, seconds, models }` (`hide` sends `{ show=false }`). On `ke_uiHudReady` an active `show` is re-emitted (with `sent`/`model` when the choice was already made). State clears on `ke_prepare`, `ke_stop`, mission end, `hide` and timer expiry.
+
+The HUD overlay lives in `hud/carPick.js` (`createCarPick`): a dialog with a model list (`role="listbox"`, `role="option"`), remaining-seconds bar and number, arrow/Home/End navigation and RU/EN labels via `t()`. Clicking a model calls `engineLua("ke_send_car('...')")`; after sending it shows "Choice sent" / «Выбор отправлен» and disables the buttons. The `ke_send_car(model)` bridge (global function and `M.ke_send_car`) accepts only a model from the active list, once and before the deadline, and sends `ke_send_car` `<seq>|<model>` to the server; `modScript.lua` has a no-op `ke_send_car` stub while the extension loads. The overlay closes on unmount, timer expiry and `hide`, and is never shown together with the roulette.
+
+In `player` mode the server sends no `ke_roulette`: the per-player `ke_prepare` (first four fields are the player's car) spawns the car immediately, as in a duel. In `random` mode the roulette stays as before.
 
 ## Reset limit
 
