@@ -4823,7 +4823,34 @@ end
 
 -- Shared random-finish/start picker helpers. They live on M so the client file
 -- does not spend top-level locals (LuaJIT limit is 200).
-M._pickState = { seq = 0, diagAt = 0, diagKey = "" }
+M._pickState = { seq = 0, reqSeq = nil, diagAt = 0, diagKey = "" }
+
+-- Extracts the optional request token `seq=N` from a picker payload and keeps
+-- it on M._pickState for the reply echo. Accepts `seq=N` as the whole payload
+-- (drag/duel), a trailing `|seq=N` field, or a trailing `;seq=N` token in the
+-- avoid tail. The cleaned payload is returned unchanged otherwise so legacy
+-- servers and pickers see the exact old fields.
+M._pickParseSeq = function(rawData)
+    local st = M._pickState
+    st.seq = (st.seq or 0) + 1
+    st.reqSeq = nil
+    if type(rawData) ~= "string" then rawData = "" end
+    local text = rawData
+    local seq = nil
+    while true do
+        local head, num = text:match("^(.-)[|;]seq=(%d+)%s*$")
+        if not head then break end
+        text = head
+        if not seq then seq = tonumber(num) end
+    end
+    local tail = text:match("^%s*seq=(%d+)%s*$")
+    if tail then
+        if not seq then seq = tonumber(tail) end
+        text = ""
+    end
+    st.reqSeq = seq
+    return text, seq
+end
 
 -- One short line per pick (a pick happens on request, not every tick). Identical
 -- reasons within 3 seconds are collapsed so a retry cannot spam the log.
@@ -5334,18 +5361,22 @@ local function onPickRandomFinish(rawData)
     -- Every picker request must produce exactly one reply. The server waits 10
     -- seconds and then falls back to the current finish, so silence makes the
     -- whole lobby sit still. One invocation == one answer.
-    M._pickState.seq = (M._pickState.seq or 0) + 1
+    rawData = M._pickParseSeq(rawData)
     local answered = false
-    local function reply(payload, why, count, detail)
+    local function reply(base, why, count, detail)
         if answered then return end
         answered = true
+        local reqSeq = M._pickState.reqSeq
+        local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
+        local payload = base .. suffix
         local sent = pcall(function()
             if TriggerServerEvent then TriggerServerEvent("ke_send_pos", payload) end
         end)
         M._pickDiag("finish", why, count or 0,
             (detail and (detail .. "; ") or "")
             .. "seq=" .. tostring(M._pickState.seq)
-            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (reqSeq and (", req=" .. tostring(reqSeq)) or "")
+            .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
             .. (sent and "" or " send-error"))
     end
 
@@ -5528,6 +5559,9 @@ local function onPickRandomFinish(rawData)
                 pick.pos.x, pick.pos.y, pick.pos.z, label)
             if kind == "road" and actualSurface then
                 payload = payload .. "|" .. actualSurface
+            elseif M._pickState.reqSeq then
+                -- With a seq suffix the 5th field stays the surface slot.
+                payload = payload .. "|"
             end
             reply(payload, "picked " .. tostring(kind), #pois + #roads, detail)
             return
@@ -5535,9 +5569,10 @@ local function onPickRandomFinish(rawData)
 
         -- Nothing at all: the current position/camera is still a usable point,
         -- and it matches what the server would fall back to anyway.
-        reply(string.format("%.2f|%.2f|%.2f|%s",
-            origin.x, origin.y, origin.z, "текущая позиция (нет дорог)"),
-            "origin fallback", 0, detail)
+        local fallbackPayload = string.format("%.2f|%.2f|%.2f|%s",
+            origin.x, origin.y, origin.z, "текущая позиция (нет дорог)")
+        if M._pickState.reqSeq then fallbackPayload = fallbackPayload .. "|" end
+        reply(fallbackPayload, "origin fallback", 0, detail)
         showMsg(L("Рядом нет дорог — финиш поставлен на текущую позицию.", "No roads nearby — the finish is placed at the current position."), 4)
     end)
 
@@ -5551,18 +5586,22 @@ end
 
 local function onPickRandomStart(rawData)
     -- Same contract as the finish picker: always answer, once.
-    M._pickState.seq = (M._pickState.seq or 0) + 1
+    rawData = M._pickParseSeq(rawData)
     local answered = false
-    local function reply(payload, why, count, detail)
+    local function reply(base, why, count, detail)
         if answered then return end
         answered = true
+        local reqSeq = M._pickState.reqSeq
+        local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
+        local payload = base .. suffix
         local sent = pcall(function()
             if TriggerServerEvent then TriggerServerEvent("ke_send_start", payload) end
         end)
         M._pickDiag("start", why, count or 0,
             (detail and (detail .. "; ") or "")
             .. "seq=" .. tostring(M._pickState.seq)
-            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (reqSeq and (", req=" .. tostring(reqSeq)) or "")
+            .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
             .. (sent and "" or " send-error"))
     end
 
@@ -5758,18 +5797,22 @@ end
 -- after the finish within 7 deg and 6 m laterally. Quarter mile first, then
 -- 1/8 mile (201.168 m) with the same criteria; otherwise NONE (drag cancelled).
 M.ke_pick_drag = function(rawData)
-    M._pickState.seq = (M._pickState.seq or 0) + 1
+    M._pickParseSeq(rawData)
     local answered = false
-    local function reply(payload, why, count, detail)
+    local function reply(base, why, count, detail)
         if answered then return end
         answered = true
+        local reqSeq = M._pickState.reqSeq
+        local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
+        local payload = base .. suffix
         local sent = pcall(function()
             if TriggerServerEvent then TriggerServerEvent("ke_send_drag", payload) end
         end)
         M._pickDiag("drag", why, count or 0,
             (detail and (detail .. "; ") or "")
             .. "seq=" .. tostring(M._pickState.seq)
-            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (reqSeq and (", req=" .. tostring(reqSeq)) or "")
+            .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
             .. (sent and "" or " send-error"))
     end
 
@@ -6146,33 +6189,89 @@ local function doTeleportToGrid(tp)
             nearestRoadHalfWidth(tp.pos))
     local lateral, back = M._gridSlot(tp.slot or 0, opts)
     -- Road surface check: try the nominal slot, then the centre line, then
-    -- closer to the start line. A slot off the road is never left as is.
+    -- closer to the start line in 2 m steps down to the line and centre.
+    -- targetPos/targetDir are accepted only from an on-road candidate: a naive
+    -- last-try assignment used to leave an off-road slot as the final pose.
     local roadGrid, roadCell = racePath.roadGrid, racePath.roadCell
     local segGrid, segCell = racePath.roadSegGrid, racePath.roadSegCell
-    local tries = { { lateral, back } }
-    if lateral ~= 0 then tries[#tries + 1] = { 0, back } end
-    for k = 1, 3 do tries[#tries + 1] = { 0, math.max(0, back - 2 * k) } end
+    local hasSeg = type(segGrid) == "table" and next(segGrid) ~= nil
+    local hasRoad = type(roadGrid) == "table" and next(roadGrid) ~= nil
+    local nominalPos, nominalDir = M._gridPoint(tp.pos, dir, lateral, back)
+    nominalDir = nominalDir or dir
     local targetPos, targetDir = nil, dir
-    for _, cand in ipairs(tries) do
-        local pos, tangent = M._gridPoint(tp.pos, dir, cand[1], cand[2])
-        targetDir = tangent or dir
-        local onRoad = true
-        if not (M._ringActive and racePath.route) then
-            if segGrid then
-                local probe = M._roadProbe(segGrid, segCell, pos, 12, 6)
-                if probe then
-                    pos = vec3(pos.x, pos.y, probe.z)
-                else
-                    onRoad = false
-                end
-            elseif roadGrid then
-                local np = M._nearestRoad(roadGrid, roadCell, pos, 18)
-                if np then pos = vec3(pos.x, pos.y, np.z) end
-                onRoad = M._nearRoad(roadGrid, roadCell, pos, 18, 10)
+    if not (hasSeg or hasRoad) then
+        -- No road graph on the map: keep the plain slot placement.
+        targetPos, targetDir = nominalPos, nominalDir
+    else
+        local tries = {}
+        local seen = {}
+        local function addTry(lat, bk)
+            local key = string.format("%.2f|%.2f", lat, bk)
+            if not seen[key] then
+                seen[key] = true
+                tries[#tries + 1] = { lat, bk }
             end
         end
-        targetPos = pos
-        if onRoad then break end
+        addTry(lateral, back)
+        if lateral ~= 0 then addTry(0, back) end
+        local b = back - 2
+        while b >= 0 do
+            if lateral ~= 0 then addTry(lateral, b) end
+            addTry(0, b)
+            b = b - 2
+        end
+        addTry(0, 0)
+        for _, cand in ipairs(tries) do
+            local pos, tangent = M._gridPoint(tp.pos, dir, cand[1], cand[2])
+            local tdir = tangent or dir
+            local onRoad = true
+            if not (M._ringActive and racePath.route) then
+                if hasSeg then
+                    local probe = M._roadProbe(segGrid, segCell, pos, 12, 6)
+                    if probe then
+                        pos = vec3(pos.x, pos.y, probe.z)
+                    else
+                        onRoad = false
+                    end
+                elseif hasRoad then
+                    local np = M._nearestRoad(roadGrid, roadCell, pos, 18)
+                    if np then pos = vec3(pos.x, pos.y, np.z) end
+                    onRoad = M._nearRoad(roadGrid, roadCell, pos, 18, 10)
+                end
+            end
+            if onRoad then
+                targetPos, targetDir = pos, tdir
+                break
+            end
+        end
+        if not targetPos then
+            -- Every grid attempt missed: snap the nominal slot to the nearest
+            -- road (projection on a segment first, then a road node), keeping
+            -- the grid heading. Last resort is the start/finish point itself.
+            if hasSeg then
+                local probe = M._roadProbe(segGrid, segCell, nominalPos, 25, 15)
+                if probe then
+                    targetPos = vec3(probe.x, probe.y, probe.z)
+                    targetDir = nominalDir
+                end
+            end
+            if not targetPos and hasRoad then
+                local np = M._nearestRoad(roadGrid, roadCell, nominalPos, 30)
+                if np then
+                    targetPos = vec3(np.x, np.y, np.z)
+                    targetDir = nominalDir
+                end
+            end
+            if targetPos then
+                M._pickDiag("grid", "snapped to road", 0,
+                    string.format("slot=%s back=%.1f", tostring(tp.slot or 0), back))
+            else
+                targetPos = tp.pos
+                targetDir = dir
+                M._pickDiag("grid", "fallback to line", 0,
+                    string.format("slot=%s back=%.1f", tostring(tp.slot or 0), back))
+            end
+        end
     end
     targetPos = targetPos or tp.pos
 
@@ -8542,18 +8641,22 @@ M.ke_duelHudReady = ke_duelHudReady
 -- drift and runoff: target 1/4 mile (402.336 m), fallback 1/8 mile (201.168 m).
 -- Reply: sx|sy|sz|fx|fy|fz|dx|dy|length|tier, or NONE.
 M.ke_duel_pick_route = function(rawData)
-    M._pickState.seq = (M._pickState.seq or 0) + 1
+    M._pickParseSeq(rawData)
     local answered = false
-    local function reply(payload, why, count, detail)
+    local function reply(base, why, count, detail)
         if answered then return end
         answered = true
+        local reqSeq = M._pickState.reqSeq
+        local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
+        local payload = base .. suffix
         local sent = pcall(function()
             if TriggerServerEvent then TriggerServerEvent("ke_duel_finish", payload) end
         end)
         M._pickDiag("duel", why, count or 0,
             (detail and (detail .. "; ") or "")
             .. "seq=" .. tostring(M._pickState.seq)
-            .. ", reply=" .. (payload == "NONE" and "NONE" or "coords")
+            .. (reqSeq and (", req=" .. tostring(reqSeq)) or "")
+            .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
             .. (sent and "" or " send-error"))
     end
 
@@ -8570,8 +8673,18 @@ M.ke_duel_pick_route = function(rawData)
             reply("NONE", "no road graph", 0)
             return
         end
+        -- The picker runs synchronously on the game thread while the server
+        -- waits 8 s; keep the whole call (including graph setup) inside a 3.5 s
+        -- budget so a huge road graph still gets a reply in time.
+        local pickDeadline = os.clock() + 3.5
         local nodeIds = {}
+        local scanned = 0
         for id, node in pairs(nodes) do
+            scanned = scanned + 1
+            if scanned % 256 == 0 and os.clock() > pickDeadline then
+                reply("NONE", "deadline", 0)
+                return
+            end
             if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
                 nodeIds[#nodeIds + 1] = id
             end
@@ -8580,7 +8693,15 @@ M.ke_duel_pick_route = function(rawData)
             reply("NONE", "no road graph", 0)
             return
         end
+        if os.clock() > pickDeadline then
+            reply("NONE", "deadline", 0)
+            return
+        end
         table.sort(nodeIds, function(a, b) return tostring(a) < tostring(b) end)
+        if os.clock() > pickDeadline then
+            reply("NONE", "deadline", 0)
+            return
+        end
 
         local function posOf(id)
             local n = nodes[id]
@@ -8590,13 +8711,20 @@ M.ke_duel_pick_route = function(rawData)
         local function flatLen(x, y) return math.sqrt(x * x + y * y) end
         local COS8 = math.cos(math.rad(8))
         local COS12 = math.cos(math.rad(12))
-        local pickDeadline = os.clock() + 3.5
+        local adjCache = {}
 
         local function buildAdj(minDriv)
+            local cached = adjCache[minDriv]
+            if cached then return cached end
+            if os.clock() > pickDeadline then return nil end
             local adj = {}
             for _, id in ipairs(nodeIds) do
+                if os.clock() > pickDeadline then return nil end
                 local list = {}
+                local edgeCount = 0
                 for _, edge in ipairs(rg.adj[id] or {}) do
+                    edgeCount = edgeCount + 1
+                    if edgeCount % 128 == 0 and os.clock() > pickDeadline then return nil end
                     local nbId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg)
@@ -8608,9 +8736,11 @@ M.ke_duel_pick_route = function(rawData)
                         end
                     end
                 end
+                if os.clock() > pickDeadline then return nil end
                 table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
                 adj[id] = list
             end
+            adjCache[minDriv] = adj
             return adj
         end
 
@@ -8621,9 +8751,13 @@ M.ke_duel_pick_route = function(rawData)
             local curPos = posOf(sid)
             local total, steps = 0, 0
             while total < 20 and steps < 12 do
+                if os.clock() > pickDeadline then return 0 end
                 steps = steps + 1
                 local best, bestDot = nil, COS8
+                local checkedWays = 0
                 for _, nb in ipairs(adj[curId] or {}) do
+                    checkedWays = checkedWays + 1
+                    if checkedWays % 128 == 0 and os.clock() > pickDeadline then return 0 end
                     if nb.id ~= prevId and M._linkAllowsTravel(nb.link, curId, nb.id) then
                         local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
                         local l = flatLen(vx, vy)
@@ -8715,17 +8849,21 @@ M.ke_duel_pick_route = function(rawData)
         end
 
         local function search(minDriv, tier, target, minRunoff)
+            if os.clock() > pickDeadline then return nil end
             local adj = buildAdj(minDriv)
+            if not adj then return nil end
             local seed = math.floor((os.time() or 0) + (os.clock() or 0) * 100000)
             seed = math.abs(seed) % 2147483647
             if seed < 1 then seed = 1 end
             local order = {}
             for i = 1, #nodeIds do order[i] = nodeIds[i] end
             for i = #order, 2, -1 do
+                if i % 1024 == 0 and os.clock() > pickDeadline then return nil end
                 seed = (seed * 48271) % 2147483647
                 local j = (seed % i) + 1
                 order[i], order[j] = order[j], order[i]
             end
+            if os.clock() > pickDeadline then return nil end
             local best, examined = nil, 0
             for oi = 1, #order do
                 if os.clock() > pickDeadline then return best end
@@ -8748,7 +8886,7 @@ M.ke_duel_pick_route = function(rawData)
                                 local steps = 0
                                 while total < limit and steps < 260 do
                                     steps = steps + 1
-                                    if steps >= 32 and steps % 32 == 0 and os.clock() > pickDeadline then
+                                    if os.clock() > pickDeadline then
                                         return best
                                     end
                                     local curAdj = adj[curId]
@@ -8761,6 +8899,9 @@ M.ke_duel_pick_route = function(rawData)
                                     hx, hy = hx / hl, hy / hl
                                     local bestNb, bestDot = nil, COS12
                                     for bi = 1, #curAdj do
+                                        if bi % 128 == 0 and os.clock() > pickDeadline then
+                                            return best
+                                        end
                                         local nb = curAdj[bi]
                                         if nb.id ~= prevId
                                             and M._linkAllowsTravel(nb.link, curId, nb.id) then
@@ -8808,13 +8949,14 @@ M.ke_duel_pick_route = function(rawData)
         local best = nil
         for _, target in ipairs(targets) do
             for _, tier in ipairs(tiers) do
+                if os.clock() > pickDeadline then break end
                 local cand = search(tier.minDriv, tier, target, tier.runoff)
                 if cand then best = cand; break end
             end
-            if best then break end
+            if best or os.clock() > pickDeadline then break end
         end
         if not best then
-            reply("NONE", "no straight flat road", #nodeIds)
+            reply("NONE", os.clock() > pickDeadline and "deadline" or "no straight flat road", #nodeIds)
             return
         end
         local detail = string.format(

@@ -699,6 +699,111 @@ report("grid_narrow_road_center_line",
   tp ~= nil and math.abs(tp.pos.x) < 0.3 and math.abs(tp.pos.y + 13.5) < 0.3,
   string.format("pos=%s,%s", tp and tp.pos.x or -1, tp and tp.pos.y or -1))
 
+-- Drag grid fallback: a narrow road with a long vehicle and a slot far beyond
+-- the 20 m pre-start must shift back in 2 m steps until it lies on the road,
+-- never keep the last off-road candidate.
+do
+  reset()
+  for i = 0, 25 do
+    addNode(i + 1, 0, -20 + i * 25, 10, 2.5)
+  end
+  for i = 1, 25 do
+    link(i, i + 1, 1.0)
+    link(i + 1, i, 1.0)
+  end
+  local dragTpOk, dragTpErr = prepareRace("drag", 0, 402, 10, 0, 0, 10,
+    { checkpoints = 0, slot = 9, vehicle = { length = 7.0 } })
+  vehicle = makeVehicle(500, 500, 0, 0, 0, 0, { length = 7.0 })
+  M.onUpdate(1.3)
+  local dragTp = lastSafeTeleport
+  local segG, segC = M._racePath.roadSegGrid, M._racePath.roadSegCell
+  local dragOnSeg = dragTp and M._roadProbe(segG, segC, dragTp.pos, 12, 6) ~= nil
+  report("grid_drag_long_slot_fallback_on_road",
+    dragTpOk and dragTp ~= nil and dragOnSeg
+      and math.abs(dragTp.pos.x) < 0.5 and dragTp.pos.y <= -20
+      and math.abs(dragTp.pos.z - 10) < 0.5
+      and countSent("ke_drag_unavailable") == 0
+      and lastQuatDir and math.abs(lastQuatDir.y - 1) < 0.05,
+    string.format("err=%s pos=%s,%s,%s onSeg=%s dir=%s,%s", tostring(dragTpErr),
+      dragTp and dragTp.pos.x or -999, dragTp and dragTp.pos.y or -999,
+      dragTp and dragTp.pos.z or -999, tostring(dragOnSeg),
+      lastQuatDir and lastQuatDir.x or -9, lastQuatDir and lastQuatDir.y or -9))
+end
+
+-- Duel grid fallback: every slot candidate misses segments (road 20 m to the
+-- side) -> snap the nominal slot onto the nearest road edge; direction kept.
+do
+  reset()
+  for i = 0, 28 do
+    addNode(i + 1, 20, -100 + i * 25, 10, 2.5)
+  end
+  for i = 1, 28 do
+    link(i, i + 1, 1.0)
+    link(i + 1, i, 1.0)
+  end
+  local snapOk, snapErr = prepareRace("duel", 0, 402, 10, 0, 0, 10,
+    { checkpoints = 0, slot = 0 })
+  vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+  M.onUpdate(1.3)
+  local snapTp = lastSafeTeleport
+  local segG2, segC2 = M._racePath.roadSegGrid, M._racePath.roadSegCell
+  report("grid_duel_slot_snaps_to_nearest_road",
+    snapOk and snapTp ~= nil and math.abs(snapTp.pos.x - 20) < 0.6
+      and math.abs(snapTp.pos.z - 10) < 0.5
+      and M._roadProbe(segG2, segC2, snapTp.pos, 1, 6) ~= nil
+      and lastQuatDir and math.abs(lastQuatDir.y - 1) < 0.05
+      and countSent("ke_drag_unavailable") == 0,
+    string.format("err=%s pos=%s,%s,%s dir=%s,%s", tostring(snapErr),
+      snapTp and snapTp.pos.x or -999, snapTp and snapTp.pos.y or -999,
+      snapTp and snapTp.pos.z or -999,
+      lastQuatDir and lastQuatDir.x or -9, lastQuatDir and lastQuatDir.y or -9))
+end
+
+-- Duel grid fallback: no segment/node within snap radii -> the start/finish
+-- point (on the road) is the safe last resort instead of an off-road slot.
+do
+  reset()
+  for i = 0, 28 do
+    addNode(i + 1, 100, -100 + i * 25, 10, 2.5)
+  end
+  for i = 1, 28 do
+    link(i, i + 1, 1.0)
+    link(i + 1, i, 1.0)
+  end
+  local lineOk, lineErr = prepareRace("duel", 0, 402, 10, 0, 0, 10,
+    { checkpoints = 0, slot = 2 })
+  vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+  M.onUpdate(1.3)
+  local lineTp = lastSafeTeleport
+  report("grid_duel_no_near_road_falls_back_to_line",
+    lineOk and lineTp ~= nil and math.abs(lineTp.pos.x) < 0.1
+      and math.abs(lineTp.pos.y) < 0.1 and math.abs(lineTp.pos.z - 10) < 0.1
+      and lastQuatDir and math.abs(lastQuatDir.y - 1) < 0.05
+      and countSent("ke_drag_unavailable") == 0,
+    string.format("err=%s pos=%s,%s,%s", tostring(lineErr),
+      lineTp and lineTp.pos.x or -999, lineTp and lineTp.pos.y or -999,
+      lineTp and lineTp.pos.z or -999))
+end
+
+-- A map without any road graph keeps the plain grid slot placement.
+do
+  reset()
+  local noRoadOk, noRoadErr = prepareRace("duel", 0, 402, 0, 0, 0, 0,
+    { checkpoints = 0, slot = 0 })
+  vehicle = makeVehicle(500, 500, 0, 0, 0, 0)
+  M.onUpdate(1.3)
+  local noRoadTp = lastSafeTeleport
+  report("grid_no_road_graph_keeps_slot",
+    noRoadOk and noRoadTp ~= nil
+      and math.abs(noRoadTp.pos.x + 2.2) < 0.2
+      and math.abs(noRoadTp.pos.y + 5.5) < 0.2
+      and math.abs(noRoadTp.pos.z) < 0.1
+      and lastQuatDir and math.abs(lastQuatDir.y - 1) < 0.05,
+    string.format("err=%s pos=%s,%s,%s", tostring(noRoadErr),
+      noRoadTp and noRoadTp.pos.x or -999, noRoadTp and noRoadTp.pos.y or -999,
+      noRoadTp and noRoadTp.pos.z or -999))
+end
+
 -- ===========================================================================
 -- 4. Unified checkpoints: sprint windows, rally count, junction and crest
 -- ===========================================================================

@@ -482,6 +482,70 @@ report("old_duel_finish_picker_removed",
   M.ke_duel_pick_finish == nil and type(M.ke_duel_pick_route) == "function",
   tostring(M.ke_duel_pick_finish) .. "/" .. tostring(M.ke_duel_pick_route))
 
+-- ---------------------------------------------------------------------------
+-- Picker time budget and adjacency cache: a 300 m road misses 402 m on both
+-- tiers and picks 201 m tier A; the A adjacency built for the 402 m pass is
+-- reused instead of rebuilt. A dense graph with a ticking clock aborts inside
+-- buildAdj's deadline checks and still answers.
+-- ---------------------------------------------------------------------------
+do
+  buildStraightRoad(300, 25, 0)
+  M._roadGraphCache = nil
+  resetLogs()
+  local savedAllowed = M._nodeAllowed
+  local allowedCalls = 0
+  M._nodeAllowed = function(...)
+    allowedCalls = allowedCalls + 1
+    return savedAllowed(...)
+  end
+  M.ke_duel_pick_route("")
+  M._nodeAllowed = savedAllowed
+  local cachedReply = lastSent("ke_duel_finish")
+  local cachedParts = splitFields(cachedReply)
+  report("duel_picker_caches_adj_per_tier",
+    cachedReply ~= nil and cachedReply ~= "NONE"
+      and cachedParts[9] and math.abs(tonumber(cachedParts[9]) - 201.168) < 1.5
+      and cachedParts[10] == "A"
+      and allowedCalls > 0 and allowedCalls <= 70,
+    string.format("reply=%s calls=%d", tostring(cachedReply), allowedCalls))
+end
+
+do
+  buildStraightRoad(80 * 25, 25, 0)
+  mapData.nodes = {}
+  for i = 1, 80 do
+    addNode(i, 0, (i - 1) * 25, 0)
+  end
+  for i = 1, 80 do
+    for j = 1, 80 do
+      if i ~= j then link(i, j, 1.0) end
+    end
+  end
+  M._roadGraphCache = nil
+  resetLogs()
+  local savedClock = os.clock
+  local savedAllowed = M._nodeAllowed
+  local allowedCalls, clockCalls = 0, 0
+  os.clock = function()
+    clockCalls = clockCalls + 1
+    clock = clock + 0.7
+    return clock
+  end
+  M._nodeAllowed = function(...)
+    allowedCalls = allowedCalls + 1
+    return savedAllowed(...)
+  end
+  M.ke_duel_pick_route("")
+  os.clock = savedClock
+  M._nodeAllowed = savedAllowed
+  local deadlineReply = lastSent("ke_duel_finish")
+  report("duel_picker_deadline_aborts_early",
+    deadlineReply ~= nil and deadlineReply == "NONE"
+      and allowedCalls < 1000 and clockCalls < 100,
+    string.format("reply=%s allowed=%d clocks=%d",
+      tostring(deadlineReply), allowedCalls, clockCalls))
+end
+
 results_text = table.concat(results, "\n")
 results_fail = failures
 prints_text = table.concat(logs, "\n")

@@ -1532,5 +1532,242 @@ if finishPrep then
     tostring(lastSafeTeleport))
 end
 
+-- ---------------------------------------------------------------------------
+-- Picker request token seq=N: echo only when present, legacy stays identical;
+-- finish/start avoid tails survive both `;seq=N` and `|seq=N`; drag/duel
+-- accept "seq=N"; repeated requests are never dropped.
+-- ---------------------------------------------------------------------------
+do
+  local function buildPickStraight()
+    for i = 0, 44 do
+      addNode(i + 1, i * 25, 0, 10)
+    end
+    for i = 1, 44 do
+      link(i, i + 1, 1.0)
+      link(i + 1, i, 1.0)
+    end
+  end
+
+  -- Legacy payloads without seq stay byte-identical and NONE is exactly NONE.
+  reset()
+  M.ke_race_format("sprint")
+  vehicle = makeVehicle(100, 200, 300, 0, 1)
+  ok, err = pickFinish("auto|700|3200")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_legacy_finish_payload_unchanged",
+    ok and pos and pos.data ~= "NONE" and #parts == 4
+      and tonumber(parts[1]) == 100 and tonumber(parts[2]) == 200,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  reset()
+  vehicle = makeVehicle(10, 10, 10, 0, 1)
+  ok, err = pickStart("0|1000|0|1000|4000")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_legacy_start_payload_unchanged",
+    ok and pos and pos.data ~= "NONE" and #parts == 7,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  reset()
+  sent = {}
+  pcall(M.ke_pick_drag, "")
+  local legacyDragNone = lastSent()
+  sent = {}
+  pcall(M.ke_duel_pick_route, "")
+  local legacyDuelNone = lastSent()
+  reset()
+  ok, err = pickFinish("auto|700|3200")
+  pos = lastSent()
+  local legacyFinishNone = pos and pos.data
+  ok, err = pickStart("0|0|0|1000|4000")
+  pos = lastSent()
+  local legacyStartNone = pos and pos.data
+  report("seq_legacy_none_exactly_unchanged",
+    legacyDragNone and legacyDragNone.name == "ke_send_drag" and legacyDragNone.data == "NONE"
+      and legacyDuelNone and legacyDuelNone.name == "ke_duel_finish" and legacyDuelNone.data == "NONE"
+      and legacyFinishNone == "NONE" and legacyStartNone == "NONE",
+    tostring(legacyDragNone and legacyDragNone.data) .. "/"
+      .. tostring(legacyDuelNone and legacyDuelNone.data) .. "/"
+      .. tostring(legacyFinishNone) .. "/" .. tostring(legacyStartNone))
+
+  -- Finish with seq and no surface: explicit empty 5th field, seq is 6th.
+  reset()
+  M.ke_race_format("sprint")
+  vehicle = makeVehicle(100, 200, 300, 0, 1)
+  ok, err = pickFinish("auto|700|3200|seq=5")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_finish_echo_empty_surface",
+    ok and pos and pos.name == "ke_send_pos" and pos.data ~= "NONE"
+      and #parts == 5 + 1 and parts[5] == "" and parts[6] == "seq=5"
+      and tonumber(parts[1]) == 100 and tonumber(parts[2]) == 200,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  -- A later legacy request must not inherit the previous request's seq.
+  ok, err = pickFinish("auto|700|3200")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_not_reused_after_legacy_request",
+    ok and pos and #parts == 4 and tostring(pos.data):find("seq=", 1, true) == nil,
+    pos and pos.data)
+
+  -- Finish with surface: surface stays 5th, seq is 6th.
+  reset()
+  M.ke_race_format("sprint")
+  vehicle = makeVehicle(0, 0, 0, 0, 1)
+  addNode(1, 0, 800, 0)
+  addNode(2, 0, 810, 0)
+  link(1, 2, 1.0)
+  link(2, 1, 1.0)
+  ok, err = pickFinish("rally_asphalt|700|3200|seq=5")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_finish_echo_surface",
+    ok and pos and pos.name == "ke_send_pos" and #parts == 6
+      and parts[5] == "asphalt" and parts[6] == "seq=5",
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  -- NONE is echoed with the seq suffix.
+  reset()
+  ok, err = pickFinish("auto|700|3200|seq=5")
+  pos = lastSent()
+  report("seq_finish_none_echo",
+    ok and pos and pos.name == "ke_send_pos" and pos.data == "NONE|seq=5",
+    pos and pos.data)
+  ok, err = pickStart("0|0|0|1000|4000|seq=9")
+  pos = lastSent()
+  report("seq_start_none_echo",
+    ok and pos and pos.name == "ke_send_start" and pos.data == "NONE|seq=9",
+    pos and pos.data)
+
+  -- Finish avoid tail plus ;seq=N keeps the avoid point and skips that road.
+  reset()
+  M.ke_race_format("sprint")
+  vehicle = makeVehicle(0, 0, 0, 0, 1)
+  buildTwoStraightRoads(0, 800, { 900, 1000, 1100 })
+  ok, err = pickFinish("auto|700|3200|avoid=0:1000;seq=5")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_finish_avoid_semicolon_kept",
+    ok and pos and #parts == 6 and parts[6] == "seq=5" and parts[5] == ""
+      and tonumber(parts[1]) == 800 and tonumber(parts[2]) == 1000,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  -- Finish avoid tail plus |seq=N last field keeps the avoid point too.
+  ok, err = pickFinish("auto|700|3200|avoid=0:1000|seq=6")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_finish_avoid_pipe_kept",
+    ok and pos and #parts == 6 and parts[6] == "seq=6" and parts[5] == ""
+      and tonumber(parts[1]) == 800 and tonumber(parts[2]) == 1000,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  -- Start avoid tail and seq echo (8th field), both tail forms.
+  reset()
+  M.ke_race_format("sprint")
+  buildTwoStraightRoads(1000, 2000, { 0, 100, 200 })
+  ok, err = pickStart("0|0|100|1000|4000|avoid=1000:100;seq=7")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_start_avoid_semicolon_kept",
+    ok and pos and pos.name == "ke_send_start" and #parts == 8
+      and parts[8] == "seq=7" and tonumber(parts[1]) == 2000 and tonumber(parts[2]) == 100,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  ok, err = pickStart("0|0|100|1000|4000|avoid=1000:100|seq=8")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_start_avoid_pipe_kept",
+    ok and pos and #parts == 8 and parts[8] == "seq=8"
+      and tonumber(parts[1]) == 2000 and tonumber(parts[2]) == 100,
+    tostring(err) .. " data=" .. tostring(pos and pos.data))
+
+  -- Drag: legacy 10 fields, seq echo as 11th field.
+  reset()
+  buildPickStraight()
+  sent = {}
+  pcall(M.ke_pick_drag, "")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_legacy_drag_ten_fields",
+    pos and pos.name == "ke_send_drag" and pos.data ~= "NONE" and #parts == 10,
+    pos and pos.data)
+
+  sent = {}
+  pcall(M.ke_pick_drag, "seq=5")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_drag_echo_11th_field",
+    pos and pos.name == "ke_send_drag" and pos.data ~= "NONE" and #parts == 11
+      and parts[11] == "seq=5" and tonumber(parts[9]) ~= nil
+      and (parts[10] == "A" or parts[10] == "B"),
+    pos and pos.data)
+
+  sent = {}
+  pcall(M.ke_pick_drag, "seq=5")
+  pcall(M.ke_pick_drag, "seq=5")
+  local dragReplies = {}
+  for _, item in ipairs(sent) do
+    if item.name == "ke_send_drag" then dragReplies[#dragReplies + 1] = item.data end
+  end
+  report("seq_drag_repeat_same_seq_answers_twice",
+    #dragReplies == 2
+      and split(dragReplies[1])[11] == "seq=5"
+      and split(dragReplies[2])[11] == "seq=5",
+    table.concat(dragReplies, " / "))
+
+  -- Drag NONE with seq.
+  reset()
+  sent = {}
+  pcall(M.ke_pick_drag, "seq=9")
+  pos = lastSent()
+  report("seq_drag_none_echo",
+    pos and pos.name == "ke_send_drag" and pos.data == "NONE|seq=9",
+    pos and pos.data)
+
+  -- Duel: legacy 10 fields, seq echo as 11th field; stale/lower seq answered.
+  reset()
+  buildPickStraight()
+  sent = {}
+  pcall(M.ke_duel_pick_route, "")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_legacy_duel_ten_fields",
+    pos and pos.name == "ke_duel_finish" and pos.data ~= "NONE" and #parts == 10
+      and (parts[10] == "A" or parts[10] == "B"),
+    pos and pos.data)
+
+  sent = {}
+  pcall(M.ke_duel_pick_route, "seq=7")
+  pos = lastSent()
+  parts = split(pos and pos.data)
+  report("seq_duel_echo_11th_field",
+    pos and pos.name == "ke_duel_finish" and pos.data ~= "NONE" and #parts == 11
+      and parts[11] == "seq=7" and (parts[10] == "A" or parts[10] == "B"),
+    pos and pos.data)
+
+  sent = {}
+  pcall(M.ke_duel_pick_route, "seq=7")
+  pcall(M.ke_duel_pick_route, "seq=3")
+  local duelReplies = {}
+  for _, item in ipairs(sent) do
+    if item.name == "ke_duel_finish" then duelReplies[#duelReplies + 1] = item.data end
+  end
+  report("seq_duel_repeat_and_lower_seq_answered",
+    #duelReplies == 2
+      and split(duelReplies[1])[11] == "seq=7"
+      and split(duelReplies[2])[11] == "seq=3",
+    table.concat(duelReplies, " / "))
+
+  reset()
+  sent = {}
+  pcall(M.ke_duel_pick_route, "seq=8")
+  pos = lastSent()
+  report("seq_duel_none_echo",
+    pos and pos.name == "ke_duel_finish" and pos.data == "NONE|seq=8",
+    pos and pos.data)
+end
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
