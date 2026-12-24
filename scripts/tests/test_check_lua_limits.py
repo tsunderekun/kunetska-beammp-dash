@@ -84,6 +84,23 @@ class LuaLimitTests(unittest.TestCase):
         )
         self.assertEqual(maximum.upvalues, 1)
 
+    def test_real_mod_lua_budgets(self):
+        root = Path(__file__).resolve().parents[2]
+        paths = (
+            root / "plugins" / "server" / "KunetskaEvents" / "main.lua",
+            root / "plugins" / "client" / "KunetskaEvents" / "lua" / "ge"
+            / "extensions" / "kunetskaEvents.lua",
+            root / "plugins" / "client" / "KunetskaEvents" / "scripts"
+            / "KunetskaEvents" / "modScript.lua",
+        )
+        for path in paths:
+            count, maximum = analyze_source(path.read_text(encoding="utf-8"))
+            self.assertLessEqual(count, 100, f"{path.name}: top-level locals {count} > 100")
+            self.assertLessEqual(
+                maximum.upvalues, 30,
+                f"{path.name}: {maximum.name} has {maximum.upvalues} upvalues > 30",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

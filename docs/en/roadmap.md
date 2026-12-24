@@ -32,7 +32,7 @@ P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map ro
 - [x] `time` runtime flag: sync, persistence and time commands are disabled; the natural game clock stays.
 - [x] `hud` runtime flag: leaderboard auto-add and standings delivery are disabled; an already mounted app is not removed.
 - [x] `admin` is not gated: RBAC/audit are mandatory.
-- [ ] Physical split into separate BeamMP resources — only after contract and live tests.
+- [ ] Physical split into separate BeamMP resources — not planned for the foreseeable future: we stay on model B (one resource + flags). Returning to model A only after a loader smoke test on the target BeamMP and a real need.
 
 ## P1 — after the core
 
