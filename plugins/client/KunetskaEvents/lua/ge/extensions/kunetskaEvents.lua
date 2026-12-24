@@ -136,11 +136,26 @@ M._boostLevel = 0
 M._const = {}
 M._audio = {}
 M._rt = {}
-local finishPos = nil
-local finishRadius = 15
-local raceActive = false
-local racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0, lastAt = nil, lastPos = nil }
-M._racePath = racePath
+M._race = {
+    finishPos = nil,
+    finishRadius = 15,
+    raceActive = false,
+    raceGoTime = 0,
+    localFinished = false,
+    derbyMode = false,
+    checkpointsEnabled = false,
+    checkpoints = {},
+    currentCpIdx = 1,
+    collisionMode = "off", -- off | penalty | disq
+    powerupMode = "arcade", -- off | arcade | hardcore | mixed | mystery | abilities
+    lastPreparedMode = "roll",
+    pendingSwap = nil,
+    preStartFreeze = false,
+    finishFreeze = false, -- hold the car after the local player finishes
+    raceIntro = nil,
+    raceIntroVisible = false,
+}
+M._racePath = { route = nil, len = 0, startPos = nil, finishLockedAt = 0, lastAt = nil, lastPos = nil }
 -- Track cache state: ke_track chunks, the validated .trk used by the current
 -- race and the one-submit-per-race guard. All fields live on M (local budget).
 M._track = {
@@ -152,16 +167,10 @@ M._track = {
     submitDoneRaceId = nil,
     crcTable = nil,
 }
-local updateTimer = 0
-local lastPreparedMode = "roll"
-local derbyMode = false
-
-local pendingTeleport = nil
-local teleportTimer = 0
-local teleportElapsed = 0
-
-local collisionMode = "off" -- off | penalty | disq
-local raceGoTime = 0
+M._rt.updateTimer = 0
+M._rt.pendingTeleport = nil
+M._rt.teleportTimer = 0
+M._rt.teleportElapsed = 0
 M._rt.lastVel = nil
 M._rt.hitCooldown = 0
 M._rt.crashSampleTimer = 0
@@ -177,9 +186,8 @@ M._const.BAD_CFG_KEYWORDS = {
 }
 
 
-local freezeActive = false
-local freezeReapplyTimer = 0
-local finishFreeze = false -- hold the car after the local player finishes
+M._rt.freezeActive = false
+M._rt.freezeReapplyTimer = 0
 
 M._const.SOUND_FILES = {
     prepare   = "art/sound/ke_prepare.wav",
@@ -695,7 +703,7 @@ M._audio.onMusicSeed = function(raw)
     raceMusic.seed = seed
     -- Store only. Playback starts at GO (onCountdown calls startRaceMusic), so
     -- the soundtrack never leaks into the countdown / intro.
-    if raceActive then M._audio.startRaceMusic(seed) end
+    if M._race.raceActive then M._audio.startRaceMusic(seed) end
 end
 
 M._audio.updateRaceMusic = function(dt)
@@ -784,7 +792,7 @@ local function showScreenMessage(txt, ttl, icon)
     end)
 end
 
-local function showToast(title, msg, toastType, ttl)
+M._showToast = function(title, msg, toastType, ttl)
     local titleStr = tostring(title or L("Заезд", "Race"))
     local msgStr = tostring(msg or "")
     local t = ttl or 4
@@ -804,8 +812,8 @@ local function showToast(title, msg, toastType, ttl)
     showScreenMessage(titleStr .. ": " .. msgStr, t, (toastType == "error") and "error" or "info")
 end
 
-local function setVehicleFreeze(state)
-    freezeActive = state
+M._setVehicleFreeze = function(state)
+    M._rt.freezeActive = state
     pcall(function()
         local veh = be and be:getPlayerVehicle(0)
         if veh and veh.queueLuaCommand then
@@ -822,7 +830,7 @@ local function onSound(kind)
     M._audio.playEventSound(tostring(kind or "prepare"))
 end
 
-local function showMsg(txt, ttl)
+M._showMsg = function(txt, ttl)
     pcall(function()
         if ui_message then
             ui_message(txt, ttl or 4, "kunetskaEvents", "info")
@@ -849,26 +857,25 @@ function M.onDynastyTrack(raw)
     M._dynastyTrackEventId = (eventId ~= "" and eventId) or nil
     M._scheduleEventMapLightsOff(eventId)
     if M._audio.startNightTrack(duration, M._dynastyTrackFiles, M._const.DYNASTY_TRACK_VOLUME) then
-        showToast(L("ДИНАСТИЯ", "DYNASTY"), L("Вечер на трассе...", "Evening on the track..."), "info", 4)
+        M._showToast(L("ДИНАСТИЯ", "DYNASTY"), L("Вечер на трассе...", "Evening on the track..."), "info", 4)
     end
 end
 
 
 -- ================= ARCADE POWERUPS =================
 local powerups = {}
-local shieldTimer = 0
+M._rt.shieldTimer = 0
 local pickupClaimCooldown = 0
 
-local tempFreezeTimer = 0
+M._rt.tempFreezeTimer = 0
 
 local activeDebuffs = {} -- name -> seconds remaining (never permanent)
-local pendingRepairVel = nil
-local pendingRepairTimer = 0
+M._rt.pendingRepairVel = nil
+M._rt.pendingRepairTimer = 0
 local debuffTimer = 0
-local powerupMode = "arcade" -- off | arcade | hardcore | mixed | mystery | abilities
-local raceDistance = 0
+M._rt.raceDistance = 0
 local nextDebuffDistance = 0
-local lastDistancePos = nil
+M._rt.lastDistancePos = nil
 
 M._const.DEBUFF_DURATION = {
     fuel_leak = 20,
@@ -1343,18 +1350,18 @@ end
 
 local function clearPowerups()
     powerups = {}
-    shieldTimer = 0
+    M._rt.shieldTimer = 0
     pickupClaimCooldown = 0
     jokeEffects.cigarette = 0
     jokeEffects.disco = 0
     jokeEffects.confetti = 0
     activeDebuffs = {}
     debuffTimer = 0
-    raceDistance = 0
+    M._rt.raceDistance = 0
     nextDebuffDistance = 0
-    lastDistancePos = nil
-    pendingRepairVel = nil
-    pendingRepairTimer = 0
+    M._rt.lastDistancePos = nil
+    M._rt.pendingRepairVel = nil
+    M._rt.pendingRepairTimer = 0
     -- Race stop/prepare must never leave the car burning forever.
     if fireTimeLeft > 0 then
         fireTimeLeft = 0
@@ -2055,7 +2062,7 @@ end
 
 local function notifyDebuff(title, desc, noReport)
     M._audio.playEventSound("penalty")
-    showToast(title, desc, "error", 5)
+    M._showToast(title, desc, "error", 5)
     -- Server-originated sabotage is already announced by the server; only
     -- locally picked traps/devices report ke_debuff_hit back to the chat.
     if TriggerServerEvent and not noReport then
@@ -2200,41 +2207,41 @@ local function applyPowerup(pu)
         pcall(function()
             guihooks.trigger("KunetskaMystery", { show = true, duration = M._mysterySoundDuration or 5.0 })
         end)
-        showToast("???", L("Колесо судьбы крутится... Что выпадет?", "The wheel of fate spins... what will you get?"), "info", 5)
+        M._showToast("???", L("Колесо судьбы крутится... Что выпадет?", "The wheel of fate spins... what will you get?"), "info", 5)
         return
     end
     local targetInfo = M._const.TARGET_PICKUPS[pu.type]
     if targetInfo then
         M._audio.playEventSound("powerup")
-        showToast(L("ПОДЛОЖИЛ СВИНЬЮ!", "YOU SET A TRAP!"),
+        M._showToast(L("ПОДЛОЖИЛ СВИНЬЮ!", "YOU SET A TRAP!"),
             L(targetInfo.label .. " — цель выбирает сервер.", (targetInfo.labelEn or targetInfo.label) .. " — the server picks the target."),
             "warning", 4)
         if TriggerServerEvent then
             TriggerServerEvent("ke_powerup", serverPayload(pu.type))
         else
             -- No multiplayer event available: harmless fallback.
-            showToast(L("НЕКОМУ ПАКОСТИТЬ", "NOBODY TO PRANK"), L("Ты один на сервере.", "You are alone on the server."), "info", 3)
+            M._showToast(L("НЕКОМУ ПАКОСТИТЬ", "NOBODY TO PRANK"), L("Ты один на сервере.", "You are alone on the server."), "info", 3)
         end
         return
     elseif pu.type == "cigarette" then
         jokeEffects.cigarette = 20
-        showToast(L("СИГАРЕТКА!", "CIGARETTE!"), L("Машина дымит как паровоз 20 сек. На скорость не влияет.", "The car smokes like a train for 20 s. No effect on speed."), "info", 4)
+        M._showToast(L("СИГАРЕТКА!", "CIGARETTE!"), L("Машина дымит как паровоз 20 сек. На скорость не влияет.", "The car smokes like a train for 20 s. No effect on speed."), "info", 4)
         return
     elseif pu.type == "disco" then
         jokeEffects.disco = 15
-        showToast(L("ДИСКОТЕКА!", "DISCO!"), L("Машина светится всеми цветами 15 сек.", "The car glows in all colours for 15 s."), "info", 4)
+        M._showToast(L("ДИСКОТЕКА!", "DISCO!"), L("Машина светится всеми цветами 15 сек.", "The car glows in all colours for 15 s."), "info", 4)
         return
     elseif pu.type == "confetti" then
         jokeEffects.confetti = 12
-        showToast(L("КОНФЕТТИ!", "CONFETTI!"), L("Салют из машины на 12 сек.", "Fireworks from the car for 12 s."), "info", 4)
+        M._showToast(L("КОНФЕТТИ!", "CONFETTI!"), L("Салют из машины на 12 сек.", "Fireworks from the car for 12 s."), "info", 4)
         return
     elseif pu.type == "honk" then
         M._audio.playEventSound("powerup")
-        showToast(L("БИ-БИП!", "BEEP!"), L("Просто би-бип. Ни на что не влияет.", "Just a beep. No effect."), "info", 3)
+        M._showToast(L("БИ-БИП!", "BEEP!"), L("Просто би-бип. Ни на что не влияет.", "Just a beep. No effect."), "info", 3)
         return
     elseif pu.type == "night" then
         M._audio.playEventSound("penalty")
-        showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
+        M._showToast(L("НОЧЬ!", "NIGHT!"), L("Сервер переводит трассу на ночное время на 20-30 сек.", "The server switches the track to night for 20-30 s."), "warning", 5)
         -- The server broadcasts ke_night_track to every client, so the
         -- caller only starts the track locally in single-player.
         if TriggerServerEvent then
@@ -2247,9 +2254,9 @@ local function applyPowerup(pu)
         M._audio.playEventSound("penalty")
         local hasDynastyTrack = M._hasDynastyTrack and M._hasDynastyTrack()
         if hasDynastyTrack then
-            showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)
+            M._showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе и трек «ДИНАСТИЯ».", "Evening on the track and the DYNASTY track."), "success", 4)
         else
-            showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе. Трек не установлен.", "Evening on the track. Track not installed."), "success", 4)
+            M._showToast(L("ДИНАСТИЯ!", "DYNASTY!"), L("Вечер на трассе. Трек не установлен.", "Evening on the track. Track not installed."), "success", 4)
         end
         if TriggerServerEvent then
             TriggerServerEvent("ke_powerup", serverPayload("dynasty"))
@@ -2260,42 +2267,42 @@ local function applyPowerup(pu)
     elseif pu.type == "jump" then
         local h = 2.0 + math.random() * 1.0
         M._audio.playEventSound("penalty")
-        showToast(L("ПРЫЖОК!", "JUMP!"), L("Машину подкинуло на ~2-3 метра!", "The car was launched ~2-3 m up!"), "warning", 4)
+        M._showToast(L("ПРЫЖОК!", "JUMP!"), L("Машину подкинуло на ~2-3 метра!", "The car was launched ~2-3 m up!"), "warning", 4)
         launchCar(h)
         return
     elseif pu.type == "trampoline" then
         M._audio.playEventSound("penalty")
-        showToast(L("ТРАМПЛИН!", "RAMP!"), L("Машину запустило под 25° вверх!", "The car was launched at 25° upward!"), "warning", 4)
+        M._showToast(L("ТРАМПЛИН!", "RAMP!"), L("Машину запустило под 25° вверх!", "The car was launched at 25° upward!"), "warning", 4)
         trampolineLaunch()
         return
     elseif pu.type == "break_panels" then
         M._audio.playEventSound("penalty")
-        showToast(L("ОТВАЛ ПАНЕЛЕЙ!", "PANELS OFF!"), L("Двери, капот и багажник улетели, но подвеска цела!", "Doors, hood and trunk flew off, the suspension is fine!"), "warning", 5)
+        M._showToast(L("ОТВАЛ ПАНЕЛЕЙ!", "PANELS OFF!"), L("Двери, капот и багажник улетели, но подвеска цела!", "Doors, hood and trunk flew off, the suspension is fine!"), "warning", 5)
         breakPanels()
         return
     elseif pu.type == "refuel" then
         M._audio.playEventSound("powerup")
-        showToast(L("ДОЛИВ ТОПЛИВА!", "REFUELED!"), L("Бак заполнен под пробку.", "The tank is filled to the brim."), "success", 4)
+        M._showToast(L("ДОЛИВ ТОПЛИВА!", "REFUELED!"), L("Бак заполнен под пробку.", "The tank is filled to the brim."), "success", 4)
         refuelCar()
         return
     elseif pu.type == "derby_rage" then
         M._audio.playEventSound("powerup")
-        showToast(L("ЯРОСТЬ!", "RAGE!"), L("Очки за таран x1.5 на 12 сек.", "Ramming score x1.5 for 12 s."), "success", 4)
+        M._showToast(L("ЯРОСТЬ!", "RAGE!"), L("Очки за таран x1.5 на 12 сек.", "Ramming score x1.5 for 12 s."), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_rage")) end
         return
     elseif pu.type == "derby_repair" then
         M._audio.playEventSound("powerup")
-        showToast(L("РЕМОНТНЫЙ ЩИТ!", "REPAIR SHIELD!"), L("Следующая замена деталей / ресет — без штрафа.", "The next parts swap / reset has no penalty."), "info", 4)
+        M._showToast(L("РЕМОНТНЫЙ ЩИТ!", "REPAIR SHIELD!"), L("Следующая замена деталей / ресет — без штрафа.", "The next parts swap / reset has no penalty."), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_repair")) end
         return
     elseif pu.type == "derby_time" then
         M._audio.playEventSound("powerup")
-        showToast(L("ХРОНО-БОНУС!", "CHRONO BONUS!"), L("+30 к очкам времени на финише.", "+30 time points at the finish."), "success", 4)
+        M._showToast(L("ХРОНО-БОНУС!", "CHRONO BONUS!"), L("+30 к очкам времени на финише.", "+30 time points at the finish."), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_time")) end
         return
     elseif pu.type == "derby_armor" then
         M._audio.playEventSound("powerup")
-        showToast(L("БРОНЯ!", "ARMOR!"), L("12 сек диверсии не проходят.", "Sabotage is blocked for 12 s."), "info", 4)
+        M._showToast(L("БРОНЯ!", "ARMOR!"), L("12 сек диверсии не проходят.", "Sabotage is blocked for 12 s."), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("derby_armor")) end
         return
     elseif M._const.DEBUFF_DURATION[pu.type] then
@@ -2314,7 +2321,7 @@ local function applyPowerup(pu)
     M._audio.playEventSound("powerup")
     if pu.type == "boost" then
         local impulse = 16
-        showToast(L("НИТРО БУСТ!", "NITRO BOOST!"), L("Ускорение +55 км/ч!", "+55 km/h!"), "success", 3)
+        M._showToast(L("НИТРО БУСТ!", "NITRO BOOST!"), L("Ускорение +55 км/ч!", "+55 km/h!"), "success", 3)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -2330,27 +2337,27 @@ local function applyPowerup(pu)
         -- A boost impulse is not a crash.
         M._resetCrashSampler()
     elseif pu.type == "shield" then
-        shieldTimer = 10.0
-        showToast(L("ЩИТ АКТИВИРОВАН!", "SHIELD ACTIVE!"),
+        M._rt.shieldTimer = 10.0
+        M._showToast(L("ЩИТ АКТИВИРОВАН!", "SHIELD ACTIVE!"),
             L("10 сек: блок саботажа + первый таран не даёт очков", "10 s: blocks sabotage + the first ram scores nothing"), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("shield")) end
     elseif pu.type == "time_bonus" then
-        if derbyMode then
-            showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("+5 очков времени в дерби!", "+5 time points in the derby!"), "success", 4)
+        if M._race.derbyMode then
+            M._showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("+5 очков времени в дерби!", "+5 time points in the derby!"), "success", 4)
         else
-            showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("-5 секунд к итогу заезда!", "-5 seconds off the race result!"), "success", 4)
+            M._showToast(L("БОНУС ВРЕМЕНИ!", "TIME BONUS!"), L("-5 секунд к итогу заезда!", "-5 seconds off the race result!"), "success", 4)
         end
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("time_bonus")) end
     elseif pu.type == "freeze_leader" then
-        showToast(L("СТОПОР ЛИДЕРА!", "LEADER FREEZE!"), L("Лидер гонки заморожен на 2 сек!", "The race leader is frozen for 2 s!"), "info", 4)
+        M._showToast(L("СТОПОР ЛИДЕРА!", "LEADER FREEZE!"), L("Лидер гонки заморожен на 2 сек!", "The race leader is frozen for 2 s!"), "info", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("freeze_leader")) end
     elseif pu.type == "field_repair" then
         local gb = tostring(M._gearboxType or "")
         local isAuto = (gb == "automaticGearbox" or gb == "cvtGearbox" or gb == "dctGearbox")
         if isAuto then
-            showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, передача сохранена, скорость возвращена.", "Car repaired, gear kept, speed restored."), "success", 4)
+            M._showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, передача сохранена, скорость возвращена.", "Car repaired, gear kept, speed restored."), "success", 4)
         else
-            showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, нейтраль, скорость возвращена.", "Car repaired, neutral, speed restored."), "success", 4)
+            M._showToast(L("ПОЛЕВОЙ РЕМОНТ!", "FIELD REPAIR!"), L("Машина починена, нейтраль, скорость возвращена.", "Car repaired, neutral, speed restored."), "success", 4)
         end
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("field_repair")) end
         pcall(function()
@@ -2384,10 +2391,10 @@ local function applyPowerup(pu)
         -- Repair teleport/velocity restore must not look like a crash.
         M._resetCrashSampler()
     elseif pu.type == "swap_car" then
-        showToast(L("СВАП-РУЛЕТКА!", "CAR ROULETTE!"), L("Меняем твою тачку на случайную!", "Swapping your car for a random one!"), "warning", 4)
+        M._showToast(L("СВАП-РУЛЕТКА!", "CAR ROULETTE!"), L("Меняем твою тачку на случайную!", "Swapping your car for a random one!"), "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("swap_car")) end
     elseif pu.type == "clear_penalties" then
-        showToast(L("СНЯТИЕ ШТРАФОВ!", "PENALTIES CLEARED!"), L("Все накопленные штрафы обнулены!", "All accumulated penalties are cleared!"), "success", 4)
+        M._showToast(L("СНЯТИЕ ШТРАФОВ!", "PENALTIES CLEARED!"), L("Все накопленные штрафы обнулены!", "All accumulated penalties are cleared!"), "success", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_powerup", serverPayload("clear_penalties")) end
     end
 end
@@ -2499,9 +2506,9 @@ function M.onAbilityEffect(raw)
         -- sends ke_powerup to the server.
         pcall(function() applyPowerup({ type = "boost" }) end)
     elseif kind == "shield" then
-        shieldTimer = 10.0
+        M._rt.shieldTimer = 10.0
         M._audio.playEventSound("powerup")
-        showToast(L("Щит активен!", "SHIELD ACTIVE!"),
+        M._showToast(L("Щит активен!", "SHIELD ACTIVE!"),
             L("10 с: блокирует саботаж и первый таран.", "10 s: blocks sabotage and the first ram."),
             "info", 4)
     elseif kind == "trampoline" then
@@ -2514,16 +2521,16 @@ function M.onAbilityDenied(raw)
     local code = tostring(raw or "")
     if code == "cooldown" then
         M._audio.playEventSound("penalty")
-        showToast(L("Способность перезаряжается", "Ability is on cooldown"),
+        M._showToast(L("Способность перезаряжается", "Ability is on cooldown"),
             L("Подожди, пока кулдаун закончится.", "Wait until the cooldown finishes."), "warning", 3)
     elseif code == "no_target" then
-        showToast(L("Нет подходящей цели", "No valid target"),
+        M._showToast(L("Нет подходящей цели", "No valid target"),
             L("Сейчас некому применить способность.", "There is nobody to use it on right now."), "info", 3)
     elseif code == "target_shielded" then
-        showToast(L("Цель под щитом", "Target is shielded"),
+        M._showToast(L("Цель под щитом", "Target is shielded"),
             L("Щит соперника выдержал атаку.", "The rival's shield blocked the attack."), "warning", 3)
     else
-        showToast(L("Способность недоступна", "Ability unavailable"),
+        M._showToast(L("Способность недоступна", "Ability unavailable"),
             L("Сейчас её нельзя использовать.", "It cannot be used right now."), "info", 3)
     end
 end
@@ -2532,7 +2539,7 @@ function M.useAbility(slot)
     local n = tonumber(slot)
     if not n then return false end
     if n ~= math.floor(n) or n < 1 or n > (M.ABILITY_MAX_SLOTS or 5) then return false end
-    if not raceActive then return false end
+    if not M._race.raceActive then return false end
     if not TriggerServerEvent then return false end
     TriggerServerEvent("ke_use_ability", tostring(n))
     return true
@@ -2558,37 +2565,37 @@ M.ke_ability_request = ke_ability_request
 
 -- Hardcore random debuffs are awarded by distance, never at the start.
 local function maybeApplyDistanceDebuff()
-    if powerupMode ~= "hardcore" or not raceActive then return end
+    if M._race.powerupMode ~= "hardcore" or not M._race.raceActive then return end
     if nextDebuffDistance <= 0 then
         nextDebuffDistance = 1000 + math.random(0, 400)
     end
-    if raceDistance < nextDebuffDistance then return end
+    if M._rt.raceDistance < nextDebuffDistance then return end
 
     local kind = M._const.HARDCORE_DEBUFFS[math.random(1, #M._const.HARDCORE_DEBUFFS)]
-    applyTimedDebuff(kind, L(string.format("На %d м дистанции: ", math.floor(raceDistance)),
-        string.format("At %d m: ", math.floor(raceDistance))))
-    nextDebuffDistance = raceDistance + 1200 + math.random(0, 1200)
+    applyTimedDebuff(kind, L(string.format("На %d м дистанции: ", math.floor(M._rt.raceDistance)),
+        string.format("At %d m: ", math.floor(M._rt.raceDistance))))
+    nextDebuffDistance = M._rt.raceDistance + 1200 + math.random(0, 1200)
 end
 
 local function onFreezeTemp(secStr)
     local sec = tonumber(secStr) or 2.0
-    tempFreezeTimer = sec
-    setVehicleFreeze(true)
+    M._rt.tempFreezeTimer = sec
+    M._setVehicleFreeze(true)
     M._audio.playEventSound("penalty")
-    showToast(L("СТОПОР!", "FREEZE!"), L("Машина остановлена на " .. tostring(sec) .. " сек!", "The car is stopped for " .. tostring(sec) .. " s!"), "warning", sec + 1)
+    M._showToast(L("СТОПОР!", "FREEZE!"), L("Машина остановлена на " .. tostring(sec) .. " сек!", "The car is stopped for " .. tostring(sec) .. " s!"), "warning", sec + 1)
 end
 
 local function onTargetDebuff(raw)
-    if shieldTimer > 0 then
+    if M._rt.shieldTimer > 0 then
         M._audio.playEventSound("powerup")
-        showToast(L("ЩИТ ВЫДЕРЖАЛ", "SHIELD HELD"), L("Порча не прошла.", "The sabotage was blocked."), "info", 3)
+        M._showToast(L("ЩИТ ВЫДЕРЖАЛ", "SHIELD HELD"), L("Порча не прошла.", "The sabotage was blocked."), "info", 3)
         return
     end
     local kind, dur = tostring(raw or ""):match("([^|]+)|?([^|]*)")
     kind = tostring(kind or "")
     if kind == "boost" then
         M._audio.playEventSound("penalty")
-        showToast(L("ВНЕЗАПНОЕ УСКОРЕНИЕ!", "SUDDEN BOOST!"), L("Кто-то подтолкнул твою машину вперёд!", "Someone pushed your car forward!"), "warning", 4)
+        M._showToast(L("ВНЕЗАПНОЕ УСКОРЕНИЕ!", "SUDDEN BOOST!"), L("Кто-то подтолкнул твою машину вперёд!", "Someone pushed your car forward!"), "warning", 4)
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
@@ -2606,20 +2613,20 @@ local function onTargetDebuff(raw)
     elseif kind == "jump" then
         local h = 2.0 + math.random() * 1.0
         M._audio.playEventSound("penalty")
-        showToast(L("ТЕБЯ ПОДКИНУЛО!", "YOU WERE LAUNCHED!"), L("Прыжок на ~2-3 метра!", "A ~2-3 m jump!"), "warning", 4)
+        M._showToast(L("ТЕБЯ ПОДКИНУЛО!", "YOU WERE LAUNCHED!"), L("Прыжок на ~2-3 метра!", "A ~2-3 m jump!"), "warning", 4)
         launchCar(h)
     elseif kind == "trampoline" then
         M._audio.playEventSound("penalty")
-        showToast(L("ТЕБЯ ЗАПУСТИЛИ С ТРАМПЛИНА!", "YOU WERE LAUNCHED OFF A RAMP!"), L("Ускорение под 25° вверх!", "25° launch upward!"), "warning", 4)
+        M._showToast(L("ТЕБЯ ЗАПУСТИЛИ С ТРАМПЛИНА!", "YOU WERE LAUNCHED OFF A RAMP!"), L("Ускорение под 25° вверх!", "25° launch upward!"), "warning", 4)
         trampolineLaunch()
     elseif kind == "break_panels" then
         M._audio.playEventSound("penalty")
-        showToast(L("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "YOUR PANELS WERE TORN OFF!"), L("Двери, капот и багажник улетели!", "Doors, hood and trunk flew off!"), "warning", 5)
+        M._showToast(L("ТЕБЕ ОТОРВАЛИ ПАНЕЛИ!", "YOUR PANELS WERE TORN OFF!"), L("Двери, капот и багажник улетели!", "Doors, hood and trunk flew off!"), "warning", 5)
         breakPanels()
     elseif kind == "score_steal" then
         local n = tonumber(dur) or 0
         M._audio.playEventSound("penalty")
-        showToast(L("ОЧКИ ОТЖАТЫ!", "POINTS STOLEN!"), L("Соперник отжал у тебя " .. n .. " очков!", "A rival stole " .. n .. " points from you!"), "warning", 4)
+        M._showToast(L("ОЧКИ ОТЖАТЫ!", "POINTS STOLEN!"), L("Соперник отжал у тебя " .. n .. " очков!", "A rival stole " .. n .. " points from you!"), "warning", 4)
     elseif kind == "fire" then
         local durSec = tonumber(dur)
         if not durSec or durSec <= 0 then durSec = M._const.FIRE_DURATION end
@@ -2635,9 +2642,9 @@ local function onTargetDebuff(raw)
 end
 
 local function onShieldBreak(attackerName)
-    shieldTimer = 0
+    M._rt.shieldTimer = 0
     M._audio.playEventSound("powerup")
-    showToast(L("ЩИТ ВЫДЕРЖАЛ ТАРАН", "SHIELD ABSORBED THE RAM"),
+    M._showToast(L("ЩИТ ВЫДЕРЖАЛ ТАРАН", "SHIELD ABSORBED THE RAM"),
         L("Удар " .. tostring(attackerName or "соперника") .. " не принёс очков. Щит спал.",
             "The hit from " .. tostring(attackerName or "a rival") .. " scored nothing. The shield is gone."),
         "info", 5)
@@ -2649,10 +2656,9 @@ local function onShieldBlocked(targetName)
     local text = (name ~= "")
         and L("Атака по " .. name .. " не прошла — щит выдержал.", "The attack on " .. name .. " failed — the shield held.")
         or L("Атака не прошла — цель под щитом.", "The attack failed — the target is shielded.")
-    showToast(L("ЩИТ СОПЕРНИКА", "RIVAL SHIELD"), text, "warning", 4)
+    M._showToast(L("ЩИТ СОПЕРНИКА", "RIVAL SHIELD"), text, "warning", 4)
 end
 
-local pendingSwap = nil
 
 -- Forward declaration: onSwapCar is defined before pickDeterministicConfig.
 local pickDeterministicConfig
@@ -2671,7 +2677,7 @@ local function onSwapCar(rawData)
     if not model or model == "" then return end
 
     local chosenCfg = pickDeterministicConfig(model, cfg, seed, bomzh)
-    pendingSwap = { model = model, cfg = chosenCfg, carName = carName }
+    M._race.pendingSwap = { model = model, cfg = chosenCfg, carName = carName }
     print("[KunetskaEvents] Queued swap_car -> " .. tostring(model) .. " (" .. tostring(chosenCfg) .. ")")
 end
 
@@ -2693,7 +2699,7 @@ local function resetDebuffEffects(kinds)
 end
 
 local function updateActiveDebuffs(dt)
-    if not raceActive then return end
+    if not M._race.raceActive then return end
 
     -- Timed effects: always tick down, even when no effect is active this frame.
     local any = false
@@ -2791,7 +2797,7 @@ local function findPowerupById(id)
 end
 
 local function updatePowerups(dt)
-    if not raceActive or #powerups == 0 then return end
+    if not M._race.raceActive or #powerups == 0 then return end
     if pickupClaimCooldown > 0 then pickupClaimCooldown = math.max(0, pickupClaimCooldown - dt) end
 
     local veh = be and be:getPlayerVehicle(0)
@@ -2872,7 +2878,6 @@ end
 local dnfOnBroken = true
 local brokenCheckTimer = 0
 local brokenStrikes = 0
-local preStartFreeze = false
 
 -- Mechanical breakdown state lives on M (no new top-level locals): a complete
 -- failure of engine/gearbox/shafts/wheels makes the next repair free on the
@@ -2894,7 +2899,6 @@ M._resetMechState = function()
 end
 
 -- Forward declaration: M.onTotalled is defined before the real function.
-local clearMarkers
 
 -- Split a stable DNF code into the wire payload and the localized toast. The
 -- wire never carries localized text: the server phrases its own broadcast.
@@ -2921,12 +2925,12 @@ M._dnfPayload = function(code, detail)
 end
 
 function M.onTotalled(code, detail)
-    if not raceActive then return end
-    clearMarkers()
+    if not M._race.raceActive then return end
+    M._clearMarkers()
     M._audio.stopRaceMusic()
     M._audio.playEventSound("disq")
     local wire, msg = M._dnfPayload(code, detail)
-    showToast(L("ВЫБЫТИЕ (DNF)", "RETIRED (DNF)"), msg, "error", 6)
+    M._showToast(L("ВЫБЫТИЕ (DNF)", "RETIRED (DNF)"), msg, "error", 6)
     if TriggerServerEvent then
         TriggerServerEvent("ke_dnf", wire)
     end
@@ -2934,8 +2938,8 @@ end
 
 local function checkPowertrainBroken(veh, dt)
     if not dnfOnBroken or (M._autoDnfDelay or "10") == "off"
-        or not raceActive or raceGoTime < 10.0
-        or pendingSwap or pendingRepairVel or pendingTeleport then
+        or not M._race.raceActive or M._race.raceGoTime < 10.0
+        or M._race.pendingSwap or M._rt.pendingRepairVel or M._rt.pendingTeleport then
         brokenStrikes = 0
         return
     end
@@ -2994,7 +2998,7 @@ local function checkPowertrainBroken(veh, dt)
 end
 
 function M.reportBrokenTick(isBroken, reason, detail)
-    if not raceActive then return end
+    if not M._race.raceActive then return end
     local delay = M._autoDnfDelay or "10"
     if isBroken then
         if delay == "off" then
@@ -3035,7 +3039,7 @@ end
 -- Returns the broken part kind (engine|gearbox|shafts|wheels) via
 -- M.reportMechBroken; tires are not checked on purpose.
 M._checkMechBroken = function(veh, dt)
-    if not raceActive or not veh or not veh.queueLuaCommand then
+    if not M._race.raceActive or not veh or not veh.queueLuaCommand then
         M._mechCheckTimer = 0
         return
     end
@@ -3086,7 +3090,7 @@ M._checkMechBroken = function(veh, dt)
 end
 
 function M.reportMechBroken(isBroken, kind)
-    if not raceActive then return end
+    if not M._race.raceActive then return end
     kind = tostring(kind or ""):lower():gsub("[^%w_]", ""):sub(1, 24)
     if kind ~= "engine" and kind ~= "gearbox" and kind ~= "shafts" and kind ~= "wheels" then
         kind = "unknown"
@@ -3117,14 +3121,11 @@ end
 
 
 -- ================= CHECKPOINTS =================
-local checkpointsEnabled = false
-local checkpoints = {}
-local currentCpIdx = 1
 
 local function clearCheckpoints()
-    checkpoints = {}
+    M._race.checkpoints = {}
     M._cpMeta = {}
-    currentCpIdx = 1
+    M._race.currentCpIdx = 1
 end
 
 local function countDrivableLinks(nodeId, cg, rg)
@@ -3316,12 +3317,12 @@ M._placeCheckpoints = function(route, opts)
             local b = pointAtDistance(route, math.min(total, d + 8)) or p
             local dir = vec3(b.x - a.x, b.y - a.y, 0)
             if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-            checkpoints[#checkpoints + 1] = p
-            M._cpMeta[#checkpoints] = { pos = p, dir = dir, routeDist = d, radius = radius }
+            M._race.checkpoints[#M._race.checkpoints + 1] = p
+            M._cpMeta[#M._race.checkpoints] = { pos = p, dir = dir, routeDist = d, radius = radius }
         end
     end
-    currentCpIdx = 1
-    return #checkpoints
+    M._race.currentCpIdx = 1
+    return #M._race.checkpoints
 end
 
 local function generateCheckpoints(startPos, fPos, seed, route, routeLen)
@@ -3904,11 +3905,11 @@ end
 -- only, half-width 13 m, |dz| <= 4.5 m. Ring laps additionally require the
 -- route progress to be near the end of the current lap.
 M._setFinishNormal = function(route, finishPos)
-    racePath.finishNormal = nil
-    racePath.finishHalfWidth = 13
-    racePath.finishDz = 4.5
+    M._racePath.finishNormal = nil
+    M._racePath.finishHalfWidth = 13
+    M._racePath.finishDz = 4.5
     if not route or #route < 2 or not finishPos then return nil end
-    local len = route[#route].dist or racePath.len or 0
+    local len = route[#route].dist or M._racePath.len or 0
     if len <= 1 then return nil end
     local prev = pointAtDistance(route, math.max(0, len - 12))
     if not prev then return nil end
@@ -3920,32 +3921,32 @@ M._setFinishNormal = function(route, finishPos)
     local l = math.sqrt(dx * dx + dy * dy)
     if l < 0.5 then return nil end
     local n = vec3(dx / l, dy / l, 0)
-    racePath.finishNormal = n
+    M._racePath.finishNormal = n
     return n
 end
 
 M._finishCrossed = function(pos, requireProgress)
-    if not pos or not finishPos then return false end
-    local n = racePath.finishNormal
-    if not n then return pos:distance(finishPos) <= (finishRadius or 15) end
-    local dx, dy, dz = pos.x - finishPos.x, pos.y - finishPos.y, pos.z - finishPos.z
+    if not pos or not M._race.finishPos then return false end
+    local n = M._racePath.finishNormal
+    if not n then return pos:distance(M._race.finishPos) <= (M._race.finishRadius or 15) end
+    local dx, dy, dz = pos.x - M._race.finishPos.x, pos.y - M._race.finishPos.y, pos.z - M._race.finishPos.z
     local along = dx * n.x + dy * n.y
     if along < 0 then return false end
     local lateral = math.abs(dx * n.y - dy * n.x)
-    if lateral > (racePath.finishHalfWidth or 13) then return false end
-    if math.abs(dz) > (racePath.finishDz or 4.5) then return false end
+    if lateral > (M._racePath.finishHalfWidth or 13) then return false end
+    if math.abs(dz) > (M._racePath.finishDz or 4.5) then return false end
     if requireProgress then
         if along > 60 then return false end
-        local at = racePath.lastAt
+        local at = M._racePath.lastAt
         if at == nil then return false end
-        if at < (racePath.len or 0) - 120 then return false end
+        if at < (M._racePath.len or 0) - 120 then return false end
     end
     return true
 end
 
 M._finishZone = function(pos)
-    if not pos or not finishPos then return false end
-    return pos:distance(finishPos) <= math.max(finishRadius or 15, 20) + 15
+    if not pos or not M._race.finishPos then return false end
+    return pos:distance(M._race.finishPos) <= math.max(M._race.finishRadius or 15, 20) + 15
 end
 
 -- Last 60-100 m before the finish: no local turn above 25 degrees and the
@@ -4123,7 +4124,7 @@ M._checkpointRefuse = function(idx, reason, meta, pos)
     if M._cpDiagLogged[key] then return end
     M._cpDiagLogged[key] = true
     local dx, dy, dz = 0, 0, 0
-    local hdist, at, diff, dot = -1, racePath and racePath.lastAt or nil, nil, nil
+    local hdist, at, diff, dot = -1, M._racePath and M._racePath.lastAt or nil, nil, nil
     if meta and pos and meta.pos then
         dx, dy, dz = pos.x - meta.pos.x, pos.y - meta.pos.y, pos.z - meta.pos.z
         hdist = math.sqrt(dx * dx + dy * dy)
@@ -4141,13 +4142,13 @@ M._checkpointRefuse = function(idx, reason, meta, pos)
         tostring(at), tostring(meta and meta.routeDist), tostring(diff), hdist or -1, math.abs(dz),
         dot ~= nil and string.format("%.1f", dot) or "nil",
         tostring(M._lastFrameDt), speed and string.format("%.0f", speed) or "nil",
-        tostring(M._raceFormatKey), tonumber(currentCpIdx) or 0, #(checkpoints or {}),
+        tostring(M._raceFormatKey), tonumber(M._race.currentCpIdx) or 0, #(M._race.checkpoints or {}),
         tostring(M._ringActive == true))
     M._pickDiag("cp", tostring(idx) .. ":" .. tostring(reason), idx, detail)
 end
 
 M._checkpointHit = function(idx, pos, progressOverride)
-    local cpPos = checkpoints[idx]
+    local cpPos = M._race.checkpoints[idx]
     if not cpPos or not pos then return false end
     local meta = M._cpMeta and M._cpMeta[idx]
     if not meta then return pos:distance(cpPos) <= 30 end
@@ -4169,7 +4170,7 @@ M._checkpointHit = function(idx, pos, progressOverride)
         return false
     end
     local at = progressOverride
-    if at == nil then at = racePath.lastAt end
+    if at == nil then at = M._racePath.lastAt end
     if at ~= nil and meta.routeDist then
         -- Progress is refreshed on ~0.5 s frames; keep the same 120 m window
         -- for sprint/heat_final as for rings so a lagging sample does not
@@ -4208,7 +4209,7 @@ M._checkpointSweptHit = function(idx, prevPos, pos, dt)
     local r = meta.radius or 18
     if dx * dx + dy * dy > r * r then return false end
     if math.abs(dz) > 6 then return false end
-    local at = racePath.lastAt
+    local at = M._racePath.lastAt
     if at ~= nil and math.abs(at - meta.routeDist) > 120 then return false end
     M._pickDiag("cp", tostring(idx) .. ":swept_hit", idx,
         string.format("seg=%.1f dt=%s lastAt=%s routeDist=%s", segLen,
@@ -4216,15 +4217,15 @@ M._checkpointSweptHit = function(idx, prevPos, pos, dt)
     return true
 end
 
-local function updateActiveGpsTarget()
+M._updateActiveGpsTarget = function()
     pcall(function()
         if not (core_groundMarkers and core_groundMarkers.setPath) then return end
-        if checkpointsEnabled and currentCpIdx <= #checkpoints then
+        if M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints then
             -- setPath accepts a single waypoint, but a table is safest across
             -- game versions (vec3 can be a table or userdata).
-            core_groundMarkers.setPath({ checkpoints[currentCpIdx] })
-        elseif finishPos then
-            core_groundMarkers.setPath({ finishPos })
+            core_groundMarkers.setPath({ M._race.checkpoints[M._race.currentCpIdx] })
+        elseif M._race.finishPos then
+            core_groundMarkers.setPath({ M._race.finishPos })
         else
             core_groundMarkers.setPath(nil)
         end
@@ -4317,7 +4318,7 @@ end
 -- Travel direction at a race point: the route segment there, otherwise the
 -- car's heading. The ring marker needs it, or the hoop lies flat on the road.
 M._markerDir = function(pos)
-    local route = racePath and racePath.route
+    local route = M._racePath and M._racePath.route
     if route and #route > 1 and pos then
         local bestI, bestD = nil, math.huge
         for i = 1, #route do
@@ -4371,16 +4372,16 @@ end
 M._markerWanted = function()
     local st = M._markerState
     if M.ui.markers == false or st.failed then return false end
-    return raceActive or finishPos ~= nil
+    return M._race.raceActive or M._race.finishPos ~= nil
 end
 
 -- The finish gate/beam is visible only when no checkpoints remain in a
 -- point-to-point race (including countdown/prepare, not just racing). Ring
 -- shares start/finish; checkpoint-less formats show the finish immediately.
 M._finishMarkerVisible = function()
-    if not finishPos then return false end
-    if M._ringActive or not checkpointsEnabled then return true end
-    return currentCpIdx > #checkpoints
+    if not M._race.finishPos then return false end
+    if M._ringActive or not M._race.checkpointsEnabled then return true end
+    return M._race.currentCpIdx > #M._race.checkpoints
 end
 
 M._markerSync = function(force)
@@ -4394,18 +4395,18 @@ M._markerSync = function(force)
         return
     end
     -- Called every frame, so the real work only runs when the target changes.
-    if not force and st.lastCpIdx == currentCpIdx and st.lastActive == raceActive
-        and st.lastFinishPos == finishPos and st.lastRadius == finishRadius then
+    if not force and st.lastCpIdx == M._race.currentCpIdx and st.lastActive == M._race.raceActive
+        and st.lastFinishPos == M._race.finishPos and st.lastRadius == M._race.finishRadius then
         return
     end
-    st.lastCpIdx, st.lastActive = currentCpIdx, raceActive
-    st.lastFinishPos, st.lastRadius = finishPos, finishRadius
+    st.lastCpIdx, st.lastActive = M._race.currentCpIdx, M._race.raceActive
+    st.lastFinishPos, st.lastRadius = M._race.finishPos, M._race.finishRadius
 
     local cp = nil
-    if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints then
-        cp = checkpoints[currentCpIdx]
+    if M._race.raceActive and M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints then
+        cp = M._race.checkpoints[M._race.currentCpIdx]
     end
-    local cpKey = cp and string.format("%d|%.1f|%.1f|%.1f", currentCpIdx, cp.x, cp.y, cp.z) or nil
+    local cpKey = cp and string.format("%d|%.1f|%.1f|%.1f", M._race.currentCpIdx, cp.x, cp.y, cp.z) or nil
     if cpKey then
         if cpKey ~= st.cpKey then
             st.cp = st.cp or M._markerCreate("sideColumnMarker")
@@ -4421,12 +4422,12 @@ M._markerSync = function(force)
 
     local showFinish = M._finishMarkerVisible()
     local finishKey = showFinish and string.format("%.1f|%.1f|%.1f|%.1f",
-        finishPos.x, finishPos.y, finishPos.z, finishRadius or 0) or nil
+        M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z, M._race.finishRadius or 0) or nil
     if finishKey then
         if finishKey ~= st.finishKey then
             st.finish = st.finish or M._markerCreate("ringMarker")
             if not st.finish then return end
-            M._markerApply(st.finish, finishPos, finishRadius, "final", M._markerDir(finishPos), { 0.1, 0.95, 0.35 })
+            M._markerApply(st.finish, M._race.finishPos, M._race.finishRadius, "final", M._markerDir(M._race.finishPos), { 0.1, 0.95, 0.35 })
             st.finishKey = finishKey
         end
     elseif st.finish then
@@ -4480,13 +4481,13 @@ M._ringHudPayload = function(lap, total, lapTime, lastLap, bestLap, finished, ru
 end
 
 
-clearMarkers = function()
+M._clearMarkers = function()
     if M._markerClear then M._markerClear() end
-    preStartFreeze = false
-    finishFreeze = false
-    finishPos = nil
-    raceActive = false
-    derbyMode = false
+    M._race.preStartFreeze = false
+    M._race.finishFreeze = false
+    M._race.finishPos = nil
+    M._race.raceActive = false
+    M._race.derbyMode = false
     M._ringActive = false
     M._ringLap = 1
     M._ringCooldown = 0
@@ -4494,16 +4495,16 @@ clearMarkers = function()
     M._ringLastLap = nil
     M._ringBestLap = nil
     if M._emitRingHud then M._emitRingHud({ show = false }) end
-    racePath.route = nil
-    racePath.len = 0
-    racePath.startPos = nil
-    racePath.finishLockedAt = 0
-    racePath.lastAt = nil
-    racePath.lastPos = nil
+    M._racePath.route = nil
+    M._racePath.len = 0
+    M._racePath.startPos = nil
+    M._racePath.finishLockedAt = 0
+    M._racePath.lastAt = nil
+    M._racePath.lastPos = nil
     M._cpPrevPos = nil
-    pendingTeleport = nil
-    tempFreezeTimer = 0
-    setVehicleFreeze(false)
+    M._rt.pendingTeleport = nil
+    M._rt.tempFreezeTimer = 0
+    M._setVehicleFreeze(false)
     M._audio.stopNightTrack()
     clearPowerups()
     clearCheckpoints()
@@ -4627,7 +4628,7 @@ pickDeterministicConfig = function(model, requestedCfg, seed, bomzhFilter)
     return nil
 end
 
-local function spawnOrReplaceCar(model, cfg, paint)
+M._spawnOrReplaceCar = function(model, cfg, paint)
     if not core_vehicles then return end
     local veh = be and be:getPlayerVehicle(0)
     local opts = {}
@@ -5387,7 +5388,7 @@ local function onPickRandomFinish(rawData)
         local src = M._originSource or "unknown"
         if not origin or src == "none" then
             reply("NONE", "no origin", 0, "origin=" .. src)
-            showMsg(L("Не удалось определить позицию для случайного финиша.", "Could not determine a position for the random finish."), 4)
+            M._showMsg(L("Не удалось определить позицию для случайного финиша.", "Could not determine a position for the random finish."), 4)
             return
         end
         local mode, minDist, maxDist = "auto", 700, 3200
@@ -5480,7 +5481,7 @@ local function onPickRandomFinish(rawData)
                     tostring(mode), src, #checked, #avoid)
                 M._pickDiag("ring", "no simple loop", #checked, ringDetail)
                 reply("NONE", "no ring loop", #checked, ringDetail)
-                showMsg(L("На карте нет простой замкнутой петли 600–2000 м.",
+                M._showMsg(L("На карте нет простой замкнутой петли 600–2000 м.",
                     "The map has no simple 600–2000 m closed loop."), 4)
                 return
             end
@@ -5535,7 +5536,7 @@ local function onPickRandomFinish(rawData)
                 detail = detail .. string.format(", surface wanted=%s got=%s",
                     tostring(desiredSurface), actualSurface)
                 M._pickDiag("rally", "surface mismatch", #pois + #roads, detail)
-                showToast(L("Покрытие не совпало", "Surface mismatch"),
+                M._showToast(L("Покрытие не совпало", "Surface mismatch"),
                     string.format(L("Нужно %s, найдено %s — конфиг подстроен под дорогу.",
                         "Wanted %s, found %s — car config follows the road."),
                         tostring(desiredSurface), actualSurface), "warning", 4)
@@ -5573,12 +5574,12 @@ local function onPickRandomFinish(rawData)
             origin.x, origin.y, origin.z, "текущая позиция (нет дорог)")
         if M._pickState.reqSeq then fallbackPayload = fallbackPayload .. "|" end
         reply(fallbackPayload, "origin fallback", 0, detail)
-        showMsg(L("Рядом нет дорог — финиш поставлен на текущую позицию.", "No roads nearby — the finish is placed at the current position."), 4)
+        M._showMsg(L("Рядом нет дорог — финиш поставлен на текущую позицию.", "No roads nearby — the finish is placed at the current position."), 4)
     end)
 
     if not ok then
         reply("NONE", "error", 0, tostring(err))
-        showMsg(L("Ошибка выбора финиша — сервер стартует с текущей точкой.", "Finish pick failed — the server starts from the current point."), 4)
+        M._showMsg(L("Ошибка выбора финиша — сервер стартует с текущей точкой.", "Finish pick failed — the server starts from the current point."), 4)
     elseif not answered then
         reply("NONE", "no decision", 0, "picker ended without a point")
     end
@@ -6154,9 +6155,9 @@ end
 M._gridPoint = function(basePos, dir, lateral, back)
     local p = vec3(basePos.x - dir.x * back, basePos.y - dir.y * back, basePos.z)
     local tangent = dir
-    local route = racePath and racePath.route
-    if M._ringActive and route and #route >= 3 and (racePath.len or 0) > 0 then
-        local total = racePath.len
+    local route = M._racePath and M._racePath.route
+    if M._ringActive and route and #route >= 3 and (M._racePath.len or 0) > 0 then
+        local total = M._racePath.len
         local at = math.max(0, total - back)
         local q = pointAtDistance(route, at)
         local q2 = pointAtDistance(route, math.max(0, at - 6))
@@ -6184,7 +6185,7 @@ local function doTeleportToGrid(tp)
         dir = vec3(tp.dx, tp.dy, 0)
     end
     if dir:length() < 0.01 then dir = vec3(0, 1, 0) else dir:normalize() end
-    local opts = tp.gridOpts or racePath.grid
+    local opts = tp.gridOpts or M._racePath.grid
         or M._gridOptions(nil, nil, M._raceFormatKey == "drag", veh,
             nearestRoadHalfWidth(tp.pos))
     local lateral, back = M._gridSlot(tp.slot or 0, opts)
@@ -6192,8 +6193,8 @@ local function doTeleportToGrid(tp)
     -- closer to the start line in 2 m steps down to the line and centre.
     -- targetPos/targetDir are accepted only from an on-road candidate: a naive
     -- last-try assignment used to leave an off-road slot as the final pose.
-    local roadGrid, roadCell = racePath.roadGrid, racePath.roadCell
-    local segGrid, segCell = racePath.roadSegGrid, racePath.roadSegCell
+    local roadGrid, roadCell = M._racePath.roadGrid, M._racePath.roadCell
+    local segGrid, segCell = M._racePath.roadSegGrid, M._racePath.roadSegCell
     local hasSeg = type(segGrid) == "table" and next(segGrid) ~= nil
     local hasRoad = type(roadGrid) == "table" and next(roadGrid) ~= nil
     local nominalPos, nominalDir = M._gridPoint(tp.pos, dir, lateral, back)
@@ -6225,7 +6226,7 @@ local function doTeleportToGrid(tp)
             local pos, tangent = M._gridPoint(tp.pos, dir, cand[1], cand[2])
             local tdir = tangent or dir
             local onRoad = true
-            if not (M._ringActive and racePath.route) then
+            if not (M._ringActive and M._racePath.route) then
                 if hasSeg then
                     local probe = M._roadProbe(segGrid, segCell, pos, 12, 6)
                     if probe then
@@ -6474,12 +6475,12 @@ end
 M._rt.colSampleTimer = 0
 
 local function checkPlayerCollision(veh, dt)
-    if collisionMode == "off" and not derbyMode then return end
+    if M._race.collisionMode == "off" and not M._race.derbyMode then return end
     if M._rt.hitCooldown > 0 then
         M._rt.hitCooldown = M._rt.hitCooldown - dt
         return
     end
-    if raceGoTime < 5.0 then return end
+    if M._race.raceGoTime < 5.0 then return end
     local ghostNow = os.clock()
     if ghostNow < (M._ghostAllUntil or 0) or ghostNow < (M._ghostOwnUntil or 0) then return end
     if M._ghostApplied and M._ghostApplied[veh:getID()] then return end
@@ -6570,7 +6571,6 @@ local function checkPlayerCollision(veh, dt)
 end
 
 local pushRaceIntro -- forward declaration, defined with the race-intro block below
-local raceIntroVisible = false
 
 -- ================= HUD APP AUTO-ADD =================
 -- Adds the KunetskaLeaderboard HUD app to the player's current layout when a
@@ -6658,7 +6658,7 @@ local function updateLeaderboardHud(dt)
     if ok and done then
         hudAuto.pending = false
         -- The app may have mounted after ke_prepare; re-send the intro now.
-        if raceIntroVisible and pushRaceIntro then pushRaceIntro() end
+        if M._race.raceIntroVisible and pushRaceIntro then pushRaceIntro() end
         if M._emitRaceTrack then M._emitRaceTrack() end
     elseif hudAuto.tries >= 12 then
         hudAuto.pending = false
@@ -6792,19 +6792,18 @@ local function configPowerHp(model, cfg)
     return nil
 end
 
-local raceIntro = nil
 
 pushRaceIntro = function()
     pcall(function()
         if not (guihooks and guihooks.trigger) then return end
-        if raceIntroVisible and raceIntro then
+        if M._race.raceIntroVisible and M._race.raceIntro then
             guihooks.trigger("KunetskaRaceIntro", {
                 show = true,
-                name = raceIntro.name,
-                hp = raceIntro.hp,
-                classKey = raceIntro.classKey,
-                classLabel = raceIntro.classLabel,
-                modeLabel = raceIntro.modeLabel,
+                name = M._race.raceIntro.name,
+                hp = M._race.raceIntro.hp,
+                classKey = M._race.raceIntro.classKey,
+                classLabel = M._race.raceIntro.classLabel,
+                modeLabel = M._race.raceIntro.modeLabel,
                 track = M._raceTrackLabel or "",
             })
         else
@@ -6814,13 +6813,13 @@ pushRaceIntro = function()
 end
 
 local function hideRaceIntro()
-    if not raceIntroVisible then return end
-    raceIntroVisible = false
+    if not M._race.raceIntroVisible then return end
+    M._race.raceIntroVisible = false
     pushRaceIntro()
 end
 
 -- Big centre countdown for the final seconds before GO.
-local function pushRaceCountdown(value, show)
+M._pushRaceCountdown = function(value, show)
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceCountdown", {
@@ -6832,8 +6831,7 @@ local function pushRaceCountdown(value, show)
 end
 
 -- Full-screen standings shown after the local player crosses the finish.
-local localFinished = false
-local function pushRaceResult(show)
+M._pushRaceResult = function(show)
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceResult", { show = show and true or false })
@@ -6852,14 +6850,14 @@ local function resetRaceTransientState()
     M._rt.crashSampleTimer = 0
     M._rt.prevSampleVel = nil
     M._rt.prevSampleSpeed = 0
-    tempFreezeTimer = 0
+    M._rt.tempFreezeTimer = 0
     debuffTimer = 0
     activeDebuffs = {}
-    shieldTimer = 0
+    M._rt.shieldTimer = 0
     if M.hideAbilities then M.hideAbilities() end
     M._arrivedSent = nil
-    pendingRepairVel = nil
-    pendingRepairTimer = 0
+    M._rt.pendingRepairVel = nil
+    M._rt.pendingRepairTimer = 0
     -- A new prepare/recovery must not leave the wheel looping or its corner
     -- widget visible after the pending effect was cleared.
     if M._cancelMysteryWheel then M._cancelMysteryWheel() end
@@ -7222,7 +7220,7 @@ function M.ke_track(raw)
         parsed.track_id = incoming.track_id
         parsed.canonical = canonical
         M._track.ready = parsed
-        if parsed.format == "ring" and not raceActive
+        if parsed.format == "ring" and not M._race.raceActive
             and M._preparedRaceId == rid and M._applyLiveRingTrack
             and M._applyLiveRingTrack(parsed) then
             M._track.ready = nil
@@ -7345,10 +7343,10 @@ M._trackApply = function(track)
         local l = math.sqrt(vx * vx + vy * vy)
         local dir = vec3(0, 1, 0)
         if l >= 0.01 then dir = vec3(vx / l, vy / l, 0) end
-        checkpoints[#checkpoints + 1] = pos
-        M._cpMeta[#checkpoints] = { pos = pos, dir = dir, routeDist = d, radius = cpRadius }
+        M._race.checkpoints[#M._race.checkpoints + 1] = pos
+        M._cpMeta[#M._race.checkpoints] = { pos = pos, dir = dir, routeDist = d, radius = cpRadius }
     end
-    currentCpIdx = 1
+    M._race.currentCpIdx = 1
     return route, total
 end
 
@@ -7358,62 +7356,62 @@ end
 -- geometry/checkpoints before GO.
 M._applyLiveRingTrack = function(track)
     if not track or track.format ~= "ring" then return false end
-    if raceActive or not finishPos then return false end
+    if M._race.raceActive or not M._race.finishPos then return false end
     if type(track.finish) ~= "table" or type(track.start) ~= "table" then return false end
     local expected = M._preparedFinish
-    local ex = expected and expected.x or finishPos.x
-    local ey = expected and expected.y or finishPos.y
-    local ez = expected and expected.z or finishPos.z
-    local er = expected and expected.radius or finishRadius
+    local ex = expected and expected.x or M._race.finishPos.x
+    local ey = expected and expected.y or M._race.finishPos.y
+    local ez = expected and expected.z or M._race.finishPos.z
+    local er = expected and expected.radius or M._race.finishRadius
     if not M._trackValidateForPrepare(track, "ring", ex, ey, ez,
         track.start.x, track.start.y, track.start.z, true, er, 120) then
         return false
     end
     local route, total = M._trackApply(track)
     if not route or not total or total <= 0 then return false end
-    finishPos = vec3(track.finish.x, track.finish.y, track.finish.z)
+    M._race.finishPos = vec3(track.finish.x, track.finish.y, track.finish.z)
     -- The applied config owns finish_radius (ke_prepare); never replace it with
     -- the track file's RADIUS metadata.
-    finishRadius = tonumber(er) or finishRadius
+    M._race.finishRadius = tonumber(er) or M._race.finishRadius
     local sp = vec3(track.start.x, track.start.y, track.start.z)
-    racePath.route = route
-    racePath.len = total
-    racePath.startPos = sp
-    racePath.finishLockedAt = 0
-    racePath.lastAt = 0
-    racePath.lastPos = vec3(sp.x, sp.y, sp.z)
-    racePath.startAt = nil
+    M._racePath.route = route
+    M._racePath.len = total
+    M._racePath.startPos = sp
+    M._racePath.finishLockedAt = 0
+    M._racePath.lastAt = 0
+    M._racePath.lastPos = vec3(sp.x, sp.y, sp.z)
+    M._racePath.startAt = nil
     M._routeIdx = 2
     M._routeOffset = nil
-    checkpointsEnabled = true
-    if #checkpoints == 0 then M._generateRingCheckpoints(route, total) end
+    M._race.checkpointsEnabled = true
+    if #M._race.checkpoints == 0 then M._generateRingCheckpoints(route, total) end
     if TriggerServerEvent then
-        TriggerServerEvent("ke_cp_total", tostring(#checkpoints))
+        TriggerServerEvent("ke_cp_total", tostring(#M._race.checkpoints))
     end
-    M._setFinishNormal(route, finishPos)
-    local startDir = routeForwardDirection(sp, finishPos, route, 0, 1)
-    if pendingTeleport then
-        pendingTeleport.pos = vec3(finishPos.x, finishPos.y, finishPos.z)
-        pendingTeleport.routeDir = startDir
-        pendingTeleport.gridOpts = racePath.grid
-        pendingTeleport.force = true
-        teleportTimer = 0.4
-        teleportElapsed = 0
-    elseif not raceActive then
+    M._setFinishNormal(route, M._race.finishPos)
+    local startDir = routeForwardDirection(sp, M._race.finishPos, route, 0, 1)
+    if M._rt.pendingTeleport then
+        M._rt.pendingTeleport.pos = vec3(M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z)
+        M._rt.pendingTeleport.routeDir = startDir
+        M._rt.pendingTeleport.gridOpts = M._racePath.grid
+        M._rt.pendingTeleport.force = true
+        M._rt.teleportTimer = 0.4
+        M._rt.teleportElapsed = 0
+    elseif not M._race.raceActive then
         -- The first prepare's teleport already expired while the shared route
         -- arrived late: place the car on the updated grid slot before GO.
-        pendingTeleport = {
-            pos = vec3(finishPos.x, finishPos.y, finishPos.z),
+        M._rt.pendingTeleport = {
+            pos = vec3(M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z),
             dx = startDir.x, dy = startDir.y,
             slot = M._preparedSlot or 0,
             routeDir = startDir,
-            gridOpts = racePath.grid,
+            gridOpts = M._racePath.grid,
             force = true,
         }
-        teleportTimer = 0.4
-        teleportElapsed = 0
+        M._rt.teleportTimer = 0.4
+        M._rt.teleportElapsed = 0
     end
-    updateActiveGpsTarget()
+    M._updateActiveGpsTarget()
     return true
 end
 
@@ -7534,8 +7532,8 @@ M._trackMakeSubmit = function(raceId, fmtKey, route, routeLen, sp, finishPos, fi
     for _, p in ipairs(samples) do
         lines[#lines + 1] = string.format("P|%.2f|%.2f|%.2f", p.x, p.y, p.z)
     end
-    for i = 1, math.min(#checkpoints, 64) do
-        local cp = checkpoints[i]
+    for i = 1, math.min(#M._race.checkpoints, 64) do
+        local cp = M._race.checkpoints[i]
         if cp then
             local bestIdx, bestD2 = 1, nil
             for k = 1, #samples do
@@ -7663,7 +7661,7 @@ local function onPrepare(rawData)
     -- from the previous race attempt into the grid.
     if M._clearGhost then M._clearGhost() end
     -- A recovery ke_prepare can arrive while the race is already running.
-    local wasRacing = raceActive
+    local wasRacing = M._race.raceActive
     local cfg = parts[2]
     local seed = tonumber(parts[3]) or 1
     local carName = parts[4] or model
@@ -7687,11 +7685,11 @@ local function onPrepare(rawData)
     -- paint. Keep that paint for the same race instead of rolling a new colour.
     local samePreparedRace = (M._prepareSeed == seed and M._carPaint ~= nil)
     M._prepareSeed = seed
-    collisionMode = (parts[19] ~= nil and parts[19] ~= "") and parts[19] or "off"
+    M._race.collisionMode = (parts[19] ~= nil and parts[19] ~= "") and parts[19] or "off"
     local rawPu = parts[20] or "arcade"
     dnfOnBroken = (parts[21] ~= "0")
     local isDerbyPrepare = (mode == "derby" or M._raceFormatKey == "derby")
-    checkpointsEnabled = (parts[22] == "1") and not isDerbyPrepare
+    M._race.checkpointsEnabled = (parts[22] == "1") and not isDerbyPrepare
     -- Required parts[24]/[25] carry the auto-DNF delay and whether a complete
     -- mechanical breakdown makes the next repair free.
     local rawAutoDnf = tostring(parts[24]):lower()
@@ -7722,17 +7720,17 @@ local function onPrepare(rawData)
         -- hide the widget, otherwise it keeps playing into the restarted race.
         if M._cancelMysteryWheel then M._cancelMysteryWheel() end
     end
-    if rawPu == "0" or rawPu == "off" then powerupMode = "off"
-    elseif rawPu == "hardcore" then powerupMode = "hardcore"
-    elseif rawPu == "mixed" then powerupMode = "mixed"
-    elseif rawPu == "mystery" then powerupMode = "mystery"
-    elseif rawPu == "abilities" then powerupMode = "abilities"
-    else powerupMode = "arcade" end
+    if rawPu == "0" or rawPu == "off" then M._race.powerupMode = "off"
+    elseif rawPu == "hardcore" then M._race.powerupMode = "hardcore"
+    elseif rawPu == "mixed" then M._race.powerupMode = "mixed"
+    elseif rawPu == "mystery" then M._race.powerupMode = "mystery"
+    elseif rawPu == "abilities" then M._race.powerupMode = "abilities"
+    else M._race.powerupMode = "arcade" end
 
-    lastPreparedMode = mode
-    derbyMode = (mode == "derby")
-    localFinished = false
-    finishFreeze = false
+    M._race.lastPreparedMode = mode
+    M._race.derbyMode = (mode == "derby")
+    M._race.localFinished = false
+    M._race.finishFreeze = false
     M._cpPrevPos = nil
     M._cpDiagLogged = nil
     local prepareSeed = tonumber(parts[3])
@@ -7745,8 +7743,8 @@ local function onPrepare(rawData)
         M._audio.stopRaceMusic()
     end
     raceMusic.seed = prepareSeed or raceMusic.seed
-    pushRaceResult(false)
-    pushRaceCountdown(nil, false)
+    M._pushRaceResult(false)
+    M._pushRaceCountdown(nil, false)
     -- Ready-check belongs to the phase before the start: a fresh prepare (or a
     -- recovery re-send) closes the vote window instead of leaving it on screen.
     if M._hideReadyCheck then M._hideReadyCheck() end
@@ -7839,13 +7837,13 @@ local function onPrepare(rawData)
         M._roulette = nil
         -- Keep the roulette colour on a duplicate/recovery prepare for the
         -- same race; a genuinely new race falls back to a fresh random paint.
-        spawnOrReplaceCar(model, chosenCfg, samePreparedRace and M._carPaint or nil)
+        M._spawnOrReplaceCar(model, chosenCfg, samePreparedRace and M._carPaint or nil)
     end
 
     if mode == "race" or mode == "derby" then
         local hp = configPowerHp(model, chosenCfg)
         local cls = powerClassForHp(hp)
-        raceIntro = {
+        M._race.raceIntro = {
             name = tostring(carName or model),
             hp = hp,
             classKey = cls.key,
@@ -7853,7 +7851,7 @@ local function onPrepare(rawData)
             modeLabel = (mode == "derby") and L("ДЕРБИ", "DERBY")
                 or ((M._raceFormatKey == "duel") and L("ДУЭЛЬ", "DUEL") or L("ЗАЕЗД", "RACE")),
         }
-        raceIntroVisible = true
+        M._race.raceIntroVisible = true
         pushRaceIntro()
     else
         hideRaceIntro()
@@ -7875,11 +7873,11 @@ local function onPrepare(rawData)
                 M._track.active = nil
             end
         end
-        finishPos = cachedOk and vec3(cachedTrack.finish.x, cachedTrack.finish.y, cachedTrack.finish.z)
+        M._race.finishPos = cachedOk and vec3(cachedTrack.finish.x, cachedTrack.finish.y, cachedTrack.finish.z)
             or vec3(fx, fy, fz)
         -- The applied config owns finish_radius: ke_prepare carries the radius
         -- to use, while the cached track's RADIUS is only metadata.
-        finishRadius = radius
+        M._race.finishRadius = radius
         local roadGrid, roadCell = M._buildRoadGrid(64)
         if not cachedOk then
             -- Repair a finish left over from another map (or a floating spawn POI)
@@ -7888,26 +7886,26 @@ local function onPrepare(rawData)
             -- snap would move it to another level/road.
             local snapOk = M._raceFormatKey ~= "drag" and M._raceFormatKey ~= "duel"
             if snapOk then
-                local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, finishPos, 100, 15)
+                local snappedFinish, finishMoved = M._snapToRoad(roadGrid, roadCell, M._race.finishPos, 100, 15)
                 if finishMoved then
-                    finishPos = snappedFinish
+                    M._race.finishPos = snappedFinish
                     M._pickDiag("finish", "snapped to road", 0, string.format(
                         "old=%.1f,%.1f,%.1f new=%.1f,%.1f,%.1f",
-                        fx, fy, fz, finishPos.x, finishPos.y, finishPos.z))
-                    showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
+                        fx, fy, fz, M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z))
+                    M._showToast(L("Финиш был в воздухе — перенёс на ближайшую дорогу.",
                         "The finish was airborne — moved it to the nearest road."),
                         L("Похоже, точка осталась от другой карты.", "The point was probably left over from another map."),
                         "warning", 6)
                 end
             end
         end
-        raceActive = false
-        raceGoTime = 0
+        M._race.raceActive = false
+        M._race.raceGoTime = 0
         local sp
         if cachedOk then
             if ringMode then
-                sp = finishPos
-                checkpointsEnabled = true
+                sp = M._race.finishPos
+                M._race.checkpointsEnabled = true
             else
                 sp = vec3(cachedTrack.start.x, cachedTrack.start.y, cachedTrack.start.z)
             end
@@ -7916,60 +7914,60 @@ local function onPrepare(rawData)
             if ringMode then
                 -- Ring: start and finish share one point; the route is a closed
                 -- loop built from the road graph around the finish.
-                sp = finishPos
-                checkpointsEnabled = true
+                sp = M._race.finishPos
+                M._race.checkpointsEnabled = true
             end
         end
-        racePath.startPos = sp
-        racePath.finishLockedAt = 0
-        racePath.roadGrid = roadGrid
-        racePath.roadCell = roadCell
-        racePath.roadSegGrid, racePath.roadSegCell = M._buildRoadSegGrid(64)
+        M._racePath.startPos = sp
+        M._racePath.finishLockedAt = 0
+        M._racePath.roadGrid = roadGrid
+        M._racePath.roadCell = roadCell
+        M._racePath.roadSegGrid, M._racePath.roadSegCell = M._buildRoadSegGrid(64)
         -- Resolve the road route when the start grid or CP/powerup layout
         -- needs it: the first segment is the authoritative start heading.
-        local needRoute = hasStart or checkpointsEnabled or powerupMode ~= "off" or mode == "race"
+        local needRoute = hasStart or M._race.checkpointsEnabled or M._race.powerupMode ~= "off" or mode == "race"
         local route, routeLen = nil, 0
         if cachedOk then
             route, routeLen = cachedRoute, cachedLen
             if ringMode then
-                route.finishPos = finishPos
+                route.finishPos = M._race.finishPos
                 route.shifted = false
             end
         elseif ringMode then
-            local ringRoute, ringLen = M._buildRingRoute(finishPos)
+            local ringRoute, ringLen = M._buildRingRoute(M._race.finishPos)
             if not ringRoute then
                 -- No simple closed loop: never fake a ring with an out-and-back
                 -- or an off-road square. Tell the server and stop cleanly.
                 M._ringActive = false
-                checkpointsEnabled = false
+                M._race.checkpointsEnabled = false
                 if TriggerServerEvent then TriggerServerEvent("ke_ring_unavailable", "") end
-                showToast(L("Кольцо недоступно", "Ring unavailable"),
+                M._showToast(L("Кольцо недоступно", "Ring unavailable"),
                     L("На карте нет простой замкнутой петли 600–2000 м. Заезд отменяется.",
                         "The map has no simple 600–2000 m closed loop. The race is cancelled."),
                     "warning", 6)
                 M._pickDiag("ring", "no simple loop", 0)
                 hideRaceIntro()
-                clearMarkers()
+                M._clearMarkers()
                 return
             end
             route, routeLen = ringRoute, ringLen
             if ringRoute.finishPos then
-                finishPos = ringRoute.finishPos
-                sp = finishPos
-                racePath.startPos = sp
+                M._race.finishPos = ringRoute.finishPos
+                sp = M._race.finishPos
+                M._racePath.startPos = sp
             end
             if ringRoute.shifted then
-                showToast(L("Старт сдвинут на прямую", "Start moved to a straight"),
+                M._showToast(L("Старт сдвинут на прямую", "Start moved to a straight"),
                     L("Линия старта/финиша перенесена на 50–100 м вдоль петли.",
                         "The start/finish line moved 50–100 m along the loop."), "info", 5)
             end
         elseif needRoute then
-            route, routeLen = buildRoutePath(sp, finishPos)
+            route, routeLen = buildRoutePath(sp, M._race.finishPos)
         end
         local fmtKey = M._raceFormatKey
-        if fmtKey == "derby" then checkpointsEnabled = false end
+        if fmtKey == "derby" then M._race.checkpointsEnabled = false end
         if fmtKey == "sprint" or fmtKey == "heatfinal" then
-            local straight = sp:distance(finishPos)
+            local straight = sp:distance(M._race.finishPos)
             local hasRoute = route ~= nil and #route >= 2 and (tonumber(routeLen) or 0) > 0
             local minLen = ((configPowerHp(model, chosenCfg) or 0) >= 500) and 500 or 400
             local rp = core_groundMarkers and core_groundMarkers.routePlanner
@@ -7980,7 +7978,7 @@ local function onPrepare(rawData)
                     TriggerServerEvent("ke_sprint_unavailable",
                         string.format("%.0f|%d", hasRoute and effective or 0, minLen))
                 end
-                showToast(L("Спринт отменён", "Sprint cancelled"),
+                M._showToast(L("Спринт отменён", "Sprint cancelled"),
                     (not hasRoute and plannerAvailable)
                         and L("Не удалось построить маршрут до финиша.",
                             "The route to the finish could not be built.")
@@ -7990,48 +7988,48 @@ local function onPrepare(rawData)
                 M._pickDiag("sprint", (not hasRoute and plannerAvailable) and "no route" or "track too short",
                     0, string.format("%.0f<%d", hasRoute and effective or 0, minLen))
                 hideRaceIntro()
-                clearMarkers()
+                M._clearMarkers()
                 return
             end
         elseif fmtKey == "drag" then
-            local dragIssue = M._dragRouteIssue(route, routeLen, sp, finishPos, dx, dy)
+            local dragIssue = M._dragRouteIssue(route, routeLen, sp, M._race.finishPos, dx, dy)
             if dragIssue then
                 if TriggerServerEvent then TriggerServerEvent("ke_drag_unavailable", tostring(dragIssue)) end
-                showToast(L("Драг отменён", "Drag cancelled"),
+                M._showToast(L("Драг отменён", "Drag cancelled"),
                     L("Прямая не прошла проверку маршрута: ", "The straight failed route validation: ")
                         .. tostring(dragIssue), "warning", 6)
                 M._pickDiag("drag", "route rejected", 0, tostring(dragIssue))
                 hideRaceIntro()
-                clearMarkers()
+                M._clearMarkers()
                 return
             end
         elseif not cachedOk and fmtKey == "rally" then
-            local why = M._rallyStageIssue(sp, finishPos, route, routeLen)
+            local why = M._rallyStageIssue(sp, M._race.finishPos, route, routeLen)
             if why then
                 if TriggerServerEvent then TriggerServerEvent("ke_rally_unavailable", tostring(why)) end
-                showToast(L("Ралли отменено", "Rally cancelled"),
+                M._showToast(L("Ралли отменено", "Rally cancelled"),
                     L("Этап не прошёл проверку длины/финиша/покрытия: ",
                         "Stage failed length/finish/surface check: ") .. tostring(why),
                     "warning", 6)
                 M._pickDiag("rally", "stage rejected", 0, tostring(why))
                 hideRaceIntro()
-                clearMarkers()
+                M._clearMarkers()
                 return
             end
             local targetLo = (M._rallySurface == "asphalt") and 2000 or 1500
             local targetHi = (M._rallySurface == "asphalt") and 5000 or 4000
             if routeLen < targetLo or routeLen > targetHi then
-                showToast(L("Длина ралли вне цели", "Rally length outside target"),
+                M._showToast(L("Длина ралли вне цели", "Rally length outside target"),
                     string.format(L("%.0f м: цель %d–%d м.", "%.0f m: target %d–%d m."),
                         routeLen, targetLo, targetHi), "warning", 5)
             end
         end
-        racePath.route = route
-        racePath.len = routeLen or 0
-        racePath.lastAt = nil
-        racePath.lastPos = nil
-        racePath.startAt = nil
-        M._setFinishNormal(route, finishPos)
+        M._racePath.route = route
+        M._racePath.len = routeLen or 0
+        M._racePath.lastAt = nil
+        M._racePath.lastPos = nil
+        M._racePath.startAt = nil
+        M._setFinishNormal(route, M._race.finishPos)
         if M._raceFormatKey == "duel" or M._raceFormatKey == "drag"
             or (M._raceFormatKey == "derby" and (hasStart or (route and #route >= 2))) then
             -- The route planner may snap a mid-edge duel/drag finish past a
@@ -8041,14 +8039,14 @@ local function onPrepare(rawData)
             -- an instant finish right after GO.
             local dn = vec3(dx, dy, 0)
             if dn:length() < 0.01 then
-                dn = finishPos - sp
+                dn = M._race.finishPos - sp
                 dn.z = 0
             end
             if dn:length() >= 0.01 then
                 dn:normalize()
-                racePath.finishNormal = dn
-                racePath.finishHalfWidth = 13
-                racePath.finishDz = 4.5
+                M._racePath.finishNormal = dn
+                M._racePath.finishHalfWidth = 13
+                M._racePath.finishDz = 4.5
             end
         end
         M._routeIdx = 2
@@ -8057,16 +8055,16 @@ local function onPrepare(rawData)
             -- the loop. Anchor route matching at the start (distance 0) so the
             -- first update cannot latch onto the end of the route and skip the
             -- first checkpoints on a compact loop.
-            racePath.lastAt = 0
-            racePath.lastPos = vec3(sp.x, sp.y, sp.z)
+            M._racePath.lastAt = 0
+            M._racePath.lastPos = vec3(sp.x, sp.y, sp.z)
         end
-        racePath.grid = M._gridOptions(model, chosenCfg, M._raceFormatKey == "drag",
+        M._racePath.grid = M._gridOptions(model, chosenCfg, M._raceFormatKey == "drag",
             be and be:getPlayerVehicle(0), nearestRoadHalfWidth(sp))
-        local startDir = routeForwardDirection(sp, finishPos, route, dx, dy)
+        local startDir = routeForwardDirection(sp, M._race.finishPos, route, dx, dy)
         if M._raceFormatKey == "duel" or M._raceFormatKey == "drag" then
             local sd = vec3(dx, dy, 0)
             if sd:length() < 0.01 then
-                sd = finishPos - sp
+                sd = M._race.finishPos - sp
                 sd.z = 0
             end
             if sd:length() >= 0.01 then
@@ -8075,29 +8073,29 @@ local function onPrepare(rawData)
             end
         end
         if hasStart then
-            pendingTeleport = {
-                pos = ringMode and finishPos or vec3(sx, sy, sz),
+            M._rt.pendingTeleport = {
+                pos = ringMode and M._race.finishPos or vec3(sx, sy, sz),
                 dx = dx,
                 dy = dy,
                 slot = slot,
                 routeDir = startDir,
-                gridOpts = racePath.grid,
+                gridOpts = M._racePath.grid,
                 -- Duel/drag/ring always place every car on its computed slot:
                 -- a car within 35 m of the finish/start line must not stay in
                 -- front of it or hold a random old heading.
                 force = (M._raceFormatKey == "duel") or (M._raceFormatKey == "drag") or ringMode,
             }
-            teleportTimer = 1.2
-            teleportElapsed = 0
+            M._rt.teleportTimer = 1.2
+            M._rt.teleportElapsed = 0
         else
-            pendingTeleport = nil
+            M._rt.pendingTeleport = nil
         end
-        if cachedOk and ringMode and #checkpoints == 0 then
+        if cachedOk and ringMode and #M._race.checkpoints == 0 then
             -- Library ring tracks saved without CP entries must not run with
             -- an empty checkpoint list: generate the lap checkpoints locally.
             M._generateRingCheckpoints(route, routeLen)
         end
-        if checkpointsEnabled then
+        if M._race.checkpointsEnabled then
             if cachedOk then
                 -- M._trackApply already restored checkpoints and M._cpMeta.
             elseif ringMode then
@@ -8106,6 +8104,7 @@ local function onPrepare(rawData)
                 -- Checkpoints come from the route polyline or road nodes, so they
                 -- are already on the road. Re-snapping them to a nearby map node
                 -- could jump a checkpoint onto another road level/road behind.
+                local finishPos = M._race.finishPos
                 generateCheckpoints(sp, finishPos, seed, route, routeLen)
             end
         else
@@ -8115,35 +8114,35 @@ local function onPrepare(rawData)
             local source = "none"
             if cachedOk then source = "cached"
             elseif route and #route >= 2 and routeLen > 0 then source = "local_route"
-            elseif sp and finishPos then source = "straight" end
+            elseif sp and M._race.finishPos then source = "straight" end
             M._routeSource = source
-            M._pickDiag("prepare", source, #checkpoints,
+            M._pickDiag("prepare", source, #M._race.checkpoints,
                 string.format("len=%.1f cpFlag=%s fmt=%s cached=%s route=%s",
-                    tonumber(routeLen) or 0, tostring(checkpointsEnabled), tostring(fmtKey),
+                    tonumber(routeLen) or 0, tostring(M._race.checkpointsEnabled), tostring(fmtKey),
                     tostring(cachedOk), tostring(route ~= nil)))
         end
         -- The server needs the checkpoint count to reject a finish that skips
         -- the checkpoints; 0 also tells it that this race has none. Duels have
         -- no checkpoints at all, so they skip the packet.
         if TriggerServerEvent and M._raceFormatKey ~= "duel" then
-            TriggerServerEvent("ke_cp_total", tostring(checkpointsEnabled and #checkpoints or 0))
+            TriggerServerEvent("ke_cp_total", tostring(M._race.checkpointsEnabled and #M._race.checkpoints or 0))
         end
         if not cachedOk and fmtKey ~= "duel" then
-            M._trackMaybeSubmit(fmtKey, route, routeLen, sp, finishPos, finishRadius)
+            M._trackMaybeSubmit(fmtKey, route, routeLen, sp, M._race.finishPos, M._race.finishRadius)
         end
         M._preparedRaceId = (M._track and M._track.race_id) or nil
-        updateActiveGpsTarget()
-        preStartFreeze = true
-        setVehicleFreeze(true)
+        M._updateActiveGpsTarget()
+        M._race.preStartFreeze = true
+        M._setVehicleFreeze(true)
         -- Drop leftover state from the lobby (fire, jokes, shield, night track).
         clearPowerups()
         M._audio.stopNightTrack()
-        pendingSwap = nil
+        M._race.pendingSwap = nil
         -- Dashboard "Track mode": sphere modes keep the classic pickups,
         -- "abilities" gives class abilities in the HUD with no spheres, and
         -- "off" disables both.
-        if powerupMode ~= "off" and powerupMode ~= "abilities" then
-            generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)
+        if M._race.powerupMode ~= "off" and M._race.powerupMode ~= "abilities" then
+            generatePowerupsAlongRoute(sp, M._race.finishPos, seed, M._race.powerupMode, route, routeLen, M._race.derbyMode)
         else
             clearPowerups()
         end
@@ -8164,39 +8163,39 @@ local function onPrepare(rawData)
             repTxt = L("Ремонт ЗАПРЕЩЁН!", "Repairs FORBIDDEN!")
         end
         if ringMode then
-            showMsg(L("Кольцо! Кругов: ", "Ring! Laps: ") .. tostring(ringLaps) .. " | " .. repTxt, 5)
+            M._showMsg(L("Кольцо! Кругов: ", "Ring! Laps: ") .. tostring(ringLaps) .. " | " .. repTxt, 5)
             M._emitRingHud(M._ringHudPayload(1, ringLaps, 0, nil, nil, false, false))
         else
-            showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
+            M._showMsg(L("Заезд! Тачка: ", "Race! Car: ") .. tostring(carName) .. " | " .. repTxt, 5)
             M._emitRingHud({ show = false })
         end
         queueLeaderboardHud(true)
     else
-        clearMarkers()
+        M._clearMarkers()
         M._audio.playEventSound("prepare")
-        showMsg(L("Рулетка! Всем выпало: ", "Roulette! Everyone got: ") .. tostring(carName), 5)
+        M._showMsg(L("Рулетка! Всем выпало: ", "Roulette! Everyone got: ") .. tostring(carName), 5)
     end
 end
 
 local function onCountdown(val)
-    if not finishPos then return end
+    if not M._race.finishPos then return end
     if val == "GO" then
-        pendingTeleport = nil
+        M._rt.pendingTeleport = nil
         M._cpPrevPos = nil
-        if not finishPos then
+        if not M._race.finishPos then
             -- Joined during the countdown without ke_prepare: there is no
             -- route to drive, so do not enter race mode.
             hideRaceIntro()
-            pushRaceCountdown(nil, false)
+            M._pushRaceCountdown(nil, false)
             return
         end
-        preStartFreeze = false
-        setVehicleFreeze(false)
+        M._race.preStartFreeze = false
+        M._setVehicleFreeze(false)
         -- GO unfreezes the grid: a new race attempt may report its finish.
         M._arrivedSent = nil
         M._audio.playEventSound("go")
-        raceActive = true
-        raceGoTime = 0
+        M._race.raceActive = true
+        M._race.raceGoTime = 0
         if M._ghostAll then M._ghostAll(5) end
         if M.requestAbilities then M.requestAbilities() end
         -- Roulette HUD has done its job once the race is live.
@@ -8204,18 +8203,18 @@ local function onCountdown(val)
         M._rouletteHudSentAt = nil
         M._rouletteHudResent = nil
         M._rt.lastVel = nil
-        raceDistance = 0
-        lastDistancePos = nil
+        M._rt.raceDistance = 0
+        M._rt.lastDistancePos = nil
         nextDebuffDistance = 1000 + math.random(0, 400)
-        updateActiveGpsTarget()
+        M._updateActiveGpsTarget()
         if M._ringActive then
             -- Re-anchor ring progress at the start line on GO. The grid is
             -- behind the line on the closing segment, and the next segment
             -- must be the outgoing first leg of the lap.
-            racePath.lastAt = 0
-            local startP = racePath.startPos
-                or (racePath.route and racePath.route[1] and racePath.route[1].pos)
-            racePath.lastPos = startP and vec3(startP.x, startP.y, startP.z) or nil
+            M._racePath.lastAt = 0
+            local startP = M._racePath.startPos
+                or (M._racePath.route and M._racePath.route[1] and M._racePath.route[1].pos)
+            M._racePath.lastPos = startP and vec3(startP.x, startP.y, startP.z) or nil
             M._routeIdx = 2
             local ringTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
             local ringLapNow = math.max(1, math.min(ringTotal, math.floor(tonumber(M._ringLap) or 1)))
@@ -8223,16 +8222,16 @@ local function onCountdown(val)
             M._ringLastLap = nil
             M._ringBestLap = nil
             M._emitRingHud(M._ringHudPayload(ringLapNow, ringTotal, 0, nil, nil, false, true))
-            showMsg(L("ПОГНАЛИ! Кольцо: " .. tostring(M._ringLaps or 3) .. " кр., чекпоинты по кругу!",
+            M._showMsg(L("ПОГНАЛИ! Кольцо: " .. tostring(M._ringLaps or 3) .. " кр., чекпоинты по кругу!",
                 "GO! Ring: " .. tostring(M._ringLaps or 3) .. " laps, checkpoints around the loop!"), 4)
-        elseif checkpointsEnabled then
-            showMsg(L("ПОГНАЛИ! Следующий чекпоинт на синем луче!", "GO! The next checkpoint is on the blue beam!"), 4)
+        elseif M._race.checkpointsEnabled then
+            M._showMsg(L("ПОГНАЛИ! Следующий чекпоинт на синем луче!", "GO! The next checkpoint is on the blue beam!"), 4)
         else
-            showMsg(L("ПОГНАЛИ! Едем к зелёному лучу!", "GO! Head for the green beam!"), 4)
+            M._showMsg(L("ПОГНАЛИ! Едем к зелёному лучу!", "GO! Head for the green beam!"), 4)
         end
         hideRaceIntro()
-        pushRaceCountdown("GO")
-        if lastPreparedMode == "race" or lastPreparedMode == "derby" then
+        M._pushRaceCountdown("GO")
+        if M._race.lastPreparedMode == "race" or M._race.lastPreparedMode == "derby" then
             M._audio.startRaceMusic(raceMusic.seed)
         end
     else
@@ -8241,17 +8240,17 @@ local function onCountdown(val)
         if remaining and remaining <= 3 then
             -- Last three seconds: replace the intro card with a big countdown.
             hideRaceIntro()
-            pushRaceCountdown(tostring(remaining))
+            M._pushRaceCountdown(tostring(remaining))
         else
             -- Re-send every tick: the HUD app may have mounted after ke_prepare.
-            if raceIntroVisible then pushRaceIntro() end
-            showMsg(L("Старт через ", "Start in ") .. tostring(val) .. "...", 1.2)
+            if M._race.raceIntroVisible then pushRaceIntro() end
+            M._showMsg(L("Старт через ", "Start in ") .. tostring(val) .. "...", 1.2)
         end
     end
 end
 
 local function onStop(reason)
-    clearMarkers()
+    M._clearMarkers()
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
@@ -8261,7 +8260,7 @@ local function onStop(reason)
     M._localDisq = nil
     M._audio.stopRaceMusic()
     hideRaceIntro()
-    pushRaceCountdown(nil, false)
+    M._pushRaceCountdown(nil, false)
     if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
     if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
     if M._clearOffRoute then M._clearOffRoute() end
@@ -8279,34 +8278,34 @@ local function onStop(reason)
     -- Keep the final standings on screen if the local player had finished;
     -- only clear them when the race stops before that. The track name stays
     -- for the finished-results overlay and is replaced by the next race.
-    if M._raceFormatKey == "duel" or not localFinished then
+    if M._raceFormatKey == "duel" or not M._race.localFinished then
         if M._setRaceTrackLabel then M._setRaceTrackLabel("") end
-        pushRaceResult(false)
+        M._pushRaceResult(false)
     end
     if reason and reason ~= "" then
-        showMsg(tostring(reason), 5)
+        M._showMsg(tostring(reason), 5)
     end
 end
 
 local function onDisq(reason)
-    clearMarkers()
+    M._clearMarkers()
     M._localDisq = true
     M._arrivedSent = nil
     M._audio.stopRaceMusic()
     hideRaceIntro()
-    pushRaceCountdown(nil, false)
+    M._pushRaceCountdown(nil, false)
     if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
     if M._clearOffRoute then M._clearOffRoute() end
-    if not localFinished then
-        pushRaceResult(false)
+    if not M._race.localFinished then
+        M._pushRaceResult(false)
     end
     M._audio.playEventSound("disq")
-    showToast(L("ДИСКВАЛИФИКАЦИЯ", "DISQUALIFIED"), tostring(reason or L("Вы сняты с заезда!", "You were removed from the race!")), "error", 6)
+    M._showToast(L("ДИСКВАЛИФИКАЦИЯ", "DISQUALIFIED"), tostring(reason or L("Вы сняты с заезда!", "You were removed from the race!")), "error", 6)
 end
 
 local function onPenalty(reason)
     M._audio.playEventSound("penalty")
-    showToast(L("ШТРАФ!", "PENALTY!"), tostring(reason or L("Столкновение с игроком!", "Collision with a player!")), "warning", 5)
+    M._showToast(L("ШТРАФ!", "PENALTY!"), tostring(reason or L("Столкновение с игроком!", "Collision with a player!")), "warning", 5)
 end
 
 -- ================= TELEMETRY & CRASH KILL-FEED =================
@@ -8364,7 +8363,7 @@ local function onStandings(rawData)
     if data.phase == "racing" or data.phase == "finished" then
         hideRaceIntro()
     end
-    if data.phase == "racing" and not localFinished
+    if data.phase == "racing" and not M._race.localFinished
         and (data.mode == "race" or data.mode == "derby") then
         -- Covers players who joined after the GO countdown. The seed makes
         -- every client use the same shuffled track order.
@@ -8415,7 +8414,7 @@ local function updateTelemetry(dt)
     -- reject non-finite and physically impossible values here. Otherwise
     -- "%.0f" writes values like 1714155709985075712 into the live stats JSON.
     local speedOk = speedKmh == speedKmh and speedKmh >= 0 and speedKmh <= 1000
-    if not speedOk or freezeActive or pendingTeleport or pendingRepairVel
+    if not speedOk or M._rt.freezeActive or M._rt.pendingTeleport or M._rt.pendingRepairVel
         or (M._recoverUntil ~= nil and os.clock() < M._recoverUntil) then
         M._rt.lastTelPos = vec3(pos.x, pos.y, pos.z)
         M._rt.prevSampleVel = vec3(vel.x, vel.y, vel.z)
@@ -8595,7 +8594,7 @@ M.ke_duel_status = function(raw)
         msg = tostring(payload.message or L("Дуэль недоступна.", "Duel is unavailable."))
         level = "warning"
     end
-    if msg and showToast then showToast(L("Дуэль", "Duel"), msg, level or "info", 4) end
+    if msg and M._showToast then M._showToast(L("Дуэль", "Duel"), msg, level or "info", 4) end
 end
 
 function ke_duel_request()
@@ -8990,7 +8989,7 @@ function M.onPreRender(dt)
         local veh = be and be:getPlayerVehicle(0)
         local vp = veh and veh:getPosition()
 
-        if raceActive then
+        if M._race.raceActive then
             for _, pu in ipairs(powerups) do
                 if pu.active and (not vp or vp:distance(pu.pos) <= 600) then
                     local meta = M._const.POWERUP_META[pu.type] or M._const.POWERUP_META.boost
@@ -9008,28 +9007,28 @@ function M.onPreRender(dt)
         -- marker (or the HUD toggle) falls back to the beam for that point.
         local ms = M._markerState
         if M._markerSync then M._markerSync() end
-        if raceActive and checkpointsEnabled and currentCpIdx <= #checkpoints and not ms.cp then
-            local cp = checkpoints[currentCpIdx]
+        if M._race.raceActive and M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints and not ms.cp then
+            local cp = M._race.checkpoints[M._race.currentCpIdx]
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 0.5), 22, ColorF(0.15, 0.75, 1.0, 0.25))
-            debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), L(string.format("ЧЕКПОИНТ %d/%d", currentCpIdx, #checkpoints), string.format("CHECKPOINT %d/%d", currentCpIdx, #checkpoints)), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
+            debugDrawer:drawTextAdvanced(vec3(cp.x, cp.y, cp.z + 3.5), L(string.format("ЧЕКПОИНТ %d/%d", M._race.currentCpIdx, #M._race.checkpoints), string.format("CHECKPOINT %d/%d", M._race.currentCpIdx, #M._race.checkpoints)), ColorF(0.4, 0.9, 1, 1), true, false, ColorI(0,0,0,180))
         end
 
         if M._finishMarkerVisible() and not ms.finish then
-            local top = vec3(finishPos.x, finishPos.y, finishPos.z + 90)
-            debugDrawer:drawCylinder(finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
-            debugDrawer:drawCylinder(finishPos, vec3(finishPos.x, finishPos.y, finishPos.z + 0.5), finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
+            local top = vec3(M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z + 90)
+            debugDrawer:drawCylinder(M._race.finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
+            debugDrawer:drawCylinder(M._race.finishPos, vec3(M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z + 0.5), M._race.finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
         end
         if ms.cp or ms.finish then M._markerUpdate(dt) end
 
-        if raceActive then
+        if M._race.raceActive then
             if vp then
-                if shieldTimer > 0 then
+                if M._rt.shieldTimer > 0 then
                     -- Ground ring instead of a sphere: a 2.4 m translucent bubble
                     -- around the car filled the cockpit view.
                     debugDrawer:drawCylinder(vec3(vp.x, vp.y, vp.z + 0.1), vec3(vp.x, vp.y, vp.z + 0.35), 2.6, ColorF(0.2, 0.95, 0.6, 0.22))
                     debugDrawer:drawTextAdvanced(vec3(vp.x, vp.y, vp.z + 4.2),
-                        L("ЩИТ ", "SHIELD ") .. math.ceil(shieldTimer) .. L("с", "s"), ColorF(0.35, 1, 0.65, 1),
+                        L("ЩИТ ", "SHIELD ") .. math.ceil(M._rt.shieldTimer) .. L("с", "s"), ColorF(0.35, 1, 0.65, 1),
                         true, false, ColorI(0, 0, 0, 190))
                 end
                 local active = {}
@@ -9128,7 +9127,7 @@ M._nodegrabTick = function(dt)
         M._nodegrabHeld = nil
         return
     end
-    local eligible = raceActive and raceGoTime > 0 and not localFinished and not M._localDisq
+    local eligible = M._race.raceActive and M._race.raceGoTime > 0 and not M._race.localFinished and not M._localDisq
         and not (M._recoverUntil ~= nil and os.clock() < M._recoverUntil)
     if not eligible then
         M._nodegrabActive = nil
@@ -9190,7 +9189,7 @@ M._nodegrabTick = function(dt)
                 be.nodeGrabber:onMouseButton(false)
             end
         end)
-        showToast(L("ПЕРЕТЯГИВАНИЕ МАШИНЫ", "CAR PULLING"), L("Ctrl-драг машины запрещён во время заезда!", "Using Ctrl to pull the car is forbidden during a race!"), "warning", 4)
+        M._showToast(L("ПЕРЕТЯГИВАНИЕ МАШИНЫ", "CAR PULLING"), L("Ctrl-драг машины запрещён во время заезда!", "Using Ctrl to pull the car is forbidden during a race!"), "warning", 4)
     end
 end
 
@@ -9252,9 +9251,9 @@ function M.onUpdate(dt)
         M._pendingSpawn = nil
         M._rouletteDone = nil
         M._rouletteSpawnDeadline = nil
-        spawnOrReplaceCar(spawn.model, spawn.cfg, spawn.paint)
-        if preStartFreeze then setVehicleFreeze(true) end
-        teleportTimer = 0
+        M._spawnOrReplaceCar(spawn.model, spawn.cfg, spawn.paint)
+        if M._race.preStartFreeze then M._setVehicleFreeze(true) end
+        M._rt.teleportTimer = 0
     end
     updateTelemetry(dt)
     M._audio.updateNightTrack(dt)
@@ -9266,28 +9265,28 @@ function M.onUpdate(dt)
     -- Tick timed debuffs once per frame during a race.
     updateActiveDebuffs(dt)
     updateFireDebuff(dt)
-    if pendingSwap then
-        local sw = pendingSwap
-        pendingSwap = nil
+    if M._race.pendingSwap then
+        local sw = M._race.pendingSwap
+        M._race.pendingSwap = nil
         pcall(function()
             local veh = be and be:getPlayerVehicle(0)
             if veh then
                 local v = veh:getVelocity()
                 if v then
-                    pendingRepairVel = vec3(v.x, v.y, v.z)
-                    pendingRepairTimer = 1.2
+                    M._rt.pendingRepairVel = vec3(v.x, v.y, v.z)
+                    M._rt.pendingRepairTimer = 1.2
                 end
             end
         end)
-        spawnOrReplaceCar(sw.model, sw.cfg)
+        M._spawnOrReplaceCar(sw.model, sw.cfg)
         M._audio.playEventSound("prepare")
-        showToast(L("НОВАЯ ТАЧКА!", "NEW CAR!"), L("Тебе выпало: ", "You got: ") .. tostring(sw.carName or sw.model), "info", 4)
+        M._showToast(L("НОВАЯ ТАЧКА!", "NEW CAR!"), L("Тебе выпало: ", "You got: ") .. tostring(sw.carName or sw.model), "info", 4)
     end
-    if pendingRepairVel then
-        pendingRepairTimer = pendingRepairTimer - dt
-        if pendingRepairTimer <= 0 then
-            local rv = pendingRepairVel
-            pendingRepairVel = nil
+    if M._rt.pendingRepairVel then
+        M._rt.pendingRepairTimer = M._rt.pendingRepairTimer - dt
+        if M._rt.pendingRepairTimer <= 0 then
+            local rv = M._rt.pendingRepairVel
+            M._rt.pendingRepairVel = nil
             pcall(function()
                 local vObj = be and be:getPlayerVehicle(0)
                 if vObj then
@@ -9304,53 +9303,53 @@ function M.onUpdate(dt)
     for kind, left in pairs(jokeEffects) do
         if left > 0 then jokeEffects[kind] = math.max(0, left - dt) end
     end
-    if tempFreezeTimer > 0 then
-        tempFreezeTimer = tempFreezeTimer - dt
-        if tempFreezeTimer <= 0 then
-            tempFreezeTimer = 0
+    if M._rt.tempFreezeTimer > 0 then
+        M._rt.tempFreezeTimer = M._rt.tempFreezeTimer - dt
+        if M._rt.tempFreezeTimer <= 0 then
+            M._rt.tempFreezeTimer = 0
             -- Do not cancel the race-start or finish freeze with a temp freeze.
-            if not preStartFreeze and not finishFreeze then
-                setVehicleFreeze(false)
+            if not M._race.preStartFreeze and not M._race.finishFreeze then
+                M._setVehicleFreeze(false)
             end
         end
     end
-    if freezeActive then
-        freezeReapplyTimer = freezeReapplyTimer + dt
-        if freezeReapplyTimer >= 0.5 then
-            freezeReapplyTimer = 0
-            setVehicleFreeze(true)
+    if M._rt.freezeActive then
+        M._rt.freezeReapplyTimer = M._rt.freezeReapplyTimer + dt
+        if M._rt.freezeReapplyTimer >= 0.5 then
+            M._rt.freezeReapplyTimer = 0
+            M._setVehicleFreeze(true)
         end
     end
-    if finishFreeze and M._finishFreezeUntil and os.clock() > M._finishFreezeUntil then
+    if M._race.finishFreeze and M._finishFreezeUntil and os.clock() > M._finishFreezeUntil then
         -- Never leave a solo/offline player frozen forever if ke_stop is lost.
-        finishFreeze = false
+        M._race.finishFreeze = false
         M._finishFreezeUntil = nil
         M._arrivedSent = nil
-        setVehicleFreeze(false)
+        M._setVehicleFreeze(false)
     end
-    if pendingTeleport then
-        teleportElapsed = teleportElapsed + dt
-        teleportTimer = teleportTimer - dt
-        if teleportTimer <= 0 then
-            teleportTimer = 1.2
+    if M._rt.pendingTeleport then
+        M._rt.teleportElapsed = M._rt.teleportElapsed + dt
+        M._rt.teleportTimer = M._rt.teleportTimer - dt
+        if M._rt.teleportTimer <= 0 then
+            M._rt.teleportTimer = 1.2
             local veh = be and be:getPlayerVehicle(0)
             if veh then
                 local vp = veh:getPosition()
-                if pendingTeleport.force or not vp or vp:distance(pendingTeleport.pos) > 35 then
-                    if doTeleportToGrid(pendingTeleport) then pendingTeleport.force = false end
-                elseif teleportElapsed > 3.5 then
-                    pendingTeleport = nil
+                if M._rt.pendingTeleport.force or not vp or vp:distance(M._rt.pendingTeleport.pos) > 35 then
+                    if doTeleportToGrid(M._rt.pendingTeleport) then M._rt.pendingTeleport.force = false end
+                elseif M._rt.teleportElapsed > 3.5 then
+                    M._rt.pendingTeleport = nil
                 end
             end
         end
-        if teleportElapsed > 18 then
-            pendingTeleport = nil
+        if M._rt.teleportElapsed > 18 then
+            M._rt.pendingTeleport = nil
         end
     end
 
     -- The HUD app may mount after ke_prepare (queueLeaderboardHud adds it late),
     -- so re-send the roulette payload once before the countdown reaches GO.
-    if M._rouletteHud and not raceActive and not M._rouletteHudResent
+    if M._rouletteHud and not M._race.raceActive and not M._rouletteHudResent
         and (os.clock() - (M._rouletteHudSentAt or 0)) >= 0.8 then
         pcall(function()
             if guihooks and guihooks.trigger then
@@ -9360,8 +9359,8 @@ function M.onUpdate(dt)
         M._rouletteHudResent = true
     end
 
-    if not raceActive or not finishPos then return end
-    raceGoTime = raceGoTime + dt
+    if not M._race.raceActive or not M._race.finishPos then return end
+    M._race.raceGoTime = M._race.raceGoTime + dt
 
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
@@ -9369,33 +9368,33 @@ function M.onUpdate(dt)
     local pos = veh:getPosition()
     if not pos then return end
     local cpPrev = M._cpPrevPos
-    if pendingTeleport or pendingRepairVel or recovering or freezeActive then cpPrev = nil end
+    if M._rt.pendingTeleport or M._rt.pendingRepairVel or recovering or M._rt.freezeActive then cpPrev = nil end
     M._cpPrevPos = vec3(pos.x, pos.y, pos.z)
 
     -- Track real driven distance for hardcore distance-based debuffs. Skip
     -- frozen/teleport/repair frames so a teleport cannot add hundreds of meters.
-    if freezeActive or pendingTeleport or pendingRepairVel or recovering then
-        lastDistancePos = vec3(pos.x, pos.y, pos.z)
+    if M._rt.freezeActive or M._rt.pendingTeleport or M._rt.pendingRepairVel or recovering then
+        M._rt.lastDistancePos = vec3(pos.x, pos.y, pos.z)
     else
-        if lastDistancePos then
-            local step = pos:distance(lastDistancePos)
+        if M._rt.lastDistancePos then
+            local step = pos:distance(M._rt.lastDistancePos)
             if step > 0.05 and step < 80 then
-                raceDistance = raceDistance + step
+                M._rt.raceDistance = M._rt.raceDistance + step
             end
         end
-        lastDistancePos = vec3(pos.x, pos.y, pos.z)
+        M._rt.lastDistancePos = vec3(pos.x, pos.y, pos.z)
         maybeApplyDistanceDebuff()
     end
 
     checkPowertrainBroken(veh, dt)
     M._checkMechBroken(veh, dt)
     updatePowerups(dt)
-    if shieldTimer > 0 then
-        shieldTimer = math.max(0, shieldTimer - dt)
+    if M._rt.shieldTimer > 0 then
+        M._rt.shieldTimer = math.max(0, M._rt.shieldTimer - dt)
     end
     -- Derby: a shielded driver may still ram; the victim's shield is enforced
     -- server-side. Race: keep suppressing the reporter's own collision penalty.
-    if (derbyMode or shieldTimer <= 0) and not recovering then
+    if (M._race.derbyMode or M._rt.shieldTimer <= 0) and not recovering then
         checkPlayerCollision(veh, dt)
     end
 
@@ -9404,33 +9403,33 @@ function M.onUpdate(dt)
     if M._ringActive and (M._ringCooldown or 0) > 0 then
         M._ringCooldown = math.max(0, M._ringCooldown - dt)
     end
-    if checkpointsEnabled and currentCpIdx <= #checkpoints then
-        local checkIdx = currentCpIdx
+    if M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints then
+        local checkIdx = M._race.currentCpIdx
         local cpHit = M._checkpointHit(checkIdx, pos)
         if not cpHit and cpPrev then
             cpHit = M._checkpointSweptHit(checkIdx, cpPrev, pos, dt)
         end
         if cpHit then
             M._audio.playEventSound("powerup")
-            showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", checkIdx, #checkpoints), string.format("Passed %d of %d", checkIdx, #checkpoints)), "info", 3)
+            M._showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", checkIdx, #M._race.checkpoints), string.format("Passed %d of %d", checkIdx, #M._race.checkpoints)), "info", 3)
             local passedCpIdx = checkIdx
-            currentCpIdx = checkIdx + 1
+            M._race.currentCpIdx = checkIdx + 1
             -- Checkpoint evidence: send the passed index once per checkpoint.
             -- The server keeps its own progress and writes a cut incident on a
             -- gap; it never gates the finish on this event.
             M._cutReported = nil
             if TriggerServerEvent then
-                TriggerServerEvent("ke_cp", passedCpIdx .. "|" .. #checkpoints)
+                TriggerServerEvent("ke_cp", passedCpIdx .. "|" .. #M._race.checkpoints)
             end
-            updateActiveGpsTarget()
+            M._updateActiveGpsTarget()
         end
     end
     if M._ringActive then
         -- Ring: start and finish are the same point. A lap counts only after
         -- every checkpoint of the current lap; while checkpoints remain the
         -- start/finish zone is simply ignored (no locked toast or cut report).
-        if currentCpIdx > #checkpoints and M._finishCrossed(pos, true)
-            and not localFinished and (M._ringCooldown or 0) <= 0 then
+        if M._race.currentCpIdx > #M._race.checkpoints and M._finishCrossed(pos, true)
+            and not M._race.localFinished and (M._ringCooldown or 0) <= 0 then
             local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
             local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
             local lapClock = os.clock()
@@ -9450,55 +9449,56 @@ function M.onUpdate(dt)
                 M._ringLap = lapNow + 1
                 M._ringLapStart = lapClock
                 M._emitRingHud(M._ringHudPayload(lapNow + 1, lapsTotal, 0, lapTime, bestLap, false, true))
-                currentCpIdx = 1
+                M._race.currentCpIdx = 1
                 M._cutReported = nil
                 M._finishLockToastAt = nil
-                racePath.finishLockedAt = 0
+                M._racePath.finishLockedAt = 0
                 -- Restart route matching at the loop start so the remaining
                 -- distance stays continuous across the lap boundary.
                 M._routeIdx = 2
-                racePath.lastAt = 0
-                racePath.lastPos = vec3(pos.x, pos.y, pos.z)
-                updateActiveGpsTarget()
+                M._racePath.lastAt = 0
+                M._racePath.lastPos = vec3(pos.x, pos.y, pos.z)
+                M._updateActiveGpsTarget()
                 M._audio.playEventSound("powerup")
-                showToast(L("КРУГ " .. tostring(lapNow) .. "/" .. tostring(lapsTotal),
+                M._showToast(L("КРУГ " .. tostring(lapNow) .. "/" .. tostring(lapsTotal),
                     "LAP " .. tostring(lapNow) .. "/" .. tostring(lapsTotal)),
                     L("Следующий круг!", "Next lap!"), "info", 3)
-                showMsg(L("Круг " .. tostring(lapNow) .. " из " .. tostring(lapsTotal) .. " пройден!",
+                M._showMsg(L("Круг " .. tostring(lapNow) .. " из " .. tostring(lapsTotal) .. " пройден!",
                     "Lap " .. tostring(lapNow) .. " of " .. tostring(lapsTotal) .. " done!"), 3)
             else
                 if TriggerServerEvent then
                     TriggerServerEvent("ke_lap", ringPayload)
                 end
-                localFinished = true
-                clearMarkers()
+                M._race.localFinished = true
+                M._clearMarkers()
                 if M._clearOffRoute then M._clearOffRoute() end
-                finishFreeze = true
+                M._race.finishFreeze = true
                 M._finishFreezeUntil = os.clock() + 20
-                setVehicleFreeze(true)
+                M._setVehicleFreeze(true)
                 -- clearMarkers hid the ring panel; show the frozen final lap.
                 M._emitRingHud(M._ringHudPayload(lapsTotal, lapsTotal, lapTime, lapTime, bestLap, true, false))
                 M._audio.playEventSound("finish")
-                showMsg(L("ФИНИШ!", "FINISH!"), 5)
-                if M._raceFormatKey ~= "duel" then pushRaceResult(true) end
-                pushRaceCountdown(nil, false)
+                M._showMsg(L("ФИНИШ!", "FINISH!"), 5)
+                if M._raceFormatKey ~= "duel" then M._pushRaceResult(true) end
+                M._pushRaceCountdown(nil, false)
                 return
             end
         end
-    elseif (not checkpointsEnabled or currentCpIdx > #checkpoints)
+    elseif (not M._race.checkpointsEnabled or M._race.currentCpIdx > #M._race.checkpoints)
         and M._finishCrossed(pos, false) then
         -- One finish attempt = one ke_arrived and one freeze/result hand-off.
+        local localFinished = M._race.localFinished
         if localFinished then return end
-        clearMarkers()
-        localFinished = true
+        M._clearMarkers()
+        M._race.localFinished = true
         if M._clearOffRoute then M._clearOffRoute() end
-        finishFreeze = true
+        M._race.finishFreeze = true
         M._finishFreezeUntil = os.clock() + 20
-        setVehicleFreeze(true)
+        M._setVehicleFreeze(true)
         M._audio.playEventSound("finish")
-        showMsg(L("ФИНИШ!", "FINISH!"), 5)
-        if M._raceFormatKey ~= "duel" then pushRaceResult(true) end
-        pushRaceCountdown(nil, false)
+        M._showMsg(L("ФИНИШ!", "FINISH!"), 5)
+        if M._raceFormatKey ~= "duel" then M._pushRaceResult(true) end
+        M._pushRaceCountdown(nil, false)
         -- Keep the soundtrack until the whole race ends (ke_stop).
         if not M._arrivedSent then
             M._arrivedSent = true
@@ -9508,23 +9508,23 @@ function M.onUpdate(dt)
         end
         return
     end
-    if racePath.finishLockedAt > 0 then
-        racePath.finishLockedAt = math.max(0, racePath.finishLockedAt - dt)
+    if M._racePath.finishLockedAt > 0 then
+        M._racePath.finishLockedAt = math.max(0, M._racePath.finishLockedAt - dt)
     end
 
-    updateTimer = updateTimer + dt
-    if updateTimer < 0.5 then return end
-    updateTimer = 0
+    M._rt.updateTimer = M._rt.updateTimer + dt
+    if M._rt.updateTimer < 0.5 then return end
+    M._rt.updateTimer = 0
 
     -- Report distance along the planned route, not straight-line. The server
     -- uses this for standings/leader order, so cutting corners no longer wins.
     local routeDist = nil
     M._routeOffset = nil
-    if racePath.route and #racePath.route >= 2 and racePath.len > 0 then
-        local route = racePath.route
+    if M._racePath.route and #M._racePath.route >= 2 and M._racePath.len > 0 then
+        local route = M._racePath.route
         local prevIdx = M._routeIdx or 2
-        local lastAt = racePath.lastAt
-        local lastPos = racePath.lastPos
+        local lastAt = M._racePath.lastAt
+        local lastPos = M._racePath.lastPos
         local moved = lastPos and pos:distance(lastPos) or nil
         local maxAdvance = nil
         if lastAt and moved then maxAdvance = moved * 1.5 + 50 end
@@ -9574,23 +9574,23 @@ function M.onUpdate(dt)
             end
         end
         M._routeIdx = bestIdx
-        racePath.lastAt = bestAt
-        racePath.lastPos = vec3(pos.x, pos.y, pos.z)
+        M._racePath.lastAt = bestAt
+        M._racePath.lastPos = vec3(pos.x, pos.y, pos.z)
         if M._ringActive then
             -- Monotonic remaining distance across all laps:
             -- (laps_total - lap) * loopLen + local remaining.
             local lapsTotal = math.max(2, math.min(5, math.floor(tonumber(M._ringLaps) or 3)))
             local lapNow = math.max(1, math.min(lapsTotal, math.floor(tonumber(M._ringLap) or 1)))
-            routeDist = (lapsTotal - lapNow) * racePath.len + math.max(0, racePath.len - bestAt)
+            routeDist = (lapsTotal - lapNow) * M._racePath.len + math.max(0, M._racePath.len - bestAt)
         else
-            routeDist = math.max(0, racePath.len - bestAt)
+            routeDist = math.max(0, M._racePath.len - bestAt)
         end
         M._routeOffset = bestD
         local cutMode = (M._fairnessCfg and M._fairnessCfg.cut_mode) or "penalty"
         local offLimits = M._offRouteLimits or { enter = 35, exit = 25, advance = 100, warnSec = 3 }
-        local offAllowed = cutMode ~= "off" and not derbyMode
+        local offAllowed = cutMode ~= "off" and not M._race.derbyMode
             and M._raceFormatKey ~= "derby" and M._raceFormatKey ~= "drag"
-        if freezeActive or pendingTeleport or localFinished or M._localDisq or recovering or not offAllowed then
+        if M._rt.freezeActive or M._rt.pendingTeleport or M._race.localFinished or M._localDisq or recovering or not offAllowed then
             if M._clearOffRoute then M._clearOffRoute() end
         elseif bestD > offLimits.enter then
             if not M._offRouteSince then
@@ -9603,7 +9603,7 @@ function M.onUpdate(dt)
             local returning = M._offRoutePrevD ~= nil and bestD < M._offRoutePrevD - 2
             if not M._offRouteWarned and os.clock() - M._offRouteSince >= offLimits.warnSec then
                 M._offRouteWarned = true
-                showToast(L("ВНЕ МАРШРУТА! Вернись на трассу.", "OFF ROUTE! Get back on the track."), L("Ты срезал или ушёл с трассы.", "You left the route."), "warning", 3)
+                M._showToast(L("ВНЕ МАРШРУТА! Вернись на трассу.", "OFF ROUTE! Get back on the track."), L("Ты срезал или ушёл с трассы.", "You left the route."), "warning", 3)
             end
             local advanced = (M._offRouteStartDist or routeDist) - routeDist
             if not returning and not M._offRouteReported and advanced > offLimits.advance then
@@ -9621,7 +9621,7 @@ function M.onUpdate(dt)
     else
         if M._clearOffRoute then M._clearOffRoute() end
     end
-    if routeDist == nil then routeDist = pos:distance(finishPos) end
+    if routeDist == nil then routeDist = pos:distance(M._race.finishPos) end
 
     if TriggerServerEvent then
         TriggerServerEvent("ke_pos_update", string.format("%.1f", routeDist))
@@ -9693,7 +9693,7 @@ end
 M._emitBoost = function()
     local charges = M._boostCharges or 0
     local level = M._boostLevel or 0
-    local active = raceActive and not derbyMode and not localFinished
+    local active = M._race.raceActive and not M._race.derbyMode and not M._race.localFinished
         and (charges > 0 or (M._balance and M._balance.mode == "chase" and level > 0))
     local progress = M._boostProgress or 0
     if progress < 0 then progress = 0 elseif progress > 1 then progress = 1 end
@@ -9731,7 +9731,7 @@ M._updateBoost = function(dt)
     if level < 0 then level = 0 elseif level > 3 then level = 3 end
     local charges = M._boostCharges or 0
     local maxCharges = M._boostMax or 3
-    local chasing = raceActive and not derbyMode and not localFinished and M._balance
+    local chasing = M._race.raceActive and not M._race.derbyMode and not M._race.localFinished and M._balance
         and M._balance.mode == "chase" and level > 0
     if chasing and dt and dt > 0 and charges < maxCharges then
         local progress = (M._boostProgress or 0) + dt / (12 - level * 2)
@@ -9743,7 +9743,7 @@ M._updateBoost = function(dt)
         M._boostCharges = charges
         M._boostProgress = progress
     end
-    local active = raceActive and not derbyMode and not localFinished and (charges > 0 or chasing)
+    local active = M._race.raceActive and not M._race.derbyMode and not M._race.localFinished and (charges > 0 or chasing)
     local sig = tostring(charges) .. "|" .. tostring(level) .. "|" .. tostring(active)
     local now = os.clock()
     if sig ~= M._boostSig then
@@ -9758,11 +9758,11 @@ end
 function M.useBoost()
     local charges = M._boostCharges or 0
     if charges <= 0 then
-        showToast(L("БУСТ", "BOOST"), L("Нет зарядов буста", "No boost charges"), "info", 2.5)
+        M._showToast(L("БУСТ", "BOOST"), L("Нет зарядов буста", "No boost charges"), "info", 2.5)
         return false
     end
-    if not raceActive or derbyMode or localFinished or pendingTeleport or freezeActive then
-        showToast(L("БУСТ", "BOOST"), L("Буст доступен только в заезде", "Boost is available only during a race"), "info", 2.0)
+    if not M._race.raceActive or M._race.derbyMode or M._race.localFinished or M._rt.pendingTeleport or M._rt.freezeActive then
+        M._showToast(L("БУСТ", "BOOST"), L("Буст доступен только в заезде", "Boost is available only during a race"), "info", 2.0)
         return false
     end
     M._boostCharges = charges - 1
@@ -9782,7 +9782,7 @@ function M.useBoost()
     end)
     M._resetCrashSampler()
     M._audio.playEventSound("powerup")
-    showToast(L("БУСТ!", "BOOST!"), L("БУСТ! Осталось ", "BOOST! Charges left: ") .. tostring(M._boostCharges), "success", 2.5)
+    M._showToast(L("БУСТ!", "BOOST!"), L("БУСТ! Осталось ", "BOOST! Charges left: ") .. tostring(M._boostCharges), "success", 2.5)
     M._emitBoost()
     return true
 end
@@ -10174,16 +10174,16 @@ end
 -- the route matcher keeps the pre-teleport segment and the crash sampler sees
 -- the teleport as an instant speed drop.
 M._resetAfterTeleport = function(protectSec)
-    racePath.lastAt = nil
-    racePath.lastPos = nil
+    M._racePath.lastAt = nil
+    M._racePath.lastPos = nil
     M._cpPrevPos = nil
     M._routeIdx = 2
-    pendingTeleport = nil
-    updateTimer = 0
+    M._rt.pendingTeleport = nil
+    M._rt.updateTimer = 0
     M._rt.lastVel = nil
     M._rt.hitCooldown = 0
     M._resetCrashSampler(5.0)
-    lastDistancePos = nil
+    M._rt.lastDistancePos = nil
     if M._clearOffRoute then M._clearOffRoute() end
     M._recoverUntil = os.clock() + (tonumber(protectSec) or 4)
     if M._ghostOwn then M._ghostOwn(5) end
@@ -10194,7 +10194,7 @@ end
 -- ambiguity (route[1] and route[#] share coordinates: the start faces the
 -- outgoing first segment, not the incoming last one).
 M._routeTangentAt = function(pos, hintDist, fallbackDir)
-    local route = racePath and racePath.route or nil
+    local route = M._racePath and M._racePath.route or nil
     local function flatDir(dx, dy)
         local l = math.sqrt(dx * dx + dy * dy)
         if l > 0.01 then return vec3(dx / l, dy / l, 0) end
@@ -10263,16 +10263,16 @@ function M.ke_repair_checkpoint()
     -- Never burn a start chance while the player has no vehicle to put back.
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
-    if not checkpointsEnabled or currentCpIdx <= 1 or not checkpoints[currentCpIdx - 1] then
+    if not M._race.checkpointsEnabled or M._race.currentCpIdx <= 1 or not M._race.checkpoints[M._race.currentCpIdx - 1] then
         -- Nobody has passed a checkpoint yet, so this is the start line, not a
         -- DNF. Give the driver two chances to be put back on the grid.
         M._repairStartChances = M._repairStartChances or 0
         if M._repairStartChances < 2 then
             M._repairStartChances = M._repairStartChances + 1
-            local startPos = racePath.startPos
-                or (racePath.route and racePath.route[1] and racePath.route[1].pos)
+            local startPos = M._racePath.startPos
+                or (M._racePath.route and M._racePath.route[1] and M._racePath.route[1].pos)
                 or getOriginPos()
-            local aim = checkpoints[1] or finishPos
+            local aim = M._race.checkpoints[1] or M._race.finishPos
             -- Course along the route's outgoing tangent at the start line, not
             -- a chord from the start to the first checkpoint/finish.
             local dir = M._routeTangentAt(startPos, 0, aim and (aim - startPos) or nil)
@@ -10292,19 +10292,19 @@ function M.ke_repair_checkpoint()
                 M._resetAfterTeleport(5)
             end
             M._audio.playEventSound("penalty")
-            showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на старт (" .. M._repairStartChances .. "/2).", "Back to the start (" .. M._repairStartChances .. "/2)."), "warning", 4)
+            M._showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на старт (" .. M._repairStartChances .. "/2).", "Back to the start (" .. M._repairStartChances .. "/2)."), "warning", 4)
             return
         end
         M._audio.playEventSound("penalty")
-        showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Шансы на старт закончились — дисквалификация.", "No start chances left — disqualified."), "warning", 4)
+        M._showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Шансы на старт закончились — дисквалификация.", "No start chances left — disqualified."), "warning", 4)
         if TriggerServerEvent then TriggerServerEvent("ke_repair_no_checkpoint", "") end
         return
     end
-    local cp = checkpoints[currentCpIdx - 1]
-    local nextCp = checkpoints[currentCpIdx] or finishPos
+    local cp = M._race.checkpoints[M._race.currentCpIdx - 1]
+    local nextCp = M._race.checkpoints[M._race.currentCpIdx] or M._race.finishPos
     -- The checkpoint stores the route tangent in its metadata; convert the
     -- fallback direction only when the metadata/route is unavailable.
-    local meta = M._cpMeta and M._cpMeta[currentCpIdx - 1]
+    local meta = M._cpMeta and M._cpMeta[M._race.currentCpIdx - 1]
     local dir = nil
     if meta and meta.dir then
         dir = vec3(meta.dir.x, meta.dir.y, 0)
@@ -10330,7 +10330,7 @@ function M.ke_repair_checkpoint()
         M._resetAfterTeleport(5)
     end
     M._audio.playEventSound("penalty")
-    showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на последний чекпоинт.", "Back to the last checkpoint."), "warning", 4)
+    M._showToast(L("ШТРАФ ЗА РЕМОНТ", "REPAIR PENALTY"), L("Возврат на последний чекпоинт.", "Back to the last checkpoint."), "warning", 4)
 end
 
 -- ================= STUCK RECOVERY =================
@@ -10446,15 +10446,15 @@ M._performRecover = function()
     local pos = veh:getPosition()
     if not pos then return false end
 
-    local route = racePath and racePath.route or nil
-    local cps = checkpoints
+    local route = M._racePath and M._racePath.route or nil
+    local cps = M._race.checkpoints
     local anchor = nil
     local anchorCpIdx, anchorIsStart = nil, false
-    if checkpointsEnabled and currentCpIdx > 1 and cps and cps[currentCpIdx - 1] then
-        anchor = cps[currentCpIdx - 1]
-        anchorCpIdx = currentCpIdx - 1
-    elseif racePath and racePath.startPos then
-        anchor = racePath.startPos
+    if M._race.checkpointsEnabled and M._race.currentCpIdx > 1 and cps and cps[M._race.currentCpIdx - 1] then
+        anchor = cps[M._race.currentCpIdx - 1]
+        anchorCpIdx = M._race.currentCpIdx - 1
+    elseif M._racePath and M._racePath.startPos then
+        anchor = M._racePath.startPos
         anchorIsStart = true
     elseif route and route[1] and route[1].pos then
         anchor = route[1].pos
@@ -10464,10 +10464,10 @@ M._performRecover = function()
     end
 
     local aim = nil
-    if checkpointsEnabled and cps and cps[currentCpIdx] then
-        aim = cps[currentCpIdx]
-    elseif finishPos then
-        aim = finishPos
+    if M._race.checkpointsEnabled and cps and cps[M._race.currentCpIdx] then
+        aim = cps[M._race.currentCpIdx]
+    elseif M._race.finishPos then
+        aim = M._race.finishPos
     end
 
     local routeTarget = nil
@@ -10508,7 +10508,7 @@ M._performRecover = function()
         targetDir = dir
     end
     if not targetPos then
-        showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление сейчас недоступно.", "Recovery is not available right now."), "info", 3)
+        M._showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление сейчас недоступно.", "Recovery is not available right now."), "info", 3)
         return false
     end
     if not targetDir then targetDir = vec3(0, 1, 0) end
@@ -10539,20 +10539,20 @@ M._performRecover = function()
     end)
     M._resetAfterTeleport(3)
     M._audio.playEventSound("prepare")
-    showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERED"), L("Машина возвращена на маршрут.", "Car returned to the route."), "info", 3)
+    M._showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERED"), L("Машина возвращена на маршрут.", "Car returned to the route."), "info", 3)
     return true
 end
 
 M.recoverVehicle = function()
     local veh = be and be:getPlayerVehicle(0)
-    if not (raceActive and raceGoTime > 0 and not localFinished and not M._localDisq) or not veh then
-        showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление доступно только во время заезда.", "Recovery is available only during a race."), "info", 3)
+    if not (M._race.raceActive and M._race.raceGoTime > 0 and not M._race.localFinished and not M._localDisq) or not veh then
+        M._showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление доступно только во время заезда.", "Recovery is available only during a race."), "info", 3)
         return false
     end
     local now = os.clock()
     if now < (M._recoverReadyAt or 0) then
         local left = math.ceil((M._recoverReadyAt or 0) - now)
-        showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление доступно через " .. tostring(left) .. " с.", "Recovery is available in " .. tostring(left) .. " s."), "info", 2)
+        M._showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), L("Восстановление доступно через " .. tostring(left) .. " с.", "Recovery is available in " .. tostring(left) .. " s."), "info", 2)
         return false
     end
     if M._recoverReqAt and (now - M._recoverReqAt) < 0.5 then return false end
@@ -10568,7 +10568,7 @@ end
 M.ke_recover_car = ke_recover_car
 
 M.ke_recover_ok = function()
-    if not (raceActive and raceGoTime > 0 and not localFinished and not M._localDisq) then return end
+    if not (M._race.raceActive and M._race.raceGoTime > 0 and not M._race.localFinished and not M._localDisq) then return end
     if M._performRecover and M._performRecover() then
         M._recoverReadyAt = os.clock() + 5
     end
@@ -10582,7 +10582,7 @@ M.ke_recover_denied = function(raw)
     else
         msg = L("Восстановление сейчас недоступно.", "Recovery is not available right now.")
     end
-    showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), msg, "info", 3)
+    M._showToast(L("ВОССТАНОВЛЕНИЕ", "RECOVERY"), msg, "info", 3)
 end
 
 -- ================= TIME SYNC =================
@@ -10689,18 +10689,18 @@ function M.onClientEndMission()
         M._zCache = nil
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
-        clearMarkers()
-        preStartFreeze = false
-        finishFreeze = false
+        M._clearMarkers()
+        M._race.preStartFreeze = false
+        M._race.finishFreeze = false
         M._finishFreezeUntil = nil
-        tempFreezeTimer = 0
-        freezeReapplyTimer = 0
-        setVehicleFreeze(false)
-        localFinished = false
+        M._rt.tempFreezeTimer = 0
+        M._rt.freezeReapplyTimer = 0
+        M._setVehicleFreeze(false)
+        M._race.localFinished = false
         M._arrivedSent = nil
         hideRaceIntro()
-        pushRaceCountdown(nil, false)
-        pushRaceResult(false)
+        M._pushRaceCountdown(nil, false)
+        M._pushRaceResult(false)
         if M._hideReadyCheck then M._hideReadyCheck() end
         if M._emitFairnessReset then M._emitFairnessReset(0, 0, "") end
         if M._clearFairnessViolationHud then M._clearFairnessViolationHud() end
@@ -11193,7 +11193,7 @@ function M.onExtensionUnloaded()
     end
     M._handlers = nil
     M._loaded = false
-    pcall(function() clearMarkers() end)
+    pcall(function() M._clearMarkers() end)
     pcall(M._audio.stopRaceMusic)
 end
 

@@ -78,9 +78,9 @@ class AbilityLuaStaticTests(unittest.TestCase):
             'M.abilityState = { show = false, className = "", abilities = {} }',
             'KunetskaAbilities',
             'applyPowerup({ type = "boost" })',
-            'shieldTimer = 10.0',
+            'M._rt.shieldTimer = 10.0',
             'ke_powerup',
-            'if not raceActive then return false end',
+            'if not M._race.raceActive then return false end',
             'ke_ability_denied',
         ):
             self.assertIn(marker, block)
@@ -120,13 +120,15 @@ class AbilityLuaStaticTests(unittest.TestCase):
     def test_track_mode_switches_between_spheres_and_abilities(self):
         self.assertEqual(2, self.lua.count('generatePowerupsAlongRoute('))
         self.assertIn('local function generatePowerupsAlongRoute(', self.lua)
-        self.assertIn('elseif rawPu == "abilities" then powerupMode = "abilities"', self.lua)
+        self.assertIn('elseif rawPu == "abilities" then M._race.powerupMode = "abilities"', self.lua)
         prep_start = self.lua.index('local function onPrepare(rawData)')
         prep_end = self.lua.index('local function onCountdown(val)', prep_start)
         prepare = self.lua[prep_start:prep_end]
-        self.assertIn('powerupMode ~= "off" and powerupMode ~= "abilities"', prepare)
         self.assertIn(
-            'generatePowerupsAlongRoute(sp, finishPos, seed, powerupMode, route, routeLen, derbyMode)',
+            'M._race.powerupMode ~= "off" and M._race.powerupMode ~= "abilities"',
+            prepare)
+        self.assertIn(
+            'generatePowerupsAlongRoute(sp, M._race.finishPos, seed, M._race.powerupMode, route, routeLen, M._race.derbyMode)',
             prepare)
         self.assertIn('clearPowerups()', prepare)
         update_start = self.lua.index('function M.onUpdate(dt)')
