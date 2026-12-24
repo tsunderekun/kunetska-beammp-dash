@@ -3561,96 +3561,226 @@ M._ringStartMetrics = function(points)
     return angle, straight, hairpin
 end
 
-M._buildRingRoute = function(finishPos, skipRefine)
-    if not finishPos then return nil end
-    local nodes, mapData = nil, nil
+-- Filtered ring graph plus cached undirected edge list and 2-core nodes.
+-- The 2-core is the graph left after iteratively removing degree<=1 nodes,
+-- i.e. every node that can belong to a closed loop. Picker candidates outside
+-- the 2-core (trees, dead-end stubs) cannot start a ring and are skipped before
+-- any route search; a graph without a loop has an empty core (instant NONE).
+M._ringGetContext = function()
+    local mapData, nodes = nil, nil
     pcall(function()
         mapData = map and map.getMap and map.getMap()
         if mapData then nodes = mapData.nodes end
     end)
     if not nodes or next(nodes) == nil then return nil end
-
     local cg = M._blockedGraph and M._blockedGraph() or nil
     local rg = M._roadGraph and M._roadGraph(mapData) or nil
     if not rg then return nil end
+    local cacheKey = M._mapCacheKey(mapData) .. "|" .. tostring(rg.key or "")
+    local cache = M._ringAdjCache
+    if cache and cache.key == cacheKey and cache.mapData == mapData
+        and cache.rgKey == rg.key and cache.cg == cg then
+        return cache
+    end
     local function nodePos(id)
         local n = nodes[id]
         if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
         return nil
     end
-    -- The filtered ring graph depends only on the map and blocked graph;
-    -- cache it so picker retries do not rebuild the whole adjacency each time.
-    local adjCache = M._ringAdjCache
-    local cacheKey = M._mapCacheKey(mapData) .. "|" .. tostring(rg.key or "")
-    local adj, ids
-    if adjCache and adjCache.key == cacheKey and adjCache.mapData == mapData
-        and adjCache.rgKey == rg.key and adjCache.cg == cg then
-        adj, ids = adjCache.adj, adjCache.ids
-    else
-        adj, ids = {}, {}
-        for id, node in pairs(nodes) do
-            if node and node.pos and M._nodeAllowed(cg, id, node) and rg.adj[id] then
-                local p = nodePos(id)
-                local list = {}
-                for _, edge in ipairs(rg.adj[id]) do
-                    local linkId, link = edge.id, edge.link
-                    local tp = nodePos(linkId)
-                    if tp and link and (tonumber(link.drivability) or 0) >= 0.35
-                        and M._isOpenRoadLink(link, id, linkId, cg) then
-                        local d = p:distance(tp)
-                        -- map.lua optimizeNodes collapses straight chains into
-                        -- long edges (race-park ovals have no junctions to split
-                        -- them). The chord follows the straight road, so keep it;
-                        -- _refinePolyline densifies only when routePlanner returns
-                        -- real intermediate points.
-                        if d > 0.5 and d <= 2000 then
-                            list[#list + 1] = { id = linkId, dist = d }
-                        end
+    local adj, ids = {}, {}
+    for id, node in pairs(nodes) do
+        if node and node.pos and M._nodeAllowed(cg, id, node) and rg.adj[id] then
+            local p = nodePos(id)
+            local list = {}
+            for _, edge in ipairs(rg.adj[id]) do
+                local linkId, link = edge.id, edge.link
+                local tp = nodePos(linkId)
+                if tp and link and (tonumber(link.drivability) or 0) >= 0.35
+                    and M._isOpenRoadLink(link, id, linkId, cg) then
+                    local d = p:distance(tp)
+                    -- map.lua optimizeNodes collapses straight chains into
+                    -- long edges (race-park ovals have no junctions to split
+                    -- them). The chord follows the straight road, so keep it;
+                    -- _refinePolyline densifies only when routePlanner returns
+                    -- real intermediate points.
+                    if d > 0.5 and d <= 2000 then
+                        list[#list + 1] = { id = linkId, dist = d }
                     end
                 end
-                if #list > 0 then
-                    table.sort(list, function(a, b)
-                        if a.dist ~= b.dist then return a.dist < b.dist end
-                        return tostring(a.id) < tostring(b.id)
-                    end)
-                    adj[id] = list
-                    ids[#ids + 1] = id
+            end
+            if #list > 0 then
+                table.sort(list, function(a, b)
+                    if a.dist ~= b.dist then return a.dist < b.dist end
+                    return tostring(a.id) < tostring(b.id)
+                end)
+                adj[id] = list
+                ids[#ids + 1] = id
+            end
+        end
+    end
+    table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
+    local edges = {}
+    for _, id in ipairs(ids) do
+        local pa = nodePos(id)
+        for _, e in ipairs(adj[id]) do
+            if tostring(id) < tostring(e.id) then
+                local pb = nodePos(e.id)
+                if pa and pb then
+                    edges[#edges + 1] = { a = id, b = e.id, posA = pa, posB = pb }
                 end
             end
         end
-        table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
-        M._ringAdjCache = { key = cacheKey, mapData = mapData, rgKey = rg.key,
-            cg = cg, adj = adj, ids = ids }
     end
-    if #ids == 0 then return nil end
+    local core, deg = {}, {}
+    for id in pairs(adj) do core[id] = true; deg[id] = 0 end
+    for _, edge in ipairs(edges) do
+        if core[edge.a] and core[edge.b] then
+            deg[edge.a] = deg[edge.a] + 1
+            deg[edge.b] = deg[edge.b] + 1
+        end
+    end
+    local queue, head = {}, 1
+    for id in pairs(adj) do
+        if deg[id] <= 1 then queue[#queue + 1] = id end
+    end
+    while head <= #queue do
+        local id = queue[head]
+        head = head + 1
+        if core[id] then
+            core[id] = nil
+            for _, e in ipairs(adj[id]) do
+                local nb = e.id
+                if core[nb] then
+                    deg[nb] = (deg[nb] or 0) - 1
+                    if deg[nb] <= 1 then queue[#queue + 1] = nb end
+                end
+            end
+        end
+    end
+    cache = { key = cacheKey, mapData = mapData, rgKey = rg.key,
+        cg = cg, adj = adj, ids = ids, edges = edges, core = core }
+    M._ringAdjCache = cache
+    return cache
+end
+
+M._buildRingRoute = function(finishPos, skipRefine)
+    if not finishPos then return nil end
+    local ctx = M._ringGetContext and M._ringGetContext() or nil
+    if not ctx or #ctx.ids == 0 then return nil end
+    local nodes = ctx.mapData.nodes
+    local adj, ids = ctx.adj, ctx.ids
+    local edges = ctx.edges or {}
+    local deadline = M._ringPickDeadline
+    local function nodePos(id)
+        local n = nodes[id]
+        if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
+        return nil
+    end
+    local rcache = M._ringRouteCache
+    if not rcache or rcache.ctx ~= ctx then
+        rcache = { ctx = ctx, entries = {}, order = {} }
+        M._ringRouteCache = rcache
+    end
+    local norm = string.format("%.1f,%.1f,%.1f",
+        tonumber(finishPos.x) or 0, tonumber(finishPos.y) or 0, tonumber(finishPos.z) or 0)
+    local baseKey = norm .. "|base"
+    local fullKey = norm .. "|full"
+    local wantKey = skipRefine and baseKey or fullKey
+    local function copyEntry(entry)
+        if not entry then return nil end
+        local route, total = {}, 0
+        for i = 1, #entry.pts do
+            if i > 1 then total = total + entry.pts[i]:distance(entry.pts[i - 1]) end
+            local p = entry.pts[i]
+            route[i] = { pos = vec3(p.x, p.y, p.z), dist = total }
+        end
+        local fp = entry.finishPos or entry.pts[1]
+        route.finishPos = route[1] and route[1].pos or vec3(fp.x, fp.y, fp.z)
+        route.shifted = entry.shifted
+        route.startAngle = entry.angle
+        route.startStraight = entry.straight
+        return route, entry.len or total
+    end
+    local function cacheGet(key)
+        local entry = rcache.entries[key]
+        if not entry then return nil end
+        for i = #rcache.order, 1, -1 do
+            if rcache.order[i] == key then table.remove(rcache.order, i); break end
+        end
+        rcache.order[#rcache.order + 1] = key
+        return entry
+    end
+    local function cachePut(key, entry)
+        if not rcache.entries[key] then rcache.order[#rcache.order + 1] = key end
+        rcache.entries[key] = entry
+        while #rcache.order > 16 do
+            local old = table.remove(rcache.order, 1)
+            rcache.entries[old] = nil
+        end
+    end
+    local function storeEntry(srcPts, total, shifted, angle, straight)
+        return { pts = srcPts, len = total, finishPos = srcPts[1],
+            shifted = shifted, angle = angle, straight = straight }
+    end
+    local function refineFinal(srcPts)
+        if deadline and os.clock() > deadline then return nil end
+        local finalPts = srcPts
+        local dense = M._refinePolyline(srcPts, 80)
+        if dense and #dense >= 4 then
+            local denseLen = M._ringLength(dense)
+            local denseOk = M._ringGeometryValid(dense)
+            -- Refinement is cosmetic: keep the raw graph loop when the denser
+            -- client-side route would leave the 600..2000 m bounds.
+            if denseOk and denseLen >= 600 and denseLen <= 2000 then
+                finalPts = dense
+            end
+        end
+        local total = 0
+        for i = 2, #finalPts do total = total + finalPts[i]:distance(finalPts[i - 1]) end
+        if total < 600 or total > 2000 then return nil end
+        return finalPts, total
+    end
+    local cached = cacheGet(wantKey)
+    if cached then return copyEntry(cached) end
+    local baseEntry = (not skipRefine) and cacheGet(baseKey) or nil
+    if baseEntry then
+        local finalPts, total = refineFinal(baseEntry.pts)
+        if not finalPts then return nil end
+        local entry = storeEntry(finalPts, total, baseEntry.shifted,
+            baseEntry.angle, baseEntry.straight)
+        cachePut(fullKey, entry)
+        return copyEntry(entry)
+    end
+    if deadline and os.clock() > deadline then return nil end
 
     -- Snap the finish onto the nearest drivable road edge within 20 m. The
     -- old _snapToRoad kept the point as soon as any same-level road was near,
     -- so ring routes started beside the road instead of on its centre line.
     local bestEdge = nil
-    for _, id in ipairs(ids) do
-        local a = nodePos(id)
-        for _, e in ipairs(adj[id]) do
-            if tostring(id) < tostring(e.id) then
-                local b = nodePos(e.id)
-                if b and a then
-                    local vx, vy = b.x - a.x, b.y - a.y
-                    local l2 = vx * vx + vy * vy
-                    if l2 > 1e-6 then
-                        local t = ((finishPos.x - a.x) * vx + (finishPos.y - a.y) * vy) / l2
-                        if t < 0 then t = 0 elseif t > 1 then t = 1 end
-                        local px, py = a.x + vx * t, a.y + vy * t
-                        local pz = a.z + (b.z - a.z) * t
-                        local hd = math.sqrt((finishPos.x - px) ^ 2 + (finishPos.y - py) ^ 2)
-                        if hd <= 20 and math.abs(pz - finishPos.z) <= 5 then
-                            if not bestEdge or hd < bestEdge.hd - 1e-6
-                                or (math.abs(hd - bestEdge.hd) <= 1e-6
-                                    and (tostring(id) .. "|" .. tostring(e.id))
-                                        < (tostring(bestEdge.a) .. "|" .. tostring(bestEdge.b))) then
-                                bestEdge = { a = id, b = e.id, t = t, hd = hd,
-                                    pos = vec3(px, py, pz) }
-                            end
-                        end
+    local scannedEdges = 0
+    for _, edge in ipairs(edges) do
+        scannedEdges = scannedEdges + 1
+        if deadline and scannedEdges % 512 == 0 and os.clock() > deadline then
+            return nil
+        end
+        local id, eid = edge.a, edge.b
+        local a, b = edge.posA, edge.posB
+        if a and b then
+            local vx, vy = b.x - a.x, b.y - a.y
+            local l2 = vx * vx + vy * vy
+            if l2 > 1e-6 then
+                local t = ((finishPos.x - a.x) * vx + (finishPos.y - a.y) * vy) / l2
+                if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                local px, py = a.x + vx * t, a.y + vy * t
+                local pz = a.z + (b.z - a.z) * t
+                local hd = math.sqrt((finishPos.x - px) ^ 2 + (finishPos.y - py) ^ 2)
+                if hd <= 20 and math.abs(pz - finishPos.z) <= 5 then
+                    if not bestEdge or hd < bestEdge.hd - 1e-6
+                        or (math.abs(hd - bestEdge.hd) <= 1e-6
+                            and (tostring(id) .. "|" .. tostring(eid))
+                                < (tostring(bestEdge.a) .. "|" .. tostring(bestEdge.b))) then
+                        bestEdge = { a = id, b = eid, t = t, hd = hd,
+                            pos = vec3(px, py, pz) }
                     end
                 end
             end
@@ -3693,11 +3823,15 @@ M._buildRingRoute = function(finishPos, skipRefine)
         end
         push(fromId, 0)
         local expanded = 0
+        if deadline and os.clock() > deadline then return nil end
         while hn > 0 and expanded < 8000 do
             local id, d = pop()
             if d <= (dist[id] or math.huge) then
                 if id == toId then break end
                 expanded = expanded + 1
+                if deadline and expanded % 64 == 0 and os.clock() > deadline then
+                    return nil
+                end
                 local edges = adj[id]
                 if edges then
                     for _, e in ipairs(edges) do
@@ -3816,29 +3950,22 @@ M._buildRingRoute = function(finishPos, skipRefine)
         end
     end
 
-    if not skipRefine then
-        local dense = M._refinePolyline(best.pts, 80)
-        if dense and #dense >= 4 then
-            local denseLen = M._ringLength(dense)
-            local denseOk = M._ringGeometryValid(dense)
-            -- Refinement is cosmetic: keep the raw graph loop when the denser
-            -- client-side route would leave the 600..2000 m bounds.
-            if denseOk and denseLen >= 600 and denseLen <= 2000 then
-                best.pts = dense
-            end
-        end
+    local rawTotal = 0
+    for i = 2, #best.pts do rawTotal = rawTotal + best.pts[i]:distance(best.pts[i - 1]) end
+    if skipRefine then
+        if rawTotal < 600 or rawTotal > 2000 then return nil end
+        local entry = storeEntry(best.pts, rawTotal, best.shifted, best.angle, best.straight)
+        cachePut(baseKey, entry)
+        return copyEntry(entry)
     end
-    local route, total = {}, 0
-    for i = 1, #best.pts do
-        if i > 1 then total = total + best.pts[i]:distance(best.pts[i - 1]) end
-        route[i] = { pos = best.pts[i], dist = total }
+    local finalPts, total = refineFinal(best.pts)
+    if not finalPts then return nil end
+    if rawTotal >= 600 and rawTotal <= 2000 then
+        cachePut(baseKey, storeEntry(best.pts, rawTotal, best.shifted, best.angle, best.straight))
     end
-    if total < 600 or total > 2000 then return nil end
-    route.finishPos = best.pts[1]
-    route.shifted = best.shifted
-    route.startAngle = best.angle
-    route.startStraight = best.straight
-    return route, total
+    local entry = storeEntry(finalPts, total, best.shifted, best.angle, best.straight)
+    cachePut(fullKey, entry)
+    return copyEntry(entry)
 end
 
 -- Try a few picker candidates until one sits on a valid simple ring loop.
@@ -3846,8 +3973,9 @@ end
 -- happens once per race instead of every frame.
 M._ringPickFromCandidates = function(items, maxTries)
     if type(items) ~= "table" then return nil end
-    local rg = M._roadGraph and M._roadGraph() or nil
-    local cg = M._blockedGraph and M._blockedGraph() or nil
+    M._ringPickDeadline = nil
+    local ctx = M._ringGetContext and M._ringGetContext() or nil
+    local core = ctx and ctx.core or nil
     local list, seen = {}, {}
     for i = 1, #items do
         local item = items[i]
@@ -3856,17 +3984,8 @@ M._ringPickFromCandidates = function(items, maxTries)
                 or string.format("%.2f|%.2f", item.pos.x or 0, item.pos.y or 0)
             if not seen[key] then
                 local keep = true
-                if rg and item.id ~= nil then
-                    local deg = 0
-                    for _, edge in ipairs(rg.adj[item.id] or {}) do
-                        local link = edge.link
-                        if link and (tonumber(link.drivability) or 0) >= 0.35
-                            and M._isOpenRoadLink(link, item.id, edge.id, cg) then
-                            deg = deg + 1
-                            if deg >= 2 then break end
-                        end
-                    end
-                    if deg < 2 then keep = false end
+                if core and item.id ~= nil then
+                    keep = core[item.id] == true
                 end
                 if keep then
                     seen[key] = true
@@ -3882,16 +4001,22 @@ M._ringPickFromCandidates = function(items, maxTries)
         list[i], list[j] = list[j], list[i]
     end
     local deadline = os.clock() + 1.5
+    M._ringPickDeadline = deadline
+    local result = nil
     for i = 1, tries do
         if os.clock() > deadline then break end
         local item = list[i]
         local quick = M._buildRingRoute(item.pos, true)
         if quick then
             local full = M._buildRingRoute(quick.finishPos or item.pos)
-            if full then return { item = item, route = full } end
+            if full then
+                result = { item = item, route = full }
+                break
+            end
         end
     end
-    return nil
+    M._ringPickDeadline = nil
+    return result
 end
 
 -- 3..8 checkpoints along the closed loop, never near the start/finish line.

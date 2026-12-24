@@ -200,6 +200,8 @@ local function reset()
   M._blockedGraphCache = nil
   M._roadGraphCache = nil
   M._ringAdjCache = nil
+  M._ringRouteCache = nil
+  M._ringPickDeadline = nil
   M._zCache = nil
   M._barrierPtsCache = nil
   M._cpMeta = {}
@@ -531,6 +533,214 @@ _newTest = function()
 end
 _newTest()
 _newTest = nil
+
+do
+-- 2-core picker filter: a 300-node tree attached to a 4-node loop must not
+-- consume the retry budget (maxTries=1 succeeds every time). Old degree>=2
+-- filter kept every internal tree node (degree 2), so random picks failed.
+reset()
+M.ke_race_format("ring")
+local loopProps = { { 200, 1100 }, { 450, 1100 }, { 450, 1350 }, { 200, 1350 } }
+for i, p in ipairs(loopProps) do addNode(i, p[1], p[2], 0, 4.0) end
+for i = 1, 4 do
+  local j = (i % 4) + 1
+  link(i, j, 1.0)
+  link(j, i, 1.0)
+end
+local parent = 1
+for i = 1, 300 do
+  local id = 100 + i
+  addNode(id, 200 - (i % 10) * 8, 1080 - math.floor(i / 10) * 10, 0, 4.0)
+  link(parent, id, 1.0)
+  link(id, parent, 1.0)
+  parent = id
+end
+local treeItems = {}
+for id = 1, 4 do
+  local n = mapData.nodes[id].pos
+  treeItems[#treeItems + 1] = { id = id, pos = vec(n.x, n.y, 0), dist = 1000 }
+end
+for i = 1, 300 do
+  local id = 100 + i
+  local n = mapData.nodes[id].pos
+  treeItems[#treeItems + 1] = { id = id, pos = vec(n.x, n.y, 0), dist = 1000 }
+end
+local ctx = M._ringGetContext()
+local coreCount = 0
+for _ in pairs((ctx and ctx.core) or {}) do coreCount = coreCount + 1 end
+local treeInCore = false
+for i = 1, 300 do
+  if ctx and ctx.core and ctx.core[100 + i] then treeInCore = true end
+end
+local pickHits = 0
+for _ = 1, 10 do
+  if M._ringPickFromCandidates(treeItems, 1) then pickHits = pickHits + 1 end
+end
+report("ring_core_picker_skips_large_tree",
+  ctx ~= nil and coreCount == 4 and not treeInCore and pickHits == 10,
+  string.format("ctx=%s core=%d treeCore=%s hits=%d", tostring(ctx ~= nil),
+    coreCount, tostring(treeInCore), pickHits))
+end
+
+do
+-- A large graph without any cycle (600-node road + 200 side branches) has an
+-- empty 2-core: the picker answers NONE immediately without building routes.
+reset()
+M.ke_race_format("ring")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+for i = 1, 600 do addNode(i, 0, i * 10, 0, 4.0) end
+for i = 1, 599 do
+  link(i, i + 1, 1.0)
+  link(i + 1, i, 1.0)
+end
+for i = 1, 200 do
+  local a, b = 1000 + i * 2 - 1, 1000 + i * 2
+  local y = i * 25
+  addNode(a, 50, y, 0, 4.0)
+  addNode(b, 100, y, 0, 4.0)
+  link(i, a, 1.0)
+  link(a, i, 1.0)
+  link(a, b, 1.0)
+  link(b, a, 1.0)
+end
+local noLoopItems = {}
+for id, node in pairs(mapData.nodes) do
+  noLoopItems[#noLoopItems + 1] = { id = id, pos = vec(node.pos.x, node.pos.y, 0), dist = 1000 }
+end
+local origBuild = M._buildRingRoute
+local buildCalls = 0
+M._buildRingRoute = function(...)
+  buildCalls = buildCalls + 1
+  return origBuild(...)
+end
+local pickNil = M._ringPickFromCandidates(noLoopItems, 256) == nil
+sent = {}
+local okBig, errBig = pcall(M.ke_pick_random_finish, "ring|700|3200")
+local bigItem = lastSent()
+M._buildRingRoute = origBuild
+report("ring_big_tree_no_loop_fast_none",
+  pickNil and okBig and bigItem and bigItem.name == "ke_send_pos"
+    and bigItem.data == "NONE" and buildCalls == 0,
+  string.format("pickNil=%s ok=%s data=%s builds=%d err=%s",
+    tostring(pickNil), tostring(okBig), tostring(bigItem and bigItem.data),
+    buildCalls, tostring(errBig)))
+end
+
+do
+-- Route cache: repeated calls on the same point hit the cache, do not rerun
+-- refinement, and returned tables are fresh copies (mutations are isolated).
+reset()
+buildLoopMap(250, 250, 50)
+local cachedAt = vec(125, 0, 0)
+local r1, l1 = M._buildRingRoute(cachedAt)
+r1[1].pos.x = 99999
+r1[1].dist = -5
+r1.finishPos = nil
+r1.shifted = not r1.shifted
+table.remove(r1, 1)
+local origRefine = M._refinePolyline
+local refineCalls = 0
+M._refinePolyline = function(...)
+  refineCalls = refineCalls + 1
+  return origRefine(...)
+end
+local r2, l2 = M._buildRingRoute(cachedAt)
+M._refinePolyline = origRefine
+local freshOk = r2 ~= nil and l2 ~= nil and math.abs((l2 or 0) - (l1 or 0)) < 0.001
+  and r2 ~= r1 and r2.finishPos ~= nil and r2[1] and math.abs(r2[1].pos.x) < 1000
+  and r2[1].dist == 0 and type(r2.shifted) == "boolean"
+report("ring_route_cache_hit_and_copy_isolation",
+  r1 ~= nil and freshOk and refineCalls == 0,
+  string.format("l1=%s l2=%s refine=%d fresh=%s",
+    tostring(l1), tostring(l2), refineCalls, tostring(freshOk)))
+
+local pickItems = { { id = 1, pos = cachedAt, dist = 1000 } }
+M._ringRouteCache = nil
+local origRefine2 = M._refinePolyline
+local refineCalls2 = 0
+M._refinePolyline = function(...)
+  refineCalls2 = refineCalls2 + 1
+  return origRefine2(...)
+end
+local p1 = M._ringPickFromCandidates(pickItems, 1)
+local refineAfterFirst = refineCalls2
+if p1 and p1.route then
+  p1.route.finishPos = nil
+  p1.route.shifted = true
+  p1.route[1].dist = -1
+  p1.route[1].pos.x = 123456
+end
+local p2 = M._ringPickFromCandidates(pickItems, 1)
+M._refinePolyline = origRefine2
+local pickOk = p1 and p2 and p1.route and p2.route and p1.route ~= p2.route
+  and p2.route.finishPos ~= nil and p2.route[1] and p2.route[1].dist == 0
+  and math.abs(p2.route[1].pos.x) < 1000
+  and refineAfterFirst == 1 and refineCalls2 == refineAfterFirst
+report("ring_picker_repeat_uses_route_cache",
+  pickOk, string.format("p1=%s p2=%s refine1=%d refine=%d",
+    tostring(p1 ~= nil), tostring(p2 ~= nil), refineAfterFirst, refineCalls2))
+end
+
+do
+-- Cache resets when the map nodes/key changes or the ring context cache is
+-- rebuilt; a stale route from map A must never be returned for map B.
+reset()
+buildLoopMap(250, 250, 50)
+local rA, lA = M._buildRingRoute(vec(50, 0, 0))
+local cacheA, ctxA = M._ringRouteCache, M._ringAdjCache
+buildLoopMap(200, 200, 50)
+local rB, lB = M._buildRingRoute(vec(50, 0, 0))
+local mapResetOk = rA and rB and math.abs((lA or 0) - 1000) < 1
+  and math.abs((lB or 0) - 800) < 1 and cacheA ~= nil and ctxA ~= nil
+  and M._ringRouteCache ~= cacheA and M._ringAdjCache ~= ctxA
+  and M._ringRouteCache.ctx == M._ringAdjCache
+local cacheB, ctxB = M._ringRouteCache, M._ringAdjCache
+M._ringAdjCache = nil
+local rC, lC = M._buildRingRoute(vec(50, 0, 0))
+local ctxResetOk = rC ~= nil and math.abs((lC or 0) - 800) < 1
+  and M._ringRouteCache ~= cacheB and M._ringAdjCache ~= ctxB
+  and M._ringRouteCache.ctx == M._ringAdjCache
+report("ring_route_cache_resets_on_map_and_context_change",
+  mapResetOk and ctxResetOk,
+  string.format("lA=%s lB=%s lC=%s map=%s ctx=%s",
+    tostring(lA), tostring(lB), tostring(lC), tostring(mapResetOk), tostring(ctxResetOk)))
+end
+
+do
+-- Single-sided map links are normalized by _roadGraph before the 2-core
+-- computation, so a valid loop still survives the core picker filter.
+reset()
+addNode(1, 0, 0, 0, 4.0)
+addNode(2, 300, 0, 0, 4.0)
+addNode(3, 300, 200, 0, 4.0)
+addNode(4, 0, 200, 0, 4.0)
+link(1, 2, 1.0)
+link(3, 2, 1.0)
+link(3, 4, 1.0)
+link(1, 4, 1.0)
+local sideItems = { { id = 1, pos = vec(0, 0, 0), dist = 1000 } }
+local sideFound = M._ringPickFromCandidates(sideItems, 1)
+local sideCtx = M._ringAdjCache
+local sideCore = sideCtx and sideCtx.core
+local sideCoreOk = sideCore and sideCore[1] and sideCore[2]
+  and sideCore[3] and sideCore[4]
+report("ring_core_keeps_single_sided_loop",
+  sideFound ~= nil and sideFound.route ~= nil and sideCoreOk == true,
+  string.format("found=%s core=%s", tostring(sideFound ~= nil), tostring(sideCoreOk)))
+end
+
+do
+-- Expired picker deadline aborts the route build without poisoning the cache.
+reset()
+buildLoopMap(250, 250, 50)
+M._ringPickDeadline = os.clock() - 1
+local expired = M._buildRingRoute(vec(125, 0, 0))
+M._ringPickDeadline = nil
+local recovered = M._buildRingRoute(vec(125, 0, 0))
+report("ring_build_respects_pick_deadline",
+  expired == nil and recovered ~= nil,
+  string.format("expired=%s recovered=%s", tostring(expired), tostring(recovered)))
+end
 
 -- Ring unavailable in prepare: event to server, no route, no freeze, no synthetic.
 lineRoad(0, 0, 500, 0, 50, 1.0)
