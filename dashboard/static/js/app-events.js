@@ -701,6 +701,14 @@
         const playDisabled = !t.enabled || t.active === false || !!t.hidden_by_limit;
         const playTitle = !t.enabled ? runDisabledTitle
           : (t.active === false || t.hidden_by_limit) ? runHiddenTitle : runTitle;
+        const ratingVotes = Math.max(0, Number(t.rating_votes) || 0);
+        const ratingPercent = (t.rating_percent === null || t.rating_percent === undefined)
+          ? null : Number(t.rating_percent);
+        const ratingNew = !!t.rating_new;
+        const ratingText = ratingVotes > 0 && ratingPercent !== null && Number.isFinite(ratingPercent)
+          ? evTrackTr('{percent}% · {count} голосов').replace('{percent}', String(ratingPercent)).replace('{count}', String(ratingVotes))
+          : evTrackTr('Оценок пока нет');
+        const ratingNewTitle = evTrackTr('Обкатка');
         const favButton = canOp
           ? `<button class="ev-track-fav ${t.favorite ? 'is-on' : ''}" type="button" aria-pressed="${t.favorite ? 'true' : 'false'}" title="${escapeHtml(favTitle)}" onclick="setEventTrackFavorite(${trackId}, ${t.favorite ? 'false' : 'true'})">${t.favorite ? '★' : '☆'}</button>`
           : `<span class="ev-track-fav ${t.favorite ? 'is-on' : ''}" title="${escapeHtml(favTitle)}">${t.favorite ? '★' : '☆'}</span>`;
@@ -710,13 +718,14 @@
         return `<div class="ev-track-row ${t.enabled ? '' : 'is-disabled'} ${pinned ? 'is-pinned' : ''}" data-track-id="${Number(t.id)}">
           ${favButton}
           <div class="ev-track-main">
-            <div class="ev-track-title"><strong>${escapeHtml(name)}</strong><span class="ev-track-badge">${escapeHtml(fmt)}</span>${t.favorite ? `<span class="ev-track-badge ev-track-badge--fav">${escapeHtml(favTitle)}</span>` : ''}${isManual ? `<span class="ev-track-badge ev-track-badge--manual">${escapeHtml(manualTitle)}</span>` : ''}</div>
+            <div class="ev-track-title"><strong>${escapeHtml(name)}</strong><span class="ev-track-badge">${escapeHtml(fmt)}</span>${t.favorite ? `<span class="ev-track-badge ev-track-badge--fav">${escapeHtml(favTitle)}</span>` : ''}${isManual ? `<span class="ev-track-badge ev-track-badge--manual">${escapeHtml(manualTitle)}</span>` : ''}${ratingNew ? `<span class="ev-track-badge ev-track-badge--new">${escapeHtml(ratingNewTitle)}</span>` : ''}</div>
             <div class="ev-track-meta">
               <span>${escapeHtml(evTrackTr('Формат:'))} ${escapeHtml(fmt)}</span>
               <span>${escapeHtml(evTrackTr('Покрытие:'))} ${escapeHtml(surf)}</span>
               <span>${escapeHtml(evTrackTr('Длина:'))} ${escapeHtml(String(length))} м</span>
               <span>${escapeHtml(evTrackTr('Использовано:'))} ${Number(t.times_used) || 0}</span>
               <span>${escapeHtml(evTrackTr('Копий:'))} ${Number(t.seen_count) || 0}</span>
+              <span class="ev-track-rating">${escapeHtml(ratingText)}</span>
             </div>
           </div>
           <div class="ev-track-actions">${actions}</div>

@@ -42,6 +42,12 @@ TRACK_MAX_MIN = 10
 TRACK_MAX_MAX = 100
 TRACK_DEDUPE_DEFAULT = True
 RALLY_BUCKET_SURFACES = ('gravel', 'asphalt')
+TRACK_RATING_ALGO = 'kerate-v1'
+TRACK_RATING_NEW_VOTES = 3
+TRACK_RATING_PRIOR_WEIGHT = 5.0
+TRACK_RATING_PRIOR_TOTAL = 10.0
+TRACK_RATING_EXPLORE_BONUS = 0.15
+TRACK_RATING_EXPLORE_VOTES = 3.0
 
 MAX_TRK_BYTES = 512 * 1024
 MAX_ROUTE_POINTS = 2000
@@ -131,6 +137,22 @@ TRACK_SCHEMA_SQL = '''
     );
     CREATE INDEX IF NOT EXISTS track_seen_track_idx ON track_seen(track_id);
     CREATE INDEX IF NOT EXISTS track_seen_race_idx ON track_seen(race_id);
+    CREATE TABLE IF NOT EXISTS track_votes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      race_id TEXT NOT NULL,
+      vote_ref_race_id TEXT NOT NULL DEFAULT '',
+      track_id INTEGER,
+      pid INTEGER NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      vote INTEGER NOT NULL DEFAULT 0,
+      map_path TEXT NOT NULL DEFAULT '',
+      created INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS track_votes_race_pid_idx
+      ON track_votes(race_id, pid);
+    CREATE INDEX IF NOT EXISTS track_votes_track_idx ON track_votes(track_id);
+    CREATE INDEX IF NOT EXISTS track_votes_race_idx ON track_votes(race_id);
+    CREATE INDEX IF NOT EXISTS track_votes_ref_idx ON track_votes(vote_ref_race_id);
 '''
 
 
@@ -990,7 +1012,168 @@ def track_to_public(track):
         'dup_count': max(0, seen - 1),
         'race_id': data.get('race_id') or '',
         'client_build': data.get('client_build') or '',
+        'likes': int(data.get('likes') or 0),
+        'dislikes': int(data.get('dislikes') or 0),
+        'rating_votes': int(data.get('rating_votes') or 0),
+        'rating_percent': data.get('rating_percent'),
+        'rating_new': bool(data.get('rating_new', True)),
     }
+
+
+def _rating_score(likes, dislikes):
+    """Smoothed track score for Lua with a small exploration bonus.
+
+    ``base = (5 + likes) / (10 + likes + dislikes)`` shrinks toward 0.5 while
+    there are few votes; ``explore`` adds up to 0.15 for tracks with fewer
+    than 3 real votes so new tracks still get picked.  Skips (vote=0) are not
+    passed here.
+    """
+    votes = max(0, likes) + max(0, dislikes)
+    base = (TRACK_RATING_PRIOR_WEIGHT + max(0, likes)) / (
+        TRACK_RATING_PRIOR_TOTAL + votes)
+    explore = TRACK_RATING_EXPLORE_BONUS * max(
+        0.0, 1.0 - votes / TRACK_RATING_EXPLORE_VOTES)
+    return base + explore
+
+
+def _rating_stat(likes, dislikes, skips=0):
+    likes = max(0, int(likes))
+    dislikes = max(0, int(dislikes))
+    votes = likes + dislikes
+    percent = int(round(100.0 * likes / votes)) if votes > 0 else None
+    return {
+        'likes': likes,
+        'dislikes': dislikes,
+        'skips': max(0, int(skips)),
+        'rating_votes': votes,
+        'rating_percent': percent,
+        'rating_new': votes < TRACK_RATING_NEW_VOTES,
+        'score': _rating_score(likes, dislikes),
+    }
+
+
+def _apply_rating_fields(data, stat):
+    stat = stat or _rating_stat(0, 0)
+    data['likes'] = int(stat.get('likes') or 0)
+    data['dislikes'] = int(stat.get('dislikes') or 0)
+    data['rating_votes'] = int(stat.get('rating_votes') or 0)
+    data['rating_percent'] = stat.get('rating_percent')
+    data['rating_new'] = bool(stat.get('rating_new'))
+    return data
+
+
+def _resolve_vote_track(conn, vote_ref_race_id='', race_id=''):
+    """Resolve a generated/submitted track id through ``track_seen``."""
+    refs = []
+    for value in (vote_ref_race_id, race_id):
+        text = str(value or '').strip()
+        if text and text not in refs:
+            refs.append(text)
+    for ref in refs:
+        row = conn.execute(
+            'SELECT track_id FROM track_seen WHERE race_id=? '
+            'ORDER BY id DESC LIMIT 1', (ref,)).fetchone()
+        if row and row[0]:
+            return int(row[0])
+    for ref in refs:
+        row = conn.execute(
+            'SELECT id FROM tracks WHERE race_id=? ORDER BY id DESC LIMIT 1',
+            (ref,)).fetchone()
+        if row and row[0]:
+            return int(row[0])
+    return None
+
+
+def _resolve_unresolved_votes(conn):
+    rows = conn.execute(
+        'SELECT id, vote_ref_race_id, race_id FROM track_votes '
+        'WHERE track_id IS NULL').fetchall()
+    resolved = 0
+    for row in rows:
+        track_id = _resolve_vote_track(
+            conn, row['vote_ref_race_id'], row['race_id'])
+        if track_id:
+            conn.execute('UPDATE track_votes SET track_id=? WHERE id=?',
+                         (track_id, row['id']))
+            resolved += 1
+    return resolved
+
+
+def resolve_unresolved_track_votes(db_path):
+    """Attach late-arriving ``track_seen`` rows to unresolved votes."""
+    ensure_schema(db_path)
+    with _DB_LOCK, _connect(db_path) as conn:
+        return _resolve_unresolved_votes(conn)
+
+
+def compute_track_ratings(db_path):
+    """Return ``{track_id: stats}`` from the latest vote per (track_id, pid).
+
+    Votes with ``track_id IS NULL`` are first resolved through ``track_seen``
+    so a late ``ke_track_submit``/ingest is picked up on the next calculation.
+    ``vote=0`` is stored and counted in ``skips`` only; it never enters
+    ``rating_votes``, ``rating_percent`` or ``score``.
+    """
+    ensure_schema(db_path)
+    with _DB_LOCK, _connect(db_path) as conn:
+        resolved = _resolve_unresolved_votes(conn)
+        if resolved:
+            conn.commit()
+        rows = conn.execute(
+            'SELECT id, track_id, pid, vote, created FROM track_votes '
+            'WHERE track_id IS NOT NULL '
+            'ORDER BY track_id, pid, created, id').fetchall()
+    latest = {}
+    for row in rows:
+        latest[(int(row['track_id']), int(row['pid']))] = int(row['vote'])
+    counts = {}
+    for (track_id, _pid), vote in latest.items():
+        stat = counts.setdefault(track_id, {'likes': 0, 'dislikes': 0,
+                                            'skips': 0})
+        if vote == 1:
+            stat['likes'] += 1
+        elif vote == -1:
+            stat['dislikes'] += 1
+        else:
+            stat['skips'] += 1
+    return {
+        track_id: _rating_stat(stat['likes'], stat['dislikes'], stat['skips'])
+        for track_id, stat in counts.items()
+    }
+
+
+def write_track_ratings(db_path, runtime_dir, map_path='', map_fp='',
+                        map_sig='', algo=TRACK_ALGO_VERSION):
+    """Atomically write ``tracks_rating.txt`` for the current map context.
+
+    Header: ``KERATE|1|<algo>|<map_fp>|<map_sig>``; rows are
+    ``<track_id>|<score>|<likes>|<dislikes>`` sorted by track id ascending.
+    Tracks without likes/dislikes are omitted, so with no votes the file has
+    only the header and Lua keeps its legacy ordering.
+    """
+    ensure_schema(db_path)
+    ratings = compute_track_ratings(db_path)
+    lines = ['KERATE|1|%s|%s|%s' % (
+        _sanitize_field(algo, 32),
+        _sanitize_field(map_fp, 64),
+        _sanitize_field(map_sig, 64),
+    )]
+    if map_path:
+        with _DB_LOCK, _connect(db_path) as conn:
+            rows = conn.execute(
+                'SELECT id FROM tracks WHERE map_path=? AND map_fp=? '
+                'AND map_sig=? AND algo_version=? ORDER BY id ASC',
+                (map_path, map_fp, map_sig, algo)).fetchall()
+        for row in rows:
+            track_id = int(row['id'])
+            stat = ratings.get(track_id)
+            if not stat or stat['rating_votes'] <= 0:
+                continue
+            lines.append('%d|%.4f|%d|%d' % (
+                track_id, stat['score'], stat['likes'], stat['dislikes']))
+    path = os.path.join(runtime_dir, 'tracks_rating.txt')
+    _atomic_write_text(path, '\n'.join(lines) + '\n')
+    return path
 
 
 def add_track(db_path, track, dedupe=True, source='pending'):
@@ -1134,7 +1317,13 @@ def list_tracks(db_path, map_path=None, map_fp=None, map_sig=None,
     params.append(max(1, min(int(limit), 2000)))
     with _connect(db_path) as conn:
         rows = conn.execute(sql, params).fetchall()
-    return [track_to_public(row) for row in rows]
+    ratings = compute_track_ratings(db_path)
+    result = []
+    for row in rows:
+        data = dict(row)
+        _apply_rating_fields(data, ratings.get(int(row['id'])))
+        result.append(track_to_public(data))
+    return result
 
 
 def get_track(db_path, track_id, full=False):
@@ -1143,9 +1332,15 @@ def get_track(db_path, track_id, full=False):
         row = conn.execute('SELECT * FROM tracks WHERE id=?', (int(track_id),)).fetchone()
     if row is None:
         return None
+    ratings = compute_track_ratings(db_path)
+    stat = ratings.get(int(track_id))
     if full:
-        return _track_from_row(row)
-    return track_to_public(row)
+        track = _track_from_row(row)
+        _apply_rating_fields(track, stat)
+        return track
+    data = dict(row)
+    _apply_rating_fields(data, stat)
+    return track_to_public(data)
 
 
 def set_track_flags(db_path, track_id, favorite=None, enabled=None):
@@ -1171,12 +1366,55 @@ def set_track_flags(db_path, track_id, favorite=None, enabled=None):
     return get_track(db_path, track_id)
 
 
+def _delete_votes_for_tracks(conn, track_ids, race_ids=(), map_path=None):
+    """Remove votes of deleted tracks and unresolved votes of their races."""
+    clauses = []
+    params = []
+    track_ids = [int(value) for value in track_ids]
+    if track_ids:
+        marks = ','.join('?' * len(track_ids))
+        clauses.append('track_id IN (%s)' % marks)
+        params.extend(track_ids)
+    race_ids = sorted({str(value).strip() for value in race_ids
+                       if str(value or '').strip()})
+    if race_ids:
+        marks = ','.join('?' * len(race_ids))
+        clauses.append('vote_ref_race_id IN (%s)' % marks)
+        params.extend(race_ids)
+        clauses.append("(vote_ref_race_id='' AND race_id IN (%s))" % marks)
+        params.extend(race_ids)
+    if map_path is not None:
+        clauses.append('(track_id IS NULL AND map_path=?)')
+        params.append(map_path)
+    if not clauses:
+        return 0
+    cursor = conn.execute(
+        'DELETE FROM track_votes WHERE ' + ' OR '.join(clauses), params)
+    return cursor.rowcount
+
+
+def _seen_race_ids(conn, track_ids):
+    ids = [int(value) for value in track_ids]
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    rows = conn.execute(
+        "SELECT DISTINCT race_id FROM track_seen WHERE track_id IN (%s) "
+        "AND race_id<>''" % marks, ids).fetchall()
+    return [row['race_id'] for row in rows]
+
+
 def delete_track(db_path, track_id):
     ensure_schema(db_path)
     with _DB_LOCK, _connect(db_path) as conn:
         row = conn.execute('SELECT * FROM tracks WHERE id=?', (int(track_id),)).fetchone()
         if row is None:
             return None
+        seen_rows = conn.execute(
+            'SELECT race_id FROM track_seen WHERE track_id=? OR alias_track_id=?',
+            (int(track_id), int(track_id))).fetchall()
+        race_ids = [seen['race_id'] for seen in seen_rows]
+        _delete_votes_for_tracks(conn, [int(track_id)], race_ids)
         conn.execute('DELETE FROM track_seen WHERE track_id=? OR alias_track_id=?',
                      (int(track_id), int(track_id)))
         conn.execute('DELETE FROM tracks WHERE id=?', (int(track_id),))
@@ -1188,11 +1426,14 @@ def purge_tracks(db_path, map_path=None):
     with _DB_LOCK, _connect(db_path) as conn:
         if map_path is None:
             ids = [row['id'] for row in conn.execute('SELECT id FROM tracks')]
+            conn.execute('DELETE FROM track_votes')
             conn.execute('DELETE FROM track_seen')
             conn.execute('DELETE FROM tracks')
         else:
             ids = [row['id'] for row in conn.execute(
                 'SELECT id FROM tracks WHERE map_path=?', (map_path,))]
+            race_ids = _seen_race_ids(conn, ids)
+            _delete_votes_for_tracks(conn, ids, race_ids, map_path=map_path)
             if ids:
                 marks = ','.join('?' * len(ids))
                 conn.execute('DELETE FROM track_seen WHERE track_id IN (%s)'
@@ -1258,6 +1499,122 @@ def consume_track_used(db_path, runtime_dir):
                     count += 1
             except Exception:
                 log.exception('track_used entry failed')
+    finally:
+        try:
+            os.remove(processing)
+        except OSError:
+            pass
+    return count
+
+
+def consume_track_votes(db_path, runtime_dir):
+    """Consume ``runtime/track_votes.ndjson`` into the ``track_votes`` table.
+
+    Each valid line is a JSON object::
+
+        {"race_id": "...", "vote_ref_race_id": "...", "track_id": N,
+         "pid": N, "name": "...", "vote": 1|-1|0, "map_path": "...",
+         "created": UNIX}
+
+    Malformed lines are ignored.  ``(race_id, pid)`` upserts so a changed vote
+    inside one race replaces the previous choice; the rating aggregate later
+    keeps the latest vote per ``(track_id, pid)``.
+    """
+    path = os.path.join(runtime_dir, 'track_votes.ndjson')
+    if not os.path.isfile(path):
+        return 0
+    processing = path + '.processing'
+    try:
+        os.replace(path, processing)
+    except OSError:
+        return 0
+    count = 0
+    try:
+        with open(processing, 'r', encoding='utf-8', errors='replace') as handle:
+            raw_lines = handle.read().splitlines()
+        entries = []
+        now = int(time.time())
+        for line in raw_lines:
+            text = line.strip()
+            if not text or text.startswith('#'):
+                continue
+            try:
+                item = json.loads(text)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(item, dict):
+                continue
+            race_id = _clean_text(item.get('race_id'), 64)
+            if not race_id:
+                continue
+            ref_race_id = _clean_text(item.get('vote_ref_race_id'), 64)
+            try:
+                pid = int(item.get('pid'))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if isinstance(item.get('pid'), bool) or pid < 0:
+                continue
+            vote_raw = item.get('vote')
+            if isinstance(vote_raw, bool):
+                continue
+            try:
+                vote = int(vote_raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if vote not in (-1, 0, 1):
+                continue
+            track_id_raw = item.get('track_id')
+            track_id = None
+            if not isinstance(track_id_raw, bool):
+                try:
+                    candidate = int(track_id_raw)
+                except (TypeError, ValueError, OverflowError):
+                    candidate = 0
+                if candidate > 0:
+                    track_id = candidate
+            created_raw = item.get('created')
+            if isinstance(created_raw, bool):
+                created = now
+            else:
+                try:
+                    created = int(float(created_raw))
+                except (TypeError, ValueError, OverflowError):
+                    created = now
+            entries.append({
+                'race_id': race_id,
+                'vote_ref_race_id': ref_race_id,
+                'track_id': track_id,
+                'pid': pid,
+                'name': _clean_text(item.get('name'), 80),
+                'vote': vote,
+                'map_path': _clean_text(item.get('map_path'), 256),
+                'created': created,
+            })
+        if not entries:
+            return 0
+        ensure_schema(db_path)
+        with _DB_LOCK, _connect(db_path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            for entry in entries:
+                track_id = entry['track_id']
+                if not track_id:
+                    track_id = _resolve_vote_track(
+                        conn, entry['vote_ref_race_id'], entry['race_id'])
+                conn.execute(
+                    'INSERT INTO track_votes(race_id, vote_ref_race_id, '
+                    'track_id, pid, name, vote, map_path, created) '
+                    'VALUES(?,?,?,?,?,?,?,?) '
+                    'ON CONFLICT(race_id, pid) DO UPDATE SET '
+                    'vote_ref_race_id=excluded.vote_ref_race_id, '
+                    'track_id=COALESCE(excluded.track_id, track_votes.track_id), '
+                    'name=excluded.name, vote=excluded.vote, '
+                    'map_path=excluded.map_path, created=excluded.created',
+                    (entry['race_id'], entry['vote_ref_race_id'], track_id,
+                     entry['pid'], entry['name'], entry['vote'],
+                     entry['map_path'], entry['created']))
+                count += 1
+    except Exception:
+        log.exception('track_votes ingest failed')
     finally:
         try:
             os.remove(processing)
@@ -1496,6 +1853,8 @@ def build_runtime_projection(db_path, runtime_dir, map_path='', map_fp='',
         ))
     _atomic_write_text(os.path.join(runtime_dir, 'tracks_index.txt'),
                        '\n'.join(lines) + '\n')
+    write_track_ratings(db_path, runtime_dir, map_path=map_path,
+                        map_fp=map_fp, map_sig=map_sig, algo=algo)
     # Remove stale per-track files after the new index is live.  A reader that
     # raced with the previous index falls back to local generation.
     try:

@@ -267,7 +267,9 @@ def _track_publish_context(force=False, context=None, runtime_dir=None,
             if not force and _TRACK_PUBLISH_SIGNATURE == signature:
                 current_map_file = os.path.join(runtime, 'current_map.txt')
                 index_file = os.path.join(runtime, 'tracks_index.txt')
-                if os.path.isfile(current_map_file) and os.path.isfile(index_file):
+                rating_file = os.path.join(runtime, 'tracks_rating.txt')
+                if (os.path.isfile(current_map_file) and os.path.isfile(index_file)
+                        and os.path.isfile(rating_file)):
                     return False
             algo = ctx.get('algo') or ''
             _dep.track_library.write_current_map(
@@ -284,6 +286,7 @@ def _track_publish_context(force=False, context=None, runtime_dir=None,
             _TRACK_PUBLISH_SIGNATURE = signature
             return True
         except Exception:
+            _TRACK_PUBLISH_SIGNATURE = None
             try:
                 _dep.app.logger.warning('track runtime projection failed', exc_info=True)
             except Exception:
@@ -313,8 +316,10 @@ def _track_watch_tick(runtime_dir=None, db_path=None):
         mode=cfg.get('tracks_mode', _dep.EVENTS_TRACKS_MODE_DEFAULT))
     used = _dep.track_library.consume_track_used(db_path, runtime)
     summary['used'] = used
+    votes = _dep.track_library.consume_track_votes(db_path, runtime)
+    summary['votes'] = votes
     published = False
-    if summary.get('added') or summary.get('duplicates') or used:
+    if summary.get('added') or summary.get('duplicates') or used or votes:
         published = _track_publish_context(
             force=True, runtime_dir=runtime, db_path=db_path, settings=cfg)
     if _track_publish_context(runtime_dir=runtime, db_path=db_path, settings=cfg):
@@ -607,6 +612,7 @@ def api_events_tracks_ingest():
         'rejected': summary.get('rejected', 0),
         'ignored': summary.get('ignored', 0),
         'used': summary.get('used', 0),
+        'votes': summary.get('votes', 0),
     })
     return jsonify({'success': True, **summary})
 

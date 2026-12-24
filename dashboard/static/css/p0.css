@@ -1984,7 +1984,9 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
 .ev-track-badge { font-size: 12px; padding: 1px 6px; border: 1px solid var(--card-border); color: var(--text-muted); border-radius: var(--radius-chip); white-space: nowrap; }
 .ev-track-badge--fav { color: var(--warning); border-color: currentColor; }
 .ev-track-badge--manual { color: var(--accent, var(--text)); border-color: currentColor; }
+.ev-track-badge--new { color: var(--accent, var(--text)); border-color: currentColor; }
 .ev-track-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 2px; font-size: 12px; color: var(--text-muted); }
+.ev-track-rating { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ev-track-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: flex-end; }
 .ev-track-enabled { margin: 0; white-space: nowrap; }
 .ev-track-icon-btn {

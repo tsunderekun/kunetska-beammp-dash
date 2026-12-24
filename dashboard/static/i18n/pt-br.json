@@ -1500,5 +1500,8 @@
   "Роль обновлена: {value}": "Função atualizada: {value}",
   "Бэкап создан: {value}": "Backup criado: {value}",
   "Манифест пересчитан: {value} модов": "Manifesto recalculado: {value} mods",
-  "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "As caixas de veículos são uma escolha global: aplicar uma configuração de corrida não as redefine e aplica apenas os filtros dela."
+  "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "As caixas de veículos são uma escolha global: aplicar uma configuração de corrida não as redefine e aplica apenas os filtros dela.",
+  "Обкатка": "Nova",
+  "{percent}% · {count} голосов": "{percent}% · {count} votos",
+  "Оценок пока нет": "Sem avaliações"
 }
