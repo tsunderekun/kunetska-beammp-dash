@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.6.2-3B82F6)](docs/en/releases/v1.6.2.md)
+[![Version](https://img.shields.io/badge/version-v1.7.0-3B82F6)](docs/en/releases/v1.7.0.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pou
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
 
-Version actuelle : `v1.6.2` — marge LuaJIT supplémentaire (`main.lua` 79 locals / 21 upvalues, client 82 / 21), jeton de pickers `seq=N`, ghosting temporaire de 12 s, 35 m avant le départ pour le drag et le duel, reprise après `ke_finish_rejected`, pickers rallye et circuit fiables avec rollback transactionnel du tracé et de l'arrivée, correctifs du cache `heat_final` et de la table des duels, et recherche de tracé drag/duel partagée. Changements et mise à jour : [docs/en/releases/v1.6.2.md](docs/en/releases/v1.6.2.md).
+Version actuelle : `v1.7.0` — notation des tracés après la course dans le HUD (30 s, J'aime / Je n'aime pas / Passer) avec rotation pondérée de la bibliothèque selon la note lissée et notes dans la bibliothèque du tableau de bord ; choix global de voiture par le joueur (`car_pick_mode=player`) avec sélecteur HUD de 20 s, `ke_prepare` par joueur et capacités selon la voiture du participant ; les notifications du client ne sont plus dupliquées. Changements et mise à jour : [docs/en/releases/v1.7.0.md](docs/en/releases/v1.7.0.md).
 
 Cette page est une traduction communautaire. La documentation anglaise fait référence.
 
@@ -47,6 +47,7 @@ Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:80
 | [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses et mini-jeux |
 | [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
 | [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
+| [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
 | [Release v1.6.0](docs/en/releases/v1.6.0.md) | Configurations de course unifiées et propositions par configuration |

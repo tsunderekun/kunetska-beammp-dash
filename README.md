@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.6.2-3B82F6)](docs/en/releases/v1.6.2.md)
+[![Version](https://img.shields.io/badge/version-v1.7.0-3B82F6)](docs/en/releases/v1.7.0.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.6.2`: final LuaJIT headroom (`main.lua` 79 locals / 21 upvalues, client 82 / 21), picker tokens `seq=N`, 12-second temporary ghosting, 35 m pre-start for drag and duel, recovery after `ke_finish_rejected`, reliable rally and ring pickers with transactional track/finish rollback, `heat_final` cache and duel standings fixes, and a shared drag/duel route picker. What changed and how to update: [docs/en/releases/v1.6.2.md](docs/en/releases/v1.6.2.md).
+The current version is `v1.7.0`: post-race track ratings in the HUD (30 seconds, Like / Dislike / Skip) with weighted library rotation by smoothed rating and track ratings in the dashboard; global player car choice (`car_pick_mode=player`) with a 20-second HUD picker, per-player `ke_prepare` and abilities based on the participant's car; client notifications are no longer duplicated. What changed and how to update: [docs/en/releases/v1.7.0.md](docs/en/releases/v1.7.0.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -60,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
 | [Release v1.6.0](docs/en/releases/v1.6.0.md) | Unified race configs and config-based proposals |

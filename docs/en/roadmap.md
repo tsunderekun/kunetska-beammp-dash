@@ -4,9 +4,7 @@
 
 Updated: 2026-12-24.
 
-Release `v1.6.2`: P0, P1 and P2 are closed. P3 is closed. What went into the release is in [releases/v1.6.2.md](releases/v1.6.2.md) (previous — [releases/v1.6.1.md](releases/v1.6.1.md)).
-
-After `v1.6.2` in `main` (no new release yet; `bundle_version` and the live server are still `v1.6.2`): **player track ratings** — post-race votes in the HUD, SQLite `track_votes`, a smoothed rating and exploration for new tracks in library rotation, and the percentage/vote count with a "New" badge in the dashboard. **Player car choice** — global `car_pick_mode` (`random`/`player`), each player picks a model from the filtered pool in a 20-second HUD picker (those who do not choose get a random car), per-player `ke_prepare`, abilities and `race_start.participants[].car` follow the participant's car; the picker is not used in duels, `/roll` and the `heat_final` final.
+Release `v1.7.0`: P0, P1 and P2 are closed. P3 is closed. What went into the release (player track ratings, player car choice, notifications without duplicates) is in [releases/v1.7.0.md](releases/v1.7.0.md) (previous — [releases/v1.6.2.md](releases/v1.6.2.md)).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
