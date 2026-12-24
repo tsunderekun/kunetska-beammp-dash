@@ -1199,6 +1199,14 @@
               </label>
               <div class="ev-mini-note">Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.</div>
             </div>
+            <label class="ev-field" for="ev-car-pick-mode">
+              <span class="ev-field-label">Выбор машины</span>
+              <select id="ev-car-pick-mode" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="saveEventsPool(true)">
+                <option value="random">Случайно из пула</option>
+                <option value="player">Выбор игроком</option>
+              </select>
+              <span class="ev-mini-note">Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.</span>
+            </label>
           </div>
         </div>
 

@@ -178,6 +178,8 @@ class UnifiedRaceConfigTests(unittest.TestCase):
         self.assertNotIn('language:', form)
         self.assertNotIn('winter_tires_mode:', form)
         self.assertNotIn('tracks_mode:', form)
+        self.assertNotIn('car_pick_mode:', form)
+        self.assertNotIn('ev-car-pick-mode', form)
         self.assertIn("selected('.ev-class-chk:checked', 'data-class')", form)
         self.assertIn("selected('.ev-trans-chk:checked', 'data-transmission')", form)
         self.assertNotIn('enabled_mods', form)
@@ -276,6 +278,7 @@ class CountdownGlobalSettingTests(unittest.TestCase):
         events_pane = html[events_start:events_end]
         settings_pane = html[settings_start:settings_end]
         for moved_id in ('ev-countdown-sec', 'ev-ready-check', 'ev-language',
+                         'ev-car-pick-mode',
                          'ev-winter-tires-mode', 'ev-winter-maps',
                          'ev-tracks-card', 'ev-tracks-mode', 'ev-tracks-max'):
             with self.subTest(id=moved_id):
@@ -285,6 +288,11 @@ class CountdownGlobalSettingTests(unittest.TestCase):
                         'ev-checkpoints', 'ev-repair-mode', 'ev-pool-count'):
             with self.subTest(kept=kept_id):
                 self.assertIn('id="%s"' % kept_id, events_pane)
+        self.assertRegex(
+            settings_pane,
+            r'<select id="ev-car-pick-mode"[^>]*onchange="saveEventsPool\(true\)"')
+        self.assertIn('<option value="random">Случайно из пула</option>', settings_pane)
+        self.assertIn('<option value="player">Выбор игроком</option>', settings_pane)
         self.assertIn('id="ev-settings-readonly-banner"', settings_pane)
         self.assertIn('id="ev-readonly-banner"', events_pane)
         self.assertIn("switchNavTab('race-settings')", events_pane)
@@ -375,6 +383,44 @@ class CountdownGlobalSettingTests(unittest.TestCase):
             result = subprocess.run([node, path], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_apply_pool_controls_keeps_car_pick_mode_global(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        body = function_block(self.script, 'applyEventsPoolControls', 'applyRacePresetFormConfig')
+        harness = '\n'.join((
+            "var elements = { 'ev-car-pick-mode': { value: 'random' } };",
+            'var evPoolData = {};',
+            'var evSaveInFlight = 0;',
+            'var evCountdownLastServer = null;',
+            'var evCountdownDraftSent = null;',
+            'var document = { getElementById: function (id) { return elements[id] || null; } };',
+            'function updateRaceFormatNote() {}',
+            'function onFairnessModeChange() {}',
+            'function onWinterModeChange() {}',
+            'function applyRepairModeDependentControls() {}',
+            body,
+            'function assertMode(expected, label) {',
+            "  if (elements['ev-car-pick-mode'].value !== expected) {",
+            "    throw new Error(label + ': got ' + elements['ev-car-pick-mode'].value);",
+            '  }',
+            '}',
+            "applyEventsPoolControls({ race_format: 'rally' });",
+            "assertMode('random', 'config without car pick mode');",
+            "applyEventsPoolControls({ car_pick_mode: 'player' });",
+            "assertMode('player', 'explicit player mode');",
+            "applyEventsPoolControls({ car_pick_mode: 'bogus' });",
+            "assertMode('random', 'unknown value falls back to random');",
+            "applyEventsPoolControls({ race_format: 'sprint' });",
+            "assertMode('random', 'partial config keeps current mode');",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'check.js')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(harness)
+            result = subprocess.run([node, path], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_status_poll_applies_external_config_once_per_change(self):
         start = self.script.index('async function fetchEventsStatus()')
         end = self.script.index('setInterval(', start)
@@ -404,6 +450,9 @@ class CountdownGlobalSettingTests(unittest.TestCase):
         self.assertIn('evCountdownDraftSent = String(countdownEl.value);', save)
         self.assertIn('eventsStatusConfigSig = eventsConfigSignature(d.config);', save)
         self.assertIn('ready_check_enabled', save)
+        self.assertIn('ev-car-pick-mode', save)
+        self.assertIn('car_pick_mode', save)
+        self.assertIn("'car_pick_mode'", self.script)
         self.assertIn("if (!evSaveQueued) applyEventsPoolControls(d.config);", save)
 
     def test_race_settings_tab_script_and_role_lock(self):
@@ -448,6 +497,30 @@ class RaceConfigI18nTests(unittest.TestCase):
                 self.assertNotEqual(key, dictionaries['en'][key])
                 for code in LOCALES:
                     self.assertTrue(dictionaries[code][key].strip(), (code, key))
+
+    def test_car_pick_mode_i18n_keys_in_every_locale(self):
+        dictionaries = {code: self._load(code) for code in LOCALES}
+        expected_en = {
+            'Выбор машины': 'Car choice',
+            'Случайно из пула': 'Random from pool',
+            'Выбор игроком': 'Player choice',
+            'Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают '
+            'список машин. Глобальная настройка: конфиги её не меняют.':
+                'Active class, power, gearbox and banger filters limit the vehicle list. '
+                'Global setting: configs leave it unchanged.',
+        }
+        for key, english in expected_en.items():
+            with self.subTest(key=key):
+                self.assertEqual(english, dictionaries['en'][key])
+                self.assertEqual(key, dictionaries['ru'][key])
+                for code in LOCALES:
+                    value = dictionaries[code].get(key)
+                    self.assertTrue(isinstance(value, str) and value.strip(), (code, key))
+                    if code not in ('en', 'ru'):
+                        self.assertNotEqual(key, value, (code, key))
+        html = read(INDEX_HTML)
+        for key in expected_en:
+            self.assertIn(key, html)
 
     def test_static_config_strings_are_in_en_dictionary(self):
         en = self._load('en')

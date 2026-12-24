@@ -1503,5 +1503,9 @@
   "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "Les cases des véhicules sont un choix global : appliquer une configuration de course ne les réinitialise pas et applique uniquement ses filtres.",
   "Обкатка": "Nouvelle",
   "{percent}% · {count} голосов": "{percent}% · {count} votes",
-  "Оценок пока нет": "Aucune évaluation"
+  "Оценок пока нет": "Aucune évaluation",
+  "Выбор машины": "Choix du véhicule",
+  "Случайно из пула": "Aléatoire dans le pool",
+  "Выбор игроком": "Choix du joueur",
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Les filtres actifs de classe, puissance, boîte de vitesses et filtre épaves limitent la liste des véhicules. Paramètre global : les configurations ne le modifient pas."
 }

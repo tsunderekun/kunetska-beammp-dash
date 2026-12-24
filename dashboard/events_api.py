@@ -92,6 +92,8 @@ EVENTS_TRACKS_MODE_DEFAULT = 'library'
 EVENTS_TRACKS_MAX_DEFAULT = 25
 EVENTS_TRACKS_MAX_RANGE = (10, 100)
 EVENTS_TRACKS_DEDUPE_DEFAULT = True
+EVENTS_CAR_PICK_MODES = ('random', 'player')
+EVENTS_CAR_PICK_MODE_DEFAULT = 'random'
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -982,6 +984,7 @@ def _build_events_pool_config(mod_vehicles):
         'tracks_mode': EVENTS_TRACKS_MODE_DEFAULT,
         'tracks_max': EVENTS_TRACKS_MAX_DEFAULT,
         'tracks_dedupe': EVENTS_TRACKS_DEDUPE_DEFAULT,
+        'car_pick_mode': EVENTS_CAR_PICK_MODE_DEFAULT,
         'language': EVENTS_LANGUAGE_DEFAULT
     }
     warnings = []
@@ -1074,6 +1077,8 @@ def _build_events_pool_config(mod_vehicles):
             cfg['tracks_max'] = _sanitize_tracks_max(saved.get('tracks_max'))
         if 'tracks_dedupe' in saved:
             cfg['tracks_dedupe'] = _sanitize_tracks_dedupe(saved.get('tracks_dedupe'))
+        if 'car_pick_mode' in saved:
+            cfg['car_pick_mode'] = _sanitize_car_pick_mode(saved.get('car_pick_mode'))
         # repair_mode is the single source of truth; allow_repair is derived.
         # Legacy configs only had allow_repair, so honour it when repair_mode
         # is absent (an old allow_repair=true must not silently become disq).
@@ -1173,6 +1178,15 @@ def _sanitize_tracks_mode(value):
         if mode in EVENTS_TRACKS_MODES:
             return mode
     return EVENTS_TRACKS_MODE_DEFAULT
+
+
+def _sanitize_car_pick_mode(value):
+    """Car pick mode: random from pool or each player chooses a car."""
+    if isinstance(value, str):
+        mode = value.strip().lower()
+        if mode in EVENTS_CAR_PICK_MODES:
+            return mode
+    return EVENTS_CAR_PICK_MODE_DEFAULT
 
 
 def _sanitize_tracks_max(value):
@@ -1457,6 +1471,7 @@ def write_events_settings_file(cfg):
         f"tracks_mode={_sanitize_tracks_mode(cfg.get('tracks_mode'))}",
         f"tracks_max={_sanitize_tracks_max(cfg.get('tracks_max'))}",
         f"tracks_dedupe={'1' if _sanitize_tracks_dedupe(cfg.get('tracks_dedupe')) else '0'}",
+        f"car_pick_mode={_sanitize_car_pick_mode(cfg.get('car_pick_mode'))}",
     ]
     _dep._atomic_write_text(_dep.EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
@@ -2171,6 +2186,7 @@ def api_events_pool():
             'tracks_mode': cfg.get('tracks_mode', EVENTS_TRACKS_MODE_DEFAULT),
             'tracks_max': cfg.get('tracks_max', EVENTS_TRACKS_MAX_DEFAULT),
             'tracks_dedupe': cfg.get('tracks_dedupe', EVENTS_TRACKS_DEDUPE_DEFAULT),
+            'car_pick_mode': cfg.get('car_pick_mode', EVENTS_CAR_PICK_MODE_DEFAULT),
             'revision': _events_pool_revision(cfg),
             'current_map': _dep._events_current_map_path(),
             'winter_tires_active': _events_winter_tires_enabled(cfg)
@@ -2355,6 +2371,8 @@ def api_events_pool():
                     current('tracks_max', EVENTS_TRACKS_MAX_DEFAULT)),
                 'tracks_dedupe': _sanitize_tracks_dedupe(
                     current('tracks_dedupe', EVENTS_TRACKS_DEDUPE_DEFAULT)),
+                'car_pick_mode': _sanitize_car_pick_mode(
+                    current('car_pick_mode', EVENTS_CAR_PICK_MODE_DEFAULT)),
                 'language': _sanitize_language(current('language')),
             }
             if repair_mode == 'checkpoint':
@@ -2411,6 +2429,7 @@ def api_events_pool():
             _dep.send_events_cmd(f"SET_COLLISION_BOTH|{'1' if cfg['collision_both'] else '0'}")
             _dep.send_events_cmd(f"SET_RESET_LIMIT|{cfg['reset_limit']}")
             _dep.send_events_cmd(f"SET_COUNTDOWN|{cfg['countdown_sec']}")
+            _dep.send_events_cmd(f"SET_CAR_PICK_MODE|{cfg['car_pick_mode']}")
             _dep.send_events_cmd(f"SET_FINISH_TIMEOUT|{cfg['finish_timeout_sec']}")
             _dep.send_events_cmd(f"SET_POWERUP_MODE|{cfg['powerup_mode']}")
             _dep.send_events_cmd(f"SET_REPAIR_MODE|{cfg['repair_mode']}")
@@ -2609,6 +2628,7 @@ def apply_race_preset_config(config):
             'countdown_sec', 'ready_check_enabled', 'language',
             'winter_tires_mode', 'winter_maps',
             'tracks_mode', 'tracks_max', 'tracks_dedupe',
+            'car_pick_mode',
         }
         current.update({key: value for key, value in config.items()
                         if key not in blocked})

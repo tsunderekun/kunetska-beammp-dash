@@ -814,6 +814,7 @@ class ApplyPreservesPoolSelectionTests(unittest.TestCase):
                 'tracks_mode': 'generate',
                 'tracks_max': 50,
                 'tracks_dedupe': True,
+                'car_pick_mode': 'player',
             }, handle)
         derby = race_configs.BUILTIN_BY_ID['builtin:derby']['config']
         self.assertNotIn('ready_check_enabled', derby)
@@ -821,12 +822,14 @@ class ApplyPreservesPoolSelectionTests(unittest.TestCase):
         self.assertNotIn('language', derby)
         self.assertNotIn('winter_tires_mode', derby)
         self.assertNotIn('tracks_mode', derby)
+        self.assertNotIn('car_pick_mode', derby)
         with_globals = copy.deepcopy(derby)
         with_globals.update({
             'ready_check_enabled': False, 'countdown_sec': 5,
             'language': 'en', 'winter_tires_mode': 'off',
             'winter_maps': [], 'tracks_mode': 'library',
             'tracks_max': 10, 'tracks_dedupe': True,
+            'car_pick_mode': 'random',
         })
         result, status = self.dashboard.apply_race_preset_config(with_globals)
         self.assertEqual(200, status, result)
@@ -839,17 +842,22 @@ class ApplyPreservesPoolSelectionTests(unittest.TestCase):
         self.assertEqual('generate', saved['tracks_mode'])
         self.assertEqual(50, saved['tracks_max'])
         self.assertIs(True, saved['tracks_dedupe'])
+        self.assertEqual('player', saved['car_pick_mode'])
         self.assertNotIn('language', saved)
         with open(self.settings, encoding='utf-8') as handle:
             settings_text = handle.read()
         self.assertIn('language=ru\n', settings_text)
         self.assertIn('ready_check_enabled=1\n', settings_text)
         self.assertIn('countdown_sec=25\n', settings_text)
+        self.assertIn('car_pick_mode=player\n', settings_text)
         self.assertEqual('ru', result['config']['language'])
         self.assertIs(True, result['config']['ready_check_enabled'])
         self.assertEqual(25, result['config']['countdown_sec'])
+        self.assertEqual('player', result['config']['car_pick_mode'])
         self.assertIn('SET_READY_CHECK|1', self.commands)
         self.assertIn('SET_COUNTDOWN|25', self.commands)
+        self.assertIn('SET_CAR_PICK_MODE|player', self.commands)
+        self.assertNotIn('SET_CAR_PICK_MODE|random', self.commands)
         self.assertNotIn('SET_LANGUAGE|en', self.commands)
 
 

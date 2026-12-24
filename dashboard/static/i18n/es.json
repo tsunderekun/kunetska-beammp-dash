@@ -1503,5 +1503,9 @@
   "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "Las casillas de vehículos son una elección global: aplicar una configuración de carrera no las restablece y solo aplica sus filtros.",
   "Обкатка": "Nueva",
   "{percent}% · {count} голосов": "{percent}% · {count} votos",
-  "Оценок пока нет": "Sin valoraciones"
+  "Оценок пока нет": "Sin valoraciones",
+  "Выбор машины": "Elección de vehículo",
+  "Случайно из пула": "Aleatorio del pool",
+  "Выбор игроком": "Elección del jugador",
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Los filtros activos de clase, potencia, caja de cambios y filtro de cascajos limitan la lista de vehículos. Ajuste global: las configuraciones no lo cambian."
 }

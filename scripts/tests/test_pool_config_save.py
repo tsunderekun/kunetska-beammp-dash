@@ -158,6 +158,77 @@ class EventsPoolSaveTests(unittest.TestCase):
         self.assertEqual(25, config['tracks_max'])
         self.assertIs(True, config['tracks_dedupe'])
 
+    def test_car_pick_mode_defaults_sanitize_and_settings(self):
+        self.assertEqual('random', dashboard.EVENTS_CAR_PICK_MODE_DEFAULT)
+        self.assertEqual(('random', 'player'), dashboard.EVENTS_CAR_PICK_MODES)
+        cfg, _vehicles = dashboard._build_events_pool_config([])
+        self.assertEqual('random', cfg['car_pick_mode'])
+        for raw, expected in (
+                (None, 'random'), ('', 'random'), ('bogus', 'random'),
+                (1, 'random'), (True, 'random'), ('PLAYER', 'player'),
+                (' player ', 'player'), ('random', 'random')):
+            with self.subTest(raw=raw):
+                self.assertEqual(expected, dashboard._sanitize_car_pick_mode(raw))
+
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump({'car_pick_mode': 'player'}, handle)
+        cfg, _vehicles = dashboard._build_events_pool_config([])
+        self.assertEqual('player', cfg['car_pick_mode'])
+        persisted = dashboard._persistable_events_pool_config(cfg)
+        self.assertEqual('player', persisted['car_pick_mode'])
+
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump({'car_pick_mode': 'nope'}, handle)
+        cfg, _vehicles = dashboard._build_events_pool_config([])
+        self.assertEqual('random', cfg['car_pick_mode'])
+
+        dashboard.write_events_settings_file(
+            {'language': 'en', 'car_pick_mode': 'player'})
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('car_pick_mode=player', handle.read().splitlines())
+        dashboard.write_events_settings_file({'language': 'en'})
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('car_pick_mode=random', handle.read().splitlines())
+
+    def test_car_pick_mode_post_persists_files_and_queues_command(self):
+        response = self.client.post('/api/events/pool', json=self.body(
+            car_pick_mode='player'))
+        self.assertEqual(200, response.status_code, response.get_json())
+        config = response.get_json()['config']
+        self.assertEqual('player', config['car_pick_mode'])
+        self.assertIn('SET_CAR_PICK_MODE|player', self.commands)
+        with open(self.pool, encoding='utf-8') as handle:
+            self.assertEqual('player', json.load(handle)['car_pick_mode'])
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('car_pick_mode=player', handle.read().splitlines())
+        self.assertEqual('player',
+                         self.client.get('/api/events/pool').get_json()['car_pick_mode'])
+
+        # Invalid values are sanitised to random, never stored as-is.
+        self.commands.clear()
+        response = self.client.post('/api/events/pool', json=self.body(
+            car_pick_mode='weird'))
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual('random', response.get_json()['config']['car_pick_mode'])
+        self.assertIn('SET_CAR_PICK_MODE|random', self.commands)
+        with open(self.pool, encoding='utf-8') as handle:
+            self.assertEqual('random', json.load(handle)['car_pick_mode'])
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('car_pick_mode=random', handle.read().splitlines())
+
+        # Partial POST without the key keeps the saved mode.
+        self.commands.clear()
+        response = self.client.post('/api/events/pool', json=self.body(
+            car_pick_mode='player'))
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.commands.clear()
+        response = self.client.post('/api/events/pool', json={'language': 'en'})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual('player', response.get_json()['config']['car_pick_mode'])
+        self.assertIn('SET_CAR_PICK_MODE|player', self.commands)
+        self.assertEqual('player',
+                         self.client.get('/api/events/pool').get_json()['car_pick_mode'])
+
     def test_stale_revision_is_rejected(self):
         first = self.client.post('/api/events/pool', json=self.body(
             powerup_mode='arcade'))

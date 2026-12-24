@@ -39,7 +39,7 @@
       'cut_mode', 'cut_penalty_sec', 'cut_limit', 'drag_mode', 'drag_penalty_sec',
       'drag_limit', 'ring_laps', 'countdown_sec', 'finish_timeout_sec', 'finish_radius',
       'language', 'winter_tires_mode', 'winter_maps', 'tracks_mode', 'tracks_max',
-      'tracks_dedupe'
+      'tracks_dedupe', 'car_pick_mode'
     ];
 
     function eventsConfigSignature(cfg) {
@@ -413,6 +413,12 @@
       }
       if (d.tracks_max !== undefined) {
         setFairnessInt('ev-tracks-max', d.tracks_max, ['10', '25', '50', '75', '100'], 25, [10, 100], '');
+      }
+      // Car choice is global too: a partial config without the field must not
+      // reset the selector, and unknown values fall back to random.
+      if (d.car_pick_mode !== undefined && d.car_pick_mode !== null) {
+        const carPickEl = document.getElementById('ev-car-pick-mode');
+        if (carPickEl) carPickEl.value = d.car_pick_mode === 'player' ? 'player' : 'random';
       }
       setFairnessMode('ev-cut-mode', d.cut_mode);
       setFairnessInt('ev-cut-penalty', d.cut_penalty_sec, ['5', '10', '15', '20'], 10, [5, 60], 'сек');
@@ -1315,6 +1321,8 @@
         const tracksMaxRaw = parseInt((document.getElementById('ev-tracks-max') || {}).value, 10);
         const tracks_max = Number.isFinite(tracksMaxRaw) ? Math.max(10, Math.min(100, tracksMaxRaw)) : 25;
         const tracks_dedupe = true;
+        const carPickEl = document.getElementById('ev-car-pick-mode');
+        const car_pick_mode = (carPickEl && carPickEl.value === 'player') ? 'player' : 'random';
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();
@@ -1339,7 +1347,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, free_mech_repair, auto_dnf_delay, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, ring_laps, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, tracks_mode, tracks_max, tracks_dedupe, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, free_mech_repair, auto_dnf_delay, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, ring_laps, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, tracks_mode, tracks_max, tracks_dedupe, car_pick_mode, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
         });
         if (d.revision !== undefined) evPoolData.revision = d.revision;
         evPoolData.pool_stats = d.pool_stats;

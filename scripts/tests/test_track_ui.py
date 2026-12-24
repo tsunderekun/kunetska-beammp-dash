@@ -137,7 +137,7 @@ class TrackUiMarkupTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.html)
         # Pool payload carries the track settings; dedupe is forced on.
-        self.assertIn('tracks_mode, tracks_max, tracks_dedupe, allow_empty',
+        self.assertIn('tracks_mode, tracks_max, tracks_dedupe, car_pick_mode, allow_empty',
                       self.html)
         self.assertIn('const tracks_dedupe = true;', self.html)
         self.assertNotIn('ev-tracks-dedupe', self.html)
