@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.6.1-3B82F6)](docs/en/releases/v1.6.1.md)
+[![Version](https://img.shields.io/badge/version-v1.6.2-3B82F6)](docs/en/releases/v1.6.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.6.1`: a separate "Race settings" tab for global options (countdown, ready-check, mod language, winter tyres, track library), an independent car pool that configs filter but never reset, pre-countdown route validation with library fallback for all race formats, swept checkpoint detection, heat_final `race_amend` rescoring, the dashboard/HUD design polish, more LuaJIT headroom and the nightly game smoke runner. What changed and how to update: [docs/en/releases/v1.6.1.md](docs/en/releases/v1.6.1.md).
+The current version is `v1.6.2`: final LuaJIT headroom (`main.lua` 79 locals / 21 upvalues, client 82 / 21), picker tokens `seq=N`, 12-second temporary ghosting, 35 m pre-start for drag and duel, recovery after `ke_finish_rejected`, reliable rally and ring pickers with transactional track/finish rollback, `heat_final` cache and duel standings fixes, and a shared drag/duel route picker. What changed and how to update: [docs/en/releases/v1.6.2.md](docs/en/releases/v1.6.2.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -23,7 +23,7 @@ English documentation is canonical. The Russian docs are the original source; ot
 ## What is inside
 
 - Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, telemetry, statistics and Prometheus `/metrics`. A separate "Race settings" tab holds global race options that never go into race configs (countdown, ready-check, mod language, winter tyres, track library). Ten themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern and BeamNG Legacy), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
-- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, unified race configs (rules and pool characteristics), calendar snapshots, config-based race proposals, pre-countdown route validation with library fallback, swept checkpoint detection, global start countdown and ready-check, temporary 5-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync.
+- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, unified race configs (rules and pool characteristics), calendar snapshots, config-based race proposals, pre-countdown route validation with library fallback, swept checkpoint detection, global start countdown and ready-check, temporary 12-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync.
 - Client mod: HUD leaderboard with a two-line race header and compact mode, isolated ring/elapsed timers, ready-check and vote progress, ability/boost timers, filterable result and track pickers, `/ke` settings groups, HUD opacity/scale and ability-bar position, race music, boost charges, race voting, duels, sounds and markers.
 
 The race music library is an optional panel module (`dashboard/audio_module.py` and `dashboard/static/js/audio.js`). It is enabled by default; set `KUNETSKA_AUDIO=0` or omit `audio_module.py` and the rest of the panel keeps working with `/api/audio/*` returning 404.
@@ -60,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
 | [Release v1.6.0](docs/en/releases/v1.6.0.md) | Unified race configs and config-based proposals |
 | [Release v1.5.8](docs/en/releases/v1.5.8.md) | Dynasty FPS and event track loudness |

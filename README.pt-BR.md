@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versão](https://img.shields.io/badge/version-v1.6.1-3B82F6)](docs/en/releases/v1.6.1.md)
+[![Versão](https://img.shields.io/badge/version-v1.6.2-3B82F6)](docs/en/releases/v1.6.2.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.6.1` — configurações de corrida unificadas (integradas e do usuário com regras e características do pool), snapshots de configuração no calendário e propostas de corrida com seleção de configuração no HUD. Mudanças e atualização: [docs/en/releases/v1.6.0.md](docs/en/releases/v1.6.1.md).
+Versão atual: `v1.6.2` — mais folga de LuaJIT (`main.lua` 79 locals / 21 upvalues, cliente 82 / 21), token de pickers `seq=N`, ghosting temporário de 12 s, 35 m antes da largada para drag e duelo, recuperação após `ke_finish_rejected`, pickers confiáveis de rally e circuito com rollback transacional de traçado e chegada, correções do cache de `heat_final` e da tabela de duelos, e busca compartilhada de rota drag/duelo. Mudanças e atualização: [docs/en/releases/v1.6.2.md](docs/en/releases/v1.6.2.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -47,6 +47,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
+| [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
 | [Release v1.6.0](docs/en/releases/v1.6.0.md) | Configurações de corrida unificadas e propostas por configuração |
 | [Release v1.5.8](docs/en/releases/v1.5.8.md) | FPS de Dynasty e volume das faixas de evento |
