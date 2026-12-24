@@ -1,22 +1,15 @@
 #!/usr/bin/env python3
 """End-to-end game smoke test for KunetskaEvents (Windows BeamNG + remote test server).
 
-The driver runs a single `sprint` race on an isolated BeamMP test server and
-checks the whole chain: server race start, countdown/GO, client `ke_cp`
-evidence for every checkpoint, and `ke_arrived` finish -> `race_finish` /
-`race_end` events.  It never touches the production server or the shipped
-client zip.
+The driver launches BeamMP Launcher and BeamNG.drive itself, joins the isolated
+BeamMP test server through `MPCoreNetwork.connectToServer`, drives the client
+over `-luastdin` (no window focus, clicks or clipboard), runs one `sprint` race
+and checks every checkpoint plus the finish on the server.
 
-The client is controlled through the in-game GE Lua console (``~``) because
-the built-in BeamNG MCP HTTP server in 0.41.0 hangs on ``/mcp`` requests.
-Lua writes a tiny acknowledgement file into the BeamNG user folder; the test
-server is driven over SSH (``cmd.txt``, ``state.json``, ``events.ndjson``).
-
-Requirements:
-  * Windows machine with BeamNG.drive + BeamMP Launcher installed.
-  * SSH access to a disposable BeamMP test server directory.
-  * The game connected to that test server (the script prints the address and
-    waits for the player if ``--wait-player`` > 0).
+Desktop app lifecycle goes through `agent-desktop`
+(https://github.com/vercel-labs/agent-desktop, `npm install -g agent-desktop`)
+and the test server through SSH.  It never touches the production server or
+the shipped client zip.
 
 Before the race the fixture disables cut penalties and allows repair: the
 smoke deliberately teleports between checkpoints, so route-jump detection is
@@ -26,11 +19,12 @@ from __future__ import annotations
 
 import argparse
 import base64
-import ctypes
 import json
 import os
 import re
 import shlex
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -46,8 +40,8 @@ SERVER_NAME = "Kunetska Smoke Test"
 ACK_FILE = "ke_smoke_ack.txt"
 AUTH_KEY_ENV = "KUNETSKA_SMOKE_AUTH_KEY"
 CLIENT_ZIP_TARGETS = ("scripts", "lua", "art", "ui", "settings")
-SERVER_MOD_DIR = "Resources/Server/KunetskaEvents"
 ACTIVE_RACE_PHASES = {"ready", "countdown", "racing", "intermission"}
+LAUNCHER_PORT = 4444
 
 # Teleport fixture: one fast stock car, no powerups, cut checks off and repair
 # allowed so scripted teleports cannot disqualify the run.
@@ -149,21 +143,54 @@ def build_client_zip(output: Path) -> Path:
     return output
 
 
-def read_beamng_user_folder() -> Path | None:
+def read_beamng_ini() -> dict:
+    """Read userFolder/installPath from BeamNG.drive.ini (usually LOCALAPPDATA)."""
     local = os.environ.get("LOCALAPPDATA", "")
     if not local:
-        return None
+        return {}
     ini = Path(local) / "BeamNG" / "BeamNG.drive.ini"
     if not ini.is_file():
-        return None
+        return {}
     try:
         text = ini.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
-    match = re.search(r"(?m)^\s*userFolder\s*=\s*(.+?)\s*$", text)
-    if not match:
-        return None
-    return Path(match.group(1).strip().strip('"'))
+        return {}
+    out = {}
+    for key in ("userFolder", "installPath"):
+        match = re.search(rf"(?m)^\s*{key}\s*=\s*(.+?)\s*$", text)
+        if match:
+            out[key] = match.group(1).strip().strip('"')
+    return out
+
+
+def read_beamng_user_folder() -> Path | None:
+    value = read_beamng_ini().get("userFolder")
+    return Path(value) if value else None
+
+
+def find_game_exe() -> Path | None:
+    install = read_beamng_ini().get("installPath")
+    if install:
+        candidate = Path(install) / "Bin64" / "BeamNG.drive.x64.exe"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def find_launcher_exe() -> Path | None:
+    env = os.environ.get("BEAMMP_LAUNCHER")
+    candidates = [Path(env)] if env else []
+    candidates += [
+        Path(r"D:\BeamMP-Launcher\BeamMP-Launcher.exe"),
+        Path(r"C:\BeamMP-Launcher\BeamMP-Launcher.exe"),
+    ]
+    if os.environ.get("LOCALAPPDATA"):
+        candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" /
+                          "BeamMP-Launcher" / "BeamMP-Launcher.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def resolve_user_current(folder: Path) -> Path:
@@ -408,221 +435,13 @@ class SshServer:
         self.start()
         self.wait_plugin_ready()
 
-    def wait_for_player(self, timeout: float = 120.0, hint: str = "",
-                        clock=time.monotonic, sleep=time.sleep) -> None:
-        printed = False
-        deadline = clock() + timeout
-        while True:
-            players = self.players().get("players") or []
-            if players:
-                return
-            if not printed and hint:
-                print(hint, flush=True)
-                printed = True
-            if timeout <= 0 or clock() >= deadline:
-                raise SmokeError(
-                    "no BeamNG/BeamMP player connected to the test server"
-                    + (f" ({hint})" if hint else "")
-                )
-            sleep(0.5)
 
-
-class GameConsole:
-    """Drive the in-game GE Lua console on Windows via clipboard + key events."""
-
-    def __init__(self, user_current: Path, ack_file: str = ACK_FILE):
-        if os.name != "nt":
-            raise SmokeError("the in-game console driver requires Windows")
-        self.user_current = Path(user_current)
-        self.ack_path = self.user_current / ack_file
-        self.console_open = False
-        self._user32 = ctypes.windll.user32
-        self._kernel32 = ctypes.windll.kernel32
-        self._configure_ctypes()
-
-    def _configure_ctypes(self):
-        from ctypes import wintypes
-        self._EnumWindowsProc = ctypes.WINFUNCTYPE(
-            ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
-        self._user32.EnumWindows.argtypes = [self._EnumWindowsProc, wintypes.LPARAM]
-        self._user32.IsWindowVisible.argtypes = [wintypes.HWND]
-        self._user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        self._user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        self._user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(self._Rect)]
-        self._user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-        self._user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-        self._user32.GetForegroundWindow.restype = wintypes.HWND
-        self._user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        self._user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-        self._user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-        self._user32.BringWindowToTop.argtypes = [wintypes.HWND]
-        self._user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_void_p]
-        self._kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-        self._user32.OpenClipboard.argtypes = [wintypes.HWND]
-        self._user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-        self._user32.SetClipboardData.restype = wintypes.HANDLE
-        self._kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-        self._kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
-        self._kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-        self._kernel32.GlobalLock.restype = ctypes.c_void_p
-        self._kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-
-    class _Rect(ctypes.Structure):
-        _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
-                    ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
-
-    def find_window(self):
-        windows = []
-
-        def callback(hwnd, _lparam):
-            if not self._user32.IsWindowVisible(hwnd):
-                return True
-            cls = ctypes.create_unicode_buffer(128)
-            title = ctypes.create_unicode_buffer(256)
-            self._user32.GetClassNameW(hwnd, cls, 128)
-            self._user32.GetWindowTextW(hwnd, title, 256)
-            if cls.value == "GameEngineMainWindow" and "BeamNG.drive" in title.value:
-                rect = self._Rect()
-                self._user32.GetWindowRect(hwnd, ctypes.byref(rect))
-                area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
-                windows.append((area, hwnd))
+def _tcp_open(host: str, port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
             return True
-
-        self._user32.EnumWindows(self._EnumWindowsProc(callback), 0)
-        if not windows:
-            raise SmokeError("BeamNG window not found; start BeamNG and connect to the test server")
-        windows.sort(reverse=True)
-        return windows[0][1]
-
-    def _key(self, vk: int, up: bool = False):
-        self._user32.keybd_event(vk, 0, 2 if up else 0, ctypes.c_void_p(0))
-        time.sleep(0.04)
-
-    def _tap(self, vk: int):
-        self._key(vk)
-        self._key(vk, up=True)
-
-    def _foreground(self):
-        return self._user32.GetForegroundWindow()
-
-    def _focus(self, hwnd) -> None:
-        """Bring the game window to foreground and refuse to type into anything else."""
-        for _ in range(4):
-            if self._foreground() == hwnd:
-                return
-            self._key(0x12)  # ALT unlocks SetForegroundWindow restrictions
-            self._user32.ShowWindow(hwnd, 9)
-            self._user32.SetForegroundWindow(hwnd)
-            self._key(0x12, up=True)
-            time.sleep(0.15)
-            if self._foreground() == hwnd:
-                return
-            # Focus stealing is sometimes blocked across threads; attach to the
-            # current foreground thread and try once more.
-            fg = self._foreground()
-            fg_pid = ctypes.c_ulong(0)
-            fg_thread = self._user32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
-            cur_thread = self._kernel32.GetCurrentThreadId()
-            self._user32.AttachThreadInput(cur_thread, fg_thread, True)
-            try:
-                self._user32.BringWindowToTop(hwnd)
-                self._user32.SetForegroundWindow(hwnd)
-            finally:
-                self._user32.AttachThreadInput(cur_thread, fg_thread, False)
-            time.sleep(0.15)
-            if self._foreground() == hwnd:
-                return
-        raise SmokeError("could not focus the BeamNG window (another window has focus)")
-
-    def _set_clipboard(self, text: str) -> None:
-        data = (text + "\0").encode("utf-16-le")
-        self._user32.OpenClipboard(None)
-        try:
-            self._user32.EmptyClipboard()
-            handle = self._kernel32.GlobalAlloc(0x0002, len(data))
-            ptr = self._kernel32.GlobalLock(handle)
-            ctypes.memmove(ptr, data, len(data))
-            self._kernel32.GlobalUnlock(handle)
-            self._user32.SetClipboardData(13, handle)  # CF_UNICODETEXT
-        finally:
-            self._user32.CloseClipboard()
-
-    def _paste_enter(self) -> None:
-        self._key(0x11)
-        self._key(0x56)
-        self._key(0x56, up=True)
-        self._key(0x11, up=True)
-        time.sleep(0.12)
-        self._tap(0x0D)
-        time.sleep(0.08)
-
-    def _toggle_console(self):
-        hwnd = self.find_window()
-        self._focus(hwnd)
-        self._tap(0xC0)  # tilde
-        time.sleep(0.35)
-
-    def _clear_ack(self):
-        try:
-            self.ack_path.unlink()
-        except FileNotFoundError:
-            pass
-
-    def lua(self, code: str, timeout: float = 2.0) -> str:
-        """Execute one single-line Lua chunk and return its result string."""
-        if "\n" in code:
-            raise SmokeError("Lua console chunk must be single-line")
-        self._clear_ack()
-        wrapped = (
-            "local ok,res=pcall(function() " + code + " end); "
-            f"local f=io.open('{ACK_FILE}','w'); "
-            "if f then f:write(ok and ('OK '..tostring(res)) or ('ERR '..tostring(res))); f:close() end"
-        )
-        hwnd = self.find_window()
-        self._focus(hwnd)
-        self._set_clipboard(wrapped)
-        if self._foreground() != hwnd:
-            raise SmokeError("BeamNG lost focus before Lua paste; aborting to avoid typing elsewhere")
-        self._paste_enter()
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self.ack_path.is_file():
-                text = self.ack_path.read_text(encoding="utf-8", errors="replace")
-                if text.startswith("OK "):
-                    return text[3:]
-                if text.startswith("ERR "):
-                    raise SmokeError("client Lua error: " + text[4:])
-            time.sleep(0.03)
-        raise SmokeError("Lua console did not acknowledge; is the BEAMNG console usable?")
-
-    def ensure_ready(self) -> None:
-        """Use an already-open console first, otherwise toggle it open."""
-        # Probe without toggling: if the console is already open, pressing
-        # tilde would close it (and the pause menu may swallow the next key).
-        try:
-            if self.lua("return 'ready'", timeout=0.45) == "ready":
-                self.console_open = True
-                return
-        except SmokeError:
-            pass
-        for _ in range(2):
-            self._toggle_console()
-            try:
-                if self.lua("return 'ready'", timeout=1.2) == "ready":
-                    self.console_open = True
-                    return
-            except SmokeError:
-                continue
-        raise SmokeError("could not open/use the BeamNG GE Lua console (tilde)")
-
-    def close(self) -> None:
-        if not self.console_open:
-            return
-        try:
-            self._toggle_console()
-        except Exception:
-            pass
-        self.console_open = False
+    except OSError:
+        return False
 
 
 def wait_for(description: str, predicate, timeout: float = 30.0,
@@ -641,6 +460,351 @@ def wait_for(description: str, predicate, timeout: float = 30.0,
                 raise SmokeError(f"timeout waiting for {description}: {last_error}")
             raise SmokeError(f"timeout waiting for {description}")
         sleep(poll)
+
+
+def resolve_agent_desktop(binary: str = "agent-desktop") -> str:
+    """Resolve the npm shim to the bundled native executable when possible."""
+    candidate = Path(binary)
+    if candidate.is_file() and candidate.suffix.lower() == ".exe":
+        return str(candidate)
+    found = shutil.which(binary)
+    paths = [Path(found)] if found else []
+    if not found and os.environ.get("APPDATA"):
+        paths.append(Path(os.environ["APPDATA"]) / "npm" / "agent-desktop.cmd")
+    for path in paths:
+        if path.suffix.lower() in (".cmd", ".bat", ".ps1"):
+            bin_dir = path.parent / "node_modules" / "agent-desktop" / "bin"
+            import platform
+            arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+            native = bin_dir / f"agent-desktop-win32-{arch}.exe"
+            if native.is_file():
+                return str(native)
+        elif path.is_file():
+            return str(path)
+    if found:
+        return found
+    raise SmokeError("agent-desktop is not installed; run `npm install -g agent-desktop`")
+
+
+class AgentDesktop:
+    """Thin wrapper around the `agent-desktop` CLI (UI Automation, headless)."""
+
+    def __init__(self, binary: str = "agent-desktop"):
+        self.binary = resolve_agent_desktop(binary)
+        self._run(["version"], timeout=10)
+
+    def _run(self, args: list[str], timeout: float = 20.0) -> dict:
+        # Agent-desktop may spawn a child that inherits stdout/stderr; use
+        # independent temp files instead of pipes or TemporaryDirectory so
+        # neither subprocess.run nor cleanup waits on that child's handles.
+        fd_out, out_name = tempfile.mkstemp(prefix="ad_out_", suffix=".json")
+        fd_err, err_name = tempfile.mkstemp(prefix="ad_err_", suffix=".txt")
+        os.close(fd_out)
+        os.close(fd_err)
+        out_path = Path(out_name)
+        err_path = Path(err_name)
+        try:
+            with open(out_path, "wb") as out, open(err_path, "wb") as err:
+                try:
+                    subprocess.run(
+                        [self.binary] + list(args),
+                        stdout=out, stderr=err, timeout=timeout,
+                    )
+                except FileNotFoundError as exc:
+                    raise SmokeError(
+                        "agent-desktop is not installed; run "
+                        "`npm install -g agent-desktop`"
+                    ) from exc
+                except subprocess.TimeoutExpired as exc:
+                    raise SmokeError(f"agent-desktop {' '.join(args)} timed out") from exc
+            text = out_path.read_text(encoding="utf-8", errors="replace").strip()
+            err_text = err_path.read_text(encoding="utf-8", errors="replace").strip()
+        finally:
+            for path in (out_path, err_path):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        lines = [line for line in text.splitlines() if line.strip()]
+        if not lines:
+            raise SmokeError(f"agent-desktop {' '.join(args)} returned no output: {err_text}")
+        try:
+            value = json.loads(lines[-1])
+        except ValueError as exc:
+            raise SmokeError(
+                f"agent-desktop {' '.join(args)} returned invalid JSON: {text[:300]}"
+            ) from exc
+        if not value.get("ok"):
+            raise SmokeError(
+                f"agent-desktop {' '.join(args)} failed: {json.dumps(value, ensure_ascii=False)}"
+            )
+        return value
+
+    def status(self) -> dict:
+        value = self._run(["status"])
+        permissions = (value.get("data") or {}).get("permissions") or {}
+        accessibility = permissions.get("accessibility") or {}
+        if accessibility.get("state") != "granted":
+            raise SmokeError("agent-desktop has no Windows UI Automation access")
+        return value
+
+    def close_beamng_windows(self) -> None:
+        """Close leftover game windows before starting our own instance."""
+        value = self._run(["list-windows"])
+        windows = value.get("data") or []
+        for window in windows:
+            app_name = str(window.get("app_name") or "")
+            title = str(window.get("title") or "")
+            if "beamng" in app_name.lower() or "BeamNG.drive" in title:
+                subprocess.run(
+                    [self.binary, "close-app", "--window-id", str(window["id"]), "--force"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                )
+
+    def launch(self, app_path: Path, args: list[str], cwd: Path | None = None,
+               timeout_ms: int = 5000) -> dict:
+        cmd = ["launch", str(app_path), "--timeout", str(int(timeout_ms)), "--no-attach"]
+        if cwd:
+            cmd += ["--cwd", str(cwd)]
+        for arg in args:
+            cmd.append("--arg=" + str(arg))
+        try:
+            return self._run(cmd, timeout=max(10.0, timeout_ms / 1000.0 + 10.0))
+        except SmokeError as exc:
+            # A windowless launcher reports delivered_unverified (ok=true with
+            # no window); a true error means the process did not start.
+            raise SmokeError(str(exc)) from exc
+
+
+class GameProcess:
+    """BeamNG.drive launched directly with -luastdin; no focus/keyboard needed."""
+
+    def __init__(self, exe: Path, user_path: Path, launcher=None,
+                 extra_args: list[str] | None = None):
+        self.exe = Path(exe)
+        self.user_path = Path(user_path)
+        self.current = resolve_user_current(self.user_path)
+        self.ack_path = self.current / ACK_FILE
+        self.log_path = self.current / "beamng.log"
+        self.launcher = launcher
+        self.extra_args = list(extra_args or [])
+        self.process = None
+        self._stdout = None
+        self._stdout_path = None
+
+    def launch(self) -> None:
+        if not self.exe.is_file():
+            raise SmokeError(f"BeamNG executable not found: {self.exe}")
+        args = [
+            str(self.exe),
+            "-userpath", str(self.user_path),
+            "-gfx", "d3d12",
+            "-gfxfallback",
+            "-luastdin",
+            "-flushLogErrors",
+            "-nosfx",
+            "-batch",
+            "-noninteractive",
+        ] + self.extra_args
+        fd, self._stdout_path = tempfile.mkstemp(prefix="ke_game_smoke_", suffix=".log")
+        os.close(fd)
+        self._stdout = open(self._stdout_path, "wb")
+        self.process = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=self._stdout,
+            stderr=subprocess.STDOUT, cwd=str(self.exe.parent),
+        )
+
+    def running(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+    def _send_line(self, code: str) -> None:
+        if not self.running() or self.process.stdin is None:
+            raise SmokeError("BeamNG process is not running")
+        if "\n" in code:
+            raise SmokeError("Lua stdin command must be single-line")
+        try:
+            self.process.stdin.write((code + "\n").encode("utf-8"))
+            self.process.stdin.flush()
+        except OSError as exc:
+            raise SmokeError("BeamNG stdin closed (game exited)") from exc
+
+    def lua(self, code: str, timeout: float = 3.0) -> str:
+        """Run one GE Lua chunk over -luastdin and return its result string."""
+        if "\n" in code:
+            raise SmokeError("Lua chunk must be single-line")
+        try:
+            self.ack_path.unlink()
+        except FileNotFoundError:
+            pass
+        wrapped = (
+            "local ok,res=pcall(function() " + code + " end); "
+            f"local f=io.open('{ACK_FILE}','w'); "
+            "if f then f:write(ok and ('OK '..tostring(res)) or ('ERR '..tostring(res))); f:close() end"
+        )
+        self._send_line(wrapped)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.running():
+                raise SmokeError(
+                    "BeamNG exited during smoke; see " + str(self._stdout_path)
+                )
+            if self.ack_path.is_file():
+                text = self.ack_path.read_text(encoding="utf-8", errors="replace")
+                if text.startswith("OK "):
+                    return text[3:]
+                if text.startswith("ERR "):
+                    raise SmokeError("client Lua error: " + text[4:])
+            time.sleep(0.03)
+        raise SmokeError("BeamNG Lua stdin did not acknowledge command")
+
+    def wait_lua_ready(self, timeout: float = 40.0,
+                       clock=time.monotonic, sleep=time.sleep) -> None:
+        deadline = clock() + timeout
+        last_error = None
+        while clock() < deadline:
+            if not self.running():
+                raise SmokeError(
+                    "BeamNG exited before Lua became ready; see " +
+                    str(self._stdout_path)
+                )
+            try:
+                if self.lua("return 'ready'", timeout=0.8) == "ready":
+                    return
+            except SmokeError as exc:
+                last_error = exc
+            sleep(0.4)
+        raise SmokeError("BeamNG -luastdin did not become ready: " + str(last_error))
+
+    def read_client_log(self) -> str:
+        try:
+            return self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    def connect(self, host: str, port: int, server_name: str,
+                clock=time.monotonic, sleep=time.sleep) -> None:
+        """Use BeamMP direct connect through the launcher proxy."""
+        if self.launcher is not None:
+            self.launcher.wait_ready()
+        # Wait for the BeamMP Mod to finish its launcher handshake/login.
+        wait_for(
+            "BeamMP launcher login",
+            lambda: "MPCoreNetwork.loginReceived" in self.read_client_log()
+            and "Login successful" in self.read_client_log(),
+            timeout=30.0, clock=clock, sleep=sleep, poll=0.4,
+        )
+        code = (
+            "local M=extensions.MPCoreNetwork; "
+            "assert(M and M.connectToServer, 'BeamMP MPCoreNetwork is not loaded'); "
+            f"M.connectToServer({json.dumps(host)}, {int(port)}, {json.dumps(server_name)}, true); "
+            "return 'connect_sent'"
+        )
+        if self.lua(code, timeout=5.0) != "connect_sent":
+            raise SmokeError("BeamMP did not accept connectToServer")
+
+    def wait_map_loaded(self, timeout: float = 60.0,
+                        clock=time.monotonic, sleep=time.sleep) -> None:
+        """Wait for the multiplayer map to finish loading (no car until race start)."""
+        def loaded():
+            try:
+                path = self.lua("return (getMissionFilename() or '')", timeout=2.0).strip()
+            except SmokeError:
+                return None
+            return path if path else None
+
+        wait_for("client map load in multiplayer", loaded, timeout=timeout,
+                 clock=clock, sleep=sleep, poll=1.0)
+
+    def ensure_ready(self) -> None:
+        if not self.running():
+            raise SmokeError("BeamNG is not running")
+
+    def close(self) -> None:
+        proc = self.process
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
+        if self._stdout is not None:
+            try:
+                self._stdout.close()
+            except OSError:
+                pass
+        try:
+            self.ack_path.unlink()
+        except FileNotFoundError:
+            pass
+        if self._stdout_path:
+            try:
+                Path(self._stdout_path).unlink()
+            except OSError:
+                pass
+
+
+class LauncherProcess:
+    """BeamMP Launcher started via agent-desktop with --no-launch."""
+
+    def __init__(self, desktop: AgentDesktop, launcher_exe: Path, user_path: Path):
+        self.desktop = desktop
+        self.exe = Path(launcher_exe)
+        self.user_path = Path(user_path)
+        self.started = False
+        self.pid = None
+
+    def wait_ready(self, timeout: float = 15.0) -> None:
+        if not _tcp_open("127.0.0.1", LAUNCHER_PORT):
+            raise SmokeError("BeamMP Launcher is not listening on 127.0.0.1:4444")
+
+    def ensure(self, timeout: float = 20.0) -> None:
+        if _tcp_open("127.0.0.1", LAUNCHER_PORT):
+            self.wait_ready()
+            return
+        if not self.exe.is_file():
+            raise SmokeError(
+                "BeamMP-Launcher.exe not found; pass --launcher-exe or set BEAMMP_LAUNCHER"
+            )
+        result = self.desktop.launch(
+            self.exe,
+            ["--no-launch", "--no-update", "--user-path", str(self.user_path)],
+            cwd=self.exe.parent,
+            timeout_ms=4000,
+        )
+        self.started = True
+        self.pid = (result.get("data") or {}).get("pid")
+        wait_for(
+            "BeamMP Launcher port 4444",
+            lambda: _tcp_open("127.0.0.1", LAUNCHER_PORT),
+            timeout=timeout, poll=0.3,
+        )
+
+    def close(self) -> None:
+        if not self.started:
+            return
+        try:
+            self.desktop._run(["close-app", "BeamMP-Launcher.exe", "--force"], timeout=10)
+        except SmokeError:
+            pass
+        if self.pid:
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(self.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                )
+            except Exception:
+                pass
+        self.started = False
 
 
 def race_events(events: list[dict], kind: str, race_id: str) -> list[dict]:
@@ -790,12 +954,11 @@ def run_smoke(server, game, *, timeout: float = 60.0, cp_delay: float = 0.7,
         observed.append(int(progress))
 
     game.lua(LUA_FINISH_TELEPORT)
-    finish_event = wait_for(
+    wait_for(
         "race_finish event",
         lambda: (race_events(server.events(), "race_finish", race_id) or [None])[-1],
         timeout=finish_timeout, clock=clock, sleep=sleep, poll=poll,
     )
-    del finish_event
     wait_for(
         "race_end event",
         lambda: bool(race_events(server.events(), "race_end", race_id)),
@@ -837,20 +1000,26 @@ def parse_args(argv=None):
                         help=f"test server port (default: {PORT_DEFAULT}; never point this at the live server)")
     parser.add_argument("--map", default=MAP_PATH_DEFAULT,
                         help="stock BeamNG map for the test server")
+    parser.add_argument("--game-host", default=None,
+                        help="host/IP the BeamMP client connects to (default: host part of --ssh)")
     parser.add_argument("--setup-server", action="store_true",
                         help="upload current server/client mods, write ServerConfig and restart the test server")
     parser.add_argument("--auth-key-env", default=AUTH_KEY_ENV,
                         help="environment variable holding the disposable server AuthKey")
-    parser.add_argument("--user-folder", default=None,
-                        help="BeamNG user folder (default: read userFolder from BeamNG.drive.ini)")
-    parser.add_argument("--wait-player", type=float, default=120.0,
-                        help="seconds to wait for a player to connect (0 = fail immediately)")
+    parser.add_argument("--user-path", default=None,
+                        help="BeamNG user folder (default: userFolder from BeamNG.drive.ini)")
+    parser.add_argument("--game-exe", default=None,
+                        help="BeamNG.drive.x64.exe (default: from BeamNG.drive.ini installPath)")
+    parser.add_argument("--launcher-exe", default=None,
+                        help="BeamMP-Launcher.exe (default: BEAMMP_LAUNCHER or common paths)")
     parser.add_argument("--timeout", type=float, default=60.0,
                         help="race start/countdown timeout in seconds")
+    parser.add_argument("--connect-timeout", type=float, default=90.0,
+                        help="seconds to wait for BeamMP map load/spawn after connect")
     parser.add_argument("--cp-delay", type=float, default=0.7,
                         help="wait after teleporting before a checkpoint plane")
-    parser.add_argument("--keep-console", action="store_true",
-                        help="leave the in-game console open after the run")
+    parser.add_argument("--no-desktop-cleanup", action="store_true",
+                        help="do not close leftover BeamNG windows via agent-desktop")
     return parser.parse_args(argv)
 
 
@@ -858,29 +1027,56 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     auth_key = os.environ.get(args.auth_key_env, "").strip() or None
     server = SshServer(args.ssh, args.remote_dir, args.port, args.map)
+    game = None
+    launcher = None
+    desktop = None
     try:
+        desktop = AgentDesktop()
+        desktop.status()
+        if not args.no_desktop_cleanup:
+            desktop.close_beamng_windows()
+
         if args.setup_server:
             server.setup(auth_key)
         server.write_fixture_files()
         server.ensure_running()
-        hint = (
-            f"Connect BeamNG/BeamMP to {SERVER_NAME} at "
-            f"{args.ssh.split('@')[-1]}:{args.port} and wait for the spawn..."
-        )
-        server.wait_for_player(args.wait_player, hint=hint)
 
-        user_folder = Path(args.user_folder) if args.user_folder else read_beamng_user_folder()
-        if not user_folder:
-            raise SmokeError("BeamNG user folder not found; pass --user-folder")
-        current = resolve_user_current(user_folder)
-        game = GameConsole(current)
-        try:
-            report = run_smoke(
-                server, game, timeout=args.timeout, cp_delay=args.cp_delay,
-            )
-        finally:
-            if not args.keep_console:
-                game.close()
+        user_path = Path(args.user_path) if args.user_path else read_beamng_user_folder()
+        if not user_path:
+            raise SmokeError("BeamNG user folder not found; pass --user-path")
+        game_exe = Path(args.game_exe) if args.game_exe else find_game_exe()
+        if not game_exe or not game_exe.is_file():
+            raise SmokeError("BeamNG executable not found; pass --game-exe")
+        launcher_exe = Path(args.launcher_exe) if args.launcher_exe else find_launcher_exe()
+
+        if launcher_exe:
+            launcher = LauncherProcess(desktop, launcher_exe, user_path)
+            launcher.ensure()
+        else:
+            if not _tcp_open("127.0.0.1", LAUNCHER_PORT):
+                raise SmokeError(
+                    "BeamMP-Launcher.exe not found; pass --launcher-exe or set BEAMMP_LAUNCHER"
+                )
+
+        game_host = args.game_host or args.ssh.split("@")[-1]
+        sync_before = server.read_log().count("is now synced!")
+
+        game = GameProcess(game_exe, user_path, launcher=launcher)
+        game.launch()
+        game.wait_lua_ready()
+        game.connect(game_host, args.port, SERVER_NAME)
+
+        wait_for(
+            "server player sync",
+            lambda: server.read_log().count("is now synced!") > sync_before,
+            timeout=args.connect_timeout, poll=0.5,
+        )
+        game.wait_map_loaded(timeout=args.connect_timeout)
+        report = run_smoke(
+            server, game, timeout=args.timeout, cp_delay=args.cp_delay,
+        )
+        print(format_report(report))
+        return 0
     except SmokeError as exc:
         print(f"SMOKE FAILED: {exc}", file=sys.stderr)
         try:
@@ -901,9 +1097,11 @@ def main(argv=None) -> int:
         except Exception:
             pass
         return 1
-
-    print(format_report(report))
-    return 0
+    finally:
+        if game is not None:
+            game.close()
+        if launcher is not None:
+            launcher.close()
 
 
 if __name__ == "__main__":
