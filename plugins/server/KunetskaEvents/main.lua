@@ -139,6 +139,9 @@ KE.const.GHOST_SECONDS = 12
 KE.const.HEAT_FINAL_MIN_PARTICIPANTS = 3
 KE.const.HEAT_FINAL_MAX_FIELD = 8
 KE.const.HEAT_FINAL_INTERMISSION_SEC = 10
+-- Player car picker: global setting car_pick_mode (random|player).
+KE.const.CAR_PICK_SECONDS = 20
+KE.const.CAR_PICK_MAX_CHOICES = 40
 
 local function clampFinishTimeout(value)
     return math.max(KE.const.FINISH_TIMEOUT_MIN, math.min(KE.const.FINISH_TIMEOUT_MAX, tonumber(value) or KE.const.FINISH_TIMEOUT_DEFAULT))
@@ -152,6 +155,11 @@ local state = {
     car_name = "",
     car_config = "__random__",
     car_seed = 0,
+    car_by_pid = {},        -- [pid] = { model=, name=, config=, seed= } (player pick / per-player)
+    car_pick_mode = "random", -- random | player (global setting, not a race config field)
+    car_pick_mode_override = nil, -- SET_CAR_PICK_MODE until settings.txt changes
+    car_pick_mode_file = "?", -- last car_pick_mode value parsed from settings.txt
+    car_pick = nil,         -- active picker: { seq, deadline, asked, chosen, candidates, pending }
     finish = nil,           -- { x = 0, y = 0, z = 0, radius = 15 }
     allow_repair = false,
     countdown_left = 0,
@@ -670,10 +678,24 @@ end
 
 KE.io.logRaceStart = function()
     pcall(function()
-        local participants = {}
+        local participants, pids = {}, {}
         for pid, p in pairs(state.participants) do
-            participants[#participants + 1] = string.format('{"pid":%d,"name":"%s"}',
-                tonumber(pid) or 0, jsonEscape(p.name or ""))
+            pids[#pids + 1] = pid
+            local car = (state.car_by_pid and state.car_by_pid[pid]) or nil
+            local carLabel = (car and (car.name or car.model))
+                or state.car_name or state.car_model or ""
+            participants[#participants + 1] = string.format('{"pid":%d,"name":"%s","car":"%s"}',
+                tonumber(pid) or 0, jsonEscape(p.name or ""), jsonEscape(carLabel))
+        end
+        table.sort(pids, function(a, b)
+            return (tonumber(a) or 0) < (tonumber(b) or 0)
+        end)
+        local globalCar = state.car_name or state.car_model or ""
+        if state.car_pick_mode == "player" and pids[1] ~= nil then
+            local firstCar = state.car_by_pid and state.car_by_pid[pids[1]]
+            if firstCar then
+                globalCar = firstCar.name or firstCar.model or globalCar
+            end
         end
         local stage = state.heat_final and state.heat_final.stage
         local stageField = ""
@@ -683,7 +705,7 @@ KE.io.logRaceStart = function()
         KE.io.logEvent("race_start", string.format(
             '{"race_id":"%s","mode":"%s","format":"%s"%s,"car":"%s","track":"%s","participants":[%s]}',
             jsonEscape(state.race_id or ""), jsonEscape(state.mode or "race"), jsonEscape(state.race_format or "sprint"),
-            stageField, jsonEscape(state.car_name or state.car_model or ""), jsonEscape(KE.raceTrackLabel()),
+            stageField, jsonEscape(globalCar), jsonEscape(KE.raceTrackLabel()),
             table.concat(participants, ",")))
     end)
     state.race_logged_active = true
@@ -866,7 +888,7 @@ KE.writeStateJson = function()
     local payload = string.format(
         '{"phase":"%s","mode":"%s","duel_active":%s,"race_id":"%s","race_format":"%s","ring_laps":%d,"rally_surface":"%s","time":"%s","time_available":%s,"time_module":%s,"time_frozen":%s,"time_day_length":%d,"car_model":"%s","car_name":"%s","car_config":"%s","winter_tires":%s,"allow_repair":%s,"countdown":%d,"elapsed":%d,"finish":%s,"participants":[%s],"finish_order":[%s],' ..
             '"powerup_mode":"%s","checkpoints_enabled":%s,"dnf_broken":%s,"collision_mode":"%s","collision_both":%s,"repair_mode":"%s","free_mech_repair":%s,"auto_dnf_delay":"%s","reset_limit":%d,"finish_radius":%.1f,"proposal":%s,' ..
-            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d}',
+            '"ready_count":%d,"ready_total":%d,"ready_deadline":%d,"ready_required":%d,"car_pick_mode":"%s"}',
         jsonEscape(state.phase),
         jsonEscape(state.mode),
         tostring(state.duel_active == true),
@@ -903,7 +925,8 @@ KE.writeStateJson = function()
         tonumber(state.ready_count) or 0,
         tonumber(state.ready_total) or 0,
         tonumber(state.ready_deadline) or 0,
-        tonumber(state.ready_required) or 0
+        tonumber(state.ready_required) or 0,
+        jsonEscape(state.car_pick_mode or "random")
     )
     f:write(payload)
     f:close()
@@ -949,8 +972,9 @@ local function loadSettings()
         state.powerups_enabled = moduleFlags.powerups
         state.pending_powerup_mode = nil
     end
+    local carPickModeFromFile = nil
     local f = io.open(KE.files.SETTINGS_FILE, "r")
-    if not f then return end
+    if f then
     for line in f:lines() do
         line = line:gsub("\r", "")
         local k, v = line:match("^([^=]+)=(.+)$")
@@ -1039,10 +1063,29 @@ local function loadSettings()
             elseif k == "tracks_dedupe" then
                 -- Deduplication is always on; the key stays for old configs.
                 state.tracks_dedupe = true
+            elseif k == "car_pick_mode" then
+                -- Missing or unknown value falls back to random.
+                carPickModeFromFile = (v == "player") and "player" or "random"
             end
         end
     end
     f:close()
+    end
+    -- settings.txt wins when its car_pick_mode changed; a dashboard command
+    -- (SET_CAR_PICK_MODE) applies immediately for the next launch while the
+    -- file still carries the previous value.
+    local seenPickMode = carPickModeFromFile or ""
+    if seenPickMode ~= (state.car_pick_mode_file or "") then
+        state.car_pick_mode_file = seenPickMode
+        state.car_pick_mode_override = nil
+        state.car_pick_mode = carPickModeFromFile or "random"
+    elseif state.car_pick_mode_override ~= nil then
+        state.car_pick_mode = state.car_pick_mode_override
+    elseif carPickModeFromFile ~= nil then
+        state.car_pick_mode = carPickModeFromFile
+    else
+        state.car_pick_mode = "random"
+    end
     -- A checkpoint repair policy or the ring format needs checkpoints
     -- generated on the client.
     if state.repair_mode == "checkpoint" or state.race_format == "ring"
@@ -1244,6 +1287,160 @@ local function sanitizeRouletteToken(value)
     s = s:gsub("[|;]", " ")
     s = s:gsub("[\r\n\t]", " ")
     return s
+end
+
+-- ================= PLAYER CAR PICKER POOL =================
+-- Unified eligible candidate list for the per-player car picker. Mirrors the
+-- seasonal/winter and rally surface filtering of pickRandomCar, deduplicated by
+-- model, stable order, capped at CAR_PICK_MAX_CHOICES (40).
+KE.carPool = {}
+
+KE.carPool.sanitizeText = function(value, maxChars)
+    local s = tostring(value or "")
+    s = s:gsub("[|~;\r\n\t%c]", " ")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    local limit = tonumber(maxChars) or 64
+    local out, chars, i = {}, 0, 1
+    while i <= #s and chars < limit do
+        local b = s:byte(i)
+        local len = 1
+        if b >= 240 then len = 4
+        elseif b >= 224 then len = 3
+        elseif b >= 192 then len = 2 end
+        if i + len - 1 > #s then len = 1 end
+        out[#out + 1] = s:sub(i, i + len - 1)
+        chars = chars + 1
+        i = i + len
+    end
+    return (table.concat(out):gsub("%s+$", ""))
+end
+
+KE.carPool.entryRallyCfgs = function(entry, surface, winter)
+    local modelLow = tostring(entry.model or ""):lower()
+    local nameLow = tostring(entry.name or ""):lower()
+    local cfgs = seasonConfigCandidates(entry.configs, winter, false)
+    local options, fallback = {}, {}
+    for _, c in ipairs(cfgs) do
+        local cLow = tostring(c):lower()
+        if cLow:find("rally", 1, true) or modelLow:find("rally", 1, true)
+            or nameLow:find("rally", 1, true) then
+            fallback[#fallback + 1] = c
+            local isAsphalt = cLow:find("asphalt", 1, true) ~= nil
+                or cLow:find("_asp", 1, true) ~= nil
+            local isGravel = cLow:find("gravel", 1, true) ~= nil
+                or cLow:find("dirt", 1, true) ~= nil
+            local wrong = (surface == "asphalt" and isGravel)
+                or (surface == "gravel" and isAsphalt)
+            if not wrong then options[#options + 1] = c end
+        end
+    end
+    return options, fallback
+end
+
+KE.carPool.choices = function(format, surface, limit)
+    local pool = loadPool()
+    if not pool or #pool == 0 then return {} end
+    local winter = state.winter_tires == true
+    local fmt = format or state.race_format or "sprint"
+    local surf = surface or state.rally_surface or "gravel"
+    local maxChoices = tonumber(limit) or KE.const.CAR_PICK_MAX_CHOICES or 40
+    local ordered = {}
+    if fmt == "rally" then
+        local optionSet, optionOrder, fallbackSet, fallbackOrder = {}, {}, {}, {}
+        local seenModels = {}
+        for _, entry in ipairs(pool) do
+            local model = tostring(entry.model or "")
+            if model ~= "" and not seenModels[model] then
+                seenModels[model] = true
+                local options, fallback = KE.carPool.entryRallyCfgs(entry, surf, winter)
+                if #options > 0 and not optionSet[model] then
+                    optionSet[model] = true
+                    optionOrder[#optionOrder + 1] = entry
+                end
+                if #fallback > 0 and not fallbackSet[model] then
+                    fallbackSet[model] = true
+                    fallbackOrder[#fallbackOrder + 1] = entry
+                end
+            end
+        end
+        if #optionOrder > 0 then ordered = optionOrder
+        elseif #fallbackOrder > 0 then ordered = fallbackOrder end
+    end
+    if #ordered == 0 then
+        local eligible = {}
+        for _, entry in ipairs(pool) do
+            local hasSeason = false
+            for _, c in ipairs(entry.configs or {}) do
+                local isWinter = tostring(c or ""):lower():sub(1, 10) == "ke_winter_"
+                if isWinter == winter then hasSeason = true; break end
+            end
+            if hasSeason then eligible[#eligible + 1] = entry end
+        end
+        if #eligible == 0 then eligible = pool end
+        ordered = eligible
+    end
+    local out, seen = {}, {}
+    for _, entry in ipairs(ordered) do
+        local model = tostring(entry.model or "")
+        if model ~= "" and not seen[model] then
+            seen[model] = true
+            local wireModel = KE.carPool.sanitizeText(model, 64)
+            if wireModel ~= "" then
+                local wireName = KE.carPool.sanitizeText(entry.name or model, 80)
+                if wireName == "" then wireName = wireModel end
+                out[#out + 1] = {
+                    model = entry.model,
+                    name = entry.name or model,
+                    wireModel = wireModel,
+                    wireName = wireName,
+                }
+                if #out >= maxChoices then break end
+            end
+        end
+    end
+    return out
+end
+
+KE.carPool.pickForModel = function(model, format, surface)
+    local pool = loadPool()
+    if not pool then return nil end
+    local entry = nil
+    for _, item in ipairs(pool) do
+        if item.model == model then entry = item; break end
+    end
+    if not entry then return nil end
+    local winter = state.winter_tires == true
+    local fmt = format or state.race_format or "sprint"
+    local surf = surface or state.rally_surface or "gravel"
+    local cfg = nil
+    if fmt == "rally" then
+        local options, fallback = KE.carPool.entryRallyCfgs(entry, surf, winter)
+        if #options > 0 then cfg = options[math.random(1, #options)]
+        elseif #fallback > 0 then cfg = fallback[math.random(1, #fallback)] end
+    end
+    if not cfg then
+        cfg = "__random__"
+        if entry.configs and #entry.configs > 0 then
+            local candidates = seasonConfigCandidates(entry.configs, winter, state.bomzh_filter)
+            if #candidates > 0 then cfg = candidates[math.random(1, #candidates)] end
+        end
+    end
+    local seed = math.random(1, 999999)
+    return entry.model, entry.name or entry.model, cfg, seed
+end
+
+KE.carPool.randomFor = function(format, surface, extraSeed)
+    -- Random fallback may land on any eligible pool model, not only on the
+    -- first 40 offered in the picker payload.
+    local choices = KE.carPool.choices(format, surface, 100000)
+    if #choices == 0 then return nil end
+    math.randomseed(os.time() + (KE.rt.tickCounter or 0) * 31
+        + (tonumber(extraSeed) or 0) * 7919 + #choices * 13)
+    local pick = choices[math.random(1, #choices)]
+    local model, name, cfg, seed = KE.carPool.pickForModel(pick.model, format, surface)
+    if not model then return nil end
+    return model, name, cfg, seed
 end
 
 -- Roulette payload: modelsCsv | configsCsv | cdSec
@@ -3431,6 +3628,7 @@ KE.duel.duelRespond = function(responderPid, fromPid, accept)
     state.pending_library_track = nil
     state.race_selection = nil
     state.countdown_selection = nil
+    if KE.carPick then KE.carPick.clear(true) end
     if state.proposal and state.proposal.active and KE.closeProposal then KE.closeProposal(nil, true) end
     KE.duelState.active = true
     state.duel_active = true
@@ -3504,6 +3702,7 @@ function ke_onDuelFinish(playerID, data)
     state.pending_library_track = nil
     state.race_selection = nil
     state.countdown_selection = nil
+    if KE.carPick then KE.carPick.clear(true) end
     if KE.closeProposal then KE.closeProposal(nil, true) end
     if raw == "NONE" or raw == "" then
         KE.duel.stopDuel(T("Не удалось найти ровную прямую дорогу для дуэли.", "Could not find a flat straight road for the duel."))
@@ -3703,7 +3902,11 @@ end
 
 -- ke_prepare payload builder. The field order is the client protocol;
 -- never reorder it.
-local function racePreparePayload(slotIdx, startInfo)
+local function racePreparePayload(slotIdx, startInfo, car)
+    local carModel = car and car.model or state.car_model
+    local carConfig = car and car.config or state.car_config
+    local carSeed = car and car.seed or state.car_seed or 0
+    local carName = car and car.name or state.car_name
     local repairFlag = state.allow_repair and "1" or "0"
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local hasStartFlag = startInfo and "1" or "0"
@@ -3740,7 +3943,7 @@ local function racePreparePayload(slotIdx, startInfo)
     local ringLaps = math.max(2, math.min(5, math.floor(
         tonumber(state.race_ring_laps or state.ring_laps) or 3)))
     return string.format("%s|%s|%d|%s|%.2f|%.2f|%.2f|%.1f|%s|%s|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%d|%s|%s|%s|%s|%s|%s|%s|%s|%d",
-        state.car_model, state.car_config, state.car_seed or 0, state.car_name,
+        carModel, carConfig, carSeed, carName,
         finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
         finiteNum(state.finish.radius) or 0, repairFlag,
         state.mode, hasStartFlag, sx, sy, sz, dx, dy, slotIdx, bomzhFlag,
@@ -3786,11 +3989,26 @@ KE.addCountdownParticipant = function(playerID)
         end
     end
     KE.throttleAt[tostring(playerID) .. "|ke_use_ability"] = nil
-    local payload = racePreparePayload(slot, state.start_info)
-    -- Short spin so the spawn is not delayed far past GO.
-    local cdLeft = math.max(1, math.ceil((state.countdown_left or 2) / 2))
-    MP.TriggerClientEvent(playerID, "ke_roulette",
-        roulettePayload(state.car_model, state.car_config, math.min(4, cdLeft)))
+    local playerMode = state.car_pick_mode == "player"
+    local car = nil
+    if playerMode then
+        local model, name, cfg, seed = KE.carPool.randomFor(state.race_format, state.rally_surface, playerID)
+        if model then
+            car = { model = model, name = name, config = cfg, seed = seed }
+        else
+            car = { model = state.car_model, name = state.car_name,
+                config = state.car_config, seed = state.car_seed }
+        end
+        state.car_by_pid = state.car_by_pid or {}
+        state.car_by_pid[playerID] = car
+    end
+    local payload = racePreparePayload(slot, state.start_info, car)
+    if not playerMode then
+        -- Short spin so the spawn is not delayed far past GO.
+        local cdLeft = math.max(1, math.ceil((state.countdown_left or 2) / 2))
+        MP.TriggerClientEvent(playerID, "ke_roulette",
+            roulettePayload(state.car_model, state.car_config, math.min(4, cdLeft)))
+    end
     sendModuleFlags(playerID)
     sendRallySurface(playerID)
     MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
@@ -3805,11 +4023,15 @@ end
 
 local function startRollOnly()
     loadSettings()
+    if state.phase == "ready" and state.car_pick and KE.cancelPendingReady then
+        KE.cancelPendingReady(T("Выбор машины отменён: рулетка.", "Car pick cancelled: roulette."))
+    end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or state.phase == "intermission" or KE.duelState.active then
         broadcast(T("Сейчас идёт заезд/дуэль — дождитесь окончания.", "A race/duel is running — wait for it to end."))
         return false
     end
+    if KE.carPick then KE.carPick.clear(true) end
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.pending_drag = nil
@@ -3878,7 +4100,7 @@ local function startRollOnly()
     return true
 end
 
-KE.clearReadyCheck = function(hide, cancelled)
+KE.clearReadyCheck = function(hide, cancelled, keepPending)
     local raceId = state.race_id or ""
     if hide then
         local payload = cancelled and (raceId .. "|-1|0|0|0") or (raceId .. "|0|0|0|0")
@@ -3889,10 +4111,11 @@ KE.clearReadyCheck = function(hide, cancelled)
     state.ready_total = 0
     state.ready_deadline = 0
     state.ready_required = 0
-    state.pending_ready_start = nil
+    if not keepPending then state.pending_ready_start = nil end
 end
 
 KE.cancelPendingReady = function(reason)
+    if KE.carPick then KE.carPick.clear(true) end
     if state.phase ~= "ready" then
         KE.clearReadyCheck(true, false)
         return
@@ -3907,8 +4130,272 @@ KE.cancelPendingReady = function(reason)
     state.prepare_payloads = {}
     state.race_next_slot = 0
     state.countdown_selection = nil
+    state.car_by_pid = {}
     if type(reason) == "string" and reason ~= "" then broadcast(reason) end
     KE.writeStateJson()
+end
+
+-- ================= PLAYER CAR PICKER =================
+-- Contract:
+--   S->C ke_car_pick: show|<seq>|<seconds>|<item>~<item>~... | hide
+--                     item = <model>|<name> (model/name stripped of |~;\r\n\t)
+--   C->S ke_send_car: <seq>|<model>
+-- The picker runs in phase "ready" after ready-check (or immediately when it
+-- is off) and before startPendingReadyRace. A valid choice sends hide to that
+-- player; when every remaining participant chose (or the 20 s deadline hits)
+-- the race is finalized: chosen model + server-picked config/seed, random
+-- fallback for anyone who did not answer.
+KE.carPick = {}
+
+KE.carPick.resolvePid = function(playerID)
+    if state.participants[playerID] then return playerID end
+    local n = tonumber(playerID)
+    if n and state.participants[n] then return n end
+    return n or playerID
+end
+
+KE.carPick.clear = function(hide, keepCars)
+    local cp = state.car_pick
+    if cp then
+        if hide then
+            for pid in pairs(cp.asked or {}) do
+                MP.TriggerClientEvent(pid, "ke_car_pick", "hide")
+            end
+        end
+        state.car_pick = nil
+    end
+    if not keepCars then state.car_by_pid = {} end
+end
+
+KE.carPick.payload = function(seq, seconds, choices)
+    local items = {}
+    for _, item in ipairs(choices or {}) do
+        items[#items + 1] = tostring(item.wireModel) .. "|" .. tostring(item.wireName)
+    end
+    return string.format("show|%d|%d|%s", tonumber(seq) or 0,
+        math.floor(tonumber(seconds) or KE.const.CAR_PICK_SECONDS or 20),
+        table.concat(items, "~"))
+end
+
+KE.carPick.start = function(pending)
+    if not pending then return false end
+    local choices = KE.carPool.choices(state.race_format, state.rally_surface,
+        KE.const.CAR_PICK_MAX_CHOICES or 40)
+    if #choices <= 0 then return false end
+    if #choices == 1 then
+        -- Only one eligible model: no need to wait 20 s, grant it to everyone.
+        for pid in pairs(state.participants) do
+            local pick = choices[1]
+            local model, name, cfg, seed = KE.carPool.pickForModel(pick.model,
+                state.race_format, state.rally_surface)
+            if model then
+                state.car_by_pid[pid] = { model = model, name = name, config = cfg, seed = seed }
+            end
+        end
+        return false
+    end
+    local seq = KE_TRACK.nextPickSeq()
+    local asked = {}
+    for pid in pairs(state.participants) do asked[pid] = true end
+    local seconds = KE.const.CAR_PICK_SECONDS or 20
+    local cp = {
+        seq = seq,
+        deadline = os.time() + seconds,
+        asked = asked,
+        chosen = {},
+        candidates = choices,
+        pending = pending,
+    }
+    state.car_pick = cp
+    -- Hide the ready-check HUD but keep pending_ready_start for finalization.
+    KE.clearReadyCheck(true, false, true)
+    state.phase = "ready"
+    local payload = KE.carPick.payload(seq, seconds, choices)
+    for pid in pairs(asked) do
+        MP.TriggerClientEvent(pid, "ke_car_pick", payload)
+    end
+    broadcast(string.format(T("Выбор машины: %d сек. Каждый игрок выбирает себе тачку!",
+        "Pick your car: %d sec. Every player chooses their own car!"), seconds))
+    KE.writeStateJson()
+    return true
+end
+
+KE.carPick.finish = function(timedOut)
+    local cp = state.car_pick
+    if not cp then return false end
+    local pending = cp.pending or state.pending_ready_start
+    if not pending then
+        KE.carPick.clear(true)
+        return false
+    end
+    local active = {}
+    for pid in pairs(cp.asked or {}) do
+        if state.participants[pid] then active[#active + 1] = pid end
+    end
+    if #active == 0 then
+        KE.cancelPendingReady(T("Заезд отменён: не осталось участников выбора машины.",
+            "Race cancelled: no players left in the car pick."))
+        return false
+    end
+    local keep = {}
+    for _, pid in ipairs(active) do
+        keep[pid] = true
+        local car = cp.chosen[pid]
+        if not car then
+            local model, name, cfg, seed = KE.carPool.randomFor(state.race_format,
+                state.rally_surface, pid)
+            if model then
+                car = { model = model, name = name, config = cfg, seed = seed }
+            else
+                car = { model = state.car_model, name = state.car_name,
+                    config = state.car_config, seed = state.car_seed }
+            end
+        end
+        state.car_by_pid[pid] = car
+        if timedOut and not cp.chosen[pid] then
+            MP.TriggerClientEvent(pid, "ke_car_pick", "hide")
+        end
+    end
+    for pid in pairs(state.car_by_pid or {}) do
+        if not keep[pid] then state.car_by_pid[pid] = nil end
+    end
+    state.car_pick = nil
+    if timedOut then
+        broadcast(T("Время выбора машины истекло: невыбравшие получили случайную тачку.",
+            "Car pick timed out: random cars granted to those who did not choose."))
+    end
+    state.pending_ready_start = pending
+    return KE.startPendingReadyRace()
+end
+
+KE.carPick.tick = function()
+    local cp = state.car_pick
+    if not cp then return end
+    if next(state.participants or {}) == nil then
+        KE.cancelPendingReady(T("Заезд отменён: все участники вышли во время выбора машины.",
+            "Race cancelled: all participants left during the car pick."))
+        return
+    end
+    if os.time() >= (cp.deadline or 0) then
+        KE.carPick.finish(true)
+    end
+end
+
+KE.carPick.onDisconnect = function(playerID)
+    local cp = state.car_pick
+    if not cp then return end
+    local pid = KE.carPick.resolvePid(playerID)
+    cp.asked[pid] = nil
+    cp.asked[playerID] = nil
+    cp.chosen[pid] = nil
+    cp.chosen[playerID] = nil
+    if state.car_by_pid then
+        state.car_by_pid[pid] = nil
+        state.car_by_pid[playerID] = nil
+    end
+    local remaining = 0
+    for qid in pairs(cp.asked) do
+        if state.participants[qid] then remaining = remaining + 1 end
+    end
+    if remaining == 0 or next(state.participants or {}) == nil then
+        KE.cancelPendingReady(T("Заезд отменён: все участники вышли во время выбора машины.",
+            "Race cancelled: all participants left during the car pick."))
+        return
+    end
+    local allChosen = true
+    for qid in pairs(cp.asked) do
+        if state.participants[qid] and not cp.chosen[qid] then
+            allChosen = false
+            break
+        end
+    end
+    if allChosen then
+        KE.carPick.finish(false)
+    else
+        KE.writeStateJson()
+    end
+end
+
+KE.carPick.updateParticipantCar = function(playerID, model, name, cfg, seed)
+    local pid = tonumber(playerID) or playerID
+    state.car_by_pid = state.car_by_pid or {}
+    state.car_by_pid[pid] = { model = model, name = name, config = cfg, seed = seed }
+    local payload = state.prepare_payloads and (state.prepare_payloads[pid]
+        or state.prepare_payloads[playerID])
+    if type(payload) == "string" and payload ~= "" then
+        local parts = {}
+        for token in (payload .. "|"):gmatch("([^|]*)|") do
+            parts[#parts + 1] = token
+        end
+        if #parts >= 4 then
+            parts[1], parts[3], parts[4] = tostring(model), tostring(seed or 0), tostring(name)
+            parts[2] = tostring(cfg or "__random__")
+            local rebuilt = table.concat(parts, "|")
+            state.prepare_payloads[pid] = rebuilt
+            state.prepare_payloads[playerID] = rebuilt
+        end
+    end
+end
+
+KE.carModelOf = function(playerID)
+    local pid = tonumber(playerID) or playerID
+    local car = state.car_by_pid and (state.car_by_pid[playerID] or state.car_by_pid[pid])
+    if car and car.model and car.model ~= "" then return car.model end
+    return state.car_model
+end
+
+KE.proceedAfterReady = function()
+    local pending = state.pending_ready_start
+    if not pending or state.phase ~= "ready" then return false end
+    if state.car_pick then return true end
+    if state.car_pick_mode == "player" and not pending.noCarPick then
+        if KE.carPick.start(pending) then return true end
+    end
+    return KE.startPendingReadyRace()
+end
+
+KE.carPick.acceptChoice = function(playerID, data)
+    local cp = state.car_pick
+    if not cp then return false end
+    local pid = KE.carPick.resolvePid(playerID)
+    if not cp.asked[pid] or not state.participants[pid] then return false end
+    if cp.chosen[pid] then return false end
+    local text = tostring(data or "")
+    local seqRaw, modelRaw = text:match("^%s*(%d+)%s*|([^|]*)$")
+    if not seqRaw or not modelRaw then return false end
+    if tonumber(seqRaw) ~= tonumber(cp.seq) then return false end
+    local wanted = modelRaw:gsub("^%s+", ""):gsub("%s+$", "")
+    local pick = nil
+    for _, item in ipairs(cp.candidates or {}) do
+        if item.wireModel == wanted or item.model == wanted then
+            pick = item
+            break
+        end
+    end
+    if not pick then return false end
+    local model, name, cfg, seed = KE.carPool.pickForModel(pick.model,
+        state.race_format, state.rally_surface)
+    if not model then return false end
+    cp.chosen[pid] = { model = model, name = name, config = cfg, seed = seed }
+    MP.TriggerClientEvent(pid, "ke_car_pick", "hide")
+    local remaining, allChosen = 0, true
+    for qid in pairs(cp.asked) do
+        if state.participants[qid] then
+            remaining = remaining + 1
+            if not cp.chosen[qid] then allChosen = false end
+        end
+    end
+    if remaining == 0 then
+        KE.cancelPendingReady(T("Заезд отменён: все участники вышли во время выбора машины.",
+            "Race cancelled: all participants left during the car pick."))
+        return true
+    end
+    if allChosen then KE.carPick.finish(false) end
+    return true
+end
+
+function ke_onSendCar(playerID, data)
+    KE.carPick.acceptChoice(playerID, data)
 end
 
 local function recountReady()
@@ -3996,10 +4483,29 @@ KE.startPendingReadyRace = function()
     state.countdown_announced = {}
     local slotIdx = 0
     local players = MP.GetPlayers() or {}
+    local playerMode = state.car_pick_mode == "player"
+    state.car_by_pid = state.car_by_pid or {}
     for pid in pairs(state.participants) do
         local startForPid = pending.startByPid and pending.startByPid[pid] or pending.startInfo
-        local payload = racePreparePayload(slotIdx, startForPid)
-        MP.TriggerClientEvent(pid, "ke_roulette", roulettePayload(state.car_model, state.car_config, pending.cdSec))
+        local car = nil
+        if playerMode then
+            car = state.car_by_pid[pid]
+            if not car then
+                local model, name, cfg, seed = KE.carPool.randomFor(state.race_format, state.rally_surface, pid)
+                if model then
+                    car = { model = model, name = name, config = cfg, seed = seed }
+                else
+                    car = { model = state.car_model, name = state.car_name,
+                        config = state.car_config, seed = state.car_seed }
+                end
+            end
+            state.car_by_pid[pid] = car
+        end
+        local payload = racePreparePayload(slotIdx, startForPid, car)
+        if not playerMode then
+            MP.TriggerClientEvent(pid, "ke_roulette",
+                roulettePayload(state.car_model, state.car_config, pending.cdSec))
+        end
         sendLanguage(pid)
         MP.TriggerClientEvent(pid, "ke_race_format", state.race_format or "sprint")
         sendRaceTrack(pid)
@@ -4018,7 +4524,16 @@ KE.startPendingReadyRace = function()
         state.race_log_deferred = false
         KE.io.logRaceStart()
     end
-    if pending.startInfo and pending.startInfo.dist then
+    if playerMode then
+        if pending.startInfo and pending.startInfo.dist then
+            broadcast(string.format(T("Все телепортированы на общий старт (~%d м до финиша)! У каждого своя машина. Стопор %d сек...",
+                "Everyone teleported to the shared start (~%d m to the finish)! Everyone has their own car. Hold %d sec..."),
+                math.floor(pending.startInfo.dist), pending.cdSec))
+        else
+            broadcast(string.format(T("Старт! У каждого своя машина. Грузимся, стопор %d сек...",
+                "Starting! Everyone has their own car. Loading, hold %d sec..."), pending.cdSec))
+        end
+    elseif pending.startInfo and pending.startInfo.dist then
         broadcast(string.format(T("Все телепортированы на общий старт (~%d м до финиша)! Тачка: %s. Стопор %d сек...", "Everyone teleported to the shared start (~%d m to the finish)! Car: %s. Hold %d sec..."),
             math.floor(pending.startInfo.dist), state.car_name, pending.cdSec))
     else
@@ -4050,7 +4565,7 @@ KE.startPendingReadyRace = function()
     return true
 end
 
-local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid)
+local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid, carPickEnabled)
     local count, total = recountReady()
     if total == 0 then
         state.phase = "idle"
@@ -4063,9 +4578,12 @@ local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid)
         KE.writeStateJson()
         return false
     end
-    state.pending_ready_start = { startInfo = startInfo, cdSec = cdSec, startByPid = startByPid }
+    state.pending_ready_start = {
+        startInfo = startInfo, cdSec = cdSec, startByPid = startByPid,
+        noCarPick = carPickEnabled == false or nil,
+    }
     state.phase = "ready"
-    if skipReady or not state.ready_check_enabled then return KE.startPendingReadyRace() end
+    if skipReady or not state.ready_check_enabled then return KE.proceedAfterReady() end
     state.ready_deadline = os.time() + 30
     state.ready_required = total
     broadcastReadyCheck()
@@ -4075,7 +4593,7 @@ local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid)
 end
 
 function ke_onReady(playerID, data)
-    if state.phase ~= "ready" or not state.pending_ready_start then return end
+    if state.phase ~= "ready" or not state.pending_ready_start or state.car_pick then return end
     local raceId, vote = tostring(data or ""):match("^([^|]+)|([01])$")
     if raceId ~= tostring(state.race_id or "") or os.time() >= (state.ready_deadline or 0)
         or not state.participants[playerID] then return end
@@ -4087,11 +4605,12 @@ function ke_onReady(playerID, data)
     -- ready participants; a solo grid waits for the timeout and cancels.
     if count == total and count >= 2 then
         broadcast(string.format(T("Все готовы (%d/%d) — старт!", "Everyone is ready (%d/%d) — starting!"), count, total))
-        KE.startPendingReadyRace()
+        KE.proceedAfterReady()
     end
 end
 
 local function finishReadyTimeout()
+    if state.car_pick then return end
     if state.phase ~= "ready" or os.time() < (state.ready_deadline or 0) then return end
     local originalTotal = state.ready_total
     local ready = {}
@@ -4107,7 +4626,7 @@ local function finishReadyTimeout()
     local count, total = recountReady()
     if count >= 2 then
         broadcast(string.format(T("Время готовности истекло: %d игрока исключено, стартуют %d.", "Ready time is over: %d players dropped, %d starting."), originalTotal - count, count))
-        KE.startPendingReadyRace()
+        KE.proceedAfterReady()
     else
         KE.clearReadyCheck(true, true)
         state.phase = "idle"
@@ -4119,6 +4638,7 @@ local function finishReadyTimeout()
         state.prepare_payloads = {}
         state.race_next_slot = 0
         state.countdown_selection = nil
+        state.car_by_pid = {}
         broadcast(T("Заезд отменён: к старту готовы меньше двух игроков.", "Race cancelled: fewer than two players are ready."))
         KE.writeStateJson()
     end
@@ -4130,11 +4650,18 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     loadSettings()
     state.race_format = state.configured_format or state.race_format or "sprint"
     if opts.raceFormat then state.race_format = opts.raceFormat end
+    local isRetryLaunch = opts.skipCarPick == true or opts.routeContinue == true
+        or (state.route_retry ~= nil and state.route_retry.pending_retry == true)
+        or (state.rally_retry ~= nil and state.rally_retry.skip_ready == true)
     -- A start request left pending by a client/dashboard can arrive after a
     -- different event already took over. Never let it start a second race.
     state.pending_start_race = nil
     state.pending_random_race = nil
     state.pending_drag = nil
+    if state.phase == "ready" and state.car_pick and KE.cancelPendingReady then
+        KE.cancelPendingReady(T("Выбор машины отменён: запускается новый заезд.",
+            "Car pick cancelled: a new race is starting."))
+    end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or (state.phase == "intermission" and opts.stage ~= "final") then
         broadcast(T("Заезд уже идёт — новый старт отменён.", "A race is already running — new start cancelled."))
@@ -4213,6 +4740,10 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     end
     if KE.closeProposal then KE.closeProposal(T("Голосование за заезд отменено: запускается заезд.", "Race vote cancelled: the race is starting.")) end
     KE.clearReadyCheck(false)
+    if KE.carPick and state.car_pick then KE.carPick.clear(true, true) end
+    local playerMode = state.car_pick_mode == "player"
+    local keepHeatCars = opts.stage == "final" or opts.keepCar == true or isRetryLaunch
+    if not (playerMode and keepHeatCars) then state.car_by_pid = {} end
     state.phase = "idle"
     if derby then
         state.race_format = "derby"
@@ -4314,6 +4845,25 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
             KE.throttleAt[tostring(pid) .. "|ke_use_ability"] = nil
         end
     end
+    if playerMode and keepHeatCars then
+        -- Final / route retry: finalists keep the cars from the qualifying heat
+        -- (or the interrupted countdown); fill only missing participants.
+        state.car_by_pid = state.car_by_pid or {}
+        for pid in pairs(state.car_by_pid) do
+            if not state.participants[pid] then state.car_by_pid[pid] = nil end
+        end
+        for pid in pairs(state.participants) do
+            if not state.car_by_pid[pid] then
+                local m, n, c, s = KE.carPool.randomFor(state.race_format, state.rally_surface, pid)
+                if m then
+                    state.car_by_pid[pid] = { model = m, name = n, config = c, seed = s }
+                else
+                    state.car_by_pid[pid] = { model = state.car_model, name = state.car_name,
+                        config = state.car_config, seed = state.car_seed }
+                end
+            end
+        end
+    end
     if state.rally_retry then
         local order = pickOrder(players, anySelected and selected or nil)
         if order[1] ~= nil then state.rally_retry.reporter_pid = order[1] end
@@ -4336,7 +4886,8 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         skipReady = true
         state.rally_retry.skip_ready = nil
     end
-    local started = beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid)
+    local carPickEnabled = playerMode and not keepHeatCars
+    local started = beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid, carPickEnabled)
     if started then
         if selectionStart then selectionStart._rollback = nil end
         saveFinishPoint()
@@ -4355,6 +4906,10 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     if KE.duelState.active then
         broadcast(T("Сейчас идёт дуэль 1x1 — дождитесь её окончания.", "A 1x1 duel is running — wait for it to end."))
         return false
+    end
+    if state.phase == "ready" and state.car_pick and KE.cancelPendingReady then
+        KE.cancelPendingReady(T("Выбор машины отменён: запускается новый заезд.",
+            "Car pick cancelled: a new race is starting."))
     end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or state.phase == "intermission" then
@@ -5086,6 +5641,7 @@ local function stopRace(reason, reasonCode)
     state.route_retry = nil
     state.drag_dist = nil
     state.derby_hit_pairs = {}
+    if KE.carPick then KE.carPick.clear(true) end
     KE.clearReadyCheck(true, wasReady)
     -- Clear catch-up/leader assist on every client that was on the grid so a
     -- stale chase tag does not survive into the next free-roam session.
@@ -5300,6 +5856,8 @@ function KE_RALLY.abortCountdown(savedSel)
         end
     end
     if abilityOffToParticipants then abilityOffToParticipants() end
+    -- Retry launches reuse the chosen cars; only hide any dangling picker.
+    if KE.carPick then KE.carPick.clear(true, true) end
     KE.clearReadyCheck(true, false)
     state.phase = "idle"
     state.countdown_left = 0
@@ -5344,6 +5902,7 @@ function KE_RALLY.cancel(why)
     if state.phase == "ready" or state.phase == "countdown" then
         KE_RALLY.abortCountdown(nil)
     end
+    if KE.carPick then KE.carPick.clear(true) end
     state.race_log_deferred = false
     broadcast(msg)
     KE.writeStateJson()
@@ -5366,7 +5925,7 @@ function KE_RALLY.tryLibrary(retry, allowRepair, radius, skipReady, savedSel)
     end
     state.rally_surface = surface
     local startInfo = KE_TRACK.applySelection(selection, "rally")
-    local opts = { raceFormat = "rally" }
+    local opts = { raceFormat = "rally", skipCarPick = true }
     if skipReady then opts.skipReady = true end
     local started = launchRaceWithStart(allowRepair, radius, startInfo, false, opts)
     if not started then
@@ -5584,7 +6143,7 @@ function KE_ROUTE.tryLibrary(retry, allowRepair, radius, skipReady, savedSel, mi
     end
     local startInfo = KE_TRACK.applySelection(selection, fmt)
     if fmt == "drag" then state.drag_dist = selection.parsed.length end
-    local opts = { raceFormat = fmt, routeContinue = true }
+    local opts = { raceFormat = fmt, routeContinue = true, skipCarPick = true }
     if skipReady then opts.skipReady = true end
     local started = launchRaceWithStart(retry.allow_repair, retry.radius, startInfo, retry.derby, opts)
     if not started then
@@ -7445,7 +8004,7 @@ function abilityRosterPayload(playerID)
     if not abilitiesAllowed() then return "off" end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return "off" end
-    local class = abilityVehicleClass(state.car_model)
+    local class = abilityVehicleClass(KE.carModelOf(playerID))
     local roster = abilityRosterForClass(class)
     local now = os.time()
     local ready = p.ability_ready or {}
@@ -7516,7 +8075,7 @@ function ke_onUseAbility(playerID, data)
     local slot = tonumber(data)
     if not slot or slot ~= math.floor(slot) then return end
     slot = math.floor(slot)
-    local class = abilityVehicleClass(state.car_model)
+    local class = abilityVehicleClass(KE.carModelOf(playerID))
     local roster = abilityRosterForClass(class)
     if slot < 1 or slot > #roster then return end
     local id = roster[slot]
@@ -8643,6 +9202,9 @@ function ke_onPowerup(playerID, data)
             return
         end
         local bomzhFlag = state.bomzh_filter and "1" or "0"
+        if KE.carPick and KE.carPick.updateParticipantCar then
+            KE.carPick.updateParticipantCar(playerID, model, name, cfg, seed)
+        end
         MP.TriggerClientEvent(playerID, "ke_swap_car", string.format("%s|%s|%d|%s|%s", model, cfg, seed, name, bomzhFlag))
         broadcast(string.format(T("%s крутанул Свап-рулетку и пересел на %s!", "%s spun the Swap roulette and moved to %s!"), p.name, name))
     elseif kind == "freeze_leader" then
@@ -9335,17 +9897,22 @@ function ke_onPlayerDisconnect(playerID)
     end
     if state.participants[playerID] then
         state.participants[playerID] = nil
+        if state.car_by_pid then state.car_by_pid[playerID] = nil end
         if state.phase == "ready" then
-            state.ready_votes[playerID] = nil
-            local readyCount, readyTotal = recountReady()
-            if readyTotal == 0 then
-                KE.cancelPendingReady(T("Заезд отменён: все участники вышли во время проверки готовности.", "Race cancelled: all participants left during the ready check."))
+            if state.car_pick then
+                KE.carPick.onDisconnect(playerID)
             else
-                broadcastReadyCheck()
-                KE.writeStateJson()
-                if readyCount == readyTotal and readyCount >= 2 then
-                    broadcast(string.format(T("Все готовы (%d/%d) — старт!", "Everyone is ready (%d/%d) — starting!"), readyCount, readyTotal))
-                    KE.startPendingReadyRace()
+                state.ready_votes[playerID] = nil
+                local readyCount, readyTotal = recountReady()
+                if readyTotal == 0 then
+                    KE.cancelPendingReady(T("Заезд отменён: все участники вышли во время проверки готовности.", "Race cancelled: all participants left during the ready check."))
+                else
+                    broadcastReadyCheck()
+                    KE.writeStateJson()
+                    if readyCount == readyTotal and readyCount >= 2 then
+                        broadcast(string.format(T("Все готовы (%d/%d) — старт!", "Everyone is ready (%d/%d) — starting!"), readyCount, readyTotal))
+                        KE.proceedAfterReady()
+                    end
                 end
             end
         end
@@ -9582,6 +10149,18 @@ local function processCommandLine(line)
         end
     elseif line == "TIME_SYNC" then
         KE.time.broadcastTime(-1)
+    elseif line:match("^SET_CAR_PICK_MODE|") then
+        local mode = line:match("^SET_CAR_PICK_MODE|([%a_]+)$")
+        if mode == "player" or mode == "random" then
+            state.car_pick_mode = mode
+            state.car_pick_mode_override = mode
+            broadcast(mode == "player"
+                and T("Выбор машины игроками включён (со следующего заезда).",
+                    "Player car pick enabled (from the next race).")
+                or T("Выбор машины сервером включён (со следующего заезда).",
+                    "Server random car pick enabled (from the next race)."))
+            KE.writeStateJson()
+        end
     elseif line:match("^SET_RACE_FORMAT|") then
         local format = line:match("^SET_RACE_FORMAT|([%w_]+)$")
         if format == "sprint" or format == "heat_final" or format == "drag"
@@ -9910,6 +10489,12 @@ local function processCommandLine(line)
         state.route_retry = nil
         state.rally_retry = nil
         state.drag_dist = nil
+        if state.car_pick and KE.cancelPendingReady then
+            KE.cancelPendingReady(T("Выбор машины отменён: карта меняется из дашборда.",
+                "Car pick cancelled: the map is changing from the dashboard."))
+        elseif KE.carPick then
+            KE.carPick.clear(true)
+        end
         os.remove(KE.files.FINISH_FILE)
         if KE.closeProposal then
             KE.closeProposal(T("Голосование за заезд отменено: карта меняется из дашборда.",
@@ -10207,6 +10792,7 @@ function ke_onTick(playerID)
     KE.mapVote.mapVoteTick()
 
     if state.phase == "ready" then
+        KE.carPick.tick()
         finishReadyTimeout()
     end
 
@@ -10307,9 +10893,13 @@ function ke_onTick(playerID)
                         p.last_prepare_resend = now
                         p.prepare_resends = 1
                         p.recovery_go_at = now + 2
-                        -- Empty roulette data forces an immediate car spawn.
+                        -- Empty roulette data forces an immediate car spawn in
+                        -- random mode; in player mode ke_prepare spawns the
+                        -- chosen per-player car directly (same as a duel).
                         sendModuleFlags(pid)
-                        MP.TriggerClientEvent(pid, "ke_roulette", "||0")
+                        if state.car_pick_mode ~= "player" then
+                            MP.TriggerClientEvent(pid, "ke_roulette", "||0")
+                        end
                         sendRaceTrack(pid)
                         if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
                         MP.TriggerClientEvent(pid, "ke_prepare", payload)
@@ -10377,6 +10967,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_ability_state_req", "ke_onAbilityStateReq")
     MP.RegisterEvent("ke_use_ability", "ke_onUseAbility")
     MP.RegisterEvent("ke_ready", "ke_onReady")
+    MP.RegisterEvent("ke_send_car", "ke_onSendCar")
     MP.RegisterEvent("ke_track_submit", "ke_onTrackSubmit")
     MP.RegisterEvent("ke_vote_track", "ke_onVoteTrack")
     MP.RegisterEvent("ke_player_hit", "ke_onPlayerHit")
