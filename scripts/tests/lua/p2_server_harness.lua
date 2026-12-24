@@ -218,14 +218,14 @@ local function write_settings(opts)
     .. "ready_check_enabled=0\n"
     .. "countdown_sec=" .. tostring(opts.countdown_sec or 3) .. "\n"
     .. "finish_timeout=30\n"
-    .. "checkpoints_enabled=0\n"
+    .. "checkpoints_enabled=" .. (opts.checkpoints and "1" or "0") .. "\n"
     .. "dnf_broken=0\n"
     .. "powerup_mode=off\n"
     .. "balance_enabled=0\n"
     .. "reset_limit=" .. tostring(opts.reset_limit or 2) .. "\n"
     .. "finish_radius=15\n"
     .. "sabotage_target=top_self\n"
-    .. "cut_mode=off\n"
+    .. "cut_mode=" .. (opts.cut_mode or "off") .. "\n"
     .. "cut_penalty_sec=10\n"
     .. "cut_limit=3\n"
     .. "drag_mode=off\n"
@@ -688,6 +688,83 @@ report("countdown_without_selection_allows_late_join",
   string.format("open=%s allowed=%s phase=%s count=%d prepare=%d",
     tostring(openCountdown), tostring(lateAllowed), state_phase(), participant_count(),
     event_count("ke_prepare", 2)))
+stop_race()
+
+-- ---------------------------------------------------------------------------
+-- 8. ke_finish_rejected: early/checkpoint/cut finish refusals notify only the
+--    player, successful finishes (race and derby) do not emit the event.
+-- ---------------------------------------------------------------------------
+prepare_race({ 0, 1 }, { format = "sprint" })
+reset_logs()
+ke_onChatMessage(0, "Player0", "/race")
+local earlyStarted = to_racing(40)
+local finishLineBefore = last_line("race_finish")
+advance(1)
+ke_onArrived(0, "")
+local earlyRejected = event_count("ke_finish_rejected", 0, "too_fast")
+report("finish_rejected_too_fast_event",
+  earlyStarted and earlyRejected == 1
+    and event_count("ke_finish_rejected", 1) == 0
+    and not part_bool(0, "finished")
+    and last_line("race_finish") == finishLineBefore,
+  string.format("started=%s rejected=%d other=%d finished=%s line=%s",
+    tostring(earlyStarted), earlyRejected, event_count("ke_finish_rejected", 1),
+    tostring(part_bool(0, "finished")), last_line("race_finish")))
+
+advance(5)
+reset_logs()
+ke_onArrived(0, "")
+report("finish_accepted_after_min_time_no_reject",
+  part_bool(0, "finished")
+    and event_count("ke_finish_rejected") == 0,
+  string.format("finished=%s rejected=%d",
+    tostring(part_bool(0, "finished")), event_count("ke_finish_rejected")))
+stop_race()
+
+prepare_race({ 0, 1 }, { format = "sprint", checkpoints = true, cut_mode = "penalty" })
+ke_onChatMessage(0, "Player0", "/race")
+local cpStarted = to_racing(40)
+ke_onCpTotal(0, "2")
+advance(6)
+reset_logs()
+ke_onArrived(0, "")
+report("finish_rejected_checkpoints_event",
+  cpStarted and event_count("ke_finish_rejected", 0, "checkpoints") == 1
+    and event_count("ke_finish_rejected", 1) == 0
+    and not part_bool(0, "finished"),
+  string.format("started=%s event=%s other=%d finished=%s",
+    tostring(cpStarted), tostring(last_event_data("ke_finish_rejected", 0)),
+    event_count("ke_finish_rejected", 1), tostring(part_bool(0, "finished"))))
+stop_race()
+
+prepare_race({ 0, 1 }, { format = "sprint", checkpoints = true, cut_mode = "disq" })
+ke_onChatMessage(0, "Player0", "/race")
+local cutStarted = to_racing(40)
+ke_onCpTotal(0, "2")
+advance(6)
+reset_logs()
+ke_onArrived(0, "")
+report("finish_rejected_cut_event",
+  cutStarted and event_count("ke_finish_rejected", 0, "cut") == 1
+    and event_count("ke_finish_rejected", 1) == 0 and part_bool(0, "disq"),
+  string.format("started=%s event=%s other=%d disq=%s",
+    tostring(cutStarted), tostring(last_event_data("ke_finish_rejected", 0)),
+    event_count("ke_finish_rejected", 1), tostring(part_bool(0, "disq"))))
+stop_race()
+
+prepare_race({ 0, 1 }, { format = "derby" })
+ke_onChatMessage(0, "Player0", "/race")
+local derbyStarted = to_racing(40)
+advance(6)
+reset_logs()
+ke_onArrived(0, "")
+report("derby_finish_no_reject_event",
+  derbyStarted and part_bool(0, "finished")
+    and event_count("ke_finish_rejected") == 0
+    and last_line("race_finish"):find('"pid":0,', 1, true) ~= nil,
+  string.format("started=%s finished=%s rejected=%d line=%s",
+    tostring(derbyStarted), tostring(part_bool(0, "finished")),
+    event_count("ke_finish_rejected"), last_line("race_finish")))
 stop_race()
 
 _G.results_text = table.concat(lines, "\n")

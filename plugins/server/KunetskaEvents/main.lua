@@ -8022,6 +8022,7 @@ function ke_onArrived(playerID, data)
             -- A duel cannot be won in three seconds. The client has already
             -- marked itself finished and cannot resend ke_arrived, so leaving
             -- the duel active would block every event until the 20 min timeout.
+            MP.TriggerClientEvent(playerID, "ke_finish_rejected", "too_fast")
             local msg = T("Слишком быстро — точка финиша слишком близко, дуэль отменена.",
                 "Too fast — the finish point is too close, duel cancelled.")
             MP.SendChatMessage(-1, T("[Дуэль 1x1] ", "[Duel 1x1] ") .. msg)
@@ -8036,11 +8037,20 @@ function ke_onArrived(playerID, data)
         KE.duel.stopDuel(T("Победил " .. winName .. " (" .. KE.time.formatTime(elapsed) .. ")!", "Winner: " .. winName .. " (" .. KE.time.formatTime(elapsed) .. ")!"))
         return
     end
-    if state.phase ~= "racing" then return end
+    if state.phase ~= "racing" then
+        local lateP = state.participants[playerID]
+        if lateP and not lateP.finished and not lateP.disq then
+            MP.TriggerClientEvent(playerID, "ke_finish_rejected", "invalid")
+        end
+        return
+    end
     local p = state.participants[playerID]
     if not p or p.finished or p.disq then return end
     -- Ring finishes only through ke_lap after all checkpoints of the last lap.
-    if state.race_format == "ring" then return end
+    if state.race_format == "ring" then
+        MP.TriggerClientEvent(playerID, "ke_finish_rejected", "invalid")
+        return
+    end
     local rejectNotice = KE.io.allowAt(playerID, "ke_arrived_reject", 2)
 
     if cutPenaltyAllowed() and (p.cp_total or 0) > 0 and (p.cp_progress or 0) < p.cp_total then
@@ -8065,6 +8075,8 @@ function ke_onArrived(playerID, data)
             end
         end
         if cutMode ~= "off" then
+            local reason = (p.disq or cutMode == "disq") and "cut" or "checkpoints"
+            MP.TriggerClientEvent(playerID, "ke_finish_rejected", reason)
             if rejectNotice then
                 MP.SendChatMessage(playerID, string.format(
                     T("Финиш отклонён: не пройдены чекпоинты (%d/%d)", "Finish rejected: checkpoints not passed (%d/%d)"), progress, total))
@@ -8080,6 +8092,7 @@ function ke_onArrived(playerID, data)
         if rawElapsed < KE.const.MIN_FINISH_SECONDS then
             -- Same misplaced-finish guard as a classic race: a finish in the
             -- first seconds is not a real run and must not bank ~300 points.
+            MP.TriggerClientEvent(playerID, "ke_finish_rejected", "too_fast")
             if rejectNotice then
                 MP.SendChatMessage(playerID, T("[Кунецка] Финиш слишком близко к старту — результат не записан.",
                     "[Kunetska] The finish is too close to the start — result not recorded."))
@@ -8114,6 +8127,7 @@ function ke_onArrived(playerID, data)
     if rawElapsed < minFinish then
         -- The server clock cannot be forged; a sub-minimum finish means the
         -- finish point is misplaced, so do not record a result.
+        MP.TriggerClientEvent(playerID, "ke_finish_rejected", "too_fast")
         if rejectNotice then
             MP.SendChatMessage(playerID, T("[Кунецка] Финиш слишком близко к старту — результат не записан.", "[Kunetska] The finish is too close to the start — result not recorded."))
         end
@@ -8152,12 +8166,18 @@ function ke_onLap(playerID, data)
         tonumber(state.race_ring_laps or state.ring_laps) or 3)))
     local progress = tonumber(p.cp_progress) or 0
     local cpTotal = tonumber(p.cp_total) or 0
+    local nextDone = (tonumber(p.ring_laps_done) or 0) + 1
     -- A lap cannot be claimed without passing the lap checkpoints.
-    if cpTotal <= 0 or progress < cpTotal then return end
+    if cpTotal <= 0 or progress < cpTotal then
+        if nextDone >= total then
+            MP.TriggerClientEvent(playerID, "ke_finish_rejected", "checkpoints")
+        end
+        return
+    end
     local now = os.time()
     local rawElapsed = now - (state.race_start_time or now)
-    local nextDone = (tonumber(p.ring_laps_done) or 0) + 1
     if nextDone >= total and rawElapsed < KE.const.MIN_FINISH_SECONDS then
+        MP.TriggerClientEvent(playerID, "ke_finish_rejected", "too_fast")
         if KE.io.allowAt(playerID, "ke_arrived_reject", 2) then
             MP.SendChatMessage(playerID, T("[Кунецка] Финиш слишком близко к старту — результат не записан.", "[Kunetska] The finish is too close to the start — result not recorded."))
         end

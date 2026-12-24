@@ -34,6 +34,11 @@ REQUIRED_PASSES = (
     'admin_role_normalized',
     'countdown_selection_blocks_late_join',
     'countdown_without_selection_allows_late_join',
+    'finish_rejected_too_fast_event',
+    'finish_accepted_after_min_time_no_reject',
+    'finish_rejected_checkpoints_event',
+    'finish_rejected_cut_event',
+    'derby_finish_no_reject_event',
 )
 
 
