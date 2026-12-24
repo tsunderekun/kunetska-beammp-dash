@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Wersja](https://img.shields.io/badge/version-v1.7.0-3B82F6)](docs/en/releases/v1.7.0.md)
+[![Wersja](https://img.shields.io/badge/version-v1.8.0-3B82F6)](docs/en/releases/v1.8.0.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.7.0` — ocena tras po wyścigu w HUD (30 sekund, Lubię / Nie lubię / Pomiń) z ważoną rotacją biblioteki według wygładzonej oceny i ocenami w bibliotece panelu; globalny wybór auta przez gracza (`car_pick_mode=player`) z 20-sekundowym pickerem w HUD, osobistym `ke_prepare` i zdolnościami według auta uczestnika; powiadomienia klienta nie są już dublowane. Zmiany i aktualizacja: [docs/en/releases/v1.7.0.md](docs/en/releases/v1.7.0.md).
+Bieżąca wersja: `v1.8.0` — picker auta pokazuje stałe konfiguracje z charakterystyką i podglądem konfiguracji, gracze wybierają po kolei (30 sekund na turę), a pierwszy wybór ustala okno mocy ±15% dla pozostałych; lista pochodzi z rozszerzonego `active_pool.txt` z charakterystyką i podglądami dla aut seryjnych i modów. Zmiany i aktualizacja: [docs/en/releases/v1.8.0.md](docs/en/releases/v1.8.0.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -47,6 +47,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
+| [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |

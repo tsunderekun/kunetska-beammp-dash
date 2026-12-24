@@ -27,6 +27,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
+| [Release v1.8.0](en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
@@ -55,6 +56,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
+| [Релиз v1.8.0](releases/v1.8.0.md) | Выбор машины с фиксированным конфигом, характеристиками, превью и очерёдностью |
 | [Релиз v1.7.0](releases/v1.7.0.md) | Оценка трасс, выбор машины игроком и чистота уведомлений |
 | [Релиз v1.6.2](releases/v1.6.2.md) | Надёжность пикеров, финиши и запас LuaJIT |
 | [Релиз v1.6.1](releases/v1.6.1.md) | Настройки заездов, надёжность форматов и ночной smoke |

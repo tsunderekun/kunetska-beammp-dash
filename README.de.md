@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.7.0-3B82F6)](docs/en/releases/v1.7.0.md)
+[![Version](https://img.shields.io/badge/version-v1.8.0-3B82F6)](docs/en/releases/v1.8.0.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.7.0` — Streckenbewertungen nach dem Rennen im HUD (30 Sekunden, Gefällt mir / Gefällt mir nicht / Überspringen) mit gewichteter Bibliotheksrotation nach geglätteter Bewertung und Bewertungen in der Bibliothek des Dashboards; globale Fahrzeugwahl durch Spieler (`car_pick_mode=player`) mit 20-Sekunden-HUD-Picker, persönlichem `ke_prepare` und Fähigkeiten nach dem Fahrzeug des Teilnehmers; Client-Benachrichtigungen werden nicht mehr doppelt angezeigt. Änderungen und Update: [docs/en/releases/v1.7.0.md](docs/en/releases/v1.7.0.md).
+Aktuelle Version: `v1.8.0` — der Fahrzeug-Picker zeigt feste Konfigurationen mit Eigenschaften und Konfigurationsvorschau, die Spieler wählen nacheinander (30 Sekunden pro Zug) und die erste Wahl setzt ein Leistungsfenster von ±15% für die übrigen; die Liste kommt aus der erweiterten `active_pool.txt` mit Eigenschaften und Vorschauen für Serien- und Mod-Fahrzeuge. Änderungen und Update: [docs/en/releases/v1.8.0.md](docs/en/releases/v1.8.0.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 
@@ -47,6 +47,7 @@ Danach öffnet das Dashboard unter `http://<server-ip>:8080`. Systemkonten melde
 | [Befehle im Spiel](docs/en/commands.md) | Chat-Befehle für Rennen und Mini-Spiele |
 | [UI-Audit](docs/en/ui-audit.md) | Playwright-Prüfung von Layout und Barrierefreiheit |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: eigener Stack, Prioritäten, was wir nicht bauen |
+| [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |

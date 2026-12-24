@@ -4,7 +4,7 @@
 
 Updated: 2026-12-24.
 
-Release `v1.7.0`: P0, P1 and P2 are closed. P3 is closed. What went into the release (player track ratings, player car choice, notifications without duplicates) is in [releases/v1.7.0.md](releases/v1.7.0.md) (previous — [releases/v1.6.2.md](releases/v1.6.2.md)).
+Release `v1.8.0`: P0, P1 and P2 are closed. P3 is closed. What went into the release (car picker with fixed configs, specs and previews, sequential turns and a ±15% power window) is in [releases/v1.8.0.md](releases/v1.8.0.md) (previous — [releases/v1.7.0.md](releases/v1.7.0.md)).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 

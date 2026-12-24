@@ -98,7 +98,7 @@ Generic JSON sends:
 {
   "event": "race.finish",
   "timestamp": "2026-12-11T01:45:04+00:00",
-  "server": {"name": "Kunetska", "version": "1.7.0"},
+  "server": {"name": "Kunetska", "version": "1.8.0"},
   "title": "🏁 Race finished — Sprint",
   "text": "🥇 Alice · 1:42.3 · +2 s · 11 pts\n🥈 Bob · 1:44.8\n• Carol · DNF",
   "fields": [

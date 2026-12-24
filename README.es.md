@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versión](https://img.shields.io/badge/version-v1.7.0-3B82F6)](docs/en/releases/v1.7.0.md)
+[![Versión](https://img.shields.io/badge/version-v1.8.0-3B82F6)](docs/en/releases/v1.8.0.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Un panel Flask para un servidor BeamMP y los mods `KunetskaEvents` para carreras
 
 El panel está pensado para una red local y protegido con inicio de sesión: cuentas Linux por PAM y usuarios locales opcionales con roles. No hace falta publicar el puerto `8080`.
 
-Versión actual: `v1.7.0` — valoración de trazados tras la carrera en el HUD (30 s, Me gusta / No me gusta / Saltar) con rotación ponderada de la biblioteca por valoración suavizada y valoraciones en la biblioteca del panel; elección global de coche por el jugador (`car_pick_mode=player`) con selector en el HUD de 20 s, `ke_prepare` por jugador y habilidades según el coche del participante; las notificaciones del cliente ya no se duplican. Cambios y actualización: [docs/en/releases/v1.7.0.md](docs/en/releases/v1.7.0.md).
+Versión actual: `v1.8.0` — el selector de coche muestra configuraciones fijas con especificaciones y vista previa de la configuración, los jugadores eligen por turnos (30 segundos cada uno) y la primera elección fija una ventana de potencia de ±15% para los demás; la lista proviene del `active_pool.txt` ampliado con especificaciones y vistas previas para coches de serie y mods. Cambios y actualización: [docs/en/releases/v1.8.0.md](docs/en/releases/v1.8.0.md).
 
 Esta es una traducción de la comunidad. La documentación en inglés es la canónica.
 
@@ -47,6 +47,7 @@ Después de instalar, el panel abre en `http://<ip-del-servidor>:8080`. Las cuen
 | [Comandos en el juego](docs/en/commands.md) | Comandos de chat para carreras y minijuegos |
 | [Auditoría UI](docs/en/ui-audit.md) | Comprobación Playwright de maquetación y accesibilidad |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack propio, prioridades y lo que no hacemos |
+| [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
 | [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
