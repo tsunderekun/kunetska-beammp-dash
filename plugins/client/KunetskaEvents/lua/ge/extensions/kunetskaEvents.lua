@@ -796,20 +796,31 @@ M._showToast = function(title, msg, toastType, ttl)
     local titleStr = tostring(title or L("Заезд", "Race"))
     local msgStr = tostring(msg or "")
     local t = ttl or 4
+    local shown = false
     pcall(function()
         if ui_toast then
             ui_toast(msgStr, titleStr, toastType or "info", { timeOut = t * 1000 })
-        elseif guihooks and guihooks.trigger then
-            guihooks.trigger("toastrMsg", {
-                type = toastType or "info",
-                title = titleStr,
-                msg = msgStr,
-                config = { timeOut = t * 1000 }
-            })
+            shown = true
         end
     end)
-    -- The in-game Message hook is much more reliable than toasts during driving.
-    showScreenMessage(titleStr .. ": " .. msgStr, t, (toastType == "error") and "error" or "info")
+    if not shown then
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("toastrMsg", {
+                    type = toastType or "info",
+                    title = titleStr,
+                    msg = msgStr,
+                    config = { timeOut = t * 1000 }
+                })
+                shown = true
+            end
+        end)
+    end
+    -- Fall back to the in-game Message hook only when no toast channel is
+    -- available: calling both used to draw every toast twice on screen.
+    if not shown then
+        showScreenMessage(titleStr .. ": " .. msgStr, t, (toastType == "error") and "error" or "info")
+    end
 end
 
 M._setVehicleFreeze = function(state)

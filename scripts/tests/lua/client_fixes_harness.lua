@@ -509,6 +509,48 @@ report("pickup_glyph_bounds_documented",
   glyphMaxAbs <= 0.55 and glyphMaxAbs > 0.5,
   "maxAbs=" .. tostring(glyphMaxAbs))
 
+-- 11. Toasts use one visible channel: ui_toast/toastrMsg first, Message only
+-- as a fallback when no toast channel is available.
+local function countGui(name, from)
+  local n = 0
+  for i = (from or 0) + 1, #guiEvents do
+    if guiEvents[i] and guiEvents[i].name == name then n = n + 1 end
+  end
+  return n
+end
+local toastBefore = #toasts
+local guiBeforeToast = #guiEvents
+M._showToast("Test toast", "Only once", "info", 2)
+report("toast_uses_ui_toast_without_message_duplicate",
+  #toasts == toastBefore + 1 and countGui("Message", guiBeforeToast) == 0,
+  "toasts=" .. tostring(#toasts - toastBefore)
+    .. " messages=" .. tostring(countGui("Message", guiBeforeToast)))
+local savedUiToast = _G.ui_toast
+_G.ui_toast = nil
+local guiBeforeToastr = #guiEvents
+M._showToast("Test toastr", "Fallback toast", "info", 2)
+report("toast_uses_toastr_without_message_duplicate",
+  countGui("toastrMsg", guiBeforeToastr) == 1
+    and countGui("Message", guiBeforeToastr) == 0,
+  "toastr=" .. tostring(countGui("toastrMsg", guiBeforeToastr))
+    .. " messages=" .. tostring(countGui("Message", guiBeforeToastr)))
+local savedTrigger = _G.guihooks.trigger
+local savedUiMessage = _G.ui_message
+local fallbackMessages = {}
+_G.ui_toast = function() error("ui_toast unavailable") end
+_G.guihooks.trigger = function(name, payload)
+  if name == "toastrMsg" then error("toastr unavailable") end
+  guiEvents[#guiEvents + 1] = { name = tostring(name), payload = payload }
+end
+_G.ui_message = function(msg) fallbackMessages[#fallbackMessages + 1] = tostring(msg) end
+M._showToast("Fallback", "Message only", "info", 2)
+_G.ui_toast = savedUiToast
+_G.guihooks.trigger = savedTrigger
+_G.ui_message = savedUiMessage
+report("toast_falls_back_to_screen_message",
+  #fallbackMessages == 1 and tostring(fallbackMessages[1]):find("Message only", 1, true) ~= nil,
+  "messages=" .. tostring(#fallbackMessages))
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(logs, "\n")

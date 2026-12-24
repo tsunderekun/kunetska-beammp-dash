@@ -61,6 +61,9 @@ class ClientFixesTests(unittest.TestCase):
             'PASS repair_message_checkpoint',
             'PASS repair_message_disq_and_short_payload_rejected',
             'PASS pickup_glyph_bounds_documented',
+'PASS toast_uses_ui_toast_without_message_duplicate',
+'PASS toast_uses_toastr_without_message_duplicate',
+'PASS toast_falls_back_to_screen_message',
         )
         for name in expected:
             self.assertIn(name, self.text)
