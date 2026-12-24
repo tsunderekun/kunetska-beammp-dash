@@ -41,6 +41,9 @@ const carPickHpMin = computed(() => (carPickHpWindow.value
 const carPickHpMax = computed(() => (carPickHpWindow.value
   ? Math.max(0, Math.round(carPickBaseHp.value * (1 + carPickWindowPct.value / 100)))
   : 0))
+// Desktop grid: up to 3 columns (3x3 = 9 visible cards, the rest scroll);
+// fewer cars shrink the panel instead of leaving empty cells.
+const carPickGridCols = computed(() => Math.max(1, Math.min(3, carPickModels.value.length || 1)))
 
 function clearCarPickTimer() {
   if (!carPickTimer) return
@@ -273,7 +276,7 @@ function carPickKeydown(event, index) {
   return { carPickOpen, carPickSeq, carPickSeconds, carPickDuration, carPickModels,
     carPickActing, carPickTurnName, carPickBaseHp, carPickWindowPct,
     carPickSent, carPickChosen, carPickImageAttempts, carPickBarPct, carPickBarPercent,
-    carPickCanPick, carPickHpWindow, carPickHpMin, carPickHpMax,
+    carPickCanPick, carPickHpWindow, carPickHpMin, carPickHpMax, carPickGridCols,
     carPickTimer, clearCarPickTimer, hideCarPick, normalizeCarPickModels,
     carPickPathVariants, carPickPreviewCandidates, carPickImageSrc, carPickImageError,
     carPickCardLabel, applyCarPick, pickCar, carPickKeydown }

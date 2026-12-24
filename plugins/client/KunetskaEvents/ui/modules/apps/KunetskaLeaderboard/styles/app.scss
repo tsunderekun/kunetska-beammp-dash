@@ -1758,8 +1758,16 @@
 }
 
 /* ===== Car pick before the start ===== */
-.kcp-panel { box-sizing: border-box; gap: 0.5rem; width: min(46rem, 92vw); max-height: 86vh; padding: 0.8rem 0.95rem 0.9rem; border-color: rgba(255, 102, 0, 0.5); }
+.kcp-panel { box-sizing: border-box; gap: 0.5rem; width: min(46rem, 92vw); max-height: 86vh; overflow-y: auto; padding: 0.8rem 0.95rem 0.9rem; border-color: rgba(255, 102, 0, 0.5); }
 .kcp-panel.kl-zoom-120 { width: min(76.67vw, 38.33rem); max-height: 73.33vh; overflow-y: auto; }
+.kcp-panel.kcp-cols-2 { width: min(31rem, 92vw); }
+.kcp-panel.kcp-cols-1 { width: min(20rem, 92vw); }
+.kcp-panel.kcp-cols-2.kl-zoom-120 { width: min(51.67vw, 25.83rem); }
+.kcp-panel.kcp-cols-1.kl-zoom-120 { width: min(33.33vw, 16.67rem); }
+@media (min-width: 1101px) {
+  .kcp-cols-2 .kcp-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kcp-cols-1 .kcp-list { grid-template-columns: minmax(0, 1fr); }
+}
 .kcp-top { display: flex; flex-direction: column; gap: 0.35rem; }
 .kcp-timerbar { display: flex; align-items: center; gap: 0.6rem; }
 .kcp-timerbar .krp-timer { flex: 0 0 auto; }
@@ -1769,14 +1777,14 @@
 .kcp-turn-mine { color: #ffb380; }
 .kcp-sent { color: #5fd68a; font-size: 0.8rem; font-weight: 700; text-align: center; }
 .kcp-window { align-self: flex-start; padding: 0.2rem 0.45rem; border: 1px solid rgba(255, 102, 0, 0.5); border-radius: 5px; background: rgba(255, 102, 0, 0.14); color: #ffb380; font-size: 0.74rem; font-weight: 700; }
-.kcp-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 0.4rem; max-height: min(56vh, 26rem); padding: 0.35rem; }
+.kcp-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 16rem; align-items: stretch; gap: 0.4rem; max-height: calc(3 * 16rem + 0.8rem + 0.7rem); overflow-y: auto; overscroll-behavior: contain; padding: 0.35rem; }
 .kcp-option { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.3rem; padding: 0.4rem; border-color: rgba(255, 255, 255, 0.1); border-radius: 7px; background: rgba(255, 255, 255, 0.04); color: #f0f0f0; white-space: normal; }
 .kcp-option:hover:not(:disabled) { border-color: rgba(255, 102, 0, 0.55); background: rgba(255, 102, 0, 0.12); }
 .kcp-option.krm-option-active,
 .kcp-option.krm-option-active:hover:not(:disabled) { border-color: rgba(255, 102, 0, 0.85); background: rgba(255, 102, 0, 0.2); color: #ffb380; }
 .kcp-option:disabled { opacity: 0.55; cursor: default; }
 .kcp-locked .kcp-option:disabled { opacity: 0.45; }
-.kcp-thumb { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 5px; background: rgba(255, 255, 255, 0.06); }
+.kcp-thumb { position: relative; display: block; width: 100%; height: 6.5rem; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 5px; background: rgba(255, 255, 255, 0.06); }
 .kcp-thumb-img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .kcp-thumb-empty { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 1.4rem; font-weight: 800; color: rgba(255, 255, 255, 0.45); }
 .kcp-card { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; min-width: 0; }
@@ -1788,11 +1796,11 @@
 .kcp-option.krm-option-active .kcp-name,
 .kcp-option.krm-option-active .kcp-stat b { color: #ffb380; }
 .kcp-option:focus-visible { outline: 2px solid #ffa64d; outline-offset: 2px; }
-@media (max-width: 1100px) { .kcp-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .kcp-panel { width: min(34rem, 92vw); } .kcp-panel.kl-zoom-120 { width: min(56.67vw, 28.33rem); } .kcp-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
-  .kcp-panel { width: 94vw; padding: 0.6rem; }
-  .kcp-panel.kl-zoom-120 { width: 78vw; }
-  .kcp-list { grid-template-columns: minmax(0, 1fr); max-height: 52vh; }
+  .kcp-panel, .kcp-panel.kcp-cols-1, .kcp-panel.kcp-cols-2, .kcp-panel.kcp-cols-3 { width: 94vw; padding: 0.6rem; }
+  .kcp-panel.kl-zoom-120, .kcp-panel.kcp-cols-2.kl-zoom-120, .kcp-panel.kcp-cols-1.kl-zoom-120 { width: 78vw; }
+  .kcp-list { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ===== Race proposal type picker ===== */

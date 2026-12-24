@@ -830,7 +830,7 @@
   <Teleport to="body">
     <Transition name="krp-fade">
       <div v-if="carPickOpen && !rouletteVisible" class="krp-overlay kcp-overlay">
-        <div class="krp-panel kcp-panel" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Выбери машину', 'Choose car')">
+        <div class="krp-panel kcp-panel" :class="[`kl-zoom-${hudPrefs.scale}`, 'kcp-cols-' + carPickGridCols]" role="dialog" :aria-label="t('Выбери машину', 'Choose car')">
           <div class="krp-head"><span class="krp-dot"></span><span class="krp-title">{{ t('Выбери машину', 'Choose car') }}</span></div>
           <div class="kcp-top">
             <div class="krp-from">{{ t('Выбери машину для заезда', 'Choose a car for this race') }}</div>
@@ -1106,7 +1106,7 @@ const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
   trackVoteActive, trackVoteChoice, applyTrackVote, voteTrack, hideTrackVote } = result
 
 const { carPickOpen, carPickSeconds, carPickBarPct, carPickBarPercent, carPickModels,
-  carPickActing, carPickTurnName, carPickWindowPct, carPickHpWindow, carPickHpMin, carPickHpMax,
+  carPickActing, carPickTurnName, carPickWindowPct, carPickHpWindow, carPickHpMin, carPickHpMax, carPickGridCols,
   carPickSent, carPickChosen, carPickCanPick, carPickImageSrc, carPickImageError,
   carPickCardLabel, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
 
