@@ -623,6 +623,71 @@ EXTRA_DUEL = function()
     pendingShown and busyRejected and acceptedLater,
     "pending=" .. tostring(pendingShown) .. " busy=" .. tostring(busyRejected)
       .. " later=" .. tostring(acceptedLater))
+
+  -- A duel started after a finished race clears the previous standings rows.
+  setup({ 0, 1 })
+  ke_onChatMessage(0, "Player0", "/race")
+  local seedPick = find_event("ke_pick_random_finish")
+  if seedPick then
+    ke_onSendPos(seedPick.pid, "10.00|20.00|0.00|Seed finish")
+  end
+  local seedStart = find_event("ke_pick_random_start")
+  if seedStart then
+    ke_onSendStart(seedStart.pid, "10.00|20.00|0.00|0.000|1.000|1500")
+  end
+  run_ticks(8)
+  advance(6)
+  ke_onArrived(0, "")
+  advance(1)
+  ke_onArrived(1, "")
+  local raceFinished = state_phase() == "finished"
+  reset_logs()
+  accept_duel(0, 1)
+  local clearData = last_event_data("ke_standings", -1)
+  local clearParts = {}
+  if clearData then
+    for token in (clearData .. "|"):gmatch("([^|]*)|") do
+      clearParts[#clearParts + 1] = token
+    end
+  end
+  report("duel_standings_clear_on_duel_start",
+    raceFinished and clearData ~= nil and #clearParts == 4
+      and clearData:find(";", 1, true) == nil
+      and event_count("ke_standings", -1, clearData or "") >= 1,
+    "finished=" .. tostring(raceFinished) .. " phase=" .. state_phase()
+      .. " data=" .. tostring(clearData))
+
+  -- Stale picker seq is ignored silently; a legacy reply without seq works.
+  setup({ 0, 1 })
+  accept_duel(0, 1)
+  local pickData = last_event_data("ke_duel_pick_route", 0) or ""
+  local pickSeq = tonumber(pickData:match("^seq=(%d+)$"))
+  reset_logs()
+  ke_onDuelFinish(0, valid_route() .. "|seq=" .. tostring((pickSeq or 10) - 1))
+  local staleIgnored = pickSeq ~= nil and duel_active_json()
+    and event_count("ke_prepare") == 0 and event_count("ke_stop") == 0
+    and #sent == 0
+  ke_onDuelFinish(0, valid_route())
+  local legacyAccepted = duel_active_json() and event_count("ke_prepare", 0) == 1
+    and event_count("ke_prepare", 1) == 1
+  report("duel_pick_route_seq_stale_ignored",
+    staleIgnored and legacyAccepted,
+    "pick=" .. pickData .. " stale=" .. tostring(staleIgnored)
+      .. " legacy=" .. tostring(legacyAccepted) .. " sent=" .. table.concat(sent, " | "))
+
+  -- NONE with the matching seq is accepted and stops the duel.
+  setup({ 0, 1 })
+  accept_duel(0, 1)
+  pickData = last_event_data("ke_duel_pick_route", 0) or ""
+  pickSeq = tonumber(pickData:match("^seq=(%d+)$"))
+  reset_logs()
+  ke_onDuelFinish(0, "NONE|seq=" .. tostring(pickSeq))
+  report("duel_pick_route_none_seq_accepted",
+    pickSeq ~= nil and not duel_active_json()
+      and stop_text(0):find("Не удалось найти ровную прямую дорогу", 1, true) ~= nil
+      and event_count("ke_prepare") == 0,
+    "pick=" .. pickData .. " active=" .. tostring(duel_active_json())
+      .. " stop=" .. stop_text(0))
 end
 EXTRA_DUEL()
 EXTRA_DUEL = nil

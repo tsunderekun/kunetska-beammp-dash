@@ -25,6 +25,7 @@ REQUIRED_PASSES = (
     'send_start_invalid_payloads_fall_back',
     'send_pos_label_sanitized_and_truncated',
     'send_pos_invalid_coords_rejected',
+    'send_pos_invalid_coords_exhausted_falls_back',
     'potato_commands_removed_noop_in_heat_intermission',
     'heat_final_still_starts_after_removed_potato_commands',
     'auth_role_aliases_bypass_whitelist',

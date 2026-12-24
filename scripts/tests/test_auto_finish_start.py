@@ -167,6 +167,7 @@ class AutoFinishServerLuaTests(unittest.TestCase):
         'drag_without_finish_uses_straight_picker',
         'rally_without_finish_picks_finish_and_start',
         'random_race_command_carries_derby_format',
+        'picker_seq_roundtrip_and_stale_ignored',
     )
 
     @classmethod

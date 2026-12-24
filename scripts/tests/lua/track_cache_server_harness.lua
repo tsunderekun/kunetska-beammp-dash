@@ -917,6 +917,65 @@ report("heat_final_track_used_reported",
   read_used())
 stop_race()
 
+-- 8b. heat_final final with per-finalist starts (startByPid) must not reuse
+--     the heat track cache: its .trk carries the heat START point.
+HEAT_START_T = {}
+function HEAT_START_T.run()
+  write_current_map()
+  write_index({})
+  set_world({ 0, 1, 2, 3 })
+  set_format("heat_final", { random_start = false, mode = "library" })
+  events = {}
+  sent = {}
+  start_race()
+  local heatId = state_race_id()
+  local heatTrack = make_track_text({
+    id = 0, format = "heat_final", surface = "asphalt", name = "Heat client track",
+    finish = { 0, 400, 0 }, start = { 0, 0, 0 },
+    route = { { 0, 0, 0 }, { 0, 200, 0 }, { 0, 400, 0 } },
+  })
+  submit_text(0, heatId, heatTrack)
+  local heatSubmitted = read_file(pending_path(heatId)) ~= ""
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  arrive(3, 1)
+  local intermission = state_phase()
+  events = {}
+  sent = {}
+  advance(10)
+  ke_onTick()
+  local finalId = state_race_id()
+  local chunkedTrack, headerWithParts, trackEvents = false, false, 0
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_track" then
+      trackEvents = trackEvents + 1
+      local raw = tostring(ev.data or "")
+      if raw:sub(1, 2) == "C|" then chunkedTrack = true end
+      if raw:sub(1, 2) == "H|" then
+        local parts = split(raw)
+        if (tonumber(parts[7]) or 0) > 0 then headerWithParts = true end
+      end
+    end
+  end
+  local fp0, fp1 = prepare_parts(0), prepare_parts(1)
+  report("heat_final_start_by_pid_drops_heat_track",
+    heatSubmitted and intermission == "intermission" and state_phase() == "countdown"
+      and finalId ~= heatId
+      and not chunkedTrack and not headerWithParts
+      and fp0 and fp1 and fp0[11] == "1" and fp1[11] == "1"
+      and fp0[12] ~= fp1[12],
+    "heat=" .. tostring(heatId) .. "->" .. tostring(finalId)
+      .. " inter=" .. tostring(intermission) .. " phase=" .. state_phase()
+      .. " chunk=" .. tostring(chunkedTrack) .. " header=" .. tostring(headerWithParts)
+      .. " trackEvents=" .. tostring(trackEvents)
+      .. " starts=" .. tostring(fp0 and fp0[12]) .. "/" .. tostring(fp1 and fp1[12]))
+  stop_race()
+end
+HEAT_START_T.run()
+HEAT_START_T = nil
+
 -- ---------------------------------------------------------------------------
 -- 9. Rotation and the per-bucket limit.  Fresh tracks are picked first; when
 --    all candidates are recent and the bucket still has room, no library
@@ -1092,13 +1151,16 @@ report("library_finish_payload_has_avoid",
   avoidFinishEv ~= nil and #avoidFinishParts == 4
     and avoidFinishData:find("|avoid=", 1, true) ~= nil
     and avoidFinishData:find("1200.0:3400.0", 1, true) ~= nil
-    and avoidFinishData:find("2200.0:4400.0", 1, true) ~= nil,
+    and avoidFinishData:find("2200.0:4400.0", 1, true) ~= nil
+    and avoidFinishData:match(";seq=%d+$") ~= nil,
   avoidFinishData)
 advance(5)
 ke_onTick()
 local avoidFinishRetryEv = last_event("ke_pick_random_finish")
 report("library_finish_retry_keeps_avoid",
-  avoidFinishRetryEv ~= nil and tostring(avoidFinishRetryEv.data or "") == avoidFinishData,
+  avoidFinishRetryEv ~= nil
+    and (tostring(avoidFinishRetryEv.data or ""):gsub(";seq=%d+$", "")) == (avoidFinishData:gsub(";seq=%d+$", ""))
+    and tostring(avoidFinishRetryEv.data or ""):match(";seq=%d+$") ~= nil,
   tostring(avoidFinishRetryEv and avoidFinishRetryEv.data))
 
 ke_onSendPos(avoidFinishRetryEv.pid, "1200.00|3400.00|0.00|test|asphalt")
@@ -1106,10 +1168,11 @@ local avoidStartEv = last_event("ke_pick_random_start")
 local avoidStartData = avoidStartEv and tostring(avoidStartEv.data or "") or ""
 local avoidStartParts = split(avoidStartData)
 report("library_start_payload_has_avoid",
-  avoidStartEv ~= nil and #avoidStartParts >= 6
+  avoidStartEv ~= nil and #avoidStartParts == 6
     and avoidStartData:find("|avoid=", 1, true) ~= nil
     and avoidStartData:find("1100.0:3300.0", 1, true) ~= nil
-    and avoidStartData:find("2100.0:4300.0", 1, true) ~= nil,
+    and avoidStartData:find("2100.0:4300.0", 1, true) ~= nil
+    and avoidStartData:match(";seq=%d+$") ~= nil,
   avoidStartData)
 ke_onSendStart(avoidStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
 local avoidRaceId = state_race_id()
@@ -1153,14 +1216,14 @@ start_race()
 local ctxFinishEv = last_event("ke_pick_random_finish")
 local ctxFinishData = ctxFinishEv and tostring(ctxFinishEv.data or "") or ""
 report("library_context_change_clears_recent_avoid",
-  ctxFinishEv ~= nil and ctxFinishData == "auto|700|3200",
+  ctxFinishEv ~= nil and ctxFinishData:match("^auto|700|3200|seq=%d+$") ~= nil,
   ctxFinishData)
 ke_onSendPos(ctxFinishEv.pid, "3100.00|3500.00|0.00|test|asphalt")
 local ctxStartEv = last_event("ke_pick_random_start")
 local ctxStartData = ctxStartEv and tostring(ctxStartEv.data or "") or ""
 report("library_context_change_start_old_payload",
   ctxStartEv ~= nil and ctxStartData:find("avoid=", 1, true) == nil
-    and #split(ctxStartData) == 5,
+    and ctxStartData:match("^[%-%d%.]+|[%-%d%.]+|[%-%d%.]+|1000|4000|seq=%d+$") ~= nil,
   ctxStartData)
 ke_onSendStart(ctxStartEv.pid, "10.00|20.00|30.00|0.000|1.000|400.00")
 stop_race()
@@ -1185,14 +1248,15 @@ start_race()
 local genFinishEv = last_event("ke_pick_random_finish")
 local genFinishData = genFinishEv and tostring(genFinishEv.data or "") or ""
 report("generate_finish_payload_no_avoid_initially",
-  genFinishEv ~= nil and genFinishData == "auto|700|3200",
+  genFinishEv ~= nil and genFinishData:match("^auto|700|3200|seq=%d+$") ~= nil,
   genFinishData)
 ke_onSendPos(genFinishEv.pid, "5100.00|6100.00|0.00|test|asphalt")
 local genStartEv = last_event("ke_pick_random_start")
 local genStartData = genStartEv and tostring(genStartEv.data or "") or ""
 report("generate_start_payload_old_format",
-  genStartEv ~= nil and #split(genStartData) == 5
-    and genStartData:find("avoid=", 1, true) == nil,
+  genStartEv ~= nil and #split(genStartData) == 6
+    and genStartData:find("avoid=", 1, true) == nil
+    and genStartData:match("|seq=%d+$") ~= nil,
   genStartData)
 ke_onSendStart(genStartEv.pid, "5200.00|6200.00|0.00|0.000|1.000|400.00")
 local genRaceId = state_race_id()
@@ -1236,14 +1300,15 @@ start_race()
 local genCtxFinishEv = last_event("ke_pick_random_finish")
 local genCtxFinishData = genCtxFinishEv and tostring(genCtxFinishEv.data or "") or ""
 report("generate_context_change_clears_recent_generated",
-  genCtxFinishEv ~= nil and genCtxFinishData == "auto|700|3200",
+  genCtxFinishEv ~= nil and genCtxFinishData:match("^auto|700|3200|seq=%d+$") ~= nil,
   genCtxFinishData)
 ke_onSendPos(genCtxFinishEv.pid, "5500.00|6500.00|0.00|test|asphalt")
 local genCtxStartEv = last_event("ke_pick_random_start")
 local genCtxStartData = genCtxStartEv and tostring(genCtxStartEv.data or "") or ""
 report("generate_context_change_start_old_payload",
   genCtxStartEv ~= nil and genCtxStartData:find("avoid=", 1, true) == nil
-    and #split(genCtxStartData) == 5,
+    and #split(genCtxStartData) == 6
+    and genCtxStartData:match("|seq=%d+$") ~= nil,
   genCtxStartData)
 ke_onSendStart(genCtxStartEv.pid, "5600.00|6600.00|0.00|0.000|1.000|400.00")
 stop_race()

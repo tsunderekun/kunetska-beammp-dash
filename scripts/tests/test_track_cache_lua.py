@@ -100,6 +100,7 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'heat_final_race_track_stage_label',
             'heat_final_not_prepared_for_eliminated',
             'heat_final_track_used_reported',
+            'heat_final_start_by_pid_drops_heat_track',
             'library_under_limit_generates_not_replay',
             'library_under_limit_ignores_used_falling_out_of_recent',
             'library_full_limit_rotates_recent_tracks',

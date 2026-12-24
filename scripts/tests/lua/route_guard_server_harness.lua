@@ -670,6 +670,164 @@ do
   ke_onChatMessage(0, "Player0", "/stoprace")
 end
 
+-- ---------------------------------------------------------------------------
+-- 9. Drag cancellation after a route retry sends a single message (no two
+--    contradictory cancel broadcasts back to back) for invalid reply, timeout
+--    and picker disconnect.
+-- ---------------------------------------------------------------------------
+DRAG_CANCEL_T = {}
+function DRAG_CANCEL_T.enterRetry()
+  set_world({ 0 })
+  set_format("drag")
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_drag")
+  if pick then
+    ke_onSendDrag(pick.pid, "10.00|20.00|5.00|10.00|422.34|5.00|0.000|1.000|402.3|A")
+  end
+  ke_onDragUnavailable(0, "rejected")
+  events = {}
+  sent = {}
+end
+function DRAG_CANCEL_T.cancelCount()
+  local n = 0
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("Драг отменён", 1, true) then n = n + 1 end
+  end
+  return n
+end
+function DRAG_CANCEL_T.run()
+  DRAG_CANCEL_T.enterRetry()
+  ke_onSendDrag(0, "NONE")
+  local invalidCount = DRAG_CANCEL_T.cancelCount()
+  local invalidOk = state_phase() == "idle" and invalidCount == 1
+  DRAG_CANCEL_T.enterRetry()
+  advance(10)
+  ke_onTick()
+  local timeoutCount = DRAG_CANCEL_T.cancelCount()
+  local timeoutOk = state_phase() == "idle" and timeoutCount == 1
+  DRAG_CANCEL_T.enterRetry()
+  players[0] = nil
+  vehicles[0] = nil
+  ke_onPlayerDisconnect(0)
+  local disconnectCount = DRAG_CANCEL_T.cancelCount()
+  local disconnectOk = state_phase() == "idle" and disconnectCount == 1
+  report("drag_cancel_single_message",
+    invalidOk and timeoutOk and disconnectOk,
+    "invalid=" .. tostring(invalidCount) .. " timeout=" .. tostring(timeoutCount)
+      .. " disconnect=" .. tostring(disconnectCount))
+  players = {}
+  vehicles = {}
+end
+DRAG_CANCEL_T.run()
+DRAG_CANCEL_T = nil
+
+-- ---------------------------------------------------------------------------
+-- 10. Picker seq token: requests carry seq, stale replies are ignored without
+--     clearing/advancing the pending picker, matching seq and NONE|seq=N are
+--     accepted, and legacy replies without seq still work.
+-- ---------------------------------------------------------------------------
+SEQ_T = {}
+function SEQ_T.run()
+  -- Ring finish picker (two candidates).
+  set_world({ 0, 1 })
+  set_format("ring")
+  events = {}
+  sent = {}
+  start_race()
+  local finishEv = last_event("ke_pick_random_finish")
+  local finishData = finishEv and tostring(finishEv.data or "") or ""
+  local finishSeq = tonumber(finishData:match("|seq=(%d+)$"))
+  events = {}
+  sent = {}
+  ke_onSendPos(finishEv.pid, "NONE|seq=" .. tostring((finishSeq or 10) - 1))
+  local finishStale = finishSeq ~= nil and count_events("ke_pick_random_finish") == 0
+    and #sent == 0 and state_phase() == "idle"
+  ke_onSendPos(finishEv.pid, "NONE|seq=" .. tostring(finishSeq))
+  local nextFinish = last_event("ke_pick_random_finish")
+  local nextFinishData = nextFinish and tostring(nextFinish.data or "") or ""
+  local nextFinishSeq = tonumber(nextFinishData:match("|seq=(%d+)$"))
+  report("ring_finish_picker_seq_stale_ignored",
+    finishData:match("|seq=%d+$") ~= nil and finishStale,
+    "data=" .. finishData .. " stale=" .. tostring(finishStale))
+  report("ring_finish_picker_none_seq_accepted",
+    nextFinish ~= nil and nextFinish.pid ~= finishEv.pid
+      and nextFinishSeq ~= nil and nextFinishSeq ~= finishSeq,
+    "first=" .. finishData .. " next=" .. nextFinishData)
+  sent = {}
+  ke_onSendPos(nextFinish.pid, "NONE")
+  report("ring_finish_picker_legacy_accepted",
+    chat_has("Кольцо недоступно"), table.concat(sent, " | "))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- Sprint random start picker (two candidates).
+  set_world({ 0, 1 })
+  set_format("sprint", true)
+  events = {}
+  sent = {}
+  start_race()
+  local startEv = last_event("ke_pick_random_start")
+  local startData = startEv and tostring(startEv.data or "") or ""
+  local startSeq = tonumber(startData:match("|seq=(%d+)$"))
+  events = {}
+  sent = {}
+  ke_onSendStart(startEv.pid, "NONE|seq=" .. tostring((startSeq or 10) - 1))
+  local startStale = startSeq ~= nil and count_events("ke_pick_random_start") == 0
+    and #sent == 0 and state_phase() == "idle"
+  ke_onSendStart(startEv.pid, "NONE|seq=" .. tostring(startSeq))
+  local nextStart = last_event("ke_pick_random_start")
+  local nextStartData = nextStart and tostring(nextStart.data or "") or ""
+  local nextStartSeq = tonumber(nextStartData:match("|seq=(%d+)$"))
+  report("sprint_start_picker_seq_stale_ignored",
+    startData:match("|seq=%d+$") ~= nil and startStale,
+    "data=" .. startData .. " stale=" .. tostring(startStale))
+  report("sprint_start_picker_none_seq_accepted",
+    nextStart ~= nil and nextStart.pid ~= startEv.pid
+      and nextStartSeq ~= nil and nextStartSeq ~= startSeq,
+    "first=" .. startData .. " next=" .. nextStartData)
+  sent = {}
+  ke_onSendStart(nextStart.pid, "NONE")
+  report("sprint_start_picker_legacy_accepted",
+    state_phase() == "countdown" and chat_has("Общий старт не выбран"),
+    "phase=" .. state_phase() .. " sent=" .. table.concat(sent, " | "))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- Drag picker (two candidates).
+  set_world({ 0, 1 })
+  set_format("drag")
+  events = {}
+  sent = {}
+  start_race()
+  local dragEv = last_event("ke_pick_drag")
+  local dragData = dragEv and tostring(dragEv.data or "") or ""
+  local dragSeq = tonumber(dragData:match("^seq=(%d+)$"))
+  events = {}
+  sent = {}
+  ke_onSendDrag(dragEv.pid, "NONE|seq=" .. tostring((dragSeq or 10) - 1))
+  local dragStale = dragSeq ~= nil and count_events("ke_pick_drag") == 0
+    and #sent == 0 and state_phase() == "idle"
+  ke_onSendDrag(dragEv.pid, "NONE|seq=" .. tostring(dragSeq))
+  local nextDrag = last_event("ke_pick_drag")
+  local nextDragData = nextDrag and tostring(nextDrag.data or "") or ""
+  local nextDragSeq = tonumber(nextDragData:match("^seq=(%d+)$"))
+  report("drag_picker_seq_stale_ignored",
+    dragData:match("^seq=%d+$") ~= nil and dragStale,
+    "data=" .. dragData .. " stale=" .. tostring(dragStale))
+  report("drag_picker_none_seq_accepted",
+    nextDrag ~= nil and nextDrag.pid ~= dragEv.pid
+      and nextDragSeq ~= nil and nextDragSeq ~= dragSeq,
+    "first=" .. dragData .. " next=" .. nextDragData)
+  sent = {}
+  ke_onSendDrag(nextDrag.pid, "NONE")
+  report("drag_picker_legacy_accepted",
+    state_phase() == "idle" and chat_has("Драг отменён"),
+    "phase=" .. state_phase() .. " sent=" .. table.concat(sent, " | "))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+SEQ_T.run()
+SEQ_T = nil
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

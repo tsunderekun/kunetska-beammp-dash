@@ -343,5 +343,51 @@ report("random_race_command_carries_derby_format",
     tostring(fmtPick ~= nil), tostring(fmtStart ~= nil), fmtState:sub(1, 240)))
 
 stop_race()
+
+-- 7. Picker seq round trip: requests carry seq, stale replies are ignored
+-- without clearing the pending picker, matching replies launch the race.
+SEQ_AUTO = {}
+function SEQ_AUTO.run()
+  setup("sprint", "0")
+  send_cmd("START_RACE|0|15|1")
+  local finishPick = last_event("ke_pick_random_finish")
+  local finishData = finishPick and tostring(finishPick.data or "") or ""
+  local finishSeq = tonumber(finishData:match("|seq=(%d+)$"))
+  reset_logs()
+  if finishPick then
+    ke_onSendPos(finishPick.pid,
+      "120.00|240.00|1.00|Stale|seq=" .. tostring((finishSeq or 10) - 1))
+  end
+  local finishStale = finishSeq ~= nil and state_phase() == "idle"
+    and state_text():find('"label":"Stale"', 1, true) == nil
+    and event_count("ke_pick_random_finish") == 0 and #sent == 0
+  if finishPick then
+    ke_onSendPos(finishPick.pid, "130.00|250.00|1.00|Seq Road|seq=" .. tostring(finishSeq))
+  end
+  local startPick = last_event("ke_pick_random_start")
+  local startData = startPick and tostring(startPick.data or "") or ""
+  local startSeq = tonumber(startData:match("|seq=(%d+)$"))
+  reset_logs()
+  if startPick then
+    ke_onSendStart(startPick.pid, "NONE|seq=" .. tostring((startSeq or 10) - 1))
+  end
+  local startStale = startSeq ~= nil and state_phase() == "idle"
+    and event_count("ke_pick_random_start") == 0 and #sent == 0
+  if startPick then
+    ke_onSendStart(startPick.pid,
+      "100.00|200.00|5.00|1.000|0.000|1000|seq=" .. tostring(startSeq))
+  end
+  report("picker_seq_roundtrip_and_stale_ignored",
+    finishStale and startStale and startPick ~= nil
+      and state_phase() == "countdown"
+      and state_text():find('"label":"Seq Road"', 1, true) ~= nil,
+    "finish=" .. finishData .. " start=" .. startData
+      .. " staleFinish=" .. tostring(finishStale) .. " staleStart=" .. tostring(startStale)
+      .. " phase=" .. state_phase())
+  stop_race()
+end
+SEQ_AUTO.run()
+SEQ_AUTO = nil
+
 _G.results_text = table.concat(lines, "\n")
 _G.results_fail = failures

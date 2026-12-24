@@ -515,6 +515,30 @@ report("send_pos_invalid_coords_rejected",
   string.format("nan=%s inf=%s label=%s", tostring(nanRejected), tostring(infRejected), finish_label()))
 stop_race()
 
+-- Invalid finish coordinates with no next candidate go through the shared
+-- finishExhausted path: the player still gets the clear message and the race
+-- launches from the current saved finish.
+stop_race()
+set_world({ 0 })
+write_settings({ format = "sprint" })
+write_pool("covet|Ibishu Covet|base_a\n")
+reset_logs()
+send_cmd("START_RANDOM_RACE|0|15|auto|700|3200|sprint|0")
+local invalidPick = last_event("ke_pick_random_finish")
+if invalidPick then
+  ke_onSendPos(invalidPick.pid, "nan|2.00|3.00|Bad")
+end
+report("send_pos_invalid_coords_exhausted_falls_back",
+  invalidPick ~= nil and state_phase() == "idle"
+    and chat_contains("Не удалось определить координаты")
+    and chat_contains("стартуем с текущей точки")
+    and event_count("ke_pick_random_finish") == 1
+    and event_count("ke_pick_random_start") == 1,
+  string.format("pick=%s phase=%s picks=%d start=%d chat=%s", tostring(invalidPick ~= nil),
+    state_phase(), event_count("ke_pick_random_finish"),
+    event_count("ke_pick_random_start"), table.concat(sent, " | ")))
+stop_race()
+
 -- ---------------------------------------------------------------------------
 -- 4. Removed hot-potato commands are no-ops during heat_final intermission.
 -- ---------------------------------------------------------------------------

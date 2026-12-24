@@ -344,6 +344,7 @@ end
 KE.rt.tickCounter = 0
 KE.rt.lastStandingsAt = 0
 KE.rt.lastStandingsPhase = nil
+KE.rt.pickSeq = 0
 
 local function jsonEscape(s)
     s = tostring(s or "")
@@ -1472,6 +1473,7 @@ function ke_onTelemetry(playerID, data)
 end
 
 KE.sendStandings = nil
+KE.sendStandingsClear = nil
 -- Forward declarations: the actual implementations live next to the race
 -- launcher so they can reuse the participant/payload builders.
 KE.addCountdownParticipant = nil
@@ -2366,19 +2368,57 @@ function KE_TRACK.avoidForRace(kind, pending, mode)
     return KE_TRACK.buildAvoid(kind, fmt, surface)
 end
 
-function KE_TRACK.finishPickPayload(mode, minDist, maxDist, avoid)
+-- Monotonic picker request token: every new picker request or candidate gets a
+-- fresh seq stored on its pending table, so a late reply to an older picker
+-- cannot consume or advance the current one. Counter lives on KE.rt.
+function KE_TRACK.nextPickSeq(target)
+    KE.rt.pickSeq = (KE.rt.pickSeq or 0) + 1
+    local seq = KE.rt.pickSeq
+    if target then target.pick_seq = seq end
+    return seq
+end
+
+-- Picker replies may carry an optional trailing `seq=N` field. Non-numeric or
+-- missing seq is treated as a legacy reply and accepted as before.
+function KE_TRACK.splitPickSeq(raw)
+    local text = tostring(raw or "")
+    local body, seq = text:match("^(.-)|seq=(%d+)$")
+    if body ~= nil then return body, tonumber(seq) end
+    return text, nil
+end
+
+function KE_TRACK.pickSeqAccepted(expected, seq)
+    if seq == nil or expected == nil then return true end
+    return tonumber(expected) == tonumber(seq)
+end
+
+function KE_TRACK.finishPickPayload(mode, minDist, maxDist, avoid, seq)
     local out = string.format("%s|%d|%d", tostring(mode or "auto"),
         tonumber(minDist) or 700, tonumber(maxDist) or 3200)
-    if type(avoid) == "string" and avoid ~= "" then out = out .. "|" .. avoid end
+    local token = nil
+    if seq ~= nil then token = "seq=" .. tostring(seq) end
+    if type(avoid) == "string" and avoid ~= "" then
+        out = out .. "|" .. avoid
+        if token then out = out .. ";" .. token end
+    elseif token then
+        out = out .. "|" .. token
+    end
     return out
 end
 
-function KE_TRACK.startPickPayload(finish, avoid)
+function KE_TRACK.startPickPayload(finish, avoid, seq)
     local fx = (finish and tonumber(finish.x)) or 0
     local fy = (finish and tonumber(finish.y)) or 0
     local fz = (finish and tonumber(finish.z)) or 0
     local out = string.format("%.2f|%.2f|%.2f|1000|4000", fx, fy, fz)
-    if type(avoid) == "string" and avoid ~= "" then out = out .. "|" .. avoid end
+    local token = nil
+    if seq ~= nil then token = "seq=" .. tostring(seq) end
+    if type(avoid) == "string" and avoid ~= "" then
+        out = out .. "|" .. avoid
+        if token then out = out .. ";" .. token end
+    elseif token then
+        out = out .. "|" .. token
+    end
     return out
 end
 
@@ -2498,7 +2538,9 @@ function KE_TRACK.beginRace(opts)
     if opts.stage == "final" then
         local rec = state.current_track
         state.pending_library_track = nil
-        if rec and rec.format == "heat_final" then
+        -- A shared final grid can reuse the heat track cache. Per-finalist
+        -- starts (startByPid) cannot: the cached .trk carries the heat START.
+        if rec and rec.format == "heat_final" and opts.startByPid == nil then
             rec.race_id = raceId
             if rec.source == "library" then KE_TRACK.writeUsed(rec, raceId) end
         else
@@ -2873,6 +2915,7 @@ KE.duelState = {
     countdown_announced = {},
     start_time = 0,
     race_deadline = nil,
+    pick_seq = nil,
     car_name = "",
     start_info = nil,
     finish = nil,
@@ -3037,6 +3080,8 @@ local function stopDuel(reason)
     KE.duelState.start_info = nil
     KE.duelState.finish = nil
     KE.duelState.route_len = 0
+    KE.duelState.pick_seq = nil
+    if KE.sendStandingsClear then KE.sendStandingsClear() end
     if KE.writeStateJson then KE.writeStateJson() end
 end
 
@@ -3119,6 +3164,7 @@ local function duelRespond(responderPid, fromPid, accept)
     if state.proposal and state.proposal.active and KE.closeProposal then KE.closeProposal(nil, true) end
     KE.duelState.active = true
     state.duel_active = true
+    if KE.sendStandingsClear then KE.sendStandingsClear() end
     KE.duelState.phase = "picking"
     KE.duelState.picking_deadline = os.time() + 8
     KE.duelState.race_deadline = nil
@@ -3136,7 +3182,8 @@ local function duelRespond(responderPid, fromPid, accept)
     duelStatus(inv.from_pid, string.format("accepted|%d|%s", responderPid, duelCleanName(responderName)))
     duelStatus(responderPid, string.format("accepted|%d|%s", tonumber(inv.from_pid) or 0, duelCleanName(challengerName)))
     if KE.writeStateJson then KE.writeStateJson() end
-    MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_route", "")
+    local routeSeq = KE_TRACK.nextPickSeq(KE.duelState)
+    MP.TriggerClientEvent(inv.from_pid, "ke_duel_pick_route", "seq=" .. tostring(routeSeq))
     return true
 end
 
@@ -3178,6 +3225,8 @@ end
 function ke_onDuelFinish(playerID, data)
     if not KE.duelState.active or KE.duelState.phase ~= "picking" then return end
     if playerID ~= KE.duelState.p1 then return end
+    local raw, seq = KE_TRACK.splitPickSeq(data)
+    if not KE_TRACK.pickSeqAccepted(KE.duelState.pick_seq, seq) then return end
     if state.phase == "ready" and KE.cancelPendingReady then KE.cancelPendingReady(T("Проверка готовности отменена: начинается дуэль.", "Ready check cancelled: the duel is starting.")) end
     state.pending_start_race = nil
     state.pending_random_race = nil
@@ -3186,7 +3235,6 @@ function ke_onDuelFinish(playerID, data)
     state.race_selection = nil
     state.countdown_selection = nil
     if KE.closeProposal then KE.closeProposal(nil, true) end
-    local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         stopDuel(T("Не удалось найти ровную прямую дорогу для дуэли.", "Could not find a flat straight road for the duel."))
         return
@@ -4104,7 +4152,8 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
                 candidate_index = 1,
                 deadline = os.time() + 4,
             }
-            MP.TriggerClientEvent(pid, "ke_pick_drag", "")
+            local dragSeq = KE_TRACK.nextPickSeq(state.pending_drag)
+            MP.TriggerClientEvent(pid, "ke_pick_drag", "seq=" .. tostring(dragSeq))
             broadcast(T("Драг: ищу прямую дорогу на 1/4 или 1/8 мили...", "Drag: looking for a 1/4 or 1/8 mile straight road..."))
             return true
         elseif configuredFormat == "rally" then
@@ -4221,6 +4270,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         }
         local startAvoid = KE_TRACK.avoidForRace("start", startPending)
         startPending.start_avoid = startAvoid or ""
+        local startSeq = KE_TRACK.nextPickSeq(startPending)
         state.pending_start_race = startPending
         MP.TriggerClientEvent(pid, "ke_race_format", configuredFormat or state.race_format or "sprint")
         if configuredFormat == "rally" or state.race_format == "rally" then
@@ -4229,7 +4279,7 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
             MP.TriggerClientEvent(pid, "ke_rally_surface", surface)
         end
         MP.TriggerClientEvent(pid, "ke_pick_random_start",
-            KE_TRACK.startPickPayload(state.finish, startAvoid))
+            KE_TRACK.startPickPayload(state.finish, startAvoid, startSeq))
         return true
     else
         return launchRaceWithStart(allowRepair, radiusOverride, nil, wantDerby,
@@ -4241,6 +4291,8 @@ function ke_onSendStart(playerID, data)
     local pr = state.pending_start_race
     if not pr then return end
     if pr.asked_pid and playerID ~= pr.asked_pid then return end
+    local raw, seq = KE_TRACK.splitPickSeq(data)
+    if not KE_TRACK.pickSeqAccepted(pr.pick_seq, seq) then return end
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or state.phase == "intermission" or KE.duelState.active then
         state.pending_start_race = nil
@@ -4249,7 +4301,6 @@ function ke_onSendStart(playerID, data)
     end
     state.pending_start_race = nil
 
-    local raw = tostring(data or "")
     local launchOpts = pr.race_format and { raceFormat = pr.race_format } or nil
     if raw == "NONE" or raw == "" then
         KE_ROUTE.startFallback(pr, "none", playerID)
@@ -4283,13 +4334,15 @@ function ke_onSendDrag(playerID, data)
     local pr = state.pending_drag
     if not pr then return end
     if pr.asked_pid and playerID ~= pr.asked_pid then return end
+    local raw, seq = KE_TRACK.splitPickSeq(data)
+    if not KE_TRACK.pickSeqAccepted(pr.pick_seq, seq) then return end
     if state.phase ~= "idle" and state.phase ~= "finished" then
         state.pending_drag = nil
         return
     end
     local function reject(text, en)
-        broadcast(T("Драг отменён: ", "Drag cancelled: ") .. T(text, en or text))
         if KE_ROUTE.advanceDrag(pr) then
+            broadcast(T("Драг отменён: ", "Drag cancelled: ") .. T(text, en or text))
             KE.writeStateJson()
             return
         end
@@ -4297,10 +4350,11 @@ function ke_onSendDrag(playerID, data)
         if pr.route_retry then
             state.route_retry = nil
             broadcast(KE_ROUTE.message("drag", "no_straight", false))
+        else
+            broadcast(T("Драг отменён: ", "Drag cancelled: ") .. T(text, en or text))
         end
         KE.writeStateJson()
     end
-    local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         reject("не найдена достаточно прямая дорога с выкатом.",
             "no straight enough road with runoff was found.")
@@ -5252,8 +5306,9 @@ function KE_ROUTE.requestRetry(r, pickerPid, why)
             deadline = os.time() + 4,
             route_retry = true,
         }
+        local dragSeq = KE_TRACK.nextPickSeq(state.pending_drag)
         MP.TriggerClientEvent(order[1], "ke_race_format", "drag")
-        MP.TriggerClientEvent(order[1], "ke_pick_drag", "")
+        MP.TriggerClientEvent(order[1], "ke_pick_drag", "seq=" .. tostring(dragSeq))
         broadcast(T("Драг: ищу другую прямую дорогу...", "Drag: looking for another straight road..."))
         KE.writeStateJson()
         return true
@@ -5349,6 +5404,7 @@ function KE_ROUTE.askFinishCandidate(pr, pid)
     if not pr or not pid then return false end
     pr.asked_pid = pid
     pr.deadline = os.time() + 4
+    local seq = KE_TRACK.nextPickSeq(pr)
     local fmt = pr.race_format or state.configured_format or state.race_format or "sprint"
     MP.TriggerClientEvent(pid, "ke_race_format", fmt)
     if fmt == "rally" then
@@ -5358,7 +5414,7 @@ function KE_ROUTE.askFinishCandidate(pr, pid)
     MP.TriggerClientEvent(pid, "ke_pick_random_finish",
         KE_TRACK.finishPickPayload(pr.request_mode or "auto",
             tonumber(pr.request_min) or 700, tonumber(pr.request_max) or 3200,
-            pr.finish_avoid))
+            pr.finish_avoid, seq))
     return true
 end
 
@@ -5440,6 +5496,7 @@ function KE_ROUTE.advanceStart(pr)
         pr.candidate_index = idx + 1
         pr.asked_pid = cands[idx + 1]
         pr.deadline = os.time() + 4
+        local seq = KE_TRACK.nextPickSeq(pr)
         local fmt = pr.race_format or state.configured_format or state.race_format or "sprint"
         MP.TriggerClientEvent(pr.asked_pid, "ke_race_format", fmt)
         if fmt == "rally" then
@@ -5448,7 +5505,7 @@ function KE_ROUTE.advanceStart(pr)
             MP.TriggerClientEvent(pr.asked_pid, "ke_rally_surface", surface)
         end
         MP.TriggerClientEvent(pr.asked_pid, "ke_pick_random_start",
-            KE_TRACK.startPickPayload(state.finish, pr.start_avoid))
+            KE_TRACK.startPickPayload(state.finish, pr.start_avoid, seq))
         return true
     end
     return false
@@ -5500,8 +5557,9 @@ function KE_ROUTE.advanceDrag(pr)
         pr.candidate_index = idx + 1
         pr.asked_pid = cands[idx + 1]
         pr.deadline = os.time() + 4
+        local seq = KE_TRACK.nextPickSeq(pr)
         MP.TriggerClientEvent(pr.asked_pid, "ke_race_format", "drag")
-        MP.TriggerClientEvent(pr.asked_pid, "ke_pick_drag", "")
+        MP.TriggerClientEvent(pr.asked_pid, "ke_pick_drag", "seq=" .. tostring(seq))
         return true
     end
     return false
@@ -5720,8 +5778,9 @@ requestRandomFinish = function(targetPid, mode, minDist, maxDist)
         end
         MP.TriggerClientEvent(order[1], "ke_rally_surface", surface)
     end
+    local seq = KE_TRACK.nextPickSeq(pending)
     MP.TriggerClientEvent(order[1], "ke_pick_random_finish",
-        KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid))
+        KE_TRACK.finishPickPayload(m, mn, mx, pending.finish_avoid, seq))
     return true
 end
 
@@ -6745,6 +6804,12 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
 end
 
 function ke_onSendPos(playerID, data)
+    local raw, seq = KE_TRACK.splitPickSeq(data)
+    local asked = state.pending_random_race
+    if asked and asked.asked_pid == playerID
+        and not KE_TRACK.pickSeqAccepted(asked.pick_seq, seq) then
+        return
+    end
     if state.phase ~= "idle" and state.phase ~= "finished" then
         -- A picker reply that arrives after the event changed must not leave a
         -- pending launch behind.
@@ -6755,7 +6820,6 @@ function ke_onSendPos(playerID, data)
     -- Only the player the server asked may answer the picker (same rule as
     -- ke_onSendStart): a stranger's reply must not move the finish or clear
     -- the pending launch.
-    local asked = state.pending_random_race
     if not asked then
         MP.SendChatMessage(playerID, T("[Кунецка] Случайный финиш сейчас не выбирается.", "[Kunetska] No random finish is being picked right now."))
         return
@@ -6764,7 +6828,6 @@ function ke_onSendPos(playerID, data)
         MP.SendChatMessage(playerID, T("[Кунецка] Финиш сейчас выбирает другой игрок — подожди.", "[Kunetska] Another player is picking the finish — wait."))
         return
     end
-    local raw = tostring(data or "")
     if raw == "NONE" or raw == "" then
         local pending = state.pending_random_race
         if pending and KE_ROUTE.advanceFinish(pending) then
@@ -6795,6 +6858,7 @@ function ke_onSendPos(playerID, data)
             KE_ROUTE.finishExhausted(badPending, "bad_finish")
         else
             MP.SendChatMessage(playerID, T("[Кунецка] Не удалось определить координаты (сядь в машину).", "[Kunetska] Could not get your coordinates (get in a car)."))
+            if badPending then KE_ROUTE.finishExhausted(badPending, "bad_finish") end
         end
         return
     end
@@ -8818,10 +8882,11 @@ function ke_onPlayerDisconnect(playerID)
         local dragPending = state.pending_drag
         if not KE_ROUTE.advanceDrag(dragPending) then
             state.pending_drag = nil
-            broadcast(T("Драг отменён: клиент выбора прямой вышел.", "Drag cancelled: the road picker left."))
             if dragPending.route_retry then
                 state.route_retry = nil
                 broadcast(KE_ROUTE.message("drag", "picker_left", false))
+            else
+                broadcast(T("Драг отменён: клиент выбора прямой вышел.", "Drag cancelled: the road picker left."))
             end
             KE.writeStateJson()
         else
@@ -9589,6 +9654,7 @@ local function sendStandingsClear()
     MP.TriggerClientEvent(-1, "ke_standings", string.format("%s|%s|0|%s", mode,
         tostring(state.phase), tostring(state.car_seed or 0)))
 end
+KE.sendStandingsClear = sendStandingsClear
 
 function ke_onTick(playerID)
     -- Any MP.RegisterEvent event is reachable from clients via
@@ -9698,10 +9764,11 @@ function ke_onTick(playerID)
             KE.writeStateJson()
         else
             state.pending_drag = nil
-            broadcast(T("Драг отменён: прямая дорога не найдена.", "Drag cancelled: no straight road was found."))
             if pr.route_retry then
                 state.route_retry = nil
                 broadcast(KE_ROUTE.message("drag", "finish_timeout", false))
+            else
+                broadcast(T("Драг отменён: прямая дорога не найдена.", "Drag cancelled: no straight road was found."))
             end
             KE.writeStateJson()
         end
