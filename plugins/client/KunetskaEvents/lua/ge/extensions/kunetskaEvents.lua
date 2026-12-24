@@ -4241,6 +4241,131 @@ M._rallyStageIssue = function(startPos, finishPos, route, routeLen)
     return nil
 end
 
+-- Finish-only rally validation used by the finish picker before replying:
+-- the finish point must have a straight road approach behind it, at least
+-- 80 m of runoff in the same direction and no crest in the last 30 m. Both
+-- road directions through the candidate node are checked; length/detour of
+-- the full start->finish route stays in _rallyStageIssue (start picker and
+-- ke_prepare). Returns nil when valid, otherwise a reason string.
+M._rallyFinishIssue = function(finishPos, item)
+    if not finishPos then return "no_finish" end
+    local mapData = map and map.getMap and map.getMap() or nil
+    if not mapData or not mapData.nodes then return nil end
+    local nodes = mapData.nodes
+    local rg = M._roadGraph and M._roadGraph(mapData) or nil
+    if not rg then return nil end
+    local cg = M._blockedGraph and M._blockedGraph() or nil
+    local nodeId = item and item.id
+    if nodeId == nil then
+        local bestD = 15
+        for id, node in pairs(nodes) do
+            if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
+                local dx, dy = node.pos.x - finishPos.x, node.pos.y - finishPos.y
+                local d = math.sqrt(dx * dx + dy * dy)
+                if d < bestD then bestD, nodeId = d, id end
+            end
+        end
+    end
+    if nodeId == nil then return nil end
+    local node = nodes[nodeId]
+    if not node or not node.pos then return nil end
+    local startPos = vec3(node.pos.x, node.pos.y, node.pos.z)
+    local function posOf(id)
+        local n = nodes[id]
+        if n and n.pos then return vec3(n.pos.x, n.pos.y, n.pos.z) end
+        return nil
+    end
+    local cos25 = math.cos(math.rad(25))
+    local function walk(fromId, dirx, diry, maxDist, collect)
+        local curId, prevId = fromId, nil
+        local curPos = posOf(curId)
+        local total = 0
+        local pts = collect and { curPos } or nil
+        local steps = 0
+        while curPos and total < maxDist and steps < 160 do
+            steps = steps + 1
+            local bestNb, bestDot, bestPos = nil, nil, nil
+            for _, edge in ipairs(rg.adj[curId] or {}) do
+                local linkId, link = edge.id, edge.link
+                if linkId ~= prevId and link and (tonumber(link.drivability) or 0) >= 0.05
+                    and M._isOpenRoadLink(link, curId, linkId, cg) then
+                    local nb = nodes[linkId]
+                    if nb and nb.pos and M._nodeAllowed(cg, linkId, nb) then
+                        local tp = posOf(linkId)
+                        local vx, vy = tp.x - curPos.x, tp.y - curPos.y
+                        local l = math.sqrt(vx * vx + vy * vy)
+                        if l > 0.5 then
+                            local dot = (vx * dirx + vy * diry) / l
+                            if dot >= cos25 then
+                                local lx, ly = tp.x - startPos.x, tp.y - startPos.y
+                                local lateral = math.abs(lx * diry - ly * dirx)
+                                if lateral <= 15 and (not bestDot or dot > bestDot) then
+                                    bestDot, bestNb, bestPos = dot, linkId, tp
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if not bestNb then break end
+            total = total + curPos:distance(bestPos)
+            if collect then pts[#pts + 1] = bestPos end
+            prevId, curId, curPos = curId, bestNb, bestPos
+        end
+        return total, pts
+    end
+    local lastWhy = "finish_not_straight"
+    for _, edge in ipairs(rg.adj[nodeId] or {}) do
+        local linkId, link = edge.id, edge.link
+        local driv = (link and link.drivability) or 0
+        if driv >= 0.05 and M._isOpenRoadLink(link, nodeId, linkId, cg) then
+            local nb = nodes[linkId]
+            if nb and nb.pos and M._nodeAllowed(cg, linkId, nb) then
+                local dx, dy = nb.pos.x - startPos.x, nb.pos.y - startPos.y
+                local l = math.sqrt(dx * dx + dy * dy)
+                if l > 0.5 then
+                    local nx, ny = dx / l, dy / l
+                    local run = walk(nodeId, nx, ny, 150, false)
+                    if run >= 80 then
+                        local backLen, backPts = walk(nodeId, -nx, -ny, 130, true)
+                        if backLen >= 100 and backPts then
+                            local route, routeLen, prev = {}, 0, nil
+                            for i = #backPts, 1, -1 do
+                                local p = backPts[i]
+                                if prev then routeLen = routeLen + p:distance(prev) end
+                                route[#route + 1] = { pos = vec3(p.x, p.y, p.z), dist = routeLen }
+                                prev = p
+                            end
+                            if M._finishApproachStraight(route, routeLen, startPos) then
+                                local lastP = pointAtDistance(route, routeLen)
+                                local prevP = pointAtDistance(route, math.max(0, routeLen - 15))
+                                if lastP and prevP and (lastP - prevP):length() >= 0.5 then
+                                    local a = pointAtDistance(route, math.max(0, routeLen - 30))
+                                    local b = pointAtDistance(route, math.max(0, routeLen - 15))
+                                    if a and b and math.abs(lastP.z - 2 * b.z + a.z) > 3 then
+                                        lastWhy = "crest"
+                                    else
+                                        return nil
+                                    end
+                                else
+                                    lastWhy = "finish_direction"
+                                end
+                            else
+                                lastWhy = "finish_not_straight"
+                            end
+                        else
+                            lastWhy = string.format("approach %.0f", backLen)
+                        end
+                    else
+                        lastWhy = string.format("runoff %.0f", run)
+                    end
+                end
+            end
+        end
+    end
+    return lastWhy
+end
+
 -- One diagnostic line per checkpoint/reason: written to the normal client log
 -- via _pickDiag so a missed checkpoint can be investigated from the live log.
 M._checkpointRefuse = function(idx, reason, meta, pos)
@@ -4881,7 +5006,7 @@ local function collectPoiCandidates(origin, minDist, maxDist, strictOnly, requir
     return fallback
 end
 
-local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt, preferAsphalt)
+local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt, preferAsphalt, strictSurface)
     local candidates = {}
     local relaxed = {}
     local anyRoad = {}
@@ -4900,10 +5025,17 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                 local rawDirt = false
                 local rawAsphalt = false
                 local maxDriv = 0
+                local pureDirt = true
+                local pureAsphalt = true
+                local hasOpen = false
                 local neighborPos = nil
                 for _, edge in ipairs(rg.adj[nodeId]) do
                     local linkId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
+                    if driv >= 0.05 and M._isOpenRoadLink(link, nodeId, linkId, cg) then
+                        hasOpen = true
+                        if driv <= 0.75 then pureAsphalt = false else pureDirt = false end
+                    end
                     if driv >= minDriv and M._isOpenRoadLink(link, nodeId, linkId, cg) then
                         hasDrivable = true
                         if driv > maxDriv then maxDriv = driv end
@@ -4922,15 +5054,24 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
                         end
                     end
                 end
+                local pureDirtOk = hasOpen and pureDirt
+                local pureAsphaltOk = hasOpen and pureAsphalt
                 local usable = hasDrivable
-                if preferDirt then usable = hasDirt
-                elseif preferAsphalt then usable = hasAsphalt end
+                if strictSurface and (preferDirt or preferAsphalt) then
+                    if preferDirt then usable = pureDirtOk
+                    elseif preferAsphalt then usable = pureAsphaltOk end
+                elseif preferDirt then
+                    usable = hasDirt
+                elseif preferAsphalt then
+                    usable = hasAsphalt
+                end
                 if usable then
                     local pos = vec3(node.pos.x, node.pos.y, node.pos.z)
                     local d = pos:distance(origin)
                     local item = { id = nodeId, pos = pos, dist = d, neighbor = neighborPos,
                         maxDriv = maxDriv, dirt = hasDirt, asphalt = hasAsphalt,
-                        rawDirt = rawDirt, rawAsphalt = rawAsphalt }
+                        rawDirt = rawDirt, rawAsphalt = rawAsphalt,
+                        pureDirt = pureDirtOk, pureAsphalt = pureAsphaltOk }
                     anyRoad[#anyRoad + 1] = item
                     if d >= minDist and d <= maxDist then
                         candidates[#candidates + 1] = item
@@ -4945,6 +5086,31 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
     if strictOnly then return {} end
     if #relaxed > 0 then return relaxed end
     return anyRoad
+end
+
+-- Rally surface selection: only pure dirt/asphalt nodes (all open drivable
+-- edges on one surface) are accepted. Prefer the requested surface in the
+-- distance window, then the opposite pure surface (caller reports the actual
+-- surface mismatch), then relaxed pure roads. Mixed junctions are never
+-- presented as gravel/asphalt; if the map has no pure road the picker answers
+-- NONE so the server can retry.
+M._collectRallyRoadCandidates = function(origin, minDist, maxDist, wantDirt, wantAsphalt)
+    local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt, true)
+    if #roads > 0 then return roads, "window" end
+    local otherDirt, otherAsphalt = false, false
+    if wantDirt then otherDirt, otherAsphalt = false, true
+    elseif wantAsphalt then otherDirt, otherAsphalt = true, false end
+    if wantDirt or wantAsphalt then
+        roads = collectRoadCandidates(origin, minDist, maxDist, true, otherDirt, otherAsphalt, true)
+        if #roads > 0 then return roads, "window-other" end
+    end
+    roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt, wantAsphalt, true)
+    if #roads > 0 then return roads, "relaxed" end
+    if wantDirt or wantAsphalt then
+        roads = collectRoadCandidates(origin, minDist, maxDist, false, otherDirt, otherAsphalt, true)
+        if #roads > 0 then return roads, "relaxed-other" end
+    end
+    return {}, "none"
 end
 
 -- Shared random-finish/start picker helpers. They live on M so the client file
@@ -5211,7 +5377,7 @@ M._finishRoadScore = function(item, mapData, cg)
     if m.degree == 1 then score = score + 450
     elseif m.degree > 2 then score = score + 250 + (m.degree - 2) * 80 end
     local driv = tonumber(item.maxDriv or m.maxDriv) or 0
-    if driv >= 0.75 then score = score - 12 end
+    if driv >= 0.75 and not item.dirt then score = score - 12 end
     return score
 end
 
@@ -5247,6 +5413,90 @@ M._pickStraightRoad = function(items, origin, skipHeading, mapData, cg)
     end
     if #out == 0 then return pool end
     return out
+end
+
+-- Rally finish candidate order: straight-cluster candidates first (shuffled
+-- so retries diversify), then the rest by _finishRoadScore. Unlike
+-- _pickStraightRoad this never drops the rest of the pool: the finish picker
+-- validates each candidate before replying and moves to the next invalid one.
+M._rallyFinishPool = function(items, origin, avoid, mapData, cg)
+    local filtered = M._pickAvoidFilter(items, avoid, 180)
+    filtered = M._pickRefine(filtered, origin, 150, false)
+    local scored, known = {}, false
+    for _, item in ipairs(filtered) do
+        if item and item.pos then
+            local score = M._finishRoadScore(item, mapData, cg)
+            if score ~= nil then known = true end
+            scored[#scored + 1] = { item = item, score = score }
+        end
+    end
+    if #scored == 0 then return {} end
+    if not known then
+        for i = #scored, 2, -1 do
+            local j = math.random(1, i)
+            scored[i], scored[j] = scored[j], scored[i]
+        end
+        local plain = {}
+        for i = 1, #scored do plain[i] = scored[i].item end
+        return plain
+    end
+    for _, entry in ipairs(scored) do
+        if entry.score == nil then entry.score = 1e9 end
+    end
+    table.sort(scored, function(a, b)
+        if math.abs(a.score - b.score) > 1e-6 then return a.score < b.score end
+        local ad, bd = a.item.dist or 0, b.item.dist or 0
+        if ad ~= bd then return ad < bd end
+        return tostring(a.item.id or "") < tostring(b.item.id or "")
+    end)
+    local best = scored[1].score
+    local head, rest = {}, {}
+    for _, entry in ipairs(scored) do
+        if entry.score <= best + 25 then head[#head + 1] = entry.item
+        else rest[#rest + 1] = entry.item end
+    end
+    for i = #head, 2, -1 do
+        local j = math.random(1, i)
+        head[i], head[j] = head[j], head[i]
+    end
+    local pool = {}
+    for _, item in ipairs(head) do pool[#pool + 1] = item end
+    for _, item in ipairs(rest) do pool[#pool + 1] = item end
+    return pool
+end
+
+-- Rally start candidate pool: never collapse to the best+25 straight cluster.
+-- Score-sort for useful preference, keep a broad top slice and shuffle it so
+-- the 12 validation attempts really test different road spots.
+M._rallyStartPool = function(items, origin, mapData, cg)
+    local seen, scored = {}, {}
+    for _, item in ipairs(items or {}) do
+        if item and item.pos then
+            local key = item.id ~= nil and tostring(item.id)
+                or string.format("%.2f|%.2f", item.pos.x or 0, item.pos.y or 0)
+            if not seen[key] then
+                seen[key] = true
+                scored[#scored + 1] = {
+                    item = item,
+                    score = M._finishRoadScore(item, mapData, cg) or 1e9,
+                }
+            end
+        end
+    end
+    table.sort(scored, function(a, b)
+        if math.abs(a.score - b.score) > 1e-6 then return a.score < b.score end
+        local ad, bd = a.item.dist or 0, b.item.dist or 0
+        if ad ~= bd then return ad < bd end
+        return tostring(a.item.id or "") < tostring(b.item.id or "")
+    end)
+    local pool = {}
+    local limit = math.min(#scored, 128)
+    for i = 1, limit do pool[i] = scored[i].item end
+    for i = #pool, 2, -1 do
+        local j = math.random(1, i)
+        pool[i], pool[j] = pool[j], pool[i]
+    end
+    return pool
 end
 
 -- Last-resort road search: nearest map nodes, ignoring the distance window and
@@ -5558,24 +5808,38 @@ local function onPickRandomFinish(rawData)
             poiNote = "off"
         end
         local surfaceWanted = wantDirt or wantAsphalt
-        local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt)
-        if #roads == 0 and surfaceWanted then
-            roads = collectRoadCandidates(origin, minDist, maxDist, true)
-            roadNote = "window-any"
+        local rallyFinish = surfaceWanted and mode ~= "poi"
+        local roads
+        if rallyFinish then
+            roads, roadNote = M._collectRallyRoadCandidates(origin, minDist, maxDist, wantDirt, wantAsphalt)
+            if #roads == 0 then
+                local detail = string.format("mode=%s, origin=%s, wanted=%s, roads=0 (%s), avoid=%d",
+                    tostring(mode), src, wantDirt and "gravel" or "asphalt", tostring(roadNote), #avoid)
+                M._pickDiag("rally", "no pure surface road", 0, detail)
+                reply("NONE", "no pure surface road", 0, detail)
+                M._showMsg(L("На карте нет чистых дорог для ралли.", "No pure rally road on the map."), 4)
+                return
+            end
+        else
+            roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt)
+            if #roads == 0 and surfaceWanted then
+                roads = collectRoadCandidates(origin, minDist, maxDist, true)
+                roadNote = "window-any"
+            end
+            if #roads == 0 then
+                roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt, wantAsphalt)
+                roadNote = "relaxed"
+            end
+            if #roads == 0 and surfaceWanted then
+                roads = collectRoadCandidates(origin, minDist, maxDist)
+                roadNote = "relaxed-any"
+            end
+            if #roads == 0 then
+                roads = M._pickNearestRoad(origin, 24)
+                roadNote = "nearest"
+            end
+            if #roads == 0 then roadNote = "none" end
         end
-        if #roads == 0 then
-            roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt, wantAsphalt)
-            roadNote = "relaxed"
-        end
-        if #roads == 0 and surfaceWanted then
-            roads = collectRoadCandidates(origin, minDist, maxDist)
-            roadNote = "relaxed-any"
-        end
-        if #roads == 0 then
-            roads = M._pickNearestRoad(origin, 24)
-            roadNote = "nearest"
-        end
-        if #roads == 0 then roadNote = "none" end
 
         local mapData = map and map.getMap and map.getMap() or nil
         local cg = M._blockedGraph and M._blockedGraph() or nil
@@ -5589,6 +5853,7 @@ local function onPickRandomFinish(rawData)
 
         local ringWanted = (M._raceFormatKey == "ring" or mode == "ring") and mode ~= "poi"
         local pick, kind = nil, nil
+        local finishRejected, finishLastWhy = 0, nil
         if ringWanted then
             -- Rings are often compact infield/circuit loops near the player
             -- (closer than the usual 700 m finish window), while the only
@@ -5623,7 +5888,33 @@ local function onPickRandomFinish(rawData)
             kind = "road"
         end
         if not pick then
-            if mode == "poi" then
+            if rallyFinish then
+                local pool = M._rallyFinishPool(roads, origin, avoid, mapData, cg)
+                local deadline = os.clock() + 1.5
+                local attempts = 0
+                for i = 1, #pool do
+                    if attempts >= 24 or os.clock() > deadline then break end
+                    local cand = pool[i]
+                    attempts = attempts + 1
+                    local why = M._rallyFinishIssue(cand.pos, cand)
+                    if not why then
+                        pick, kind = cand, "road"
+                        break
+                    end
+                    finishRejected = finishRejected + 1
+                    finishLastWhy = why
+                end
+                if not pick then
+                    local detail = string.format(
+                        "mode=%s, origin=%s, roads=%d (%s), avoid=%d, rally finish attempts=%d, last=%s",
+                        tostring(mode), src, #roads, tostring(roadNote), #avoid,
+                        attempts, tostring(finishLastWhy or "no_route"))
+                    M._pickDiag("rally", "no valid finish", #roads, detail)
+                    reply("NONE", "no valid finish", #roads, detail)
+                    M._showMsg(L("Не найден валидный финиш ралли.", "No valid rally finish found."), 4)
+                    return
+                end
+            elseif mode == "poi" then
                 pick = takeFrom(pois); kind = "poi"
                 if not pick then pick = takeFrom(roads, true); kind = "road" end
             else
@@ -5639,6 +5930,10 @@ local function onPickRandomFinish(rawData)
 
         local detail = string.format("mode=%s, origin=%s, pois=%d (%s), roads=%d (%s), avoid=%d",
             tostring(mode), src, #pois, poiNote, #roads, roadNote, #avoid)
+        if finishRejected > 0 then
+            detail = detail .. string.format(", finish rejected=%d, last=%s",
+                finishRejected, tostring(finishLastWhy or ""))
+        end
 
         if pick then
             local actualSurface = nil
@@ -5765,31 +6060,48 @@ local function onPickRandomStart(rawData)
         local wantDirt = rallyStart and not wantAsphalt
         local surfaceWanted = wantDirt or wantAsphalt
         local note = "window"
-        local roads = collectRoadCandidates(fPos, mn, mx, true, wantDirt, wantAsphalt)
-        if #roads == 0 and surfaceWanted then
-            roads = collectRoadCandidates(fPos, mn, mx, true)
-            note = "window-any"
+        local roads
+        if rallyStart then
+            roads, note = M._collectRallyRoadCandidates(fPos, mn, mx, wantDirt, wantAsphalt)
+            if #roads == 0 then
+                local detail = string.format(
+                    "origin=%s, anchor=%s, wanted=%s, roads=0 (%s), avoid=%d, no pure road",
+                    src, anchor, wantDirt and "gravel" or "asphalt", tostring(note), #avoid)
+                M._pickDiag("rally", "no pure surface road", 0, detail)
+                reply("NONE", "no pure surface road", 0, detail)
+                return
+            end
+        else
+            roads = collectRoadCandidates(fPos, mn, mx, true, wantDirt, wantAsphalt)
+            if #roads == 0 and surfaceWanted then
+                roads = collectRoadCandidates(fPos, mn, mx, true)
+                note = "window-any"
+            end
+            if #roads == 0 then
+                roads = collectRoadCandidates(fPos, mn, mx, false, wantDirt, wantAsphalt)
+                note = "relaxed"
+            end
+            if #roads == 0 and surfaceWanted then
+                roads = collectRoadCandidates(fPos, mn, mx)
+                note = "relaxed-any"
+            end
+            if #roads == 0 then
+                roads = M._pickNearestRoad(fPos, 24)
+                note = "nearest"
+            end
+            if #roads == 0 then note = "none" end
         end
-        if #roads == 0 then
-            roads = collectRoadCandidates(fPos, mn, mx, false, wantDirt, wantAsphalt)
-            note = "relaxed"
-        end
-        if #roads == 0 and surfaceWanted then
-            roads = collectRoadCandidates(fPos, mn, mx)
-            note = "relaxed-any"
-        end
-        if #roads == 0 then
-            roads = M._pickNearestRoad(fPos, 24)
-            note = "nearest"
-        end
-        if #roads == 0 then note = "none" end
 
         local pick, kind = nil, nil
         local startMap = map and map.getMap and map.getMap() or nil
         local startCg = M._blockedGraph and M._blockedGraph() or nil
         roads = M._pickAvoidFilter(roads, avoid, 250)
-        local roadPool = M._pickStraightRoad(roads, fPos, true, startMap, startCg)
-        local pick, kind = nil, nil
+        local roadPool
+        if rallyStart then
+            roadPool = M._rallyStartPool(roads, fPos, startMap, startCg)
+        else
+            roadPool = M._pickStraightRoad(roads, fPos, true, startMap, startCg)
+        end
         local rallyAttempts = 0
         local rallyLastWhy = nil
         if rallyStart then
@@ -5804,7 +6116,12 @@ local function onPickRandomStart(rawData)
                 local j = math.random(i, #order)
                 order[i], order[j] = order[j], order[i]
             end
+            local deadline = os.clock() + 2.5
             for i = 1, attempts do
+                if os.clock() > deadline then
+                    rallyLastWhy = rallyLastWhy and (rallyLastWhy .. " (deadline)") or "deadline"
+                    break
+                end
                 local cand = roadPool[order[i]]
                 rallyAttempts = rallyAttempts + 1
                 local route, routeLen = buildRoutePath(cand.pos, fPos)

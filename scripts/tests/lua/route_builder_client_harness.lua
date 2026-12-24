@@ -1474,9 +1474,7 @@ reset()
 M.ke_race_format("rally")
 M.ke_rally_surface("gravel")
 vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
-addNode(1, 0, 1000, 0, 4.0)
-addNode(2, 0, 1100, 0, 4.0)
-link(1, 2, 1.0); link(2, 1, 1.0)
+lineRoad(0, 1000, 0, 2200, 100, 1.0)
 sent = {}
 toasts = {}
 local okMis, errMis = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
@@ -1557,8 +1555,8 @@ do
   M.ke_race_format("rally")
   M.ke_rally_surface("gravel")
   vehicle = makeVehicle(0, 2500, 0, 0, 1, 0)
-  local savedPick = M._pickStraightRoad
-  M._pickStraightRoad = function()
+  local savedPick = M._rallyStartPool
+  M._rallyStartPool = function()
     return {
       { id = 901, pos = vec(0, 2400, 0), dist = 100, dirt = true, rawDirt = true },
       { id = 902, pos = vec(0, 500, 0), dist = 2000, dirt = true, rawDirt = true },
@@ -1568,7 +1566,7 @@ do
   toasts = {}
   logs = {}
   local ok, err = pcall(M.ke_pick_random_start, "0.00|2500.00|0.00|1000|4000")
-  M._pickStraightRoad = savedPick
+  M._rallyStartPool = savedPick
   local startItem = lastSent()
   local parts = split(startItem and startItem.data)
   local sx, sy = tonumber(parts[1]), tonumber(parts[2])
@@ -1586,8 +1584,8 @@ do
   M.ke_race_format("rally")
   M.ke_rally_surface("gravel")
   vehicle = makeVehicle(0, 2500, 0, 0, 1, 0)
-  local savedPick = M._pickStraightRoad
-  M._pickStraightRoad = function()
+  local savedPick = M._rallyStartPool
+  M._rallyStartPool = function()
     return {
       { id = 903, pos = vec(0, 2400, 0), dist = 100, dirt = true, rawDirt = true },
     }
@@ -1596,7 +1594,7 @@ do
   toasts = {}
   logs = {}
   local ok, err = pcall(M.ke_pick_random_start, "0.00|2500.00|0.00|1000|4000")
-  M._pickStraightRoad = savedPick
+  M._rallyStartPool = savedPick
   local startItem = lastSent()
   local diag = false
   for _, line in ipairs(logs) do
@@ -1607,6 +1605,199 @@ do
       and startItem.data == "NONE" and diag,
     tostring(err) .. " data=" .. tostring(startItem and startItem.data)
       .. " diag=" .. tostring(diag))
+end
+
+do
+-- Mixed junction: a node with three asphalt edges and one short dirt stub must
+-- not be classified as a dirt finish. With a pure dirt road elsewhere in the
+-- window the picker picks the pure dirt road; with only the junction in the
+-- window it answers NONE instead of presenting an asphalt junction as gravel.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+for i = 0, 20 do addNode(100 + i, 0, 2000 + i * 100, 0, 4.0) end
+for i = 0, 19 do
+  link(100 + i, 101 + i, 0.4)
+  link(101 + i, 100 + i, 0.4)
+end
+addNode(10, 200, 1200, 0, 4.0)
+addNode(11, 300, 1200, 0, 4.0)
+addNode(12, 200, 1300, 0, 4.0)
+addNode(13, 200, 1100, 0, 4.0)
+addNode(14, 208.4, 1200, 0, 4.0)
+link(10, 11, 1.0); link(11, 10, 1.0)
+link(10, 12, 1.0); link(12, 10, 1.0)
+link(10, 13, 1.0); link(13, 10, 1.0)
+link(10, 14, 0.5); link(14, 10, 0.5)
+sent = {}
+logs = {}
+toasts = {}
+local okIso, errIso = pcall(M.ke_pick_random_finish, "rally_gravel|1200|1230")
+local isoItem = lastSent()
+local isoDiag = false
+for _, line in ipairs(logs) do
+  if tostring(line):find("pick rally: no valid finish", 1, true)
+    or tostring(line):find("pick rally: no pure surface road", 1, true) then
+    isoDiag = true
+  end
+end
+sent = {}
+logs = {}
+toasts = {}
+if M._pickState then M._pickState.diagKey = ""; M._pickState.diagAt = 0 end
+local okFull, errFull = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
+local fullItem = lastSent()
+local fullParts = split(fullItem and fullItem.data)
+local fullX, fullY = tonumber(fullParts[1]), tonumber(fullParts[2])
+report("rally_mixed_junction_not_dirt_finish",
+  okIso and isoItem and isoItem.name == "ke_send_pos" and isoItem.data == "NONE" and isoDiag
+    and okFull and fullItem and fullItem.name == "ke_send_pos" and fullItem.data ~= "NONE"
+    and fullX == 0 and fullY and fullY >= 2000 and fullY <= 3300
+    and fullParts[5] == "gravel",
+  string.format("iso=%s/%s diag=%s full=%s x=%s y=%s err=%s/%s",
+    tostring(isoItem and isoItem.data), tostring(okIso), tostring(isoDiag),
+    tostring(fullItem and fullItem.data), tostring(fullX), tostring(fullY),
+    tostring(errIso), tostring(errFull)))
+end
+
+do
+-- Finish validation before reply: a finish with less than 80 m runoff (or no
+-- straight approach) is rejected by the picker itself and NONE is returned.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+lineRoad(0, 900, 0, 1050, 10, 0.4)
+sent = {}
+logs = {}
+toasts = {}
+local okRun, errRun = pcall(M.ke_pick_random_finish, "rally_gravel|995|1005")
+local runItem = lastSent()
+local runDiag = false
+for _, line in ipairs(logs) do
+  if tostring(line):find("pick rally: no valid finish", 1, true) then runDiag = true end
+end
+report("rally_finish_picker_rejects_short_runoff",
+  okRun and runItem and runItem.name == "ke_send_pos" and runItem.data == "NONE"
+    and runDiag,
+  string.format("ok=%s data=%s diag=%s err=%s", tostring(okRun),
+    tostring(runItem and runItem.data), tostring(runDiag), tostring(errRun)))
+end
+
+do
+-- Finish validation catches a crest in the last 30 m before the finish.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+lineRoad(0, 800, 0, 1200, 10, 0.4, function(x, y)
+  if math.abs(y - 990) < 0.01 or math.abs(y - 1010) < 0.01 then return 5 end
+  return 0
+end)
+sent = {}
+logs = {}
+toasts = {}
+local okCrest, errCrest = pcall(M.ke_pick_random_finish, "rally_gravel|995|1005")
+local crestItem = lastSent()
+local crestDiag = false
+for _, line in ipairs(logs) do
+  if tostring(line):find("pick rally: no valid finish", 1, true) then crestDiag = true end
+end
+report("rally_finish_picker_rejects_crest",
+  okCrest and crestItem and crestItem.name == "ke_send_pos" and crestItem.data == "NONE"
+    and crestDiag,
+  string.format("ok=%s data=%s diag=%s err=%s", tostring(okCrest),
+    tostring(crestItem and crestItem.data), tostring(crestDiag), tostring(errCrest)))
+end
+
+do
+-- Large dirt pool (>24 candidates): the rally start picker no longer collapses
+-- the pool to one node; it makes several attempts and finds a valid start.
+reset()
+lineRoad(0, 0, 0, 3000, 20, 0.4)
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 2500, 0, 0, 1, 0)
+local origPool = M._rallyStartPool
+local poolCount = 0
+M._rallyStartPool = function(...)
+  local out = origPool(...)
+  poolCount = #out
+  return out
+end
+local origStage = M._rallyStageIssue
+local stageCalls = 0
+M._rallyStageIssue = function(...)
+  stageCalls = stageCalls + 1
+  return origStage(...)
+end
+local origRandom = math.random
+math.random = function(a, b)
+  if b == nil then return 1 end
+  return a
+end
+sent = {}
+toasts = {}
+logs = {}
+local okBig, errBig = pcall(M.ke_pick_random_start, "0.00|2500.00|0.00|1000|4000")
+math.random = origRandom
+M._rallyStageIssue = origStage
+M._rallyStartPool = origPool
+local bigItem = lastSent()
+local bigParts = split(bigItem and bigItem.data)
+local sx, sy = tonumber(bigParts[1]), tonumber(bigParts[2])
+report("rally_start_picker_large_dirt_pool_multiple_attempts",
+  okBig and bigItem and bigItem.name == "ke_send_start" and bigItem.data ~= "NONE"
+    and poolCount > 24 and stageCalls > 1 and sx == 0 and sy == 1300,
+  string.format("ok=%s data=%s pool=%d attempts=%d err=%s",
+    tostring(okBig), tostring(bigItem and bigItem.data), poolCount, stageCalls,
+    tostring(errBig)))
+end
+
+do
+-- No pure road on the map (all nodes mixed asphalt+dirt): both rally pickers
+-- answer NONE predictably instead of mislabeling a mixed junction.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+addNode(1, 1000, 0, 0, 4.0)
+addNode(2, 2000, 0, 0, 4.0)
+addNode(3, 2000, 1000, 0, 4.0)
+addNode(4, 1000, 1000, 0, 4.0)
+link(1, 2, 1.0); link(2, 1, 1.0)
+link(2, 3, 0.4); link(3, 2, 0.4)
+link(3, 4, 1.0); link(4, 3, 1.0)
+link(4, 1, 0.4); link(1, 4, 0.4)
+sent = {}
+logs = {}
+toasts = {}
+local okNoPureF, errNoPureF = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
+local noPureFItem = lastSent()
+local noPureFDiag = false
+for _, line in ipairs(logs) do
+  if tostring(line):find("pick rally: no pure surface road", 1, true) then noPureFDiag = true end
+end
+sent = {}
+logs = {}
+toasts = {}
+if M._pickState then M._pickState.diagKey = ""; M._pickState.diagAt = 0 end
+local okNoPureS, errNoPureS = pcall(M.ke_pick_random_start, "1000.00|0.00|0.00|1000|4000")
+local noPureSItem = lastSent()
+local noPureSDiag = false
+for _, line in ipairs(logs) do
+  if tostring(line):find("pick rally: no pure surface road", 1, true) then noPureSDiag = true end
+end
+report("rally_pickers_no_pure_surface_none",
+  okNoPureF and noPureFItem and noPureFItem.name == "ke_send_pos"
+    and noPureFItem.data == "NONE" and noPureFDiag
+    and okNoPureS and noPureSItem and noPureSItem.name == "ke_send_start"
+    and noPureSItem.data == "NONE" and noPureSDiag,
+  string.format("finish=%s/%s diag=%s start=%s/%s diag=%s err=%s/%s",
+    tostring(noPureFItem and noPureFItem.data), tostring(okNoPureF), tostring(noPureFDiag),
+    tostring(noPureSItem and noPureSItem.data), tostring(okNoPureS), tostring(noPureSDiag),
+    tostring(errNoPureF), tostring(errNoPureS)))
 end
 
 -- ===========================================================================

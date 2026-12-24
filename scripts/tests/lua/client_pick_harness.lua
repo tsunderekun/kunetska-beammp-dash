@@ -789,14 +789,20 @@ M.ke_rally_surface("gravel")
 report("rally_surface_event_sets_gravel", M._rallySurface == "gravel", tostring(M._rallySurface))
 
 vehicle = makeVehicle(0, 0, 10, 1, 0)
-addNode(1, 800, 0, 10)
-addNode(2, 810, 0, 10)
-link(1, 2, 1.0)
-link(2, 1, 1.0)
-addNode(3, 0, 900, 10)
-addNode(4, 0, 910, 10)
-link(3, 4, 0.4)
-link(4, 3, 0.4)
+for i = 0, 18 do
+  addNode(1 + i, 800, 800 + i * 100, 10)
+end
+for i = 1, 18 do
+  link(i, i + 1, 1.0)
+  link(i + 1, i, 1.0)
+end
+for i = 0, 12 do
+  addNode(100 + i, 0, 900 + i * 100, 10)
+end
+for i = 1, 12 do
+  link(100 + i - 1, 100 + i, 0.4)
+  link(100 + i, 100 + i - 1, 0.4)
+end
 pickFinish("rally_asphalt|700|3200")
 pos = lastSent()
 parts = split(pos and pos.data)
@@ -1616,10 +1622,13 @@ do
   reset()
   M.ke_race_format("sprint")
   vehicle = makeVehicle(0, 0, 0, 0, 1)
-  addNode(1, 0, 800, 0)
-  addNode(2, 0, 810, 0)
-  link(1, 2, 1.0)
-  link(2, 1, 1.0)
+  for i = 0, 14 do
+    addNode(1 + i, 0, 800 + i * 100, 0)
+  end
+  for i = 1, 14 do
+    link(i, i + 1, 1.0)
+    link(i + 1, i, 1.0)
+  end
   ok, err = pickFinish("rally_asphalt|700|3200|seq=5")
   pos = lastSent()
   parts = split(pos and pos.data)

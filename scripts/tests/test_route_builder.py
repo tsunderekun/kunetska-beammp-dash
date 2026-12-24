@@ -109,6 +109,11 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'rally_stage_issue_helper_reasons',
             'rally_start_picker_chooses_valid_candidate',
             'rally_start_picker_none_without_valid_start',
+            'rally_mixed_junction_not_dirt_finish',
+            'rally_finish_picker_rejects_short_runoff',
+            'rally_finish_picker_rejects_crest',
+            'rally_start_picker_large_dirt_pool_multiple_attempts',
+            'rally_pickers_no_pure_surface_none',
             'grid_start_faces_route_tangent_not_finish',
             'repair_start_faces_route_not_finish',
             'recover_checkpoint_faces_route_not_finish',
@@ -203,6 +208,11 @@ class RouteGuardServerHarnessTests(unittest.TestCase):
             'drag_picker_seq_stale_ignored',
             'drag_picker_none_seq_accepted',
             'drag_picker_legacy_accepted',
+            'rally_retry_cancel_restores_finish',
+            'rally_finish_none_cancel_keeps_finish',
+            'rally_finish_timeout_cancel_restores_finish',
+            'rally_unavailable_cancel_restores_finish',
+            'rally_launch_saves_new_finish',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
