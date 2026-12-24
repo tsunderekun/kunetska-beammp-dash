@@ -7274,6 +7274,9 @@ function ke_uiHudReady()
     if M._trackVote and M._trackVote.show and M._emitTrackVote then
         M._emitTrackVote(M._trackVote)
     end
+    if M._carPick and M._carPick.show and M._emitCarPick then
+        M._emitCarPick(M._carPick)
+    end
     if M.ui.pendingLang then
         -- The app pushed its localStorage language a moment ago; the /ke
         -- choice wins and also becomes the app's saved preference.
@@ -8190,6 +8193,9 @@ local function onPrepare(rawData)
     -- A fresh prepare (or recovery re-send) belongs to a new race: the
     -- previous race's track rating window is over.
     if M._hideTrackVote then M._hideTrackVote() end
+    -- The picker belongs to the phase before the start: a fresh prepare
+    -- closes the choice window instead of leaving it on screen.
+    if M._hideCarPick then M._hideCarPick() end
     -- Duels never use the cached track library: drop any previous race context
     -- and build the short straight route locally from the prepare payload.
     if M._raceFormatKey == "duel" then
@@ -8800,6 +8806,7 @@ local function onStop(reason)
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
+    if M._hideCarPick then M._hideCarPick() end
     -- Race over: the once-per-race cut report and finish guards start fresh.
     M._cutReported = nil
     M._arrivedSent = nil
@@ -9482,6 +9489,7 @@ function M.onUpdate(dt)
     local ok, err = pcall(function()
     M._lastFrameDt = tonumber(dt) or 0
     M._trackVoteTick()
+    M._carPickTick()
     M._nodegrabTick(dt)
     M._fairnessRequestTick(dt)
     M._ghostTick = (M._ghostTick or 0) - (tonumber(dt) or 0)
@@ -10974,6 +10982,7 @@ function M.onClientEndMission()
         M._blockedGraphCache = nil
         M._zCache = nil
         if M._hideTrackVote then M._hideTrackVote() end
+        if M._hideCarPick then M._hideCarPick() end
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         M._clearMarkers()
@@ -11470,6 +11479,156 @@ function ke_vote_track(vote)
 end
 M.ke_vote_track = ke_vote_track
 
+-- ================= CAR PICK (player car choice) =================
+-- ke_car_pick payload is show|<seq>|<seconds>|<model>|<name>~<model>|<name>~
+-- or hide. The server owns the pick window and sends hide when it closes;
+-- the client mirrors the active pick in the HUD and sends the chosen model
+-- back through ke_send_car as <seq>|<model>. The pick runs before ke_prepare,
+-- so a fresh prepare/stop/end-mission clears it. No top-level locals here.
+M._carPick = {
+    show = false,
+    seq = "",
+    seconds = 0,
+    deadline = 0,
+    models = {},
+    sent = false,
+    model = "",
+    nextCheck = 0,
+}
+
+M._emitCarPick = function(state)
+    local st = state or M._carPick
+    local payload = { show = false }
+    local models = st.models or {}
+    if st.show and #models > 0 then
+        local remaining = math.floor(tonumber(st.seconds) or 0)
+        local deadline = tonumber(st.deadline) or 0
+        if deadline > 0 then
+            remaining = math.floor(deadline - os.time())
+        end
+        if remaining > 0 then
+            payload = {
+                show = true,
+                seq = tostring(st.seq or ""),
+                seconds = remaining,
+                models = models,
+            }
+            if st.sent and st.model and st.model ~= "" then
+                payload.sent = true
+                payload.model = tostring(st.model)
+            end
+        end
+    end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaCarPick", payload)
+        end
+    end)
+end
+
+M._hideCarPick = function()
+    local st = M._carPick
+    st.show = false
+    st.seq = ""
+    st.seconds = 0
+    st.deadline = 0
+    st.models = {}
+    st.sent = false
+    st.model = ""
+    st.nextCheck = 0
+    M._emitCarPick(st)
+end
+
+function M.ke_car_pick(raw)
+    if type(raw) ~= "string" then
+        M._hideCarPick()
+        return
+    end
+    local text = raw:match("^%s*(.-)%s*$") or ""
+    if text == "" or text:lower() == "hide" then
+        M._hideCarPick()
+        return
+    end
+    local kind, seq, seconds, rest = text:match("^([^|]*)|([^|]*)|([^|]*)|(.*)$")
+    kind = tostring(kind or ""):lower()
+    seq = tostring(seq or ""):match("^%s*([%w_%.%-]+)%s*$")
+    local sec = tonumber(seconds)
+    if kind ~= "show" or not seq or seq == "-1" or not sec or sec <= 0 then
+        M._hideCarPick()
+        return
+    end
+    sec = math.max(1, math.min(120, math.floor(sec)))
+    local entries = {}
+    for chunk in tostring(rest or ""):gmatch("([^~]+)") do
+        local model, name = chunk:match("^([^|]*)|([^|]*)$")
+        if model then
+            model = model:match("^%s*(.-)%s*$") or ""
+            name = (name or ""):match("^%s*(.-)%s*$") or ""
+            if model ~= "" and #model <= 64 and not model:find("[%c]") then
+                if name == "" then name = model end
+                if #name > 80 then name = name:sub(1, 80) end
+                entries[#entries + 1] = { model = model, name = name }
+            end
+        end
+    end
+    if #entries == 0 then
+        M._hideCarPick()
+        return
+    end
+    local st = M._carPick
+    if not (st.show and st.seq == seq) then
+        st.sent = false
+        st.model = ""
+    end
+    st.show = true
+    st.seq = seq
+    st.seconds = sec
+    st.deadline = os.time() + sec
+    st.models = entries
+    st.nextCheck = 0
+    M._emitCarPick(st)
+end
+
+M._carPickTick = function()
+    local st = M._carPick
+    if not st or not st.show then return end
+    local now = os.clock()
+    if now < (st.nextCheck or 0) then return end
+    st.nextCheck = now + 1
+    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+        M._hideCarPick()
+    end
+end
+
+-- HUD choice. engineLua calls ke_send_car('<model>'); only a model from the
+-- active picker is accepted, once, before the deadline. Returns false outside
+-- an active, unexpired picker or for an unknown/duplicate choice.
+function ke_send_car(model)
+    local st = M._carPick
+    if not st or not st.show then return false end
+    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+        M._hideCarPick()
+        return false
+    end
+    if st.sent then return false end
+    local chosen = tostring(model or ""):match("^%s*(.-)%s*$")
+    if not chosen or chosen == "" then return false end
+    local allowed = false
+    for _, entry in ipairs(st.models or {}) do
+        if entry.model == chosen then
+            allowed = true
+            break
+        end
+    end
+    if not allowed then return false end
+    if not TriggerServerEvent then return false end
+    TriggerServerEvent("ke_send_car", tostring(st.seq) .. "|" .. chosen)
+    st.sent = true
+    st.model = chosen
+    return true
+end
+M.ke_send_car = ke_send_car
+
 function M.ke_modules(raw)
     if type(raw) ~= "string" then return end
     for key, value in raw:gmatch("([%w_]+)=([^;]*)") do
@@ -11542,6 +11701,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_fairness_violation", M.ke_fairness_violation)
         addSafeHandler("ke_ready_check", M.ke_ready_check)
         addSafeHandler("ke_track_vote", M.ke_track_vote)
+        addSafeHandler("ke_car_pick", M.ke_car_pick)
         addSafeHandler("ke_language", M.ke_language)
         -- BeamMP fires this locally for the local player's own chat message,
         -- which is what makes /ke work without a server round trip.

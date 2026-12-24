@@ -1,15 +1,5 @@
 ﻿<template>
-  <div
-    class="kl-root"
-    :class="[
-      `kl-mode-${mode}`,
-      `kl-phase-${phase}`,
-      `kl-format-${raceFormat || 'none'}`,
-      `kl-zoom-${hudPrefs.scale}`,
-      { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen },
-    ]"
-    :style="hudStyleVars"
-  >
+  <div class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`, `kl-format-${raceFormat || 'none'}`, `kl-zoom-${hudPrefs.scale}`, { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen }]" :style="hudStyleVars">
     <header class="kl-header">
       <div class="kl-head-main">
         <div class="kl-head-left">
@@ -18,70 +8,25 @@
         </div>
         <div class="kl-head-right">
           <ElapsedClock :source="elapsedSource" />
-          <button
-            v-if="resultReopenVisible"
-            type="button"
-            class="kl-reopen"
-            :title="t('Показать итоги заезда', 'Show race results')"
-            @click="reopenResult"
-          >{{ t('Итоги', 'Results') }}</button>
-          <button
-            type="button"
-            class="kl-gear"
-            :class="{ 'kl-gear-on': settingsOpen }"
-            :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'"
-            :aria-label="t('Настройки HUD', 'HUD settings')"
-            :aria-expanded="settingsOpen"
-            @click="toggleSettings"
+          <button v-if="resultReopenVisible" type="button" class="kl-reopen" :title="t('Показать итоги заезда', 'Show race results')" @click="reopenResult">{{ t('Итоги', 'Results') }}</button>
+          <button type="button" class="kl-gear" :class="{ 'kl-gear-on': settingsOpen }" :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'" :aria-label="t('Настройки HUD', 'HUD settings')" :aria-expanded="settingsOpen" @click="toggleSettings"
           ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zm7.6 4.7v-2.2l-2-.5a5.8 5.8 0 0 0-.7-1.6l1.1-1.8-1.6-1.6-1.8 1.1a5.8 5.8 0 0 0-1.6-.7l-.5-2H9.3l-.5 2a5.8 5.8 0 0 0-1.6.7L5.4 7 3.8 8.6 4.9 10.4a5.8 5.8 0 0 0-.7 1.6l-2 .5v2.2l2 .5c.2.6.4 1.1.7 1.6l-1.1 1.8 1.6 1.6 1.8-1.1c.5.3 1 .5 1.6.7l.5 2h2.2l.5-2c.6-.2 1.1-.4 1.6-.7l1.8 1.1 1.6-1.6-1.1-1.8c.3-.5.5-1 .7-1.6l2-.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
-      <div
-        v-if="phase === 'racing' || (!isCompact && (trackName || fairnessLimit > 0 || fairnessViolationText))"
-        class="kl-head-extra"
-      >
+      <div v-if="phase === 'racing' || (!isCompact && (trackName || fairnessLimit > 0 || fairnessViolationText))" class="kl-head-extra">
         <div class="kl-chips">
-          <span
-            v-if="trackName"
-            v-show="!isCompact && phase !== 'racing' && phase !== 'countdown'"
-            class="kl-track"
-            :title="t(`Трасса: ${trackName}`, `Track: ${trackName}`)"
-          >{{ trackName }}</span>
-          <span
-            v-if="fairnessLimit > 0"
-            class="kl-resets"
-            :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }"
-            :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)"
-          >{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>
-          <span
-            v-if="fairnessViolationText"
-            class="kl-resets"
-            :class="{ 'kl-resets-hot': fairnessViolation && fairnessViolation.mode === 'disq' }"
-            :title="fairnessViolationTitle"
-          >{{ fairnessViolationText }}</span>
+          <span v-if="trackName" v-show="!isCompact && phase !== 'racing' && phase !== 'countdown'" class="kl-track" :title="t(`Трасса: ${trackName}`, `Track: ${trackName}`)">{{ trackName }}</span>
+          <span v-if="fairnessLimit > 0" class="kl-resets" :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }" :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)">{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>
+          <span v-if="fairnessViolationText" class="kl-resets" :class="{ 'kl-resets-hot': fairnessViolation && fairnessViolation.mode === 'disq' }" :title="fairnessViolationTitle">{{ fairnessViolationText }}</span>
         </div>
-        <button
-          v-if="phase === 'racing'"
-          type="button"
-          class="kl-recover"
-          :disabled="recoverCooldown > 0"
-          :title="t('Восстановить машину на ближайшем чекпоинте или дороге', 'Recover the car to the nearest checkpoint or road') + ' · ' + t('клавиша Y (меняется в управлении)', 'key Y (remappable in controls)')"
-          :aria-label="t('Восстановить машину', 'Recover car')"
-          @click="useRecover"
-        >{{ recoverCooldown > 0 ? t('Восстановление ' + recoverCooldown + 'с', 'Recover ' + recoverCooldown + 's') : t('Восстановить', 'Recover') }}</button>
+        <button v-if="phase === 'racing'" type="button" class="kl-recover" :disabled="recoverCooldown > 0" :title="t('Восстановить машину на ближайшем чекпоинте или дороге', 'Recover the car to the nearest checkpoint or road') + ' · ' + t('клавиша Y (меняется в управлении)', 'key Y (remappable in controls)')" :aria-label="t('Восстановить машину', 'Recover car')" @click="useRecover">{{ recoverCooldown > 0 ? t('Восстановление ' + recoverCooldown + 'с', 'Recover ' + recoverCooldown + 's') : t('Восстановить', 'Recover') }}</button>
       </div>
     </header>
 
     <!-- Ring format: lap counter, current lap clock and best lap. In-flow under
          the header, so it never covers the table, abilities or speedometer.
          Lua pushes KunetskaRing on prepare/GO/laps/finish/stop. -->
-    <div
-      v-if="ringPanelVisible"
-      class="kl-ring"
-      :class="{ 'kl-ring-done': ringFinished }"
-      role="group"
-      :aria-label="ringAriaLabel"
-    >
+    <div v-if="ringPanelVisible" class="kl-ring" :class="{ 'kl-ring-done': ringFinished }" role="group" :aria-label="ringAriaLabel">
       <div class="kl-ring-main">
         <span class="kl-ring-lap">{{ t(`КРУГ ${ringLap}/${ringTotal}`, `LAP ${ringLap}/${ringTotal}`) }}</span>
         <span v-if="ringFinished" class="kl-ring-fin">{{ t('ФИНИШ', 'FINISH') }}</span>
@@ -111,28 +56,9 @@
     </Transition>
 
     <div v-if="proposeVisible" class="kl-lobby-actions">
-      <button
-        type="button"
-        class="kl-propose"
-        :disabled="proposalOpen || mapVoteOpen || proposalPickerOpen || mapPickerOpen || duelPickerOpen"
-        :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Выбрать конфиг заезда и предложить его игрокам', 'Pick a race config and propose it to players')"
-        @click="openProposalPicker"
-      >{{ t('Предложить заезд', 'Propose race') }}</button>
-      <button
-        type="button"
-        class="kl-propose kl-propose-map"
-        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen"
-        :title="mapVoteOpen ? t('Голосование за карту уже идёт', 'A map vote is already running') : (proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Сменить карту голосованием', 'Vote to change the map'))"
-        @click="openMapPicker"
-      ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg> {{ t('Карта', 'Map') }}</button>
-      <button
-        type="button"
-        class="kl-propose kl-propose-duel"
-        :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen || duelWaitingOpen || duelInviteOpen"
-        :aria-label="t('Дуэль 1×1', 'Duel 1×1')"
-        :title="duelWaitingOpen ? t('Вызов на дуэль уже отправлен', 'A duel challenge is already pending') : t('Вызвать игрока на дуэль 1×1 в HUD', 'Challenge a player to a 1×1 duel in the HUD')"
-        @click="openDuelPicker"
-      >{{ t('Дуэль', 'Duel') }}</button>
+      <button type="button" class="kl-propose" :disabled="proposalOpen || mapVoteOpen || proposalPickerOpen || mapPickerOpen || duelPickerOpen" :title="proposalOpen || mapVoteOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Выбрать конфиг заезда и предложить его игрокам', 'Pick a race config and propose it to players')" @click="openProposalPicker">{{ t('Предложить заезд', 'Propose race') }}</button>
+      <button type="button" class="kl-propose kl-propose-map" :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen" :title="mapVoteOpen ? t('Голосование за карту уже идёт', 'A map vote is already running') : (proposalOpen ? t('Голосование уже идёт', 'A vote is already running') : t('Сменить карту голосованием', 'Vote to change the map'))" @click="openMapPicker"><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg> {{ t('Карта', 'Map') }}</button>
+      <button type="button" class="kl-propose kl-propose-duel" :disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen || duelWaitingOpen || duelInviteOpen" :aria-label="t('Дуэль 1×1', 'Duel 1×1')" :title="duelWaitingOpen ? t('Вызов на дуэль уже отправлен', 'A duel challenge is already pending') : t('Вызвать игрока на дуэль 1×1 в HUD', 'Challenge a player to a 1×1 duel in the HUD')" @click="openDuelPicker">{{ t('Дуэль', 'Duel') }}</button>
     </div>
 
     <div v-if="hudPrefs.showLeaderboard && players.length" class="kl-table" role="table" :aria-label="t('Таблица лидеров', 'Leaderboard')">
@@ -900,6 +826,30 @@
     </Transition>
   </Teleport>
 
+  <!-- Player car pick: choose one model from the server pool before the start. -->
+  <Teleport to="body">
+    <Transition name="krp-fade">
+      <div v-if="carPickOpen && !rouletteVisible" class="krp-overlay kcp-overlay">
+        <div class="krp-panel kcp-panel" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Выбери машину', 'Choose car')">
+          <div class="krp-head"><span class="krp-dot"></span><span class="krp-title">{{ t('Выбери машину', 'Choose car') }}</span></div>
+          <div class="krp-from">{{ t('Выбери машину для заезда', 'Choose a car for this race') }}</div>
+          <div class="krp-timer"><span class="krp-secs">{{ carPickSeconds }}</span><span class="krp-unit">{{ t('сек', 'sec') }}</span></div>
+          <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="carPickBarPercent">
+            <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + carPickBarPct + ')' }"></span>
+          </div>
+          <div class="krm-list" role="listbox" :aria-label="t('Список машин', 'Car list')">
+            <button
+              v-for="(item, index) in carPickModels" :key="item.model" type="button" class="krm-option kcp-option"
+              :class="{ 'krm-option-active': item.model === carPickChosen }" role="option" :aria-selected="item.model === carPickChosen"
+              :disabled="carPickSent" @keydown="carPickKeydown($event, index)" @click="pickCar(item.model)"
+            ><span class="krm-option-name">{{ item.name }}</span></button>
+          </div>
+          <div v-if="carPickSent" class="krp-from kcp-sent" role="status">{{ t('Выбор отправлен', 'Choice sent') }}</div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
   <!-- Ready-check before the start: countdown, "Готовы N/M" and the local vote.
        The overlay is pointer-transparent; only the panel takes clicks, so the
        prompt never blocks driving input. The server owns the actual result. -->
@@ -1047,6 +997,7 @@ import { createReady } from './hud/ready.js'
 import { createRing } from './hud/ring.js'
 import { createLobby } from './hud/lobby.js'
 import { createResult } from './hud/result.js'
+import { createCarPick } from './hud/carPick.js'
 import { createRace } from './hud/race.js'
 import { createClocks } from './hud/clock.js'
 
@@ -1064,6 +1015,7 @@ const ready = createReady(core)
 const ring = createRing(core, state)
 const lobby = createLobby(core, state)
 const result = createResult(core, state, effects, lobby)
+const carPick = createCarPick(core)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
 
 const { hudPrefs, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
@@ -1123,6 +1075,9 @@ const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, propos
 const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
   pauseResultAutoHide, resumeResultAutoHide, reopenResult,
   trackVoteActive, trackVoteChoice, applyTrackVote, voteTrack, hideTrackVote } = result
+
+const { carPickOpen, carPickSeconds, carPickBarPct, carPickBarPercent, carPickModels,
+  carPickSent, carPickChosen, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
 
 // Isolated clock widgets: updates to the 10 Hz ring clock and 1 Hz elapsed
 // timer stay inside the tiny child components instead of re-rendering the root.
@@ -1296,6 +1251,7 @@ onMounted(() => {
   events.on('KunetskaFairnessViolation', applyFairnessViolation)
   events.on('KunetskaReadyCheck', applyReadyCheck)
   events.on('KunetskaTrackVote', applyTrackVote)
+  events.on('KunetskaCarPick', applyCarPick)
   events.on('KunetskaLanguage', applyLanguage)
   events.on('KunetskaUiCommand', applyUiCommand)
   events.on('KunetskaUiSync', applyUiSync)
@@ -1405,6 +1361,7 @@ onUnmounted(() => {
   events.off('KunetskaFairnessViolation', applyFairnessViolation)
   events.off('KunetskaReadyCheck', applyReadyCheck)
   events.off('KunetskaTrackVote', applyTrackVote)
+  events.off('KunetskaCarPick', applyCarPick)
   events.off('KunetskaLanguage', applyLanguage)
   events.off('KunetskaUiCommand', applyUiCommand)
   events.off('KunetskaUiSync', applyUiSync)
@@ -1450,6 +1407,7 @@ onUnmounted(() => {
   clearCountdownTimer()
   clearResultTimer()
   hideTrackVote()
+  hideCarPick()
 })
 </script>
 

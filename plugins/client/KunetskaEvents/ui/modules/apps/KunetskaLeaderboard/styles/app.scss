@@ -1757,6 +1757,22 @@
   background: rgba(255, 102, 0, 0.28);
 }
 
+/* ===== Car pick before the start ===== */
+.kcp-panel {
+  width: min(20rem, 88vw);
+}
+
+.kcp-option:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.kcp-sent {
+  color: #5fd68a;
+  font-weight: 700;
+  text-align: center;
+}
+
 /* ===== Race proposal type picker ===== */
 .krmf-panel {
   width: min(20rem, 88vw);
