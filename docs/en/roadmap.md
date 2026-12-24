@@ -92,7 +92,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 - We do not pull BeamJoy, BeamComp, CobaltEssentials, Nickel, ChronosMP, spencerpedia, Pelican into the core.
 - We do not copy third-party GPL code. The project stays MIT.
-- We do not promise anti-cheat. Only rules, event detection and a violation log.
+- We do not build anti-cheat. We assume players are honest: the BeamMP server binaries are not ours, and movement and events come from clients. Rules, event detection and a violation log stay for race-director review, with no attempt to catch cheaters.
 - We do not build another universal dashboard with a console and files.
 - We do not start with AI and pit stops. Persistence, race director and fairness come first.
 - We do not build Docker/Prometheus/Telegram before the core.
