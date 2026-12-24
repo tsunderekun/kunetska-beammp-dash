@@ -1499,5 +1499,6 @@
   "Манифест пересчитан": "Manifest przeliczony",
   "Роль обновлена: {value}": "Rola zaktualizowana: {value}",
   "Бэкап создан: {value}": "Kopia zapasowa utworzona: {value}",
-  "Манифест пересчитан: {value} модов": "Manifest przeliczony: {value} modów"
+  "Манифест пересчитан: {value} модов": "Manifest przeliczony: {value} modów",
+  "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "Pola wyboru pojazdów są ustawieniem globalnym: zastosowanie konfiguracji wyścigu ich nie resetuje i stosuje tylko jej filtry."
 }

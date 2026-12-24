@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Wersja](https://img.shields.io/badge/version-v1.6.0-3B82F6)](docs/en/releases/v1.6.0.md)
+[![Wersja](https://img.shields.io/badge/version-v1.6.1-3B82F6)](docs/en/releases/v1.6.1.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.6.0` — ujednolicone konfiguracje wyścigów (wbudowane i użytkownika z zasadami i cechami puli), migawki konfiguracji w kalendarzu i propozycje wyścigów z wyborem konfiguracji w HUD. Zmiany i aktualizacja: [docs/en/releases/v1.6.0.md](docs/en/releases/v1.6.0.md).
+Bieżąca wersja: `v1.6.1` — ujednolicone konfiguracje wyścigów (wbudowane i użytkownika z zasadami i cechami puli), migawki konfiguracji w kalendarzu i propozycje wyścigów z wyborem konfiguracji w HUD. Zmiany i aktualizacja: [docs/en/releases/v1.6.0.md](docs/en/releases/v1.6.1.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 
@@ -47,6 +47,7 @@ Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe
 | [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
 | [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
+| [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
 | [Release v1.6.0](docs/en/releases/v1.6.0.md) | Ujednolicone konfiguracje wyścigów i propozycje według konfiguracji |
 | [Release v1.5.8](docs/en/releases/v1.5.8.md) | FPS Dynasty i głośność ścieżek wydarzeń |
 | [Release v1.5.7](docs/en/releases/v1.5.7.md) | Wspólna trasa pętli i niezawodne checkpointy |

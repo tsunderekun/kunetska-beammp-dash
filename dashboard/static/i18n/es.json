@@ -1499,5 +1499,6 @@
   "Манифест пересчитан": "Manifiesto recalculado",
   "Роль обновлена: {value}": "Rol actualizado: {value}",
   "Бэкап создан: {value}": "Copia creada: {value}",
-  "Манифест пересчитан: {value} модов": "Manifiesto recalculado: {value} mods"
+  "Манифест пересчитан: {value} модов": "Manifiesto recalculado: {value} mods",
+  "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "Las casillas de vehículos son una elección global: aplicar una configuración de carrera no las restablece y solo aplica sus filtros."
 }

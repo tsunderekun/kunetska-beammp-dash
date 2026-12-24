@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.6.0-3B82F6)](docs/en/releases/v1.6.0.md)
+[![Version](https://img.shields.io/badge/version-v1.6.1-3B82F6)](docs/en/releases/v1.6.1.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,9 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.6.0`: unified race configs (built-in and user configs with rules and pool characteristics), config snapshots in the calendar, and race proposals that choose a config in the HUD. What changed and how to update: [docs/en/releases/v1.6.0.md](docs/en/releases/v1.6.0.md).
-
-Post-release reliability and design fixes are on `main`: rally, sprint, heat_final, ring and drag validate their route before the countdown and fall back to a library track or retry the picker; global race settings that are never stored in race configs (start countdown, ready-check, mod language, winter tyres and the track library) live on a separate "Race settings" tab; applying a race config keeps the selected car models and only applies its filters; checkpoints use a 120 m route-progress window with a swept plane check and diagnostics; derby and duel edge cases are fixed; and the dashboard and HUD received the design-audit polish (navigation, roles, modals, compact/phase hierarchy, isolated timers, ready-check and vote progress, accessible pickers).
+The current version is `v1.6.1`: a separate "Race settings" tab for global options (countdown, ready-check, mod language, winter tyres, track library), an independent car pool that configs filter but never reset, pre-countdown route validation with library fallback for all race formats, swept checkpoint detection, heat_final `race_amend` rescoring, the dashboard/HUD design polish, more LuaJIT headroom and the nightly game smoke runner. What changed and how to update: [docs/en/releases/v1.6.1.md](docs/en/releases/v1.6.1.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -62,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
 | [Release v1.6.0](docs/en/releases/v1.6.0.md) | Unified race configs and config-based proposals |
 | [Release v1.5.8](docs/en/releases/v1.5.8.md) | Dynasty FPS and event track loudness |
 | [Release v1.5.7](docs/en/releases/v1.5.7.md) | Shared ring route and reliable checkpoints |

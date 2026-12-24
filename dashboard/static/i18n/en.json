@@ -1499,5 +1499,6 @@
   "Манифест пересчитан": "Manifest recalculated",
   "Роль обновлена: {value}": "Role updated: {value}",
   "Бэкап создан: {value}": "Backup created: {value}",
-  "Манифест пересчитан: {value} модов": "Manifest recalculated: {value} mods"
+  "Манифест пересчитан: {value} модов": "Manifest recalculated: {value} mods",
+  "Галочки машин — глобальный выбор: применение конфига заезда их не сбрасывает, а только применяет свои фильтры.": "Vehicle checkboxes are a global choice: applying a race config does not reset them and only applies its filters."
 }
