@@ -79,6 +79,7 @@ Design notes are Russian only:
 - [Contracts: fairness reset](contracts/fairness-reset.md)
 - [Contracts: ready check](contracts/ready-check.md)
 - [Contracts: checkpoint evidence](contracts/checkpoint-evidence.md)
+- [Game smoke test](game-smoke.md) (in-game sprint smoke via BeamNG console + SSH test server)
 
 ## Earlier releases
 

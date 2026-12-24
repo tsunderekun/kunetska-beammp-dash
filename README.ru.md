@@ -130,7 +130,7 @@ sudo systemctl restart beammp
 ├── plugins/
 │   ├── server/KunetskaEvents/       # main.lua, modules.json
 │   └── client/KunetskaEvents/       # Lua-клиент, HUD, звуки, input maps
-├── scripts/                         # проверка LuaJIT, сборка ассетов, UI-аудит, тесты, паки
+├── scripts/                         # проверка LuaJIT, сборка ассетов, UI-аудит, игровой smoke, тесты, паки
 ├── .github/workflows/checks.yml     # CI-проверки
 ├── AGENTS.md                        # рабочая память для агентов
 └── README.md

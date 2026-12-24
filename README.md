@@ -130,7 +130,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 ├── plugins/
 │   ├── server/KunetskaEvents/       # main.lua, modules.json
 │   └── client/KunetskaEvents/       # Lua client, HUD app, sounds, input maps
-├── scripts/                         # LuaJIT check, asset builders, UI audit, tests, pack builders
+├── scripts/                         # LuaJIT check, asset builders, UI audit, game smoke, tests, pack builders
 ├── .github/workflows/checks.yml     # CI checks
 ├── AGENTS.md                        # working memory for agents
 └── README.md
