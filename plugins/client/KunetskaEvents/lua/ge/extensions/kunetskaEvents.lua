@@ -1728,6 +1728,13 @@ M._nodeAllowed = function(cg, nodeId, node)
     return cg.mainNodes[nodeId] == true
 end
 
+M._noComponentCg = function(cg)
+    if not cg then return nil end
+    -- Keep barrier pairs and the height-cache key, but do not drop roads
+    -- outside the largest connected component (rally dirt islands).
+    return { key = cg.key, blockedPairs = cg.blockedPairs }
+end
+
 M._isOpenRoadLink = function(link, a, b, cg)
     if not link then return false end
     if (tonumber(link.drivability) or 0) < 0.05 then return false end
@@ -4122,6 +4129,7 @@ M._runoffLength = function(fPos, normal, maxDist)
     end)
     if not nodes or next(nodes) == nil then return nil end
     local cg = M._blockedGraph and M._blockedGraph() or nil
+    if cg and M._noComponentCg then cg = M._noComponentCg(cg) end
     local rg = M._roadGraph and M._roadGraph() or nil
     if not rg then return nil end
     local function posOf(id)
@@ -4266,6 +4274,7 @@ M._rallyFinishIssue = function(finishPos, item)
     local rg = M._roadGraph and M._roadGraph(mapData) or nil
     if not rg then return nil end
     local cg = M._blockedGraph and M._blockedGraph() or nil
+    if cg and M._noComponentCg then cg = M._noComponentCg(cg) end
     local nodeId = item and item.id
     if nodeId == nil then
         local bestD = 15
@@ -5033,7 +5042,7 @@ local function collectPoiCandidates(origin, minDist, maxDist, strictOnly, requir
     return fallback
 end
 
-local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt, preferAsphalt, strictSurface)
+local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, preferDirt, preferAsphalt, strictSurface, ignoreComponents)
     local candidates = {}
     local relaxed = {}
     local anyRoad = {}
@@ -5041,11 +5050,13 @@ local function collectRoadCandidates(origin, minDist, maxDist, strictOnly, prefe
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then return end
         local cg = M._blockedGraph and M._blockedGraph() or nil
+        local nodeCg = cg
+        if ignoreComponents and cg then nodeCg = M._noComponentCg(cg) end
         local rg = M._roadGraph and M._roadGraph(mapData) or nil
         if not rg then return end
         local minDriv = preferDirt and 0.05 or 0.35
         for nodeId, node in pairs(mapData.nodes) do
-            if node.pos and rg.adj[nodeId] and M._nodeAllowed(cg, nodeId, node) then
+            if node.pos and rg.adj[nodeId] and M._nodeAllowed(nodeCg, nodeId, node) then
                 local hasDrivable = false
                 local hasDirt = false
                 local hasAsphalt = false
@@ -5122,19 +5133,19 @@ end
 -- presented as gravel/asphalt; if the map has no pure road the picker answers
 -- NONE so the server can retry.
 M._collectRallyRoadCandidates = function(origin, minDist, maxDist, wantDirt, wantAsphalt)
-    local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt, true)
+    local roads = collectRoadCandidates(origin, minDist, maxDist, true, wantDirt, wantAsphalt, true, true)
     if #roads > 0 then return roads, "window" end
     local otherDirt, otherAsphalt = false, false
     if wantDirt then otherDirt, otherAsphalt = false, true
     elseif wantAsphalt then otherDirt, otherAsphalt = true, false end
     if wantDirt or wantAsphalt then
-        roads = collectRoadCandidates(origin, minDist, maxDist, true, otherDirt, otherAsphalt, true)
+        roads = collectRoadCandidates(origin, minDist, maxDist, true, otherDirt, otherAsphalt, true, true)
         if #roads > 0 then return roads, "window-other" end
     end
-    roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt, wantAsphalt, true)
+    roads = collectRoadCandidates(origin, minDist, maxDist, false, wantDirt, wantAsphalt, true, true)
     if #roads > 0 then return roads, "relaxed" end
     if wantDirt or wantAsphalt then
-        roads = collectRoadCandidates(origin, minDist, maxDist, false, otherDirt, otherAsphalt, true)
+        roads = collectRoadCandidates(origin, minDist, maxDist, false, otherDirt, otherAsphalt, true, true)
         if #roads > 0 then return roads, "relaxed-other" end
     end
     return {}, "none"
@@ -5448,7 +5459,9 @@ end
 -- validates each candidate before replying and moves to the next invalid one.
 M._rallyFinishPool = function(items, origin, avoid, mapData, cg)
     local filtered = M._pickAvoidFilter(items, avoid, 180)
-    filtered = M._pickRefine(filtered, origin, 150, false)
+    -- Rally finish retries keep the same origin/heading; do not drop valid
+    -- finishes just because they are behind the car after the previous race.
+    filtered = M._pickRefine(filtered, origin, 150, true)
     local scored, known = {}, false
     for _, item in ipairs(filtered) do
         if item and item.pos then
@@ -5920,7 +5933,7 @@ local function onPickRandomFinish(rawData)
                 local deadline = os.clock() + 1.5
                 local attempts = 0
                 for i = 1, #pool do
-                    if attempts >= 24 or os.clock() > deadline then break end
+                    if attempts >= 512 or os.clock() > deadline then break end
                     local cand = pool[i]
                     attempts = attempts + 1
                     local why = M._rallyFinishIssue(cand.pos, cand)

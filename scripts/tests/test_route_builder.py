@@ -118,6 +118,8 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'rally_mixed_junction_not_dirt_finish',
             'rally_finish_picker_rejects_short_runoff',
             'rally_finish_picker_rejects_crest',
+            'rally_finish_picker_scans_beyond_24',
+            'rally_finish_picker_ignores_vehicle_heading',
             'rally_start_picker_large_dirt_pool_multiple_attempts',
             'rally_pickers_no_pure_surface_none',
             'grid_start_faces_route_tangent_not_finish',

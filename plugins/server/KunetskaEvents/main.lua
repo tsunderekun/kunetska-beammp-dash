@@ -5967,7 +5967,10 @@ function KE_RALLY.requestRetryFinish(retry, pickerPid, why)
     }
     pending.finish_avoid = KE_RALLY.finishAvoid(retry, pending, mode)
     state.pending_random_race = pending
-    if not requestRandomFinish(pickerPid, mode, 700, 3200) then
+    -- A retry must look beyond the usual 700-3200 m window: after finishing
+    -- a previous race on far asphalt the valid pure dirt finishes may sit
+    -- elsewhere on the map.
+    if not requestRandomFinish(pickerPid, mode, 0, 100000) then
         state.pending_random_race = nil
         KE_RALLY.cancel(why or "no_finish")
         return false

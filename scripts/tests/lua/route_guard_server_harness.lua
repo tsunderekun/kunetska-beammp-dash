@@ -901,6 +901,7 @@ function RALLY_RB_T.run()
       and RALLY_RB_T.finishText() == fileBefore
       and RALLY_RB_T.stateFinish() == stateBefore
       and noneRetryData:find("avoid=", 1, true) ~= nil
+      and noneRetryData:find("|0|100000", 1, true) ~= nil
       and chat_has("ищу другой")
       and not chat_has("Ралли отменено"),
     "phase=" .. state_phase() .. " data=" .. noneRetryData

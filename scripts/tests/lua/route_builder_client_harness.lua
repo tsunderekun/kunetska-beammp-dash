@@ -1839,6 +1839,66 @@ report("rally_finish_picker_rejects_crest",
 end
 
 do
+-- The finish picker must scan past the first 24 candidates: valid pure dirt
+-- finishes can sit deeper in the pool on real maps.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+lineRoad(0, 0, 0, 4000, 20, 0.4)
+local origIssue = M._rallyFinishIssue
+local issueCalls = 0
+M._rallyFinishIssue = function(pos, item)
+  issueCalls = issueCalls + 1
+  if issueCalls <= 30 then return "test_reject" end
+  return origIssue(pos, item)
+end
+sent = {}
+logs = {}
+toasts = {}
+local okScan, errScan = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
+M._rallyFinishIssue = origIssue
+local scanItem = lastSent()
+report("rally_finish_picker_scans_beyond_24",
+  okScan and scanItem and scanItem.name == "ke_send_pos" and scanItem.data ~= "NONE"
+    and issueCalls > 30,
+  string.format("ok=%s data=%s calls=%d err=%s", tostring(okScan),
+    tostring(scanItem and scanItem.data), issueCalls, tostring(errScan)))
+end
+
+do
+-- A valid pure dirt finish must not be hidden just because it is behind the
+-- car heading after the previous race: only the north 150 m stub is ahead
+-- and cannot satisfy approach+runoff, the long south road is valid.
+reset()
+M.ke_race_format("rally")
+M.ke_rally_surface("gravel")
+vehicle = makeVehicle(0, 0, 0, 0, 1, 0)
+for i = 0, 2 do addNode(1 + i, 0, 700 + i * 75, 0, 4.0) end
+for i = 0, 1 do
+  link(1 + i, 2 + i, 0.4)
+  link(2 + i, 1 + i, 0.4)
+end
+for i = 0, 18 do addNode(20 + i, 0, -800 - i * 100, 0, 4.0) end
+for i = 0, 17 do
+  link(20 + i, 21 + i, 0.4)
+  link(21 + i, 20 + i, 0.4)
+end
+sent = {}
+logs = {}
+toasts = {}
+local okHead, errHead = pcall(M.ke_pick_random_finish, "rally_gravel|700|3200")
+local headItem = lastSent()
+local headParts = split(headItem and headItem.data)
+local headY = tonumber(headParts[2])
+report("rally_finish_picker_ignores_vehicle_heading",
+  okHead and headItem and headItem.name == "ke_send_pos" and headItem.data ~= "NONE"
+    and headParts[5] == "gravel" and headY and headY < 0,
+  string.format("ok=%s data=%s y=%s err=%s", tostring(okHead),
+    tostring(headItem and headItem.data), tostring(headY), tostring(errHead)))
+end
+
+do
 -- Large dirt pool (>24 candidates): the rally start picker no longer collapses
 -- the pool to one node; it makes several attempts and finds a valid start.
 reset()
