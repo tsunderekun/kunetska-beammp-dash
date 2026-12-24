@@ -828,6 +828,159 @@ end
 SEQ_T.run()
 SEQ_T = nil
 
+-- ---------------------------------------------------------------------------
+-- 11. Rally cancellation rollback: failed picker/retry/timeout/cancel must not
+--     overwrite the saved finish_point.txt / state.finish; a successful rally
+--     launch saves the new finish.
+-- ---------------------------------------------------------------------------
+RALLY_RB_T = {}
+function RALLY_RB_T.finishText()
+  return read_file("Resources/Server/KunetskaEvents/finish_point.txt")
+end
+function RALLY_RB_T.stateFinish()
+  return state_text():match('"finish":(%b{})') or ""
+end
+function RALLY_RB_T.surfaceOf(pick)
+  local mode = pick and tostring(pick.data or ""):match("^([^|]+)") or ""
+  return (mode == "rally_asphalt") and "asphalt" or "gravel"
+end
+function RALLY_RB_T.run()
+  -- (a+b) start_not_found retries with new finishes, then cancel: restore.
+  set_world({ 0, 1 })
+  set_format("rally", true)
+  local fileBefore = RALLY_RB_T.finishText()
+  local stateBefore = RALLY_RB_T.stateFinish()
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_finish")
+  local surface = RALLY_RB_T.surfaceOf(pick)
+  if pick then
+    ke_onSendPos(pick.pid, "10.00|1600.00|0.00|Bad rally 0|" .. surface)
+  end
+  local startPick = last_event("ke_pick_random_start")
+  if startPick then ke_onSendStart(startPick.pid, "NONE") end
+  local retryOne = last_event("ke_pick_random_finish")
+  if retryOne then
+    ke_onSendPos(retryOne.pid, "11.00|1700.00|0.00|Bad rally 1|" .. surface)
+  end
+  local startPickOne = last_event("ke_pick_random_start")
+  if startPickOne then ke_onSendStart(startPickOne.pid, "NONE") end
+  local retryTwo = last_event("ke_pick_random_finish")
+  if retryTwo then
+    ke_onSendPos(retryTwo.pid, "12.00|1800.00|0.00|Bad rally 2|" .. surface)
+  end
+  local startPickTwo = last_event("ke_pick_random_start")
+  if startPickTwo then ke_onSendStart(startPickTwo.pid, "NONE") end
+  report("rally_retry_cancel_restores_finish",
+    pick ~= nil and retryOne ~= nil and retryTwo ~= nil and startPickTwo ~= nil
+      and state_phase() == "idle"
+      and RALLY_RB_T.finishText() == fileBefore
+      and RALLY_RB_T.stateFinish() == stateBefore
+      and fileBefore ~= ""
+      and chat_has("Ралли отменено"),
+    "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText()
+      .. " state=" .. RALLY_RB_T.stateFinish())
+
+  -- First finish picker NONE exhaustion cancels and keeps the finish.
+  set_world({ 0, 1 })
+  set_format("rally", true)
+  fileBefore = RALLY_RB_T.finishText()
+  stateBefore = RALLY_RB_T.stateFinish()
+  events = {}
+  sent = {}
+  start_race()
+  local nonePick = last_event("ke_pick_random_finish")
+  if nonePick then ke_onSendPos(nonePick.pid, "NONE") end
+  local nonePickTwo = last_event("ke_pick_random_finish")
+  if nonePickTwo and nonePickTwo ~= nonePick then
+    ke_onSendPos(nonePickTwo.pid, "NONE")
+  end
+  report("rally_finish_none_cancel_keeps_finish",
+    nonePick ~= nil and state_phase() == "idle"
+      and RALLY_RB_T.finishText() == fileBefore
+      and RALLY_RB_T.stateFinish() == stateBefore
+      and chat_has("Ралли отменено"),
+    "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText())
+
+  -- Finish retry timeout restores the pre-rally saved finish.
+  set_world({ 0 })
+  set_format("rally", true)
+  fileBefore = RALLY_RB_T.finishText()
+  stateBefore = RALLY_RB_T.stateFinish()
+  events = {}
+  sent = {}
+  start_race()
+  local timeoutPick = last_event("ke_pick_random_finish")
+  local timeoutSurface = RALLY_RB_T.surfaceOf(timeoutPick)
+  if timeoutPick then
+    ke_onSendPos(timeoutPick.pid, "20.00|1650.00|0.00|Timeout rally|" .. timeoutSurface)
+  end
+  local timeoutStart = last_event("ke_pick_random_start")
+  if timeoutStart then ke_onSendStart(timeoutStart.pid, "NONE") end
+  local timeoutRetry = last_event("ke_pick_random_finish")
+  events = {}
+  sent = {}
+  advance(10)
+  ke_onTick()
+  report("rally_finish_timeout_cancel_restores_finish",
+    timeoutPick ~= nil and timeoutRetry ~= nil and state_phase() == "idle"
+      and RALLY_RB_T.finishText() == fileBefore
+      and RALLY_RB_T.stateFinish() == stateBefore
+      and chat_has("Ралли отменено"),
+    "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText())
+
+  -- Countdown rally unavailable retries exhausted -> restore original finish.
+  set_world({ 0, 1 })
+  set_format("rally", false)
+  fileBefore = RALLY_RB_T.finishText()
+  stateBefore = RALLY_RB_T.stateFinish()
+  events = {}
+  sent = {}
+  start_race()
+  local cdPick = last_event("ke_pick_random_finish")
+  local cdSurface = RALLY_RB_T.surfaceOf(cdPick)
+  for attempt = 0, 2 do
+    if cdPick then
+      ke_onSendPos(cdPick.pid, string.format("%.2f|%.2f|0.00|Bad unavailable %d|%s",
+        30 + attempt, 1600 + attempt * 10, attempt, cdSurface))
+    end
+    run_ticks(2)
+    events = {}
+    sent = {}
+    ke_onRallyUnavailable(0, "runoff 10")
+    cdPick = last_event("ke_pick_random_finish")
+  end
+  report("rally_unavailable_cancel_restores_finish",
+    state_phase() == "idle" and RALLY_RB_T.finishText() == fileBefore
+      and RALLY_RB_T.stateFinish() == stateBefore
+      and chat_has("Ралли отменено"),
+    "phase=" .. state_phase() .. " file=" .. RALLY_RB_T.finishText()
+      .. " state=" .. RALLY_RB_T.stateFinish())
+
+  -- Successful rally launch saves the new finish.
+  set_world({ 0, 1 })
+  set_format("rally", false)
+  events = {}
+  sent = {}
+  start_race()
+  local goodPick = last_event("ke_pick_random_finish")
+  local goodSurface = RALLY_RB_T.surfaceOf(goodPick)
+  if goodPick then
+    ke_onSendPos(goodPick.pid, "31.00|1910.00|0.00|Good rally finish|" .. goodSurface)
+  end
+  local goodFinish = RALLY_RB_T.finishText()
+  report("rally_launch_saves_new_finish",
+    goodPick ~= nil and state_phase() == "countdown"
+      and goodFinish:find("31.00|1910.00|0.00", 1, true) ~= nil
+      and goodFinish:find("Good rally finish", 1, true) ~= nil
+      and RALLY_RB_T.stateFinish():find('"label":"Good rally finish"', 1, true) ~= nil,
+    "phase=" .. state_phase() .. " file=" .. goodFinish)
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+RALLY_RB_T.run()
+RALLY_RB_T = nil
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

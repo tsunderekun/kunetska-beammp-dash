@@ -1603,6 +1603,13 @@ report("rally_send_start_none_falls_back_to_library",
   "finish=" .. tostring(RALLY_T.noneFinishPick ~= nil) .. " start=" .. tostring(RALLY_T.noneStartPick ~= nil)
     .. " phase=" .. state_phase() .. " track=" .. tostring(RALLY_T.noneHeader and RALLY_T.noneHeader[3])
     .. " surf=" .. tostring(event_data("ke_rally_surface")))
+RALLY_T.libFinishFile = read_file("Resources/Server/KunetskaEvents/finish_point.txt")
+RALLY_T.libFinishX = (RALLY_T.noneSurface == "asphalt") and "200.00" or "0.00"
+report("rally_library_fallback_saves_library_finish",
+  RALLY_T.libFinishFile:find(RALLY_T.libFinishX .. "|1500.00|0.00", 1, true) ~= nil
+    and RALLY_T.libFinishFile:find("Library " .. RALLY_T.noneSurface .. " rally", 1, true) ~= nil
+    and state_text():find('"label":"Library ' .. RALLY_T.noneSurface .. ' rally"', 1, true) ~= nil,
+  RALLY_T.libFinishFile)
 report("rally_fallback_history_deferred_before_go",
   state_phase() == "countdown"
     and RALLY_T.noneHist:find('"type":"race_start"', 1, true) == nil

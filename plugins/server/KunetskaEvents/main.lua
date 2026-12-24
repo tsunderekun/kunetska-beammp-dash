@@ -4902,12 +4902,14 @@ function ke_cancelRouteStart(playerID, expected, message)
         broadcast(string.format(T("%s не прошёл проверку маршрута и остался в свободном руме.",
             "%s failed the route check and stays in free roam."), part.name or ("ID " .. tostring(playerID))))
         if next(state.participants) == nil then
+            if expected == "rally" then KE_RALLY.restoreSavedFinish(state.rally_retry) end
             stopRace(message, "stopped")
         else
             KE.writeStateJson()
         end
         return
     end
+    if expected == "rally" then KE_RALLY.restoreSavedFinish(state.rally_retry) end
     stopRace(message, "stopped")
 end
 
@@ -4958,6 +4960,7 @@ end
 -- context lives on state.rally_retry (no extra top-level locals).
 KE_RALLY = {}
 KE_RALLY.MAX_ATTEMPTS = 2
+KE.rally = KE_RALLY
 
 function KE_RALLY.validSurface(surface)
     if surface == "gravel" or surface == "asphalt" then return surface end
@@ -4965,6 +4968,11 @@ function KE_RALLY.validSurface(surface)
 end
 
 function KE_RALLY.resetForStart(allowRepair, radius, surface, randomStart, selection)
+    local cur = state.finish
+    local saved = nil
+    if type(cur) == "table" then
+        saved = { x = cur.x, y = cur.y, z = cur.z, radius = cur.radius, label = cur.label }
+    end
     state.rally_retry = {
         allow_repair = allowRepair,
         radius = radius,
@@ -4975,8 +4983,23 @@ function KE_RALLY.resetForStart(allowRepair, radius, surface, randomStart, selec
         avoid = {},
         selection = selection,
         skip_ready = false,
+        saved_finish = saved,
+        saved_finish_radius = state.finish_radius,
+        saved_finish_captured = true,
     }
     return state.rally_retry
+end
+
+function KE_RALLY.restoreSavedFinish(retry)
+    if not retry or not retry.saved_finish_captured then return end
+    retry.saved_finish_captured = false
+    state.finish = retry.saved_finish
+    state.finish_radius = retry.saved_finish_radius
+    if state.finish then
+        saveFinishPoint()
+    else
+        os.remove(KE.files.FINISH_FILE)
+    end
 end
 
 function KE_RALLY.ensureContext(allowRepair, radius, surface, randomStart, selection)
@@ -5059,7 +5082,9 @@ function KE_RALLY.cancel(why)
     local msg = T("Ралли отменено: этап не прошёл проверку длины/финиша/покрытия",
         "Rally cancelled: the stage failed the length/finish/surface check")
         .. (why ~= "" and (" [" .. why .. "]") or "") .. "."
+    local retry = state.rally_retry
     state.rally_retry = nil
+    KE_RALLY.restoreSavedFinish(retry)
     state.pending_random_race = nil
     state.pending_start_race = nil
     state.pending_drag = nil
@@ -5479,7 +5504,7 @@ end
 
 function KE_ROUTE.finishExhausted(pending, why)
     if not pending then return end
-    if pending.rally_retry then
+    if pending.rally_retry or pending.race_format == "rally" then
         KE_RALLY.cancel(why or "finish_timeout")
         return
     end
@@ -6853,13 +6878,19 @@ local function startAutoEvent(targetPid, allowRepair, radius, useRandomStart)
         derby = derby,
         random_start = useRandomStart,
     }
-    state.rally_retry = nil
+    if autoFormat == "rally" then
+        KE_RALLY.resetForStart(allowRepair, tonumber(radius) or state.finish_radius or 15,
+            state.rally_surface, useRandomStart, state.race_selection)
+    else
+        state.rally_retry = nil
+    end
     state.route_retry = nil
     state.race_log_deferred = false
 
     local autoMode = (autoFormat == "ring") and "ring" or "auto"
     if not requestRandomFinish(targetPid, autoMode, 700, 3200) then
         state.pending_random_race = nil
+        if autoFormat == "rally" then state.rally_retry = nil end
         return false
     end
     if autoFormat == "ring" then
@@ -6921,7 +6952,7 @@ function ke_onSendPos(playerID, data)
             return
         end
         state.pending_random_race = nil
-        if badPending and badPending.rally_retry then
+        if badPending and (badPending.rally_retry or badPending.race_format == "rally") then
             KE_RALLY.cancel("bad_finish")
         elseif badPending and (badPending.route_retry or badPending.race_format == "ring") then
             KE_ROUTE.finishExhausted(badPending, "bad_finish")
@@ -6938,6 +6969,11 @@ function ke_onSendPos(playerID, data)
             or (state.configured_format or state.race_format) == "rally" then
             sendRallySurface(-1)
         end
+    end
+    if asked and asked.race_format == "rally" and not state.rally_retry then
+        -- Keep the pre-rally saved finish for rollback on cancel.
+        KE_RALLY.resetForStart(asked.allow_repair, asked.radius,
+            asked.surface or state.rally_surface, asked.random_start, state.race_selection)
     end
     local r = (state.finish and state.finish.radius) or state.finish_radius or 15
     if state.pending_random_race and state.pending_random_race.radius then
@@ -9512,6 +9548,9 @@ local function processCommandLine(line)
                 state.race_log_deferred = false
                 local allowRep = (rep == "1")
                 local radNum = tonumber(rad) or 15
+                if fmt == "rally" then
+                    KE.rally.resetForStart(allowRep, radNum, state.rally_surface, true, state.race_selection)
+                end
                 local launchedFromLibrary = false
                 if fmt ~= "derby" and (state.tracks_mode or "library") == "library"
                     and KE_TRACK and KE_TRACK.selectForRace then
@@ -9535,6 +9574,7 @@ local function processCommandLine(line)
                     }
                     if not requestRandomFinish(nil, m or "auto", tonumber(mn) or 700, tonumber(mx) or 3200) then
                         state.pending_random_race = nil
+                        if fmt == "rally" then state.rally_retry = nil end
                     end
                 end
             end

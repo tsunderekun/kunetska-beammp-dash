@@ -133,6 +133,7 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'rally_force_select_below_limit',
             'rally_force_select_ignores_generate_mode',
             'rally_send_start_none_falls_back_to_library',
+            'rally_library_fallback_saves_library_finish',
             'rally_fallback_history_deferred_before_go',
             'rally_send_start_none_no_pending',
             'rally_history_start_logged_at_go',
