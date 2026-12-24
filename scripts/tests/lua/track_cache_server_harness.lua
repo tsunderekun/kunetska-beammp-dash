@@ -1906,6 +1906,160 @@ end
 EXTRA_T.run()
 EXTRA_T = nil
 
+-- ---------------------------------------------------------------------------
+-- 18. Wave 3: abandoned ke_track_submit assembly slot TTL and selection
+--     rollback (failed launch / failed library retry must keep finish_point).
+-- ---------------------------------------------------------------------------
+WAVE3_T = {}
+function WAVE3_T.run()
+  stop_race()
+  write_current_map()
+  write_index({})
+  set_world({ 0, 1 })
+  set_format("sprint", { random_start = true, mode = "library" })
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_start")
+  if pick then ke_onSendStart(pick.pid, "10.00|20.00|30.00|0.000|1.000|400") end
+  local raceId = state_race_id()
+  local validText = make_track_text({
+    id = 0, format = "sprint", surface = "asphalt", name = "TTL submit",
+    finish = { 10, 400, 30 }, start = { 10, 20, 30 },
+    route = { { 10, 20, 30 }, { 10, 220, 30 }, { 10, 420, 30 } },
+    checkpoints = { { 1, 10, 220, 30 } },
+  })
+  local pendingFile = pending_path(raceId)
+  os.remove(pendingFile)
+  local crc = string.format("%08x", KE_TRACK.crc32(validText))
+  -- Participant 0 starts an upload but never sends the chunks.
+  ke_onTrackSubmit(0, string.format("H|%s|1|%s|%d", raceId, crc, #validText))
+  submit_text(1, raceId, validText)
+  local blockedInitially = read_file(pendingFile) == ""
+  advance(3)
+  ke_onTick()
+  submit_text(1, raceId, validText)
+  local blockedBeforeTtl = read_file(pendingFile) == ""
+  advance(2)
+  ke_onTick()
+  submit_text(1, raceId, validText)
+  local slotReused = read_file(pendingFile) ~= ""
+  report("submit_abandoned_slot_expires_for_next_client",
+    blockedInitially and blockedBeforeTtl and slotReused,
+    "blocked=" .. tostring(blockedInitially) .. "/" .. tostring(blockedBeforeTtl)
+      .. " reused=" .. tostring(slotReused))
+  stop_race()
+
+  -- Failed library launch (empty car pool) must restore state.finish and keep
+  -- finish_point.txt; a successful launch saves the selected library finish.
+  write_current_map()
+  local rbText = make_track_text({
+    id = 450, format = "sprint", surface = "asphalt", name = "Rollback library",
+    finish = { 321, 654, 0 }, start = { 100, 100, 0 },
+    route = { { 100, 100, 0 }, { 100, 400, 0 }, { 100, 700, 0 } },
+    checkpoints = { { 1, 100, 400, 0 } },
+  })
+  write_track_file(450, rbText)
+  write_index(pad_bucket({
+    { id = 450, format = "sprint", surface = "asphalt", favorite = true, name = "Rollback library" },
+  }, "sprint", "asphalt", 10))
+  set_world({ 0, 1 })
+  set_format("sprint", { random_start = false, mode = "library", max = 10 })
+  local finishFile = "Resources/Server/KunetskaEvents/finish_point.txt"
+  local poolFile = "Resources/Server/KunetskaEvents/active_pool.txt"
+  local finishFileBefore = read_file(finishFile)
+  local stateFinishBefore = state_text():match('"finish":(%b{})') or ""
+  write_file(poolFile, "# empty\n")
+  events = {}
+  sent = {}
+  start_race()
+  local failedLaunchOk = state_phase() == "idle"
+    and read_file(finishFile) == finishFileBefore
+    and (state_text():match('"finish":(%b{})') or "") == stateFinishBefore
+    and state_text():find("Rollback library", 1, true) == nil
+  report("library_failed_launch_rolls_back_finish",
+    failedLaunchOk and finishFileBefore ~= "",
+    "phase=" .. state_phase() .. " file=" .. read_file(finishFile)
+      .. " state=" .. (state_text():match('"finish":(%b{})') or ""))
+
+  write_file(poolFile, "covet|Ibishu Covet|base_a\n")
+  events = {}
+  sent = {}
+  start_race()
+  local finishAfterSuccess = read_file(finishFile)
+  report("library_successful_launch_saves_finish",
+    state_phase() == "countdown"
+      and finishAfterSuccess:find("321.00|654.00|0.00", 1, true) ~= nil
+      and finishAfterSuccess:find("Rollback library", 1, true) ~= nil
+      and state_text():find('"label":"Rollback library"', 1, true) ~= nil,
+    "phase=" .. state_phase() .. " file=" .. finishAfterSuccess)
+
+  -- A failed library retry from countdown (empty pool) must roll back the
+  -- candidate track finish and leave the current race finish saved.
+  local retryText = make_track_text({
+    id = 451, format = "sprint", surface = "asphalt", name = "Retry library 451",
+    finish = { 555, 666, 0 }, start = { 300, 300, 0 },
+    route = { { 300, 300, 0 }, { 300, 600, 0 }, { 300, 900, 0 } },
+    checkpoints = { { 1, 300, 600, 0 } },
+  })
+  write_track_file(451, retryText)
+  write_index(pad_bucket({
+    { id = 451, format = "sprint", surface = "asphalt", favorite = true, name = "Retry library 451" },
+  }, "sprint", "asphalt", 10))
+  write_file(poolFile, "# empty\n")
+  local finishBeforeRetry = read_file(finishFile)
+  ke_onSprintUnavailable(0, "100|400")
+  report("sprint_unavailable_failed_library_retry_keeps_finish",
+    read_file(finishFile) == finishBeforeRetry
+      and finishBeforeRetry:find("321.00|654.00|0.00", 1, true) ~= nil
+      and (state_text():match('"finish":(%b{})') or ""):find('"label":"Rollback library"', 1, true) ~= nil
+      and state_text():find("Retry library 451", 1, true) == nil,
+    "phase=" .. state_phase() .. " file=" .. read_file(finishFile)
+      .. " state=" .. (state_text():match('"finish":(%b{})') or ""))
+  stop_race()
+
+  -- Failed START_TRACK rolls back the selection; a successful one saves it.
+  local forcedText = make_track_text({
+    id = 452, format = "sprint", surface = "asphalt", name = "Forced rollback",
+    finish = { 700, 800, 0 }, start = { 200, 200, 0 },
+    route = { { 200, 200, 0 }, { 200, 500, 0 }, { 200, 800, 0 } },
+    checkpoints = { { 1, 200, 500, 0 } },
+  })
+  write_track_file(452, forcedText)
+  write_index(pad_bucket({
+    { id = 452, format = "sprint", surface = "asphalt", favorite = true, name = "Forced rollback" },
+  }, "sprint", "asphalt", 10))
+  local finishBeforeForced = read_file(finishFile)
+  write_file(poolFile, "# empty\n")
+  events = {}
+  sent = {}
+  write_file(runtime .. "cmd.txt", "START_TRACK|452|0|15|1\n")
+  advance(1)
+  ke_onTick()
+  report("start_track_failed_launch_rolls_back_finish",
+    state_phase() == "idle" and read_file(finishFile) == finishBeforeForced
+      and state_text():find("Forced rollback", 1, true) == nil,
+    "phase=" .. state_phase() .. " file=" .. read_file(finishFile)
+      .. " state=" .. (state_text():match('"finish":(%b{})') or ""))
+  write_file(poolFile, "covet|Ibishu Covet|base_a\n")
+  events = {}
+  sent = {}
+  write_file(runtime .. "cmd.txt", "START_TRACK|452|0|15|1\n")
+  advance(1)
+  ke_onTick()
+  local finishAfterForced = read_file(finishFile)
+  report("start_track_success_saves_finish",
+    state_phase() == "countdown"
+      and finishAfterForced:find("700.00|800.00|0.00", 1, true) ~= nil
+      and finishAfterForced:find("Forced rollback", 1, true) ~= nil
+      and state_text():find('"label":"Forced rollback"', 1, true) ~= nil,
+    "phase=" .. state_phase() .. " file=" .. finishAfterForced)
+  stop_race()
+  os.remove(poolFile)
+end
+WAVE3_T.run()
+WAVE3_T = nil
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

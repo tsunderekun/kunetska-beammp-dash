@@ -146,6 +146,12 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'sprint_countdown_unavailable_library_fallback_below_max',
             'start_random_race_full_bucket_skips_picker',
             'track_launch_uses_track_format_and_config_radius',
+            'submit_abandoned_slot_expires_for_next_client',
+            'library_failed_launch_rolls_back_finish',
+            'library_successful_launch_saves_finish',
+            'sprint_unavailable_failed_library_retry_keeps_finish',
+            'start_track_failed_launch_rolls_back_finish',
+            'start_track_success_saves_finish',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

@@ -2513,6 +2513,19 @@ function KE_TRACK.applySelection(selection, format)
     local parsed = selection.parsed
     local record = selection.record
     local label = KE_TRACK.clean(parsed.name ~= "" and parsed.name or ("track #" .. tostring(record.id)), 80)
+    local startInfo = KE_TRACK.startInfo(selection)
+    if startInfo then
+        -- Keep the previous finish/selection state so a failed launch can
+        -- restore it without touching the saved finish_point.txt.
+        startInfo._rollback = {
+            finish = state.finish,
+            finish_radius = state.finish_radius,
+            rally_surface = state.rally_surface,
+            pending_library_track = state.pending_library_track,
+            current_track = state.current_track,
+            drag_dist = state.drag_dist,
+        }
+    end
     state.finish = {
         x = parsed.finish.x, y = parsed.finish.y, z = parsed.finish.z,
         radius = parsed.radius, label = label,
@@ -2520,9 +2533,20 @@ function KE_TRACK.applySelection(selection, format)
     state.finish_radius = parsed.radius
     if format == "rally" then state.rally_surface = parsed.surface end
     state.pending_library_track = record
-    saveFinishPoint()
+    return startInfo
+end
+
+function KE_TRACK.rollbackSelection(startInfo)
+    local rb = startInfo and startInfo._rollback
+    if not rb then return end
+    state.finish = rb.finish
+    state.finish_radius = rb.finish_radius
+    state.rally_surface = rb.rally_surface
+    state.pending_library_track = rb.pending_library_track
+    state.current_track = rb.current_track
+    state.drag_dist = rb.drag_dist
+    startInfo._rollback = nil
     KE.writeStateJson()
-    return KE_TRACK.startInfo(selection)
 end
 
 function KE_TRACK.writeUsed(record, raceId)
@@ -2703,9 +2727,11 @@ function KE_TRACK.onSubmit(playerID, data)
         if not nParts or nParts < 1 or nParts > 64 or nParts ~= math.floor(nParts) then return end
         if not bytes or bytes < 1 or bytes > 524288 or bytes ~= math.floor(bytes) then return end
         if not crc:match("^%x%x%x%x%x%x%x%x$") then return end
+        -- The client sends H and all chunks synchronously; keep a short TTL
+        -- so an abandoned partial upload does not block other clients for long.
         state.track_assemblies[raceId] = {
             pid = playerID, parts = nParts, crc = crc, bytes = bytes,
-            chunks = {}, received = 0, textBytes = 0, deadline = os.time() + 10,
+            chunks = {}, received = 0, textBytes = 0, deadline = os.time() + 4,
         }
         return
     end
@@ -3859,6 +3885,7 @@ end
 
 local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby, opts)
     opts = opts or {}
+    local selectionStart = startInfo
     loadSettings()
     state.race_format = state.configured_format or state.race_format or "sprint"
     if opts.raceFormat then state.race_format = opts.raceFormat end
@@ -3870,14 +3897,17 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     if state.phase == "ready" or state.phase == "countdown" or state.phase == "racing"
         or (state.phase == "intermission" and opts.stage ~= "final") then
         broadcast(T("Заезд уже идёт — новый старт отменён.", "A race is already running — new start cancelled."))
+        KE_TRACK.rollbackSelection(selectionStart)
         return false
     end
     if KE.duelState.active then
         broadcast(T("Сейчас идёт дуэль 1x1 — заезд не запущен.", "A 1x1 duel is running — race not started."))
+        KE_TRACK.rollbackSelection(selectionStart)
         return false
     end
     if not state.finish then
         broadcast(T("Финиш не выбран — старт отменён.", "Finish point is not set — launch cancelled."))
+        KE_TRACK.rollbackSelection(selectionStart)
         return false
     end
     -- A new group race owns the lobby: pending duel invites are stale.
@@ -3897,6 +3927,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     local players = MP.GetPlayers()
     if not players or next(players) == nil then
         print("[KunetskaEvents] No players online for race.")
+        KE_TRACK.rollbackSelection(selectionStart)
         return false
     end
     -- Selection is a one-shot dashboard value: consume it even if the launch
@@ -3912,6 +3943,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         end
         if onlineSelected == 0 then
             broadcast(T("Выбранные участники не в сети — заезд отменён. Обновите выбор в дашборде.", "Selected players are offline — race cancelled. Refresh the selection in the dashboard."))
+            KE_TRACK.rollbackSelection(selectionStart)
             return false
         end
     end
@@ -3934,6 +3966,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     end
     if not model then
         broadcast(T("Пул пуст: все машины отсеяны фильтром классов/мощности. Ослабьте фильтры в дашборде.", "Car pool is empty: every car was filtered out by class/power. Loosen the filters in the dashboard."))
+        KE_TRACK.rollbackSelection(selectionStart)
         return false
     end
     if KE.closeProposal then KE.closeProposal(T("Голосование за заезд отменено: запускается заезд.", "Race vote cancelled: the race is starting.")) end
@@ -4061,7 +4094,14 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         skipReady = true
         state.rally_retry.skip_ready = nil
     end
-    return beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid)
+    local started = beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid)
+    if started then
+        if selectionStart then selectionStart._rollback = nil end
+        saveFinishPoint()
+    else
+        KE_TRACK.rollbackSelection(selectionStart)
+    end
+    return started
 end
 
 local function startRace(allowRepair, radiusOverride, useRandomStart, derby, skipFormatPick, formatOverride, rallyContinue)
@@ -4109,12 +4149,10 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
         else
             state.rally_retry = nil
         end
-        if fmt == "drag" then state.drag_dist = selection.parsed.length end
         local startInfo = KE_TRACK.applySelection(selection, fmt)
-        local started = launchRaceWithStart(allowRepair, radiusOverride, startInfo, false,
+        if fmt == "drag" then state.drag_dist = selection.parsed.length end
+        return launchRaceWithStart(allowRepair, radiusOverride, startInfo, false,
             { raceFormat = fmt })
-        if not started then state.pending_library_track = nil end
-        return started
     end
 
     local configuredFormat = formatOverride or state.configured_format or state.race_format or "sprint"
@@ -4132,12 +4170,10 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
     if not wantDerby and not skipFormatPick and KE_TRACK and KE_TRACK.selectForRace then
         local selection = KE_TRACK.selectForRace(configuredFormat)
         if selection then
-            if configuredFormat == "drag" then state.drag_dist = selection.parsed.length end
             local startInfo = KE_TRACK.applySelection(selection, configuredFormat)
-            local started = launchRaceWithStart(allowRepair, radiusOverride, startInfo, false,
+            if configuredFormat == "drag" then state.drag_dist = selection.parsed.length end
+            return launchRaceWithStart(allowRepair, radiusOverride, startInfo, false,
                 { raceFormat = configuredFormat })
-            if not started then state.pending_library_track = nil end
-            return started
         end
     end
     if not wantDerby and not skipFormatPick then
@@ -4179,10 +4215,8 @@ local function startRace(allowRepair, radiusOverride, useRandomStart, derby, ski
                 local selection = KE_TRACK.selectForRace(configuredFormat, surface)
                 if selection then
                     local startInfo = KE_TRACK.applySelection(selection, configuredFormat)
-                    local started = launchRaceWithStart(allowRepair, nil, startInfo, false,
+                    return launchRaceWithStart(allowRepair, nil, startInfo, false,
                         { raceFormat = configuredFormat })
-                    if not started then state.pending_library_track = nil end
-                    return started
                 end
             end
             state.pending_random_race = {
@@ -5437,12 +5471,10 @@ function KE_ROUTE.tryLibraryNoRace(fmt, allowRepair, radius, minLen)
     if not KE_TRACK or not KE_TRACK.selectForRace then return false end
     local selection = KE_TRACK.selectForRace(fmt, nil, true, minLen)
     if not selection then return false end
-    if fmt == "drag" then state.drag_dist = selection.parsed.length end
     local startInfo = KE_TRACK.applySelection(selection, fmt)
-    local started = launchRaceWithStart(allowRepair, radius, startInfo, false,
+    if fmt == "drag" then state.drag_dist = selection.parsed.length end
+    return launchRaceWithStart(allowRepair, radius, startInfo, false,
         { raceFormat = fmt })
-    if not started then state.pending_library_track = nil end
-    return started
 end
 
 function KE_ROUTE.finishExhausted(pending, why)
@@ -9485,13 +9517,11 @@ local function processCommandLine(line)
                     and KE_TRACK and KE_TRACK.selectForRace then
                     local selection = KE_TRACK.selectForRace(fmt)
                     if selection then
-                        if fmt == "drag" then state.drag_dist = selection.parsed.length end
                         local startInfo = KE_TRACK.applySelection(selection, fmt)
+                        if fmt == "drag" then state.drag_dist = selection.parsed.length end
                         if launchRaceWithStart(allowRep, radNum, startInfo, false,
                             { raceFormat = fmt }) then
                             launchedFromLibrary = true
-                        else
-                            state.pending_library_track = nil
                         end
                     end
                 end
