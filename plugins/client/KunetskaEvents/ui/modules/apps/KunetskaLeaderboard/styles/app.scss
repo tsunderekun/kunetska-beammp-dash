@@ -992,6 +992,40 @@
   color: rgba(255, 255, 255, 0.82);
 }
 
+.kr-rate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+
+.kr-rate-label {
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+}
+
+.kr-rate .krp-actions {
+  width: 100%;
+  margin-top: 0;
+}
+
+.krp-btn-skip {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.krp-btn-skip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.krp-btn-skip.krp-btn-on {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.86);
+  color: #0c0c0c;
+}
+
 /* ===== Pre-race roulette: model → config → colour ===== */
 .kru-overlay {
   position: fixed;

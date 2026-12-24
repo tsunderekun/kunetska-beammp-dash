@@ -7260,6 +7260,9 @@ function ke_uiHudReady()
     M.ui.hudReady = true
     M._emitLanguage()
     M._emitRaceTrack()
+    if M._trackVote and M._trackVote.show and M._emitTrackVote then
+        M._emitTrackVote(M._trackVote)
+    end
     if M.ui.pendingLang then
         -- The app pushed its localStorage language a moment ago; the /ke
         -- choice wins and also becomes the app's saved preference.
@@ -8173,6 +8176,9 @@ local function onPrepare(rawData)
     end
     local model = parts[1]
     if not model or model == "" or #parts < 26 then return end
+    -- A fresh prepare (or recovery re-send) belongs to a new race: the
+    -- previous race's track rating window is over.
+    if M._hideTrackVote then M._hideTrackVote() end
     -- Duels never use the cached track library: drop any previous race context
     -- and build the short straight route locally from the prepare payload.
     if M._raceFormatKey == "duel" then
@@ -9464,6 +9470,7 @@ end
 function M.onUpdate(dt)
     local ok, err = pcall(function()
     M._lastFrameDt = tonumber(dt) or 0
+    M._trackVoteTick()
     M._nodegrabTick(dt)
     M._fairnessRequestTick(dt)
     M._ghostTick = (M._ghostTick or 0) - (tonumber(dt) or 0)
@@ -10955,6 +10962,7 @@ function M.onClientEndMission()
         M._barrierPtsCache = nil
         M._blockedGraphCache = nil
         M._zCache = nil
+        if M._hideTrackVote then M._hideTrackVote() end
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         M._clearMarkers()
@@ -11339,6 +11347,118 @@ function ke_readyCheckHudReady()
 end
 M.ke_readyCheckHudReady = ke_readyCheckHudReady
 
+-- ================= TRACK RATING VOTE =================
+-- ke_track_vote payload is show|<race_id>|<seconds> or hide. The server owns
+-- the vote window and sends hide when it closes; the client mirrors the active
+-- state in the HUD and sends the local vote back through ke_vote_track.
+M._trackVote = {
+    show = false,
+    race_id = "",
+    seconds = 0,
+    deadline = 0,
+    vote = nil,
+    sent = false,
+    nextCheck = 0,
+}
+
+M._emitTrackVote = function(state)
+    local data = state or M._trackVote
+    local remaining = math.max(0, math.floor(tonumber(data.seconds) or 0))
+    if data.show and (tonumber(data.deadline) or 0) > 0 then
+        remaining = math.max(0, math.floor(data.deadline - os.time()))
+    end
+    local payload = {
+        show = (data.show and true or false) and remaining > 0,
+        race_id = tostring(data.race_id or ""),
+        seconds = remaining,
+    }
+    if data.vote == 1 or data.vote == -1 or data.vote == 0 then
+        payload.vote = data.vote
+    end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaTrackVote", payload)
+        end
+    end)
+end
+
+M._hideTrackVote = function()
+    local st = M._trackVote
+    st.show = false
+    st.race_id = ""
+    st.seconds = 0
+    st.deadline = 0
+    st.vote = nil
+    st.sent = false
+    st.nextCheck = 0
+    M._emitTrackVote(st)
+end
+
+function M.ke_track_vote(raw)
+    local text = tostring(raw or "")
+    local parts = {}
+    for token in (text .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    local kind = tostring(parts[1] or ""):lower():match("^%s*(.-)%s*$") or ""
+    if kind ~= "show" then
+        M._hideTrackVote()
+        return
+    end
+    local raceId = tostring(parts[2] or ""):match("^%s*([%w%.%-_]+)%s*$")
+    local seconds = tonumber(parts[3])
+    if not raceId or raceId == "-1" or not seconds or seconds <= 0 then
+        M._hideTrackVote()
+        return
+    end
+    seconds = math.max(1, math.min(600, math.floor(seconds)))
+    local st = M._trackVote
+    if st.race_id ~= raceId then
+        st.vote = nil
+        st.sent = false
+    end
+    st.show = true
+    st.race_id = raceId
+    st.seconds = seconds
+    st.deadline = os.time() + seconds
+    st.nextCheck = 0
+    M._emitTrackVote(st)
+end
+
+M._trackVoteTick = function()
+    local st = M._trackVote
+    if not st or not st.show then return end
+    local now = os.clock()
+    if now < (st.nextCheck or 0) then return end
+    st.nextCheck = now + 1
+    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+        M._hideTrackVote()
+    end
+end
+
+-- HUD vote. engineLua calls ke_vote_track(1), ke_vote_track(-1) or
+-- ke_vote_track(0); strings "1"/"-1"/"0" are accepted too. Returns false
+-- outside an active, unexpired window.
+function ke_vote_track(vote)
+    local st = M._trackVote
+    if not st.show or st.race_id == "" then return false end
+    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+        M._hideTrackVote()
+        return false
+    end
+    local normalized
+    if vote == 1 or vote == "1" then normalized = 1
+    elseif vote == -1 or vote == "-1" then normalized = -1
+    elseif vote == 0 or vote == "0" then normalized = 0
+    else return false end
+    if not TriggerServerEvent then return false end
+    TriggerServerEvent("ke_vote_track", st.race_id .. "|" .. tostring(normalized))
+    st.vote = normalized
+    st.sent = true
+    return true
+end
+M.ke_vote_track = ke_vote_track
+
 function M.ke_modules(raw)
     if type(raw) ~= "string" then return end
     for key, value in raw:gmatch("([%w_]+)=([^;]*)") do
@@ -11410,6 +11530,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_fairness_config", M.ke_fairness_config)
         addSafeHandler("ke_fairness_violation", M.ke_fairness_violation)
         addSafeHandler("ke_ready_check", M.ke_ready_check)
+        addSafeHandler("ke_track_vote", M.ke_track_vote)
         addSafeHandler("ke_language", M.ke_language)
         -- BeamMP fires this locally for the local player's own chat message,
         -- which is what makes /ke work without a server round trip.

@@ -382,7 +382,17 @@
           </div>
           <div v-else class="kr-empty">{{ t('Нет данных о пилотах', 'No driver data') }}</div>
 
-          <div class="kr-foot">{{ resultFooter }}</div>
+          <div class="kr-foot">
+            <div>{{ resultFooter }}</div>
+            <div v-if="trackVoteActive" class="kr-rate" role="group" :aria-label="t('Оценка трассы', 'Track rating')">
+              <span class="kr-rate-label">{{ t('Оцените трассу', 'Rate this track') }}</span>
+              <div class="krp-actions">
+                <button type="button" class="krp-btn krp-btn-yes" :class="{ 'krp-btn-on': trackVoteChoice === 1 }" :aria-pressed="trackVoteChoice === 1" @click="voteTrack(1)">{{ t('Нравится', 'Like') }}</button>
+                <button type="button" class="krp-btn krp-btn-no" :class="{ 'krp-btn-on': trackVoteChoice === -1 }" :aria-pressed="trackVoteChoice === -1" @click="voteTrack(-1)">{{ t('Не нравится', 'Dislike') }}</button>
+                <button type="button" class="krp-btn krp-btn-skip" :class="{ 'krp-btn-on': trackVoteChoice === 0 }" :aria-pressed="trackVoteChoice === 0" @click="voteTrack(0)">{{ t('Пропустить', 'Skip') }}</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </Transition>
@@ -1053,7 +1063,7 @@ const fairness = createFairness(core)
 const ready = createReady(core)
 const ring = createRing(core, state)
 const lobby = createLobby(core, state)
-const result = createResult(state, effects, lobby)
+const result = createResult(core, state, effects, lobby)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
 
 const { hudPrefs, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
@@ -1111,7 +1121,8 @@ const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, propos
   challengeDuelPlayer, cancelDuelWait, applyDuelInvite, respondDuelInvite, applyDuelStatus } = lobby
 
 const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
-  pauseResultAutoHide, resumeResultAutoHide, reopenResult } = result
+  pauseResultAutoHide, resumeResultAutoHide, reopenResult,
+  trackVoteActive, trackVoteChoice, applyTrackVote, voteTrack, hideTrackVote } = result
 
 // Isolated clock widgets: updates to the 10 Hz ring clock and 1 Hz elapsed
 // timer stay inside the tiny child components instead of re-rendering the root.
@@ -1284,6 +1295,7 @@ onMounted(() => {
   events.on('KunetskaFairnessReset', applyFairnessReset)
   events.on('KunetskaFairnessViolation', applyFairnessViolation)
   events.on('KunetskaReadyCheck', applyReadyCheck)
+  events.on('KunetskaTrackVote', applyTrackVote)
   events.on('KunetskaLanguage', applyLanguage)
   events.on('KunetskaUiCommand', applyUiCommand)
   events.on('KunetskaUiSync', applyUiSync)
@@ -1392,6 +1404,7 @@ onUnmounted(() => {
   events.off('KunetskaFairnessReset', applyFairnessReset)
   events.off('KunetskaFairnessViolation', applyFairnessViolation)
   events.off('KunetskaReadyCheck', applyReadyCheck)
+  events.off('KunetskaTrackVote', applyTrackVote)
   events.off('KunetskaLanguage', applyLanguage)
   events.off('KunetskaUiCommand', applyUiCommand)
   events.off('KunetskaUiSync', applyUiSync)
@@ -1436,6 +1449,7 @@ onUnmounted(() => {
   }
   clearCountdownTimer()
   clearResultTimer()
+  hideTrackVote()
 })
 </script>
 
