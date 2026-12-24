@@ -395,6 +395,8 @@ reset_logs()
 start_race_cmd("/race")
 local derbyPick = last_event_pid("ke_pick_random_start")
 ke_onSendStart(derbyPick or 0, "NONE")
+local derbyPick2 = last_event_pid("ke_pick_random_start")
+if derbyPick2 and derbyPick2 ~= derbyPick then ke_onSendStart(derbyPick2, "NONE") end
 local derbyLaunch = state_text()
 local derbyOk = derbyLaunch:find('"mode":"derby"', 1, true) ~= nil
   and derbyLaunch:find('"race_format":"derby"', 1, true) ~= nil
@@ -409,6 +411,8 @@ reset_logs()
 start_race_cmd("/race")
 local racePick = last_event_pid("ke_pick_random_start")
 ke_onSendStart(racePick or 0, "NONE")
+local racePick2 = last_event_pid("ke_pick_random_start")
+if racePick2 and racePick2 ~= racePick then ke_onSendStart(racePick2, "NONE") end
 local raceLaunch = state_text()
 report("derby_does_not_leak_into_race",
   racePick ~= nil

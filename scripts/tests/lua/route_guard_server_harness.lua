@@ -121,7 +121,7 @@ local function run_ticks(count)
   end
 end
 
-local function write_settings(format)
+local function write_settings(format, randomStart)
   local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
   f:write(
     "language=ru\n"
@@ -129,7 +129,7 @@ local function write_settings(format)
     .. "repair_mode=disq\n"
     .. "race_format=" .. format .. "\n"
     .. "ring_laps=3\n"
-    .. "random_start=0\n"
+    .. "random_start=" .. (randomStart and "1" or "0") .. "\n"
     .. "ready_check_enabled=0\n"
     .. "countdown_sec=3\n"
     .. "finish_timeout=30\n"
@@ -142,8 +142,8 @@ local function write_settings(format)
   f:close()
 end
 
-local function set_format(format)
-  write_settings(format)
+local function set_format(format, randomStart)
+  write_settings(format, randomStart)
   local f = assert(io.open(runtime .. "cmd.txt", "w"))
   f:write("SET_RACE_FORMAT|" .. format .. "\n")
   f:close()
@@ -181,6 +181,84 @@ ke_onRingUnavailable(0, "")
 report("ring_unavailable_ignored_when_idle",
   state_phase() == "idle" and #sent == chatCount and #events == 0,
   "phase=" .. state_phase() .. " sent=" .. (#sent - chatCount))
+
+-- ---------------------------------------------------------------------------
+-- 1b. Late join route failures remove only the late participant and do not
+--     start the shared retry/fallback.
+-- ---------------------------------------------------------------------------
+do
+  set_world({ 0, 1 })
+  set_format("ring")
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_finish")
+  if pick then
+    ke_onSendPos(pick.pid, "0.00|0.00|0.00|Late ring|asphalt")
+  end
+  players[2] = "Player2"
+  vehicles[2] = { pos = { x = 40, y = 0, z = 0 }, vel = { x = 0, y = 1, z = 0 } }
+  ke_onPlayerJoin(2)
+  local joined = state_phase() == "countdown"
+  local latePrepared = false
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_prepare" and ev.pid == 2 then latePrepared = true end
+  end
+  events = {}
+  sent = {}
+  ke_onRingUnavailable(2, "no_loop")
+  local lateStop, globalStop = false, false
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_stop" and ev.pid == 2 then lateStop = true end
+    if ev.event == "ke_stop" and ev.pid == -1 then globalStop = true end
+  end
+  report("ring_late_join_unavailable_removes_only_late",
+    joined and latePrepared and state_phase() == "countdown" and lateStop and not globalStop
+      and count_events("ke_pick_random_finish") == 0
+      and state_text():find('"pid":2,', 1, true) == nil,
+    "joined=" .. tostring(joined) .. " prep=" .. tostring(latePrepared) .. " phase=" .. state_phase()
+      .. " lateStop=" .. tostring(lateStop) .. " globalStop=" .. tostring(globalStop)
+      .. " retry=" .. tostring(count_events("ke_pick_random_finish")))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+do
+  set_world({ 0, 1 })
+  set_format("rally")
+  events = {}
+  sent = {}
+  start_race()
+  local pick = last_event("ke_pick_random_finish")
+  local mode = pick and tostring(pick.data or ""):match("^([^|]+)") or "rally_gravel"
+  local surface = (mode == "rally_asphalt") and "asphalt" or "gravel"
+  if pick then
+    ke_onSendPos(pick.pid, "0.00|1600.00|0.00|Late rally|" .. surface)
+  end
+  players[2] = "Player2"
+  vehicles[2] = { pos = { x = 40, y = 0, z = 0 }, vel = { x = 0, y = 1, z = 0 } }
+  ke_onPlayerJoin(2)
+  local joined = state_phase() == "countdown"
+  local latePrepared = false
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_prepare" and ev.pid == 2 then latePrepared = true end
+  end
+  events = {}
+  sent = {}
+  ke_onRallyUnavailable(2, "length 800")
+  local lateStop, globalStop = false, false
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_stop" and ev.pid == 2 then lateStop = true end
+    if ev.event == "ke_stop" and ev.pid == -1 then globalStop = true end
+  end
+  report("rally_late_join_unavailable_removes_only_late",
+    joined and latePrepared and state_phase() == "countdown" and lateStop and not globalStop
+      and count_events("ke_pick_random_finish") == 0
+      and state_text():find('"pid":2,', 1, true) == nil,
+    "joined=" .. tostring(joined) .. " prep=" .. tostring(latePrepared) .. " phase=" .. state_phase()
+      .. " lateStop=" .. tostring(lateStop) .. " globalStop=" .. tostring(globalStop)
+      .. " retry=" .. tostring(count_events("ke_pick_random_finish")))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
 
 -- ---------------------------------------------------------------------------
 -- 2. Sprint too-short event cancels countdown with length in the message.
@@ -475,6 +553,120 @@ do
       .. " mode=" .. tostring(pp[23]) .. " earlyChat=" .. tostring(earlyChat)
       .. " earlyFin=" .. tostring(earlyFinished) .. " lateHits=" .. tostring(hits)
       .. " earlySent=" .. earlySent)
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+-- ---------------------------------------------------------------------------
+-- 8. Shared start-picker fallback: NONE / invalid / disconnect / timeout
+--    advance to the next candidate, then start from positions with a message.
+-- ---------------------------------------------------------------------------
+do
+  set_world({ 0, 1 })
+  set_format("sprint", true)
+  events = {}
+  sent = {}
+  start_race()
+  local firstPick = last_event("ke_pick_random_start")
+  local firstPid = firstPick and firstPick.pid
+  events = {}
+  sent = {}
+  ke_onSendStart(firstPid, "NONE")
+  local nextPick = last_event("ke_pick_random_start")
+  local nextPid = nextPick and nextPick.pid
+  local retried = state_phase() == "idle" and nextPick ~= nil
+    and nextPid ~= firstPid and count_events("ke_prepare") == 0
+  events = {}
+  sent = {}
+  ke_onSendStart(nextPid, "NONE")
+  report("sprint_start_none_retries_then_positions",
+    firstPick ~= nil and retried and state_phase() == "countdown"
+      and count_events("ke_prepare") >= 1 and chat_has("Общий старт не выбран"),
+    "retried=" .. tostring(retried) .. " phase=" .. state_phase()
+      .. " prep=" .. count_events("ke_prepare")
+      .. " msg=" .. tostring(chat_has("Общий старт не выбран")))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+do
+  set_world({ 0, 1 })
+  set_format("sprint", true)
+  events = {}
+  sent = {}
+  start_race()
+  local firstPick = last_event("ke_pick_random_start")
+  local firstPid = firstPick and firstPick.pid
+  events = {}
+  sent = {}
+  ke_onSendStart(firstPid, "nan|0|0|0|1|0|1000")
+  local nextPick = last_event("ke_pick_random_start")
+  local nextPid = nextPick and nextPick.pid
+  local retried = state_phase() == "idle" and nextPick ~= nil
+    and nextPid ~= firstPid and count_events("ke_prepare") == 0
+  events = {}
+  sent = {}
+  ke_onSendStart(nextPid, "nan|0|0|0|1|0|1000")
+  report("sprint_start_invalid_retries_then_positions",
+    firstPick ~= nil and retried and state_phase() == "countdown"
+      and count_events("ke_prepare") >= 1 and chat_has("неверный выбор старта"),
+    "retried=" .. tostring(retried) .. " phase=" .. state_phase()
+      .. " prep=" .. count_events("ke_prepare")
+      .. " msg=" .. tostring(chat_has("неверный выбор старта")))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+do
+  set_world({ 0, 1 })
+  set_format("sprint", true)
+  events = {}
+  sent = {}
+  start_race()
+  local firstPick = last_event("ke_pick_random_start")
+  local firstPid = firstPick and firstPick.pid
+  events = {}
+  sent = {}
+  ke_onPlayerDisconnect(firstPid)
+  local nextPick = last_event("ke_pick_random_start")
+  local nextPid = nextPick and nextPick.pid
+  local retried = state_phase() == "idle" and nextPick ~= nil
+    and nextPid ~= firstPid and count_events("ke_prepare") == 0
+  events = {}
+  sent = {}
+  ke_onPlayerDisconnect(nextPid)
+  report("sprint_start_disconnect_retries_then_positions",
+    firstPick ~= nil and retried and state_phase() == "countdown"
+      and count_events("ke_prepare") >= 1 and chat_has("вышел"),
+    "retried=" .. tostring(retried) .. " phase=" .. state_phase()
+      .. " prep=" .. count_events("ke_prepare")
+      .. " msg=" .. tostring(chat_has("вышел")))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
+do
+  set_world({ 0, 1 })
+  set_format("sprint", true)
+  events = {}
+  sent = {}
+  start_race()
+  local firstPick = last_event("ke_pick_random_start")
+  local firstPid = firstPick and firstPick.pid
+  events = {}
+  sent = {}
+  advance(10)
+  ke_onTick()
+  local nextPick = last_event("ke_pick_random_start")
+  local nextPid = nextPick and nextPick.pid
+  local retried = state_phase() == "idle" and nextPick ~= nil
+    and nextPid ~= firstPid and count_events("ke_prepare") == 0
+  events = {}
+  sent = {}
+  advance(10)
+  ke_onTick()
+  report("sprint_start_timeout_retries_then_positions",
+    firstPick ~= nil and retried and state_phase() == "countdown"
+      and count_events("ke_prepare") >= 1 and chat_has("не ответил"),
+    "retried=" .. tostring(retried) .. " phase=" .. state_phase()
+      .. " prep=" .. count_events("ke_prepare")
+      .. " msg=" .. tostring(chat_has("не ответил")))
   ke_onChatMessage(0, "Player0", "/stoprace")
 end
 

@@ -452,6 +452,9 @@ for _, payload in ipairs(badPayloads) do
   begin_race({ 0, 1 }, { format = "sprint", random_start = true }, "/race")
   local asked = event_count("ke_pick_random_start", 0) == 1
   ke_onSendStart(0, payload)
+  if prepare_field(0, 11) == "" and event_count("ke_pick_random_start", 1) == 1 then
+    ke_onSendStart(1, payload)
+  end
   local hasStart = prepare_field(0, 11)
   if not asked or hasStart ~= "0" then
     allBadFallback = false

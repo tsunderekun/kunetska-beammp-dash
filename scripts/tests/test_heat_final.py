@@ -85,7 +85,8 @@ class HeatFinalHarnessTests(unittest.TestCase):
         self._passes('small_field_no_final')
 
     def test_final_is_cancelled_when_finalists_leave(self):
-        self._passes('final_cancelled_without_two', 'final_cancelled_scores_heat')
+        self._passes('final_cancelled_without_two', 'final_cancelled_scores_heat',
+                     'final_cancelled_writes_race_amend')
 
     def test_heat_final_checkpoint_flow(self):
         self._passes('heat_final_cp_flow_and_diagnostics')
@@ -155,6 +156,53 @@ class HeatFinalHistoryTests(unittest.TestCase):
         self.assertEqual({'heat_final'}, {race['format'] for race in races})
         self.assertEqual({'Test · отбор', 'Test · финал'}, {race['track'] for race in races})
         self.assertEqual(2, final_winner)
+
+    def test_race_amend_updates_scores_and_season_points_idempotently(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'history.db')
+            backend._init_db(db)
+            with backend._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                backend._process_event(conn, {'type': 'race_start', 'ts': 100, 'data': {
+                    'race_id': 'race-heat', 'mode': 'race', 'format': 'heat_final',
+                    'stage': 'heat', 'car': 'Test car', 'track': 'Test · отбор',
+                    'participants': [{'pid': 1, 'name': 'P1'}, {'pid': 2, 'name': 'P2'}],
+                }})
+                backend._process_event(conn, {'type': 'race_end', 'ts': 200, 'data': {
+                    'race_id': 'race-heat', 'reason': 'all_finished', 'results': [
+                        {'pid': 1, 'name': 'P1', 'place': 1, 'time': 60, 'score': 0},
+                        {'pid': 2, 'name': 'P2', 'place': 2, 'time': 61, 'score': 0},
+                    ],
+                }})
+                ended_at = conn.execute(
+                    'SELECT ended_at FROM races WHERE id=?', ('race-heat',)).fetchone()[0]
+                amend = {'type': 'race_amend', 'ts': 250, 'data': {
+                    'race_id': 'race-heat', 'format': 'heat_final', 'stage': 'heat',
+                    'results': [
+                        {'pid': 1, 'name': 'P1', 'place': 1, 'time': 60, 'score': 11},
+                        {'pid': 2, 'name': 'P2', 'place': 2, 'time': 61, 'score': 9},
+                    ],
+                }}
+                backend._process_event(conn, amend)
+                backend._process_event(conn, amend)
+                results = {
+                    row['pid']: row['score']
+                    for row in conn.execute(
+                        'SELECT pid,score FROM race_results WHERE race_id=?', ('race-heat',))
+                }
+                points = {
+                    row['pid']: row['points']
+                    for row in conn.execute(
+                        'SELECT pid,points FROM season_points WHERE season_id=1')
+                }
+                count = conn.execute(
+                    'SELECT COUNT(*) FROM race_results WHERE race_id=?', ('race-heat',)).fetchone()[0]
+                ended_after = conn.execute(
+                    'SELECT ended_at FROM races WHERE id=?', ('race-heat',)).fetchone()[0]
+        self.assertEqual({1: 11, 2: 9}, results)
+        self.assertEqual({1: 11, 2: 9}, points)
+        self.assertEqual(2, count)
+        self.assertEqual(ended_at, ended_after)
 
 
 if __name__ == '__main__':

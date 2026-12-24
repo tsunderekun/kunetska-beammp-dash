@@ -93,6 +93,7 @@ class TrackCacheServerHarnessTests(unittest.TestCase):
             'generate_ignores_library',
             'late_join_track_before_prepare',
             'late_join_race_track_before_prepare',
+            'late_join_sprint_unavailable_removes_only_late',
             'recovery_track_before_prepare',
             'heat_uses_library_track',
             'heat_final_reuses_heat_track',

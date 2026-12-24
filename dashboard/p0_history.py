@@ -188,6 +188,26 @@ def _process_event(conn, event):
             _rebuild_season_points(conn, race['season_id'])
         for pid in touched:
             _refresh_player_stats(conn, pid)
+    elif kind == 'race_amend':
+        race_id = core._name(data.get('race_id'))
+        if not race_id:
+            return
+        results = data.get('results')
+        touched = set()
+        if isinstance(results, list):
+            for item in results:
+                pid = _upsert_result(conn, race_id, item)
+                if pid is not None:
+                    touched.add(pid)
+                    _touch_player(conn, pid, item.get('name'), ts)
+        race = conn.execute('SELECT season_id FROM races WHERE id=?', (race_id,)).fetchone()
+        if race and race['season_id'] is not None:
+            _rebuild_season_points(conn, race['season_id'])
+        for row in conn.execute('SELECT pid FROM race_results WHERE race_id=?', (race_id,)):
+            if row['pid'] is not None:
+                touched.add(row['pid'])
+        for pid in touched:
+            _refresh_player_stats(conn, pid)
     elif kind == 'incident':
         conn.execute('''INSERT INTO incidents(race_id,ts,pid,name,kind,detail,other_pid,other_name)
             VALUES(?,?,?,?,?,?,?,?)''',

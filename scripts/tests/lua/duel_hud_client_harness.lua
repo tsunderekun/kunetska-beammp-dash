@@ -354,6 +354,18 @@ report("duel_countdown_go_unfreezes_and_finish_plane_works",
     tostring(cd3), tostring(cd2), tostring(cd1), tostring(stillFrozenNoFinish),
     tostring(goShown), tostring(unfrozen), countSent("ke_arrived"),
     tostring(vehicle.freeze), countSent("ke_cp_total")))
+local duelResultShown = false
+for _, payload in ipairs(guiFor("KunetskaRaceResult")) do
+  if payload.show == true then duelResultShown = true end
+end
+M.ke_stop("stopped")
+local resultEvents = guiFor("KunetskaRaceResult")
+local duelResultHidden = resultEvents[#resultEvents] ~= nil
+  and resultEvents[#resultEvents].show == false
+report("duel_finish_suppresses_race_result_overlay",
+  not duelResultShown and duelResultHidden,
+  string.format("shown=%s events=%d last=%s", tostring(duelResultShown),
+    #resultEvents, tostring(resultEvents[#resultEvents] and resultEvents[#resultEvents].show)))
 
 do
   -- A mid-edge duel finish can make the route planner end with a reversed

@@ -4250,22 +4250,8 @@ function ke_onSendStart(playerID, data)
 
     local raw = tostring(data or "")
     local launchOpts = pr.race_format and { raceFormat = pr.race_format } or nil
-    local launchFormat = pr.race_format or state.configured_format or state.race_format
     if raw == "NONE" or raw == "" then
-        if launchFormat == "rally" then
-            KE_RALLY.onStartNone(playerID, pr)
-            return
-        end
-        if launchFormat == "heat_final" then
-            pr.asked_pid = nil
-            if KE_ROUTE.advanceStart(pr) then
-                state.pending_start_race = pr
-                writeStateJson()
-                return
-            end
-            state.pending_start_race = pr
-        end
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby, launchOpts)
+        KE_ROUTE.startFallback(pr, "none", playerID)
         return
     end
     local parts = {}
@@ -4288,16 +4274,7 @@ function ke_onSendStart(playerID, data)
     if x and y and z and dx and dy and dist then
         launchRaceWithStart(pr.allow_repair, pr.radius, { x = x, y = y, z = z, dx = dx, dy = dy, dist = dist }, pr.derby, launchOpts)
     else
-        if launchFormat == "heat_final" or launchFormat == "derby" then
-            pr.asked_pid = nil
-            if KE_ROUTE.advanceStart(pr) then
-                state.pending_start_race = pr
-                writeStateJson()
-                return
-            end
-            state.pending_start_race = pr
-        end
-        launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby, launchOpts)
+        KE_ROUTE.startFallback(pr, "invalid", playerID)
     end
 end
 
@@ -4561,6 +4538,9 @@ function KE_HEAT.scoreStandingHeat()
         recordFinishInLeaderboard(p.name, idx, p.finish_time)
     end
     state.finish_order = order
+    logEvent("race_amend", string.format(
+        '{"race_id":"%s","format":"heat_final","stage":"heat","results":[%s]}',
+        jsonEscape(hf.heat_race_id or state.race_id or ""), raceResultsJson()))
     writeStateJson()
     return true
 end
@@ -4618,6 +4598,7 @@ local function finishHeatStage(reason)
         if p.finished and not p.disq then heatFinishers = heatFinishers + 1 end
     end
     if heatFinishers < 2 then hf.heat_counts = true end
+    hf.heat_race_id = state.race_id
     finalizeRaceResults(reason or "all_finished")
     logRaceEnd(reason or "all_finished")
     local rows = {}
@@ -5117,6 +5098,14 @@ end
 function ke_onRallyUnavailable(playerID, data)
     local why = tostring(data or ""):gsub("[|\r\n]", " "):sub(1, 60)
     if state.phase == "countdown" and state.race_format == "rally" then
+        local latePart = state.participants[playerID]
+        if latePart and latePart.late_join then
+            ke_cancelRouteStart(playerID, "rally",
+                T("Ралли отменено: этап не прошёл проверку длины/финиша/покрытия",
+                  "Rally cancelled: the stage failed the length/finish/surface check")
+                .. (why ~= "" and (" [" .. why .. "]") or "") .. ".")
+            return
+        end
         local r = state.rally_retry
         if r and state.participants[playerID] then
             if r.suppress_tick == tickCounter
@@ -5298,6 +5287,11 @@ end
 
 function KE_ROUTE.onUnavailable(playerID, expectedFormat, why, minLen)
     if state.phase ~= "countdown" then return false end
+    local latePart = state.participants[playerID]
+    if latePart and latePart.late_join then
+        ke_cancelRouteStart(playerID, expectedFormat, KE_ROUTE.message(expectedFormat, why, false))
+        return true
+    end
     if state.heat_final and state.heat_final.stage == "final" then
         ke_cancelRouteStart(playerID, expectedFormat, KE_ROUTE.message(expectedFormat, why, false))
         return true
@@ -5457,6 +5451,44 @@ function KE_ROUTE.advanceStart(pr)
         return true
     end
     return false
+end
+
+-- Shared fallback for a failed start picker (NONE, invalid coordinates,
+-- disconnect or timeout) in non-rally formats. Tries the next candidate and,
+-- when nobody is left, starts from the current positions with a clear message.
+function KE_ROUTE.startFallback(pr, note, playerID)
+    if not pr then return false end
+    local fmt = pr.race_format or state.configured_format or state.race_format or "sprint"
+    if fmt == "rally" then
+        state.pending_start_race = nil
+        KE_RALLY.onStartNone(playerID or pr.asked_pid or 0, pr)
+        return true
+    end
+    pr.asked_pid = nil
+    if state.finish and KE_ROUTE.advanceStart(pr) then
+        state.pending_start_race = pr
+        writeStateJson()
+        return true
+    end
+    state.pending_start_race = nil
+    local started = launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
+        pr.race_format and { raceFormat = pr.race_format } or nil)
+    if started then
+        if note == "none" then
+            MP.SendChatMessage(-1, T("[Кунецка] Общий старт не выбран — стартуем с текущих позиций.",
+                "[Kunetska] No shared start was picked — starting from current positions."))
+        elseif note == "invalid" then
+            MP.SendChatMessage(-1, T("[Кунецка] Клиент прислал неверный выбор старта — стартуем с текущих позиций.",
+                "[Kunetska] The client sent an invalid start pick — starting from current positions."))
+        elseif note == "left" then
+            broadcast(T("Клиент выбора старта вышел — старт с текущих позиций.",
+                "The start picker left — starting from current positions."))
+        else
+            MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор старта — стартовали с текущих позиций.",
+                "[Kunetska] The client did not answer the start pick — starting from current positions."))
+        end
+    end
+    return started
 end
 
 function KE_ROUTE.advanceDrag(pr)
@@ -8766,24 +8798,7 @@ function ke_onPlayerDisconnect(playerID)
     local leaveName = MP.GetPlayerName(playerID) or (state.participants[playerID] and state.participants[playerID].name) or ("ID " .. tostring(playerID))
     logEvent("player_leave", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(leaveName)))
     if state.pending_start_race and state.pending_start_race.asked_pid == playerID then
-        local pr = state.pending_start_race
-        pr.asked_pid = nil
-        if not KE_ROUTE.advanceStart(pr) then
-            state.pending_start_race = nil
-            local fmt = pr.race_format or state.configured_format or state.race_format
-            if fmt == "rally" then
-                KE_RALLY.onStartNone(playerID, pr)
-            elseif fmt == "heat_final" or fmt == "derby" then
-                broadcast(T("Клиент выбора старта вышел — старт с текущих позиций.", "The start picker left — starting from current positions."))
-                launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
-                    pr.race_format and { raceFormat = pr.race_format } or nil)
-            else
-                launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
-                    pr.race_format and { raceFormat = pr.race_format } or nil)
-            end
-        else
-            writeStateJson()
-        end
+        KE_ROUTE.startFallback(state.pending_start_race, "left", playerID)
     end
     if state.pending_random_race and state.pending_random_race.asked_pid == playerID then
         local lostPending = state.pending_random_race
@@ -9658,18 +9673,7 @@ function ke_onTick(playerID)
     if state.pending_start_race and state.pending_start_race.deadline
         and os.time() > state.pending_start_race.deadline then
         local pr = state.pending_start_race
-        if state.finish and KE_ROUTE.advanceStart(pr) then
-            writeStateJson()
-        else
-            state.pending_start_race = nil
-            local fmt = pr.race_format or state.configured_format or state.race_format
-            if fmt == "rally" then
-                KE_RALLY.onStartNone(pr.asked_pid or 0, pr)
-            elseif launchRaceWithStart(pr.allow_repair, pr.radius, nil, pr.derby,
-                pr.race_format and { raceFormat = pr.race_format } or nil) then
-                MP.SendChatMessage(-1, T("[Кунецка] Клиент не ответил на выбор старта — стартовали с текущих позиций.", "[Kunetska] The client did not answer the start pick — starting from current positions."))
-            end
-        end
+        KE_ROUTE.startFallback(pr, "timeout", pr.asked_pid)
     end
 
     if state.pending_random_race and state.pending_random_race.deadline

@@ -3932,9 +3932,10 @@ M._finishCrossed = function(pos, requireProgress)
     if lateral > (racePath.finishHalfWidth or 13) then return false end
     if math.abs(dz) > (racePath.finishDz or 4.5) then return false end
     if requireProgress then
+        if along > 60 then return false end
         local at = racePath.lastAt
         if at == nil then return false end
-        if at < (racePath.len or 0) - 55 then return false end
+        if at < (racePath.len or 0) - 120 then return false end
     end
     return true
 end
@@ -8176,7 +8177,7 @@ local function onStop(reason)
     -- Keep the final standings on screen if the local player had finished;
     -- only clear them when the race stops before that. The track name stays
     -- for the finished-results overlay and is replaced by the next race.
-    if not localFinished then
+    if M._raceFormatKey == "duel" or not localFinished then
         if M._setRaceTrackLabel then M._setRaceTrackLabel("") end
         pushRaceResult(false)
     end
@@ -9334,7 +9335,7 @@ function M.onUpdate(dt)
                 M._emitRingHud(M._ringHudPayload(lapsTotal, lapsTotal, lapTime, lapTime, bestLap, true, false))
                 playEventSound("finish")
                 showMsg(L("ФИНИШ!", "FINISH!"), 5)
-                pushRaceResult(true)
+                if M._raceFormatKey ~= "duel" then pushRaceResult(true) end
                 pushRaceCountdown(nil, false)
                 return
             end
@@ -9351,7 +9352,7 @@ function M.onUpdate(dt)
         setVehicleFreeze(true)
         playEventSound("finish")
         showMsg(L("ФИНИШ!", "FINISH!"), 5)
-        pushRaceResult(true)
+        if M._raceFormatKey ~= "duel" then pushRaceResult(true) end
         pushRaceCountdown(nil, false)
         -- Keep the soundtrack until the whole race ends (ke_stop).
         if not M._arrivedSent then

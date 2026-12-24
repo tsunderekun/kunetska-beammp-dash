@@ -801,6 +801,21 @@ report("late_join_track_before_prepare",
 report("late_join_race_track_before_prepare",
   track_label_before_prepare(2) == "Late join sprint",
   tostring(track_label_before_prepare(2)))
+do
+  local lateJoinMark = #events + 1
+  ke_onSprintUnavailable(2, "300|400")
+  local lateStop, lateRetry = false, 0
+  for i = lateJoinMark, #events do
+    local ev = events[i]
+    if ev.event == "ke_stop" and ev.pid == 2 then lateStop = true end
+    if ev.event == "ke_pick_random_finish" then lateRetry = lateRetry + 1 end
+  end
+  report("late_join_sprint_unavailable_removes_only_late",
+    state_phase() == "countdown" and lateStop and lateRetry == 0
+      and state_text():find('"pid":2,', 1, true) == nil,
+    "phase=" .. state_phase() .. " stop=" .. tostring(lateStop)
+      .. " retry=" .. tostring(lateRetry))
+end
 
 local recoveryMark = #events + 1
 run_ticks(14)

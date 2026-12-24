@@ -595,13 +595,18 @@ local planeOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 
   and M._finishCrossed(vec(fpos.x - normal.x * 2, fpos.y - normal.y * 2, fpos.z), true) == false
   and M._finishCrossed(vec(fpos.x + right.x * 20, fpos.y + right.y * 20, fpos.z), true) == false
   and M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z + 6), true) == false
-M._racePath.lastAt = lenRing - 70
+M._racePath.lastAt = lenRing - 125
 local behindLineOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z), true) == false
+M._racePath.lastAt = lenRing - 95
+local progressLagOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z), true) == true
+local farAheadOk = M._finishCrossed(vec(fpos.x + normal.x * 80, fpos.y + normal.y * 80, fpos.z), true) == false
 M._racePath.lastAt = 0
 local startLineOk = M._finishCrossed(vec(fpos.x + normal.x * 2, fpos.y + normal.y * 2, fpos.z), true) == false
 report("ring_finish_plane_rejects_behind_side_height_and_start",
-  planeOk and behindLineOk and startLineOk and normal ~= nil,
-  string.format("plane=%s behind=%s start=%s normal=%s", tostring(planeOk), tostring(behindLineOk), tostring(startLineOk), tostring(normal ~= nil)))
+  planeOk and behindLineOk and progressLagOk and farAheadOk and startLineOk and normal ~= nil,
+  string.format("plane=%s behind=%s lag=%s ahead=%s start=%s normal=%s", tostring(planeOk),
+    tostring(behindLineOk), tostring(progressLagOk), tostring(farAheadOk),
+    tostring(startLineOk), tostring(normal ~= nil)))
 
 -- Sprint finish plane ignores start-line proximity but blocks behind/side.
 buildStraightMap({ { 0, 0, 0 }, { 0, 500, 0 }, { 0, 1000, 0 } }, 1.0)

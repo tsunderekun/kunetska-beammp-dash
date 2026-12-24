@@ -163,6 +163,8 @@ class RouteGuardServerHarnessTests(unittest.TestCase):
         for name in (
             'ring_unavailable_cancels_countdown',
             'ring_unavailable_ignored_when_idle',
+            'ring_late_join_unavailable_removes_only_late',
+            'rally_late_join_unavailable_removes_only_late',
             'sprint_unavailable_cancels_countdown',
             'rally_unavailable_retries_new_finish',
             'rally_unavailable_duplicate_ignored',
@@ -176,6 +178,10 @@ class RouteGuardServerHarnessTests(unittest.TestCase):
             'ring_live_settings_frozen',
             'drag_reversed_direction_rejected',
             'derby_no_checkpoints_and_guards',
+            'sprint_start_none_retries_then_positions',
+            'sprint_start_invalid_retries_then_positions',
+            'sprint_start_disconnect_retries_then_positions',
+            'sprint_start_timeout_retries_then_positions',
         ):
             self.assertIn('PASS ' + name, self.text)
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)

@@ -276,6 +276,7 @@ report("small_field_no_final",
 -- ---------------------------------------------------------------------------
 set_world({ 0, 1, 2, 3 })
 sent = {}
+local cancel_hist_start = #events_text()
 start_race()
 run_ticks(8)
 arrive(0, 6)
@@ -288,6 +289,7 @@ players[3] = nil
 local cancel_mark = #sent
 advance(10)
 ke_onTick()
+local cancel_log = events_text():sub(cancel_hist_start + 1)
 report("final_cancelled_without_two",
   state_phase() == "finished" and chat_has("Финал отменён", cancel_mark),
   state_phase() .. " | " .. table.concat(sent, " | "))
@@ -295,6 +297,17 @@ report("final_cancelled_scores_heat",
   state_text():find('"place":1,"name":"Player0".-,"score":11', 1, true) ~= nil
     or state_text():find('"score":11', 1, true) ~= nil,
   state_text():sub(1, 500))
+local amend_line = last_event("race_amend")
+report("final_cancelled_writes_race_amend",
+  amend_line ~= nil and amend_line:find('"format":"heat_final"', 1, true) ~= nil
+    and amend_line:find('"stage":"heat"', 1, true) ~= nil
+    and amend_line:find('"name":"Player0"', 1, true) ~= nil
+    and amend_line:find('"score":11', 1, true) ~= nil
+    and count_sub(cancel_log, '"type":"race_start"') == 1
+    and count_sub(cancel_log, '"type":"race_end"') == 1
+    and count_sub(cancel_log, '"type":"race_amend"') == 1,
+  tostring(amend_line) .. " | starts=" .. tostring(count_sub(cancel_log, '"type":"race_start"'))
+    .. " ends=" .. tostring(count_sub(cancel_log, '"type":"race_end"')))
 
 -- ---------------------------------------------------------------------------
 -- 4. Existing formats keep their behaviour.

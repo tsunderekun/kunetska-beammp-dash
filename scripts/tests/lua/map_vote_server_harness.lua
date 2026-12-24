@@ -248,6 +248,12 @@ ke_onChatMessage(1, "Player1", "/race")
 local raceEventsBefore = {}
 for _, e in ipairs(events) do raceEventsBefore[#raceEventsBefore + 1] = tostring(e.event) .. ":" .. tostring(e.pid) end
 local startOk, startErr = pcall(ke_onSendStart, 1, "NONE")
+for _ = 1, 2 do
+  local pick = lastEvent("ke_pick_random_start")
+  local phaseNow = (readRuntime("state.json") or ""):match('"phase":"([^"]*)"')
+  if not pick or phaseNow == "countdown" or phaseNow == "racing" then break end
+  pcall(ke_onSendStart, pick.pid, "NONE")
+end
 local beforeTickState = readRuntime("state.json") or ""
 ke_onTick()
 local afterTickState = readRuntime("state.json") or ""
