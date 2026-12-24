@@ -6247,58 +6247,75 @@ local function onPickRandomStart(rawData)
     end
 end
 
--- Drag picker: strict straight-road search.
---   A: lateral <= 3 m, every segment <= 3 deg off the chord, |dz| <= 1%,
---      runoff >= 150 m, asphalt (drivability >= 0.75).
---   B: lateral <= 6 m, every segment <= 5 deg, |dz| <= 2%, runoff >= 100 m,
---      drivability >= 0.35.
--- Also requires a ~35 m straight before the start (for the grid) and runoff
--- after the finish within 7 deg and 6 m laterally. Quarter mile first, then
--- 1/8 mile (201.168 m) with the same criteria; otherwise NONE (drag cancelled).
-M.ke_pick_drag = function(rawData)
-    M._pickParseSeq(rawData)
+-- Shared straight-road search for the drag and duel pickers. The format
+-- passes its own deadline, tier thresholds, diagnostic strings and reply
+-- handler (seq echo / event name / diagnostics stay in the wrappers).
+-- Drag: A lat<=3/dev<=3/slope<=1%/runoff>=150/driv>=0.75,
+--       B lat<=6/dev<=5/slope<=2%/runoff>=100/driv>=0.35.
+-- Duel: A lat<=4/dev<=4/slope<=1.5%/runoff>=60/driv>=0.75,
+--       B lat<=8/dev<=7/slope<=3%/runoff>=40/driv>=0.35.
+-- Both require ~35 m straight before the start (grid, one-way aware) and
+-- runoff in the travel direction (course <=7 deg, lateral <=6 m). Targets:
+-- 1/4 mile (402.336 m) first, then 1/8 mile (201.168 m); otherwise NONE.
+M._pickDragDuelRoute = function(opts)
+    local reply = opts and opts.reply
+    if type(reply) ~= "function" then return end
     local answered = false
-    local function reply(base, why, count, detail)
+    local function send(base, why, count, detail)
         if answered then return end
         answered = true
-        local reqSeq = M._pickState.reqSeq
-        local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
-        local payload = base .. suffix
-        local sent = pcall(function()
-            if TriggerServerEvent then TriggerServerEvent("ke_send_drag", payload) end
-        end)
-        M._pickDiag("drag", why, count or 0,
-            (detail and (detail .. "; ") or "")
-            .. "seq=" .. tostring(M._pickState.seq)
-            .. (reqSeq and (", req=" .. tostring(reqSeq)) or "")
-            .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
-            .. (sent and "" or " send-error"))
+        reply(base, why, count, detail)
     end
-
     local ok, err = pcall(function()
         local mapData = map and map.getMap and map.getMap()
         if not mapData or not mapData.nodes then
-            reply("NONE", "no map", 0)
+            send("NONE", "no map", 0)
             return
         end
         local nodes = mapData.nodes
         local cg = M._blockedGraph and M._blockedGraph() or nil
         local rg = M._roadGraph and M._roadGraph(mapData) or nil
         if not rg then
-            reply("NONE", "no road graph", 0)
+            send("NONE", "no road graph", 0)
             return
         end
+        local deadlineSec = tonumber(opts.deadlineSec) or 1.8
+        local scanDeadline = opts.scanDeadline == true
+        local pickDeadline = nil
+        if scanDeadline then pickDeadline = (os.clock() or 0) + deadlineSec end
         local nodeIds = {}
+        local scanned = 0
         for id, node in pairs(nodes) do
+            if scanDeadline then
+                scanned = scanned + 1
+                if scanned % 256 == 0 and os.clock() > pickDeadline then
+                    send("NONE", "deadline", 0)
+                    return
+                end
+            end
             if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
                 nodeIds[#nodeIds + 1] = id
             end
         end
         if #nodeIds < 2 then
-            reply("NONE", "no road graph", 0)
+            send("NONE", "no road graph", 0)
             return
         end
+        if scanDeadline then
+            if os.clock() > pickDeadline then
+                send("NONE", "deadline", 0)
+                return
+            end
+        end
         table.sort(nodeIds, function(a, b) return tostring(a) < tostring(b) end)
+        if scanDeadline then
+            if os.clock() > pickDeadline then
+                send("NONE", "deadline", 0)
+                return
+            end
+        else
+            pickDeadline = (os.clock() or 0) + deadlineSec
+        end
 
         local function posOf(id)
             local n = nodes[id]
@@ -6308,16 +6325,20 @@ M.ke_pick_drag = function(rawData)
         local function flatLen(x, y) return math.sqrt(x * x + y * y) end
         local COS8 = math.cos(math.rad(8))
         local COS12 = math.cos(math.rad(12))
-        local COS7 = math.cos(math.rad(7))
-        -- Bounded synchronous work: the server gives the picker 4 s and a huge
-        -- road graph must not freeze the client thread or miss the deadline.
-        local pickDeadline = os.clock() + 1.8
+        local adjCache = {}
 
         local function buildAdj(minDriv)
+            local cached = adjCache[minDriv]
+            if cached then return cached end
+            if os.clock() > pickDeadline then return nil end
             local adj = {}
             for _, id in ipairs(nodeIds) do
+                if os.clock() > pickDeadline then return nil end
                 local list = {}
+                local edgeCount = 0
                 for _, edge in ipairs(rg.adj[id] or {}) do
+                    edgeCount = edgeCount + 1
+                    if edgeCount % 128 == 0 and os.clock() > pickDeadline then return nil end
                     local nbId, link = edge.id, edge.link
                     local driv = (link and link.drivability) or 0
                     if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg)
@@ -6329,9 +6350,11 @@ M.ke_pick_drag = function(rawData)
                         end
                     end
                 end
+                if os.clock() > pickDeadline then return nil end
                 table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
                 adj[id] = list
             end
+            adjCache[minDriv] = adj
             return adj
         end
 
@@ -6342,9 +6365,13 @@ M.ke_pick_drag = function(rawData)
             local curPos = posOf(sid)
             local total, steps = 0, 0
             while total < 35 and steps < 12 do
+                if os.clock() > pickDeadline then return 0 end
                 steps = steps + 1
                 local best, bestDot = nil, COS8
+                local checkedWays = 0
                 for _, nb in ipairs(adj[curId] or {}) do
+                    checkedWays = checkedWays + 1
+                    if checkedWays % 128 == 0 and os.clock() > pickDeadline then return 0 end
                     if nb.id ~= prevId and M._linkAllowsTravel(nb.link, curId, nb.id) then
                         local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
                         local l = flatLen(vx, vy)
@@ -6412,7 +6439,7 @@ M.ke_pick_drag = function(rawData)
             local dz = math.abs(finishPos.z - startPos.z)
             if dz > target * tier.slope + 0.05 then return nil end
             -- Runoff after the finish: while the road stays within 7 deg of
-            -- the drag direction and 6 m laterally.
+            -- the straight direction and 6 m laterally.
             local runoff = 0
             for i = 2, #after do
                 local p = after[i]
@@ -6438,17 +6465,21 @@ M.ke_pick_drag = function(rawData)
         end
 
         local function search(minDriv, tier, target, minRunoff)
+            if os.clock() > pickDeadline then return nil end
             local adj = buildAdj(minDriv)
+            if not adj then return nil end
             local seed = math.floor((os.time() or 0) + (os.clock() or 0) * 100000)
             seed = math.abs(seed) % 2147483647
             if seed < 1 then seed = 1 end
             local order = {}
             for i = 1, #nodeIds do order[i] = nodeIds[i] end
             for i = #order, 2, -1 do
+                if i % 1024 == 0 and os.clock() > pickDeadline then return nil end
                 seed = (seed * 48271) % 2147483647
                 local j = (seed % i) + 1
                 order[i], order[j] = order[j], order[i]
             end
+            if os.clock() > pickDeadline then return nil end
             local best, examined = nil, 0
             for oi = 1, #order do
                 if os.clock() > pickDeadline then return best end
@@ -6471,7 +6502,7 @@ M.ke_pick_drag = function(rawData)
                                 local steps = 0
                                 while total < limit and steps < 260 do
                                     steps = steps + 1
-                                    if steps >= 32 and steps % 32 == 0 and os.clock() > pickDeadline then
+                                    if os.clock() > pickDeadline then
                                         return best
                                     end
                                     local curAdj = adj[curId]
@@ -6484,6 +6515,9 @@ M.ke_pick_drag = function(rawData)
                                     hx, hy = hx / hl, hy / hl
                                     local bestNb, bestDot = nil, COS12
                                     for bi = 1, #curAdj do
+                                        if bi % 128 == 0 and os.clock() > pickDeadline then
+                                            return best
+                                        end
                                         local nb = curAdj[bi]
                                         if nb.id ~= prevId
                                             and M._linkAllowsTravel(nb.link, curId, nb.id) then
@@ -6523,21 +6557,27 @@ M.ke_pick_drag = function(rawData)
             return best
         end
 
-        local tiers = {
+        local tiers = opts.tiers or {
             { name = "A", minDriv = 0.75, lat = 3.0, dev = 3.0, slope = 0.01, runoff = 150 },
             { name = "B", minDriv = 0.35, lat = 6.0, dev = 5.0, slope = 0.02, runoff = 100 },
         }
-        local targets = { 402.336, 201.168 }
+        local targets = opts.targets or { 402.336, 201.168 }
         local best = nil
         for _, target in ipairs(targets) do
             for _, tier in ipairs(tiers) do
+                if opts.deadlineReason and os.clock() > pickDeadline then break end
                 local cand = search(tier.minDriv, tier, target, tier.runoff)
                 if cand then best = cand; break end
             end
             if best then break end
+            if opts.deadlineReason and os.clock() > pickDeadline then break end
         end
         if not best then
-            reply("NONE", "no straight road", #nodeIds)
+            local why = opts.noneReason or "no straight road"
+            if opts.deadlineReason and os.clock() > pickDeadline then
+                why = opts.deadlineReason
+            end
+            send("NONE", why, #nodeIds)
             return
         end
         local detail = string.format(
@@ -6545,17 +6585,47 @@ M.ke_pick_drag = function(rawData)
             best.tier, best.target, best.lat, best.dev, best.dz, best.runoff,
             best.startPos.x, best.startPos.y, best.startPos.z,
             best.finishPos.x, best.finishPos.y, best.finishPos.z)
-        reply(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f|%.1f|%s",
+        send(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f|%.1f|%s",
             best.startPos.x, best.startPos.y, best.startPos.z,
             best.finishPos.x, best.finishPos.y, best.finishPos.z,
             best.ux, best.uy, best.target, best.tier), "picked straight road", #nodeIds, detail)
     end)
-
     if not ok then
-        reply("NONE", "error", 0, tostring(err))
+        send("NONE", "error", 0, tostring(err))
     elseif not answered then
-        reply("NONE", "no decision", 0, "drag picker ended without a point")
+        send("NONE", "no decision", 0, opts.endDetail or "picker ended without a point")
     end
+end
+
+M.ke_pick_drag = function(rawData)
+    M._pickParseSeq(rawData)
+    local function reply(base, why, count, detail)
+        local reqSeq = M._pickState.reqSeq
+        local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
+        local payload = base .. suffix
+        local sent = pcall(function()
+            if TriggerServerEvent then TriggerServerEvent("ke_send_drag", payload) end
+        end)
+        M._pickDiag("drag", why, count or 0,
+            (detail and (detail .. "; ") or "")
+            .. "seq=" .. tostring(M._pickState.seq)
+            .. (reqSeq and (", req=" .. tostring(reqSeq)) or "")
+            .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
+            .. (sent and "" or " send-error"))
+    end
+    M._pickDragDuelRoute({
+        reply = reply,
+        deadlineSec = 1.8,
+        scanDeadline = false,
+        deadlineReason = nil,
+        noneReason = "no straight road",
+        endDetail = "drag picker ended without a point",
+        targets = { 402.336, 201.168 },
+        tiers = {
+            { name = "A", minDriv = 0.75, lat = 3.0, dev = 3.0, slope = 0.01, runoff = 150 },
+            { name = "B", minDriv = 0.35, lat = 6.0, dev = 5.0, slope = 0.02, runoff = 100 },
+        },
+    })
 end
 
 -- Grid slots: two columns behind the start line, first row 5.5 m back,
@@ -9139,16 +9209,13 @@ function ke_duelHudReady()
 end
 M.ke_duelHudReady = ke_duelHudReady
 
--- Duel route picker: a small flat straight road, no checkpoints. Uses the same
--- road-graph straight search as the drag picker, slightly softer on lateral
--- drift and runoff: target 1/4 mile (402.336 m), fallback 1/8 mile (201.168 m).
+-- Duel route picker: a small flat straight road, no checkpoints. Uses the
+-- shared drag/duel straight search with softer lateral drift/runoff criteria:
+-- target 1/4 mile (402.336 m), fallback 1/8 mile (201.168 m).
 -- Reply: sx|sy|sz|fx|fy|fz|dx|dy|length|tier, or NONE.
 M.ke_duel_pick_route = function(rawData)
     M._pickParseSeq(rawData)
-    local answered = false
     local function reply(base, why, count, detail)
-        if answered then return end
-        answered = true
         local reqSeq = M._pickState.reqSeq
         local suffix = reqSeq and ("|seq=" .. tostring(reqSeq)) or ""
         local payload = base .. suffix
@@ -9162,322 +9229,19 @@ M.ke_duel_pick_route = function(rawData)
             .. ", reply=" .. (base == "NONE" and "NONE" or "coords")
             .. (sent and "" or " send-error"))
     end
-
-    local ok, err = pcall(function()
-        local mapData = map and map.getMap and map.getMap()
-        if not mapData or not mapData.nodes then
-            reply("NONE", "no map", 0)
-            return
-        end
-        local nodes = mapData.nodes
-        local cg = M._blockedGraph and M._blockedGraph() or nil
-        local rg = M._roadGraph and M._roadGraph(mapData) or nil
-        if not rg then
-            reply("NONE", "no road graph", 0)
-            return
-        end
-        -- The picker runs synchronously on the game thread while the server
-        -- waits 8 s; keep the whole call (including graph setup) inside a 3.5 s
-        -- budget so a huge road graph still gets a reply in time.
-        local pickDeadline = os.clock() + 3.5
-        local nodeIds = {}
-        local scanned = 0
-        for id, node in pairs(nodes) do
-            scanned = scanned + 1
-            if scanned % 256 == 0 and os.clock() > pickDeadline then
-                reply("NONE", "deadline", 0)
-                return
-            end
-            if node and node.pos and rg.adj[id] and M._nodeAllowed(cg, id, node) then
-                nodeIds[#nodeIds + 1] = id
-            end
-        end
-        if #nodeIds < 2 then
-            reply("NONE", "no road graph", 0)
-            return
-        end
-        if os.clock() > pickDeadline then
-            reply("NONE", "deadline", 0)
-            return
-        end
-        table.sort(nodeIds, function(a, b) return tostring(a) < tostring(b) end)
-        if os.clock() > pickDeadline then
-            reply("NONE", "deadline", 0)
-            return
-        end
-
-        local function posOf(id)
-            local n = nodes[id]
-            if not n or not n.pos then return nil end
-            return vec3(n.pos.x, n.pos.y, n.pos.z)
-        end
-        local function flatLen(x, y) return math.sqrt(x * x + y * y) end
-        local COS8 = math.cos(math.rad(8))
-        local COS12 = math.cos(math.rad(12))
-        local adjCache = {}
-
-        local function buildAdj(minDriv)
-            local cached = adjCache[minDriv]
-            if cached then return cached end
-            if os.clock() > pickDeadline then return nil end
-            local adj = {}
-            for _, id in ipairs(nodeIds) do
-                if os.clock() > pickDeadline then return nil end
-                local list = {}
-                local edgeCount = 0
-                for _, edge in ipairs(rg.adj[id] or {}) do
-                    edgeCount = edgeCount + 1
-                    if edgeCount % 128 == 0 and os.clock() > pickDeadline then return nil end
-                    local nbId, link = edge.id, edge.link
-                    local driv = (link and link.drivability) or 0
-                    if driv >= minDriv and M._isOpenRoadLink(link, id, nbId, cg)
-                        and M._linkAllowsTravel(link, id, nbId)
-                        and M._nodeAllowed(cg, nbId, nodes[nbId]) then
-                        local nbPos = posOf(nbId)
-                        if nbPos then
-                            list[#list + 1] = { id = nbId, pos = nbPos, driv = driv, link = link }
-                        end
-                    end
-                end
-                if os.clock() > pickDeadline then return nil end
-                table.sort(list, function(a, b) return tostring(a.id) < tostring(b.id) end)
-                adj[id] = list
-            end
-            adjCache[minDriv] = adj
-            return adj
-        end
-
-        -- At least 35 m straight behind the start line so both grid slots fit
-        -- on the road before the line.
-        local function preStartStraight(adj, sid, firstId, ux, uy)
-            local curId, prevId = sid, firstId
-            local curPos = posOf(sid)
-            local total, steps = 0, 0
-            while total < 35 and steps < 12 do
-                if os.clock() > pickDeadline then return 0 end
-                steps = steps + 1
-                local best, bestDot = nil, COS8
-                local checkedWays = 0
-                for _, nb in ipairs(adj[curId] or {}) do
-                    checkedWays = checkedWays + 1
-                    if checkedWays % 128 == 0 and os.clock() > pickDeadline then return 0 end
-                    if nb.id ~= prevId and M._linkAllowsTravel(nb.link, curId, nb.id) then
-                        local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
-                        local l = flatLen(vx, vy)
-                        if l > 0.5 then
-                            local dot = -(vx * ux + vy * uy) / l
-                            if dot >= bestDot then bestDot, best = dot, nb end
-                        end
-                    end
-                end
-                if not best then break end
-                local vx, vy = best.pos.x - curPos.x, best.pos.y - curPos.y
-                local l = flatLen(vx, vy)
-                local px, py = best.pos.x - posOf(sid).x, best.pos.y - posOf(sid).y
-                local lateral = math.abs(px * uy - py * ux)
-                if lateral > 6 then break end
-                total = total + l
-                prevId, curId, curPos = curId, best.id, best.pos
-            end
-            return total
-        end
-
-        local function evaluate(startPos, pathPts, target, tier, minRunoff)
-            local acc, finishPos = 0, nil
-            local checked = { startPos }
-            local after = {}
-            for i = 2, #pathPts do
-                local a, b = pathPts[i - 1], pathPts[i]
-                local seg = a:distance(b)
-                if not finishPos then
-                    if seg > 0.001 and acc + seg >= target then
-                        local t = (target - acc) / seg
-                        finishPos = vec3(a.x + (b.x - a.x) * t,
-                            a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
-                        checked[#checked + 1] = finishPos
-                        after[1] = finishPos
-                        after[2] = b
-                    else
-                        checked[#checked + 1] = b
-                    end
-                else
-                    after[#after + 1] = b
-                end
-                acc = acc + seg
-            end
-            if not finishPos then return nil end
-            local hx, hy = finishPos.x - startPos.x, finishPos.y - startPos.y
-            local hl = flatLen(hx, hy)
-            if hl < 50 then return nil end
-            local ux, uy = hx / hl, hy / hl
-            local maxLat, maxDev = 0, 0
-            for i = 2, #checked do
-                local a, b = checked[i - 1], checked[i]
-                local px, py = b.x - startPos.x, b.y - startPos.y
-                local lat = math.abs(px * uy - py * ux)
-                if lat > maxLat then maxLat = lat end
-                local sx, sy = b.x - a.x, b.y - a.y
-                local sl = flatLen(sx, sy)
-                if sl > 0.5 then
-                    local dot = math.max(-1, math.min(1, (sx * ux + sy * uy) / sl))
-                    local dev = math.deg(math.acos(dot))
-                    if dev > maxDev then maxDev = dev end
-                end
-            end
-            if maxLat > tier.lat + 0.05 or maxDev > tier.dev + 0.05 then return nil end
-            local dz = math.abs(finishPos.z - startPos.z)
-            if dz > target * tier.slope + 0.05 then return nil end
-            local runoff = 0
-            for i = 2, #after do
-                local p = after[i]
-                local sx, sy = p.x - after[i - 1].x, p.y - after[i - 1].y
-                local sl = flatLen(sx, sy)
-                if sl > 0.01 then
-                    local dot = (sx * ux + sy * uy) / sl
-                    local dev = math.deg(math.acos(math.max(-1, math.min(1, dot))))
-                    local px, py = p.x - finishPos.x, p.y - finishPos.y
-                    local along = px * ux + py * uy
-                    local lat = math.abs(px * uy - py * ux)
-                    if dev > 7 or lat > 6 or along < 0 then break end
-                    if along > runoff then runoff = along end
-                end
-            end
-            if runoff < minRunoff then return nil end
-            local score = maxLat * 2 + maxDev * 4 + dz * 2 - math.min(runoff, 220) * 0.02
-            return {
-                startPos = startPos, finishPos = finishPos, ux = ux, uy = uy,
-                lat = maxLat, dev = maxDev, dz = dz, runoff = runoff,
-                score = score, target = target, tier = tier.name,
-            }
-        end
-
-        local function search(minDriv, tier, target, minRunoff)
-            if os.clock() > pickDeadline then return nil end
-            local adj = buildAdj(minDriv)
-            if not adj then return nil end
-            local seed = math.floor((os.time() or 0) + (os.clock() or 0) * 100000)
-            seed = math.abs(seed) % 2147483647
-            if seed < 1 then seed = 1 end
-            local order = {}
-            for i = 1, #nodeIds do order[i] = nodeIds[i] end
-            for i = #order, 2, -1 do
-                if i % 1024 == 0 and os.clock() > pickDeadline then return nil end
-                seed = (seed * 48271) % 2147483647
-                local j = (seed % i) + 1
-                order[i], order[j] = order[j], order[i]
-            end
-            if os.clock() > pickDeadline then return nil end
-            local best, examined = nil, 0
-            for oi = 1, #order do
-                if os.clock() > pickDeadline then return best end
-                local sid = order[oi]
-                local startPos = posOf(sid)
-                local startAdj = adj[sid]
-                if startPos and startAdj then
-                    for ai = 1, #startAdj do
-                        if os.clock() > pickDeadline then return best end
-                        local first = startAdj[ai]
-                        local fdx, fdy = first.pos.x - startPos.x, first.pos.y - startPos.y
-                        local fl = flatLen(fdx, fdy)
-                        if fl > 0.5 and M._linkAllowsTravel(first.link, sid, first.id) then
-                            local ux, uy = fdx / fl, fdy / fl
-                            if preStartStraight(adj, sid, first.id, ux, uy) >= 35 then
-                                local pathPts = { startPos, first.pos }
-                                local prevId, curId = sid, first.id
-                                local total = startPos:distance(first.pos)
-                                local limit = target + 170
-                                local steps = 0
-                                while total < limit and steps < 260 do
-                                    steps = steps + 1
-                                    if os.clock() > pickDeadline then
-                                        return best
-                                    end
-                                    local curAdj = adj[curId]
-                                    if not curAdj then break end
-                                    local curPos = pathPts[#pathPts]
-                                    local prevPos = pathPts[#pathPts - 1]
-                                    local hx, hy = curPos.x - prevPos.x, curPos.y - prevPos.y
-                                    local hl = flatLen(hx, hy)
-                                    if hl < 0.01 then break end
-                                    hx, hy = hx / hl, hy / hl
-                                    local bestNb, bestDot = nil, COS12
-                                    for bi = 1, #curAdj do
-                                        if bi % 128 == 0 and os.clock() > pickDeadline then
-                                            return best
-                                        end
-                                        local nb = curAdj[bi]
-                                        if nb.id ~= prevId
-                                            and M._linkAllowsTravel(nb.link, curId, nb.id) then
-                                            local vx, vy = nb.pos.x - curPos.x, nb.pos.y - curPos.y
-                                            local vl = flatLen(vx, vy)
-                                            if vl > 0.5 then
-                                                local dot = (vx * hx + vy * hy) / vl
-                                                if dot >= bestDot then bestDot, bestNb = dot, nb end
-                                            end
-                                        end
-                                    end
-                                    if not bestNb then break end
-                                    local rx, ry = bestNb.pos.x - startPos.x, bestNb.pos.y - startPos.y
-                                    if math.abs(rx * uy - ry * ux) > 25 then break end
-                                    total = total + curPos:distance(bestNb.pos)
-                                    prevId, curId = curId, bestNb.id
-                                    pathPts[#pathPts + 1] = bestNb.pos
-                                end
-                                if total >= target then
-                                    local cand = evaluate(startPos, pathPts, target, tier, minRunoff)
-                                    if cand and (not best or cand.score < best.score) then
-                                        best = cand
-                                    end
-                                    if best and best.lat <= 1.0 and best.dev <= 1.0
-                                        and best.runoff >= minRunoff + 40 then
-                                        return best
-                                    end
-                                end
-                                examined = examined + 1
-                                if examined > 5000 and best then return best end
-                                if examined > 20000 then return best end
-                            end
-                        end
-                    end
-                end
-            end
-            return best
-        end
-
-        local tiers = {
+    M._pickDragDuelRoute({
+        reply = reply,
+        deadlineSec = 3.5,
+        scanDeadline = true,
+        deadlineReason = "deadline",
+        noneReason = "no straight flat road",
+        endDetail = "duel route picker ended without a point",
+        targets = { 402.336, 201.168 },
+        tiers = {
             { name = "A", minDriv = 0.75, lat = 4.0, dev = 4.0, slope = 0.015, runoff = 60 },
             { name = "B", minDriv = 0.35, lat = 8.0, dev = 7.0, slope = 0.03, runoff = 40 },
-        }
-        local targets = { 402.336, 201.168 }
-        local best = nil
-        for _, target in ipairs(targets) do
-            for _, tier in ipairs(tiers) do
-                if os.clock() > pickDeadline then break end
-                local cand = search(tier.minDriv, tier, target, tier.runoff)
-                if cand then best = cand; break end
-            end
-            if best or os.clock() > pickDeadline then break end
-        end
-        if not best then
-            reply("NONE", os.clock() > pickDeadline and "deadline" or "no straight flat road", #nodeIds)
-            return
-        end
-        local detail = string.format(
-            "tier=%s target=%.1f lat=%.1f dev=%.1f dz=%.1f runoff=%.0f start=%.0f,%.0f,%.0f finish=%.0f,%.0f,%.0f",
-            best.tier, best.target, best.lat, best.dev, best.dz, best.runoff,
-            best.startPos.x, best.startPos.y, best.startPos.z,
-            best.finishPos.x, best.finishPos.y, best.finishPos.z)
-        reply(string.format("%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f|%.1f|%s",
-            best.startPos.x, best.startPos.y, best.startPos.z,
-            best.finishPos.x, best.finishPos.y, best.finishPos.z,
-            best.ux, best.uy, best.target, best.tier), "picked straight road", #nodeIds, detail)
-    end)
-
-    if not ok then
-        reply("NONE", "error", 0, tostring(err))
-    elseif not answered then
-        reply("NONE", "no decision", 0, "duel route picker ended without a point")
-    end
+        },
+    })
 end
 
 function M.onPreRender(dt)

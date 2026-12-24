@@ -1285,6 +1285,80 @@ report("duel_prestart_35_accepted",
     tostring(u35 and u35.data), tostring(errU35)))
 end
 
+do
+-- One shared straight-road fixture, two tier rule sets: a ~1.2% slope passes
+-- duel tier A (<=1.5%) but rejects drag tier A (<=1%), so drag falls to tier B.
+reset()
+lineRoad(0, 0, 0, 600, 25, 1.0, function(x, y) return y * 0.012 end)
+sent = {}
+local okSharedDrag, errSharedDrag = pcall(M.ke_pick_drag, "")
+local sharedDrag = lastSent()
+local sharedDragParts = split(sharedDrag and sharedDrag.data)
+local sharedDragDist = nil
+if sharedDragParts[3] and sharedDragParts[6] then
+  local sx, sy, sz = tonumber(sharedDragParts[1]), tonumber(sharedDragParts[2]), tonumber(sharedDragParts[3])
+  local fx, fy, fz = tonumber(sharedDragParts[4]), tonumber(sharedDragParts[5]), tonumber(sharedDragParts[6])
+  if sx and sy and sz and fx and fy and fz then
+    sharedDragDist = math.sqrt((fx - sx) ^ 2 + (fy - sy) ^ 2 + (fz - sz) ^ 2)
+  end
+end
+sent = {}
+local okSharedDuel, errSharedDuel = pcall(M.ke_duel_pick_route, "")
+local sharedDuel = lastSent()
+local sharedDuelParts = split(sharedDuel and sharedDuel.data)
+local sharedDuelDist = nil
+if sharedDuelParts[3] and sharedDuelParts[6] then
+  local sx, sy, sz = tonumber(sharedDuelParts[1]), tonumber(sharedDuelParts[2]), tonumber(sharedDuelParts[3])
+  local fx, fy, fz = tonumber(sharedDuelParts[4]), tonumber(sharedDuelParts[5]), tonumber(sharedDuelParts[6])
+  if sx and sy and sz and fx and fy and fz then
+    sharedDuelDist = math.sqrt((fx - sx) ^ 2 + (fy - sy) ^ 2 + (fz - sz) ^ 2)
+  end
+end
+report("drag_duel_shared_fixture_tier_criteria",
+  okSharedDrag and sharedDrag and sharedDrag.name == "ke_send_drag"
+    and #sharedDragParts == 10 and sharedDragParts[10] == "B"
+    and sharedDragDist and math.abs(sharedDragDist - 402.336) < 0.5
+    and okSharedDuel and sharedDuel and sharedDuel.name == "ke_duel_finish"
+    and #sharedDuelParts == 10 and sharedDuelParts[10] == "A"
+    and sharedDuelDist and math.abs(sharedDuelDist - 402.336) < 0.5,
+  string.format("drag=%s tier=%s dist=%s err=%s | duel=%s tier=%s dist=%s err=%s",
+    tostring(sharedDrag and sharedDrag.data), tostring(sharedDragParts[10]),
+    tostring(sharedDragDist), tostring(errSharedDrag),
+    tostring(sharedDuel and sharedDuel.data), tostring(sharedDuelParts[10]),
+    tostring(sharedDuelDist), tostring(errSharedDuel)))
+end
+
+do
+-- Drag keeps its 1.8 s budget: with an artificial clock ticking 0.7 s per
+-- call it answers NONE quickly, while the same road normally yields a route.
+reset()
+lineRoad(0, 0, 0, 650, 25, 1.0, function(x, y) return 10 end)
+sent = {}
+local okNormalDrag = pcall(M.ke_pick_drag, "")
+local normalDrag = lastSent()
+local normalFound = normalDrag and normalDrag.name == "ke_send_drag"
+  and normalDrag.data ~= "NONE"
+local realClock = os.clock
+local fakeClock = 1000
+local clockCalls = 0
+os.clock = function()
+  clockCalls = clockCalls + 1
+  fakeClock = fakeClock + 0.7
+  return fakeClock
+end
+sent = {}
+local okDeadline, errDeadline = pcall(M.ke_pick_drag, "")
+os.clock = realClock
+local deadlineItem = lastSent()
+report("drag_picker_deadline_aborts_1_8s",
+  okNormalDrag and normalFound and okDeadline and deadlineItem
+    and deadlineItem.name == "ke_send_drag" and deadlineItem.data == "NONE"
+    and clockCalls < 50,
+  string.format("normal=%s dead=%s calls=%d err=%s data=%s",
+    tostring(normalFound), tostring(okDeadline), clockCalls, tostring(errDeadline),
+    tostring(deadlineItem and deadlineItem.data)))
+end
+
 -- ===========================================================================
 -- 6. Sprint / rally validation and surface mismatch
 -- ===========================================================================

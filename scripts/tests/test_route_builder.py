@@ -95,6 +95,8 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'drag_prestart_35_accepted',
             'duel_prestart_349_rejected',
             'duel_prestart_35_accepted',
+            'drag_duel_shared_fixture_tier_criteria',
+            'drag_picker_deadline_aborts_1_8s',
             'sprint_cp_lag_window_and_height_diag',
             'sprint_cp_swept_segment_and_teleport_guard',
             'sprint_no_route_cancelled',
