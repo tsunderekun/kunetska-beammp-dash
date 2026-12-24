@@ -91,6 +91,13 @@ class HeatFinalHarnessTests(unittest.TestCase):
     def test_heat_final_checkpoint_flow(self):
         self._passes('heat_final_cp_flow_and_diagnostics')
 
+    def test_heat_final_per_pid_starts_and_late_join(self):
+        self._passes(
+            'final_prepare_uses_per_pid_starts',
+            'heat_late_join_captures_start_and_gets_prepare',
+            'final_missing_start_falls_back_to_available',
+        )
+
     def test_existing_formats_are_unchanged(self):
         self._passes('sprint_unchanged', 'rally_checkpoints', 'drag_no_checkpoints',
                      'drag_powerups_off', 'rally_surface_both_pick',

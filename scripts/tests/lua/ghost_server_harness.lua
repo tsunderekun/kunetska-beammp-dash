@@ -126,6 +126,14 @@ local function chat_has(needle, from)
   return false
 end
 
+local function chat_count(needle)
+  local n = 0
+  for _, msg in ipairs(sent) do
+    if msg:find(needle, 1, true) then n = n + 1 end
+  end
+  return n
+end
+
 local function set_world(ids)
   players = {}
   vehicles = {}
@@ -344,6 +352,73 @@ report("derby_ghost_ignores_attacker_and_target",
     .. " target=" .. tostring(derbyTargetIgnored)
     .. " after=" .. tostring(derbyAfter)
     .. " dmg=" .. tostring(part_num(1, "damage_points")))
+stop_race()
+
+-- 5. Derby: both ends of the same contact report ke_player_hit within 2 s.
+-- The pair is deduplicated, so only the first accepted report scores once
+-- and logs one contact incident.
+setup("derby", false, { 0, 1 }, "repair_mode=disq\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local pairDerbyOk = to_racing(40)
+advance(13)
+vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 15, y = 0, z = 0 } }
+vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = -15, y = 0, z = 0 } }
+reset_logs()
+ke_onPlayerHit(0, "0|1")
+ke_onPlayerHit(1, "0|0")
+local pairAcceptedOnce = chat_count("таранит") == 1
+  and chat_count("очков") == 1
+  and incident_count("contact") == 1
+  and part_num(0, "damage_points") == 43
+  and (part_num(1, "damage_points") or 0) == 0
+report("derby_duplicate_pair_report_once",
+  pairDerbyOk and pairAcceptedOnce,
+  "race=" .. tostring(pairDerbyOk)
+    .. " chatRam=" .. tostring(chat_count("таранит"))
+    .. " chatPts=" .. tostring(chat_count("очков"))
+    .. " incidents=" .. tostring(incident_count("contact"))
+    .. " dmg0=" .. tostring(part_num(0, "damage_points"))
+    .. " dmg1=" .. tostring(part_num(1, "damage_points")))
+stop_race()
+
+-- 6. Derby shield: the victim's own (reverse) report is rejected by the
+-- direction check without touching the shield or the pair window; the
+-- attacker's accepted report consumes the shield, and a later ram scores.
+setup("derby", false, { 0, 1 },
+  "repair_mode=disq\ncollision_mode=off\npowerup_mode=arcade\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local shieldDerbyOk = to_racing(40)
+advance(13)
+vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
+ke_onPowerupClaim(1, "sh1|shield|5.000|0.000|0.000")
+ke_onPowerup(1, "shield|sh1")
+reset_logs()
+vehicles[0] = { pos = { x = 0, y = 0, z = 0 }, vel = { x = 15, y = 0, z = 0 } }
+vehicles[1] = { pos = { x = 5, y = 0, z = 0 }, vel = { x = 0, y = 0, z = 0 } }
+ke_onPlayerHit(1, "0|0")
+local victimIgnored = chat_count("выдержал") == 0
+  and chat_count("таранит") == 0
+  and incident_count("contact") == 0
+  and (part_num(0, "damage_points") or 0) == 0
+  and (part_num(1, "damage_points") or 0) == 0
+reset_logs()
+ke_onPlayerHit(0, "0|1")
+local attackerBlocked = chat_has("выдержал удар")
+  and chat_count("таранит") == 0
+  and incident_count("contact") == 1
+  and (part_num(0, "damage_points") or 0) == 0
+  and event_count("ke_shield_blocked", 0) == 1
+  and event_count("ke_shield_break", 1) == 1
+advance(2)
+reset_logs()
+ke_onPlayerHit(0, "0|1")
+local afterShield = chat_has("таранит") and chat_has("очков")
+  and part_num(0, "damage_points") == 21 and incident_count("contact") == 2
+report("derby_shield_spent_only_by_accepted_report",
+  shieldDerbyOk and victimIgnored and attackerBlocked and afterShield,
+  "race=" .. tostring(shieldDerbyOk) .. " victimIgnored=" .. tostring(victimIgnored)
+    .. " attackerBlocked=" .. tostring(attackerBlocked) .. " afterShield=" .. tostring(afterShield)
+    .. " dmg0=" .. tostring(part_num(0, "damage_points")))
 stop_race()
 
 _G.results_text = table.concat(lines, "\n")

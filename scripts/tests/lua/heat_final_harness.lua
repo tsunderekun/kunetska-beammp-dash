@@ -518,6 +518,125 @@ do
   ke_onChatMessage(0, "Player0", "/stoprace")
 end
 
+-- ---------------------------------------------------------------------------
+-- 6. heat_final per-pid starts (startByPid): final ke_prepare carries each
+--    finalist's own captured heat start, late join during the heat countdown
+--    stores its start, and a finalist without a position falls back to the
+--    first available start without crashing.
+-- ---------------------------------------------------------------------------
+do
+  local function split_pipe(data)
+    local parts = {}
+    for token in (tostring(data or "") .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = token end
+    return parts
+  end
+  local function prepare_parts(pid)
+    local found = nil
+    for _, ev in ipairs(events) do
+      if ev.event == "ke_prepare" and ev.pid == pid then
+        found = split_pipe(ev.data)
+      end
+    end
+    return found
+  end
+  local function starts_text(parts)
+    if not parts then return "nil" end
+    return table.concat({ parts[11], parts[12], parts[13], parts[14], parts[15], parts[16] }, "|")
+  end
+
+  -- (a) Each finalist gets their own captured start in ke_prepare fields 11-16.
+  set_format("heat_final")
+  set_world({ 0, 1, 2, 3 })
+  vehicles[0] = { pos = { x = 11.5, y = -2.25, z = 3 }, vel = { x = 3, y = 4, z = 0 } }
+  vehicles[1] = { pos = { x = 41.25, y = 12, z = -1.5 }, vel = { x = -3, y = 0, z = 0 } }
+  vehicles[2] = { pos = { x = 61, y = 0, z = 0 }, vel = { x = 0, y = 1, z = 0 } }
+  vehicles[3] = { pos = { x = 81, y = 0, z = 0 }, vel = { x = 0, y = 1, z = 0 } }
+  sent = {}
+  events = {}
+  start_race()
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  arrive(3, 1)
+  advance(10)
+  events = {}
+  ke_onTick()
+  local p0 = prepare_parts(0)
+  local p1 = prepare_parts(1)
+  local own0 = p0 and p0[11] == "1" and p0[12] == "11.50" and p0[13] == "-2.25"
+    and p0[14] == "3.00" and p0[15] == "0.600" and p0[16] == "0.800"
+  local own1 = p1 and p1[11] == "1" and p1[12] == "41.25" and p1[13] == "12.00"
+    and p1[14] == "-1.50" and p1[15] == "-1.000" and p1[16] == "0.000"
+  report("final_prepare_uses_per_pid_starts",
+    state_phase() == "countdown" and own0 and own1,
+    "phase=" .. state_phase() .. " p0=" .. starts_text(p0) .. " p1=" .. starts_text(p1))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- (b) Late join during the heat countdown stores a start and receives
+  --     ke_prepare; qualifying for the final uses that stored per-pid start.
+  set_format("heat_final")
+  set_world({ 0, 1, 2, 3 })
+  sent = {}
+  events = {}
+  start_race()
+  local late_phase = state_phase()
+  players[4] = "Player4"
+  vehicles[4] = { pos = { x = 77, y = 88, z = 9 }, vel = { x = 0, y = 5, z = 0 } }
+  events = {}
+  ke_onPlayerJoin(4)
+  local late_prepare = prepare_parts(4)
+  local late_count = participant_count()
+  local lateJoined = late_phase == "countdown" and late_prepare ~= nil and late_count == 5
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(4, 1)
+  arrive(1, 1)
+  arrive(2, 1)
+  arrive(3, 1)
+  advance(10)
+  events = {}
+  ke_onTick()
+  local p4 = prepare_parts(4)
+  local lateFinal = p4 and p4[11] == "1" and p4[12] == "77.00" and p4[13] == "88.00"
+    and p4[14] == "9.00" and p4[15] == "0.000" and p4[16] == "1.000"
+  report("heat_late_join_captures_start_and_gets_prepare",
+    lateJoined and lateFinal,
+    "phase=" .. tostring(late_phase) .. " lateJoin=" .. tostring(late_prepare ~= nil)
+      .. " count=" .. tostring(late_count) .. " p4=" .. starts_text(p4))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+
+  -- (c) A finalist with no captured position (first qualifier here) falls back
+  --     to the first available start from another finalist.
+  set_format("heat_final")
+  set_world({ 0, 1, 2, 3 })
+  vehicles[1] = nil
+  vehicles[0] = { pos = { x = 21.5, y = 4, z = 2 }, vel = { x = 0, y = 2, z = 0 } }
+  vehicles[2] = { pos = { x = 61, y = 0, z = 0 }, vel = { x = 0, y = 1, z = 0 } }
+  vehicles[3] = { pos = { x = 81, y = 0, z = 0 }, vel = { x = 0, y = 1, z = 0 } }
+  sent = {}
+  events = {}
+  start_race()
+  run_ticks(8)
+  arrive(1, 6)
+  arrive(0, 1)
+  arrive(2, 1)
+  arrive(3, 1)
+  advance(10)
+  events = {}
+  ke_onTick()
+  local f0 = prepare_parts(0)
+  local f1 = prepare_parts(1)
+  local fallback0 = f0 and f0[11] == "1" and f0[12] == "21.50" and f0[13] == "4.00"
+    and f0[14] == "2.00" and f0[15] == "0.000" and f0[16] == "1.000"
+  local fallback1 = f1 and f1[11] == "1" and f1[12] == "21.50" and f1[13] == "4.00"
+    and f1[14] == "2.00" and f1[15] == "0.000" and f1[16] == "1.000"
+  report("final_missing_start_falls_back_to_available",
+    state_phase() == "countdown" and fallback0 and fallback1,
+    "phase=" .. state_phase() .. " p0=" .. starts_text(f0) .. " p1=" .. starts_text(f1))
+  ke_onChatMessage(0, "Player0", "/stoprace")
+end
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

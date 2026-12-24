@@ -78,6 +78,12 @@ class GhostServerTests(unittest.TestCase):
     def test_derby_ghost_ignores_attacker_and_target(self):
         self.assertIn('PASS derby_ghost_ignores_attacker_and_target', self.text)
 
+    def test_derby_duplicate_pair_report_once(self):
+        self.assertIn('PASS derby_duplicate_pair_report_once', self.text)
+
+    def test_derby_shield_spent_only_by_accepted_report(self):
+        self.assertIn('PASS derby_shield_spent_only_by_accepted_report', self.text)
+
     def test_harness_has_no_failures(self):
         self.assertEqual(0, self.failures, self.text + '\n--- prints ---\n' + self.prints)
         self.assertNotIn('FAIL', self.text)
