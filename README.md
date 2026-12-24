@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.8.0-3B82F6)](docs/en/releases/v1.8.0.md)
+[![Version](https://img.shields.io/badge/version-v1.8.1-3B82F6)](docs/en/releases/v1.8.1.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.8.0`: the player car picker shows fixed configs with specs and config previews, players choose in turn (30 seconds each) and the first pick sets a ±15% power window for the rest; the list comes from an extended `active_pool.txt` with specs and previews for stock and mod cars. What changed and how to update: [docs/en/releases/v1.8.0.md](docs/en/releases/v1.8.0.md).
+The current version is `v1.8.1`: the player car picker grid is now 3×3 on desktop (9 visible cards, scroll beyond), shrinks to 2 or 1 columns when there are fewer cars or on narrower screens, and keeps the fixed configs, specs, previews, turns and ±15% power window from v1.8.0. What changed and how to update: [docs/en/releases/v1.8.1.md](docs/en/releases/v1.8.1.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -60,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
 | [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
@@ -109,6 +110,14 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | ![BeamNG Classic](docs/screenshots/theme-beamng-classic.png) | ![BeamNG Modern](docs/screenshots/theme-beamng-modern.png) | ![BeamNG Legacy](docs/screenshots/theme-beamng-legacy.png) |
 
 ![Notifications form](docs/screenshots/notifications.png)
+
+### HUD car picker
+
+| 3 models → 3 columns | 12 models → 3×3 with scroll |
+| --- | --- |
+| ![3 models](docs/screenshots/car-picker-3.png) | ![12 models](docs/screenshots/car-picker-12-scroll.png) |
+
+![2 models → 2 columns](docs/screenshots/car-picker-2.png)
 
 ## Structure
 

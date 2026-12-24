@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versão](https://img.shields.io/badge/version-v1.8.0-3B82F6)](docs/en/releases/v1.8.0.md)
+[![Versão](https://img.shields.io/badge/version-v1.8.1-3B82F6)](docs/en/releases/v1.8.1.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.8.0` — o seletor de carro mostra configurações fixas com especificações e prévia da configuração, os jogadores escolhem por vez (30 segundos cada) e a primeira escolha define uma janela de potência de ±15% para os demais; a lista vem do `active_pool.txt` estendido com especificações e prévias para carros de série e mods. Mudanças e atualização: [docs/en/releases/v1.8.0.md](docs/en/releases/v1.8.0.md).
+Versão atual: `v1.8.1` — a grade do seletor de carro no desktop agora é 3×3 (9 cartões visíveis, com rolagem para o restante) e encolhe para 2 ou 1 coluna quando há menos carros ou em telas estreitas; configurações fixas, especificações, prévias, turnos e a janela de potência ±15% da v1.8.0 foram mantidos. Mudanças e atualização: [docs/en/releases/v1.8.1.md](docs/en/releases/v1.8.1.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 
@@ -47,6 +47,7 @@ Depois da instalação o painel abre em `http://<ip-do-servidor>:8080`. Contas d
 | [Comandos no jogo](docs/en/commands.md) | Comandos de chat para corridas e minijogos |
 | [Auditoria de UI](docs/en/ui-audit.md) | Verificação Playwright de layout e acessibilidade |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: stack próprio, prioridades e o que não fazemos |
+| [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
 | [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
 | [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
 | [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |

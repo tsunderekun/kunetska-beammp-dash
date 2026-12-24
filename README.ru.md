@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Версия](https://img.shields.io/badge/version-v1.8.0-3B82F6)](docs/releases/v1.8.0.md)
+[![Версия](https://img.shields.io/badge/version-v1.8.1-3B82F6)](docs/releases/v1.8.1.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@
 
 Панель рассчитана на локальную сеть и закрыта входом: системные аккаунты через Linux PAM плюс необязательные локальные пользователи панели с ролями. Порт `8080` наружу публиковать не нужно.
 
-Текущая версия — `v1.8.0`: пикер выбора машины показывает фиксированные конфиги с характеристиками и превью конфига, игроки выбирают по очереди (по 30 секунд), а первый выбор задаёт окно мощности ±15% для остальных; список строится из расширенного `active_pool.txt` с характеристиками и превью для стока и модов. Что изменилось и как обновляться — в [docs/releases/v1.8.0.md](docs/releases/v1.8.0.md).
+Текущая версия — `v1.8.1`: сетка пикера выбора машины на десктопе теперь 3×3 (9 видимых карточек, дальше скролл), при меньшем числе машин и на узких экранах сжимается до 2 или 1 колонки; фиксированные конфиги, характеристики, превью, очерёдность и окно мощности ±15% из v1.8.0 сохранены. Что изменилось и как обновляться — в [docs/releases/v1.8.1.md](docs/releases/v1.8.1.md).
 
 Английская документация — каноническая. Русские файлы в `docs/` — исходники; остальные языки — переводы сообщества.
 
@@ -60,6 +60,7 @@ sudo systemctl restart beammp
 | [UI-аудит](docs/ui-audit.md) | Playwright-проверка вёрстки и доступности |
 | [Архитектура](docs/architecture/modules.md) | Модули, границы и toggle-модель |
 | [Планы](docs/roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
+| [Релиз v1.8.1](docs/releases/v1.8.1.md) | Сетка пикера 3×3 со сжатием и скроллом |
 | [Релиз v1.8.0](docs/releases/v1.8.0.md) | Выбор машины с фиксированным конфигом, характеристиками, превью и очерёдностью |
 | [Релиз v1.7.0](docs/releases/v1.7.0.md) | Оценка трасс, выбор машины игроком и чистота уведомлений |
 | [Релиз v1.6.2](docs/releases/v1.6.2.md) | Надёжность пикеров, финиши и запас LuaJIT |
@@ -109,6 +110,14 @@ sudo systemctl restart beammp
 | ![BeamNG Classic](docs/screenshots/theme-beamng-classic.png) | ![BeamNG Modern](docs/screenshots/theme-beamng-modern.png) | ![BeamNG Legacy](docs/screenshots/theme-beamng-legacy.png) |
 
 ![Форма уведомлений](docs/screenshots/notifications.png)
+
+### HUD: выбор машины
+
+| 3 модели → 3 колонки | 12 моделей → 3×3 со скроллом |
+| --- | --- |
+| ![3 модели](docs/screenshots/car-picker-3.png) | ![12 моделей](docs/screenshots/car-picker-12-scroll.png) |
+
+![2 модели → 2 колонки](docs/screenshots/car-picker-2.png)
 
 ## Структура
 
