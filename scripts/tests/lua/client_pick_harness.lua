@@ -1285,7 +1285,10 @@ _G.core_groundMarkers = {
     end,
   },
 }
+local savedOverlapCheck = M._routeSelfOverlapIssue
+M._routeSelfOverlapIssue = function() return nil end
 local prepLoop = prepareFairnessRace()
+M._routeSelfOverlapIssue = savedOverlapCheck
 if prepLoop then
   M.ke_countdown("GO")
   M.onUpdate(0.05)

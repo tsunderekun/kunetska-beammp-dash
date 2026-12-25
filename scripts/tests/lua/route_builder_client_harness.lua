@@ -131,6 +131,10 @@ _G.core_groundMarkers = {
 
 local M = dofile("plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua")
 M.ui.lang = "ru"
+-- Most synthetic routes below are hand-built U-turns for builder/matcher tests.
+-- Keep them eligible; the self-overlap rejection is exercised explicitly.
+_G.__realRouteSelfOverlapIssue = M._routeSelfOverlapIssue
+M._routeSelfOverlapIssue = function() return nil end
 
 local function makeVehicle(x, y, z, vx, vy, vz, opts)
   local v = {
@@ -1475,8 +1479,11 @@ do
   for i = 1, 15 do overlap[#overlap + 1] = vec(0, 2.5 - i * 20, 0) end
   for i = 1, 20 do overlap[#overlap + 1] = vec(-i * 20, -297.5, 0) end
   local ovFinish = overlap[#overlap]
+  local savedOverlapCheck = M._routeSelfOverlapIssue
+  M._routeSelfOverlapIssue = function() return nil end
   local ovPrepOk, ovPrepErr = prepareRace("sprint", ovFinish.x, ovFinish.y, 0, 0, 0.8, 0,
     { checkpoints = 1, route = overlap })
+  M._routeSelfOverlapIssue = savedOverlapCheck
   forcedRoute = nil
   local ovMeta = M._cpMeta and M._cpMeta[1]
   local cpAt = ovMeta and ovMeta.routeDist or -1
@@ -1517,6 +1524,72 @@ do
     string.format("tp=%s", tostring(tpAnchorOk)))
   M.ke_stop("")
 end
+
+-- Out-and-back routes are rejected for fresh generation, but an already
+-- cached/old route still counts a physical checkpoint pass when the matcher
+-- lags on the parallel leg and re-anchors to the passed checkpoint.
+(function()
+  reset()
+  lineRoad(0, 0, 0, 700, 25, 1.0)
+  local overlap = { vec(0, 0, 0) }
+  for i = 1, 35 do overlap[#overlap + 1] = vec(i * 20, 0, 0) end
+  overlap[#overlap + 1] = vec(700, 2.5, 0)
+  for i = 1, 35 do overlap[#overlap + 1] = vec(700 - i * 20, 2.5, 0) end
+  for i = 1, 15 do overlap[#overlap + 1] = vec(0, 2.5 - i * 20, 0) end
+  for i = 1, 20 do overlap[#overlap + 1] = vec(-i * 20, -297.5, 0) end
+  local ovFinish = overlap[#overlap]
+  M._routeSelfOverlapIssue = _G.__realRouteSelfOverlapIssue
+  local rejPrepOk, rejPrepErr = prepareRace("sprint", ovFinish.x, ovFinish.y, 0, 0, 0.8, 0,
+    { checkpoints = 1, route = overlap })
+  M._routeSelfOverlapIssue = function() return nil end
+  report("sprint_self_overlap_route_rejected",
+    rejPrepOk and countSent("ke_sprint_unavailable") == 1
+      and countSent("ke_cp_total") == 0 and hasToast("Спринт отменён"),
+    string.format("ok=%s err=%s unavailable=%d cp_total=%d toast=%s",
+      tostring(rejPrepOk), tostring(rejPrepErr),
+      countSent("ke_sprint_unavailable"), countSent("ke_cp_total"),
+      tostring(hasToast("Спринт отменён"))))
+
+  local savedOverlapCheck = M._routeSelfOverlapIssue
+  M._routeSelfOverlapIssue = function() return nil end
+  local cpPrepOk, cpPrepErr = prepareRace("sprint", ovFinish.x, ovFinish.y, 0, 0, 0.8, 0,
+    { checkpoints = 1, route = overlap })
+  M._routeSelfOverlapIssue = savedOverlapCheck
+  local passOk, passDetail = false, ""
+  if cpPrepOk and M._cpMeta and M._cpMeta[1] then
+    local cpAt = M._cpMeta[1].routeDist or -1
+    M.ke_countdown("GO")
+    vehicle = makeVehicle(0, 0.8, 0, 0, 0, 0)
+    M.onUpdate(0.5)
+    for x = 20, math.ceil(cpAt) + 40, 20 do
+      vehicle = makeVehicle(x, 0.3, 0, 0, 0, 0)
+      M.onUpdate(0.5)
+    end
+    local m2 = M._cpMeta and M._cpMeta[2]
+    if m2 then
+      sent = {}
+      M._racePath.lastAt = math.max(0, m2.routeDist - 700)
+      M._racePath.lastPos = vec(m2.pos.x, m2.pos.y, m2.pos.z)
+      M._routeIdx = 2
+      vehicle = makeVehicle(m2.pos.x + m2.dir.x, m2.pos.y + m2.dir.y, m2.pos.z, 0, 0, 0)
+      M.onUpdate(0.05)
+      local cps = sentData("ke_cp")
+      local realign = sentData("ke_cp_realign")[1]
+      local wantRemain = (M._racePath.len or 0) - m2.routeDist
+      passOk = cps[1] ~= nil and cps[1]:sub(1, 2) == "2|"
+        and M._racePath.lastAt ~= nil
+        and math.abs(M._racePath.lastAt - m2.routeDist) <= 1
+        and tonumber(realign) ~= nil
+        and math.abs(tonumber(realign) - wantRemain) <= 2
+      passDetail = string.format("cp=%s lastAt=%s want=%.1f idx=%s realign=%s wantRemain=%.1f",
+        tostring(cps[1]), tostring(M._racePath.lastAt),
+        m2.routeDist, tostring(M._routeIdx), tostring(realign), wantRemain)
+    end
+  end
+  report("sprint_self_overlap_physical_cp_counts_and_reanchors",
+    cpPrepOk and passOk, tostring(cpPrepErr) .. " " .. passDetail)
+  M.ke_stop("")
+end)()
 
 -- Sprint 350 m route is cancelled.
 lineRoad(0, 0, 0, 400, 50, 1.0)

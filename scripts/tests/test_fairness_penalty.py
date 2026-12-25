@@ -169,6 +169,9 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
             'repair_checkpoint_protection_expires',
             'repair_checkpoint_sector_fast_ignored',
             'recover_route_jump_ignored',
+            'checkpoint_realign_route_and_sector_baseline',
+            'checkpoint_realign_baseline_holds',
+            'penalty_reset_route_jump_ignored',
         )
 
     def test_drag_modes_and_custom_limits(self):

@@ -9788,6 +9788,25 @@ function ke_onCheckpoint(playerID, data)
     KE.writeStateJson()
 end
 
+-- Client explicitly reports route-matcher alignment after a physical
+-- checkpoint pass on a self-overlapping track (the matcher re-anchors to the
+-- passed checkpoint's route distance). Resync the distance and sector baseline
+-- so the one-time alignment is not charged as a route jump or fast sector.
+function ke_onCpRealign(playerID, data)
+    if state.phase ~= "racing" then return end
+    local p = state.participants[playerID]
+    if not p or p.finished or p.disq then return end
+    local d = finiteNum(data, 0, 1e7)
+    if not d then return end
+    local now = os.time()
+    p.dist = d
+    p.last_pos_at = now
+    if p.cp_last_dist ~= nil then
+        p.cp_last_dist = d
+    end
+    KE.writeStateJson()
+end
+
 function ke_onCut(playerID, data)
     if state.phase ~= "racing" then return end
     local p = state.participants[playerID]
@@ -10751,6 +10770,9 @@ function ke_onVehicleReset(playerID, vehID, data)
     end
 
     local rmode = state.repair_mode or (state.allow_repair and "allow" or "disq")
+    -- BeamNG's own reset can move the car to a nearby road spot; give the
+    -- route matcher a short window to resync instead of charging a route jump.
+    p.ignore_route_until = math.max(p.ignore_route_until or 0, now + 3)
     if rmode == "allow" then
         -- Allowed repair/reset must not consume the reset limit.
         return
@@ -12037,6 +12059,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_pos_update", "ke_onPosUpdate")
     MP.RegisterEvent("ke_cut", "ke_onCut")
     MP.RegisterEvent("ke_cp", "ke_onCheckpoint")
+    MP.RegisterEvent("ke_cp_realign", "ke_onCpRealign")
     MP.RegisterEvent("ke_cp_total", "ke_onCpTotal")
     MP.RegisterEvent("ke_nodegrab", "ke_onNodegrab")
     MP.RegisterEvent("ke_arrived", "ke_onArrived")

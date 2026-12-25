@@ -4276,6 +4276,56 @@ M._runoffLength = function(fPos, normal, maxDist)
     return bestRun
 end
 
+-- Reject routes that double back on themselves along the same road: two
+-- non-adjacent sections (>=250 m apart along the route) run within a
+-- checkpoint radius, opposite directions, at the same height. On such routes
+-- the matcher can stick to the parallel leg and the checkpoints of one leg sit
+-- inside the trigger radius of the other.
+M._routeSelfOverlapIssue = function(route, routeLen)
+    if not route or #route < 16 then return nil end
+    local total = tonumber(routeLen) or tonumber(route[#route] and route[#route].dist) or 0
+    if total < 250 then return nil end
+    local stride = math.max(1, math.ceil(#route / 500))
+    local samples = {}
+    for i = 1, #route, stride do
+        local item = route[i]
+        local p = item and (item.pos or item) or nil
+        local nextItem = route[math.min(#route, i + stride)]
+        local q = nextItem and (nextItem.pos or nextItem) or p
+        if p and p.x and p.y and p.z and q and q.x and q.y then
+            local dx, dy = q.x - p.x, q.y - p.y
+            local l = math.sqrt(dx * dx + dy * dy)
+            if l >= 0.5 then
+                samples[#samples + 1] = {
+                    x = p.x, y = p.y, z = p.z,
+                    d = tonumber(item.dist) or 0,
+                    nx = dx / l, ny = dy / l,
+                }
+            end
+        end
+    end
+    local hits = 0
+    for a = 1, #samples do
+        local A = samples[a]
+        for b = a + 1, #samples do
+            local B = samples[b]
+            local sep = B.d - A.d
+            if sep > 250 then
+                local dx, dy = A.x - B.x, A.y - B.y
+                local h2 = dx * dx + dy * dy
+                if h2 <= 36 * 36 and math.abs(A.z - B.z) <= 7
+                    and A.nx * B.nx + A.ny * B.ny < -0.5 then
+                    hits = hits + 1
+                    if hits >= 3 then
+                        return string.format("self_overlap %.0fm@%.0fm", math.sqrt(h2), A.d)
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- Shared rally stage check: hard length 1.2-6 km, detour factor <=3, a
 -- straight finish approach, >=80 m runoff in the finish direction and no
 -- crest in the last 30 m. Returns nil for a valid stage or the reason string
@@ -4312,6 +4362,8 @@ M._rallyStageIssue = function(startPos, finishPos, route, routeLen)
         and math.abs(lastP.z - 2 * b.z + a.z) > 3 then
         return "crest"
     end
+    local overlap = M._routeSelfOverlapIssue(route, routeLen)
+    if overlap then return "self_overlap" end
     return nil
 end
 
@@ -4499,11 +4551,17 @@ M._checkpointHit = function(idx, pos, progressOverride)
     if at ~= nil and meta.routeDist then
         -- Progress is refreshed on ~0.5 s frames; keep the same 120 m window
         -- for sprint/heat_final as for rings so a lagging sample does not
-        -- silently reject a real pass.
+        -- silently reject a real pass.  On routes that double back along a
+        -- parallel road the matcher can stay on the opposite leg for a while;
+        -- the physical gate (radius, height and plane above) already proves an
+        -- honest pass, so accept it and let the caller re-anchor the matcher.
         local tol = 120
         if math.abs(at - meta.routeDist) > tol then
-            M._checkpointRefuse(idx, "progress", meta, pos)
-            return false
+            if progressOverride ~= nil then
+                M._checkpointRefuse(idx, "progress", meta, pos)
+                return false
+            end
+            M._checkpointRefuse(idx, "progress_accept", meta, pos)
         end
     end
     return true
@@ -4535,7 +4593,9 @@ M._checkpointSweptHit = function(idx, prevPos, pos, dt)
     if dx * dx + dy * dy > r * r then return false end
     if math.abs(dz) > 6 then return false end
     local at = M._racePath.lastAt
-    if at ~= nil and math.abs(at - meta.routeDist) > 120 then return false end
+    if at ~= nil and math.abs(at - meta.routeDist) > 120 then
+        M._checkpointRefuse(idx, "progress_accept", meta, pos)
+    end
     M._pickDiag("cp", tostring(idx) .. ":swept_hit", idx,
         string.format("seg=%.1f dt=%s lastAt=%s routeDist=%s", segLen,
             tostring(dt or M._lastFrameDt), tostring(at), tostring(meta.routeDist)))
@@ -8608,20 +8668,29 @@ local function onPrepare(rawData)
             local rp = core_groundMarkers and core_groundMarkers.routePlanner
             local plannerAvailable = rp ~= nil and rp.setupPathMulti ~= nil
             local effective = hasRoute and routeLen or straight
-            if (not hasRoute and plannerAvailable) or effective < minLen then
+            local overlap = (not cachedOk and hasRoute)
+                and M._routeSelfOverlapIssue(route, routeLen) or nil
+            if overlap or (not hasRoute and plannerAvailable) or effective < minLen then
                 if TriggerServerEvent then
                     TriggerServerEvent("ke_sprint_unavailable",
                         string.format("%.0f|%d", hasRoute and effective or 0, minLen))
                 end
-                M._showToast(L("Спринт отменён", "Sprint cancelled"),
-                    (not hasRoute and plannerAvailable)
-                        and L("Не удалось построить маршрут до финиша.",
-                            "The route to the finish could not be built.")
-                        or string.format(L("Трасса короче минимальной длины: %.0f м (нужно %d м).",
-                            "Track is too short: %.0f m (need %d m)."), effective, minLen),
-                    "warning", 6)
-                M._pickDiag("sprint", (not hasRoute and plannerAvailable) and "no route" or "track too short",
-                    0, string.format("%.0f<%d", hasRoute and effective or 0, minLen))
+                local detail
+                if overlap then
+                    detail = L("Трасса идёт туда-обратно по одной дороге — нужен другой маршрут.",
+                        "The route doubles back along the same road — need another one.")
+                elseif not hasRoute and plannerAvailable then
+                    detail = L("Не удалось построить маршрут до финиша.",
+                        "The route to the finish could not be built.")
+                else
+                    detail = string.format(L("Трасса короче минимальной длины: %.0f м (нужно %d м).",
+                        "Track is too short: %.0f m (need %d m)."), effective, minLen)
+                end
+                M._showToast(L("Спринт отменён", "Sprint cancelled"), detail, "warning", 6)
+                M._pickDiag("sprint",
+                    overlap and "self overlap"
+                        or ((not hasRoute and plannerAvailable) and "no route" or "track too short"),
+                    0, overlap or string.format("%.0f<%d", hasRoute and effective or 0, minLen))
                 hideRaceIntro()
                 M._clearMarkers()
                 return
@@ -9794,12 +9863,38 @@ function M.onUpdate(dt)
             M._showToast(L("ЧЕКПОИНТ!", "CHECKPOINT!"), L(string.format("Пройдено %d из %d", checkIdx, #M._race.checkpoints), string.format("Passed %d of %d", checkIdx, #M._race.checkpoints)), "info", 3)
             local passedCpIdx = checkIdx
             M._race.currentCpIdx = checkIdx + 1
+            -- A physical pass on a self-overlapping route may have happened
+            -- while the matcher was still on the parallel leg. Re-anchor it to
+            -- the passed checkpoint so the remaining distance and the next
+            -- checkpoints continue on the right leg.
+            local passedMeta = M._cpMeta and M._cpMeta[checkIdx]
+            local oldAt = M._racePath and M._racePath.lastAt
+            local realignRemain = nil
+            if passedMeta and tonumber(passedMeta.routeDist) and M._racePath
+                and M._racePath.route and #M._racePath.route >= 2 then
+                local atDist = tonumber(passedMeta.routeDist)
+                if not M._ringActive and oldAt ~= nil
+                    and math.abs(oldAt - atDist) > 120 then
+                    realignRemain = math.max(0, (tonumber(M._racePath.len) or 0) - atDist)
+                end
+                M._racePath.lastAt = atDist
+                M._racePath.lastPos = vec3(pos.x, pos.y, pos.z)
+                local bestI, bestDiff = M._routeIdx or 2, math.huge
+                for i = 2, #M._racePath.route do
+                    local diff = math.abs((tonumber(M._racePath.route[i].dist) or 0) - atDist)
+                    if diff < bestDiff then bestDiff, bestI = diff, i end
+                end
+                M._routeIdx = bestI
+            end
             -- Checkpoint evidence: send the passed index once per checkpoint.
             -- The server keeps its own progress and writes a cut incident on a
             -- gap; it never gates the finish on this event.
             M._cutReported = nil
             if TriggerServerEvent then
                 TriggerServerEvent("ke_cp", passedCpIdx .. "|" .. #M._race.checkpoints)
+                if realignRemain then
+                    TriggerServerEvent("ke_cp_realign", string.format("%.1f", realignRemain))
+                end
             end
             M._updateActiveGpsTarget()
         end

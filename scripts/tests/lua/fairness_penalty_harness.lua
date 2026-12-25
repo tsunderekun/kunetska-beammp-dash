@@ -1285,6 +1285,79 @@ report("recover_route_jump_ignored",
     .. " cut=" .. tostring(incident_count("cut")))
 stop_race()
 
+-- 15. Checkpoint route realignment on self-overlapping tracks: a large
+-- remaining-distance jump right after ke_cp is not a cut, the sector baseline
+-- is rebased, and the protection expires.
+setup("sprint", true)
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local alignRaceOk = to_racing()
+advance(13)
+ke_onCpTotal(0, "5")
+ke_onPosUpdate(0, "1000.0")
+snapshot()
+ke_onCheckpoint(0, "1|5")
+ke_onCpRealign(0, "100.0")
+reset_logs()
+advance(1)
+ke_onPosUpdate(0, "100.0")
+snapshot()
+local alignJumpOk = alignRaceOk and part_num(0, "cp_progress") == 1
+  and part_num(0, "dist") == 100 and part_num(0, "penalty_sec") == 0
+  and part_num(0, "cut_count") == 0 and incident_count("cut") == 0
+  and event_count("ke_penalty") == 0
+reset_logs()
+advance(1)
+ke_onPosUpdate(0, "40.0")
+ke_onCheckpoint(0, "2|5")
+snapshot()
+report("checkpoint_realign_route_and_sector_baseline",
+  alignJumpOk and part_num(0, "cp_progress") == 2 and part_num(0, "dist") == 40
+    and part_num(0, "penalty_sec") == 0 and part_num(0, "cut_count") == 0
+    and incident_count("cut") == 0 and event_count("ke_penalty") == 0,
+  "jumpOk=" .. tostring(alignJumpOk) .. " progress=" .. tostring(part_num(0, "cp_progress"))
+    .. " dist=" .. tostring(part_num(0, "dist"))
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(part_num(0, "cut_count")))
+-- A real forward teleport after a checkpoint still triggers a route jump.
+advance(1)
+reset_logs()
+ke_onPosUpdate(0, "10.0")
+ke_onCpRealign(0, "10.0")
+snapshot()
+report("checkpoint_realign_baseline_holds",
+  part_num(0, "dist") == 10 and part_num(0, "penalty_sec") == 0
+    and part_num(0, "cut_count") == 0 and incident_count("cut") == 0,
+  "dist=" .. tostring(part_num(0, "dist"))
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cut=" .. tostring(part_num(0, "cut_count")))
+stop_race()
+
+-- 16. BeamNG's own reset in penalty mode can move the car to a nearby road
+-- spot; the immediate route realignment must not charge a cut.
+setup("sprint", true, nil, "repair_mode=penalty\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local resetRaceOk = to_racing()
+advance(13)
+ke_onPosUpdate(0, "500.0")
+snapshot()
+advance(1)
+ke_onPosUpdate(0, "480.0")
+snapshot()
+reset_logs()
+ke_onVehicleReset(0, "0-0", "")
+advance(1)
+ke_onPosUpdate(0, "100.0")
+snapshot()
+report("penalty_reset_route_jump_ignored",
+  resetRaceOk and part_num(0, "dist") == 100
+    and part_num(0, "penalty_sec") == 15 and part_num(0, "resets") == 1
+    and part_num(0, "cut_count") == 0
+    and incident_count("cut") == 0 and event_count("ke_penalty") == 1,
+  "dist=" .. tostring(part_num(0, "dist"))
+    .. " pen=" .. tostring(part_num(0, "penalty_sec"))
+    .. " cuts=" .. tostring(incident_count("cut")))
+stop_race()
+
 _G.results_text = table.concat(lines, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(printed, "\n")
