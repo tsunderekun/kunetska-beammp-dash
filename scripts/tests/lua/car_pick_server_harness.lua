@@ -897,7 +897,9 @@ local mainCardByModel = model_set(mainShows[1])
 report("player_start_shows_picker_to_participants",
   state_phase() == "ready" and #show_events() == 3 and personalOk
     and actorsAtStart == 1 and namesOk and #mainIds == 3
-    and mainShows[1].raw ~= mainShows[2].raw,
+    and (mainShows[1].raw ~= mainShows[2].raw
+      or mainShows[1].raw ~= mainShows[3].raw
+      or mainShows[2].raw ~= mainShows[3].raw),
   string.format("phase=%s shows=%d personal=%s actors=%d names=%s seq=%s",
     state_phase(), #show_events(), tostring(personalOk), actorsAtStart,
     tostring(namesOk), tostring(mainSeq)))

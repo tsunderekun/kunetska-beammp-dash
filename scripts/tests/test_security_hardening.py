@@ -240,8 +240,14 @@ class RuntimeFallbackTests(unittest.TestCase):
                 try:
                     self.assertIsNotNone(result)
                     self.assertTrue(os.path.isdir(result))
-                    self.assertTrue(os.path.basename(result).startswith('kunetska_events_runtime_'))
-                    self.assertNotIn('/tmp/kunetska_', result)
+                    basename = os.path.basename(result)
+                    self.assertTrue(basename.startswith('kunetska_events_runtime_'))
+                    # mkdtemp appends a random suffix; it must not be the fixed
+                    # predictable legacy path name.
+                    self.assertGreater(len(basename), len('kunetska_events_runtime_'))
+                    self.assertNotEqual(
+                        os.path.join(tempfile.gettempdir(), 'kunetska_events_runtime'),
+                        result)
                     if os.name == 'posix':
                         self.assertEqual(0o700, stat.S_IMODE(os.stat(result).st_mode))
                 finally:
@@ -251,7 +257,14 @@ class RuntimeFallbackTests(unittest.TestCase):
     def test_events_runtime_path_never_uses_predictable_tmp(self):
         with mock.patch.object(dashboard, 'EVENTS_RUNTIME_DIR', None):
             path = dashboard._events_runtime_path('state.json', 'events_state.json')
-            self.assertNotIn('/tmp/kunetska_', path.replace('\\', '/'))
+            norm = path.replace('\\', '/')
+            # Legacy predictable names must stay unused; an unavailable runtime
+            # may only fall back to a random per-process private directory.
+            for legacy in ('/tmp/kunetska_events_state.json', '/tmp/kunetska_state.json',
+                           '/tmp/kunetska_cmd.txt', '/tmp/kunetska_players.json'):
+                self.assertNotIn(legacy, norm)
+            parent = os.path.basename(os.path.dirname(path))
+            self.assertRegex(parent, r'^kunetska_unavailable_[0-9a-f]{16}$')
             self.assertTrue(path.endswith('state.json'))
 
 

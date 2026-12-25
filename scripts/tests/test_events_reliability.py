@@ -511,6 +511,25 @@ class JournalIngestTests(unittest.TestCase):
         self.assertIsNotNone(races['second']['ended_at'])
         self.assertEqual(['fresh'], [row['detail'] for row in self._incidents()])
 
+    def test_recreated_file_with_reused_inode_resets_by_anchor(self):
+        # Linux tmpfs often reuses the inode immediately after remove+create,
+        # so st_dev:st_ino can match the previous file; the tail anchor must
+        # still detect the new content and read it from the beginning.
+        with mock.patch.object(events_journal, '_stat_identity', return_value='1:1'):
+            _append_events(self.events_path, [_race_start('first')])
+            p0_history._ingest(self.db_path, self.events_path)
+            os.remove(self.events_path)
+            _append_events(self.events_path, [
+                _race_start('second'), _race_end('second'),
+                _incident('second', detail='fresh'),
+            ])
+            result = p0_history._ingest(self.db_path, self.events_path)
+        self.assertEqual(3, result['read'])
+        races = self._races()
+        self.assertIn('second', races)
+        self.assertIsNotNone(races['second']['ended_at'])
+        self.assertEqual(['fresh'], [row['detail'] for row in self._incidents()])
+
     def test_rotation_with_notifications_no_duplicates_and_context(self):
         emitted = []
         journal = events_journal.JournalNotifications(

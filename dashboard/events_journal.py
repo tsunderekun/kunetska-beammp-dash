@@ -17,6 +17,7 @@ cursors and removes generations that both sides have passed.  It is called on
 P0 requests (through ``p0_history._ingest``) and periodically by the dashboard
 watcher thread.
 """
+import hashlib
 import json
 import os
 import re
@@ -102,7 +103,48 @@ def _fit_offset(record, offset):
     return offset if offset <= record['size'] else 0
 
 
-def _resolve_cursor(records, base, cursor_file, cursor_identity, offset):
+_ANCHOR_BYTES = 64
+
+
+def _tail_anchor(record, offset):
+    """Hash of the bytes just before ``offset`` (empty at offset 0).
+
+    An OS may reuse an inode number right after remove+create (Linux tmpfs does
+    this), so ``st_dev:st_ino`` alone cannot tell a recreated file from the
+    same file after a rename.  The bytes before the cursor stay identical on
+    append and on rotation (rename), but differ when a file is recreated with
+    new content.  ``None`` means the file could not be read for verification.
+    """
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        return None
+    if offset == 0:
+        return ''
+    if offset > record['size']:
+        return None
+    start = max(0, offset - _ANCHOR_BYTES)
+    try:
+        with open(record['path'], 'rb') as source:
+            source.seek(start)
+            data = source.read(offset - start)
+    except OSError:
+        return None
+    if len(data) != offset - start:
+        return None
+    return hashlib.sha1(data).hexdigest()
+
+
+def _anchor_matches(record, offset, anchor):
+    if not anchor:
+        return True
+    current = _tail_anchor(record, offset)
+    if current is None:
+        # Cannot verify right now; do not risk re-reading the whole journal.
+        return True
+    return current == anchor
+
+
+def _resolve_cursor(records, base, cursor_file, cursor_identity, offset,
+                    cursor_anchor=''):
     """Map a stored cursor to ``(record_index, offset)`` or ``None``.
 
     ``record_index == len(records)`` means the cursor is past every available
@@ -119,7 +161,10 @@ def _resolve_cursor(records, base, cursor_file, cursor_identity, offset):
             # follow the inode first, before matching the reused file name.
             for index in matches:
                 if 0 <= offset <= records[index]['size']:
-                    return index, offset
+                    if _anchor_matches(records[index], offset, cursor_anchor):
+                        return index, offset
+                    # Same inode reused by a recreated file: read it from 0.
+                    return index, 0
             return matches[0], 0
     if cursor_file:
         for index, record in enumerate(records):
@@ -129,7 +174,10 @@ def _resolve_cursor(records, base, cursor_file, cursor_identity, offset):
                 if (trusted and record['identity']
                         and record['identity'] != cursor_identity):
                     return index, 0
-                return index, _fit_offset(record, offset)
+                fitted = _fit_offset(record, offset)
+                if fitted != offset or not _anchor_matches(record, fitted, cursor_anchor):
+                    return index, 0
+                return index, fitted
     if cursor_file == base:
         rotations = [index for index, record in enumerate(records)
                      if record['kind'] == 'rotation']
@@ -184,13 +232,15 @@ def _load_history_cursor(conn, core):
     cursor_file = core._setting(conn, 'events_cursor_file') or None
     offset = core._number(core._setting(conn, 'events_offset', '0'), 0, True) or 0
     identity = core._setting(conn, 'events_file_identity') or ''
-    return cursor_file, offset, identity
+    anchor = core._setting(conn, 'events_anchor') or ''
+    return cursor_file, offset, identity, anchor
 
 
 def _save_history_cursor(conn, core, record, offset):
     core._set_setting(conn, 'events_cursor_file', record['name'])
     core._set_setting(conn, 'events_offset', offset)
     core._set_setting(conn, 'events_file_identity', record['identity'] or '')
+    core._set_setting(conn, 'events_anchor', _tail_anchor(record, offset) or '')
 
 
 def _cursor_key(records, cursor_file):
@@ -244,6 +294,7 @@ class JournalNotifications:
         self.cursor_file = None
         self.cursor_identity = ''
         self.cursor_offset = 0
+        self.cursor_anchor = ''
         self.races = {}
 
     def _observe(self, item, deliver=True):
@@ -288,6 +339,7 @@ class JournalNotifications:
             self.cursor_file = latest['name']
             self.cursor_identity = latest['identity']
             self.cursor_offset = latest['size']
+            self.cursor_anchor = _tail_anchor(latest, latest['size']) or ''
         self.initialized = True
 
     def process(self, base, records):
@@ -298,7 +350,7 @@ class JournalNotifications:
             return 0
         resolved = _resolve_cursor(
             records, base, self.cursor_file, self.cursor_identity,
-            self.cursor_offset)
+            self.cursor_offset, self.cursor_anchor)
         if resolved is None:
             return 0
         index, offset = resolved
@@ -312,6 +364,7 @@ class JournalNotifications:
             self.cursor_file = record['name']
             self.cursor_identity = record['identity']
             self.cursor_offset = new_offset
+            self.cursor_anchor = _tail_anchor(record, new_offset) or ''
             if new_offset < record['size']:
                 # Only a partial trailing line is left; wait for its newline
                 # and do not skip ahead to the next generation.
@@ -368,9 +421,9 @@ def pump(db_path, events_path, process_event=None, notify_journal=None,
                     import p0_history as history_module
                 process_event = history_module._process_event
             with core._DB_LOCK, core._connect(db_path) as conn:
-                cursor_file, offset, identity = _load_history_cursor(conn, core)
+                cursor_file, offset, identity, anchor = _load_history_cursor(conn, core)
                 resolved = _resolve_cursor(
-                    records, base, cursor_file, identity, offset)
+                    records, base, cursor_file, identity, offset, anchor)
                 marker = events_path + '.migrated'
                 if os.path.isfile(marker):
                     current = next((i for i, rec in enumerate(records)
