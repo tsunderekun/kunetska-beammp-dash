@@ -1,11 +1,13 @@
 import os
 import re
+import stat
 import sys
 import json
 import math
 import time
 import hashlib
 import secrets
+import ipaddress
 import threading
 import subprocess
 import shutil
@@ -138,13 +140,43 @@ def _safe_choice(value, default, allowed):
     return value if isinstance(value, str) and value in allowed else default
 
 
+def _is_runtime_path(path):
+    """True when ``path`` lives inside the private KunetskaEvents runtime dir."""
+    runtime = globals().get('EVENTS_RUNTIME_DIR')
+    if not runtime or not isinstance(path, str):
+        return False
+    try:
+        root = os.path.abspath(runtime)
+        return os.path.commonpath([os.path.abspath(path), root]) == root
+    except (OSError, ValueError):
+        return False
+
+
 def _atomic_write_text(path, text):
-    """Write ``text`` to ``path`` via a temp file + os.replace (no torn files)."""
+    """Write ``text`` to ``path`` via a temp file + os.replace (no torn files).
+
+    Files under the events runtime directory are created exclusively with mode
+    0600 and O_NOFOLLOW (where supported); the runtime directory itself is
+    0700, so other local users cannot swap or read them.
+    """
     directory = os.path.dirname(path) or '.'
     os.makedirs(directory, exist_ok=True)
+    private = _is_runtime_path(path)
     tmp = os.path.join(directory, '.tmp-%s-%s' % (os.path.basename(path), secrets.token_hex(6)))
     try:
-        with open(tmp, 'w', encoding='utf-8') as handle:
+        if private:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            if hasattr(os, 'O_NOFOLLOW'):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(tmp, flags, 0o600)
+            handle = os.fdopen(fd, 'w', encoding='utf-8')
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+        else:
+            handle = open(tmp, 'w', encoding='utf-8')
+        with handle:
             handle.write(text)
             handle.flush()
             try:
@@ -152,6 +184,11 @@ def _atomic_write_text(path, text):
             except OSError:
                 pass
         os.replace(tmp, path)
+        if private:
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
     finally:
         try:
             if os.path.exists(tmp):
@@ -225,9 +262,14 @@ app.config.update(
 )
 
 _login_failures = {}
+_login_failures_lock = threading.Lock()
 LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 300
 LOGIN_LOCK_SECONDS = 60
+# Hard bound for the failure table: expired entries are pruned on every
+# access and the oldest key is evicted once the cap is reached.
+LOGIN_FAILURES_MAX = 4096
+LOGIN_FAILURE_TTL_SECONDS = max(LOGIN_WINDOW_SECONDS, LOGIN_LOCK_SECONDS) * 3
 
 # X-Forwarded-For is only honoured when the direct peer is a configured proxy.
 DASHBOARD_TRUSTED_PROXIES = {
@@ -235,38 +277,121 @@ DASHBOARD_TRUSTED_PROXIES = {
 }
 
 
+def _normalize_ip(value):
+    """Canonical IP string, or ``None`` for malformed / zoned values."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or '%' in text:
+        return None
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return str(address)
+
+
+def _trusted_proxy_set():
+    trusted = set()
+    for item in DASHBOARD_TRUSTED_PROXIES:
+        if not isinstance(item, str):
+            continue
+        raw = item.strip()
+        if raw:
+            trusted.add(_normalize_ip(raw) or raw)
+    return trusted
+
+
 def _client_ip():
-    remote = request.remote_addr or '?'
-    if remote in DASHBOARD_TRUSTED_PROXIES:
+    """Client IP for rate limiting.
+
+    A trusted reverse proxy appends the address it saw to the right side of
+    X-Forwarded-For.  Only that right-most hop is trusted (walking left past
+    configured trusted proxies); the client-supplied left part can never
+    select the rate-limit key on its own.
+    """
+    raw_remote = request.remote_addr or '?'
+    remote = _normalize_ip(raw_remote) or raw_remote
+    trusted = _trusted_proxy_set()
+    if raw_remote in DASHBOARD_TRUSTED_PROXIES or remote in trusted:
         forwarded = request.headers.get('X-Forwarded-For', '')
-        first = forwarded.split(',')[0].strip()
-        if first:
-            return first
+        parts = [part.strip() for part in forwarded.split(',') if part.strip()]
+        trusted_fallback = None
+        for candidate in reversed(parts):
+            normalized = _normalize_ip(candidate)
+            if normalized is None:
+                # A malformed hop closest to the proxy must not make us fall
+                # back to an attacker-controlled entry further left.
+                return remote
+            if normalized in trusted:
+                trusted_fallback = normalized
+                continue
+            return normalized
+        if trusted_fallback:
+            return trusted_fallback
     return remote
 
 
-def _login_lock_remaining(ip):
-    rec = _login_failures.get(ip)
-    if not rec:
-        return 0
-    now = time.time()
-    if now > rec.get('until', 0):
+def _login_failure_expired(rec, now):
+    if not isinstance(rec, dict):
+        return True
+    until = rec.get('until', 0) or 0
+    started = rec.get('window_start', 0) or 0
+    return now > max(until, started + LOGIN_FAILURE_TTL_SECONDS)
+
+
+def _prune_login_failures(now):
+    expired = [ip for ip, rec in _login_failures.items() if _login_failure_expired(rec, now)]
+    for ip in expired:
         _login_failures.pop(ip, None)
+    overflow = len(_login_failures) - LOGIN_FAILURES_MAX
+    if overflow > 0:
+        oldest = sorted(_login_failures.items(),
+                        key=lambda item: ((item[1] or {}).get('window_start', 0), item[0]))
+        for ip, _rec in oldest[:overflow]:
+            _login_failures.pop(ip, None)
+
+
+def _login_lock_remaining(ip):
+    with _login_failures_lock:
+        rec = _login_failures.get(ip)
+        if not rec:
+            return 0
+        now = time.time()
+        _prune_login_failures(now)
+        rec = _login_failures.get(ip)
+        if not rec:
+            return 0
+        until = rec.get('until', 0) or 0
+        if until > now:
+            return max(0, int(until - now))
         return 0
-    return max(0, int(rec.get('until', 0) - now))
 
 
 def _record_login_failure(ip):
-    now = time.time()
-    rec = _login_failures.get(ip)
-    if not rec or now - rec.get('window_start', 0) > LOGIN_WINDOW_SECONDS:
-        rec = {'count': 0, 'window_start': now, 'until': 0}
-    rec['count'] += 1
-    if rec['count'] >= LOGIN_MAX_FAILURES:
-        rec['until'] = now + LOGIN_LOCK_SECONDS
-        rec['count'] = 0
-        rec['window_start'] = now
-    _login_failures[ip] = rec
+    with _login_failures_lock:
+        now = time.time()
+        _prune_login_failures(now)
+        if ip not in _login_failures and len(_login_failures) >= LOGIN_FAILURES_MAX:
+            oldest = min(_login_failures,
+                         key=lambda key: ((_login_failures[key] or {}).get('window_start', 0), key))
+            _login_failures.pop(oldest, None)
+        rec = _login_failures.get(ip)
+        if not rec or now - rec.get('window_start', 0) > LOGIN_WINDOW_SECONDS:
+            rec = {'count': 0, 'window_start': now, 'until': 0}
+        rec['count'] += 1
+        if rec['count'] >= LOGIN_MAX_FAILURES:
+            rec['until'] = now + LOGIN_LOCK_SECONDS
+            rec['count'] = 0
+            rec['window_start'] = now
+        _login_failures[ip] = rec
+
+
+def _clear_login_failures(ip):
+    with _login_failures_lock:
+        _login_failures.pop(ip, None)
 
 
 def _pam_authenticate(username, password):
@@ -301,32 +426,78 @@ def _pam_authenticate(username, password):
     return False
 
 
+_MUTATING_METHODS = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
+
+
+def _origin_matches_host(origin):
+    """True when an Origin header names the same host (and port) as the Host."""
+    try:
+        parsed = urlparse(origin.strip())
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            return False
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        origin_host = parsed.hostname.lower().rstrip('.')
+        origin_port = parsed.port
+    except (ValueError, AttributeError):
+        return False
+    try:
+        host_header = request.host or ''
+        req = urlparse('//' + host_header)
+        request_host = (req.hostname or '').lower().rstrip('.')
+        request_port = req.port
+    except ValueError:
+        return False
+    if not request_host or origin_host != request_host:
+        return False
+    if request_port is not None and origin_port is not None:
+        return request_port == origin_port
+    if request_port is not None:
+        default_origin = 443 if parsed.scheme == 'https' else 80
+        return request_port == default_origin
+    if origin_port is not None:
+        default_request = 443 if request.scheme == 'https' else 80
+        return origin_port == default_request
+    return True
+
+
+def _is_cross_site_request():
+    """True for browser cross-site metadata on Origin / Sec-Fetch-Site.
+
+    Absence of both headers (curl, bots, Flask test clients) is not treated as
+    cross-site; every modern browser sends Sec-Fetch-Site and/or Origin on
+    mutating cross-site requests, so CSRF is still blocked.
+    """
+    origin = request.headers.get('Origin')
+    if origin is not None:
+        if not origin.strip() or origin.strip().lower() == 'null' or not _origin_matches_host(origin):
+            return True
+    fetch_site = (request.headers.get('Sec-Fetch-Site') or '').strip().lower()
+    if fetch_site and fetch_site != 'same-origin':
+        return True
+    return False
+
+
+def _cross_origin_response():
+    if request.path.startswith('/api/p0/'):
+        return jsonify({'success': False, 'error': 'Cross-origin request rejected',
+                        'code': 'cross_origin', 'details': {}}), 403
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'error': 'Cross-origin request rejected',
+                        'code': 'cross_origin'}), 403
+    return jsonify({'error': 'Cross-origin request rejected'}), 403
+
+
 @app.before_request
 def dashboard_guard():
     # Missing API routes (for example a disabled optional module) answer 404
     # even for anonymous clients instead of turning into 401.
     if request.path.startswith('/api/') and isinstance(request.routing_exception, NotFound):
         return None
-    # CSRF: reject cross-origin browser mutations. Auth is still required below.
-    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
-        origin = request.headers.get('Origin')
-        if origin:
-            try:
-                if urlparse(origin).netloc != request.host:
-                    if request.path.startswith('/api/p0/'):
-                        return jsonify({'success': False, 'error': 'Cross-origin request rejected',
-                                        'code': 'cross_origin', 'details': {}}), 403
-                    if request.path.startswith('/api/'):
-                        return jsonify({'success': False, 'error': 'Cross-origin request rejected',
-                                        'code': 'cross_origin'}), 403
-                    return jsonify({'error': 'Cross-origin request rejected'}), 403
-            except Exception:
-                if request.path.startswith('/api/p0/'):
-                    return jsonify({'success': False, 'error': 'Bad Origin',
-                                    'code': 'cross_origin', 'details': {}}), 403
-                if request.path.startswith('/api/'):
-                    return jsonify({'success': False, 'error': 'Bad Origin', 'code': 'cross_origin'}), 403
-                return jsonify({'error': 'Bad Origin'}), 403
+    # CSRF: reject browser cross-site mutations (including POST /login) by
+    # Origin and/or Sec-Fetch-Site. Auth is still required below.
+    if request.method in _MUTATING_METHODS and _is_cross_site_request():
+        return _cross_origin_response()
 
     if request.endpoint in ('login', 'static', 'brand_logo'):
         return None
@@ -434,20 +605,107 @@ MAP_PREVIEW_STATIC_DIR = os.path.join(_DASHBOARD_DIR, 'static', 'map-previews')
 
 # ================= KUNETSKA EVENTS (KUNETSKA RACE / ROULETTE) =================
 EVENTS_DIR = os.path.join(SERVER_MODS_DIR, 'KunetskaEvents')
+_EVENTS_RUNTIME_FALLBACK_NAME = 'kunetska_events_runtime'
+
+
+def _private_runtime_dir_ok(path):
+    """Directory exists, is not a symlink and is owned/private on POSIX."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        return False
+    if hasattr(os, 'getuid'):
+        if info.st_uid != os.getuid():
+            return False
+        if info.st_mode & 0o077:
+            return False
+    return True
+
+
+def _xdg_runtime_fallback():
+    base = os.environ.get('XDG_RUNTIME_DIR')
+    if not isinstance(base, str) or not base or not os.path.isabs(base):
+        return None
+    base = os.path.normpath(base)
+    try:
+        base_info = os.lstat(base)
+    except OSError:
+        return None
+    if stat.S_ISLNK(base_info.st_mode) or not stat.S_ISDIR(base_info.st_mode):
+        return None
+    if hasattr(os, 'getuid') and base_info.st_uid != os.getuid():
+        return None
+    path = os.path.join(base, _EVENTS_RUNTIME_FALLBACK_NAME)
+    try:
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            os.mkdir(path, 0o700)
+            info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            return None
+        os.chmod(path, 0o700)
+        if not _private_runtime_dir_ok(path):
+            return None
+        return path
+    except OSError:
+        return None
+
+
+def _private_temp_runtime_dir():
+    try:
+        path = tempfile.mkdtemp(prefix='kunetska_events_runtime_')
+    except OSError:
+        return None
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    if not _private_runtime_dir_ok(path):
+        shutil.rmtree(path, ignore_errors=True)
+        return None
+    return path
+
+
 def _events_runtime_dir():
     path = os.path.join(EVENTS_DIR, 'runtime')
     try:
         os.makedirs(path, mode=0o700, exist_ok=True)
-        os.chmod(path, 0o700)
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise OSError('runtime path is not a directory')
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            if hasattr(os, 'getuid'):
+                raise
+        if not _private_runtime_dir_ok(path):
+            raise OSError('runtime directory is not private')
         return path
     except OSError as exc:
-        app.logger.warning('Private KunetskaEvents runtime unavailable; using /tmp: %s', exc)
-        return None
+        app.logger.warning('Private KunetskaEvents runtime unavailable: %s', exc)
+    fallback = _xdg_runtime_fallback()
+    if fallback:
+        app.logger.warning('Using private XDG runtime fallback: %s', fallback)
+        return fallback
+    private = _private_temp_runtime_dir()
+    if private:
+        app.logger.warning('Using private temporary runtime fallback: %s', private)
+        return private
+    app.logger.error('No private KunetskaEvents runtime available; file exchange disabled')
+    return None
 
 
 EVENTS_RUNTIME_DIR = _events_runtime_dir()
+_EVENTS_RUNTIME_UNAVAILABLE_DIR = os.path.join(
+    tempfile.gettempdir(), 'kunetska_unavailable_' + secrets.token_hex(8))
+
+
 def _events_runtime_path(name, legacy):
-    return os.path.join(EVENTS_RUNTIME_DIR, name) if EVENTS_RUNTIME_DIR else '/tmp/kunetska_' + legacy
+    base = EVENTS_RUNTIME_DIR or _EVENTS_RUNTIME_UNAVAILABLE_DIR
+    return os.path.join(base, name)
 
 
 EVENTS_POOL_CFG_PATH = os.path.join(EVENTS_DIR, 'pool_config.json')

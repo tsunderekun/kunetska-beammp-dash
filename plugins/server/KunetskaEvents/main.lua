@@ -7,16 +7,46 @@ local PLUGIN_DIR = "Resources/Server/KunetskaEvents"
 local RUNTIME_DIR = PLUGIN_DIR .. "/runtime"
 local okLfs, lfsLib = pcall(require, "lfs")
 if not okLfs or type(lfsLib) ~= "table" then lfsLib = nil end
-local quotedRuntime = "'" .. RUNTIME_DIR:gsub("'", "'\\''") .. "'"
-if lfsLib then pcall(lfsLib.mkdir, RUNTIME_DIR) end
-local result = os.execute((lfsLib and "chmod 700 " or "mkdir -p " .. quotedRuntime .. " && chmod 700 ") .. quotedRuntime)
-local runtimeReady = result == true or result == 0
-if lfsLib and lfsLib.attributes then
-    local attrs = lfsLib.attributes(RUNTIME_DIR)
-    runtimeReady = runtimeReady and attrs and attrs.mode == "directory"
+local runtimeDir, runtimeReady, runtimeFallback = nil, false, false
+local function preparePrivateRuntimeDir(dir)
+    -- Private runtime directory: owned by us, not a symlink, mode 0700.
+    if type(dir) ~= "string" or dir == "" or dir:find("%.%.") then return false end
+    local quoted = "'" .. dir:gsub("'", "'\\''") .. "'"
+    if lfsLib then pcall(lfsLib.mkdir, dir) end
+    local setup = lfsLib and ("test ! -L " .. quoted .. " && chmod 700 ")
+        or ("test ! -L " .. quoted .. " && mkdir -p " .. quoted .. " && chmod 700 ")
+    local result = os.execute(setup .. quoted ..
+        " && test -d " .. quoted .. " && test ! -L " .. quoted ..
+        " && test \"$(stat -c %u " .. quoted .. ")\" = \"$(id -u)\"")
+    local ready = result == true or result == 0
+    if lfsLib and lfsLib.attributes then
+        local attrs = lfsLib.attributes(dir)
+        ready = ready and attrs and attrs.mode == "directory"
+    end
+    return ready
 end
-if not runtimeReady then
-    print("[KunetskaEvents] WARNING: private runtime unavailable; using /tmp")
+local function xdgRuntimeFallbackDir()
+    local base = os.getenv and os.getenv("XDG_RUNTIME_DIR") or nil
+    if type(base) ~= "string" or base == "" or base:sub(1, 1) ~= "/" then return nil end
+    while #base > 1 and base:sub(-1) == "/" do base = base:sub(1, -2) end
+    if base == "" or base == "/" or base:find("%.%.") then return nil end
+    local quoted = "'" .. base:gsub("'", "'\\''") .. "'"
+    local check = os.execute("test -d " .. quoted .. " && test ! -L " .. quoted ..
+        " && test \"$(stat -c %u " .. quoted .. ")\" = \"$(id -u)\"")
+    if not (check == true or check == 0) then return nil end
+    return base .. "/kunetska_events_runtime"
+end
+if preparePrivateRuntimeDir(RUNTIME_DIR) then
+    runtimeDir, runtimeReady = RUNTIME_DIR, true
+else
+    print("[KunetskaEvents] WARNING: private runtime unavailable; trying XDG_RUNTIME_DIR")
+    local fallbackDir = xdgRuntimeFallbackDir()
+    if fallbackDir and preparePrivateRuntimeDir(fallbackDir) then
+        runtimeDir, runtimeReady, runtimeFallback = fallbackDir, true, true
+        print("[KunetskaEvents] WARNING: using private XDG_RUNTIME_DIR runtime")
+    else
+        print("[KunetskaEvents] ERROR: private runtime unavailable; file fallback disabled")
+    end
 end
 local KE = {
     files = {}, const = {}, rt = {},
@@ -24,45 +54,11 @@ local KE = {
     io = {}, standings = {},
 }
 local function runtimePath(name, old)
-    return runtimeReady and (RUNTIME_DIR .. "/" .. name) or ("/tmp/kunetska_" .. old)
+    if runtimeReady then return runtimeDir .. "/" .. name end
+    -- No safe private runtime: keep paths inside the (unavailable) plugin
+    -- runtime so reads/writes fail instead of touching a shared temp file.
+    return RUNTIME_DIR .. "/.unavailable/" .. name
 end
-local function migrateRuntime(name, old)
-    if not runtimeReady then return end
-    local target, source = RUNTIME_DIR .. "/" .. name, "/tmp/kunetska_" .. old
-    local existing = io.open(target, "rb")
-    if existing then existing:close(); return end
-    if os.rename(source, target) then return end
-    local input = io.open(source, "rb")
-    if not input then return end
-    local temporary = target .. ".migrating"
-    local output = io.open(temporary, "wb")
-    if not output then input:close(); return end
-    local ok = true
-    while true do
-        local chunk = input:read(65536)
-        if not chunk then break end
-        if not output:write(chunk) then ok = false; break end
-    end
-    input:close()
-    if not output:close() then ok = false end
-    if ok and name == "events.ndjson" then
-        local marker = io.open(target .. ".migrated", "w")
-        if marker then marker:close() else ok = false end
-    end
-    if ok and os.rename(temporary, target) then
-        os.remove(source)
-    else
-        os.remove(temporary)
-        if name == "events.ndjson" then os.remove(target .. ".migrated") end
-        print("[KunetskaEvents] WARNING: could not migrate " .. source)
-    end
-end
-for _, pair in ipairs({
-    {"state.json", "events_state.json"}, {"players.json", "players.json"},
-    {"telemetry_stats.json", "telemetry_stats.json"},
-    {"night.txt", "night.txt"}, {"evening.txt", "evening.txt"},
-    {"events.ndjson", "events.ndjson"}, {"events.ndjson.1", "events.ndjson.1"},
-}) do migrateRuntime(pair[1], pair[2]) end
 KE.files.MODULE_FLAGS_FILE = PLUGIN_DIR .. "/modules.runtime"
 KE.files.POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
 KE.files.SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
@@ -1177,8 +1173,14 @@ local function writePlayersJson()
     local rows = {}
     for pid, name in pairs(players) do
         local ids = MP.GetPlayerIdentifiers(tonumber(pid)) or {}
-        rows[#rows + 1] = string.format('{"id":%d,"name":"%s","beammp":"%s","ip":"%s"}',
-            tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp), jsonEscape(ids.ip))
+        if runtimeFallback then
+            -- Fallback runtime: never persist client IP addresses.
+            rows[#rows + 1] = string.format('{"id":%d,"name":"%s","beammp":"%s"}',
+                tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp))
+        else
+            rows[#rows + 1] = string.format('{"id":%d,"name":"%s","beammp":"%s","ip":"%s"}',
+                tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp), jsonEscape(ids.ip))
+        end
     end
     table.sort(rows)
     local tmp = KE.io.tmpPathFor(KE.files.PLAYERS_FILE)

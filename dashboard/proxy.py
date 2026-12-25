@@ -102,7 +102,14 @@ class _SocksHTTPConnection(http.client.HTTPConnection):
             raise
 
 
-def request(url, method='GET', data=None, headers=None, timeout=10, proxy=''):
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Return redirect responses as-is instead of following them."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def request(url, method='GET', data=None, headers=None, timeout=10, proxy='', follow_redirects=True):
     settings = parse_proxy(proxy)
     try:
         target = urllib.parse.urlsplit(url)
@@ -120,6 +127,8 @@ def request(url, method='GET', data=None, headers=None, timeout=10, proxy=''):
                 conn.close()
         handler = urllib.request.ProxyHandler({'http': proxy, 'https': proxy} if settings else {})
         handlers = [handler]
+        if not follow_redirects:
+            handlers.append(_NoRedirectHandler())
         if settings and settings['username'] is not None:
             manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
             manager.add_password(None, '%s://%s:%d' % (settings['scheme'], settings['host'], settings['port']),

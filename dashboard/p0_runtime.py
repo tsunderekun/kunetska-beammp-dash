@@ -1,5 +1,6 @@
 """Shared runtime context for the P0 domain modules."""
 import os
+from urllib.parse import urlparse
 
 from flask import jsonify, request, session
 
@@ -13,6 +14,30 @@ except ImportError:
     import p0_history as history
     import p0_backups as backups
     import p0_modules as modules
+
+
+def _cross_site_request():
+    """True when the browser marks the request as cross-site.
+
+    GET endpoints in P0 run the idempotent event ingest as a side effect; a
+    cross-site top-level navigation must not advance the journal/notify
+    cursors, so the ingest is skipped for cross-site metadata and the panel
+    falls back to the already-ingested data (the background watcher keeps
+    pumping every 5 s).
+    """
+    origin = request.headers.get('Origin')
+    if origin:
+        try:
+            parsed = urlparse(origin.strip())
+            if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+                    or (parsed.hostname or '').lower() != (urlparse('//' + (request.host or '')).hostname or '').lower()):
+                return True
+        except (ValueError, AttributeError):
+            return True
+    fetch_site = (request.headers.get('Sec-Fetch-Site') or '').strip().lower()
+    if fetch_site and fetch_site != 'same-origin':
+        return True
+    return False
 
 
 class P0Runtime:
@@ -128,7 +153,7 @@ class P0Runtime:
             if requires_history and not history_enabled:
                 return jsonify({'success': False, 'error': 'History module is disabled',
                                 'code': 'module_disabled'}), 409
-            if do_ingest and history_enabled:
+            if do_ingest and history_enabled and not _cross_site_request():
                 self.ingest()
             try:
                 return fn(*args, **kwargs)

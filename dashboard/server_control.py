@@ -1002,16 +1002,14 @@ def api_server_restart_cancel():
 
 @app.route('/api/maps')
 def api_maps():
+    # GET must stay read-only: map_options.txt is published at startup, on
+    # map change (POST /api/maps/set or the in-game vote watcher).
     config = parse_toml_simple(_dep.CONFIG_PATH)
     try:
         mod_maps = _dep.scan_mod_maps()
     except Exception:
         _dep.app.logger.warning('mod map scan failed', exc_info=True)
         mod_maps = []
-    try:
-        _dep.write_map_options(config.get('Map', ''), mod_maps)
-    except Exception:
-        _dep.app.logger.warning('map options refresh failed', exc_info=True)
     return jsonify({
         'current_map': config.get('Map', ''),
         'stock_maps': [_dep._stock_map_item(item) for item in STOCK_MAPS],

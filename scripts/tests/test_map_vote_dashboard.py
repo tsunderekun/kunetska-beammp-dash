@@ -236,13 +236,20 @@ class MapVoteDashboardTests(unittest.TestCase):
 
     # -------------------- /api/maps and /api/maps/set -------------------- #
 
-    def test_api_maps_refreshes_map_options(self):
+    def test_api_maps_get_is_read_only(self):
+        # GET must not write map_options.txt (CSRF/GET side effects).
         self.assertFalse(os.path.exists(self.options_path))
         response = self.client.get('/api/maps')
         self.assertEqual(200, response.status_code)
         body = response.get_json()
         self.assertEqual('/levels/east_coast_usa/info.json', body['current_map'])
-        self.assertEqual('CURRENT|/levels/east_coast_usa/info.json|East Coast, USA',
+        self.assertFalse(os.path.exists(self.options_path))
+        # The map change POST still publishes map_options.txt.
+        with mock.patch.object(dashboard, 'set_toml_key', return_value=True):
+            response = self.client.post(
+                '/api/maps/set', json={'map': '/levels/mod_a/info.json'})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual('CURRENT|/levels/mod_a/info.json|Mod A Bad Name',
                          self.options_lines()[0])
 
     def test_api_maps_set_updates_current_and_keeps_response_shape(self):

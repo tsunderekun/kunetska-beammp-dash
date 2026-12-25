@@ -16,6 +16,10 @@ class NotifyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        # Tests use reserved .test hostnames; never resolve them for real.
+        self._dns = patch.object(notify, '_resolve_host_ips', return_value=['93.184.216.34'])
+        self._dns.start()
+        self.addCleanup(self._dns.stop)
         self.notifier = notify.Notifier(os.path.join(self.temp.name, 'notify.json'), start=False)
 
     def test_generic_signature(self):
@@ -663,7 +667,8 @@ class NotifyApiTests(unittest.TestCase):
                     self.assertEqual(response.json['settings']['language'], 'ru')
                     self.assertEqual(response.json['settings']['targets']['telegram']['parse_mode'], 'MarkdownV2')
                     self.assertIn('queue_size', response.json['status'])
-                    with patch.object(notify.proxy, 'request', return_value=(200, {}, b'{}')):
+                    with patch.object(notify, '_resolve_host_ips', return_value=['93.184.216.34']), \
+                            patch.object(notify.proxy, 'request', return_value=(200, {}, b'{}')):
                         response = client.post('/api/notify/test')
                     self.assertTrue(response.json['success'])
                     self.assertIsInstance(response.json['status'], dict)

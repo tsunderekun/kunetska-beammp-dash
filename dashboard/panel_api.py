@@ -401,7 +401,7 @@ def login():
                 session['user'] = username
                 session['auth_type'] = 'local' if local is not None else 'pam'
                 session.permanent = True
-                _dep._login_failures.pop(ip, None)
+                _dep._clear_login_failures(ip)
                 return redirect(_dep._safe_next(request.args.get('next') or request.form.get('next')))
             _dep._record_login_failure(ip)
             error = 'Неверный логин или пароль.'

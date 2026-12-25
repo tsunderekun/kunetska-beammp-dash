@@ -3,6 +3,7 @@ import copy
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import logging
 import math
@@ -10,6 +11,7 @@ import os
 import queue
 import re
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -87,6 +89,111 @@ def _known_fields(template, values):
             for key, value in values.items() if key in template}
 
 
+class UnsafeTargetError(ValueError):
+    """Outbound notification target is blocked (SSRF protection)."""
+
+
+_BLOCKED_HOSTNAMES = frozenset({
+    'localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback',
+})
+
+
+def _address_is_public(address):
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        elif address.sixtofour is not None:
+            address = address.sixtofour
+        elif address.teredo is not None:
+            return False
+    if not isinstance(address, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+        return False
+    return bool(address.is_global and not (
+        address.is_private or address.is_loopback or address.is_link_local
+        or address.is_multicast or address.is_unspecified or address.is_reserved))
+
+
+def _validate_target_url(url):
+    """Static target URL validation (no DNS): scheme, hostname, literal IP."""
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        _port = parsed.port
+    except ValueError:
+        raise ValueError('Invalid URL') from None
+    if parsed.scheme not in ('http', 'https') or not hostname:
+        raise ValueError('Invalid URL')
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError('Invalid URL')
+    host = hostname.rstrip('.').lower()
+    if host in _BLOCKED_HOSTNAMES or host.endswith('.localhost'):
+        raise ValueError('URL host is not allowed')
+    try:
+        literal = ipaddress.ip_address(host.split('%', 1)[0])
+    except ValueError:
+        literal = None
+    if literal is not None and not _address_is_public(literal):
+        raise ValueError('URL host is not allowed')
+
+
+def _resolve_host_ips(hostname, port):
+    """Resolve a hostname to all IP strings (mockable in tests)."""
+    infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    result = []
+    for info in infos:
+        sockaddr = info[4] if len(info) > 4 else None
+        if not sockaddr:
+            continue
+        value = str(sockaddr[0]).split('%', 1)[0]
+        if value and value not in result:
+            result.append(value)
+    if not result:
+        raise socket.gaierror('No addresses for target host')
+    return result
+
+
+def _assert_public_url(url):
+    """Full SSRF check before sending: resolve hostname to public IPs only."""
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise UnsafeTargetError('Invalid URL') from None
+    if parsed.scheme not in ('http', 'https') or not hostname:
+        raise UnsafeTargetError('Invalid URL')
+    if parsed.username is not None or parsed.password is not None:
+        raise UnsafeTargetError('Invalid URL')
+    host = hostname.rstrip('.').lower()
+    if host in _BLOCKED_HOSTNAMES or host.endswith('.localhost'):
+        raise UnsafeTargetError('Outbound target is not allowed')
+    default_port = 443 if parsed.scheme == 'https' else 80
+    port = port or default_port
+    try:
+        literal = ipaddress.ip_address(host.split('%', 1)[0])
+    except ValueError:
+        literal = None
+    if literal is not None:
+        addresses = [literal]
+    else:
+        try:
+            resolved = _resolve_host_ips(host, port)
+        except Exception:
+            raise UnsafeTargetError('Target host could not be resolved') from None
+        addresses = []
+        for item in resolved:
+            try:
+                addresses.append(ipaddress.ip_address(str(item).split('%', 1)[0]))
+            except ValueError:
+                raise UnsafeTargetError('Target host could not be resolved') from None
+        if not addresses:
+            raise UnsafeTargetError('Target host could not be resolved')
+    for address in addresses:
+        if not _address_is_public(address):
+            raise UnsafeTargetError('Outbound target is not allowed')
+    return True
+
+
 def _validate(settings):
     targets = settings['targets']
     if settings['enabled'] and not any(t['enabled'] for t in targets.values()):
@@ -94,12 +201,17 @@ def _validate(settings):
     for name, fields in (('generic', ('url',)), ('discord', ('url',)), ('telegram', ('bot_token', 'chat_id'))):
         if targets[name]['enabled'] and any(not targets[name][field] for field in fields):
             raise ValueError('Missing required fields for ' + name)
-    for key, value in (('url', targets['generic']['url']), ('url', targets['discord']['url']), ('proxy', settings['proxy'])):
+    for key, value in (('url', targets['generic']['url']), ('url', targets['discord']['url'])):
         if value:
-            parsed = urlsplit(value)
-            schemes = ('http', 'https', 'socks5', 'socks5h') if key == 'proxy' else ('http', 'https')
-            if parsed.scheme not in schemes or not parsed.hostname:
-                raise ValueError('Invalid URL')
+            _validate_target_url(value)
+    proxy_value = settings['proxy']
+    if proxy_value:
+        try:
+            parsed = urlsplit(proxy_value)
+        except ValueError:
+            raise ValueError('Invalid URL') from None
+        if parsed.scheme not in ('http', 'https', 'socks5', 'socks5h') or not parsed.hostname:
+            raise ValueError('Invalid URL')
     if settings['language'] not in LANGUAGES:
         raise ValueError('Invalid language')
     if targets['telegram']['parse_mode'] not in ('HTML', 'MarkdownV2', ''):
@@ -1076,6 +1188,12 @@ class Notifier:
 
     def _send(self, request, settings):
         url, headers, body = request['url'], request['headers'], request['body']
+        try:
+            _assert_public_url(url)
+        except UnsafeTargetError:
+            # Terminal status (403) so the delivery loop does not retry a
+            # blocked target; no request is attempted.
+            return False, 403, 'Outbound target blocked', None
         plain_body = request.get('plain_body')
         retried_plain = False
         while True:
@@ -1085,8 +1203,10 @@ class Notifier:
                     if delay > 0:
                         time.sleep(delay)
                     try:
-                        status, response_headers, response = proxy.request(url, method='POST', data=body, headers=headers,
-                                                                           timeout=settings['timeout'], proxy=settings['proxy'])
+                        status, response_headers, response = proxy.request(
+                            url, method='POST', data=body, headers=headers,
+                            timeout=settings['timeout'], proxy=settings['proxy'],
+                            follow_redirects=False)
                     finally:
                         self.last_send = time.monotonic()
             except Exception:
