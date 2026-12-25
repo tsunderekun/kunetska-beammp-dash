@@ -1386,6 +1386,7 @@
   "Участник снят с дистанции": "Participante retirado da corrida",
   "Не удалось загрузить пул машин: {value}": "Não foi possível carregar o pool de veículos: {value}",
   "Не удалось загрузить трассы: {value}": "Não foi possível carregar as pistas: {value}",
+  "Не удалось загрузить трассы": "Não foi possível carregar as pistas",
   "Не удалось изменить трассу: {value}": "Não foi possível alterar a pista: {value}",
   "Не удалось удалить трассу: {value}": "Não foi possível excluir a pista: {value}",
   "Не удалось очистить трассы: {value}": "Não foi possível limpar as pistas: {value}",

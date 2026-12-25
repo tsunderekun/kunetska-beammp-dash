@@ -34,7 +34,7 @@
           {% endif %}
         </div>
         <div class="brand-info">
-          <h1 id="header-server-name">Kunetska BeamMP</h1>
+          <div id="header-server-name" class="brand-name">Kunetska BeamMP</div>
           <div class="brand-sub">
             <span id="sidebar-server-addr">localhost:30814</span>
           </div>
@@ -175,6 +175,7 @@
 
       <!-- ================= TAB: STATUS (MAIN / DEFAULT) ================= -->
       <section id="pane-status" class="tab-pane active" role="tabpanel" aria-labelledby="nav-tab-status" aria-hidden="false">
+        <h1 class="page-title">Статус сервера</h1>
         <div class="status-rail" id="status-rail" data-state="offline">
           <div class="status-hero">
             <h2 class="status-hero-state" id="status-state-text">Остановлен</h2>
@@ -285,7 +286,7 @@
       <section id="pane-modules" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-modules" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Модули KunetskaEvents</span>
+            <h1 class="page-title">Модули KunetskaEvents</h1>
             <div class="p0-toolbar">
               <span class="p0-total" id="p0-modules-revision">Реестр не загружен</span>
               <button type="button" class="btn btn-sm btn-icon" id="p0-modules-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
@@ -366,7 +367,7 @@
       <section id="pane-time" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-time" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Время суток</span>
+            <h1 class="page-title">Время суток</h1>
           </div>
           <p class="panel-sub" style="margin-bottom: 16px;">Время суток через KunetskaEvents: установка, заморозка и длина суток.</p>
           <p id="time-unavailable" class="p0-note is-warn" hidden>Время недоступно: нет актуальных данных от KunetskaEvents.</p>
@@ -477,7 +478,7 @@
       <section id="pane-maps" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-maps" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Выбор активной карты сервера</span>
+            <h1 class="page-title">Выбор активной карты сервера</h1>
           </div>
 
           <div class="hero-stats-grid" style="grid-template-columns: 1fr; margin-bottom: 16px;">
@@ -530,7 +531,7 @@
       <section id="pane-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-mods" aria-hidden="true">
         <div class="card">
           <div class="card-title">
-            <span>Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></span>
+            <h1 class="page-title">Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></h1>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;" data-admin-only>
               <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
               <button class="btn btn-sm btn-icon" onclick="document.getElementById('modSingleFileInput').click()" aria-label="Загрузить .zip" title="Загрузить .zip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button>
@@ -719,7 +720,7 @@
           <div class="logs-head">
             <div>
               <div class="logs-title-row">
-                <h2 class="panel-title">Консоль сервера</h2>
+                <h1 class="panel-title page-title">Консоль сервера</h1>
                 <span class="log-live-badge" id="logStateBadge"><span class="log-live-dot"></span><span id="logStateText">LIVE</span></span>
               </div>
               <div class="panel-sub">server.log · <span class="log-updated" id="logUpdatedAt">—</span></div>
@@ -752,7 +753,7 @@
         <div class="p0-readonly-banner" id="ev-readonly-banner" role="status" hidden>Только просмотр: роли viewer недоступны запуск заезда и изменение настроек.</div>
         <div class="card" style="margin-bottom: 16px;">
           <div class="card-title">
-            <span>Заезды</span>
+            <h1 class="page-title">Заезды</h1>
             <span class="ev-subtle">Фаза и результаты обновляются автоматически</span>
           </div>
 
@@ -852,7 +853,7 @@
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Режим трассы</span>
-                <select id="ev-powerup-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-powerup-mode" class="input-field" onchange="saveEventsPool(true)">
                   <option value="arcade">Сферы: аркада (баффы)</option>
                   <option value="hardcore">Сферы: хардкор (дебаффы)</option>
                   <option value="mixed">Сферы: смешанный (баффы + дебаффы)</option>
@@ -861,17 +862,17 @@
                   <option value="off">Выключено</option>
                 </select>
               </label>
-              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div class="ev-hint">
                 Сферы — классические баффы и дебаффы на трассе (в дерби свой набор); Способности машин — 3–5 классовых способностей с кулдауном, активация в HUD или Alt+1…Alt+5; Выключено — без сфер и способностей.
               </div>
               <label class="ev-field">
                 <span class="ev-field-label">Цель атак и порчи</span>
-                <select id="ev-sabotage-target" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-sabotage-target" class="input-field" onchange="saveEventsPool(true)">
                   <option value="random">Случайный соперник</option>
                   <option value="top_self" selected>Лучший соперник (лидер)</option>
                 </select>
               </label>
-              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div class="ev-hint">
                 Куда бьют вражеские способности и сферы «Порча».
               </div>
               </div>
@@ -881,14 +882,14 @@
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Формат заезда</span>
-                <select id="ev-race-format" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRaceFormatChange(this)">
+                <select id="ev-race-format" class="input-field" onchange="onRaceFormatChange(this)">
                   <option value="sprint">Спринт</option><option value="drag">Драг</option><option value="rally">Ралли</option><option value="ring">Кольцо</option><option value="derby">Дерби</option><option value="heat_final">Хит + финал</option>
                 </select>
               </label>
               <div id="ev-race-format-note" class="ev-mini-note">Обычный заезд по текущим правилам.</div>
               <label class="ev-field" for="ev-ring-laps">
                 <span class="ev-field-label">Круги (кольцо)</span>
-                <select id="ev-ring-laps" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-ring-laps" class="input-field" onchange="saveEventsPool(true)">
                   <option value="2">2</option>
                   <option value="3" selected>3</option>
                   <option value="4">4</option>
@@ -904,14 +905,14 @@
                 <input type="checkbox" id="ev-balance" class="custom-check" checked onchange="saveEventsPool(true)">
                 <span>Баланс заезда (накопление бустов + щит лидеру)</span>
               </label>
-              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div class="ev-hint">
                 Бусты копятся зарядами — игрок активирует их кнопкой в игре; лидер периодически получает щит.
               </div>
               <label class="ev-check">
                 <input type="checkbox" id="ev-checkpoints" class="custom-check" onchange="saveEventsPool(true)">
                 <span>Гонка по чекпоинтам (3–16 точек)</span>
               </label>
-              <div id="ev-checkpoints-note" class="ev-subtle" style="display:none; font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;"></div>
+              <div id="ev-checkpoints-note" class="ev-hint ev-hint-hidden"></div>
               </div>
             </details>
             <details class="ev-rule">
@@ -919,7 +920,7 @@
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Лимит ресетов</span>
-                <select id="ev-reset-limit" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-reset-limit" class="input-field" onchange="saveEventsPool(true)">
                   <option value="0">0 — выкл</option>
                   <option value="1">1</option>
                   <option value="2" selected>2</option>
@@ -929,7 +930,7 @@
               </label>
               <label class="ev-field">
                 <span class="ev-field-label">Ремонт (R / Insert)</span>
-                <select id="ev-repair-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onRepairModeChange(this)">
+                <select id="ev-repair-mode" class="input-field" onchange="onRepairModeChange(this)">
                   <option value="disq">Дисквалификация</option>
                   <option value="penalty">Штраф +15с</option>
                   <option value="freeze5">Заморозка за ремонт (5 с)</option>
@@ -947,7 +948,7 @@
               </label>
               <label class="ev-field">
                 <span class="ev-field-label">Задержка авто-DNF</span>
-                <select id="ev-auto-dnf-delay" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-auto-dnf-delay" class="input-field" onchange="saveEventsPool(true)">
                   <option value="0">0 с</option>
                   <option value="5">5 с</option>
                   <option value="10" selected>10 с</option>
@@ -958,7 +959,7 @@
               <div class="ev-mini-note">0 с — DNF сразу; Выкл — только ручной /dnf.</div>
               <label class="ev-field">
                 <span class="ev-field-label">Столкновения</span>
-                <select id="ev-collision-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-collision-mode" class="input-field" onchange="saveEventsPool(true)">
                   <option value="off">Выкл</option>
                   <option value="penalty">Штраф +10с</option>
                   <option value="freeze">Заморозка за столкновение (2.5 с)</option>
@@ -971,27 +972,27 @@
               </label>
               <div class="ev-field ev-field--stack">
                 <span class="ev-field-label">Срезка</span>
-                <div class="ev-inline-row" style="flex-wrap:wrap; gap:6px;">
-                  <label class="ev-field" for="ev-cut-mode" style="margin:0;">
+                <div class="ev-inline-row">
+                  <label class="ev-field" for="ev-cut-mode">
                     <span class="ev-field-label">Режим</span>
-                    <select id="ev-cut-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onFairnessModeChange(); saveEventsPool(true);">
+                    <select id="ev-cut-mode" class="input-field" onchange="onFairnessModeChange(); saveEventsPool(true);">
                       <option value="off">Выкл</option>
                       <option value="penalty" selected>Штраф</option>
                       <option value="disq">Дисквалификация</option>
                     </select>
                   </label>
-                  <label class="ev-field" for="ev-cut-penalty" style="margin:0;">
+                  <label class="ev-field" for="ev-cut-penalty">
                     <span class="ev-field-label">Штраф за чекпоинт</span>
-                    <select id="ev-cut-penalty" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                    <select id="ev-cut-penalty" class="input-field" onchange="saveEventsPool(true)">
                       <option value="5">5 сек</option>
                       <option value="10" selected>10 сек</option>
                       <option value="15">15 сек</option>
                       <option value="20">20 сек</option>
                     </select>
                   </label>
-                  <label class="ev-field" for="ev-cut-limit" style="margin:0;">
+                  <label class="ev-field" for="ev-cut-limit">
                     <span class="ev-field-label">Лимит срезов до DQ</span>
-                    <select id="ev-cut-limit" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                    <select id="ev-cut-limit" class="input-field" onchange="saveEventsPool(true)">
                       <option value="0">0 — без DQ</option>
                       <option value="1">1</option>
                       <option value="2">2</option>
@@ -1004,27 +1005,27 @@
               </div>
               <div class="ev-field ev-field--stack">
                 <span class="ev-field-label">Ctrl-драг (перетягивание)</span>
-                <div class="ev-inline-row" style="flex-wrap:wrap; gap:6px;">
-                  <label class="ev-field" for="ev-drag-mode" style="margin:0;">
+                <div class="ev-inline-row">
+                  <label class="ev-field" for="ev-drag-mode">
                     <span class="ev-field-label">Режим</span>
-                    <select id="ev-drag-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onFairnessModeChange(); saveEventsPool(true);">
+                    <select id="ev-drag-mode" class="input-field" onchange="onFairnessModeChange(); saveEventsPool(true);">
                       <option value="off">Выкл</option>
                       <option value="penalty" selected>Штраф</option>
                       <option value="disq">Дисквалификация</option>
                     </select>
                   </label>
-                  <label class="ev-field" for="ev-drag-penalty" style="margin:0;">
+                  <label class="ev-field" for="ev-drag-penalty">
                     <span class="ev-field-label">Штраф за нарушение</span>
-                    <select id="ev-drag-penalty" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                    <select id="ev-drag-penalty" class="input-field" onchange="saveEventsPool(true)">
                       <option value="10">10 сек</option>
                       <option value="20" selected>20 сек</option>
                       <option value="30">30 сек</option>
                       <option value="45">45 сек</option>
                     </select>
                   </label>
-                  <label class="ev-field" for="ev-drag-limit" style="margin:0;">
+                  <label class="ev-field" for="ev-drag-limit">
                     <span class="ev-field-label">Лимит нарушений Ctrl-драга до DQ</span>
-                    <select id="ev-drag-limit" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                    <select id="ev-drag-limit" class="input-field" onchange="saveEventsPool(true)">
                       <option value="0">0 — без DQ</option>
                       <option value="1">1</option>
                       <option value="2">2</option>
@@ -1042,7 +1043,7 @@
               <div class="ev-rule-body">
               <label class="ev-field">
                 <span class="ev-field-label">Лимит после первого финиша</span>
-                <select id="ev-finish-timeout" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="saveEventsPool(true)">
+                <select id="ev-finish-timeout" class="input-field" onchange="saveEventsPool(true)">
                   <option value="30">30 сек</option>
                   <option value="45" selected>45 сек</option>
                   <option value="60">60 сек</option>
@@ -1050,12 +1051,12 @@
                   <option value="120">120 сек</option>
                 </select>
               </label>
-              <div style="font-size:12px; color:var(--text-muted); line-height:1.4; margin:-4px 0 6px;">
+              <div class="ev-hint">
                 Отсчёт запускается, когда финиширует первый участник. Незавершившие дистанцию игроки получают DQ, и заезд останавливается.
               </div>
               <label class="ev-field">
                 <span class="ev-field-label">Радиус финиша (м)</span>
-                <input type="number" id="ev-finish-radius" value="15" min="5" max="150" class="input-field" style="width:72px; padding:4px 8px;" onchange="saveEventsPool(true)">
+                <input type="number" id="ev-finish-radius" value="15" min="5" max="150" class="input-field ev-input-sm" onchange="saveEventsPool(true)">
               </label>
               </div>
             </details>
@@ -1173,13 +1174,13 @@
         <div class="p0-readonly-banner" id="ev-settings-readonly-banner" role="status" hidden>Только просмотр: роли viewer недоступно изменение настроек заездов.</div>
         <div class="card ev-global-settings-card">
           <div class="card-title">
-            <span>Общие настройки заездов</span>
+            <h1 class="page-title">Общие настройки заездов</h1>
           </div>
           <p class="ev-custom-rules-note ev-global-settings-note">Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.</p>
           <div class="ev-settings-grid ev-global-settings-grid">
             <label class="ev-field" for="ev-countdown-sec">
               <span class="ev-field-label">Отсчёт перед стартом (сек)</span>
-              <input type="number" id="ev-countdown-sec" value="10" min="3" max="30" class="input-field" style="width:68px; padding:4px 8px;" onchange="saveEventsPool(true)">
+              <input type="number" id="ev-countdown-sec" value="10" min="3" max="30" class="input-field ev-input-xs" onchange="saveEventsPool(true)">
             </label>
             <div class="ev-field">
               <label class="ev-check" for="ev-ready-check">
@@ -1191,7 +1192,7 @@
             <div class="ev-mods-language">
               <label class="ev-field" for="ev-language">
                 <span class="ev-field-label">Язык мода (чат и клиентские сообщения KE)</span>
-                <select id="ev-language" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="onEventsLanguageChange()">
+                <select id="ev-language" class="input-field ev-input-auto" onchange="onEventsLanguageChange()">
                   <option value="en">English</option>
                   <option value="ru">Русский</option>
                 </select>
@@ -1200,7 +1201,7 @@
             </div>
             <label class="ev-field" for="ev-car-pick-mode">
               <span class="ev-field-label">Выбор машины</span>
-              <select id="ev-car-pick-mode" class="input-field" style="padding:4px 8px; font-size:12px; width:auto;" onchange="saveEventsPool(true)">
+              <select id="ev-car-pick-mode" class="input-field ev-input-auto" onchange="saveEventsPool(true)">
                 <option value="random">Случайно из пула</option>
                 <option value="player">Выбор игроком</option>
                 <option value="vote">Голосование</option>
@@ -1216,7 +1217,7 @@
           </div>
           <label class="ev-field" for="ev-winter-tires-mode">
             <span class="ev-field-label">Зимние шины</span>
-            <select id="ev-winter-tires-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onWinterModeChange(); saveEventsPool(true);">
+            <select id="ev-winter-tires-mode" class="input-field" onchange="onWinterModeChange(); saveEventsPool(true);">
               <option value="auto">Авто по карте</option>
               <option value="on">Всегда включены (ручной)</option>
               <option value="off">Всегда выключены</option>
@@ -1224,7 +1225,7 @@
           </label>
           <label class="ev-field" id="ev-winter-maps-field" for="ev-winter-maps">
             <span class="ev-field-label">Зимние карты (пути Map)</span>
-            <textarea id="ev-winter-maps" class="input-field" rows="2" placeholder="/levels/snowy_mountain/info.json" style="padding:4px 8px; font-size:12px; width:100%; resize:vertical; box-sizing:border-box;" onchange="saveEventsPool(true)"></textarea>
+            <textarea id="ev-winter-maps" class="input-field ev-textarea" rows="2" placeholder="/levels/snowy_mountain/info.json" onchange="saveEventsPool(true)"></textarea>
           </label>
           <div id="ev-winter-tires-note" class="ev-mini-note">Работает в режиме «Авто». Сейчас: карта не выбрана — шины выкл.</div>
         </div>
@@ -1245,14 +1246,14 @@
           <div class="ev-tracks-controls">
             <label class="ev-field" for="ev-tracks-mode">
               <span class="ev-field-label">Режим трасс</span>
-              <select id="ev-tracks-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
+              <select id="ev-tracks-mode" class="input-field" onchange="onTrackSettingsChange()">
                 <option value="library">Из библиотеки</option>
                 <option value="generate">Рандомные</option>
               </select>
             </label>
             <label class="ev-field" for="ev-tracks-max">
               <span class="ev-field-label">Лимит трасс</span>
-              <select id="ev-tracks-max" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onTrackSettingsChange()">
+              <select id="ev-tracks-max" class="input-field" onchange="onTrackSettingsChange()">
                 <option value="10">10</option>
                 <option value="25" selected>25</option>
                 <option value="50">50</option>
@@ -1282,7 +1283,7 @@
       <!-- ================= TAB: CALENDAR ================= -->
       <section id="pane-calendar" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-calendar" aria-hidden="true">
         <div class="card p0-calendar-hero">
-          <div class="card-title"><span>Календарь событий</span></div>
+          <div class="card-title"><h1 class="page-title">Календарь событий</h1></div>
           <p class="p0-calendar-hero-text">Планируйте заезды по сценариям, свободную езду и свои события. Анонс уйдёт в чат сервера заранее.</p>
           <div class="p0-readonly-banner" id="p0-calendar-readonly" role="status" hidden>Только просмотр: роли viewer недоступно создание и изменение событий.</div>
         </div>
@@ -1368,7 +1369,7 @@
       <section id="pane-telemetry" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-telemetry" aria-hidden="true">
         <div class="card p0-telemetry-card">
           <div class="card-title">
-            <span>Статистика вечера и номинации (в игре: /stats)</span>
+            <h1 class="page-title">Статистика вечера и номинации (в игре: /stats)</h1>
             <button id="tel-reset" class="btn btn-sm btn-danger-ghost btn-icon" onclick="resetTelemetryStats(this)" disabled aria-label="Сбросить статистику" title="Сбросить статистику"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
           </div>
           <p id="tel-updated" class="p0-note" role="status">Нет данных</p>
@@ -1396,7 +1397,7 @@
       <section id="pane-config" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-config" aria-hidden="true" data-admin-only>
         <div class="card">
           <div class="card-title">
-            <span>Редактор ServerConfig.toml</span>
+            <h1 class="page-title">Редактор ServerConfig.toml</h1>
             <div class="config-actions"><button type="button" class="btn btn-icon" onclick="toggleConfigSecret()" id="configSecretToggle" disabled aria-label="Показать AuthKey" title="Показать AuthKey"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезапустить (отсчёт 30 с)</button></div>
           </div>
           <div id="configDirty" class="p0-note" aria-live="polite">Загрузка конфигурации…</div>
@@ -1410,6 +1411,7 @@
 
       <!-- ================= TAB: HISTORY / SEASONS / INCIDENTS ================= -->
       <section id="pane-history" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-history" aria-hidden="true">
+        <h1 class="page-title">История и сезоны</h1>
         <nav class="p0-section-nav" aria-label="Разделы истории">
           <button type="button" class="p0-jump-link" data-p0-jump="p0-analytics" aria-controls="p0-analytics">Аналитика</button>
           <button type="button" class="p0-jump-link" data-p0-jump="p0-history-season" aria-controls="p0-history-season">Таблица очков</button>
@@ -1645,7 +1647,7 @@
 
       <!-- ================= TAB: SYSTEM / MODS / BACKUPS / RBAC ================= -->
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
-        <div class="p0-system-heading"><h2>Система и доступ</h2><button type="button" class="btn btn-sm btn-icon" id="p0-system-refresh" aria-label="Обновить всё" title="Обновить всё"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></div>
+        <div class="p0-system-heading"><h1 class="page-title">Система и доступ</h1><button type="button" class="btn btn-sm btn-icon" id="p0-system-refresh" aria-label="Обновить всё" title="Обновить всё"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></div>
         <nav class="p0-section-nav" aria-label="Разделы системы">
           <button type="button" class="p0-jump-link" data-p0-jump="p0-interface-card" aria-controls="p0-interface-card">Интерфейс</button>
           <button type="button" class="p0-jump-link" data-p0-jump="p0-group-state" aria-controls="p0-group-state">Состояние</button>
@@ -1888,7 +1890,7 @@
             <span>Сбои сервера</span>
             <div class="p0-toolbar">
               <span class="status-badge" id="p0-crash-health" data-health="unknown">Проверка…</span>
-              <button type="button" class="btn btn-sm btn-icon" id="p0-crash-scan" data-p0-min-role="operator" aria-label="Сканировать" title="Сканировать"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></button>
+              <button type="button" class="btn btn-sm" id="p0-crash-scan" data-p0-min-role="operator">Сканировать</button>
             </div>
           </div>
           <div class="p0-hint">Сигнатуры из Server.log и изменения состояния процесса за последние 10 минут. Снимки только читают исходные файлы; сервер автоматически не перезапускается.</div>

@@ -52,7 +52,6 @@ ICON_BUTTONS_BY_ID = {
     'p0-notify-test': 'Проверить',
     'p0-mods-refresh': 'Пересчитать',
     'p0-integrity-baseline': 'Обновить baseline',
-    'p0-crash-scan': 'Сканировать',
     'p0-profile-close': 'Закрыть профиль',
     'chatNewBtn': 'Новые сообщения',
     'logSearchReset': 'Сбросить поиск',
@@ -143,6 +142,7 @@ class StaticIconButtonTests(unittest.TestCase):
                 ('p0-confirm-ok', 'Подтвердить'),
                 ('restartCountdownCancel', 'Отменить'),
                 ('p0-brand-logo-upload', 'Загрузить'),
+                ('p0-crash-scan', 'Сканировать'),
                 ('p0-brand-logo-reset', 'Сбросить')):
             with self.subTest(id=button_id):
                 button = self._by_id(button_id)

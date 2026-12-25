@@ -1080,10 +1080,21 @@
 #p0-incident-table-view > .p0-toolbar { margin-bottom: 12px; }
 #pane-system.active { display: flex; flex-direction: column; }
 #pane-system > * { min-width: 0; }
+.page-title {
+  margin: 0 0 14px;
+  color: var(--rc-text);
+  font-family: var(--font);
+  font-size: var(--rc-fs-22);
+  font-weight: var(--rc-fw-bold);
+  line-height: var(--rc-lh-tight);
+  letter-spacing: -0.2px;
+}
+.card-title .page-title { margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }
+.page-title.panel-title { margin: 0; }
 .p0-system-heading { order: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.p0-system-heading h2, .p0-system-group { margin: 14px 0 10px; }
-.p0-system-heading h2 { margin: 0; font-size: 20px; }
-.p0-system-group { font-size: var(--rc-fs-17); }
+.p0-system-heading h2, .p0-system-heading .page-title, .p0-system-group { margin: 14px 0 10px; }
+.p0-system-heading h2, .p0-system-heading .page-title { margin: 0; font-size: var(--rc-fs-22); }
+.p0-system-group { font-size: var(--rc-fs-13); font-weight: var(--rc-fw-semibold); color: var(--rc-text-muted); letter-spacing: 0; }
 .p0-group-state { order: 1; }
 .p0-system-crash { order: 2; }
 .p0-system-backups { order: 3; }
@@ -1460,8 +1471,6 @@
 /* Bottom-anchor the plot and axis so all three charts line up even when a
    header wraps onto two lines in a narrow column. */
 .p0-metric svg { display: block; width: 100%; height: 48px; margin: auto 0 2px; color: var(--rc-accent); overflow: visible; }
-.p0-metric--ram svg { color: var(--rc-ok); }
-.p0-metric--players svg { color: var(--rc-text-muted); }
 .p0-metric-line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .p0-metric-area { stroke: none; opacity: 0; }
 html[data-theme="material"] .p0-metric svg,
@@ -1890,6 +1899,23 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
 }
 
 /* Race custom rules editor ------------------------------------------------ */
+.ev-field .input-field {
+  font-size: var(--rc-fs-13);
+  padding: 4px 8px;
+  min-height: var(--rc-control-height-sm);
+}
+.ev-field .input-field.ev-input-xs { width: 68px; }
+.ev-field .input-field.ev-input-sm { width: 72px; }
+.ev-field .input-field.ev-input-auto { width: auto; }
+.ev-field .input-field.ev-textarea { width: 100%; resize: vertical; box-sizing: border-box; }
+.ev-hint {
+  margin: -4px 0 6px;
+  color: var(--text-muted);
+  font-size: var(--rc-fs-12);
+  line-height: 1.4;
+}
+.ev-hint-hidden { display: none; }
+.ev-inline-row > .ev-field { margin: 0; }
 .ev-custom-rules { margin-top: 4px; }
 .ev-custom-rules[hidden] { display: none; }
 .ev-custom-rules-head {
@@ -1962,6 +1988,11 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   padding-right: 2px; scrollbar-width: thin;
 }
 .ev-tracks-empty { font-size: 12px; color: var(--text-muted); padding: 8px 0; }
+.ev-tracks-error {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 10px 12px; border: 1px solid var(--rc-danger-border); background: var(--rc-danger-soft);
+  color: var(--rc-text); font-size: var(--rc-fs-13); border-radius: var(--radius-card);
+}
 .ev-tracks-card { border-radius: var(--radius-panel); }
 .ev-track-group { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--card-border); border-radius: var(--radius-card); min-width: 0; }
 .ev-track-group-head {
@@ -2429,6 +2460,7 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   .p0-users .input-field,
   .p0-toolbar .input-field,
   .p0-toolbar .p0-select { min-height: 44px; }
+  .ev-field .input-field { min-height: 44px; }
 
   .p0-inline-form .btn,
   .p0-toolbar .btn,

@@ -174,11 +174,17 @@
       flex-shrink: 0;
     }
 
-    .brand-info h1 {
+    .brand-info .brand-name {
       font-size: 15px;
       font-weight: 700;
       letter-spacing: -0.2px;
       color: var(--text-strong);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    html[data-theme="beamng-legacy"] .sidebar-brand .brand-info .brand-name {
+      color: inherit;
     }
 
     .brand-info .brand-sub {
@@ -437,11 +443,11 @@
 
     .nav-section-title {
       padding: 10px 18px 4px;
-      font-size: 12px;
-      font-weight: 700;
+      font-size: var(--rc-fs-13);
+      font-weight: var(--rc-fw-semibold);
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
+      text-transform: none;
+      letter-spacing: 0;
     }
 
     .nav-item {
@@ -591,15 +597,15 @@
     }
 
     .stat-label {
-      font-size: 12px;
-      font-weight: 600;
+      font-size: var(--rc-fs-13);
+      font-weight: var(--rc-fw-semibold);
       color: var(--text-muted);
       margin-bottom: 6px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      text-transform: none;
+      letter-spacing: 0;
     }
 
     .stat-val {
@@ -1535,7 +1541,7 @@
       padding: 12px 10px;
       cursor: pointer;
       text-align: center;
-      transition: all 0.15s;
+      transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 160ms var(--ease-out);
       width: 100%;
       color: var(--text);
       font-family: var(--font);
@@ -2096,7 +2102,11 @@
         padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
         background: var(--mobile-chrome-bg);
         border-bottom: 1px solid var(--card-border);
+        -webkit-backdrop-filter: blur(6px);
         backdrop-filter: blur(6px);
+      }
+      @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        .mobile-topbar { background: var(--bg); }
       }
       .mobile-menu-btn {
         display: inline-flex;
@@ -2675,7 +2685,8 @@
       .chat-fab,
       .vital-fill,
       .modal-card,
-      .p0-moderation-chevron {
+      .p0-moderation-chevron,
+      .time-preset-card {
         transition: none !important;
         animation: none !important;
       }

@@ -1386,6 +1386,7 @@
   "Участник снят с дистанции": "Uczestnik wycofany z wyścigu",
   "Не удалось загрузить пул машин: {value}": "Nie udało się wczytać puli pojazdów: {value}",
   "Не удалось загрузить трассы: {value}": "Nie udało się wczytać tras: {value}",
+  "Не удалось загрузить трассы": "Nie udało się wczytać tras",
   "Не удалось изменить трассу: {value}": "Nie udało się zmienić trasy: {value}",
   "Не удалось удалить трассу: {value}": "Nie udało się usunąć trasy: {value}",
   "Не удалось очистить трассы: {value}": "Nie udało się wyczyścić tras: {value}",

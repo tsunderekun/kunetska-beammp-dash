@@ -1870,7 +1870,7 @@
         ' aria-label="' + p0Esc(p0T('Применить')) + '" title="' + p0Esc(applyTitle) + '"' +
         (operator ? '' : ' disabled') + '>' + P0_ICON_CHECK +
         '<span class="btn-label">' + p0Esc(p0T('Применить')) + '</span></button>' +
-      '<button type="button" class="btn btn-sm btn-primary" data-p0-action="preset-apply-start" data-id="' + id + '"' +
+      '<button type="button" class="btn btn-sm' + (applied ? ' btn-primary' : '') + '" data-p0-action="preset-apply-start" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Запустить')) + '" title="' + p0Esc(operator ? startTitle : opTitle) + '"' +
         (operator ? '' : ' disabled') + '>' + P0_ICON_PLAY +
         '<span class="btn-label">' + p0Esc(p0T('Запустить')) + '</span></button>' +

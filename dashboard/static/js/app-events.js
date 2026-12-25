@@ -679,6 +679,13 @@
       }
       const box = document.getElementById('ev-tracks-list');
       if (!box) return;
+      if (!eventsTracksLoaded) {
+        box.innerHTML = '<div class="ev-tracks-error" role="alert">' +
+          '<span>' + escapeHtml(evTrackTr('Не удалось загрузить трассы')) + '</span>' +
+          '<button type="button" class="btn btn-sm" onclick="fetchEventsTracks(false)">' +
+          escapeHtml(evTrackTr('Повторить')) + '</button></div>';
+        return;
+      }
       if (!tracks.length) {
         box.innerHTML = '<div class="ev-tracks-empty">' + escapeHtml(evTrackTr('Трасс пока нет — новая трасса появится после первого заезда.')) + '</div>';
         return;

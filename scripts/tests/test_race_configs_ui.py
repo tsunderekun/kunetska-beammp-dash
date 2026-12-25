@@ -120,7 +120,7 @@ class UnifiedRaceConfigTests(unittest.TestCase):
         self.assertNotIn('Встроенный конфиг нельзя удалить', card)
         for marker in (
                 'class="btn btn-sm" data-p0-action="preset-apply"',
-                'class="btn btn-sm btn-primary" data-p0-action="preset-apply-start"',
+                'class="btn btn-sm\' + (applied ? \' btn-primary\' : \'\') + \'" data-p0-action="preset-apply-start"',
                 'class="btn btn-sm" data-p0-action="preset-copy"',
                 'class="btn btn-sm" data-p0-action="preset-overwrite"',
                 'class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete"',
