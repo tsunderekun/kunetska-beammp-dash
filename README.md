@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.8.4-3B82F6)](docs/en/releases/v1.8.4.md)
+[![Version](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, d
 
 The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
 
-The current version is `v1.8.4`: added the third car pick mode `vote` — everyone sees the same random list of cars, votes at the same time with live counters, and a tie goes to a 15-second leader run-off or a random pick; the winner is shared by everyone. What changed and how to update: [docs/en/releases/v1.8.4.md](docs/en/releases/v1.8.4.md).
+The current version is `v1.8.5`: the `vote` car-pick mode plus a stabilization wave (power class and two-row HUD stats, readable picker cards, server event guards and frozen `car_pick_mode`, reliable command queue and journal rotation, dashboard CSP/security hardening, refreshed UI and screenshots). What changed and how to update: [docs/en/releases/v1.8.5.md](docs/en/releases/v1.8.5.md).
 
 English documentation is canonical. The Russian docs are the original source; other languages are community translations.
 
@@ -60,6 +60,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
 | [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
 | [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Release v1.8.5](docs/en/releases/v1.8.5.md) | Vote stabilization, reliability, security and refreshed UI |
 | [Release v1.8.4](docs/en/releases/v1.8.4.md) | Third car pick mode: voting |
 | [Release v1.8.3](docs/en/releases/v1.8.3.md) | Checkpoint route matching fix |
 | [Release v1.8.2](docs/en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
@@ -120,13 +121,15 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 
 ![Notifications form](docs/screenshots/notifications.png)
 
-### HUD car picker
+### HUD car picker and vote
 
 | 3 models → 3 columns | 12 models → 3×3 with scroll |
 | --- | --- |
 | ![3 models](docs/screenshots/car-picker-3.png) | ![12 models](docs/screenshots/car-picker-12-scroll.png) |
 
 ![2 models → 2 columns](docs/screenshots/car-picker-2.png)
+
+![Car vote → live counters](docs/screenshots/car-vote.png)
 
 ## Structure
 

@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Versão](https://img.shields.io/badge/version-v1.8.4-3B82F6)](docs/en/releases/v1.8.4.md)
+[![Versão](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Um painel Flask para servidor BeamMP e os mods `KunetskaEvents` para corridas, d
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais com funções. Não é preciso publicar a porta `8080`.
 
-Versão atual: `v1.8.4` — adicionado o terceiro modo de escolha de carro `vote`: todos veem a mesma lista aleatória de carros, votam ao mesmo tempo com contadores ao vivo, e em caso de empate há um segundo turno de 15 segundos entre os líderes ou uma escolha aleatória; o carro vencedor é o mesmo para todos. Mudanças e atualização: [docs/en/releases/v1.8.4.md](docs/en/releases/v1.8.4.md).
+Versão atual: `v1.8.5` — o modo de escolha de carro `vote` mais uma onda de estabilização (classe de potência e duas linhas de estatísticas no HUD, cartões de escolha legíveis, proteções de eventos do servidor e `car_pick_mode` congelado, fila de comandos e rotação de diário confiáveis, CSP e endurecimento de segurança do painel, interface e capturas atualizadas). Mudanças e atualização: [docs/en/releases/v1.8.5.md](docs/en/releases/v1.8.5.md).
 
 Esta é uma tradução da comunidade. A documentação em inglês é a canônica.
 

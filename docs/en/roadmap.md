@@ -4,7 +4,7 @@
 
 Updated: 2026-12-25.
 
-Release `v1.8.4`: P0, P1 and P2 are closed. P3 is closed. What went into the release (the third car pick mode — voting `vote`: a shared random list, live counters, a run-off on a tie; before that v1.8.3 fixed checkpoint registration on self-overlapping routes) is in [releases/v1.8.4.md](releases/v1.8.4.md) (previous — [releases/v1.8.3.md](releases/v1.8.3.md)).
+Release `v1.8.5`: P0, P1 and P2 are closed. P3 is closed. What went into the release (vote stabilization, command queue and journal reliability, dashboard security, refreshed UI and docs; the live server receives the `vote` mode with it for the first time) is in [releases/v1.8.5.md](releases/v1.8.5.md) (previous — [releases/v1.8.4.md](releases/v1.8.4.md)).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
