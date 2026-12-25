@@ -10030,6 +10030,19 @@ function ke_onLap(playerID, data)
         p.cut_since_cp = false
         p.cut_finish_charged = 0
         p.ring_lap_started_at = now
+        -- Ring lap pickups use lap-prefixed ids ("<lap>:<n>") from lap 2.
+        -- Tell this player which orbs of the new lap were already collected by
+        -- other racers so they are hidden as soon as the client rebuilds them.
+        if state.taken_powerups then
+            local nextLap = nextDone + 1
+            local prefix = tostring(nextLap) .. ":"
+            for id in pairs(state.taken_powerups) do
+                local sid = tostring(id)
+                if sid:sub(1, #prefix) == prefix then
+                    MP.TriggerClientEvent(playerID, "ke_powerup_taken", sid)
+                end
+            end
+        end
         broadcast(string.format(T("%s: круг %d/%d (%s).", "%s: lap %d/%d (%s)."),
             name, nextDone, total, KE.time.formatTime(lapTime)))
         KE.writeStateJson()

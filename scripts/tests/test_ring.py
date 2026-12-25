@@ -85,6 +85,7 @@ class RingServerHarnessTests(unittest.TestCase):
             'ring_intermediate_lap',
             'ring_lap_rejected_after_reset',
             'ring_lap_two',
+            'ring_next_lap_sends_only_next_lap_taken_ids',
         )
 
     def test_ring_finish_results_and_history(self):
@@ -138,6 +139,8 @@ class RingClientHarnessTests(unittest.TestCase):
             'ring_laps_payload_parse',
             'ring_server_lap_event',
             'ring_ordinary_format_not_active',
+            'ring_lap_powerups_refresh_new_layout',
+            'ring_lap_powerups_lap3_and_no_final_refresh',
         ):
             self.assertIn('PASS ' + name, text)
         self.assertEqual(0, failures, text + '\n--- prints ---\n' + prints)

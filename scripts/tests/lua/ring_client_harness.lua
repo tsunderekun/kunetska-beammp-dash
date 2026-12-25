@@ -164,13 +164,13 @@ local function buildSquareMap()
   end
 end
 
-local function prepareRing(laps, fx, fy, fz)
+local function prepareRing(laps, fx, fy, fz, powerupMode)
   local fields = {
     "covet", "base", "1", "Covet",
     string.format("%.2f", fx or 0), string.format("%.2f", fy or 0), string.format("%.2f", fz or 0), "15",
     "0", "race", "1",
     string.format("%.2f", fx or 0), string.format("%.2f", fy or 0), string.format("%.2f", fz or 0), "0", "1",
-    "0", "1", "off", "off", "0", "1", "disq", "10", "1",
+    "0", "1", "off", tostring(powerupMode or "off"), "0", "1", "disq", "10", "1",
   }
   if laps ~= nil then fields[#fields + 1] = tostring(laps) end
   M.ke_race_format("ring")
@@ -408,6 +408,98 @@ M.ke_prepare("covet|base|1|Covet|0|0|0|15|0|race|1|0|0|0|0|1|0|1|off|off|0|1|dis
 report("ring_ordinary_format_not_active", M._ringActive == false,
   tostring(M._ringActive))
 M.ke_stop("")
+
+-- 8. Ring laps get a fresh deterministic sphere layout for this player's own
+-- new lap: new positions/types, all active, lap-prefixed ids from lap 2; no
+-- refresh after the final lap.
+do
+  local function currentPowerups()
+    local fn = M.ke_powerup_taken
+    if type(fn) ~= "function" or not debug or not debug.getupvalue then return nil end
+    for i = 1, 24 do
+      local name, val = debug.getupvalue(fn, i)
+      if not name then break end
+      if type(val) == "function" then
+        for j = 1, 24 do
+          local n2, v2 = debug.getupvalue(val, j)
+          if not n2 then break end
+          if type(v2) == "table" and v2[1] and type(v2[1]) == "table"
+            and v2[1].id ~= nil and v2[1].pos ~= nil and v2[1].type ~= nil then
+            return v2
+          end
+        end
+      end
+    end
+    return nil
+  end
+  local function layoutSignature(list)
+    local parts = {}
+    for i, pu in ipairs(list or {}) do
+      parts[#parts + 1] = string.format("%s:%s:%.2f:%.2f",
+        tostring(pu.id), tostring(pu.type), pu.pos.x, pu.pos.y)
+    end
+    return table.concat(parts, ";")
+  end
+  local function allActive(list)
+    if not list or #list == 0 then return false end
+    for _, pu in ipairs(list) do
+      if pu.active ~= true then return false end
+    end
+    return true
+  end
+
+  buildSquareMap()
+  local puPrepOk, puPrepErr = prepareRing(3, 0, 0, 0, "mixed")
+  local lap1List = currentPowerups()
+  local lap1Ok = puPrepOk and lap1List ~= nil and #lap1List > 0
+    and lap1List[1].id == 1
+  local lap1Sig = layoutSignature(lap1List)
+  if lap1List and lap1List[1] then M.ke_powerup_taken(tostring(lap1List[1].id)) end
+  local markedTaken = lap1List and lap1List[1] and lap1List[1].active == false
+  M.ke_countdown("GO")
+  local driveRoute = M._buildRingRoute(vec(0, 0, 0))
+  driveLoop(driveRoute, 4)
+  local lap2List = currentPowerups()
+  local lap2IdsOk = lap2List ~= nil and #lap2List > 0
+  if lap2IdsOk then
+    for _, pu in ipairs(lap2List) do
+      if tostring(pu.id):sub(1, 2) ~= "2:" then lap2IdsOk = false end
+    end
+  end
+  local lap2Sig = layoutSignature(lap2List)
+  report("ring_lap_powerups_refresh_new_layout",
+    lap1Ok and markedTaken and M._ringLap == 2 and lap2IdsOk
+      and allActive(lap2List) and lap2Sig ~= lap1Sig
+      and lap2Sig ~= "" and lap1Sig ~= "",
+    tostring(puPrepErr) .. string.format(" lap=%s lap1=%d lap2=%d idsOk=%s active=%s changed=%s",
+      tostring(M._ringLap), #(lap1List or {}), #(lap2List or {}),
+      tostring(lap2IdsOk), tostring(allActive(lap2List)), tostring(lap2Sig ~= lap1Sig)))
+  driveLoop(driveRoute, 4)
+  local lap3List = currentPowerups()
+  local lap3IdsOk = lap3List ~= nil and #lap3List > 0
+  if lap3IdsOk then
+    for _, pu in ipairs(lap3List) do
+      if tostring(pu.id):sub(1, 2) ~= "3:" then lap3IdsOk = false end
+    end
+  end
+  local lap3Sig = layoutSignature(lap3List)
+  driveLoop(driveRoute, 4)
+  local finalList = currentPowerups()
+  local finalIdsOk = finalList ~= nil and #finalList > 0
+  if finalIdsOk then
+    for _, pu in ipairs(finalList) do
+      if tostring(pu.id):sub(1, 2) ~= "3:" then finalIdsOk = false end
+    end
+  end
+  report("ring_lap_powerups_lap3_and_no_final_refresh",
+    M._ringLap == 3 and lap3IdsOk and lap3Sig ~= lap2Sig
+      and layoutSignature(finalList) == lap3Sig and finalIdsOk
+      and M._ringActive == false,
+    string.format(" lap=%s lap3=%d ids3=%s finalSame=%s active=%s",
+      tostring(M._ringLap), #(lap3List or {}), tostring(lap3IdsOk),
+      tostring(layoutSignature(finalList) == lap3Sig), tostring(M._ringActive)))
+  M.ke_stop("")
+end
 
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures

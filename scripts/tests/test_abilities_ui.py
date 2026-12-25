@@ -118,8 +118,9 @@ class AbilityLuaStaticTests(unittest.TestCase):
             self.assertIn(marker, self.lua)
 
     def test_track_mode_switches_between_spheres_and_abilities(self):
-        self.assertEqual(2, self.lua.count('generatePowerupsAlongRoute('))
+        self.assertEqual(3, self.lua.count('generatePowerupsAlongRoute('))
         self.assertIn('local function generatePowerupsAlongRoute(', self.lua)
+        self.assertIn('M._ringRefreshPowerups = function(lap)', self.lua)
         self.assertIn('elseif rawPu == "abilities" then M._race.powerupMode = "abilities"', self.lua)
         prep_start = self.lua.index('local function onPrepare(rawData)')
         prep_end = self.lua.index('local function onCountdown(val)', prep_start)
@@ -128,7 +129,7 @@ class AbilityLuaStaticTests(unittest.TestCase):
             'M._race.powerupMode ~= "off" and M._race.powerupMode ~= "abilities"',
             prepare)
         self.assertIn(
-            'generatePowerupsAlongRoute(sp, M._race.finishPos, seed, M._race.powerupMode, route, routeLen, M._race.derbyMode)',
+            'generatePowerupsAlongRoute(sp, M._race.finishPos, seed, M._race.powerupMode, route, routeLen, M._race.derbyMode, ringMode and 1 or nil)',
             prepare)
         self.assertIn('clearPowerups()', prepare)
         update_start = self.lua.index('function M.onUpdate(dt)')

@@ -148,6 +148,7 @@ M._race = {
     currentCpIdx = 1,
     collisionMode = "off", -- off | penalty | disq
     powerupMode = "arcade", -- off | arcade | hardcore | mixed | mystery | abilities
+    powerupSeed = nil, -- ring: per-race base seed for per-lap sphere layouts
     lastPreparedMode = "roll",
     pendingSwap = nil,
     preStartFreeze = false,
@@ -1416,6 +1417,7 @@ end
 
 local function clearPowerups()
     powerups = {}
+    M._race.powerupSeed = nil
     M._rt.shieldTimer = 0
     pickupClaimCooldown = 0
     jokeEffects.cigarette = 0
@@ -2012,9 +2014,11 @@ local function pickPickupType(mode, row, slot, isDerby)
     end
 end
 
-local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen, isDerby)
+local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, routeLen, isDerby, lap)
     powerups = {}
     if not startPos or not fPos then return end
+    local lapNo = tonumber(lap)
+    local idPrefix = (lapNo and lapNo > 1) and (tostring(math.floor(lapNo)) .. ":") or ""
 
     -- All clients use the same race seed, so this shuffle produces the same
     -- sphere order for everyone in the race, but a different order next race.
@@ -2048,8 +2052,16 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
         rows = math.min(rows, math.max(1, math.floor((to - from) / 160)))
         buildPickupDecks(seed)
         local nextId = 1
+        local cell = (to - from) / rows
         for row = 1, rows do
-            local d = from + (to - from) * ((row - 0.5) / rows)
+            local d = from + cell * (row - 0.5)
+            if lapNo then
+                -- Ring laps: shift each row deterministically within its own
+                -- cell so every lap has new positions while all clients on the
+                -- same lap build the identical layout.
+                d = d + (math.random() - 0.5) * cell * 0.6
+                if d < from then d = from elseif d > to then d = to end
+            end
             local p = pointAtDistance(route, d)
             if p then
                 local a = pointAtDistance(route, math.max(0, d - 12)) or p
@@ -2063,7 +2075,9 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
                     local offset = (slot - 2) * halfWidth * 0.72
                     local t = pickPickupType(mode, row, slot, isDerby)
                     local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
-                    local pu = { id = nextId, type = t, pos = pos, active = true }
+                    local puId = nextId
+                    if idPrefix ~= "" then puId = idPrefix .. tostring(nextId) end
+                    local pu = { id = puId, type = t, pos = pos, active = true }
                     if t == "mystery" then pu.color = M._mysteryColor() end
                     powerups[#powerups + 1] = pu
                     nextId = nextId + 1
@@ -2125,12 +2139,32 @@ local function generatePowerupsAlongRoute(startPos, fPos, seed, mode, route, rou
             local offset = (slot - 2) * halfWidth * 0.72
             local pos = vec3(p.x + right.x * offset, p.y + right.y * offset, p.z + 1.0)
             local t = pickPickupType(mode, row, slot, isDerby)
-            local pu = { id = nextId, type = t, pos = pos, active = true }
+            local puId = nextId
+            if idPrefix ~= "" then puId = idPrefix .. tostring(nextId) end
+            local pu = { id = puId, type = t, pos = pos, active = true }
             if t == "mystery" then pu.color = M._mysteryColor() end
             powerups[#powerups + 1] = pu
             nextId = nextId + 1
         end
     end
+end
+
+-- Ring: every new lap gets a fresh deterministic sphere layout for this
+-- player. The race base seed plus the lap number gives the same positions and
+-- effects to every client currently on that lap; ids are namespaced as
+-- "<lap>:<n>" from lap 2 so the server treats each lap's pickups separately.
+M._ringRefreshPowerups = function(lap)
+    local mode = M._race and M._race.powerupMode
+    if mode == "off" or mode == "abilities" then return false end
+    local route = M._racePath and M._racePath.route
+    local routeLen = M._racePath and M._racePath.len or 0
+    local baseSeed = M._race and tonumber(M._race.powerupSeed)
+    if not route or #route < 2 or routeLen <= 0 or not baseSeed then return false end
+    local lapNo = math.max(1, math.floor(tonumber(lap) or 1))
+    local lapSeed = baseSeed + (lapNo - 1) * 7919
+    generatePowerupsAlongRoute(M._racePath.startPos, M._race.finishPos, lapSeed,
+        mode, route, routeLen, M._race.derbyMode == true, lapNo)
+    return true
 end
 
 local function notifyDebuff(title, desc, noReport)
@@ -8846,8 +8880,10 @@ local function onPrepare(rawData)
         -- "abilities" gives class abilities in the HUD with no spheres, and
         -- "off" disables both.
         if M._race.powerupMode ~= "off" and M._race.powerupMode ~= "abilities" then
-            generatePowerupsAlongRoute(sp, M._race.finishPos, seed, M._race.powerupMode, route, routeLen, M._race.derbyMode)
+            M._race.powerupSeed = ringMode and seed or nil
+            generatePowerupsAlongRoute(sp, M._race.finishPos, seed, M._race.powerupMode, route, routeLen, M._race.derbyMode, ringMode and 1 or nil)
         else
+            M._race.powerupSeed = nil
             clearPowerups()
         end
         M._audio.playEventSound("prepare")
@@ -9918,9 +9954,6 @@ function M.onUpdate(dt)
             M._ringCooldown = 3
             local ringPayload = tostring(lapNow) .. "|" .. tostring(lapsTotal)
             if lapNow < lapsTotal then
-                if TriggerServerEvent then
-                    TriggerServerEvent("ke_lap", ringPayload)
-                end
                 M._ringLap = lapNow + 1
                 M._ringLapStart = lapClock
                 M._emitRingHud(M._ringHudPayload(lapNow + 1, lapsTotal, 0, lapTime, bestLap, false, true))
@@ -9933,6 +9966,12 @@ function M.onUpdate(dt)
                 M._routeIdx = 2
                 M._racePath.lastAt = 0
                 M._racePath.lastPos = vec3(pos.x, pos.y, pos.z)
+                -- Fresh sphere layout for the new lap before telling the
+                -- server, so its taken-id reply arrives after the layout exists.
+                if M._ringRefreshPowerups then M._ringRefreshPowerups(M._ringLap) end
+                if TriggerServerEvent then
+                    TriggerServerEvent("ke_lap", ringPayload)
+                end
                 M._updateActiveGpsTarget()
                 M._audio.playEventSound("powerup")
                 M._showToast(L("КРУГ " .. tostring(lapNow) .. "/" .. tostring(lapsTotal),

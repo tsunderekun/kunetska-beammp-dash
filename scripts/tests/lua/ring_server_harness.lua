@@ -156,7 +156,7 @@ local function run_ticks(count)
   end
 end
 
-local function write_settings(format, ringLaps)
+local function write_settings(format, ringLaps, powerupMode)
   local f = assert(io.open("Resources/Server/KunetskaEvents/settings.txt", "w"))
   f:write(
     "language=ru\n"
@@ -170,7 +170,7 @@ local function write_settings(format, ringLaps)
     .. "finish_timeout=30\n"
     .. "checkpoints_enabled=0\n"
     .. "dnf_broken=0\n"
-    .. "powerup_mode=off\n"
+    .. "powerup_mode=" .. tostring(powerupMode or "off") .. "\n"
     .. "balance_enabled=0\n"
     .. "finish_radius=15\n"
   )
@@ -349,6 +349,44 @@ pass_lap(0, 4, 2)
 pass_lap(0, 4, 2)
 report("ring_two_lap_race_finishes", part_bool(0, "finished")
   and (part_num(0, "ring_laps_done") or 0) == 2, part_text(0))
+ke_onChatMessage(0, "Player0", "/stoprace")
+
+-- ---------------------------------------------------------------------------
+-- 6. Ring lap-prefixed pickup ids from lap 2: the server keeps them separate
+--    and sends the already-taken ids of the player's next lap on ke_lap.
+-- ---------------------------------------------------------------------------
+write_settings("ring", 3, "arcade")
+set_world({ 0, 1 })
+events = {}
+start_race()
+run_ticks(8)
+ke_onPowerupClaim(0, "2:5|shield|20|0|0")
+advance(2)
+ke_onPowerupClaim(0, "7|shield|20|0|0")
+local gotClaim2 = false
+local gotClaim1 = false
+for _, ev in ipairs(events) do
+  if ev.event == "ke_powerup_granted" and ev.pid == 0 then
+    if ev.data == "2:5|shield" then gotClaim2 = true end
+    if ev.data == "7|shield" then gotClaim1 = true end
+  end
+end
+ke_onCpTotal(0, "4")
+for i = 1, 4 do ke_onCheckpoint(0, tostring(i) .. "|4") end
+advance(2)
+events = {}
+ke_onLap(0, "1|3")
+local takenForNextLap = {}
+for _, ev in ipairs(events) do
+  if ev.event == "ke_powerup_taken" and ev.pid == 0 then
+    takenForNextLap[#takenForNextLap + 1] = tostring(ev.data)
+  end
+end
+report("ring_next_lap_sends_only_next_lap_taken_ids",
+  gotClaim2 and gotClaim1 and #takenForNextLap == 1
+    and takenForNextLap[1] == "2:5",
+  string.format("claim2=%s claim1=%s taken=%s",
+    tostring(gotClaim2), tostring(gotClaim1), table.concat(takenForNextLap, ",")))
 ke_onChatMessage(0, "Player0", "/stoprace")
 
 results_text = table.concat(lines, "\n")
