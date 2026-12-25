@@ -6897,8 +6897,14 @@ function KE_RALLY.tryLibrary(retry, allowRepair, radius, skipReady, savedSel)
     end
     state.rally_surface = surface
     local startInfo = KE_TRACK.applySelection(selection, "rally")
-    local opts = { raceFormat = "rally", skipCarPick = true }
-    if skipReady then opts.skipReady = true end
+    -- Only an in-countdown retry keeps the chosen car and frozen pick mode.
+    -- A fresh launch that falls back to a library track is not a retry: it
+    -- must use the current car_pick_mode and roll/vote/pick a new car.
+    local opts = { raceFormat = "rally" }
+    if skipReady then
+        opts.skipReady = true
+        opts.skipCarPick = true
+    end
     local started = launchRaceWithStart(allowRepair, radius, startInfo, false, opts)
     if not started then
         state.finish = prevFinish

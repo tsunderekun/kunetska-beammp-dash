@@ -181,6 +181,8 @@ class CarVoteServerHarnessTests(unittest.TestCase):
             'heat_final_single_votes',
             'route_retry_preserves_winner_no_vote',
             'rally_retry_preserves_winner_no_vote',
+            'fresh_rally_library_fallback_uses_current_random_mode',
+            'fresh_rally_library_fallback_in_vote_mode_starts_new_vote',
             'vote_recovery_resend_uses_random_path',
         )
 

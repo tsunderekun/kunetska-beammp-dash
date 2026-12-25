@@ -355,6 +355,13 @@ local function write_settings(opts)
   write_file(pluginDir .. "settings.txt", table.concat(parts, "\n") .. "\n")
 end
 
+local function write_settings_with_random_start(opts)
+  write_settings(opts)
+  local path = pluginDir .. "settings.txt"
+  local text = read_file(path):gsub("random_start=0", "random_start=1", 1)
+  write_file(path, text)
+end
+
 local function write_pool(content)
   write_file(pluginDir .. "active_pool.txt", content)
 end
@@ -1797,6 +1804,151 @@ report("rally_retry_preserves_winner_no_vote",
     tostring(rallyP0 and rallyP0[3]), tostring(rallyWinCfg),
     tostring(rallyWinSeed), tostring(rallyP0 and rallyP0[3]), rallyVoteShows))
 stop_all()
+
+-- A fresh launch that falls back to a library track is not a retry: it must
+-- use the current car_pick_mode and select a new car/vote instead of reusing
+-- the previous race's winner with the frozen mode.
+local function fakeRallySelection(surface)
+  return {
+    record = { id = 777, format = "rally", surface = surface or "gravel",
+      enabled = true, name = "Fake Library Rally" },
+    parsed = {
+      id = 777, format = "rally", surface = surface or "gravel",
+      name = "Fake Library Rally", length = 1500, radius = 15,
+      start = { x = 0, y = 0, z = 0 },
+      finish = { x = 0, y = 100, z = 0 },
+      route = {
+        { x = 0, y = 0, z = 0 }, { x = 0, y = 50, z = 0 },
+        { x = 0, y = 100, z = 0 },
+      },
+    },
+  }
+end
+local savedSelectForRace = KE_TRACK.selectForRace
+KE_TRACK.selectForRace = function(format, surface, force)
+  if force == true and format == "rally" then
+    return fakeRallySelection(surface or "gravel")
+  end
+  return nil
+end
+
+local function freshRallyLibraryFallback()
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
+  local pick = last_event("ke_pick_random_finish")
+  if pick then
+    local data = tostring(pick.data or "")
+    local surface = data:find("asphalt", 1, true) and "asphalt" or "gravel"
+    ke_onSendPos(pick.pid, "10.00|20.00|30.00|Fresh Rally Finish|" .. surface)
+  end
+  local startPick = last_event("ke_pick_random_start")
+  if startPick then ke_onSendStart(startPick.pid, "NONE") end
+  return startPick ~= nil
+end
+
+local function voteShowsFrom(from)
+  local n = 0
+  for i = (from or 0) + 1, #events do
+    local ev = events[i]
+    if ev.event == "ke_car_vote" and tostring(ev.data or ""):sub(1, 5) == "show|" then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local rallyPoolA = "alpha|Alpha Rally|rally_gravel|100|1000|RWD|auto|150|10|200|NA|p1\n"
+  .. "bravo|Bravo Rally|rally_gravel|110|1100|RWD|auto|160|9|210|NA|p2\n"
+  .. "charlie|Charlie Rally|rally_gravel|120|1200|RWD|auto|170|8|220|NA|p3\n"
+local rallyPoolB = "delta|Delta Rally|rally_gravel|130|1300|RWD|auto|180|7|230|NA|p4\n"
+  .. "echo|Echo Rally|rally_gravel|140|1400|RWD|auto|190|6|240|NA|p5\n"
+  .. "foxtrot|Foxtrot Rally|rally_gravel|150|1500|RWD|auto|200|5|250|NA|p6\n"
+
+-- Previous vote race: charlie wins and freezes vote mode.
+write_pool(rallyPoolA)
+write_settings({ car_pick_mode = "vote", format = "rally" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local fbPick = last_event("ke_pick_random_finish")
+if fbPick then
+  local data = tostring(fbPick.data or "")
+  local surface = data:find("asphalt", 1, true) and "asphalt" or "gravel"
+  ke_onSendPos(fbPick.pid, "1.00|2.00|3.00|Seed Finish|" .. surface)
+end
+local seedShow = vote_show_for(0)
+local seedWin = item_by_model(seedShow, "charlie")
+local seedVoteOk = seedShow.kind == "show" and seedWin ~= nil
+if seedWin then
+  vote(0, seedShow.seq, seedWin.model)
+  vote(1, seedShow.seq, seedWin.model)
+end
+local seedPrep = prepare_fields(0)
+local seedModel = seedPrep and seedPrep[1]
+local seedCountdown = state_phase() == "countdown"
+stop_all()
+
+-- Current mode is random and the pool changed: fresh fallback must pick from
+-- the new pool via the random path, not keep charlie/vote.
+write_pool(rallyPoolB)
+write_settings_with_random_start({ car_pick_mode = "random", format = "rally" })
+reset_logs()
+local randomMark = #events
+local randomFallbackOk = freshRallyLibraryFallback()
+local randomPrep = prepare_fields(0)
+local randomModel = randomPrep and randomPrep[1]
+local randomPoolOk = randomModel == "delta" or randomModel == "echo"
+  or randomModel == "foxtrot"
+report("fresh_rally_library_fallback_uses_current_random_mode",
+  seedVoteOk and seedCountdown and seedPrep and seedModel == "charlie"
+    and randomFallbackOk and state_phase() == "countdown"
+    and randomPrep and #randomPrep == 26 and randomPoolOk
+    and randomModel ~= seedModel and voteShowsFrom(randomMark) == 0
+    and event_count("ke_roulette", nil, nil, randomMark) > 0,
+  string.format("seedOk=%s seed=%s fallback=%s phase=%s model=%s poolOk=%s votes=%d",
+    tostring(seedVoteOk), tostring(seedModel), tostring(randomFallbackOk),
+    state_phase(), tostring(randomModel), tostring(randomPoolOk),
+    voteShowsFrom(randomMark)))
+stop_all()
+
+-- Current mode is vote: fresh fallback must start a new vote and not reuse
+-- the previous winner.
+write_pool(rallyPoolA)
+write_settings({ car_pick_mode = "vote", format = "rally" })
+reset_logs()
+start_race()
+local fb2Pick = last_event("ke_pick_random_finish")
+if fb2Pick then
+  local data = tostring(fb2Pick.data or "")
+  local surface = data:find("asphalt", 1, true) and "asphalt" or "gravel"
+  ke_onSendPos(fb2Pick.pid, "2.00|3.00|4.00|Seed Finish 2|" .. surface)
+end
+local seed2Show = vote_show_for(0)
+local seed2Win = item_by_model(seed2Show, "charlie")
+local seed2Ok = false
+if seed2Win then
+  vote(0, seed2Show.seq, seed2Win.model)
+  vote(1, seed2Show.seq, seed2Win.model)
+  seed2Ok = state_phase() == "countdown"
+end
+stop_all()
+write_pool(rallyPoolB)
+write_settings_with_random_start({ car_pick_mode = "vote", format = "rally" })
+reset_logs()
+local voteMark = #events
+local voteFallbackOk = freshRallyLibraryFallback()
+local freshShow = vote_show_for(0, voteMark)
+report("fresh_rally_library_fallback_in_vote_mode_starts_new_vote",
+  seed2Ok and voteFallbackOk and state_phase() == "ready"
+    and freshShow.kind == "show" and #(freshShow.items or {}) == 3
+    and voteShowsFrom(voteMark) > 0
+    and event_count("ke_prepare", nil, nil, voteMark) == 0,
+  string.format("seed2=%s fallback=%s phase=%s vote=%s items=%d shows=%d prepares=%d",
+    tostring(seed2Ok), tostring(voteFallbackOk), state_phase(),
+    tostring(freshShow.kind), #(freshShow.items or {}),
+    voteShowsFrom(voteMark), event_count("ke_prepare", nil, nil, voteMark)))
+stop_all()
+KE_TRACK.selectForRace = savedSelectForRace
 
 end
 
