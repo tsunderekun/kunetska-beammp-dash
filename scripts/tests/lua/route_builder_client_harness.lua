@@ -1460,6 +1460,47 @@ end
 _newCpTest()
 _newCpTest = nil
 
+-- Self-overlapping sprint: the return leg runs parallel to the outgoing leg
+-- 2.5 m away and crosses the start. With no anchor yet the first scan used to
+-- latch onto the later return leg (routeDist ~1400), so the real CP1 at ~420 m
+-- was refused by the 120 m progress window. The initial scan must prefer the
+-- earlier leg and CP1 must register while driving the outgoing leg.
+do
+  reset()
+  lineRoad(0, 0, 0, 700, 25, 1.0)
+  local overlap = { vec(0, 0, 0) }
+  for i = 1, 35 do overlap[#overlap + 1] = vec(i * 20, 0, 0) end
+  overlap[#overlap + 1] = vec(700, 2.5, 0)
+  for i = 1, 35 do overlap[#overlap + 1] = vec(700 - i * 20, 2.5, 0) end
+  for i = 1, 15 do overlap[#overlap + 1] = vec(0, 2.5 - i * 20, 0) end
+  for i = 1, 20 do overlap[#overlap + 1] = vec(-i * 20, -297.5, 0) end
+  local ovFinish = overlap[#overlap]
+  local ovPrepOk, ovPrepErr = prepareRace("sprint", ovFinish.x, ovFinish.y, 0, 0, 0.8, 0,
+    { checkpoints = 1, route = overlap })
+  forcedRoute = nil
+  local ovMeta = M._cpMeta and M._cpMeta[1]
+  local cpAt = ovMeta and ovMeta.routeDist or -1
+  local len = M._racePath.len or 0
+  M.ke_countdown("GO")
+  vehicle = makeVehicle(0, 0.8, 0, 0, 0, 0)
+  M.onUpdate(0.5)
+  local anchor = M._racePath.lastAt
+  local anchorOk = anchor ~= nil and anchor < 100
+  local cpHit = false
+  for x = 20, math.ceil(cpAt) + 40, 20 do
+    vehicle = makeVehicle(x, 0.3, 0, 0, 0, 0)
+    M.onUpdate(0.5)
+    if countSent("ke_cp") >= 1 then cpHit = true break end
+  end
+  local ovPayload = sentData("ke_cp")[1]
+  report("sprint_self_overlap_start_prefers_early_leg",
+    ovPrepOk and ovMeta ~= nil and len > 2000 and cpAt > 200 and cpAt < 700
+      and anchorOk and cpHit and ovPayload == "1|" .. tostring(#(M._cpMeta or {})),
+    string.format("err=%s len=%.0f cp=%.0f anchor=%s hit=%s payload=%s",
+      tostring(ovPrepErr), len, cpAt, tostring(anchor), tostring(cpHit), tostring(ovPayload)))
+  M.ke_stop("")
+end
+
 -- Sprint 350 m route is cancelled.
 lineRoad(0, 0, 0, 400, 50, 1.0)
 local spShortOk, spShortErr = prepareRace("sprint", 0, 350, 0, 0, 0, 0, { checkpoints = 0 })
