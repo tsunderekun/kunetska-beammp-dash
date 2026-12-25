@@ -201,8 +201,11 @@ def _validate(settings):
     for name, fields in (('generic', ('url',)), ('discord', ('url',)), ('telegram', ('bot_token', 'chat_id'))):
         if targets[name]['enabled'] and any(not targets[name][field] for field in fields):
             raise ValueError('Missing required fields for ' + name)
-    for key, value in (('url', targets['generic']['url']), ('url', targets['discord']['url'])):
-        if value:
+    # Only enabled targets can ever be sent; a disabled target may keep a
+    # legacy/private URL saved earlier without breaking load, status or save.
+    for name in ('generic', 'discord'):
+        value = targets[name]['url']
+        if targets[name]['enabled'] and value:
             _validate_target_url(value)
     proxy_value = settings['proxy']
     if proxy_value:

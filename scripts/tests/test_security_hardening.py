@@ -1,5 +1,6 @@
 """Security hardening: XFF/login limit, SSRF target checks, CSRF, runtime fallback."""
 import copy
+import json
 import os
 import shutil
 import stat
@@ -299,6 +300,21 @@ class NotifySsrfTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.notifier.save({'targets': {'generic': {'enabled': True,
                                                           'url': 'http://127.0.0.1/x'}}})
+
+    def test_disabled_legacy_private_url_does_not_break_load_or_status(self):
+        settings = copy.deepcopy(notify.DEFAULTS)
+        settings['enabled'] = True
+        settings['targets']['generic'].update(enabled=False, url='http://127.0.0.1/legacy')
+        settings['targets']['discord'].update(enabled=True, url='https://discord.com/api/webhooks/1/x')
+        with open(self.notifier.path, 'w', encoding='utf-8') as handle:
+            json.dump(settings, handle)
+        loaded = self.notifier._load()
+        self.assertFalse(loaded['targets']['generic']['enabled'])
+        status = self.notifier.status()
+        self.assertIn('discord', status['targets'])
+        with self.assertRaises(ValueError):
+            self.notifier.save({'targets': {'generic': {'enabled': True,
+                                                       'url': 'http://127.0.0.1/legacy'}}})
 
     def test_send_blocks_private_resolution_without_request(self):
         self.notifier.save({'targets': {
