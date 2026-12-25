@@ -2,9 +2,9 @@
 
 # Roadmap
 
-Updated: 2026-12-24.
+Updated: 2026-12-25.
 
-Release `v1.8.3`: P0, P1 and P2 are closed. P3 is closed. What went into the release (checkpoint registration fix on self-overlapping sprint/rally routes; before that v1.8.2 brought the sphere sounds volume slider and a new race playlist) is in [releases/v1.8.3.md](releases/v1.8.3.md) (previous ? [releases/v1.8.2.md](releases/v1.8.2.md)).
+Release `v1.8.4`: P0, P1 and P2 are closed. P3 is closed. What went into the release (the third car pick mode — voting `vote`: a shared random list, live counters, a run-off on a tie; before that v1.8.3 fixed checkpoint registration on self-overlapping routes) is in [releases/v1.8.4.md](releases/v1.8.4.md) (previous — [releases/v1.8.3.md](releases/v1.8.3.md)).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 
@@ -86,12 +86,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 ## Ideas
 
 - **Speed Trap / Speed Zone.** Later, Phase 1 only: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
-- **Third car pick mode — voting.** Later, design not chosen. In addition to `random` and `player`: every player gets the same list of cars and votes for a car; each car's config is still picked randomly. If all selected options have the same number of votes, cars with no votes are dropped, then a fork follows (no decision yet; one or several options can be implemented):
-  1. Keep the cars that received votes and run a second vote.
-     1.1. Roll new random configs to make players question their choice.
-  2. Pick randomly from the remaining options.
-  3. Blind vote.
-  4. Drop the cars that received votes; keep only the ones with no votes.
+- **Car vote follow-ups.** The third `vote` mode shipped in v1.8.4. 1.1 (config re-roll on a run-off) — Later, off by default; 3 (blind counters) — Later flag (the protocol already has `blind`); 4 (anti-vote) — DROP. The tie policy is a server constant; no separate dashboard setting is planned.
 
 ## What we do not do
 

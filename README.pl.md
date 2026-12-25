@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Wersja](https://img.shields.io/badge/version-v1.8.3-3B82F6)](docs/en/releases/v1.8.3.md)
+[![Wersja](https://img.shields.io/badge/version-v1.8.4-3B82F6)](docs/en/releases/v1.8.4.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sf
 
 Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
 
-Bieżąca wersja: `v1.8.2` — ustawienia HUD (`/ke`) mają osobny suwak głośności dźwięków kul (0–100%) dla kategorii powerup, a lista utworów wyścigów na żywym serwerze została zastąpiona 42 znormalizowanymi utworami OGG. Zmiany i aktualizacja: [docs/en/releases/v1.8.2.md](docs/en/releases/v1.8.2.md).
+Bieżąca wersja: `v1.8.4` — dodano trzeci tryb wyboru samochodu `vote`: wszyscy widzą tę samą losową listę samochodów, głosują jednocześnie z licznikami na żywo, a przy remisie odbywa się 15-sekundowa dogrywka wśród liderów lub losowy wybór; zwycięski samochód jest wspólny dla wszystkich. Zmiany i aktualizacja: [docs/en/releases/v1.8.4.md](docs/en/releases/v1.8.4.md).
 
 To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
 

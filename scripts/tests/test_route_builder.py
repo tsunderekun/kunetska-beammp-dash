@@ -100,6 +100,7 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'sprint_cp_lag_window_and_height_diag',
             'sprint_cp_swept_segment_and_teleport_guard',
             'sprint_self_overlap_start_prefers_early_leg',
+            'sprint_self_overlap_teleport_anchor_follows_checkpoint',
             'sprint_no_route_cancelled',
             'sprint_short_route_cancelled',
             'sprint_min_400_and_fast_500',

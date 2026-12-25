@@ -1498,6 +1498,23 @@ do
       and anchorOk and cpHit and ovPayload == "1|" .. tostring(#(M._cpMeta or {})),
     string.format("err=%s len=%.0f cp=%.0f anchor=%s hit=%s payload=%s",
       tostring(ovPrepErr), len, cpAt, tostring(anchor), tostring(cpHit), tostring(ovPayload)))
+  -- Teleport to CP2 on the return leg next to the outgoing leg: the anchor
+  -- after a teleport must follow the current checkpoint, not a free scan of
+  -- the nearest (earlier) leg, or CP2 would be refused by the progress window.
+  local tvMeta = M._cpMeta and M._cpMeta[2]
+  local tpAnchorOk = false
+  if tvMeta and tvMeta.dir then
+    M._resetAfterTeleport(3)
+    vehicle = makeVehicle(tvMeta.pos.x, tvMeta.pos.y, tvMeta.pos.z, 0, 0, 0)
+    M.onUpdate(0.6)
+    local tpAt = M._racePath.lastAt
+    local hit2 = M._checkpointHit(2,
+      vec(tvMeta.pos.x + tvMeta.dir.x, tvMeta.pos.y + tvMeta.dir.y, tvMeta.pos.z))
+    tpAnchorOk = tpAt ~= nil and math.abs(tpAt - tvMeta.routeDist) <= 5 and hit2 == true
+  end
+  report("sprint_self_overlap_teleport_anchor_follows_checkpoint",
+    ovPrepOk and tpAnchorOk,
+    string.format("tp=%s", tostring(tpAnchorOk)))
   M.ke_stop("")
 end
 

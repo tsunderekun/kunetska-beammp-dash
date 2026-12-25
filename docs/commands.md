@@ -4,7 +4,7 @@
 
 Команды пишутся в чат BeamMP.
 
-Модули, пресеты, календарь ивентов, время суток, лимит ресетов, формат и круги кольца, бесплатный ремонт при поломке и задержка авто-DNF настраиваются в панели, а не в чате. Панель пишет команды в `Resources/Server/KunetskaEvents/runtime/cmd.txt` (fallback `/tmp/kunetska_events_cmd.txt` — только если runtime-каталог недоступен), сервер читает файл раз в 500 мс; сюда же относятся `SET_RACE_FORMAT|...`, `SET_RING_LAPS|N`, `SET_FREE_MECH_REPAIR|1/0` и `SET_AUTO_DNF_DELAY|0|5|10|15|off`. Чат-команд для этих настроек нет.
+Модули, пресеты, календарь ивентов, время суток, лимит ресетов, формат и круги кольца, бесплатный ремонт при поломке и задержка авто-DNF настраиваются в панели, а не в чате. Панель пишет команды в `Resources/Server/KunetskaEvents/runtime/cmd.txt` (fallback `/tmp/kunetska_events_cmd.txt` — только если runtime-каталог недоступен), сервер читает файл раз в 500 мс; сюда же относятся `SET_RACE_FORMAT|...`, `SET_RING_LAPS|N`, `SET_FREE_MECH_REPAIR|1/0`, `SET_AUTO_DNF_DELAY|0|5|10|15|off` и `SET_CAR_PICK_MODE|random|player|vote`. Чат-команд для этих настроек нет.
 
 Готовность в ready-check подтверждается кнопками в HUD (`ke_ready`). Отдельной чат-команды тоже нет.
 

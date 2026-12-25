@@ -10,7 +10,7 @@ There is one launch mode: choose the race format ("Sprint", "Drag", "Rally", "Ri
 
 There is one start button. Before launching, the server checks online players and the car pool; the dashboard does not ask for a finish or start. The server picks a random finish on a straight road and the shared 1–4 km random start itself: a ring starts at the finish, drag and rally pick their own road. An empty pool gives a clear error instead of a silent start. Stop is a separate button and works only during the countdown or the race.
 
-Optionally you can enable ready-check: after the lineup is chosen and the start is pressed, players confirm readiness in the HUD. After 30 seconds those who are not ready are dropped; if fewer than two are ready, the race is cancelled. It is off by default; the toggle is a global setting on the "Race settings" tab and configs leave it unchanged. With `car_pick_mode=player` the car picker runs after ready-check (or immediately when it is off) — see "Player car choice".
+Optionally you can enable ready-check: after the lineup is chosen and the start is pressed, players confirm readiness in the HUD. After 30 seconds those who are not ready are dropped; if fewer than two are ready, the race is cancelled. It is off by default; the toggle is a global setting on the "Race settings" tab and configs leave it unchanged. With `car_pick_mode=player` the car picker runs after ready-check (or immediately when it is off) — see "Player car choice"; with `car_pick_mode=vote` it is the car vote — see "Car vote".
 
 You can select participants with checkboxes in the dashboard. The checked players get a car and count in the standings. The rest stay in free roam.
 
@@ -81,7 +81,7 @@ Season points are awarded for the final result or for a single race; the interme
 
 ## Player car choice
 
-The global `car_pick_mode` setting on the "Race settings" tab is either `random` (default — one random car for everyone, as before) or `player` (each player chooses their own car). It is stored in `pool_config.json` and `settings.txt` (`car_pick_mode=`), and the server command is `SET_CAR_PICK_MODE|random|player`. Race configs and calendar snapshots leave it unchanged. A new value applies to the next launch without a server restart.
+The global `car_pick_mode` setting on the "Race settings" tab is `random` (default — one random car for everyone, as before), `player` (each player chooses their own car) or `vote` (everyone votes for one shared car). It is stored in `pool_config.json` and `settings.txt` (`car_pick_mode=`), and the server command is `SET_CAR_PICK_MODE|random|player|vote`. Race configs and calendar snapshots leave it unchanged. A new value applies to the next launch without a server restart.
 
 With `player`, a normal group race opens the picker after ready-check (when it is enabled: after everyone is ready or the timeout leaves at least two players) or immediately when ready-check is off, before `ke_prepare`. The HUD gets a large choice window with car cards. The server fixes one random config and seed per shown model in advance (format, rally surface, winter and `bomzh_filter` rules), and the card shows that exact config: its name, config preview and specs — power, weight, drivetrain, transmission, top speed, 0–100, torque and induction type where the car has them. The player picks a card and gets exactly that config, so the specs are no longer a surprise. The list comes from the same pool as the random pick: active class, power and gearbox filters, seasonal (winter) and rally configs are applied; duplicate models are removed and the list is capped at 40 cars. If only one eligible model exists, the picker is skipped and that car is granted at once.
 
@@ -93,9 +93,21 @@ The picker is not used in duels, `/roll` and the `heat_final` final: finalists k
 
 Each participant has their own car record (`state.car_by_pid`), so `ke_prepare` is built per pid (the same 26 fields, the first four from the player's car), and `ke_roulette` is not sent in `player` mode: the client spawns the car immediately, as in a duel. The ability class and roster come from the participant's car. In `race_start` participants carry a `car` field; the global `car` is the first participant's car, and in `random` mode it is the previous shared car. After `swap_car` the participant record and the saved `ke_prepare` are updated with the new car. With `car_pick_mode=random` behaviour is unchanged: one car for everyone and the roulette.
 
+## Car vote (vote)
+
+The third `car_pick_mode=vote` mode ("Race settings" tab, `pool_config.json`/`settings.txt`, command `SET_CAR_PICK_MODE|vote`). Unlike `player`, every participant sees the same random list of `K = max(3, min(9, N+1))` models from the filtered pool (N is the number of participants) and votes for one shared car. As in `player`, each model already has a fixed random config and seed; the card shows the preview and specs, so everyone gets that exact config. The ±15% power window is not applied: everyone drives the same car.
+
+The vote runs after ready-check (or immediately when it is off) and before `ke_prepare`. A round lasts 20 seconds; the vote can be changed until the end. Cards show live vote counters without voter names (only numbers are sent by the server), plus "Voted X of Y", your own vote and the "Leading" badge. When everyone has voted and there is a sole leader, the round closes early; on a full tie the timer is not cut short. There is no quorum: the sole leader among cast votes wins, 0 votes picks a random card from the list.
+
+A tie for first place (`top = max(count)`, several leaders): if it is the first round and at least three votes were cast, one 15-second run-off is held among the leaders with the same cards; a 1–1 tie between two players and a repeated tie are resolved by a random pick among the leaders. At most two rounds. A disconnect removes the vote and recounts; the last remaining participant gets their choice (or waits for the deadline if they have not voted). 0 models in the pool starts like `random`; 1 model is granted to everyone immediately without a vote.
+
+The winning card (model + config + seed) is written to the shared `state.car_model/name/config/seed` and granted to everyone through the regular `random` path: the roulette, the shared `ke_prepare` (26 fields), and a late `countdown` joiner gets the same car. The vote is not used in duels, `/roll`, the `heat_final` final (finalists keep the cars from the heat) and retry launches; the heat and a single `heat_final` race vote. Cancellation, stop, map/format change, a new start, `/roll` and duels hide the overlay. An old client without `ke_car_vote` support simply does not vote: the server finishes the round by timeout, and the player gets the winning car (or a random card if nobody voted).
+
+Protocol: `ke_car_vote` (`show|1|<seq>|<round>|<maxRounds>|<seconds>|<blind>|<voted>|<total>|<myVote>|<counts>|<items>` / `hide`) and `ke_vote_car` (`<seq>|<model>`); `blind` and config re-rolling (1.1) are not used in the MVP and are left for later. Details: `docs/contracts/race-formats.md`.
+
 ## Car pool
 
-By default (`car_pick_mode=random`) the server picks one random car for everyone and fixes a concrete config. Each player gets a unique body color. So the model and config match, while the paint does not. In `player` mode each player picks a model from the same filtered pool (see "Player car choice").
+By default (`car_pick_mode=random`) the server picks one random car for everyone and fixes a concrete config. Each player gets a unique body color. So the model and config match, while the paint does not. In `player` mode each player picks a model from the same filtered pool (see "Player car choice"); in `vote` mode everyone votes for one shared car from a random list (see "Car vote").
 
 The pool consists of mod cars in `Resources/Client/*.zip` and 42 stock vehicles, including trucks and buses. The "stock / beaten only" checkbox removes drag, race and powerful tunes.
 

@@ -210,9 +210,15 @@ if prepOk and cpY then
       and tp.pos.y < aheadY and tp.pos.y >= cpY - 60 and tp.pos.y <= cpY + 30,
     tp and string.format("target=%.1f,%.1f,%.1f cpY=%d ahead=%d", tp.pos.x, tp.pos.y, tp.pos.z, cpY, aheadY)
       or "no teleport")
+  local nextMeta = M._cpMeta and M._cpMeta[2]
   report("repair_checkpoint_resets_route_and_protects",
-    oldIdx > 2 and M._routeIdx == 2 and (M._recoverUntil or 0) > os.clock(),
+    oldIdx > 2 and nextMeta ~= nil and M._routeIdx > 2
+      and M._racePath.lastAt ~= nil
+      and math.abs(M._racePath.lastAt - nextMeta.routeDist) < 5
+      and (M._recoverUntil or 0) > os.clock(),
     "oldIdx=" .. tostring(oldIdx) .. " newIdx=" .. tostring(M._routeIdx)
+      .. " lastAt=" .. tostring(M._racePath.lastAt)
+      .. " cp2=" .. tostring(nextMeta and nextMeta.routeDist)
       .. " until=" .. tostring(M._recoverUntil))
 
   if tp then
@@ -248,13 +254,17 @@ sent = {}
 lastSafeTeleport = nil
 M.ke_repair_checkpoint()
 local startTp = lastSafeTeleport
+local startMeta = M._cpMeta and M._cpMeta[1]
 report("repair_start_teleports_to_start_and_resets",
   prepStartOk and startTp ~= nil and math.abs(startTp.pos.x) < 0.01
     and math.abs(startTp.pos.y) < 0.01
-    and startOldIdx > 2 and M._routeIdx == 2
+    and startOldIdx > 2 and startMeta ~= nil and M._routeIdx > 2
+    and M._racePath.lastAt ~= nil
+    and math.abs(M._racePath.lastAt - startMeta.routeDist) < 5
     and (M._recoverUntil or 0) > os.clock(),
   "tp=" .. (startTp and string.format("%.1f,%.1f", startTp.pos.x, startTp.pos.y) or "nil")
-    .. " oldIdx=" .. tostring(startOldIdx) .. " newIdx=" .. tostring(M._routeIdx))
+    .. " oldIdx=" .. tostring(startOldIdx) .. " newIdx=" .. tostring(M._routeIdx)
+    .. " lastAt=" .. tostring(M._racePath.lastAt))
 if startTp then
   vehicle = makeVehicle(startTp.pos.x, startTp.pos.y, startTp.pos.z, 0, 0, 0)
   sent = {}

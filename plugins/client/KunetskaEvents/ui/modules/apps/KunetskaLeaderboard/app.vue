@@ -110,47 +110,16 @@
       {{ t('Очки = урон + время − ремонт', 'Score = damage + time − repair') }}
     </div>
 
-    <div
-      v-if="hudPrefs.showMusic && !isCompact && musicAvailable"
-      class="kl-music"
-      :class="{ 'kl-music-muted': musicMuted }"
-      :title="t('Громкость гоночного саундтрека', 'Race soundtrack volume')"
-    >
+    <div v-if="hudPrefs.showMusic && !isCompact && musicAvailable" class="kl-music" :class="{ 'kl-music-muted': musicMuted }" :title="t('Громкость гоночного саундтрека', 'Race soundtrack volume')">
       <div class="kl-music-row">
-        <button
-          type="button"
-          class="kl-mute"
-          :class="{ 'kl-mute-off': musicMuted }"
-          :title="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')"
-          :aria-label="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')"
-          :aria-pressed="musicMuted"
-          @click="toggleMusicMute"
+        <button type="button" class="kl-mute" :class="{ 'kl-mute-off': musicMuted }" :title="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')" :aria-label="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')" :aria-pressed="musicMuted" @click="toggleMusicMute"
         ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path v-if="!musicMuted" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path v-else d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
-        <input
-          class="kl-music-range"
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          :value="musicVolume"
-          :aria-label="t('Громкость гоночного саундтрека', 'Race soundtrack volume')"
-          :aria-valuetext="`${musicVolume}%`"
-          @input="onMusicVolume"
-        />
+        <input class="kl-music-range" type="range" min="0" max="100" step="1" :value="musicVolume" :aria-label="t('Громкость гоночного саундтрека', 'Race soundtrack volume')" :aria-valuetext="`${musicVolume}%`" @input="onMusicVolume" />
         <span class="kl-music-val">{{ musicVolume }}%</span>
       </div>
-      <button
-        v-if="musicHintVisible"
-        type="button"
-        class="kl-music-hint"
-        @click="onMusicHintClick"
-      >{{ t('нажми, чтобы включить музыку', 'click to start the music') }}</button>
+      <button v-if="musicHintVisible" type="button" class="kl-music-hint" @click="onMusicHintClick">{{ t('нажми, чтобы включить музыку', 'click to start the music') }}</button>
     </div>
-    <div
-      v-else-if="hudPrefs.showMusic && !isCompact && musicNoTracks"
-      class="kl-music kl-music-empty"
-      :title="t('Локальный плейлист не найден: добавь треки в art/sound/race', 'No local playlist: add tracks to art/sound/race')"
-    >{{ t('нет треков', 'no tracks') }}</div>
+    <div v-else-if="hudPrefs.showMusic && !isCompact && musicNoTracks" class="kl-music kl-music-empty" :title="t('Локальный плейлист не найден: добавь треки в art/sound/race', 'No local playlist: add tracks to art/sound/race')">{{ t('нет треков', 'no tracks') }}</div>
   </div>
 
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
@@ -181,32 +150,18 @@
           </header>
 
           <div class="kru-stages">
-            <div
-              class="kru-stage"
-              :class="{ 'kru-active': rouletteStage === 0, 'kru-done': rouletteStage > 0 }"
-            >
+            <div class="kru-stage" :class="{ 'kru-active': rouletteStage === 0, 'kru-done': rouletteStage > 0 }">
               <span class="kru-label">{{ t('МОДЕЛЬ', 'MODEL') }}</span>
               <span class="kru-value">{{ rouletteModel || '—' }}</span>
             </div>
-
-            <div
-              class="kru-stage"
-              :class="{ 'kru-active': rouletteStage === 1, 'kru-done': rouletteStage > 1 }"
-            >
+            <div class="kru-stage" :class="{ 'kru-active': rouletteStage === 1, 'kru-done': rouletteStage > 1 }">
               <span class="kru-label">{{ t('КОНФИГ', 'CONFIG') }}</span>
               <span class="kru-value">{{ rouletteConfig || '—' }}</span>
             </div>
-
-            <div
-              class="kru-stage"
-              :class="{ 'kru-active': rouletteStage === 2, 'kru-done': rouletteStage > 2 }"
-            >
+            <div class="kru-stage" :class="{ 'kru-active': rouletteStage === 2, 'kru-done': rouletteStage > 2 }">
               <span class="kru-label">{{ t('ЦВЕТ', 'COLOUR') }}</span>
               <span class="kru-value kru-color-value">
-                <span
-                  class="kru-swatch"
-                  :style="{ backgroundColor: rouletteColor }"
-                ></span>
+                <span class="kru-swatch" :style="{ backgroundColor: rouletteColor }"></span>
                 <span>{{ rouletteColorLabel }}</span>
               </span>
             </div>
@@ -251,25 +206,13 @@
             </div>
             <div class="kr-head-right">
               <span class="kr-count">{{ players.length }} {{ t('пил.', 'drv.') }}</span>
-              <button
-                type="button"
-                class="kr-close"
-                :title="t('Закрыть', 'Close')"
-                :aria-label="t('Закрыть результаты', 'Close results')"
-                @click="dismissResult"
+              <button type="button" class="kr-close" :title="t('Закрыть', 'Close')" :aria-label="t('Закрыть результаты', 'Close results')" @click="dismissResult"
               ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
             </div>
           </header>
           <div v-if="trackName" class="kr-track" :title="trackName">{{ trackName }}</div>
 
-          <div
-            v-if="players.length"
-            class="kr-table"
-            role="table"
-            :aria-label="t('Итоги заезда', 'Race results')"
-            :aria-rowcount="players.length + 1"
-            :aria-colcount="isDerby ? 3 : 5"
-          >
+          <div v-if="players.length" class="kr-table" role="table" :aria-label="t('Итоги заезда', 'Race results')" :aria-rowcount="players.length + 1" :aria-colcount="isDerby ? 3 : 5">
             <div class="kr-row kr-th" :class="rowModeClass" role="row">
               <span role="columnheader">#</span>
               <span role="columnheader">{{ t('Пилот', 'Driver') }}</span>
@@ -282,14 +225,7 @@
                 <span role="columnheader">{{ t('Штр.', 'Pen.') }}</span>
               </template>
             </div>
-
-            <div
-              v-for="p in players"
-              :key="p.key"
-              class="kr-row"
-              :class="[rowModeClass, rowClass(p)]"
-              role="row"
-            >
+            <div v-for="p in players" :key="p.key" class="kr-row" :class="[rowModeClass, rowClass(p)]" role="row">
               <span class="kr-place" role="cell">{{ p.disq ? '—' : p.place }}</span>
               <span class="kr-name" :title="p.name" role="cell">
                 {{ p.name || '—' }}
@@ -350,23 +286,12 @@
   <Teleport to="body">
     <Transition name="kb-fade">
       <div v-if="hudPrefs.showBoost && boostVisible" class="kb-panel" :class="[{ 'kb-ready': boostCharges > 0 }, `kl-zoom-${hudPrefs.scale}`]">
-        <button
-          type="button"
-          class="kb-btn"
-          :disabled="boostCharges < 1"
-          :title="(boostCharges > 0 ? t(`Потратить заряд буста (${boostCharges}/${boostMax})`, `Spend a boost charge (${boostCharges}/${boostMax})`) : t('Нет зарядов буста', 'No boost charges')) + ' · ' + t('клавиша T (меняется в управлении)', 'key T (remappable in controls)')"
-          @click="useBoost"
-        >
+        <button type="button" class="kb-btn" :disabled="boostCharges < 1" :title="(boostCharges > 0 ? t(`Потратить заряд буста (${boostCharges}/${boostMax})`, `Spend a boost charge (${boostCharges}/${boostMax})`) : t('Нет зарядов буста', 'No boost charges')) + ' · ' + t('клавиша T (меняется в управлении)', 'key T (remappable in controls)')" @click="useBoost">
           <span class="kb-label">{{ t('БУСТ', 'BOOST') }}</span>
           <span class="kb-key" aria-hidden="true">T</span>
         </button>
         <div class="kb-pips" :aria-label="t(`Заряды буста: ${boostCharges} из ${boostMax}`, `Boost charges: ${boostCharges} of ${boostMax}`)">
-          <span
-            v-for="i in boostMax"
-            :key="i"
-            class="kb-pip"
-            :class="{ 'kb-pip-on': i <= boostCharges }"
-          ></span>
+          <span v-for="i in boostMax" :key="i" class="kb-pip" :class="{ 'kb-pip-on': i <= boostCharges }"></span>
         </div>
         <div class="kb-bar" role="progressbar" :aria-label="t('Заряд буста', 'Boost charge')" :aria-valuenow="Math.round(boostBarPct * 100)">
           <span class="kb-bar-fill" :style="{ transform: 'scaleX(' + boostBarPct + ')' }"></span>
@@ -388,18 +313,7 @@
         role="group"
         :aria-label="t('Способности машины', 'Car abilities')"
       >
-        <button
-          v-for="item in abilityList"
-          :key="`${item.slot}-${item.id}`"
-          type="button"
-          class="kl-ability"
-          :class="[`kl-ability-${abilityTone(item.id)}`, { 'kl-ability-cooling': item.remaining > 0 }]"
-          :style="{ '--kl-cool': abilityCoolPct(item) }"
-          :disabled="item.remaining > 0"
-          :title="abilityTitle(item)"
-          :aria-label="abilityTitle(item)"
-          @click="useAbility(item)"
-        >
+        <button v-for="item in abilityList" :key="`${item.slot}-${item.id}`" type="button" class="kl-ability" :class="[`kl-ability-${abilityTone(item.id)}`, { 'kl-ability-cooling': item.remaining > 0 }]" :style="{ '--kl-cool': abilityCoolPct(item) }" :disabled="item.remaining > 0" :title="abilityTitle(item)" :aria-label="abilityTitle(item)" @click="useAbility(item)">
           <span class="kl-ability-icon" aria-hidden="true">
             <svg v-if="item.id === 'nitro'" viewBox="0 0 24 24" class="kl-ability-svg">
               <path d="M13 2 4.5 13.5H10l-1 8.5 9.5-13H13l0-7z" fill="currentColor" />
@@ -473,20 +387,8 @@
             <span class="krp-no-count">{{ t('Нет', 'No') }} {{ proposalNo }}</span>
           </div>
           <div class="krp-actions">
-            <button
-              type="button"
-              class="krp-btn krp-btn-yes"
-              :class="{ 'krp-btn-on': proposalChoice === 1 }"
-              :aria-pressed="proposalChoice === 1"
-              @click="voteRace(1)"
-            >{{ t('Да', 'Yes') }}</button>
-            <button
-              type="button"
-              class="krp-btn krp-btn-no"
-              :class="{ 'krp-btn-on': proposalChoice === 0 }"
-              :aria-pressed="proposalChoice === 0"
-              @click="voteRace(0)"
-            >{{ t('Нет', 'No') }}</button>
+            <button type="button" class="krp-btn krp-btn-yes" :class="{ 'krp-btn-on': proposalChoice === 1 }" :aria-pressed="proposalChoice === 1" @click="voteRace(1)">{{ t('Да', 'Yes') }}</button>
+            <button type="button" class="krp-btn krp-btn-no" :class="{ 'krp-btn-on': proposalChoice === 0 }" :aria-pressed="proposalChoice === 0" @click="voteRace(0)">{{ t('Нет', 'No') }}</button>
           </div>
           <div class="krmv-hint">{{ t('Можно передумать до конца голосования', 'You can change your vote until it closes') }}</div>
         </div>
@@ -521,35 +423,15 @@
               <button v-for="f in proposalFilterOptions" :key="f.key" type="button" class="krm-chip" :class="{ 'krm-chip-on': proposalFilter === f.key }" :aria-pressed="proposalFilter === f.key" @click="setProposalFilter(f.key)">{{ f.label }}</button>
             </div>
             <div class="krmf-list" role="listbox" :aria-label="t('Выбор конфига заезда', 'Race config selection')">
-              <button
-                v-for="(item, index) in proposalVisibleOptions"
-                :key="item.key"
-                type="button"
-                class="krmf-option"
-                :class="{ 'krmf-option-active': item.key === proposalPickerSelection }"
-                role="option"
-                :aria-selected="item.key === proposalPickerSelection"
-                :tabindex="item.key === proposalPickerSelection ? 0 : -1"
-                @keydown="proposalPickerKeydown($event, index)"
-                @click="selectProposalConfig(item.key)"
-              >
+              <button v-for="(item, index) in proposalVisibleOptions" :key="item.key" type="button" class="krmf-option" :class="{ 'krmf-option-active': item.key === proposalPickerSelection }" role="option" :aria-selected="item.key === proposalPickerSelection" :tabindex="item.key === proposalPickerSelection ? 0 : -1" @keydown="proposalPickerKeydown($event, index)" @click="selectProposalConfig(item.key)">
                 <span class="krmf-option-name">{{ item.name }}</span>
                 <span class="krmf-option-desc">{{ item.desc }}</span>
               </button>
             </div>
           </template>
           <div class="krp-actions krmf-actions">
-            <button
-              type="button"
-              class="krp-btn krm-btn-cancel"
-              @click="closeProposalPicker"
-            >{{ t('Отмена', 'Cancel') }}</button>
-            <button
-              type="button"
-              class="krp-btn krm-btn-go"
-              :disabled="!proposalPickerSelection"
-              @click="proposeRace(proposalPickerSelection)"
-            >{{ t('Предложить', 'Propose') }}</button>
+            <button type="button" class="krp-btn krm-btn-cancel" @click="closeProposalPicker">{{ t('Отмена', 'Cancel') }}</button>
+            <button type="button" class="krp-btn krm-btn-go" :disabled="!proposalPickerSelection" @click="proposeRace(proposalPickerSelection)">{{ t('Предложить', 'Propose') }}</button>
           </div>
         </div>
       </div>
@@ -586,21 +468,7 @@
               <button v-for="f in mapTypeOptions" :key="f.key" type="button" class="krm-chip" :class="{ 'krm-chip-on': mapFilter === f.key }" :aria-pressed="mapFilter === f.key" @click="setMapFilter(f.key)">{{ f.label }}</button>
             </div>
             <div class="krm-list" role="listbox" :aria-label="t('Выбор карты', 'Map selection')">
-              <button
-                v-for="(item, index) in mapVisibleOptions"
-                :key="item.path"
-                type="button"
-                class="krm-option"
-                :class="{
-                  'krm-option-active': item.path === mapPickerSelection,
-                  'krm-option-current': item.path === mapCurrentPath,
-                }"
-                role="option"
-                :aria-selected="item.path === mapPickerSelection"
-                :tabindex="item.path === mapPickerSelection ? 0 : -1"
-                @keydown="mapPickerKeydown($event, index)"
-                @click="selectMapOption(item.path)"
-              >
+              <button v-for="(item, index) in mapVisibleOptions" :key="item.path" type="button" class="krm-option" :class="{ 'krm-option-active': item.path === mapPickerSelection, 'krm-option-current': item.path === mapCurrentPath }" role="option" :aria-selected="item.path === mapPickerSelection" :tabindex="item.path === mapPickerSelection ? 0 : -1" @keydown="mapPickerKeydown($event, index)" @click="selectMapOption(item.path)">
                 <span class="krm-option-name">{{ item.name || item.path }}</span>
                 <span class="krm-option-meta">{{ mapOptionMeta(item) }}</span>
               </button>
@@ -608,17 +476,8 @@
           </template>
           <div v-else class="krm-empty">{{ t('Список карт недоступен', 'Map list is unavailable') }}</div>
           <div class="krp-actions krm-actions">
-            <button
-              type="button"
-              class="krp-btn krm-btn-cancel"
-              @click="closeMapPicker"
-            >{{ t('Отмена', 'Cancel') }}</button>
-            <button
-              type="button"
-              class="krp-btn krm-btn-go"
-              :disabled="!mapPickerSelection"
-              @click="proposeMapChange"
-            >{{ t('Предложить смену карты', 'Propose map change') }}</button>
+            <button type="button" class="krp-btn krm-btn-cancel" @click="closeMapPicker">{{ t('Отмена', 'Cancel') }}</button>
+            <button type="button" class="krp-btn krm-btn-go" :disabled="!mapPickerSelection" @click="proposeMapChange">{{ t('Предложить смену карты', 'Propose map change') }}</button>
           </div>
         </div>
       </div>
@@ -661,20 +520,8 @@
             {{ t(`Нужно 100% (согласие всех): ${mapVoteYes} из ${mapVoteOnline}`, `All players: ${mapVoteYes}/${mapVoteOnline} must agree`) }}
           </div>
           <div class="krp-actions">
-            <button
-              type="button"
-              class="krp-btn krp-btn-yes"
-              :class="{ 'krp-btn-on': mapVoteChoice === 1 }"
-              :aria-pressed="mapVoteChoice === 1"
-              @click="voteMap(1)"
-            >{{ t('Да', 'Yes') }}</button>
-            <button
-              type="button"
-              class="krp-btn krp-btn-no"
-              :class="{ 'krp-btn-on': mapVoteChoice === 0 }"
-              :aria-pressed="mapVoteChoice === 0"
-              @click="voteMap(0)"
-            >{{ t('Нет', 'No') }}</button>
+            <button type="button" class="krp-btn krp-btn-yes" :class="{ 'krp-btn-on': mapVoteChoice === 1 }" :aria-pressed="mapVoteChoice === 1" @click="voteMap(1)">{{ t('Да', 'Yes') }}</button>
+            <button type="button" class="krp-btn krp-btn-no" :class="{ 'krp-btn-on': mapVoteChoice === 0 }" :aria-pressed="mapVoteChoice === 0" @click="voteMap(0)">{{ t('Нет', 'No') }}</button>
           </div>
           <div class="krmv-hint">{{ t('Можно передумать до конца голосования', 'You can change your vote until it closes') }}</div>
         </div>
@@ -707,40 +554,15 @@
             {{ t('Не удалось получить список игроков', 'Could not load the player list') }}
             <button type="button" class="krm-retry" @click="retryDuelPlayers">{{ t('Повторить', 'Retry') }}</button>
           </div>
-          <div
-            v-else-if="duelPlayers.length"
-            class="kduel-list"
-            role="listbox"
-            :aria-label="t('Онлайн-игроки', 'Online players')"
-          >
-            <button
-              v-for="(item, index) in duelPlayers"
-              :key="item.pid"
-              type="button"
-              class="krm-option kduel-option"
-              :class="{ 'krm-option-active': item.pid === duelPickerSelection }"
-              role="option"
-              :aria-selected="item.pid === duelPickerSelection"
-              :tabindex="(duelPickerSelection === item.pid || (duelPickerSelection === null && index === 0)) ? 0 : -1"
-              @keydown="duelPickerKeydown($event, index)"
-              @click="selectDuelPlayer(item.pid)"
-            >
+          <div v-else-if="duelPlayers.length" class="kduel-list" role="listbox" :aria-label="t('Онлайн-игроки', 'Online players')">
+            <button v-for="(item, index) in duelPlayers" :key="item.pid" type="button" class="krm-option kduel-option" :class="{ 'krm-option-active': item.pid === duelPickerSelection }" role="option" :aria-selected="item.pid === duelPickerSelection" :tabindex="(duelPickerSelection === item.pid || (duelPickerSelection === null && index === 0)) ? 0 : -1" @keydown="duelPickerKeydown($event, index)" @click="selectDuelPlayer(item.pid)">
               <span class="krm-option-name">{{ item.name }}</span>
             </button>
           </div>
           <div v-else class="krm-empty">{{ t('Других игроков онлайн нет', 'No other players online') }}</div>
           <div class="krp-actions kduel-actions">
-            <button
-              type="button"
-              class="krp-btn krm-btn-cancel"
-              @click="closeDuelPicker"
-            >{{ t('Отмена', 'Cancel') }}</button>
-            <button
-              type="button"
-              class="krp-btn krm-btn-go"
-              :disabled="duelPickerSelection === null"
-              @click="challengeDuelPlayer"
-            >{{ t('Вызвать на дуэль', 'Challenge') }}</button>
+            <button type="button" class="krp-btn krm-btn-cancel" @click="closeDuelPicker">{{ t('Отмена', 'Cancel') }}</button>
+            <button type="button" class="krp-btn krm-btn-go" :disabled="duelPickerSelection === null" @click="challengeDuelPlayer">{{ t('Вызвать на дуэль', 'Challenge') }}</button>
           </div>
         </div>
       </div>
@@ -773,11 +595,7 @@
             <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + duelWaitPct + ')' }"></span>
           </div>
           <div class="krp-actions">
-            <button
-              type="button"
-              class="krp-btn krm-btn-cancel"
-              @click="cancelDuelWait"
-            >{{ t('Отменить вызов', 'Cancel challenge') }}</button>
+            <button type="button" class="krp-btn krm-btn-cancel" @click="cancelDuelWait">{{ t('Отменить вызов', 'Cancel challenge') }}</button>
           </div>
         </div>
       </div>
@@ -810,27 +628,63 @@
             <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + duelInvitePct + ')' }"></span>
           </div>
           <div class="krp-actions">
-            <button
-              type="button"
-              class="krp-btn krp-btn-yes"
-              @click="respondDuelInvite(1)"
-            >{{ t('Принять', 'Accept') }}</button>
-            <button
-              type="button"
-              class="krp-btn krp-btn-no"
-              @click="respondDuelInvite(0)"
-            >{{ t('Отклонить', 'Decline') }}</button>
+            <button type="button" class="krp-btn krp-btn-yes" @click="respondDuelInvite(1)">{{ t('Принять', 'Accept') }}</button>
+            <button type="button" class="krp-btn krp-btn-no" @click="respondDuelInvite(0)">{{ t('Отклонить', 'Decline') }}</button>
           </div>
         </div>
       </div>
     </Transition>
   </Teleport>
 
-  <!-- Player car pick: turn-based choice of a fixed config from the server pool. -->
+  <!-- Player car pick / car vote: shared overlay on the .kcp-* card grid. -->
   <Teleport to="body">
     <Transition name="krp-fade">
-      <div v-if="carPickOpen && !rouletteVisible" class="krp-overlay kcp-overlay">
-        <div class="krp-panel kcp-panel" :class="[`kl-zoom-${hudPrefs.scale}`, 'kcp-cols-' + carPickGridCols]" role="dialog" :aria-label="t('Выбери машину', 'Choose car')">
+      <div v-if="(carPickOpen || carVoteOpen) && !rouletteVisible" class="krp-overlay kcp-overlay">
+        <div v-if="carVoteOpen" class="krp-panel kcp-panel" :class="[`kl-zoom-${hudPrefs.scale}`, 'kcp-cols-' + carVoteGridCols]" role="dialog" :aria-label="t('Голосование за машину', 'Vote for the car')">
+          <div class="krp-head"><span class="krp-dot"></span><span class="krp-title">{{ t('Голосование за машину', 'Vote for the car') }}</span></div>
+          <div class="kcp-top">
+            <div class="krp-from">{{ t('Выберите машину для заезда', 'Choose a car for this race') }}</div>
+            <div class="kcp-timerbar">
+              <div class="krp-timer"><span class="krp-secs">{{ carVoteSeconds }}</span><span class="krp-unit">{{ t('сек', 'sec') }}</span></div>
+              <div class="krp-bar" role="progressbar" :aria-label="t('Осталось времени', 'Time left')" :aria-valuenow="carVoteBarPercent">
+                <span class="krp-bar-fill" :style="{ transform: 'scaleX(' + carVoteBarPct + ')' }"></span>
+              </div>
+            </div>
+          </div>
+          <div class="kcp-status">
+            <span v-if="carVoteRound > 1" class="kcp-turn" role="status">{{ t('Раунд ' + carVoteRound + '/' + carVoteMaxRounds, 'Round ' + carVoteRound + '/' + carVoteMaxRounds) }}</span>
+            <span class="kcp-turn kcp-turn-mine" role="status">{{ t('Проголосовало ' + carVoteVoted + ' из ' + carVoteTotal, 'Voted ' + carVoteVoted + ' of ' + carVoteTotal) }}</span>
+          </div>
+          <div class="kcp-status"><span class="kcp-turn">{{ t('Можно передумать до конца голосования', 'You can change your vote until it closes') }}</span></div>
+          <div class="krm-list kcp-list" role="listbox" :aria-label="t('Список машин', 'Car list')">
+            <button v-for="(item, index) in carVoteModels" :key="item.model" type="button" class="krm-option kcp-option" :class="{ 'krm-option-active': item.model === carVoteMyVote, 'kcp-option-mine': true }" role="option" :aria-selected="item.model === carVoteMyVote" :aria-label="carPickCardLabel(item)" @keydown="carVoteKeydown($event, index)" @click="voteCar(item.model)">
+              <span class="kcp-thumb">
+                <img v-if="carVoteImageSrc(item)" class="kcp-thumb-img" :src="carVoteImageSrc(item)" alt="" @error="carVoteImageError(item)">
+                <span v-else class="kcp-thumb-empty" aria-hidden="true">{{ item.name.slice(0, 1) }}</span>
+              </span>
+              <span class="kcp-card">
+                <span class="kcp-name">{{ item.name }}</span>
+                <span v-if="item.config" class="kcp-config">{{ item.config }}</span>
+                <span class="kcp-stats">
+                  <span v-if="item.hp" class="kcp-stat"><b>{{ item.hp }}</b> {{ t('л.с.', 'hp') }}</span>
+                  <span v-if="item.weight" class="kcp-stat"><b>{{ item.weight }}</b> {{ t('кг', 'kg') }}</span>
+                  <span v-if="item.drive" class="kcp-stat">{{ t('привод', 'drive') }} <b>{{ item.drive }}</b></span>
+                  <span v-if="item.trans" class="kcp-stat">{{ t('КПП', 'trans') }} <b>{{ item.trans }}</b></span>
+                  <span v-if="item.top" class="kcp-stat"><b>{{ item.top }}</b> {{ t('км/ч', 'km/h') }}</span>
+                  <span v-if="item.accel" class="kcp-stat">0–100: <b>{{ item.accel }}</b> {{ t('с', 's') }}</span>
+                  <span v-if="item.torque" class="kcp-stat"><b>{{ item.torque }}</b> {{ t('Нм', 'Nm') }}</span>
+                  <span v-if="item.induction" class="kcp-stat">{{ t('впуск', 'induction') }} <b>{{ item.induction }}</b></span>
+                </span>
+                <span class="kcp-stats">
+                  <span v-if="!carVoteBlind" class="kcp-stat">{{ t('Голосов: ', 'Votes: ') }}<b>{{ carVoteCount(index) }}</b></span>
+                  <span v-if="carVoteIsLeader(index)" class="kcp-window">{{ t('Лидер', 'Leading') }}</span>
+                  <span v-if="item.model === carVoteMyVote" class="kcp-window">{{ t('Ваш голос', 'Your vote') }}</span>
+                </span>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div v-else class="krp-panel kcp-panel" :class="[`kl-zoom-${hudPrefs.scale}`, 'kcp-cols-' + carPickGridCols]" role="dialog" :aria-label="t('Выбери машину', 'Choose car')">
           <div class="krp-head"><span class="krp-dot"></span><span class="krp-title">{{ t('Выбери машину', 'Choose car') }}</span></div>
           <div class="kcp-top">
             <div class="krp-from">{{ t('Выбери машину для заезда', 'Choose a car for this race') }}</div>
@@ -905,20 +759,8 @@
             <span class="krc-unit">{{ t('сек', 'sec') }}</span>
           </div>
           <div class="krc-actions">
-            <button
-              type="button"
-              class="krc-btn krc-btn-yes"
-              :class="{ 'krc-btn-on': readyVote === 1 }"
-              :aria-pressed="readyVote === 1"
-              @click="voteReady(1)"
-            >{{ t('Готов', 'Ready') }}</button>
-            <button
-              type="button"
-              class="krc-btn krc-btn-no"
-              :class="{ 'krc-btn-on': readyVote === 0 }"
-              :aria-pressed="readyVote === 0"
-              @click="voteReady(0)"
-            >{{ t('Не готов', 'Not ready') }}</button>
+            <button type="button" class="krc-btn krc-btn-yes" :class="{ 'krc-btn-on': readyVote === 1 }" :aria-pressed="readyVote === 1" @click="voteReady(1)">{{ t('Готов', 'Ready') }}</button>
+            <button type="button" class="krc-btn krc-btn-no" :class="{ 'krc-btn-on': readyVote === 0 }" :aria-pressed="readyVote === 0" @click="voteReady(0)">{{ t('Не готов', 'Not ready') }}</button>
           </div>
           <div class="krc-meta">{{ t('нужно', 'need') }} {{ readyRequired }} · {{ t('можно передумать', 'you can change your vote') }}</div>
         </div>
@@ -941,12 +783,7 @@
           <header class="kst-head">
             <span class="kst-dot"></span>
             <span class="kst-title">{{ t('НАСТРОЙКИ KE', 'KE SETTINGS') }}</span>
-            <button
-              type="button"
-              class="kst-close"
-              :title="t('Закрыть', 'Close')"
-              :aria-label="t('Закрыть настройки', 'Close settings')"
-              @click="closeSettings"
+            <button type="button" class="kst-close" :title="t('Закрыть', 'Close')" :aria-label="t('Закрыть настройки', 'Close settings')" @click="closeSettings"
             ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           </header>
 
@@ -1003,12 +840,7 @@
 
           <div class="kst-foot">
             <div class="kst-reset-row">
-              <button
-                type="button"
-                class="kst-reset"
-                :class="{ 'kst-reset-armed': resetArmed }"
-                @click="resetArmed ? resetHudPrefs() : askResetHudPrefs()"
-              >{{ resetArmed ? t('Подтвердить сброс?', 'Confirm reset?') : t('Сбросить настройки', 'Reset settings') }}</button>
+              <button type="button" class="kst-reset" :class="{ 'kst-reset-armed': resetArmed }" @click="resetArmed ? resetHudPrefs() : askResetHudPrefs()">{{ resetArmed ? t('Подтвердить сброс?', 'Confirm reset?') : t('Сбросить настройки', 'Reset settings') }}</button>
               <button v-if="resetArmed" type="button" class="kst-reset kst-reset-cancel" @click="cancelResetHudPrefs">{{ t('Отмена', 'Cancel') }}</button>
             </div>
             <span class="kst-hint">/ke</span>
@@ -1036,6 +868,7 @@ import { createRing } from './hud/ring.js'
 import { createLobby } from './hud/lobby.js'
 import { createResult } from './hud/result.js'
 import { createCarPick } from './hud/carPick.js'
+import { createCarVote } from './hud/carVote.js'
 import { createRace } from './hud/race.js'
 import { createClocks } from './hud/clock.js'
 
@@ -1055,6 +888,7 @@ const ring = createRing(core, state)
 const lobby = createLobby(core, state)
 const result = createResult(core, state, effects, lobby)
 const carPick = createCarPick(core)
+const carVote = createCarVote(core)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
 
 const { hudPrefs, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
@@ -1122,6 +956,11 @@ const { carPickOpen, carPickSeconds, carPickBarPct, carPickBarPercent, carPickMo
   carPickActing, carPickTurnName, carPickWindowPct, carPickHpWindow, carPickHpMin, carPickHpMax, carPickGridCols,
   carPickSent, carPickChosen, carPickCanPick, carPickImageSrc, carPickImageError,
   carPickCardLabel, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
+
+const { carVoteOpen, carVoteRound, carVoteMaxRounds, carVoteSeconds, carVoteBarPct, carVoteBarPercent,
+  carVoteModels, carVoteBlind, carVoteVoted, carVoteTotal, carVoteMyVote, carVoteGridCols,
+  carVoteImageSrc, carVoteImageError, carVoteCount, carVoteIsLeader,
+  hideCarVote, applyCarVote, voteCar, carVoteKeydown } = carVote
 
 // Isolated clock widgets: updates to the 10 Hz ring clock and 1 Hz elapsed
 // timer stay inside the tiny child components instead of re-rendering the root.
@@ -1296,6 +1135,7 @@ onMounted(() => {
   events.on('KunetskaReadyCheck', applyReadyCheck)
   events.on('KunetskaTrackVote', applyTrackVote)
   events.on('KunetskaCarPick', applyCarPick)
+  events.on('KunetskaCarVote', applyCarVote)
   events.on('KunetskaLanguage', applyLanguage)
   events.on('KunetskaUiCommand', applyUiCommand)
   events.on('KunetskaUiSync', applyUiSync)
@@ -1409,6 +1249,7 @@ onUnmounted(() => {
   events.off('KunetskaReadyCheck', applyReadyCheck)
   events.off('KunetskaTrackVote', applyTrackVote)
   events.off('KunetskaCarPick', applyCarPick)
+  events.off('KunetskaCarVote', applyCarVote)
   events.off('KunetskaLanguage', applyLanguage)
   events.off('KunetskaUiCommand', applyUiCommand)
   events.off('KunetskaUiSync', applyUiSync)
@@ -1456,6 +1297,7 @@ onUnmounted(() => {
   clearResultTimer()
   hideTrackVote()
   hideCarPick()
+  hideCarVote()
 })
 </script>
 

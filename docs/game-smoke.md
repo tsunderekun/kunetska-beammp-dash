@@ -55,6 +55,30 @@ foreach ($fmt in "sprint", "ring", "rally", "drag", "derby", "heat_final") {
 
 Каждый успешный заезд печатает `GAME SMOKE PASS`, при `--repeat` — строку `run: i/N`, затем `race_id`, формат, трассу, число пройденных CP, место, время, штраф, очки, причину окончания; для `ring` добавляется `laps: done/total`, для `heat_final` — `stage`. При ошибке — `SMOKE FAILED (format=..., repeat=i/N)`, состояние сервера и хвост `Server.log`, код возврата `1`.
 
+## Vote-smoke (выбор машины голосованием)
+
+`scripts/game_smoke_vote.py` — отдельный одноклиентский прогон для `car_pick_mode=vote`. Он импортирует транспорт и хелперы `scripts/game_smoke.py`, но пишет свою фикстуру: `settings.txt` с `car_pick_mode=vote` (правила `sprint` те же) и `active_pool.txt` из трёх ванильных моделей (`covet|race`, `etk800|844_250_A`, `pickup|d15_4wd_A`) с 12 полями из `dashboard/vanilla_stats.json`.
+
+Запуск (после первичной настройки каталога через `game_smoke.py --setup-server` или с `--setup-server`):
+
+```powershell
+python scripts/game_smoke_vote.py --ssh <user>@<host> --remote-dir ~/ke_smoke_server --port 30815
+```
+
+Флаги те же, что у основного smoke (кроме `--format`/`--repeat`/`--ring-laps`): `--ssh`, `--remote-dir`, `--port`, `--map`, `--game-host`, `--setup-server`, `--auth-key-env`, `--user-path`, `--game-exe`, `--launcher-exe`, `--timeout`, `--connect-timeout`, `--cp-delay`, `--no-desktop-cleanup`.
+
+Что проверяется:
+
+- сервер стартует `sprint` с `car_pick_mode=vote` и присылает `ke_car_vote`; клиентский Lua открывает оверлей (`M._carVote.show == true`, не меньше 3 карточек);
+- фаза сервера `ready`, `state.json` подтверждает `car_pick_mode=vote` и состав участников;
+- голос отдаётся через глобальный мост `ke_vote_car(model)` за модель, отличную от `covet` (при наличии — `etk800`); при одном участнике сервер сразу закрывает раунд;
+- победитель совпадает с выбранной карточкой: `state.car_model` и `state.car_config` равны модели и зафиксированному конфигу карточки, `race_start.car` — имени выбранной машины; оверлей закрыт после `ke_prepare`;
+- дальше обычная цепочка `sprint`: `racing`, `cp_total > 0`, телепорты по CP, финиш, `race_start`/`race_finish`/`race_end` с `reason=all_finished` и без DQ.
+
+Успех печатает `GAME VOTE SMOKE PASS` и сводку (race_id, число карточек, выбранная модель и конфиг, CP, место, время, end); ошибка — `VOTE SMOKE FAILED`, состояние сервера, состояние голосования клиента и хвост `Server.log`, код 1.
+
+Ограничения: один клиент — проверяются оверлей, один голос, досрочный финиш и победитель; ничья, перегон 15 секунд, смена голоса и дисконнект несколькими игроками проверяются серверным harness (`scripts/tests/test_car_vote_server.py`, `scripts/tests/lua/car_vote_server_harness.lua`). Визуальный HUD-рендер оверлея этим прогоном не проверяется.
+
 ## Сценарии и проверки
 
 Фикстура `settings.txt` собирается под выбранный формат: `race_format`, `checkpoints_enabled` (`1` для `sprint`/`rally`/`ring`/`heat_final`, `0` для `drag`/`derby`) и `ring_laps`; `active_pool.txt` и `modules.runtime` общие (одна машина `Ibishu Covet`, конфиг `race`). Флаг `repair_mode=allow`, `cut_mode=off`, `cut_limit=0` остаётся для всех форматов, потому что прогон телепортирует машину между точками.
@@ -89,7 +113,7 @@ foreach ($fmt in "sprint", "ring", "rally", "drag", "derby", "heat_final") {
 - `heat_final` проверяет только стадию `single`; отбор + пауза + финал (нужно ≥3 участников) и две пары `race_start`/`race_end` этим прогоном не проверяются;
 - `derby` проверяет только запуск и финиш без CP; тараны, начисление очков за урон/время/ремонт и щиты не автоматизированы;
 - `ring` использует телепорты по CP и плоскости финиша, а не реальные круги; проверяется число кругов и CP, но не время круга и не HUD;
-- не проверяются дуэли, ready-check, штрафы за срез, DNF по поломке, голосования и предложение заезда;
+- не проверяются дуэли, ready-check, штрафы за срез, DNF по поломке, голосование за заезд/карту и предложение заезда; выбор машины голосованием — отдельный `scripts/game_smoke_vote.py`;
 - используется существующий профиль BeamNG (`userFolder`); для полной изоляции можно передать отдельный `--user-path` с установленным BeamMP-модом;
 - при смене формата между запусками на одном тестовом сервере сохраняется последний `finish_point.txt`; сервер при необходимости сам перестраивает/перевыбирает финиш и старт (с ретраями);
 - во время прогона игра занимает экран/GPU этой машины; запускать ночью или когда компьютер свободен;

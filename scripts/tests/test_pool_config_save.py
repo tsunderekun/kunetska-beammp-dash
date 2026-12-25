@@ -160,13 +160,15 @@ class EventsPoolSaveTests(unittest.TestCase):
 
     def test_car_pick_mode_defaults_sanitize_and_settings(self):
         self.assertEqual('random', dashboard.EVENTS_CAR_PICK_MODE_DEFAULT)
-        self.assertEqual(('random', 'player'), dashboard.EVENTS_CAR_PICK_MODES)
+        self.assertEqual(('random', 'player', 'vote'),
+                         dashboard.EVENTS_CAR_PICK_MODES)
         cfg, _vehicles = dashboard._build_events_pool_config([])
         self.assertEqual('random', cfg['car_pick_mode'])
         for raw, expected in (
                 (None, 'random'), ('', 'random'), ('bogus', 'random'),
                 (1, 'random'), (True, 'random'), ('PLAYER', 'player'),
-                (' player ', 'player'), ('random', 'random')):
+                (' player ', 'player'), ('random', 'random'),
+                ('VOTE', 'vote'), (' vote ', 'vote'), ('vote', 'vote')):
             with self.subTest(raw=raw):
                 self.assertEqual(expected, dashboard._sanitize_car_pick_mode(raw))
 
@@ -178,6 +180,13 @@ class EventsPoolSaveTests(unittest.TestCase):
         self.assertEqual('player', persisted['car_pick_mode'])
 
         with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump({'car_pick_mode': 'vote'}, handle)
+        cfg, _vehicles = dashboard._build_events_pool_config([])
+        self.assertEqual('vote', cfg['car_pick_mode'])
+        persisted = dashboard._persistable_events_pool_config(cfg)
+        self.assertEqual('vote', persisted['car_pick_mode'])
+
+        with open(self.pool, 'w', encoding='utf-8') as handle:
             json.dump({'car_pick_mode': 'nope'}, handle)
         cfg, _vehicles = dashboard._build_events_pool_config([])
         self.assertEqual('random', cfg['car_pick_mode'])
@@ -186,6 +195,10 @@ class EventsPoolSaveTests(unittest.TestCase):
             {'language': 'en', 'car_pick_mode': 'player'})
         with open(self.settings, encoding='utf-8') as handle:
             self.assertIn('car_pick_mode=player', handle.read().splitlines())
+        dashboard.write_events_settings_file(
+            {'language': 'en', 'car_pick_mode': 'vote'})
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('car_pick_mode=vote', handle.read().splitlines())
         dashboard.write_events_settings_file({'language': 'en'})
         with open(self.settings, encoding='utf-8') as handle:
             self.assertIn('car_pick_mode=random', handle.read().splitlines())
@@ -202,6 +215,20 @@ class EventsPoolSaveTests(unittest.TestCase):
         with open(self.settings, encoding='utf-8') as handle:
             self.assertIn('car_pick_mode=player', handle.read().splitlines())
         self.assertEqual('player',
+                         self.client.get('/api/events/pool').get_json()['car_pick_mode'])
+
+        self.commands.clear()
+        response = self.client.post('/api/events/pool', json=self.body(
+            car_pick_mode='vote'))
+        self.assertEqual(200, response.status_code, response.get_json())
+        config = response.get_json()['config']
+        self.assertEqual('vote', config['car_pick_mode'])
+        self.assertIn('SET_CAR_PICK_MODE|vote', self.commands)
+        with open(self.pool, encoding='utf-8') as handle:
+            self.assertEqual('vote', json.load(handle)['car_pick_mode'])
+        with open(self.settings, encoding='utf-8') as handle:
+            self.assertIn('car_pick_mode=vote', handle.read().splitlines())
+        self.assertEqual('vote',
                          self.client.get('/api/events/pool').get_json()['car_pick_mode'])
 
         # Invalid values are sanitised to random, never stored as-is.

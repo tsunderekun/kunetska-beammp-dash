@@ -92,7 +92,7 @@ EVENTS_TRACKS_MODE_DEFAULT = 'library'
 EVENTS_TRACKS_MAX_DEFAULT = 25
 EVENTS_TRACKS_MAX_RANGE = (10, 100)
 EVENTS_TRACKS_DEDUPE_DEFAULT = True
-EVENTS_CAR_PICK_MODES = ('random', 'player')
+EVENTS_CAR_PICK_MODES = ('random', 'player', 'vote')
 EVENTS_CAR_PICK_MODE_DEFAULT = 'random'
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
@@ -1487,7 +1487,7 @@ def _sanitize_tracks_mode(value):
 
 
 def _sanitize_car_pick_mode(value):
-    """Car pick mode: random from pool or each player chooses a car."""
+    """Car pick mode: random from pool, each player chooses, or a shared vote."""
     if isinstance(value, str):
         mode = value.strip().lower()
         if mode in EVENTS_CAR_PICK_MODES:

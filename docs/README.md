@@ -27,6 +27,8 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](en/docker.md) | BeamMP and the dashboard in one container |
 | [Roadmap](en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
 | [UI audit](en/ui-audit.md) | Playwright layout and accessibility check |
+| [Game smoke test](en/game-smoke.md) | In-game sprint, car vote and race format smoke via BeamNG `-luastdin` + SSH test server |
+| [Release v1.8.4](en/releases/v1.8.4.md) | Third car pick mode: voting |
 | [Release v1.8.3](en/releases/v1.8.3.md) | Checkpoint route matching fix |
 | [Release v1.8.2](en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
 | [Release v1.8.1](en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
@@ -59,6 +61,7 @@ English docs are canonical. Russian files at the current paths are the original 
 | [Docker](docker.md) | BeamMP и панель в одном контейнере |
 | [Планы](roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
 | [UI-аудит](ui-audit.md) | Playwright-проверка вёрстки и доступности |
+| [Релиз v1.8.4](releases/v1.8.4.md) | Третий режим выбора машины — голосование |
 | [Релиз v1.8.3](releases/v1.8.3.md) | Фикс регистрации чекпоинтов на самопересекающихся трассах |
 | [Релиз v1.8.2](releases/v1.8.2.md) | Громкость звуков сфер и новый плейлист заездов |
 | [Релиз v1.8.1](releases/v1.8.1.md) | Сетка пикера 3×3 со сжатием и скроллом |

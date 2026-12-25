@@ -7345,6 +7345,9 @@ function ke_uiHudReady()
     if M._carPick and M._carPick.show and M._emitCarPick then
         M._emitCarPick(M._carPick)
     end
+    if M._carVote and M._carVote.show and M._emitCarVote then
+        M._emitCarVote(M._carVote)
+    end
     if M.ui.pendingLang then
         -- The app pushed its localStorage language a moment ago; the /ke
         -- choice wins and also becomes the app's saved preference.
@@ -8264,6 +8267,7 @@ local function onPrepare(rawData)
     -- The picker belongs to the phase before the start: a fresh prepare
     -- closes the choice window instead of leaving it on screen.
     if M._hideCarPick then M._hideCarPick() end
+    if M._hideCarVote then M._hideCarVote() end
     -- Duels never use the cached track library: drop any previous race context
     -- and build the short straight route locally from the prepare payload.
     if M._raceFormatKey == "duel" then
@@ -8875,6 +8879,7 @@ local function onStop(reason)
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
     if M._hideCarPick then M._hideCarPick() end
+    if M._hideCarVote then M._hideCarVote() end
     -- Race over: the once-per-race cut report and finish guards start fresh.
     M._cutReported = nil
     M._arrivedSent = nil
@@ -9558,6 +9563,7 @@ function M.onUpdate(dt)
     M._lastFrameDt = tonumber(dt) or 0
     M._trackVoteTick()
     M._carPickTick()
+    M._carVoteTick()
     M._nodegrabTick(dt)
     M._fairnessRequestTick(dt)
     M._ghostTick = (M._ghostTick or 0) - (tonumber(dt) or 0)
@@ -9918,6 +9924,12 @@ function M.onUpdate(dt)
                     score = d + (tonumber(candAt) or 0) * 0.02
                 end
                 if maxAdvance and candAt > lastAt + maxAdvance then
+                    score = d + 60
+                end
+                if maxAdvance and candAt < lastAt - maxAdvance then
+                    -- A large backward jump is also a teleport (recovery,
+                    -- repair, smoke): keep the current leg preferred when an
+                    -- overlapping earlier leg happens to be physically near.
                     score = d + 60
                 end
                 if score < bestScore then
@@ -10543,10 +10555,38 @@ end
 -- the route matcher keeps the pre-teleport segment and the crash sampler sees
 -- the teleport as an instant speed drop.
 M._resetAfterTeleport = function(protectSec)
-    M._racePath.lastAt = nil
-    M._racePath.lastPos = nil
+    -- A teleport (recovery, repair, smoke) drops the car onto the route.
+    -- Anchor the matcher to the current objective (the next checkpoint, or
+    -- the finish after the last one) instead of a free scan: on a
+    -- self-overlapping route a free scan can latch onto an earlier leg near
+    -- the car and then refuse a real checkpoint by the 120 m progress window.
+    local route = M._racePath and M._racePath.route or nil
+    local atDist = nil
+    if route and #route >= 2 and M._race and M._race.checkpointsEnabled then
+        local cpIdx = tonumber(M._race.currentCpIdx) or 1
+        local meta = M._cpMeta and M._cpMeta[cpIdx] or nil
+        if meta and tonumber(meta.routeDist) then
+            atDist = tonumber(meta.routeDist)
+        elseif tonumber(M._racePath.len) then
+            atDist = tonumber(M._racePath.len)
+        end
+    end
+    if atDist ~= nil then
+        M._racePath.lastAt = atDist
+        local bestI, bestDiff = 2, math.huge
+        for i = 2, #route do
+            local diff = math.abs((tonumber(route[i].dist) or 0) - atDist)
+            if diff < bestDiff then bestDiff, bestI = diff, i end
+        end
+        M._routeIdx = bestI
+    else
+        M._racePath.lastAt = 0
+        M._routeIdx = 2
+    end
+    local vehNow = be and be.getPlayerVehicle and be:getPlayerVehicle(0) or nil
+    local pNow = vehNow and vehNow.getPosition and vehNow:getPosition() or nil
+    M._racePath.lastPos = pNow and vec3(pNow.x, pNow.y, pNow.z) or nil
     M._cpPrevPos = nil
-    M._routeIdx = 2
     M._rt.pendingTeleport = nil
     M._rt.updateTimer = 0
     M._rt.lastVel = nil
@@ -11058,6 +11098,7 @@ function M.onClientEndMission()
         M._zCache = nil
         if M._hideTrackVote then M._hideTrackVote() end
         if M._hideCarPick then M._hideCarPick() end
+        if M._hideCarVote then M._hideCarVote() end
         -- clearMarkers drops the race flags, path, teleport, powerups, boost
         -- state and the mystery wheel, so most of the teardown is already there.
         M._clearMarkers()
@@ -11858,6 +11899,308 @@ function ke_send_car(model)
 end
 M.ke_send_car = ke_send_car
 
+-- ================= CAR VOTE (car_pick_mode=vote) =================
+-- ke_car_vote payload:
+--   show|1|<seq>|<round>|<maxRounds>|<seconds>|<blind>|<voted>|<total>|<myVote>|<counts>|<items>
+-- or hide. items are "~"-separated; each item has the same 12 "|" fields as
+-- car pick v2:
+--   model|name|config|hp|weight|drive|trans|top|accel|torque|induction|preview
+-- counts is "index=count" comma-separated with 1-based indices into items
+-- (voter names are never sent). The server owns the round and sends hide when
+-- it ends; the client mirrors the active vote in the HUD (KunetskaCarVote)
+-- and sends the chosen model back through ke_vote_car as <seq>|<model>.
+-- Votes may change until the deadline. The vote runs before ke_prepare, so a
+-- fresh prepare/stop/end-mission/hide/TTL clears it. No top-level locals here.
+M._carVote = {
+    show = false,
+    seq = "",
+    round = 0,
+    maxRounds = 0,
+    seconds = 0,
+    deadline = 0,
+    blind = false,
+    voted = 0,
+    total = 0,
+    myVote = "",
+    counts = {},
+    models = {},
+    nextCheck = 0,
+}
+
+M._emitCarVote = function(state)
+    local st = state or M._carVote
+    local payload = { show = false }
+    local models = st.models or {}
+    if st.show and #models > 0 then
+        local remaining = math.floor(tonumber(st.seconds) or 0)
+        local deadline = tonumber(st.deadline) or 0
+        if deadline > 0 then
+            remaining = math.ceil(deadline - os.time())
+        end
+        if remaining > 120 then remaining = 120 end
+        if remaining > 0 then
+            payload = {
+                show = true,
+                seq = tostring(st.seq or ""),
+                round = tonumber(st.round) or 1,
+                maxRounds = tonumber(st.maxRounds) or 1,
+                seconds = remaining,
+                blind = st.blind == true,
+                voted = tonumber(st.voted) or 0,
+                total = tonumber(st.total) or 0,
+                myVote = tostring(st.myVote or ""),
+                counts = st.counts or {},
+                models = models,
+            }
+        end
+    end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaCarVote", payload)
+        end
+    end)
+end
+
+M._hideCarVote = function()
+    local st = M._carVote
+    st.show = false
+    st.seq = ""
+    st.round = 0
+    st.maxRounds = 0
+    st.seconds = 0
+    st.deadline = 0
+    st.blind = false
+    st.voted = 0
+    st.total = 0
+    st.myVote = ""
+    st.counts = {}
+    st.models = {}
+    st.nextCheck = 0
+    M._emitCarVote(st)
+end
+
+function M.ke_car_vote(raw)
+    if type(raw) ~= "string" then
+        M._hideCarVote()
+        return
+    end
+    local text = raw:match("^%s*(.-)%s*$") or ""
+    if text == "" or text:lower() == "hide" then
+        M._hideCarVote()
+        return
+    end
+    local function take(rest)
+        if rest == nil then return nil, nil end
+        local head, tail = rest:match("^([^|]*)|(.*)$")
+        if head == nil then return rest, nil end
+        return head, tail
+    end
+    local function splitFields(value)
+        local out = {}
+        local start = 1
+        while true do
+            local pos = value:find("|", start, true)
+            if not pos then
+                out[#out + 1] = value:sub(start)
+                break
+            end
+            out[#out + 1] = value:sub(start, pos - 1)
+            start = pos + 1
+        end
+        return out
+    end
+    local kind, rest = take(text)
+    kind = tostring(kind or ""):match("^%s*(.-)%s*$"):lower()
+    if kind ~= "show" or rest == nil then
+        M._hideCarVote()
+        return
+    end
+    local version, after = take(rest)
+    version = tostring(version or ""):match("^%s*(.-)%s*$")
+    if version ~= "1" or after == nil then
+        M._hideCarVote()
+        return
+    end
+    local seqRaw, roundRaw, maxRaw, secRaw, blindRaw, votedRaw, totalRaw, myVoteRaw, countsRaw, itemsRaw
+    local cursor = after
+    seqRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    roundRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    maxRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    secRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    blindRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    votedRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    totalRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    myVoteRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    countsRaw, cursor = take(cursor)
+    if cursor == nil then M._hideCarVote() return end
+    itemsRaw = cursor
+
+    local function finiteNumber(value)
+        local s = tostring(value or ""):match("^%s*(.-)%s*$") or ""
+        if s == "" then return nil end
+        local n = tonumber(s)
+        if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+        return n
+    end
+    local seq = tostring(seqRaw or ""):match("^%s*([%w_%.%-]+)%s*$")
+    if not seq or seq == "-1" then
+        M._hideCarVote()
+        return
+    end
+    local roundN = finiteNumber(roundRaw)
+    local maxN = finiteNumber(maxRaw)
+    if not roundN or not maxN then
+        M._hideCarVote()
+        return
+    end
+    roundN = math.floor(roundN)
+    maxN = math.floor(maxN)
+    if roundN < 1 or roundN > 99 or maxN < 1 or maxN > 99 or roundN > maxN then
+        M._hideCarVote()
+        return
+    end
+    local sec = finiteNumber(secRaw)
+    if not sec or sec <= 0 then
+        M._hideCarVote()
+        return
+    end
+    sec = math.max(1, math.min(120, math.floor(sec)))
+    local votedN = finiteNumber(votedRaw)
+    local totalN = finiteNumber(totalRaw)
+    if not votedN or not totalN then
+        M._hideCarVote()
+        return
+    end
+    votedN = math.max(0, math.min(255, math.floor(votedN)))
+    totalN = math.max(0, math.min(255, math.floor(totalN)))
+
+    local entries = {}
+    local seen = {}
+    for chunk in tostring(itemsRaw or ""):gmatch("([^~]+)") do
+        local f = splitFields(chunk)
+        local model = nil
+        if #f == 12 then
+            local m = tostring(f[1] or ""):match("^%s*(.-)%s*$") or ""
+            if m ~= "" and #m <= 64 and not m:find("[%c|~;\"'\\]") then model = m end
+        end
+        if model and not seen[model] then
+            seen[model] = true
+            local name = M._carPickText(f[2], 80)
+            if name == "" then name = model end
+            entries[#entries + 1] = {
+                model = model,
+                name = name,
+                config = M._carPickText(f[3], 120),
+                hp = M._carPickNumber(f[4], 0, 20000),
+                weight = M._carPickNumber(f[5], 0, 100000),
+                drive = M._carPickText(f[6], 24),
+                trans = M._carPickText(f[7], 24),
+                top = M._carPickNumber(f[8], 0, 1000),
+                accel = M._carPickNumber(f[9], 0, 120),
+                torque = M._carPickNumber(f[10], 0, 50000),
+                induction = M._carPickText(f[11], 32),
+                preview = M._carPickText(f[12], 160, true),
+            }
+        end
+    end
+    if #entries == 0 then
+        M._hideCarVote()
+        return
+    end
+
+    local myVote = ""
+    local myRaw = tostring(myVoteRaw or ""):match("^%s*(.-)%s*$") or ""
+    if myRaw ~= "" and myRaw ~= "-" and seen[myRaw] then
+        myVote = myRaw
+    end
+
+    local blind = tostring(blindRaw or ""):match("^%s*(.-)%s*$") == "1"
+    local counts = {}
+    if not blind then
+        local ctext = tostring(countsRaw or ""):match("^%s*(.-)%s*$") or ""
+        if ctext ~= "" and ctext ~= "-" then
+            for pair in ctext:gmatch("[^,]+") do
+                local idxS, cntS = pair:match("^%s*(%d+)%s*=%s*(%d+)%s*$")
+                local idx = tonumber(idxS or "")
+                local cnt = tonumber(cntS or "")
+                if idx and cnt and idx >= 1 and idx <= #entries then
+                    cnt = math.max(0, math.min(255, math.floor(cnt)))
+                    counts[idx] = cnt
+                end
+            end
+        end
+    end
+
+    local st = M._carVote
+    if not (st.show and st.seq == seq) then
+        st.counts = {}
+        st.models = {}
+        st.myVote = ""
+    end
+    st.show = true
+    st.seq = seq
+    st.round = roundN
+    st.maxRounds = maxN
+    st.seconds = sec
+    st.deadline = os.time() + sec
+    st.blind = blind
+    st.voted = votedN
+    st.total = totalN
+    st.myVote = myVote
+    st.counts = counts
+    st.models = entries
+    st.nextCheck = 0
+    M._emitCarVote(st)
+end
+
+M._carVoteTick = function()
+    local st = M._carVote
+    if not st or not st.show then return end
+    local clockNow = os.clock()
+    if clockNow < (st.nextCheck or 0) then return end
+    st.nextCheck = clockNow + 1
+    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+        M._hideCarVote()
+    end
+end
+
+-- HUD vote. engineLua calls ke_vote_car('<model>'); only a model from the
+-- active round is accepted before the deadline. Repeating the current vote
+-- is a no-op; changing it to another offered model is allowed. Returns false
+-- outside an active, unexpired vote or for an unknown/duplicate choice.
+function ke_vote_car(model)
+    local st = M._carVote
+    if not st or not st.show then return false end
+    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+        M._hideCarVote()
+        return false
+    end
+    local chosen = tostring(model or ""):match("^%s*(.-)%s*$")
+    if not chosen or chosen == "" then return false end
+    local allowed = false
+    for _, entry in ipairs(st.models or {}) do
+        if entry.model == chosen then
+            allowed = true
+            break
+        end
+    end
+    if not allowed then return false end
+    if st.myVote == chosen then return false end
+    if not TriggerServerEvent then return false end
+    TriggerServerEvent("ke_vote_car", tostring(st.seq) .. "|" .. chosen)
+    st.myVote = chosen
+    return true
+end
+M.ke_vote_car = ke_vote_car
+
 function M.ke_modules(raw)
     if type(raw) ~= "string" then return end
     for key, value in raw:gmatch("([%w_]+)=([^;]*)") do
@@ -11932,6 +12275,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_ready_check", M.ke_ready_check)
         addSafeHandler("ke_track_vote", M.ke_track_vote)
         addSafeHandler("ke_car_pick", M.ke_car_pick)
+        addSafeHandler("ke_car_vote", M.ke_car_vote)
         addSafeHandler("ke_language", M.ke_language)
         -- BeamMP fires this locally for the local player's own chat message,
         -- which is what makes /ke work without a server round trip.

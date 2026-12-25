@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & Kunetska Race
 
-[![Version](https://img.shields.io/badge/version-v1.8.3-3B82F6)](docs/en/releases/v1.8.3.md)
+[![Version](https://img.shields.io/badge/version-v1.8.4-3B82F6)](docs/en/releases/v1.8.4.md)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
@@ -14,7 +14,7 @@ Ein Flask-Dashboard für einen BeamMP-Server und die Mods `KunetskaEvents` für 
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten plus optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` muss nicht nach außen veröffentlicht werden.
 
-Aktuelle Version: `v1.8.3` ? die Checkpoint-Registrierung auf selbst ?berschneidenden Sprint-/Rally-Strecken in Startn?he wurde korrigiert. ?nderungen und Update: [docs/en/releases/v1.8.3.md](docs/en/releases/v1.8.3.md).
+Aktuelle Version: `v1.8.4` — der dritte Modus der Fahrzeugwahl `vote` ist da: alle sehen dieselbe zufällige Fahrzeugliste, stimmen gleichzeitig mit Live-Zählern ab, bei Gleichstand gibt es eine 15-Sekunden-Stichwahl unter den Führenden oder eine Zufallsauswahl; das Gewinnerfahrzeug ist für alle gleich. Änderungen und Update: [docs/en/releases/v1.8.4.md](docs/en/releases/v1.8.4.md).
 
 Dies ist eine Übersetzung der Community. Die englische Dokumentation ist maßgeblich.
 

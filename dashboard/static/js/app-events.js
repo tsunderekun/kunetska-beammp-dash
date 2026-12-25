@@ -418,7 +418,10 @@
       // reset the selector, and unknown values fall back to random.
       if (d.car_pick_mode !== undefined && d.car_pick_mode !== null) {
         const carPickEl = document.getElementById('ev-car-pick-mode');
-        if (carPickEl) carPickEl.value = d.car_pick_mode === 'player' ? 'player' : 'random';
+        if (carPickEl) {
+          carPickEl.value = ['random', 'player', 'vote'].includes(d.car_pick_mode)
+            ? d.car_pick_mode : 'random';
+        }
       }
       setFairnessMode('ev-cut-mode', d.cut_mode);
       setFairnessInt('ev-cut-penalty', d.cut_penalty_sec, ['5', '10', '15', '20'], 10, [5, 60], 'сек');
@@ -1322,7 +1325,8 @@
         const tracks_max = Number.isFinite(tracksMaxRaw) ? Math.max(10, Math.min(100, tracksMaxRaw)) : 25;
         const tracks_dedupe = true;
         const carPickEl = document.getElementById('ev-car-pick-mode');
-        const car_pick_mode = (carPickEl && carPickEl.value === 'player') ? 'player' : 'random';
+        const car_pick_mode = (carPickEl && ['random', 'player', 'vote'].includes(carPickEl.value))
+          ? carPickEl.value : 'random';
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();

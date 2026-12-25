@@ -293,6 +293,7 @@ class CountdownGlobalSettingTests(unittest.TestCase):
             r'<select id="ev-car-pick-mode"[^>]*onchange="saveEventsPool\(true\)"')
         self.assertIn('<option value="random">Случайно из пула</option>', settings_pane)
         self.assertIn('<option value="player">Выбор игроком</option>', settings_pane)
+        self.assertIn('<option value="vote">Голосование</option>', settings_pane)
         self.assertIn('id="ev-settings-readonly-banner"', settings_pane)
         self.assertIn('id="ev-readonly-banner"', events_pane)
         self.assertIn("switchNavTab('race-settings')", events_pane)
@@ -409,10 +410,51 @@ class CountdownGlobalSettingTests(unittest.TestCase):
             "assertMode('random', 'config without car pick mode');",
             "applyEventsPoolControls({ car_pick_mode: 'player' });",
             "assertMode('player', 'explicit player mode');",
+            "applyEventsPoolControls({ car_pick_mode: 'vote' });",
+            "assertMode('vote', 'explicit vote mode');",
             "applyEventsPoolControls({ car_pick_mode: 'bogus' });",
             "assertMode('random', 'unknown value falls back to random');",
+            "applyEventsPoolControls({ car_pick_mode: 'vote' });",
             "applyEventsPoolControls({ race_format: 'sprint' });",
-            "assertMode('random', 'partial config keeps current mode');",
+            "assertMode('vote', 'partial config keeps current mode');",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'check.js')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(harness)
+            result = subprocess.run([node, path], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_save_pool_keeps_vote_car_pick_mode(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        self.assertNotIn("carPickEl.value === 'player'", self.script)
+        self.assertNotIn("d.car_pick_mode === 'player'", self.script)
+        save = self.script[self.script.index('async function saveEventsPool('):]
+        save = save[:save.index('async function ensureEventsPoolSaved(')]
+        start = save.index("const carPickEl = document.getElementById('ev-car-pick-mode');")
+        end = save.index("? carPickEl.value : 'random';", start) + len("? carPickEl.value : 'random';")
+        snippet = save[start:end]
+        harness = '\n'.join((
+            'function pickMode(value, withElement) {',
+            '  var element = withElement ? { value: value } : null;',
+            "  var document = { getElementById: function (id) { return id === 'ev-car-pick-mode' ? element : null; } };",
+            '  ' + snippet.replace('\n', '\n  '),
+            '  return car_pick_mode;',
+            '}',
+            'var checks = [',
+            "  ['vote', true, 'vote'],",
+            "  ['player', true, 'player'],",
+            "  ['random', true, 'random'],",
+            "  ['bogus', true, 'random'],",
+            "  ['', true, 'random'],",
+            "  ['vote', false, 'random'],",
+            '];',
+            'checks.forEach(function (item) {',
+            '  var got = pickMode(item[0], item[1]);',
+            "  if (got !== item[2]) throw new Error(item[0] + ': expected ' + item[2] + ', got ' + got);",
+            '});',
         ))
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'check.js')
@@ -504,10 +546,15 @@ class RaceConfigI18nTests(unittest.TestCase):
             'Выбор машины': 'Car choice',
             'Случайно из пула': 'Random from pool',
             'Выбор игроком': 'Player choice',
+            'Голосование': 'Vote',
             'Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают '
             'список машин. Глобальная настройка: конфиги её не меняют.':
                 'Active class, power, gearbox and banger filters limit the vehicle list. '
                 'Global setting: configs leave it unchanged.',
+            'Голосование: все участники видят один случайный список машин, побеждает '
+            'большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.':
+                'Voting: all participants see one random vehicle list, the majority wins, '
+                'and one vehicle is given to everyone. The config is random and shown on the card.',
         }
         for key, english in expected_en.items():
             with self.subTest(key=key):
@@ -518,9 +565,17 @@ class RaceConfigI18nTests(unittest.TestCase):
                     self.assertTrue(isinstance(value, str) and value.strip(), (code, key))
                     if code not in ('en', 'ru'):
                         self.assertNotEqual(key, value, (code, key))
+        expected_vote = {
+            'en': 'Vote', 'ru': 'Голосование', 'de': 'Abstimmung',
+            'es': 'Votación', 'fr': 'Vote', 'pl': 'Głosowanie',
+            'pt-br': 'Votação',
+        }
+        for code, label in expected_vote.items():
+            self.assertEqual(label, dictionaries[code]['Голосование'], code)
         html = read(INDEX_HTML)
         for key in expected_en:
             self.assertIn(key, html)
+        self.assertIn('<option value="vote">Голосование</option>', html)
 
     def test_static_config_strings_are_in_en_dictionary(self):
         en = self._load('en')

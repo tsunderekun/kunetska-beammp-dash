@@ -126,7 +126,7 @@ class CarPickClientStaticTests(unittest.TestCase):
 
     def test_hud_picker_markup_and_accessibility(self):
         for marker in (
-            'v-if="carPickOpen && !rouletteVisible"',
+            'v-if="(carPickOpen || carVoteOpen) && !rouletteVisible"',
             'class="krp-panel kcp-panel"',
             'role="dialog"',
             'role="listbox"',

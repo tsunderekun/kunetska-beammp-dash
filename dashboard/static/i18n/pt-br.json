@@ -1507,5 +1507,7 @@
   "Выбор машины": "Escolha do veículo",
   "Случайно из пула": "Aleatório do pool",
   "Выбор игроком": "Escolha do jogador",
-  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Os filtros ativos de classe, potência, câmbio e filtro de carroças limitam a lista de veículos. Configuração global: as configurações não a alteram."
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Os filtros ativos de classe, potência, câmbio e filtro de carroças limitam a lista de veículos. Configuração global: as configurações não a alteram.",
+  "Голосование": "Votação",
+  "Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Votação: todos os participantes veem uma lista aleatória de veículos, a maioria vence e um veículo é atribuído a todos. A configuração é aleatória e aparece no cartão."
 }

@@ -1507,5 +1507,7 @@
   "Выбор машины": "Fahrzeugwahl",
   "Случайно из пула": "Zufällig aus dem Pool",
   "Выбор игроком": "Wahl durch Spieler",
-  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Aktive Filter für Klasse, Leistung, Getriebe und Klapperfilter begrenzen die Fahrzeugliste. Globale Einstellung: Konfigurationen ändern sie nicht."
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Aktive Filter für Klasse, Leistung, Getriebe und Klapperfilter begrenzen die Fahrzeugliste. Globale Einstellung: Konfigurationen ändern sie nicht.",
+  "Голосование": "Abstimmung",
+  "Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Abstimmung: Alle Teilnehmer sehen eine zufällige Fahrzeugliste, die Mehrheit gewinnt, und ein Fahrzeug wird allen zugewiesen. Die Konfiguration ist zufällig und auf der Karte sichtbar."
 }
