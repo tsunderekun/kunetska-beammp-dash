@@ -75,6 +75,9 @@ class StatePlayersHarnessTests(unittest.TestCase):
             'idle_command_change_writes_once',
             'idle_dirty_cleared_after_write',
             'idle_missing_state_recreated_once',
+            'idle_clock_change_writes_once',
+            'idle_same_clock_not_rewritten',
+            'idle_frozen_clock_not_rewritten',
         )
 
     def test_players_json_fields_and_identifier_cache(self):

@@ -531,10 +531,25 @@ def get_server_process(force=False):
         return dict(data)
 
 EVENTS_STATE_STALE_SECONDS = 15
+EVENTS_STATE_IDLE_PHASES = ('idle', 'finished')
 
 # Day lengths accepted by SET_DAY_LENGTH and offered by the dashboard.
 TIME_DAY_LENGTH_DEFAULT = 1800
 TIME_DAY_LENGTH_OPTIONS = (900, 1800, 7200, 86400)
+
+
+def _time_server_running():
+    """True when the BeamMP process is running; unknown counts as running."""
+    getter = getattr(_dep, 'get_server_process', None)
+    if not callable(getter):
+        return True
+    try:
+        info = getter()
+    except Exception:
+        return False
+    if isinstance(info, dict):
+        return bool(info.get('running'))
+    return bool(info)
 
 
 def get_time_state():
@@ -553,10 +568,18 @@ def get_time_state():
     raw_time = state.get('time')
     valid_time = isinstance(raw_time, str) and re.fullmatch(
         r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', raw_time) is not None
+    # In idle/finished state.json is only rewritten when something changes
+    # (including the clock string), so an old mtime is normal there.  Active
+    # phases keep a ~1-2 s heartbeat; a stale active snapshot means the plugin
+    # stopped writing.  Either way a stopped server makes time unavailable.
+    phase = state.get('phase')
+    idle_like = isinstance(phase, str) and phase in EVENTS_STATE_IDLE_PHASES
+    fresh_ok = (not stale) or idle_like
+    server_running = _time_server_running()
     # The mod may explicitly report that the clocks are not initialised yet.
-    # A stale or malformed snapshot still wins over that flag.
+    # A stale active or malformed snapshot still wins over that flag.
     available = bool(
-        valid_time and not stale
+        valid_time and server_running and fresh_ok
         and _dep._as_bool(state.get('time_available'), True)
     )
     frozen = _dep._as_bool(state.get('time_frozen', state.get('frozen')), False)

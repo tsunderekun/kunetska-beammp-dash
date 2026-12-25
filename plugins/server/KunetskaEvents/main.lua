@@ -372,6 +372,7 @@ KE.rt.lastStandingsPhase = nil
 KE.rt.pickSeq = 0
 KE.rt.stateDirty = false
 KE.rt.stateLastWriteTick = -1
+KE.rt.stateLastTime = nil
 KE.rt.playersSig = nil
 KE.rt.playerIds = {}
 
@@ -1171,6 +1172,7 @@ KE.writeStateJson = function()
     os.rename(tmpFile, KE.files.STATE_FILE)
     KE.rt.stateDirty = false
     KE.rt.stateLastWriteTick = KE.rt.tickCounter or 0
+    KE.rt.stateLastTime = currentTime
 end
 
 KE.io.stateFileExists = function()
@@ -11688,8 +11690,13 @@ function ke_onTick(playerID)
         writeNow = (KE.rt.tickCounter % 2 == 0) and lastWrite ~= KE.rt.tickCounter
     else
         -- countdown/racing write from their phase blocks below (~1/s);
-        -- idle/finished write only when something actually changed.
+        -- idle/finished write when state or the displayed clock minute changes
+        -- (a frozen clock stays quiet).  The dashboard accepts an old mtime in
+        -- idle/finished while the server process is alive.
+        local currentClock = KE.currentClockTime()
+        local clockChanged = currentClock ~= KE.rt.stateLastTime
         writeNow = KE.rt.stateDirty == true or not KE.io.stateFileExists()
+            or clockChanged
     end
     if writeNow then
         state.current_time = KE.currentClockTime()

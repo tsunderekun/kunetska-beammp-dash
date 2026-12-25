@@ -153,6 +153,41 @@ do
 end
 
 do
+  -- Idle/finished refresh state.json when the displayed clock changes, but a
+  -- frozen idle clock stays quiet.
+  players = {}
+  tick(2)
+  local beforeClock = stateWrites
+  local textBeforeClock = state_text()
+  advance(600)
+  tick(1)
+  local textAfterClock = state_text()
+  report("idle_clock_change_writes_once",
+    stateWrites - beforeClock == 1 and textAfterClock ~= textBeforeClock
+      and textAfterClock:find('"phase":"idle"', 1, true) ~= nil,
+    "writes=" .. tostring(stateWrites - beforeClock)
+      .. " before=" .. textBeforeClock .. " after=" .. textAfterClock)
+  local afterClockWrite = stateWrites
+  tick(8)
+  report("idle_same_clock_not_rewritten",
+    stateWrites == afterClockWrite,
+    "writes=" .. tostring(stateWrites - afterClockWrite))
+
+  cmd("TIME_FREEZE|1")
+  tick(2)
+  local beforeFrozen = stateWrites
+  advance(900)
+  tick(6)
+  report("idle_frozen_clock_not_rewritten",
+    stateWrites == beforeFrozen
+      and state_text():find('"time_frozen":true', 1, true) ~= nil,
+    "writes=" .. tostring(stateWrites - beforeFrozen)
+      .. " state=" .. state_text())
+  cmd("TIME_FREEZE|0")
+  tick(1)
+end
+
+do
   -- 2. players.json: identifiers cached per connection, refreshed on roster
   -- changes, periodic while players are online, quiet when empty.
   players = { [0] = "Alice", [1] = "Bob" }
