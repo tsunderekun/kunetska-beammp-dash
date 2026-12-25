@@ -370,6 +370,10 @@ KE.rt.tickCounter = 0
 KE.rt.lastStandingsAt = 0
 KE.rt.lastStandingsPhase = nil
 KE.rt.pickSeq = 0
+KE.rt.stateDirty = false
+KE.rt.stateLastWriteTick = -1
+KE.rt.playersSig = nil
+KE.rt.playerIds = {}
 
 local function jsonEscape(s)
     s = tostring(s or "")
@@ -1165,31 +1169,72 @@ KE.writeStateJson = function()
     f:write(payload)
     f:close()
     os.rename(tmpFile, KE.files.STATE_FILE)
+    KE.rt.stateDirty = false
+    KE.rt.stateLastWriteTick = KE.rt.tickCounter or 0
 end
 
+KE.io.stateFileExists = function()
+    local f = io.open(KE.files.STATE_FILE, "r")
+    if f then f:close() return true end
+    return false
+end
 
-local function writePlayersJson()
+local function writePlayersJson(force)
     local players = MP.GetPlayers() or {}
-    local rows = {}
+    local cache = KE.rt.playerIds or {}
+    KE.rt.playerIds = cache
+    local sigParts = {}
+    local entries = {}
     for pid, name in pairs(players) do
-        local ids = MP.GetPlayerIdentifiers(tonumber(pid)) or {}
+        local npid = tonumber(pid) or 0
+        local pname = tostring(name or "")
+        local cached = cache[npid]
+        if cached and cached.name ~= pname then cached = nil end
+        if not cached and type(MP.GetPlayerIdentifiers) == "function" then
+            local ok, raw = pcall(MP.GetPlayerIdentifiers, npid)
+            if ok and type(raw) == "table" then
+                cached = {
+                    name = pname,
+                    beammp = raw.beammp or "",
+                    ip = runtimeFallback and "" or (raw.ip or ""),
+                }
+                cache[npid] = cached
+            end
+        end
+        entries[#entries + 1] = {
+            pid = npid, name = pname,
+            ids = cached or { beammp = "", ip = "" },
+        }
+        sigParts[#sigParts + 1] = tostring(npid) .. ":" .. pname
+    end
+    table.sort(sigParts)
+    local sig = table.concat(sigParts, ",")
+    local changed = KE.rt.playersSig ~= sig
+    if not force and not changed and #entries == 0 then
+        return false
+    end
+    local rows = {}
+    for _, entry in ipairs(entries) do
+        local ids = entry.ids
         if runtimeFallback then
             -- Fallback runtime: never persist client IP addresses.
             rows[#rows + 1] = string.format('{"id":%d,"name":"%s","beammp":"%s"}',
-                tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp))
+                entry.pid, jsonEscape(entry.name), jsonEscape(ids.beammp))
         else
             rows[#rows + 1] = string.format('{"id":%d,"name":"%s","beammp":"%s","ip":"%s"}',
-                tonumber(pid) or 0, jsonEscape(name), jsonEscape(ids.beammp), jsonEscape(ids.ip))
+                entry.pid, jsonEscape(entry.name), jsonEscape(ids.beammp), jsonEscape(ids.ip))
         end
     end
     table.sort(rows)
     local tmp = KE.io.tmpPathFor(KE.files.PLAYERS_FILE)
-    if not tmp then return end
+    if not tmp then return false end
     local f = io.open(tmp, "w")
-    if not f then return end
+    if not f then return false end
     f:write('{"players":[' .. table.concat(rows, ",") .. '],"updated":' .. os.time() .. '}')
     f:close()
     os.rename(tmp, KE.files.PLAYERS_FILE)
+    KE.rt.playersSig = sig
+    return true
 end
 
 local function loadSettings()
@@ -3722,7 +3767,7 @@ function ke_onPlayerJoin(playerID, ...)
     end
     -- Send the map voting options and the current map vote state (if any).
     KE.mapVote.mapVoteOnJoin(playerID)
-    writePlayersJson()
+    writePlayersJson(true)
 end
 
 function ke_onTimeReport(playerID, data)
@@ -4348,6 +4393,7 @@ local function racePreparePayload(slotIdx, startInfo, car)
         state.collision_mode or "off", puFlag, dnfFlag, cpFlag, repairMode,
         autoDnfDelay, freeMechFlag, ringLaps)
 end
+KE.racePreparePayload = racePreparePayload
 
 -- Add a player who joined during the countdown to the grid with the next
 -- free slot. Uses the stored grid point so the client can teleport normally.
@@ -4586,32 +4632,48 @@ KE.carPick.secondsLeft = function(cp)
     return math.floor(n)
 end
 
-KE.carPick.payload = function(cp, pid)
-    local current = cp.order and cp.order[1]
-    local acting = (current ~= nil and pid ~= nil
-        and tostring(current) == tostring(pid)) and "1" or "0"
-    local turnName = ""
-    if current ~= nil then
-        local p = state.participants[current]
-        local raw = (p and p.name) or (MP.GetPlayerName and MP.GetPlayerName(current)) or ""
-        turnName = KE.carPool.sanitizeText(raw, 80)
-    end
+KE.carPick.itemsCsv = function(cp)
     local items = {}
     for _, opt in ipairs(cp.current or cp.options or {}) do
         items[#items + 1] = opt.wireItem or KE.carPool.buildWireItem(opt)
     end
+    return table.concat(items, "~")
+end
+
+KE.carPick.turnNameOf = function(cp)
+    local current = cp and cp.order and cp.order[1]
+    if current == nil then return "" end
+    local key = tostring(current)
+    if cp.turnNameKey == key and cp.turnName ~= nil then return cp.turnName end
+    local p = state.participants[current]
+    local raw = (p and p.name) or (MP.GetPlayerName and MP.GetPlayerName(current)) or ""
+    local name = KE.carPool.sanitizeText(raw, 80)
+    cp.turnNameKey = key
+    cp.turnName = name
+    return name
+end
+
+KE.carPick.payload = function(cp, pid, itemsCsv, turnName)
+    local current = cp.order and cp.order[1]
+    local acting = (current ~= nil and pid ~= nil
+        and tostring(current) == tostring(pid)) and "1" or "0"
+    if turnName == nil then turnName = KE.carPick.turnNameOf(cp) end
+    if itemsCsv == nil then itemsCsv = KE.carPick.itemsCsv(cp) end
     return string.format("show|2|%d|%d|%s|%s|%s|%s|%s",
         tonumber(cp.seq) or 0, KE.carPick.secondsLeft(cp), acting, turnName,
         KE.carPick.formatBaseHp(cp.baseHp),
         tostring(KE.const.CAR_PICK_WINDOW_PCT or 15),
-        table.concat(items, "~"))
+        itemsCsv)
 end
 
 KE.carPick.sendShow = function(cp)
     if not cp then return end
+    local itemsCsv = KE.carPick.itemsCsv(cp)
+    local turnName = KE.carPick.turnNameOf(cp)
     for _, pid in ipairs(cp.order or {}) do
         if state.participants[pid] then
-            MP.TriggerClientEvent(pid, "ke_car_pick", KE.carPick.payload(cp, pid))
+            MP.TriggerClientEvent(pid, "ke_car_pick",
+                KE.carPick.payload(cp, pid, itemsCsv, turnName))
         end
     end
 end
@@ -5026,11 +5088,15 @@ KE.carVote.tally = function(cv)
     return counts, leaders, top, voted, total
 end
 
-KE.carVote.payload = function(cv, pid, counts)
+KE.carVote.itemsCsv = function(cv)
     local items = {}
     for _, opt in ipairs(cv.current or {}) do
         items[#items + 1] = opt.wireItem or KE.carPool.buildWireItem(opt)
     end
+    return table.concat(items, "~")
+end
+
+KE.carVote.countsCsv = function(cv, counts)
     local countParts = {}
     if counts then
         for i = 1, #(cv.current or {}) do
@@ -5038,13 +5104,32 @@ KE.carVote.payload = function(cv, pid, counts)
             if c > 0 then countParts[#countParts + 1] = tostring(i) .. "=" .. tostring(c) end
         end
     end
-    local countsCsv = #countParts > 0 and table.concat(countParts, ",") or "-"
-    local myVote = cv.votes[pid]
-    if myVote == nil or myVote == "" then myVote = "-" end
+    return #countParts > 0 and table.concat(countParts, ",") or "-"
+end
+
+KE.carVote.votedCount = function(cv)
     local voted = 0
     for p in pairs(state.participants or {}) do
         if cv.votes[p] ~= nil then voted = voted + 1 end
     end
+    return voted
+end
+
+KE.carVote.payload = function(cv, pid, counts, itemsCsv, countsCsv, voted)
+    if itemsCsv == nil then itemsCsv = KE.carVote.itemsCsv(cv) end
+    if countsCsv == nil then countsCsv = KE.carVote.countsCsv(cv, counts) end
+    if voted == nil then
+        if counts then
+            voted = 0
+            for i = 1, #(cv.current or {}) do
+                voted = voted + (tonumber(counts[i]) or 0)
+            end
+        else
+            voted = KE.carVote.votedCount(cv)
+        end
+    end
+    local myVote = cv.votes[pid]
+    if myVote == nil or myVote == "" then myVote = "-" end
     return string.format("show|1|%d|%d|%d|%d|%d|%d|%d|%s|%s|%s",
         tonumber(cv.seq) or 0,
         tonumber(cv.round) or 1,
@@ -5055,14 +5140,22 @@ KE.carVote.payload = function(cv, pid, counts)
         tonumber(cv.total) or 0,
         tostring(myVote),
         countsCsv,
-        table.concat(items, "~"))
+        itemsCsv)
 end
 
-KE.carVote.sendShow = function(cv)
+KE.carVote.sendShow = function(cv, counts, voted)
     if not cv then return end
-    local counts = KE.carVote.tally(cv)
+    if counts == nil then
+        local counted, countedLeaders, countedTop, countedVoted = KE.carVote.tally(cv)
+        counts = counted
+        voted = countedVoted
+    end
+    if voted == nil then voted = KE.carVote.votedCount(cv) end
+    local itemsCsv = KE.carVote.itemsCsv(cv)
+    local countsCsv = KE.carVote.countsCsv(cv, counts)
     for pid in pairs(state.participants or {}) do
-        MP.TriggerClientEvent(pid, "ke_car_vote", KE.carVote.payload(cv, pid, counts))
+        MP.TriggerClientEvent(pid, "ke_car_vote",
+            KE.carVote.payload(cv, pid, counts, itemsCsv, countsCsv, voted))
     end
 end
 
@@ -5203,8 +5296,8 @@ KE.carVote.acceptVote = function(playerID, data)
     if not pick then return false end
     if cv.votes[pid] == pick.wireModel then return false end
     cv.votes[pid] = pick.wireModel
-    local _, leaders, top, voted, total = KE.carVote.tally(cv)
-    KE.carVote.sendShow(cv)
+    local counts, leaders, top, voted, total = KE.carVote.tally(cv)
+    KE.carVote.sendShow(cv, counts, voted)
     if total > 0 and voted == total and top > 0 and #leaders == 1 then
         KE.carVote.award(cv, leaders[1])
         return true
@@ -5231,7 +5324,7 @@ KE.carVote.onDisconnect = function(playerID)
     local pid = KE.carVote.resolvePid(playerID)
     cv.votes[pid] = nil
     cv.votes[playerID] = nil
-    local _, leaders, top, voted, total = KE.carVote.tally(cv)
+    local counts, leaders, top, voted, total = KE.carVote.tally(cv)
     if total == 0 then
         KE.cancelPendingReady(T("Заезд отменён: все участники вышли во время голосования за машину.",
             "Race cancelled: all participants left during the car vote."))
@@ -5241,7 +5334,7 @@ KE.carVote.onDisconnect = function(playerID)
         KE.carVote.award(cv, leaders[1])
         return
     end
-    KE.carVote.sendShow(cv)
+    KE.carVote.sendShow(cv, counts, voted)
     KE.writeStateJson()
 end
 
@@ -10706,6 +10799,7 @@ function ke_onPlayerDisconnect(playerID, ...)
     -- an extra value. Do not test MP.GetPlayers(): BeamMP fires this event
     -- before RemoveClient, so the leaving player is still listed there.
     if select("#", ...) > 0 or type(playerID) ~= "number" then return end
+    if KE.rt.playerIds then KE.rt.playerIds[playerID] = nil end
     KE.moderation.muteNotices[playerID] = nil
     local leaveName = MP.GetPlayerName(playerID) or (state.participants[playerID] and state.participants[playerID].name) or ("ID " .. tostring(playerID))
     KE.io.logEvent("player_leave", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(leaveName)))
@@ -10817,7 +10911,7 @@ function ke_onPlayerDisconnect(playerID, ...)
             checkAllFinished()
         end
     end
-    writePlayersJson()
+    writePlayersJson(true)
 end
 
 -- With an empty allowlist, unknown ranks retain the legacy cooldown.
@@ -11165,9 +11259,11 @@ local function processCommandLine(line)
     elseif line:match("^SET_RANDOM_START|([01])") then
         local rs = line:match("^SET_RANDOM_START|([01])")
         state.random_start = (rs == "1")
+        KE.rt.stateDirty = true
     elseif line:match("^SET_BOMZH_FILTER|([01])") then
         local bf = line:match("^SET_BOMZH_FILTER|([01])")
         state.bomzh_filter = (bf == "1")
+        KE.rt.stateDirty = true
     elseif line:match("^SET_WINTER_TIRES|[01]$") then
         state.winter_tires = (line:match("^SET_WINTER_TIRES|([01])$") == "1")
         KE.writeStateJson()
@@ -11177,12 +11273,17 @@ local function processCommandLine(line)
         KE.io.writeTelemetryStatsJson()
     elseif line:match("^SET_COLLISION_MODE|(%a+)") then
         local cm = line:match("^SET_COLLISION_MODE|(%a+)")
-        if cm == "off" or cm == "penalty" or cm == "disq" or cm == "freeze" then state.collision_mode = cm end
+        if cm == "off" or cm == "penalty" or cm == "disq" or cm == "freeze" then
+            state.collision_mode = cm
+            KE.rt.stateDirty = true
+        end
     elseif line:match("^SET_COLLISION_BOTH|([01])") then
         state.collision_both = (line:match("^SET_COLLISION_BOTH|([01])") == "1")
+        KE.rt.stateDirty = true
     elseif line:match("^SET_COUNTDOWN|(%d+)") then
         local cs = tonumber(line:match("^SET_COUNTDOWN|(%d+)")) or 10
         state.countdown_sec = math.max(3, math.min(30, cs))
+        KE.rt.stateDirty = true
     elseif line:match("^SET_RESET_LIMIT|([0-5])$") then
         local limit = tonumber(line:match("^SET_RESET_LIMIT|([0-5])$"))
         if limit and state.phase ~= "countdown" and state.phase ~= "racing" then
@@ -11191,7 +11292,10 @@ local function processCommandLine(line)
         end
     elseif line:match("^SET_FINISH_TIMEOUT|(%d+)") then
         local ft = tonumber(line:match("^SET_FINISH_TIMEOUT|(%d+)"))
-        if ft then state.finish_timeout_sec = clampFinishTimeout(ft) end
+        if ft then
+            state.finish_timeout_sec = clampFinishTimeout(ft)
+            KE.rt.stateDirty = true
+        end
     elseif line:match("^SET_POWERUPS|([01])") then
         local pu = line:match("^SET_POWERUPS|([01])")
         local target = "off"
@@ -11211,10 +11315,13 @@ local function processCommandLine(line)
         else
             applyPowerupMode("off")
         end
+        KE.rt.stateDirty = true
     elseif line:match("^SET_DNF_BROKEN|([01])") then
         state.dnf_broken = (line:match("^SET_DNF_BROKEN|([01])") == "1")
+        KE.rt.stateDirty = true
     elseif line:match("^SET_FREE_MECH_REPAIR|([01])") then
         state.free_mech_repair = (line:match("^SET_FREE_MECH_REPAIR|([01])") == "1")
+        KE.rt.stateDirty = true
         if not state.free_mech_repair then
             for _, p in pairs(state.participants or {}) do
                 p.mech_broken_at = nil
@@ -11226,6 +11333,7 @@ local function processCommandLine(line)
         local dd = line:match("^SET_AUTO_DNF_DELAY|([%w]+)")
         if dd == "0" or dd == "5" or dd == "10" or dd == "15" or dd == "off" then
             state.auto_dnf_delay = dd
+            KE.rt.stateDirty = true
         end
     elseif line:match("^SET_CHECKPOINTS|([01])") then
         local cp = line:match("^SET_CHECKPOINTS|([01])")
@@ -11235,10 +11343,12 @@ local function processCommandLine(line)
             and state.phase ~= "intermission"
             and not (state.repair_mode == "checkpoint" and cp == "0") then
             state.checkpoints_enabled = (cp == "1")
+            KE.rt.stateDirty = true
         end
     elseif line:match("^SET_BALANCE|([01])") then
         local prev = state.balance_enabled
         state.balance_enabled = moduleFlags.powerups and (line:match("^SET_BALANCE|([01])") == "1")
+        KE.rt.stateDirty = true
         -- Clients must drop a chase/leader tag that is no longer being
         -- refreshed, otherwise the HUD keeps showing a stale catch-up boost.
         if prev and not state.balance_enabled then
@@ -11250,9 +11360,11 @@ local function processCommandLine(line)
         local st = line:match("^SET_SABOTAGE_TARGET|([%w_]+)")
         if st == "random" then
             state.sabotage_target = "random"
+            KE.rt.stateDirty = true
         elseif st == "top_self" or st == "self" or st == "first" or st == "second" then
             -- Old single-target values from a stale dashboard map to top_self.
             state.sabotage_target = "top_self"
+            KE.rt.stateDirty = true
         end
     elseif line:match("^DNF_PLAYER|(%d+)") then
         local tPid = tonumber(line:match("^DNF_PLAYER|(%d+)"))
@@ -11279,6 +11391,7 @@ local function processCommandLine(line)
             else
                 applyPowerupMode("off")
             end
+            KE.rt.stateDirty = true
         end
     elseif line:match("^SET_REPAIR_MODE|([%w_]+)") then
         local rm = line:match("^SET_REPAIR_MODE|([%w_]+)")
@@ -11286,6 +11399,7 @@ local function processCommandLine(line)
             state.repair_mode = rm
             state.allow_repair = (rm == "allow")
             if rm == "checkpoint" then state.checkpoints_enabled = true end
+            KE.rt.stateDirty = true
         end
     elseif line:match("^START_AUTO") then
         local parts = {}
@@ -11556,8 +11670,24 @@ function ke_onTick(playerID)
         local pendingMode = state.pending_powerup_mode
         state.pending_powerup_mode = nil
         applyPowerupMode(pendingMode)
+        KE.rt.stateDirty = true
     end
-    if KE.rt.tickCounter % 2 == 0 then
+    local phaseNow = state.phase or "idle"
+    local lastWrite = KE.rt.stateLastWriteTick or -1
+    local writeNow = false
+    if phaseNow == "ready" then
+        -- Events write immediately; the heartbeat keeps state.json fresh for
+        -- calendar/proposal freshness (15 s) without spinning every second.
+        writeNow = (KE.rt.tickCounter % 4 == 0)
+            and (KE.rt.tickCounter - lastWrite >= 2)
+    elseif phaseNow == "intermission" then
+        writeNow = (KE.rt.tickCounter % 2 == 0) and lastWrite ~= KE.rt.tickCounter
+    else
+        -- countdown/racing write from their phase blocks below (~1/s);
+        -- idle/finished write only when something actually changed.
+        writeNow = KE.rt.stateDirty == true or not KE.io.stateFileExists()
+    end
+    if writeNow then
         state.current_time = KE.currentClockTime()
         KE.writeStateJson()
         if state.current_time and KE.rt.tickCounter % 24 == 0 then KE.time.broadcastTime(-1) end
@@ -11566,7 +11696,7 @@ function ke_onTick(playerID)
     KE.time.tickNightTrackBroadcast()
     KE.time.tickEveningEvent()
     KE.time.tickEveningTrackBroadcast()
-    if KE.rt.tickCounter % 4 == 0 then writePlayersJson() end
+    if KE.rt.tickCounter % 4 == 0 then writePlayersJson(false) end
     -- Crash events mark the stats dirty; the 5 s write also flushes the
     -- session stats that telemetry updates quietly.
     if KE.rt.telemetryStatsDirty or KE.rt.tickCounter % 10 == 0 then
@@ -11736,7 +11866,10 @@ function ke_onTick(playerID)
                     broadcast(T("ПОГНАЛИ! Едем до финиша!", "GO! Race to the finish!"))
                 end
             end
-            KE.writeStateJson()
+            if KE.rt.tickCounter % 2 == 0 or state.phase ~= "countdown"
+                or KE.rt.stateDirty then
+                KE.writeStateJson()
+            end
         end
     elseif state.phase == "racing" then
         -- Drop clients that never report after the start (crashed/left client
@@ -11761,7 +11894,8 @@ function ke_onTick(playerID)
         end
         if now - (state.race_start_time or now) > 3600 then
             stopRace(T("Время заезда истекло (1 час).", "Race time expired (1 hour)."), "timeout")
-        elseif KE.rt.tickCounter % 2 == 0 then
+        elseif KE.rt.tickCounter % 2 == 0
+            and (KE.rt.stateLastWriteTick or -1) ~= KE.rt.tickCounter then
             KE.writeStateJson()
         end
         if moduleFlags.powerups and KE.rt.tickCounter % 4 == 0 then sendBalanceUpdates() end
@@ -11910,7 +12044,7 @@ function ke_onInit()
     MP.CreateEventTimer("ke_tick", 500)
     KE.time.broadcastTime(-1)
     KE.writeStateJson()
-    writePlayersJson()
+    writePlayersJson(true)
     print("[KunetskaEvents] Server plugin initialized!")
 end
 

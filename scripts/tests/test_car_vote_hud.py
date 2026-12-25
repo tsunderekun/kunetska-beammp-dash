@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.hud_assets import HUD_DIR, check_node_syntax, hud_assets, read
+from scripts.hud_assets import (
+    HUD_BUDGETS, HUD_DIR, check_node_syntax, hud_assets, read,
+)
 
 
 class CarVoteHudStaticTests(unittest.TestCase):
@@ -163,11 +165,11 @@ class CarVoteHudStaticTests(unittest.TestCase):
         ):
             with self.subTest(style=marker):
                 self.assertIn(marker, self.style)
-        self.assertLessEqual(len(self.assets.app_vue.splitlines()), 1500)
-        self.assertLessEqual(len(self.assets.template.splitlines()), 1050)
-        self.assertLessEqual(len(self.style.splitlines()), 3000)
-        self.assertLessEqual(len(self.car_vote_js.splitlines()), 900)
-        self.assertLessEqual(len(self.car_pick_js.splitlines()), 900)
+        self.assertLessEqual(len(self.assets.app_vue.splitlines()), HUD_BUDGETS['app_vue'])
+        self.assertLessEqual(len(self.assets.template.splitlines()), HUD_BUDGETS['template'])
+        self.assertLessEqual(len(self.style.splitlines()), HUD_BUDGETS['style'])
+        self.assertLessEqual(len(self.car_vote_js.splitlines()), HUD_BUDGETS['module'])
+        self.assertLessEqual(len(self.car_pick_js.splitlines()), HUD_BUDGETS['module'])
 
     def test_hud_scripts_pass_node_check(self):
         check_node_syntax(self, [

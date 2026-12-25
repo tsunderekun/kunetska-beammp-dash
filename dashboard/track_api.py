@@ -45,6 +45,10 @@ _TRACK_PUBLISH_SIGNATURE = None
 _TRACK_MAP_ID_CACHE = {}
 _TRACK_MAP_ID_LOCK = threading.Lock()
 _TRACK_WATCH_ENABLED = True
+_TRACK_SETTINGS_CACHE = {'signature': None, 'value': None}
+_TRACK_WATCH_CONTEXT_CACHE = {'signature': None, 'ctx': None}
+_TRACK_RUNTIME_FALLBACK = None
+_TRACK_RUNTIME_FALLBACK_LOCK = threading.Lock()
 
 
 def _track_db_path():
@@ -57,18 +61,42 @@ def _track_db_path():
 
 
 def _track_runtime_dir():
-    if _dep.EVENTS_RUNTIME_DIR:
-        return _dep.EVENTS_RUNTIME_DIR
-    path = os.path.join(tempfile.gettempdir(), 'kunetska_events_runtime')
+    runtime = getattr(_dep, 'EVENTS_RUNTIME_DIR', None)
+    if runtime:
+        return runtime
+    # C1: never fall back to a predictable shared /tmp path.  Use one private
+    # 0700 temp directory per process instead (unknown name to other users).
+    global _TRACK_RUNTIME_FALLBACK
+    with _TRACK_RUNTIME_FALLBACK_LOCK:
+        cached = _TRACK_RUNTIME_FALLBACK
+        if cached and os.path.isdir(cached):
+            return cached
+        try:
+            path = tempfile.mkdtemp(prefix='ke_track_runtime_')
+            os.chmod(path, 0o700)
+        except OSError:
+            path = os.path.join(tempfile.gettempdir(),
+                                'ke_track_runtime_' + secrets.token_hex(12))
+            try:
+                os.makedirs(path, mode=0o700, exist_ok=True)
+            except OSError:
+                pass
+        _TRACK_RUNTIME_FALLBACK = path
+        return path
+
+
+def _track_settings_signature():
+    path = _dep.EVENTS_POOL_CFG_PATH
     try:
-        os.makedirs(path, mode=0o700, exist_ok=True)
+        st = os.stat(path)
     except OSError:
-        pass
-    return path
+        return (os.path.abspath(path), None, None, None)
+    return (os.path.abspath(path), st.st_mtime_ns, st.st_size,
+            getattr(st, 'st_ctime_ns', 0))
 
 
-def _track_settings():
-    """Track settings from pool_config.json without a full vehicle scan."""
+def _track_settings_from_file():
+    """Read track settings from pool_config.json without a full vehicle scan."""
     mode = _dep.EVENTS_TRACKS_MODE_DEFAULT
     max_tracks = _dep.EVENTS_TRACKS_MAX_DEFAULT
     dedupe = _dep.EVENTS_TRACKS_DEDUPE_DEFAULT
@@ -86,6 +114,18 @@ def _track_settings():
             dedupe = _dep._sanitize_tracks_dedupe(raw.get('tracks_dedupe'))
     return {'tracks_mode': mode, 'tracks_max': max_tracks,
             'tracks_dedupe': dedupe}
+
+
+def _track_settings():
+    """Track settings cached by pool_config.json mtime/size (watcher hot path)."""
+    signature = _track_settings_signature()
+    cached = _TRACK_SETTINGS_CACHE
+    if cached.get('signature') == signature and cached.get('value') is not None:
+        return dict(cached['value'])
+    value = _track_settings_from_file()
+    _TRACK_SETTINGS_CACHE['signature'] = signature
+    _TRACK_SETTINGS_CACHE['value'] = dict(value)
+    return value
 
 
 def _track_file_sha256(path):
@@ -306,6 +346,24 @@ def _track_publish_for_map_options(current_path, current_name, options=None,
     return _track_publish_context(context=context)
 
 
+def _track_watch_context():
+    """Map context for the 1 s watcher, recomputed only when its inputs change."""
+    map_path = _dep._events_current_map_path()
+    map_sig = _track_map_sig()
+    signature = (
+        map_path, map_sig,
+        os.path.abspath(getattr(_dep, 'MODS_DIR', '') or ''),
+        os.path.abspath(getattr(_dep, 'CONFIG_PATH', '') or ''),
+    )
+    cached = _TRACK_WATCH_CONTEXT_CACHE
+    if cached.get('signature') == signature and cached.get('ctx') is not None:
+        return dict(cached['ctx'])
+    ctx = _dep._track_current_map_context(map_path=map_path)
+    _TRACK_WATCH_CONTEXT_CACHE['signature'] = signature
+    _TRACK_WATCH_CONTEXT_CACHE['ctx'] = dict(ctx)
+    return dict(ctx)
+
+
 def _track_watch_tick(runtime_dir=None, db_path=None):
     """Ingest pending/used files and refresh the projection if the map moved."""
     runtime = runtime_dir or _track_runtime_dir()
@@ -318,11 +376,15 @@ def _track_watch_tick(runtime_dir=None, db_path=None):
     summary['used'] = used
     votes = _dep.track_library.consume_track_votes(db_path, runtime)
     summary['votes'] = votes
+    context = _track_watch_context()
     published = False
     if summary.get('added') or summary.get('duplicates') or used or votes:
         published = _track_publish_context(
-            force=True, runtime_dir=runtime, db_path=db_path, settings=cfg)
-    if _track_publish_context(runtime_dir=runtime, db_path=db_path, settings=cfg):
+            force=True, context=context, runtime_dir=runtime,
+            db_path=db_path, settings=cfg)
+    if _track_publish_context(
+            context=context, runtime_dir=runtime, db_path=db_path,
+            settings=cfg):
         published = True
     summary['published'] = published
     return summary

@@ -85,6 +85,9 @@ _RACE_ID_RE = re.compile(r'^[A-Za-z0-9_.\-]{1,64}$')
 
 _DB_LOCK = threading.RLock()
 _LOG = log
+_SCHEMA_READY = {}
+_RATINGS_CACHE = {}
+_CACHE_LOCK = threading.Lock()
 
 TRACK_SCHEMA_SQL = '''
     CREATE TABLE IF NOT EXISTS tracks (
@@ -153,6 +156,8 @@ TRACK_SCHEMA_SQL = '''
     CREATE INDEX IF NOT EXISTS track_votes_track_idx ON track_votes(track_id);
     CREATE INDEX IF NOT EXISTS track_votes_race_idx ON track_votes(race_id);
     CREATE INDEX IF NOT EXISTS track_votes_ref_idx ON track_votes(vote_ref_race_id);
+    CREATE INDEX IF NOT EXISTS track_votes_rating_idx
+      ON track_votes(track_id, pid, created, id);
 '''
 
 
@@ -200,6 +205,10 @@ def track_bucket_key(format_name, surface=''):
 
 def init_track_tables(conn):
     """Create the track tables if they do not exist (idempotent)."""
+    try:
+        conn.execute('PRAGMA journal_mode=WAL')
+    except sqlite3.DatabaseError:
+        pass
     conn.executescript(TRACK_SCHEMA_SQL)
 
 
@@ -219,16 +228,43 @@ def _connect(db_path):
         os.makedirs(directory, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=15, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
-    try:
-        conn.execute('PRAGMA journal_mode=WAL')
-    except sqlite3.DatabaseError:
-        pass
     conn.execute('PRAGMA busy_timeout=15000')
     return conn
 
 
+def _db_file_signature(db_path):
+    """Cheap fingerprint of the main SQLite file (connection writes change it)."""
+    try:
+        st = os.stat(db_path)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns,
+            getattr(st, 'st_ctime_ns', 0), getattr(st, 'st_ino', 0))
+
+
+def _invalidate_ratings_cache(db_path=None):
+    with _CACHE_LOCK:
+        if db_path is None:
+            _RATINGS_CACHE.clear()
+        else:
+            _RATINGS_CACHE.pop(os.path.abspath(db_path), None)
+
+
 def ensure_schema(db_path):
+    """Create/upgrade track tables once per DB change instead of per request.
+
+    The fingerprint covers schema/file changes (including an externally
+    dropped table, as tests exercise): reads do not modify the file, so the
+    hot 4 s poll path skips the DDL/backfill entirely.
+    """
+    key = os.path.abspath(db_path)
+    signature = _db_file_signature(db_path)
+    if signature is not None and _SCHEMA_READY.get(key) == signature:
+        return
     with _DB_LOCK:
+        signature = _db_file_signature(db_path)
+        if signature is not None and _SCHEMA_READY.get(key) == signature:
+            return
         conn = _connect(db_path)
         try:
             init_track_tables(conn)
@@ -236,6 +272,7 @@ def ensure_schema(db_path):
             conn.commit()
         finally:
             conn.close()
+        _SCHEMA_READY[key] = _db_file_signature(db_path)
 
 
 def _atomic_write_text(path, text):
@@ -694,7 +731,8 @@ def backfill_track_names(conn):
     if not empty:
         return 0
     used = {str(row[0]).strip().lower()
-            for row in conn.execute('SELECT name FROM tracks')
+            for row in conn.execute(
+                "SELECT name FROM tracks WHERE name IS NOT NULL AND trim(name)<>''")
             if row[0] and str(row[0]).strip()}
     for row in empty:
         name = generate_track_name(used)
@@ -1103,7 +1141,30 @@ def resolve_unresolved_track_votes(db_path):
     """Attach late-arriving ``track_seen`` rows to unresolved votes."""
     ensure_schema(db_path)
     with _DB_LOCK, _connect(db_path) as conn:
-        return _resolve_unresolved_votes(conn)
+        resolved = _resolve_unresolved_votes(conn)
+    if resolved:
+        _invalidate_ratings_cache(db_path)
+    return resolved
+
+
+def _aggregate_track_ratings(conn):
+    """Latest vote per (track_id, pid) aggregated in SQL, grouped by track."""
+    rows = conn.execute(
+        'SELECT track_id, '
+        'SUM(CASE WHEN vote = 1 THEN 1 ELSE 0 END) AS likes, '
+        'SUM(CASE WHEN vote = -1 THEN 1 ELSE 0 END) AS dislikes, '
+        'SUM(CASE WHEN vote NOT IN (1, -1) THEN 1 ELSE 0 END) AS skips '
+        'FROM ('
+        ' SELECT track_id, vote, ROW_NUMBER() OVER ('
+        '  PARTITION BY track_id, pid ORDER BY created DESC, id DESC'
+        ' ) AS rn FROM track_votes WHERE track_id IS NOT NULL'
+        ') WHERE rn = 1 GROUP BY track_id').fetchall()
+    return {
+        int(row['track_id']): _rating_stat(
+            int(row['likes'] or 0), int(row['dislikes'] or 0),
+            int(row['skips'] or 0))
+        for row in rows
+    }
 
 
 def compute_track_ratings(db_path):
@@ -1113,33 +1174,27 @@ def compute_track_ratings(db_path):
     so a late ``ke_track_submit``/ingest is picked up on the next calculation.
     ``vote=0`` is stored and counted in ``skips`` only; it never enters
     ``rating_votes``, ``rating_percent`` or ``score``.
+
+    The aggregate runs in SQLite and the result is cached by the DB file
+    fingerprint, so repeated list/detail polls do not rescan all votes.
     """
     ensure_schema(db_path)
+    key = os.path.abspath(db_path)
+    signature = _db_file_signature(db_path)
+    with _CACHE_LOCK:
+        cached = _RATINGS_CACHE.get(key)
+        if cached is not None and signature is not None and cached[0] == signature:
+            return {track_id: dict(stat) for track_id, stat in cached[1].items()}
     with _DB_LOCK, _connect(db_path) as conn:
         resolved = _resolve_unresolved_votes(conn)
         if resolved:
             conn.commit()
-        rows = conn.execute(
-            'SELECT id, track_id, pid, vote, created FROM track_votes '
-            'WHERE track_id IS NOT NULL '
-            'ORDER BY track_id, pid, created, id').fetchall()
-    latest = {}
-    for row in rows:
-        latest[(int(row['track_id']), int(row['pid']))] = int(row['vote'])
-    counts = {}
-    for (track_id, _pid), vote in latest.items():
-        stat = counts.setdefault(track_id, {'likes': 0, 'dislikes': 0,
-                                            'skips': 0})
-        if vote == 1:
-            stat['likes'] += 1
-        elif vote == -1:
-            stat['dislikes'] += 1
-        else:
-            stat['skips'] += 1
-    return {
-        track_id: _rating_stat(stat['likes'], stat['dislikes'], stat['skips'])
-        for track_id, stat in counts.items()
-    }
+        result = _aggregate_track_ratings(conn)
+    new_signature = _db_file_signature(db_path)
+    if signature is not None and new_signature == signature:
+        with _CACHE_LOCK:
+            _RATINGS_CACHE[key] = (signature, {k: dict(v) for k, v in result.items()})
+    return result
 
 
 def write_track_ratings(db_path, runtime_dir, map_path='', map_fp='',
@@ -1418,6 +1473,7 @@ def delete_track(db_path, track_id):
         conn.execute('DELETE FROM track_seen WHERE track_id=? OR alias_track_id=?',
                      (int(track_id), int(track_id)))
         conn.execute('DELETE FROM tracks WHERE id=?', (int(track_id),))
+    _invalidate_ratings_cache(db_path)
     return track_to_public(row)
 
 
@@ -1439,6 +1495,7 @@ def purge_tracks(db_path, map_path=None):
                 conn.execute('DELETE FROM track_seen WHERE track_id IN (%s)'
                              % marks, ids)
                 conn.execute('DELETE FROM tracks WHERE map_path=?', (map_path,))
+    _invalidate_ratings_cache(db_path)
     return len(ids)
 
 
@@ -1613,6 +1670,7 @@ def consume_track_votes(db_path, runtime_dir):
                      entry['pid'], entry['name'], entry['vote'],
                      entry['map_path'], entry['created']))
                 count += 1
+        _invalidate_ratings_cache(db_path)
     except Exception:
         log.exception('track_votes ingest failed')
     finally:

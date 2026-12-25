@@ -20,6 +20,26 @@ HUD_DIR = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
            / 'apps' / 'KunetskaLeaderboard')
 APP_VUE = HUD_DIR / 'app.vue'
 
+# Single source of truth for the HUD size budgets (lines). Tests import this
+# dictionary instead of duplicating the numbers, so raising a limit is a
+# one-line change. `modules` holds per-file overrides for the tightest files;
+# `hud_js_total` caps the sum of every `hud/*.js` module.
+HUD_BUDGETS = {
+    'app_vue': 1500,
+    'template': 1050,
+    'style': 3000,
+    'module': 900,
+    'modules': {
+        'lobby.js': 850,
+    },
+    'hud_js_total': 4600,
+}
+
+
+def module_budget(name):
+    """Line budget for one ``hud/*.js`` module (with per-file overrides)."""
+    return HUD_BUDGETS['modules'].get(name, HUD_BUDGETS['module'])
+
 _SCRIPT_RE = re.compile(r'<script setup>([\s\S]*?)</script>')
 _STYLE_RE = re.compile(r'<style\b([^>]*)>([\s\S]*?)</style>')
 _STYLE_SRC_RE = re.compile(r"""\bsrc\s*=\s*["']([^"']+)["']""")

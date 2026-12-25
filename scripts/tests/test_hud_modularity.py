@@ -14,7 +14,8 @@ import unittest
 from pathlib import Path
 
 from scripts.hud_assets import (
-    HUD_DIR, APP_VUE, check_node_syntax, hud_assets, read,
+    HUD_BUDGETS, HUD_DIR, APP_VUE, check_node_syntax, hud_assets,
+    module_budget, read,
 )
 
 IMPORT_RE = re.compile(
@@ -54,14 +55,16 @@ class HudModularityTests(unittest.TestCase):
 
     def test_app_vue_stays_compact(self):
         lines = self.app.splitlines()
-        self.assertLessEqual(len(lines), 1500, 'app.vue grew back into a monolith')
+        self.assertLessEqual(len(lines), HUD_BUDGETS['app_vue'],
+                             'app.vue grew back into a monolith')
         self.assertEqual(1, self.app.count('<script setup>'))
         self.assertEqual(1, self.app.count('</script>'))
         self.assertEqual(
             1, self.app.count('<style scoped lang="scss" src="./styles/app.scss"></style>'))
         self.assertEqual(1, self.app.count('<style'))
         self.assertEqual(1, self.app.count('</style>'))
-        self.assertLessEqual(len(self.assets.template.splitlines()), 1050)
+        self.assertLessEqual(len(self.assets.template.splitlines()),
+                             HUD_BUDGETS['template'])
 
     def test_relative_imports_resolve_inside_hud_folder(self):
         script = self.app.split('<script setup>', 1)[1].split('</script>', 1)[0]
@@ -85,16 +88,27 @@ class HudModularityTests(unittest.TestCase):
         modules = list((HUD_DIR / 'hud').glob('*.js'))
         self.assertEqual(len(modules), len(self.assets.modules))
         self.assertEqual(set(modules), set(self.assets.modules))
+        total = 0
         for path in modules:
             with self.subTest(module=path.name):
                 lines = len(read(path).splitlines())
+                total += lines
                 self.assertGreater(lines, 0)
-                self.assertLessEqual(lines, 900, f'{path.name} is too large')
+                self.assertLessEqual(
+                    lines, module_budget(path.name), f'{path.name} is too large')
                 source = read(path)
                 self.assertNotIn('@/', source)
                 self.assertIn('export function create', source)
                 for spec in IMPORT_RE.findall(source):
                     self.assertTrue(spec.startswith('./') or spec == 'vue', spec)
+        with self.subTest(total=total):
+            self.assertLessEqual(total, HUD_BUDGETS['hud_js_total'],
+                                 'hud/*.js total size is too large')
+
+    def test_lobby_module_has_its_own_tighter_budget(self):
+        self.assertLessEqual(
+            len(read(HUD_DIR / 'hud' / 'lobby.js').splitlines()),
+            HUD_BUDGETS['modules']['lobby.js'])
 
     def test_style_sheet_covers_every_section(self):
         style_files = list((HUD_DIR / 'styles').glob('*.scss'))
@@ -102,7 +116,7 @@ class HudModularityTests(unittest.TestCase):
         self.assertEqual(set(style_files), set(self.assets.style_files))
         source = read(style_files[0])
         self.assertGreater(len(source.splitlines()), 0)
-        self.assertLessEqual(len(source.splitlines()), 3000)
+        self.assertLessEqual(len(source.splitlines()), HUD_BUDGETS['style'])
         self.assertNotIn('@/', source)
         self.assertEqual([], STYLE_IMPORT_RE.findall(source))
         for marker in STYLE_SECTIONS:

@@ -129,6 +129,34 @@ class TrackVotesSchemaTests(unittest.TestCase):
             self.assertTrue(any(name.startswith('track_votes_track') for name in indexes))
             self.assertTrue(any(name.startswith('track_votes_ref') for name in indexes))
 
+    def test_rating_index_created_for_latest_vote_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, 'rating.db')
+            tl.ensure_schema(db)
+            conn = sqlite3.connect(db)
+            indexes = {row[1] for row in conn.execute(
+                'PRAGMA index_list(track_votes)')}
+            conn.close()
+            self.assertIn('track_votes_rating_idx', indexes)
+
+    def test_ensure_schema_runs_once_for_repeated_polls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, 'once.db')
+            real_init = tl.init_track_tables
+            real_backfill = tl.backfill_track_names
+            with mock.patch.object(
+                    tl, 'init_track_tables', side_effect=real_init) as init_mock, \
+                 mock.patch.object(
+                    tl, 'backfill_track_names',
+                    side_effect=real_backfill) as backfill_mock:
+                tl.ensure_schema(db)
+                tl.ensure_schema(db)
+                tl.list_tracks(db)
+                tl.list_tracks(db)
+                tl.get_track(db, 1)
+            self.assertEqual(1, init_mock.call_count)
+            self.assertEqual(1, backfill_mock.call_count)
+
     def test_ensure_schema_migrates_existing_db_without_recreating_tracks(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = os.path.join(tmp, 'old.db')
@@ -277,6 +305,39 @@ class TrackRatingsAggregateTests(TrackVotesBase):
         self.assertAlmostEqual(0.55, tl._rating_score(1, 1), places=6)
         self.assertAlmostEqual(0.6153846, tl._rating_score(3, 0), places=6)
         self.assertAlmostEqual(0.75, tl._rating_score(10, 0), places=6)
+
+    def test_repeated_polls_use_rating_cache_and_new_votes_invalidate(self):
+        track = self.add(500, race_id='r-cache')
+        self.write_votes([
+            vote_line('r-cache', track_id=track['id'], pid=1, vote=1, created=1),
+        ])
+        tl.consume_track_votes(self.db, self.runtime)
+        real_aggregate = tl._aggregate_track_ratings
+        with mock.patch.object(
+                tl, '_aggregate_track_ratings', side_effect=real_aggregate) as agg:
+            first = tl.list_tracks(self.db)
+            self.assertEqual(1, first[0]['likes'])
+            tl.list_tracks(self.db)
+            tl.get_track(self.db, track['id'])
+            tl.compute_track_ratings(self.db)
+            self.assertEqual(1, agg.call_count)
+            # New vote invalidates the cache and is reflected immediately.
+            self.write_votes([
+                vote_line('r-cache2', track_id=track['id'], pid=2, vote=1,
+                          created=2),
+            ])
+            tl.consume_track_votes(self.db, self.runtime)
+            after = tl.list_tracks(self.db)
+            self.assertEqual(2, after[0]['likes'])
+            self.assertEqual(2, agg.call_count)
+            # A later poll hits the refreshed cache.
+            tl.get_track(self.db, track['id'])
+            tl.list_tracks(self.db)
+            self.assertEqual(2, agg.call_count)
+            # Deleting/purging invalidates too.
+            tl.delete_track(self.db, track['id'])
+            tl.compute_track_ratings(self.db)
+            self.assertEqual(3, agg.call_count)
 
 
 class TrackRatingsSidecarTests(TrackVotesBase):

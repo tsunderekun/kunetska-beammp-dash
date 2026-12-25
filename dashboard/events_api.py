@@ -648,6 +648,7 @@ def _json_loads_tolerant(raw):
 
 _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None, 'vanilla_configs': {}}
 _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
+_ACTIVE_POOL_CACHE = {'signature': None, 'ts': 0.0, 'lines': None, 'stats': None}
 _MOD_CACHE_LOCK = threading.RLock()
 _EVENTS_POOL_LOCK = threading.RLock()
 _POOL_WARNINGS_LOGGED = {'key': None}
@@ -658,6 +659,9 @@ def invalidate_events_pool_cache():
     global _MOD_VEHICLES_CACHE, _EVENTS_CONFIG_CACHE
     _MOD_VEHICLES_CACHE = {'signature': None, 'ts': 0.0, 'data': None, 'vanilla_configs': {}}
     _EVENTS_CONFIG_CACHE = {'signature': None, 'ts': 0.0, 'config': None, 'vehicles': None}
+    _ACTIVE_POOL_CACHE.clear()
+    _ACTIVE_POOL_CACHE.update({'signature': None, 'ts': 0.0,
+                               'lines': None, 'stats': None})
 
 
 def _mod_files_signature():
@@ -780,9 +784,14 @@ def write_vehicle_classes():
                                 key=lambda item: (item[0].lower(), item[0]))
         lines = [f'{model}|{cls}' for model, cls in entries]
         text = '\n'.join(lines) + ('\n' if lines else '')
-        _dep._atomic_write_text(
-            _dep._events_runtime_path('vehicle_classes.txt', 'vehicle_classes.txt'),
-            text)
+        path = _dep._events_runtime_path('vehicle_classes.txt', 'vehicle_classes.txt')
+        try:
+            with open(path, 'r', encoding='utf-8') as handle:
+                if handle.read() == text:
+                    return True
+        except OSError:
+            pass
+        _dep._atomic_write_text(path, text)
         return True
     except Exception:
         try:
@@ -2146,6 +2155,48 @@ def build_active_pool_entries(cfg, mod_vehicles):
     return lines, stats
 
 
+_ACTIVE_POOL_CFG_KEYS = (
+    'enabled_vanilla', 'enabled_mods', 'vehicle_classes', 'transmissions',
+    'min_power_hp', 'max_power_hp',
+)
+
+
+def active_pool_entries_cached(cfg, mod_vehicles):
+    """Build active pool entries once per mods/config signature (hot polls)."""
+    cfg_key = tuple((key, repr(cfg.get(key))) for key in _ACTIVE_POOL_CFG_KEYS)
+    mod_key = tuple(sorted(
+        str(item.get('id', '')) for item in (mod_vehicles or [])
+        if isinstance(item, dict)))
+    signature = (
+        _mod_scan_signature(),
+        cfg_key,
+        mod_key,
+        os.path.abspath(getattr(_dep, 'EVENTS_POOL_CFG_PATH', '') or ''),
+        os.path.abspath(getattr(_dep, 'EVENTS_SETTINGS_PATH', '') or ''),
+        os.path.abspath(getattr(_dep, 'MODS_DIR', '') or ''),
+        os.path.abspath(getattr(_dep, 'DISABLED_MODS_DIR', '') or ''),
+    )
+    now = time.monotonic()
+    cached = _ACTIVE_POOL_CACHE
+    if (cached.get('lines') is not None
+            and cached.get('signature') == signature
+            and (now - cached.get('ts', 0.0)) < MOD_SCAN_CACHE_TTL):
+        return cached['lines'], cached['stats']
+    with _MOD_CACHE_LOCK:
+        now = time.monotonic()
+        cached = _ACTIVE_POOL_CACHE
+        if (cached.get('lines') is not None
+                and cached.get('signature') == signature
+                and (now - cached.get('ts', 0.0)) < MOD_SCAN_CACHE_TTL):
+            return cached['lines'], cached['stats']
+        lines, stats = _dep.build_active_pool_entries(cfg, mod_vehicles)
+        _ACTIVE_POOL_CACHE.update({
+            'signature': signature, 'ts': now,
+            'lines': lines, 'stats': stats,
+        })
+        return lines, stats
+
+
 def write_active_pool_lines(lines):
     _dep._atomic_write_text(_dep.EVENTS_ACTIVE_POOL_PATH, '\n'.join(lines) + '\n')
 
@@ -2306,7 +2357,7 @@ def api_events_status():
 
     pool_count = 0
     try:
-        _lines, pool_stats = _dep.build_active_pool_entries(cfg, mod_vehicles)
+        _lines, pool_stats = _dep.active_pool_entries_cached(cfg, mod_vehicles)
         pool_count = int(pool_stats.get('active_count') or 0)
     except Exception:
         for key in ('enabled_vanilla', 'enabled_mods'):
@@ -2387,7 +2438,7 @@ def api_events_pool():
             _dep.app.logger.warning('vehicle classes refresh failed', exc_info=True)
         # Read-only: report a missing/stale active_pool.txt instead of writing.
         try:
-            _pool_lines, pool_stats = _dep.build_active_pool_entries(cfg, mod_vehicles)
+            _pool_lines, pool_stats = _dep.active_pool_entries_cached(cfg, mod_vehicles)
         except Exception:
             # A corrupt legacy config/data file must not take the whole page
             # down; the UI falls back to the selected-vehicle counters.

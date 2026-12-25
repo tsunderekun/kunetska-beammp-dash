@@ -112,6 +112,25 @@ class EventsPoolSaveTests(unittest.TestCase):
         self.assertEqual('abilities', saved['powerup_mode'])
         self.assertEqual('allow', saved['repair_mode'])
 
+    def test_status_pool_count_is_cached_until_mods_or_config_change(self):
+        with mock.patch.object(
+                dashboard, 'build_active_pool_entries',
+                return_value=(['pickup|Gavril D-Series|base'],
+                              {'active_count': 7})) as build:
+            first = self.client.get('/api/events/status').get_json()
+            second = self.client.get('/api/events/status').get_json()
+            self.assertEqual(7, first['pool_count'])
+            self.assertEqual(7, second['pool_count'])
+            self.assertEqual(1, build.call_count)
+            # A pool_config.json change invalidates the cached entries.
+            with open(self.pool, 'w', encoding='utf-8') as handle:
+                json.dump({'car_pick_mode': 'vote'}, handle)
+            third = self.client.get('/api/events/status').get_json()
+            self.assertEqual(7, third['pool_count'])
+            self.assertEqual(2, build.call_count)
+            self.client.get('/api/events/status')
+            self.assertEqual(2, build.call_count)
+
     def test_random_start_is_always_enabled(self):
         response = self.client.post('/api/events/pool', json=self.body(
             random_start=False))

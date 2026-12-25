@@ -7,7 +7,9 @@ import sys
 import unittest
 from pathlib import Path
 
-from scripts.hud_assets import HUD_DIR, check_node_syntax, hud_assets, read
+from scripts.hud_assets import (
+    HUD_BUDGETS, HUD_DIR, check_node_syntax, hud_assets, read,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'sphere_sound_volume_harness.lua'
@@ -160,9 +162,9 @@ class SphereSoundStaticTests(unittest.TestCase):
         self.assertLessEqual(len(self.sounds_js.splitlines()), 200)
 
     def test_hud_budgets_and_styles(self):
-        self.assertLessEqual(len(self.assets.app_vue.splitlines()), 1500)
-        self.assertLessEqual(len(self.assets.template.splitlines()), 1050)
-        self.assertLessEqual(len(self.style.splitlines()), 3000)
+        self.assertLessEqual(len(self.assets.app_vue.splitlines()), HUD_BUDGETS['app_vue'])
+        self.assertLessEqual(len(self.assets.template.splitlines()), HUD_BUDGETS['template'])
+        self.assertLessEqual(len(self.style.splitlines()), HUD_BUDGETS['style'])
         self.assertNotIn('linear-gradient', self.style)
         self.assertNotIn('box-shadow', self.style)
         self.assertNotIn('filter:', self.style)

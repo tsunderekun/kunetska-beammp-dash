@@ -336,6 +336,29 @@ class AbilityClassesPoolApiTests(unittest.TestCase):
         self.assertIn('mymod|truck', lines)
         self.assertIn('pickup|pickup_van', lines)
 
+    def test_pool_get_does_not_rewrite_unchanged_vehicle_classes(self):
+        self.assertEqual(200, self.client.get('/api/events/pool').status_code)
+        first_stat = os.stat(self.classes_path)
+        with open(self.classes_path, encoding='utf-8') as handle:
+            first_text = handle.read()
+        self.assertEqual(200, self.client.get('/api/events/pool').status_code)
+        second_stat = os.stat(self.classes_path)
+        with open(self.classes_path, encoding='utf-8') as handle:
+            self.assertEqual(first_text, handle.read())
+        self.assertEqual(first_stat.st_mtime_ns, second_stat.st_mtime_ns)
+        # A new mod changes the published content and triggers a write.
+        self.mod_vehicles = list(self.mod_vehicles) + [{
+            'id': 'other.zip::other', 'zip': 'other.zip', 'model': 'othermod',
+            'name': 'Other', 'vehicle_class': 'bus', 'configs': ['base'],
+            'is_heavy': False,
+            'config_count': 1, 'config_power': {},
+            'config_transmission': {}, 'power_hp': None,
+            'power_min_hp': None, 'power_max_hp': None, 'power_source': None,
+        }]
+        self.assertEqual(200, self.client.get('/api/events/pool').status_code)
+        with open(self.classes_path, encoding='utf-8') as handle:
+            self.assertIn('othermod|bus', handle.read().splitlines())
+
     def test_pool_accepts_abilities_track_mode(self):
         response = self.client.post('/api/events/pool', json=self.body(powerup_mode='abilities'))
         self.assertEqual(200, response.status_code, response.get_json())

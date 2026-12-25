@@ -8,7 +8,7 @@ import zipfile
 from unittest import mock
 
 from dashboard import app as dashboard
-from dashboard import p0_backend, track_library as tl
+from dashboard import p0_backend, track_api as track_api_mod, track_library as tl
 
 MAP = '/levels/utah/info.json'
 FP = '0123456789abcdef'
@@ -591,6 +591,11 @@ class CurrentMapFilesTests(unittest.TestCase):
         for patcher in patchers:
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.set_pool()
+
+    def set_pool(self, **values):
+        with open(self.pool, 'w', encoding='utf-8') as handle:
+            json.dump(values, handle)
 
     def current_map_line(self):
         with open(os.path.join(self.runtime, 'current_map.txt'),
@@ -691,6 +696,60 @@ class CurrentMapFilesTests(unittest.TestCase):
         self.assertTrue(dashboard.write_map_options())
         self.assertEqual('||||', self.current_map_line())
         self.assertEqual('INDEX|1|||', self.index_header())
+
+    def test_watch_tick_caches_settings_and_map_context_until_inputs_change(self):
+        self.set_pool(tracks_mode='library', tracks_max=25, tracks_dedupe=True)
+        with mock.patch.object(
+                dashboard, '_track_current_map_context',
+                wraps=dashboard._track_current_map_context) as context, \
+             mock.patch.object(
+                track_api_mod, '_track_settings_from_file',
+                wraps=track_api_mod._track_settings_from_file) as settings_read:
+            dashboard._track_watch_tick(
+                runtime_dir=self.runtime, db_path=self.db)
+            dashboard._track_watch_tick(
+                runtime_dir=self.runtime, db_path=self.db)
+            self.assertEqual(1, context.call_count)
+            self.assertLessEqual(settings_read.call_count, 1)
+            # Pool config mtime change re-reads settings without recomputing
+            # the map context.
+            self.set_pool(tracks_mode='generate', tracks_max=40,
+                          tracks_dedupe=True)
+            dashboard._track_watch_tick(
+                runtime_dir=self.runtime, db_path=self.db)
+            self.assertEqual(2, settings_read.call_count)
+            self.assertEqual(1, context.call_count)
+            # Map change recomputes the context.
+            self.state['Map'] = OTHER_MAP
+            dashboard._track_watch_tick(
+                runtime_dir=self.runtime, db_path=self.db)
+            self.assertEqual(2, context.call_count)
+
+    def test_track_settings_cache_tracks_pool_config_mtime(self):
+        self.set_pool(tracks_mode='library', tracks_max=25, tracks_dedupe=True)
+        with mock.patch.object(
+                track_api_mod, '_track_settings_from_file',
+                wraps=track_api_mod._track_settings_from_file) as settings_read:
+            first = dashboard._track_settings()
+            second = dashboard._track_settings()
+            self.assertEqual(1, settings_read.call_count)
+            self.assertEqual(first, second)
+            self.set_pool(tracks_mode='generate', tracks_max=50,
+                          tracks_dedupe=False)
+            third = dashboard._track_settings()
+            self.assertEqual(2, settings_read.call_count)
+            self.assertEqual('generate', third['tracks_mode'])
+            self.assertEqual(50, third['tracks_max'])
+
+    def test_track_runtime_fallback_is_private_and_not_predictable(self):
+        with mock.patch.object(dashboard, 'EVENTS_RUNTIME_DIR', None):
+            path = dashboard._track_runtime_dir()
+            self.assertTrue(os.path.isdir(path))
+            normalized = path.replace('\\', '/')
+            self.assertNotIn('/tmp/kunetska_', normalized)
+            self.assertTrue(
+                os.path.basename(path).startswith('ke_track_runtime_'), path)
+            self.assertEqual(path, dashboard._track_runtime_dir())
 
 
 class TrackPoolConfigTests(TrackApiBase):
