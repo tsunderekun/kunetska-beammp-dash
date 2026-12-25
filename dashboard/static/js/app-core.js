@@ -275,6 +275,7 @@
       const targetNav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
       if (targetNav && targetNav.hidden) tabId = 'status';
       activeTab = tabId;
+      document.body.dataset.tab = tabId;
       const navEls = document.querySelectorAll('.nav-item[data-tab]');
       navEls.forEach(el => {
         const isActive = el.dataset.tab === tabId;

@@ -83,6 +83,10 @@ Season points are awarded for the final result or for a single race; the interme
 
 The global `car_pick_mode` setting on the "Race settings" tab is `random` (default — one random car for everyone, as before), `player` (each player chooses their own car) or `vote` (everyone votes for one shared car). It is stored in `pool_config.json` and `settings.txt` (`car_pick_mode=`), and the server command is `SET_CAR_PICK_MODE|random|player|vote`. Race configs and calendar snapshots leave it unchanged. A new value applies to the next launch without a server restart.
 
+![Race lifecycle: idle → ready → countdown → racing → finished; inside ready the ready-check and the random, player or vote car choice](../diagrams/02_race-lifecycle.en.png)
+
+*Sources: `plugins/server/KunetskaEvents/main.lua` (`KE.proceedAfterReady`, `KE.carPick`, `KE.carVote`), `docs/contracts/race-formats.md`.*
+
 With `player`, a normal group race opens the picker after ready-check (when it is enabled: after everyone is ready or the timeout leaves at least two players) or immediately when ready-check is off, before `ke_prepare`. The HUD gets a large choice window with car cards. The server fixes one random config and seed per shown model in advance (format, rally surface, winter and `bomzh_filter` rules), and the card shows that exact config: its name, config preview and specs — power, weight, drivetrain, transmission, top speed, 0–100, torque and induction type where the car has them. The player picks a card and gets exactly that config, so the specs are no longer a surprise. The list comes from the same pool as the random pick: active class, power and gearbox filters, seasonal (winter) and rally configs are applied; duplicate models are removed and the list is capped at 40 cars. If only one eligible model exists, the picker is skipped and that car is granted at once.
 
 Players choose in turn in a random order, with 30 seconds per turn. The first player picks from the full list; their car's power becomes the base, and every later pick is limited to configs within ±15% of it. If a single option remains in the window, it is granted to everyone left immediately. A player who does not answer within 30 seconds gets a random car from the current list and the turn passes on. The window shows the turn timer, the acting player's name and, after the first pick, the power window bounds.
@@ -102,6 +106,10 @@ The vote runs after ready-check (or immediately when it is off) and before `ke_p
 A tie for first place (`top = max(count)`, several leaders): if it is the first round and at least three votes were cast, one 15-second run-off is held among the leaders with the same cards; a 1–1 tie between two players and a repeated tie are resolved by a random pick among the leaders. At most two rounds. A disconnect removes the vote and recounts; the last remaining participant gets their choice (or waits for the deadline if they have not voted). 0 models in the pool starts like `random`; 1 model is granted to everyone immediately without a vote.
 
 The winning card (model + config + seed) is written to the shared `state.car_model/name/config/seed` and granted to everyone through the regular `random` path: the roulette, the shared `ke_prepare` (26 fields), and a late `countdown` joiner gets the same car. The vote is not used in duels, `/roll`, the `heat_final` final (finalists keep the cars from the heat) and retry launches; the heat and a single `heat_final` race vote. Cancellation, stop, map/format change, a new start, `/roll` and duels hide the overlay. An old client without `ke_car_vote` support simply does not vote: the server finishes the round by timeout, and the player gets the winning car (or a random card if nobody voted).
+
+![Car vote sequence: ke_car_vote, KunetskaCarVote, ke_vote_car, a 15 s run-off on a tie, and the winner becoming the shared car](../diagrams/03_car-vote-flow.en.png)
+
+*Sources: `plugins/server/KunetskaEvents/main.lua` (`KE.carVote`), `hud/carVote.js`, `docs/contracts/race-formats.md`.*
 
 Protocol: `ke_car_vote` (`show|1|<seq>|<round>|<maxRounds>|<seconds>|<blind>|<voted>|<total>|<myVote>|<counts>|<items>` / `hide`) and `ke_vote_car` (`<seq>|<model>`); `blind` and config re-rolling (1.1) are not used in the MVP and are left for later. Details: `docs/contracts/race-formats.md`.
 

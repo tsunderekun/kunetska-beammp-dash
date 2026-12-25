@@ -1044,6 +1044,8 @@
   "Material You 3": "Material You 3",
   "Логотип панели": "Panel logo",
   "Файл логотипа": "Logo file",
+  "Выбрать файл": "Choose file",
+  "Файл не выбран": "No file chosen",
   "Выберите файл изображения.": "Choose an image file.",
   "Файл больше 2 МБ.": "File exceeds 2 MB.",
   "Нужен PNG, JPEG или WebP.": "PNG, JPEG or WebP is required.",
@@ -1349,9 +1351,7 @@
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Read-only: the viewer role cannot change race settings.",
   "Общие настройки заездов": "General race settings",
   "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Global settings are not part of a race config: applying, starting and the calendar leave them unchanged. They save immediately on change.",
-  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Global setting: applies to every race and is not part of a config.",
-  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Players confirm readiness within 30 seconds; those who are not ready are dropped, and if fewer than two are ready the race is cancelled. It is a global setting, configs leave it unchanged.",
-  "Глобальная настройка: не входит в конфиг заезда.": "Global setting: not part of a race config.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется.": "Players confirm readiness within 30 seconds; those who are not ready are dropped, and if fewer than two are ready the race is cancelled.",
   "Ресеты, ремонт, столкновения и нарушения": "Resets, repairs, collisions and violations",
   "Идёт отсчёт перезапуска. Дождитесь его или нажмите «Отменить» в баннере.": "Restart countdown is running. Wait for it or press “Cancel” in the banner.",
   "Нет связи с панелью — действие отменено": "No connection to the panel — action cancelled",
@@ -1507,7 +1507,6 @@
   "Выбор машины": "Car choice",
   "Случайно из пула": "Random from pool",
   "Выбор игроком": "Player choice",
-  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Active class, power, gearbox and banger filters limit the vehicle list. Global setting: configs leave it unchanged.",
-  "Голосование": "Vote",
-  "Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Voting: all participants see one random vehicle list, the majority wins, and one vehicle is given to everyone. The config is random and shown on the card."
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Active class, power, gearbox and banger filters limit the vehicle list. Voting: all participants see one random vehicle list, the majority wins, and one vehicle is given to everyone. The config is random and shown on the card.",
+  "Голосование": "Vote"
 }

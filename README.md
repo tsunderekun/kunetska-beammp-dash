@@ -80,6 +80,12 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 | [Release v1.5.0](docs/en/releases/v1.5.0.md) | Floating chat, named tracks, HUD palette, cleanup, fresh screenshots |
 | [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
 
+## Architecture
+
+![Two contracts: the BeamMP network and one runtime directory — BeamNG client, BeamMP server, runtime files, Flask dashboard and SQLite](docs/diagrams/01_runtime-files.en.png)
+
+*Sources: `plugins/server/KunetskaEvents/main.lua`, `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua`, `dashboard/events_api.py`, `dashboard/p0_core.py`, `docs/contracts/p0.md`.*
+
 ## Screenshots
 
 ![Race settings](docs/screenshots/race-settings.png)
@@ -140,7 +146,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 │   ├── static/                      # tokens, themes, JS modules, i18n, previews/placeholders
 │   └── templates/                   # dashboard and PAM login
 ├── deploy/                          # installers, systemd example, Docker
-├── docs/                            # docs, contracts, releases, screenshots
+├── docs/                            # docs, contracts, releases, diagrams, screenshots
 ├── plugins/
 │   ├── server/KunetskaEvents/       # main.lua, modules.json
 │   └── client/KunetskaEvents/       # Lua client, HUD app, sounds, input maps

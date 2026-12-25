@@ -154,6 +154,26 @@ class CarVoteServerHarnessTests(unittest.TestCase):
             'duel_vote_mode_no_vote_shared_car',
         )
 
+    def test_builtin_event_guards(self):
+        self._passes(
+            'fake_disconnect_and_join_ignored',
+            'fake_console_chat_and_auth_ignored',
+            'real_player_join_still_works',
+            'real_console_input_still_works',
+            'vote_still_works_after_forged_events',
+            'fake_disconnect_duel_ignored_real_works',
+            'fake_vehicle_events_ignored_real_works',
+        )
+
+    def test_frozen_car_pick_mode(self):
+        self._passes(
+            'mode_switch_during_vote_keeps_winner_shared',
+            'mode_switch_during_vote_applies_next_launch',
+            'mode_switch_during_ready_check_keeps_pending_mode',
+            'retry_after_mode_switch_preserves_vote_winner',
+            'clear_car_selection_clears_vote_and_hides',
+        )
+
     def test_late_join_heat_final_and_retries(self):
         self._passes(
             'late_join_vote_winner_shared_prepare',

@@ -98,6 +98,8 @@ Design notes are Russian only:
 - [Contracts: checkpoint evidence](contracts/checkpoint-evidence.md)
 - [Game smoke test](game-smoke.md) (in-game sprint smoke via BeamNG console + SSH test server)
 
+Diagrams for these notes live in [`diagrams/`](diagrams/): runtime files and owners, race lifecycle, and the car vote sequence; each has a Russian and an English PNG (`*.ru.png`, `*.en.png`).
+
 ## Earlier releases
 
 - [v1.3.0, English](en/releases/v1.3.0.md) · [v1.3.0, Russian](releases/v1.3.0.md)

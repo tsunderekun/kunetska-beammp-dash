@@ -15,6 +15,10 @@
 
 ## Что связано сейчас
 
+![Два контракта: сеть BeamMP и один каталог runtime — клиент BeamNG, сервер BeamMP, файлы runtime, панель Flask и SQLite](../diagrams/01_runtime-files.ru.png)
+
+*Источники: `plugins/server/KunetskaEvents/main.lua`, `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua`, `dashboard/events_api.py`, `dashboard/p0_core.py`, `docs/contracts/p0.md`.*
+
 ### Сервер
 
 `plugins/server/KunetskaEvents/main.lua` — единая программа, а не набор независимых плагинов.

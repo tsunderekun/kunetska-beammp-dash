@@ -200,6 +200,12 @@
       gap: 6px;
       background: var(--sidebar-actions-bg);
     }
+    /* On the Status tab the status rail owns power controls; keep the sidebar
+       navigation only. Phones show the drawer without this duplicate too. */
+    @media (min-width: 901px) {
+      body[data-tab="status"] .sidebar .sidebar-actions,
+      body[data-tab="status"] .sidebar.collapsed .sidebar-actions { display: none !important; }
+    }
 
     /* Buttons */
     .btn {

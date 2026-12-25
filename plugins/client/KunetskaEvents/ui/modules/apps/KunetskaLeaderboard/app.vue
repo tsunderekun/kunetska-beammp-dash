@@ -676,7 +676,9 @@
                   <span v-if="item.induction" class="kcp-stat">{{ t('впуск', 'induction') }} <b>{{ item.induction }}</b></span>
                 </span>
                 <span class="kcp-stats">
-                  <span v-if="!carVoteBlind" class="kcp-stat">{{ t('Голосов: ', 'Votes: ') }}<b>{{ carVoteCount(index) }}</b></span>
+                  <template v-if="!carVoteBlind">
+                    <span v-if="carVoteCount(index) > 0" class="kcp-stat">{{ t('Голосов: ', 'Votes: ') }}<b>{{ carVoteCount(index) }}</b></span>
+                  </template>
                   <span v-if="carVoteIsLeader(index)" class="kcp-window">{{ t('Лидер', 'Leading') }}</span>
                   <span v-if="item.model === carVoteMyVote" class="kcp-window">{{ t('Ваш голос', 'Your vote') }}</span>
                 </span>
@@ -699,8 +701,8 @@
             <span v-if="carPickActing && !carPickSent" class="kcp-turn kcp-turn-mine" role="status">{{ t('Ваш ход', 'Your turn') }}</span>
             <span v-else-if="!carPickActing" class="kcp-turn" role="status">{{ t('Ход: ', 'Turn: ') }}{{ carPickTurnName || t('Другой игрок', 'Other player') }}</span>
             <span v-if="carPickSent" class="kcp-sent" role="status">{{ t('Выбор отправлен', 'Choice sent') }}</span>
+            <span v-if="carPickHpWindow" class="kcp-window">{{ t('Окно мощности', 'Power window') }}: {{ carPickHpMin }}–{{ carPickHpMax }} {{ t('л.с.', 'hp') }} (±{{ carPickWindowPct }}%)</span>
           </div>
-          <div v-if="carPickHpWindow" class="kcp-window">{{ t('Окно мощности', 'Power window') }}: {{ carPickHpMin }}–{{ carPickHpMax }} {{ t('л.с.', 'hp') }} (±{{ carPickWindowPct }}%)</div>
           <div class="krm-list kcp-list" :class="{ 'kcp-locked': !carPickActing }" role="listbox" :aria-label="t('Список машин', 'Car list')" :aria-disabled="!carPickActing">
             <button
               v-for="(item, index) in carPickModels" :key="item.model" type="button"

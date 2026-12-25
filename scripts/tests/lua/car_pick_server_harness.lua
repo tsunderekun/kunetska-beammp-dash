@@ -1623,6 +1623,196 @@ stop_all()
 end
 do
 -- ---------------------------------------------------------------------------
+-- 13b. A2 frozen car_pick_mode: switching during an active picker, before the
+--      heat_final final, and A9 retry-keep in player mode + clearCarSelection.
+-- ---------------------------------------------------------------------------
+write_pool(mp3_pool())
+write_settings({ car_pick_mode = "player" })
+set_world({ 0, 1, 2 })
+stop_all()
+reset_logs()
+start_race()
+local fzpIds = { 0, 1, 2 }
+local fzpAct1, fzpShow = actor_of(fzpIds)
+local fzpSeq = fzpShow.seq
+local fzpOk1 = choose(fzpAct1, fzpSeq, "pessima") == true
+send_cmd("SET_CAR_PICK_MODE|vote")
+local fzpModeNow = state_pick_mode()
+local fzpRem1 = remove_pid(fzpIds, fzpAct1)
+local fzpAct2 = actor_of(fzpRem1)
+local fzpStill = state_phase() == "ready" and show_for(fzpAct2).kind == "show"
+local fzpOk2 = fzpAct2 ~= nil and choose(fzpAct2, fzpSeq, "grand") == true
+local fzpRem2 = remove_pid(fzpRem1, fzpAct2)
+local fzpAct3 = actor_of(fzpRem2)
+local fzpOk3 = fzpAct3 ~= nil and choose(fzpAct3, fzpSeq, "covet") == true
+local fzpModelByPid = {
+  [fzpAct1] = "pessima", [fzpAct2] = "grand", [fzpAct3] = "covet",
+}
+local fzpCfg = { pessima = "cfg_pessima", grand = "cfg_grand", covet = "cfg_covet" }
+local fzpPrepOk = state_phase() == "countdown"
+for pid = 0, 2 do
+  local parts = prepare_fields(pid)
+  local model = fzpModelByPid[pid]
+  if not parts or #parts ~= 26 or not model or parts[1] ~= model
+    or parts[2] ~= fzpCfg[model] then
+    fzpPrepOk = false
+  end
+end
+report("mode_switch_during_picker_keeps_player_choices",
+  fzpModeNow == "vote" and fzpOk1 and fzpOk2 and fzpOk3 and fzpStill
+    and fzpPrepOk and event_count("ke_roulette") == 0
+    and event_count("ke_car_vote") == 0,
+  string.format("mode=%s picks=%s/%s/%s still=%s prepOk=%s phase=%s roulette=%d vote=%d",
+    fzpModeNow, tostring(fzpOk1), tostring(fzpOk2), tostring(fzpOk3),
+    tostring(fzpStill), tostring(fzpPrepOk), state_phase(),
+    event_count("ke_roulette"), event_count("ke_car_vote")))
+stop_all()
+
+reset_logs()
+start_race()
+local fzpNextShow = last_event("ke_car_vote")
+local fzpNext = #show_events() == 0 and fzpNextShow ~= nil
+  and tostring(fzpNextShow.data or ""):sub(1, 5) == "show|"
+  and state_phase() == "ready" and state_pick_mode() == "vote"
+report("mode_switch_during_picker_applies_next_launch",
+  fzpNext,
+  string.format("phase=%s mode=%s pickerShows=%d vote=%s",
+    state_phase(), state_pick_mode(), #show_events(),
+    tostring(fzpNextShow and fzpNextShow.data and tostring(fzpNextShow.data):sub(1, 5))))
+stop_all()
+send_cmd("SET_CAR_PICK_MODE|player")
+
+-- Route retry in player mode reuses car_by_pid/prepare and does not reopen
+-- the picker or start a vote.
+write_pool(mp3_pool())
+write_settings({ car_pick_mode = "player" })
+set_world({ 0, 1 })
+stop_all()
+send_cmd("SET_CAR_PICK_MODE|player")
+reset_logs()
+start_race()
+local prIds = { 0, 1 }
+local prAct1, prShow = actor_of(prIds)
+local prAct2 = prAct1 == 0 and 1 or 0
+choose(prAct1, prShow.seq, "pessima")
+choose(prAct2, prShow.seq, "grand")
+local prP0 = prepare_fields(0)
+local prP1 = prepare_fields(1)
+local prModel = { [prAct1] = "pessima", [prAct2] = "grand" }
+local prCfg = { pessima = "cfg_pessima", grand = "cfg_grand" }
+local prBeforeOk = state_phase() == "countdown" and prP0 and prP1
+  and #prP0 == 26 and #prP1 == 26
+  and prP0[1] == prModel[0] and prP1[1] == prModel[1]
+local prSeed0, prSeed1 = prP0 and prP0[3], prP1 and prP1[3]
+reset_logs()
+ke_onSprintUnavailable(0, "100|400")
+local prPick = last_event("ke_pick_random_finish")
+local prPickOk = prPick ~= nil
+if prPick then
+  ke_onSendPos(prPick.pid, "10.00|20.00|30.00|Player Retry Finish")
+end
+local prAfter0 = prepare_fields(0)
+local prAfter1 = prepare_fields(1)
+local prVotes = event_count("ke_car_vote")
+report("route_retry_reuses_player_cars_no_picker",
+  prBeforeOk and prPickOk and state_phase() == "countdown"
+    and prAfter0 and prAfter1 and #prAfter0 == 26 and #prAfter1 == 26
+    and prAfter0[1] == prModel[0] and prAfter0[2] == prCfg[prModel[0]]
+    and prAfter0[3] == prSeed0
+    and prAfter1[1] == prModel[1] and prAfter1[2] == prCfg[prModel[1]]
+    and prAfter1[3] == prSeed1
+    and #show_events() == 0 and event_count("ke_roulette") == 0
+    and prVotes == 0,
+  string.format("before=%s pick=%s phase=%s p0=%s/%s seed=%s/%s p1=%s/%s seed=%s/%s shows=%d roulette=%d votes=%d",
+    tostring(prBeforeOk), tostring(prPickOk), state_phase(),
+    tostring(prAfter0 and prAfter0[1]), tostring(prAfter0 and prAfter0[2]),
+    tostring(prAfter0 and prAfter0[3]), tostring(prSeed0),
+    tostring(prAfter1 and prAfter1[1]), tostring(prAfter1 and prAfter1[2]),
+    tostring(prAfter1 and prAfter1[3]), tostring(prSeed1),
+    #show_events(), event_count("ke_roulette"), prVotes))
+stop_all()
+
+-- clearCarSelection hides and clears an active picker.
+write_pool(mp3_pool())
+write_settings({ car_pick_mode = "player" })
+set_world({ 0, 1 })
+stop_all()
+send_cmd("SET_CAR_PICK_MODE|player")
+reset_logs()
+start_race()
+local cpClearShow = show_for(0)
+local cpClearMark = #events
+KE.clearCarSelection(true)
+local cpClearStale = choose(0, cpClearShow.seq, "covet")
+report("clear_car_selection_clears_picker_and_hides",
+  hide_count(0, cpClearMark) >= 1 and hide_count(1, cpClearMark) >= 1
+    and cpClearStale == false and state_phase() == "ready",
+  string.format("hide=%d/%d stale=%s phase=%s",
+    hide_count(0, cpClearMark), hide_count(1, cpClearMark),
+    tostring(cpClearStale), state_phase()))
+stop_all()
+
+-- heat_final final keeps the frozen player mode even after a switch to random.
+write_pool("covet|Ibishu Covet|cfg_covet\npessima|Ibishu Pessima|cfg_pessima\n"
+  .. "grand|Grand|cfg_grand\netk|ETK|cfg_etk\n")
+write_settings({ car_pick_mode = "player", format = "heat_final" })
+set_world({ 0, 1, 2, 3 })
+stop_all()
+send_cmd("SET_CAR_PICK_MODE|player")
+reset_logs()
+start_race()
+local hffIds = { 0, 1, 2, 3 }
+local hffModels = { "covet", "pessima", "grand", "etk" }
+local hffCfg = {
+  covet = "cfg_covet", pessima = "cfg_pessima",
+  grand = "cfg_grand", etk = "cfg_etk",
+}
+local hffRem = hffIds
+local hffPidModel = {}
+local hffShow = show_for(0)
+local hffSeq = hffShow.seq
+for _, model in ipairs(hffModels) do
+  local act = actor_of(hffRem)
+  if act then
+    choose(act, hffSeq, model)
+    hffPidModel[act] = model
+    hffRem = remove_pid(hffRem, act)
+  end
+end
+local hffHeatOk = state_phase() == "countdown"
+to_racing(20)
+arrive(0, 6)
+arrive(1, 1)
+arrive(2, 1)
+arrive(3, 1)
+local hffInter = state_phase() == "intermission"
+send_cmd("SET_CAR_PICK_MODE|random")
+local hffModeNow = state_pick_mode()
+reset_logs()
+advance(10)
+ke_onTick()
+local hffP0 = prepare_fields(0)
+local hffP1 = prepare_fields(1)
+report("heat_final_final_freezes_player_mode_after_switch",
+  hffHeatOk and hffInter and hffModeNow == "random"
+    and state_phase() == "countdown"
+    and hffP0 and hffP1 and #hffP0 == 26 and #hffP1 == 26
+    and hffP0[1] == hffPidModel[0] and hffP0[2] == hffCfg[hffPidModel[0]]
+    and hffP1[1] == hffPidModel[1] and hffP1[2] == hffCfg[hffPidModel[1]]
+    and #show_events() == 0 and event_count("ke_roulette") == 0
+    and event_count("ke_car_vote") == 0,
+  string.format("heat=%s inter=%s mode=%s phase=%s p0=%s/%s p1=%s/%s shows=%d roulette=%d vote=%d",
+    tostring(hffHeatOk), tostring(hffInter), hffModeNow, state_phase(),
+    tostring(hffP0 and hffP0[1]), tostring(hffP0 and hffP0[2]),
+    tostring(hffP1 and hffP1[1]), tostring(hffP1 and hffP1[2]),
+    #show_events(), event_count("ke_roulette"), event_count("ke_car_vote")))
+stop_all()
+send_cmd("SET_CAR_PICK_MODE|player")
+
+end
+
+do
+-- ---------------------------------------------------------------------------
 -- 14. Map change (CLEAR_FINISH) hides an active picker.
 -- ---------------------------------------------------------------------------
 write_pool(mp3_pool())

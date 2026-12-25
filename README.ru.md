@@ -80,6 +80,12 @@ sudo systemctl restart beammp
 | [Релиз v1.5.0](docs/releases/v1.5.0.md) | Плавающий чат, именованные трассы, палитра HUD, чистка, свежие скриншоты |
 | [Анкета настроек](docs/friend-settings.md) | Опросник для игроков: режимы, правила, пул |
 
+## Архитектура
+
+![Два контракта: сеть BeamMP и один каталог runtime — клиент BeamNG, сервер BeamMP, файлы runtime, панель Flask и SQLite](docs/diagrams/01_runtime-files.ru.png)
+
+*Источники: `plugins/server/KunetskaEvents/main.lua`, `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua`, `dashboard/events_api.py`, `dashboard/p0_core.py`, `docs/contracts/p0.md`.*
+
 ## Скриншоты
 
 ![Настройки заездов](docs/screenshots/race-settings.png)
@@ -140,7 +146,7 @@ sudo systemctl restart beammp
 │   ├── static/                      # токены, темы, JS-модули, i18n, превью/плейсхолдеры
 │   └── templates/                   # панель и PAM-логин
 ├── deploy/                          # установщики, пример systemd-юнита, Docker
-├── docs/                            # документация, контракты, релизы, скриншоты
+├── docs/                            # документация, контракты, релизы, схемы, скриншоты
 ├── plugins/
 │   ├── server/KunetskaEvents/       # main.lua, modules.json
 │   └── client/KunetskaEvents/       # Lua-клиент, HUD, звуки, input maps

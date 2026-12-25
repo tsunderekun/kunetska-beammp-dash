@@ -1044,6 +1044,8 @@
   "Material You 3": "Material You 3",
   "Логотип панели": "Logo du panneau",
   "Файл логотипа": "Fichier du logo",
+  "Выбрать файл": "Choisir un fichier",
+  "Файл не выбран": "Aucun fichier sélectionné",
   "Выберите файл изображения.": "Choisissez un fichier image.",
   "Файл больше 2 МБ.": "Le fichier depasse 2 MB.",
   "Нужен PNG, JPEG или WebP.": "PNG, JPEG ou WebP requis.",
@@ -1349,9 +1351,7 @@
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Lecture seule : le rôle viewer ne peut pas modifier les paramètres de course.",
   "Общие настройки заездов": "Paramètres généraux de course",
   "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Les paramètres globaux ne font pas partie d'une configuration de course : l'application, le lancement et le calendrier ne les modifient pas. Ils sont enregistrés immédiatement à chaque changement.",
-  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Paramètre global : s'applique à toutes les courses et ne fait pas partie d'une configuration.",
-  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Les joueurs confirment leur disponibilité en 30 secondes ; ceux qui ne sont pas prêts sont écartés et, s'il y a moins de deux prêts, la course est annulée. Paramètre global, les configurations ne le modifient pas.",
-  "Глобальная настройка: не входит в конфиг заезда.": "Paramètre global : ne fait pas partie d'une configuration de course.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется.": "Les joueurs confirment leur disponibilité en 30 secondes ; ceux qui ne sont pas prêts sont écartés et, s'il y a moins de deux prêts, la course est annulée.",
   "Ресеты, ремонт, столкновения и нарушения": "Réinitialisations, réparations, collisions et infractions",
   "Идёт отсчёт перезапуска. Дождитесь его или нажмите «Отменить» в баннере.": "Le compte à rebours de redémarrage est actif. Attendez ou appuyez sur « Annuler » dans le bandeau.",
   "Нет связи с панелью — действие отменено": "Aucune connexion au panneau — action annulée",
@@ -1507,7 +1507,6 @@
   "Выбор машины": "Choix du véhicule",
   "Случайно из пула": "Aléatoire dans le pool",
   "Выбор игроком": "Choix du joueur",
-  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Les filtres actifs de classe, puissance, boîte de vitesses et filtre épaves limitent la liste des véhicules. Paramètre global : les configurations ne le modifient pas.",
-  "Голосование": "Vote",
-  "Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Vote : tous les participants voient une liste aléatoire de véhicules, la majorité l'emporte et un véhicule est attribué à tous. La configuration est aléatoire et visible sur la carte."
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Les filtres actifs de classe, puissance, boîte de vitesses et filtre épaves limitent la liste des véhicules. Vote : tous les participants voient une liste aléatoire de véhicules, la majorité l'emporte et un véhicule est attribué à tous. La configuration est aléatoire et visible sur la carte.",
+  "Голосование": "Vote"
 }

@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/p0.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
-<body data-i18n-title="Панель управления BeamMP" data-dashboard-role="{{ current_role }}">
+<body data-tab="status" data-i18n-title="Панель управления BeamMP" data-dashboard-role="{{ current_role }}">
   <div class="app-layout">
     <!-- LEFT SIDEBAR -->
     <aside class="sidebar" id="mainSidebar">
@@ -1180,14 +1180,13 @@
             <label class="ev-field" for="ev-countdown-sec">
               <span class="ev-field-label">Отсчёт перед стартом (сек)</span>
               <input type="number" id="ev-countdown-sec" value="10" min="3" max="30" class="input-field" style="width:68px; padding:4px 8px;" onchange="saveEventsPool(true)">
-              <span class="ev-mini-note">Глобальная настройка: действует для всех заездов и не входит в конфиг.</span>
             </label>
             <div class="ev-field">
               <label class="ev-check" for="ev-ready-check">
                 <input type="checkbox" id="ev-ready-check" class="custom-check" onchange="saveEventsPool(true)">
                 <span>Ready-check перед стартом (30 сек)</span>
               </label>
-              <span class="ev-mini-note">Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.</span>
+              <span class="ev-mini-note">Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется.</span>
             </div>
             <div class="ev-mods-language">
               <label class="ev-field" for="ev-language">
@@ -1206,8 +1205,7 @@
                 <option value="player">Выбор игроком</option>
                 <option value="vote">Голосование</option>
               </select>
-              <span class="ev-mini-note">Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.</span>
-              <span class="ev-mini-note">Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.</span>
+              <span class="ev-mini-note">Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.</span>
             </label>
           </div>
         </div>
@@ -1216,7 +1214,6 @@
           <div class="card-title">
             <span>Зимние шины</span>
           </div>
-          <p class="ev-custom-rules-note ev-global-settings-note">Глобальная настройка: не входит в конфиг заезда.</p>
           <label class="ev-field" for="ev-winter-tires-mode">
             <span class="ev-field-label">Зимние шины</span>
             <select id="ev-winter-tires-mode" class="input-field" style="padding:4px 8px; font-size:12px;" onchange="onWinterModeChange(); saveEventsPool(true);">
@@ -1691,7 +1688,9 @@
             <div class="p0-logo-body">
               <div class="p0-logo-title" data-i18n="Логотип панели">Логотип панели</div>
               <div class="p0-logo-controls">
-                <input type="file" id="p0-brand-logo-file" class="input-field p0-logo-file" accept="image/png,image/jpeg,image/webp" aria-label="Файл логотипа" data-i18n-aria="Файл логотипа">
+                <input type="file" id="p0-brand-logo-file" class="sr-only" accept="image/png,image/jpeg,image/webp" aria-label="Файл логотипа" data-i18n-aria="Файл логотипа">
+                <label class="btn btn-sm" for="p0-brand-logo-file" data-i18n="Выбрать файл">Выбрать файл</label>
+                <span class="p0-logo-filename" id="p0-brand-logo-filename" data-i18n="Файл не выбран">Файл не выбран</span>
                 <button type="button" class="btn btn-sm btn-primary" id="p0-brand-logo-upload" data-i18n="Загрузить">Загрузить</button>
                 <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-brand-logo-reset" data-i18n="Сбросить"{% if not brand_logo_url %} disabled{% endif %}>Сбросить</button>
               </div>

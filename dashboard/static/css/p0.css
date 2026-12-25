@@ -240,6 +240,18 @@
   font-family: var(--rc-font-mono);
   font-variant-numeric: tabular-nums;
 }
+.p0-nowrap { white-space: nowrap; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 .p0-total {
   color: var(--rc-text-secondary);
@@ -697,9 +709,6 @@
   align-items: center;
   gap: 8px 14px;
   margin: 0 0 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--rc-border-subtle);
-  background: var(--rc-surface-inset);
 }
 
 .ev-mods-language .ev-field {
@@ -1862,21 +1871,21 @@ html[data-theme="material"] .p0-metric-line { filter: drop-shadow(0 1px 1px rgba
   gap: 8px;
   min-width: 0;
 }
-.p0-logo-file {
-  flex: 0 1 240px;
+.p0-logo-filename {
+  flex: 1 1 160px;
   min-width: 0;
-  max-width: 100%;
-  padding: 6px 8px;
+  overflow: hidden;
   color: var(--rc-text-muted);
   font-size: var(--rc-fs-12);
-  cursor: pointer;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .p0-logo-hint { margin: 0; }
 .p0-logo-status { margin: 0; }
 .p0-logo-status[hidden] { display: none; }
 @media (max-width: 640px) {
   .p0-interface-logo { align-items: flex-start; }
-  .p0-logo-file { flex: 1 1 100%; }
+  .p0-logo-filename { flex: 1 1 100%; }
   .p0-logo-controls .btn { flex: 1 1 auto; }
 }
 

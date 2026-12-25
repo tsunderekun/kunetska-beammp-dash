@@ -1,7 +1,11 @@
 """Client-side player car-pick protocol: Lua harness plus HUD wiring checks."""
 
 import importlib
+import json
 import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -113,6 +117,51 @@ class CarPickClientStaticTests(unittest.TestCase):
         on_update = self.client[self.client.index('function M.onUpdate(dt)'):]
         on_update = on_update[:on_update.index('M._lastFrameDt', 0) + 200]
         self.assertIn('M._carPickTick()', on_update)
+
+    def test_client_hides_roulette_on_prepare_stop_and_hud_handles_hide(self):
+        prepare = self.client[self.client.index('local function onPrepare(rawData)'):]
+        prepare = prepare[:prepare.index('\nlocal function onCountdown')]
+        self.assertIn('M._hideRouletteHud()', prepare)
+        on_stop = self.client[self.client.index('local function onStop(reason)'):]
+        on_stop = on_stop[:on_stop.index('local function onDisq')]
+        self.assertIn('M._hideRouletteHud()', on_stop)
+        self.assertIn('guihooks.trigger("KunetskaRaceRoulette", { show = false })', self.client)
+        effects = read(HUD_DIR / 'hud' / 'effects.js')
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        with tempfile.TemporaryDirectory(prefix='ke-roulette-hide-') as tmp:
+            root = Path(tmp)
+            (root / 'vue.mjs').write_text(
+                'export const ref = (value) => ({ value })\n'
+                'export const computed = (fn) => ({ get value() { return fn() } })\n',
+                encoding='utf-8')
+            (root / 'effects.mjs').write_text(
+                effects.replace("from 'vue'", "from './vue.mjs'"), encoding='utf-8')
+            (root / 'run.mjs').write_text(
+                "import { createEffects } from './effects.mjs'\n"
+                "const calls = []\n"
+                "const fx = createEffects({ engineLua: (src) => calls.push(src) })\n"
+                "fx.applyRoulette({ model: 'a', config: 'b', color: '#112233', countdown: 10, "
+                "models: ['a'], configs: ['b'] })\n"
+                "const shown = fx.rouletteVisible.value\n"
+                "fx.applyRoulette({ show: false })\n"
+                "const hidden = fx.rouletteVisible.value\n"
+                "fx.applyRoulette({ model: 'a', config: 'b', color: '#112233', countdown: 10, "
+                "models: ['a'], configs: ['b'] })\n"
+                "const reshown = fx.rouletteVisible.value\n"
+                "fx.applyRoulette('hide')\n"
+                "const hidden2 = fx.rouletteVisible.value\n"
+                "fx.clearRouletteTimers()\n"
+                "console.log(JSON.stringify({ shown, hidden, reshown, hidden2, "
+                "doneCalls: calls.filter(c => c === 'ke_rouletteDone()').length }))\n",
+                encoding='utf-8')
+            result = subprocess.run([node, str(root / 'run.mjs')],
+                                    capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            {'shown': True, 'hidden': False, 'reshown': True, 'hidden2': False, 'doneCalls': 2},
+            json.loads(result.stdout.strip()))
 
     def test_client_has_no_new_top_level_locals_for_car_pick(self):
         block = self.client[self.client.index('-- ================= CAR PICK'):]

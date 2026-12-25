@@ -167,6 +167,7 @@ local state = {
     car_pick_mode = "random", -- random | player | vote (global setting, not a race config field)
     car_pick_mode_override = nil, -- SET_CAR_PICK_MODE until settings.txt changes
     car_pick_mode_file = "?", -- last car_pick_mode value parsed from settings.txt
+    race_car_pick_mode = nil, -- car_pick_mode frozen for the active race/launch
     car_pick = nil,         -- active picker: { seq, deadline, asked, chosen, candidates, pending }
     car_vote = nil,         -- active car vote: { seq, round, maxRounds, deadline, votes, options, current, leaders, tiebreak, total, pending }
     finish = nil,           -- { x = 0, y = 0, z = 0, radius = 15 }
@@ -573,6 +574,12 @@ function keAuthIdentifiers(name, identifiers)
 end
 
 function ke_onPlayerAuth(name, role, isGuest, identifiers)
+    -- Client TriggerServerEvent can reach onPlayerAuth with (pid, data):
+    -- reject anything that is not the built-in (string, string, bool, ...) shape.
+    if type(name) ~= "string" or type(role) ~= "string"
+        or type(isGuest) ~= "boolean" then
+        return 0
+    end
     local ids = keAuthIdentifiers(name, identifiers)
     local f = io.open(PLUGIN_DIR .. "/moderation.json", "r")
     if not f then return 0 end
@@ -700,7 +707,7 @@ KE.io.logRaceStart = function()
             return (tonumber(a) or 0) < (tonumber(b) or 0)
         end)
         local globalCar = state.car_name or state.car_model or ""
-        if state.car_pick_mode == "player" and pids[1] ~= nil then
+        if (state.race_car_pick_mode or state.car_pick_mode) == "player" and pids[1] ~= nil then
             local firstCar = state.car_by_pid and state.car_by_pid[pids[1]]
             if firstCar then
                 globalCar = firstCar.name or firstCar.model or globalCar
@@ -3434,7 +3441,12 @@ function ke_onTrackSubmit(playerID, data)
     end
 end
 
-function ke_onPlayerJoin(playerID)
+function ke_onPlayerJoin(playerID, ...)
+    -- Built-in onPlayerJoin passes exactly one numeric pid; TriggerServerEvent
+    -- always appends its data argument, and the player must already be online.
+    if select("#", ...) > 0 or type(playerID) ~= "number" then return end
+    local online = MP.GetPlayers() or {}
+    if not online[playerID] then return end
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
     KE.io.logEvent("player_join", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(joinName)))
     sendModuleFlags(playerID)
@@ -4151,7 +4163,7 @@ KE.addCountdownParticipant = function(playerID)
         end
     end
     KE.throttleAt[tostring(playerID) .. "|ke_use_ability"] = nil
-    local playerMode = state.car_pick_mode == "player"
+    local playerMode = (state.race_car_pick_mode or state.car_pick_mode) == "player"
     local car = nil
     if playerMode then
         local model, name, cfg, seed = KE.carPool.randomFor(state.race_format, state.rally_surface, playerID)
@@ -4511,7 +4523,7 @@ KE.carPick.finish = function(timedOut)
     if not cp then return false end
     local pending = cp.pending or state.pending_ready_start
     if not pending then
-        KE.carPick.clear(true)
+        if KE.clearCarSelection then KE.clearCarSelection(true) else KE.carPick.clear(true) end
         return false
     end
     local active = {}
@@ -4688,9 +4700,10 @@ KE.proceedAfterReady = function()
     local pending = state.pending_ready_start
     if not pending or state.phase ~= "ready" then return false end
     if state.car_pick or state.car_vote then return true end
-    if state.car_pick_mode == "player" and not pending.noCarPick then
+    local pickMode = pending.carPickMode or state.race_car_pick_mode or state.car_pick_mode
+    if pickMode == "player" and not pending.noCarPick then
         if KE.carPick.start(pending) then return true end
-    elseif state.car_pick_mode == "vote" and not pending.noCarPick then
+    elseif pickMode == "vote" and not pending.noCarPick then
         if KE.carVote.start(pending) then return true end
     end
     return KE.startPendingReadyRace()
@@ -5105,7 +5118,8 @@ KE.startPendingReadyRace = function()
     state.countdown_announced = {}
     local slotIdx = 0
     local players = MP.GetPlayers() or {}
-    local playerMode = state.car_pick_mode == "player"
+    local playerMode = (pending.carPickMode or state.race_car_pick_mode
+        or state.car_pick_mode) == "player"
     state.car_by_pid = state.car_by_pid or {}
     for pid in pairs(state.participants) do
         local startForPid = pending.startByPid and pending.startByPid[pid] or pending.startInfo
@@ -5203,6 +5217,7 @@ local function beginReadyCheck(startInfo, cdSec, skipReady, startByPid, carPickE
     state.pending_ready_start = {
         startInfo = startInfo, cdSec = cdSec, startByPid = startByPid,
         noCarPick = carPickEnabled == false or nil,
+        carPickMode = state.race_car_pick_mode or state.car_pick_mode,
     }
     state.phase = "ready"
     if skipReady or not state.ready_check_enabled then return KE.proceedAfterReady() end
@@ -5275,6 +5290,14 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     local isRetryLaunch = opts.skipCarPick == true or opts.routeContinue == true
         or (state.route_retry ~= nil and state.route_retry.pending_retry == true)
         or (state.rally_retry ~= nil and state.rally_retry.skip_ready == true)
+    -- Freeze car_pick_mode for the whole launch: retries and the heat_final
+    -- final continue the mode of the active race, every other launch takes the
+    -- current global setting. A dashboard change mid-race affects the next race.
+    local launchPickMode = state.car_pick_mode
+    if (isRetryLaunch or opts.stage == "final") and state.race_car_pick_mode then
+        launchPickMode = state.race_car_pick_mode
+    end
+    state.race_car_pick_mode = launchPickMode
     -- A start request left pending by a client/dashboard can arrive after a
     -- different event already took over. Never let it start a second race.
     state.pending_start_race = nil
@@ -5350,7 +5373,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     end
 
     local model, name, cfg, seed
-    if (opts.keepCar or (state.car_pick_mode == "vote" and isRetryLaunch))
+    if (opts.keepCar or (launchPickMode == "vote" and isRetryLaunch))
         and state.car_model and state.car_model ~= "" then
         model, name, cfg, seed = state.car_model, state.car_name, state.car_config, state.car_seed
     else
@@ -5368,7 +5391,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     elseif KE.carPick and state.car_pick then
         KE.carPick.clear(true, true)
     end
-    local playerMode = state.car_pick_mode == "player"
+    local playerMode = launchPickMode == "player"
     local keepHeatCars = opts.stage == "final" or opts.keepCar == true or isRetryLaunch
     if not (playerMode and keepHeatCars) then state.car_by_pid = {} end
     state.phase = "idle"
@@ -5513,7 +5536,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         skipReady = true
         state.rally_retry.skip_ready = nil
     end
-    local voteMode = state.car_pick_mode == "vote"
+    local voteMode = launchPickMode == "vote"
     local carPickEnabled = (playerMode or voteMode) and not keepHeatCars
     local started = beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid, carPickEnabled)
     if started then
@@ -10271,6 +10294,9 @@ function mechanicalBreakRepairFree(playerID, p)
 end
 
 function ke_onVehicleEdited(playerID, vehID, data)
+    -- Built-in shape is (pid:number, vid:number, data:string); a forged
+    -- TriggerServerEvent reaches this handler as (pid, data) without data.
+    if type(playerID) ~= "number" or vehID == nil or type(data) ~= "string" then return end
     if not isRaceCarEvent(playerID, vehID) then return end
     if KE.duelState.active and KE.duelState.phase == "racing" and (playerID == KE.duelState.p1 or playerID == KE.duelState.p2) then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -10350,6 +10376,8 @@ function ke_onVehicleEdited(playerID, vehID, data)
 end
 
 function ke_onVehicleReset(playerID, vehID, data)
+    -- Same argument-shape guard as ke_onVehicleEdited: fake events have no data.
+    if type(playerID) ~= "number" or vehID == nil or type(data) ~= "string" then return end
     if not isRaceCarEvent(playerID, vehID) then return end
     if KE.duelState.active and KE.duelState.phase == "racing" and (playerID == KE.duelState.p1 or playerID == KE.duelState.p2) then
         MP.TriggerClientEvent(playerID, "ke_freeze_temp", "5")
@@ -10444,7 +10472,12 @@ end
 
 -- Destructive chat commands are admin-only, see guardAdminCommand below.
 
-function ke_onPlayerDisconnect(playerID)
+function ke_onPlayerDisconnect(playerID, ...)
+    -- Built-in onPlayerDisconnect passes exactly one numeric pid. A client
+    -- TriggerServerEvent always carries its data argument, so fake events have
+    -- an extra value. Do not test MP.GetPlayers(): BeamMP fires this event
+    -- before RemoveClient, so the leaving player is still listed there.
+    if select("#", ...) > 0 or type(playerID) ~= "number" then return end
     KE.moderation.muteNotices[playerID] = nil
     local leaveName = MP.GetPlayerName(playerID) or (state.participants[playerID] and state.participants[playerID].name) or ("ID " .. tostring(playerID))
     KE.io.logEvent("player_leave", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(leaveName)))
@@ -10629,6 +10662,12 @@ KE.guardAdminCommand = function(pid, command)
 end
 
 function ke_onChatMessage(playerID, playerName, message)
+    -- Built-in onChatMessage passes (pid, name, message); a forged
+    -- TriggerServerEvent call arrives as (pid, data) with message == nil.
+    if type(playerID) ~= "number" or type(playerName) ~= "string"
+        or type(message) ~= "string" then
+        return 0
+    end
     local mute = KE.moderation.hasMute(playerID)
     if mute then
         local now = os.time()
@@ -11161,8 +11200,11 @@ local function processCommandLine(line)
     end
 end
 
-function ke_onConsoleInput(cmd)
-    local low = tostring(cmd or ""):gsub("^%s+", ""):gsub("%s+$", "")
+function ke_onConsoleInput(cmd, ...)
+    -- Built-in console input passes exactly one string; a forged
+    -- TriggerServerEvent call delivers (pid:number, data:string).
+    if select("#", ...) > 0 or type(cmd) ~= "string" then return nil end
+    local low = cmd:gsub("^%s+", ""):gsub("%s+$", "")
     if low == "ke-roll" then
         startRollOnly()
         return 1
@@ -11538,7 +11580,7 @@ function ke_onTick(playerID)
                         -- random mode; in player mode ke_prepare spawns the
                         -- chosen per-player car directly (same as a duel).
                         sendModuleFlags(pid)
-                        if state.car_pick_mode ~= "player" then
+                        if (state.race_car_pick_mode or state.car_pick_mode) ~= "player" then
                             MP.TriggerClientEvent(pid, "ke_roulette", "||0")
                         end
                         sendRaceTrack(pid)

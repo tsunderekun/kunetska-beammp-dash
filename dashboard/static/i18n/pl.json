@@ -1044,6 +1044,8 @@
   "Material You 3": "Material You 3",
   "Логотип панели": "Logo panelu",
   "Файл логотипа": "Plik logo",
+  "Выбрать файл": "Wybierz plik",
+  "Файл не выбран": "Nie wybrano pliku",
   "Выберите файл изображения.": "Wybierz plik obrazu.",
   "Файл больше 2 МБ.": "Plik wiekszy niz 2 MB.",
   "Нужен PNG, JPEG или WebP.": "Wymagany PNG, JPEG lub WebP.",
@@ -1349,9 +1351,7 @@
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Tylko odczyt: rola viewer nie może zmieniać ustawień wyścigu.",
   "Общие настройки заездов": "Ogólne ustawienia wyścigu",
   "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Ustawienia globalne nie należą do konfiguracji wyścigu: zastosowanie, start i kalendarz ich nie zmieniają. Zapisują się od razu po zmianie.",
-  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Ustawienie globalne: dotyczy wszystkich wyścigów i nie jest częścią konfiguracji.",
-  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Gracze potwierdzają gotowość w ciągu 30 sekund; niegotowi odpadają, a jeśli gotowych jest mniej niż dwóch, wyścig zostaje anulowany. To ustawienie globalne, konfiguracje go nie zmieniają.",
-  "Глобальная настройка: не входит в конфиг заезда.": "Ustawienie globalne: nie należy do konfiguracji wyścigu.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется.": "Gracze potwierdzają gotowość w ciągu 30 sekund; niegotowi odpadają, a jeśli gotowych jest mniej niż dwóch, wyścig zostaje anulowany.",
   "Ресеты, ремонт, столкновения и нарушения": "Resety, naprawy, kolizje i naruszenia",
   "Идёт отсчёт перезапуска. Дождитесь его или нажмите «Отменить» в баннере.": "Odliczanie restartu trwa. Poczekaj lub naciśnij „Anuluj” na banerze.",
   "Нет связи с панелью — действие отменено": "Brak połączenia z panelem — akcja anulowana",
@@ -1507,7 +1507,6 @@
   "Выбор машины": "Wybór pojazdu",
   "Случайно из пула": "Losowo z puli",
   "Выбор игроком": "Wybór gracza",
-  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Aktywne filtry klasy, mocy, skrzyni biegów i filtr gratów ograniczają listę pojazdów. Ustawienie globalne: konfiguracje go nie zmieniają.",
-  "Голосование": "Głosowanie",
-  "Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Głosowanie: wszyscy uczestnicy widzą jedną losową listę pojazdów, wygrywa większość i jeden pojazd trafia do wszystkich. Konfiguracja jest losowa i widoczna na karcie."
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Aktywne filtry klasy, mocy, skrzyni biegów i filtr gratów ograniczają listę pojazdów. Głosowanie: wszyscy uczestnicy widzą jedną losową listę pojazdów, wygrywa większość i jeden pojazd trafia do wszystkich. Konfiguracja jest losowa i widoczna na karcie.",
+  "Голосование": "Głosowanie"
 }

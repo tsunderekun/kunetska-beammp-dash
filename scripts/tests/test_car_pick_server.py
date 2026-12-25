@@ -153,6 +153,15 @@ class CarPickServerHarnessTests(unittest.TestCase):
             'late_join_random_mode_sends_roulette',
         )
 
+    def test_frozen_mode_retry_and_cleanup(self):
+        self._passes(
+            'mode_switch_during_picker_keeps_player_choices',
+            'mode_switch_during_picker_applies_next_launch',
+            'route_retry_reuses_player_cars_no_picker',
+            'clear_car_selection_clears_picker_and_hides',
+            'heat_final_final_freezes_player_mode_after_switch',
+        )
+
     def test_heat_final_and_abilities_and_swap(self):
         self._passes(
             'heat_final_heat_picker_cars',

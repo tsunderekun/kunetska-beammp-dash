@@ -180,9 +180,15 @@ function spinRouletteStage(gen, key, list, finalValue, duration, onSettle) {
 }
 
 function applyRoulette(payload) {
+  if (payload === 'hide') {
+    hideRoulette()
+    resetRouletteReplayState()
+    return
+  }
   if (!payload || typeof payload !== 'object') return
   if (payload.show === false) {
     hideRoulette()
+    resetRouletteReplayState()
     return
   }
 

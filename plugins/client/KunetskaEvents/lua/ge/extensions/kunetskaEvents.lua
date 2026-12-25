@@ -4808,6 +4808,21 @@ M._ringHudPayload = function(lap, total, lapTime, lastLap, bestLap, finished, ru
 end
 
 
+-- Explicitly hide the pre-race roulette on stop/prepare: a leftover reel must
+-- never cover the car pick/vote overlay of the next race attempt.
+M._hideRouletteHud = function()
+    local had = M._rouletteHud ~= nil
+    M._rouletteHud = nil
+    M._rouletteHudSentAt = nil
+    M._rouletteHudResent = nil
+    if not had then return end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaRaceRoulette", { show = false })
+        end
+    end)
+end
+
 M._clearMarkers = function()
     if M._markerClear then M._markerClear() end
     M._race.preStartFreeze = false
@@ -4849,10 +4864,8 @@ M._clearMarkers = function()
     M._recoverReadyAt = nil
     M._recoverReqAt = nil
     M._recoverUntil = nil
-    -- Drop any pending roulette HUD resend too.
-    M._rouletteHud = nil
-    M._rouletteHudSentAt = nil
-    M._rouletteHudResent = nil
+    -- Drop any pending roulette HUD resend and hide a live reel too.
+    if M._hideRouletteHud then M._hideRouletteHud() end
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
@@ -8384,9 +8397,7 @@ local function onPrepare(rawData)
     M._balance = nil
     M._resetBoost(true)
     M._dynastyTrackEventId = nil
-    M._rouletteHud = nil
-    M._rouletteHudSentAt = nil
-    M._rouletteHudResent = nil
+    if M._hideRouletteHud then M._hideRouletteHud() end
     M._pendingSpawn = nil
     M._rouletteDone = nil
     M._rouletteSpawnDeadline = nil
@@ -8874,6 +8885,7 @@ local function onCountdown(val)
 end
 
 local function onStop(reason)
+    if M._hideRouletteHud then M._hideRouletteHud() end
     M._clearMarkers()
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil

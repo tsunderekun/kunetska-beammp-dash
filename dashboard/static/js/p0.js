@@ -1427,7 +1427,7 @@
         ? '<button type="button" class="p0-link" data-p0-action="race-participants" data-race="' + id + '">' + p0Esc(race.participants) + '</button>'
         : p0Esc(race.participants);
       return '<tr>' +
-        '<td class="p0-mono">' + p0Esc(date) + '</td>' +
+        '<td class="p0-mono p0-nowrap">' + p0Esc(date) + '</td>' +
         '<td>' + p0Esc(race.format ? p0FormatLabel(race.format) : p0ModeLabel(race.mode)) + '</td>' +
         '<td>' + (race.winner ? p0PlayerLink(race.winner, winnerPid) : '—') + flag + '</td>' +
         '<td class="p0-mono">' + participants + '</td>' +
@@ -4567,7 +4567,24 @@
 
   /* ---------------------------------------------------------------- events */
 
+  function p0SyncBrandLogoFilename() {
+    var input = $('p0-brand-logo-file');
+    var label = $('p0-brand-logo-filename');
+    if (!input || !label) return;
+    var file = input.files && input.files[0];
+    label.textContent = file ? file.name : p0T('Файл не выбран');
+  }
+
   function p0BindEvents() {
+    var brandLogoFile = $('p0-brand-logo-file');
+    if (brandLogoFile) brandLogoFile.addEventListener('change', p0SyncBrandLogoFilename);
+    var brandLogoStatus = $('p0-brand-logo-status');
+    if (brandLogoStatus && window.MutationObserver) {
+      new MutationObserver(p0SyncBrandLogoFilename).observe(brandLogoStatus, {
+        attributes: true, characterData: true, childList: true, subtree: true
+      });
+    }
+    p0SyncBrandLogoFilename();
     var gameAdminsForm = $('p0-game-admins-form');
     if (gameAdminsForm) gameAdminsForm.addEventListener('submit', function (event) {
       event.preventDefault();
@@ -5312,6 +5329,7 @@
 
   document.addEventListener('ki18n:change', function () {
     p0MobileLabels();
+    p0SyncBrandLogoFilename();
     p0RenderSeasonSelect();
     p0RenderHistory();
     p0RenderPlayers();

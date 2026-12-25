@@ -548,11 +548,9 @@ class RaceConfigI18nTests(unittest.TestCase):
             'Выбор игроком': 'Player choice',
             'Голосование': 'Vote',
             'Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают '
-            'список машин. Глобальная настройка: конфиги её не меняют.':
+            'список машин. Голосование: все участники видят один случайный список машин, '
+            'побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.':
                 'Active class, power, gearbox and banger filters limit the vehicle list. '
-                'Global setting: configs leave it unchanged.',
-            'Голосование: все участники видят один случайный список машин, побеждает '
-            'большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.':
                 'Voting: all participants see one random vehicle list, the majority wins, '
                 'and one vehicle is given to everyone. The config is random and shown on the card.',
         }

@@ -1836,6 +1836,270 @@ end
 
 do
 -- ---------------------------------------------------------------------------
+-- 15. A1 guards: forged built-in events via TriggerServerEvent (two args:
+--     pid + data) are ignored; real built-in events and console commands work.
+-- ---------------------------------------------------------------------------
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "vote" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local gShow = vote_show_for(0)
+local gSeq = gShow.seq
+local gModel = gShow.items[1].model
+local gTextBefore = state_text()
+local gLogBefore = events_text()
+local gFakeDisc = ke_onPlayerDisconnect(0, "forged")
+local gFakeJoin = ke_onPlayerJoin(0, "forged")
+local gFakeJoinOffline = ke_onPlayerJoin(99)
+report("fake_disconnect_and_join_ignored",
+  gFakeDisc == nil and gFakeJoin == nil and gFakeJoinOffline == nil
+    and state_phase() == "ready" and participant_count() == 2
+    and has_participant(0) and has_participant(1)
+    and state_text() == gTextBefore and events_text() == gLogBefore,
+  string.format("phase=%s count=%d p0=%s stateSame=%s logSame=%s",
+    state_phase(), participant_count(), tostring(has_participant(0)),
+    tostring(state_text() == gTextBefore), tostring(events_text() == gLogBefore)))
+
+local gFakeConsole1 = ke_onConsoleInput(0)
+local gFakeConsole2 = ke_onConsoleInput(0, "ke-stop")
+local gFakeChat1 = ke_onChatMessage(0, "/stoprace")
+local gFakeChat2 = ke_onChatMessage(0, "/roll", nil)
+local gFakeAuth = ke_onPlayerAuth(0, "forged")
+report("fake_console_chat_and_auth_ignored",
+  gFakeConsole1 == nil and gFakeConsole2 == nil
+    and gFakeChat1 == 0 and gFakeChat2 == 0 and gFakeAuth == 0
+    and state_phase() == "ready" and participant_count() == 2
+    and state_text() == gTextBefore and events_text() == gLogBefore,
+  string.format("console=%s/%s chat=%s/%s auth=%s phase=%s stateSame=%s",
+    tostring(gFakeConsole1), tostring(gFakeConsole2),
+    tostring(gFakeChat1), tostring(gFakeChat2), tostring(gFakeAuth),
+    state_phase(), tostring(state_text() == gTextBefore)))
+
+-- Real joining a new pid still logs player_join and works with one argument.
+players[2] = "Player2"
+local gJoinMark = events_text()
+ke_onPlayerJoin(2)
+report("real_player_join_still_works",
+  events_text() ~= gJoinMark
+    and events_text():find('"type":"player_join"', 1, true) ~= nil
+    and state_phase() == "ready" and not has_participant(2),
+  string.format("logGrew=%s p2=%s", tostring(events_text() ~= gJoinMark),
+    tostring(has_participant(2))))
+players[2] = nil
+
+-- Real console input still starts a race after the forged call was ignored.
+stop_all()
+reset_logs()
+local gStartRes = ke_onConsoleInput("ke-start")
+report("real_console_input_still_works",
+  gStartRes == 1 and state_phase() == "ready"
+    and vote_show_for(0).kind == "show" and event_count("ke_stop") == 0,
+  string.format("res=%s phase=%s vote=%s", tostring(gStartRes),
+    state_phase(), tostring(vote_show_for(0).kind)))
+stop_all()
+
+-- Real vote vote still succeeds after all the forged calls.
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "vote" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local g2Show = vote_show_for(0)
+local g2Ok = vote(0, g2Show.seq, g2Show.items[1].model) == true
+  and vote(1, g2Show.seq, g2Show.items[1].model) == true
+  and state_phase() == "countdown"
+  and prepare_fields(0)[1] == g2Show.items[1].model
+report("vote_still_works_after_forged_events",
+  g2Ok and participant_count() == 2,
+  string.format("ok=%s phase=%s", tostring(g2Ok), state_phase()))
+stop_all()
+
+-- Forged disconnect does not end a duel; the real one still does.
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "random" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+KE.duelInvites[1] = { from_pid = 0, from_name = "Player0", expires_at = fake_now + 30 }
+ke_onChatMessage(1, players[1] or "Player1", "/accept")
+local gDuelBefore = state_text()
+local gDuelLog = events_text()
+ke_onPlayerDisconnect(0, "forged")
+local gDuelStill = state_text():find('"duel_active":true', 1, true) ~= nil
+  and players[0] ~= nil and events_text() == gDuelLog
+players[0] = nil
+ke_onPlayerDisconnect(0)
+local gDuelEnded = state_text():find('"duel_active":false', 1, true) ~= nil
+  and events_text() ~= gDuelLog
+report("fake_disconnect_duel_ignored_real_works",
+  gDuelStill and gDuelEnded,
+  string.format("still=%s ended=%s", tostring(gDuelStill), tostring(gDuelEnded)))
+stop_all()
+
+end
+
+do
+-- ---------------------------------------------------------------------------
+-- 16. A2 frozen car_pick_mode: switching during vote/ready-check/retry does
+--     not break the active race; the next launch uses the new mode.
+-- ---------------------------------------------------------------------------
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "vote" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local fzShow = vote_show_for(0)
+local fzWin = fzShow.items[2]
+local fzVoteOk = vote(0, fzShow.seq, fzWin.model) == true
+send_cmd("SET_CAR_PICK_MODE|player")
+local fzModeNow = state_pick_mode()
+local fzStillVote = state_phase() == "ready"
+  and vote_show_for(0).kind == "show"
+local fzSel = fzVoteOk and vote(1, fzShow.seq, fzWin.model) == true
+local fzP0 = prepare_fields(0)
+local fzP1 = prepare_fields(1)
+report("mode_switch_during_vote_keeps_winner_shared",
+  fzModeNow == "player" and fzStillVote and fzSel
+    and state_phase() == "countdown"
+    and fzP0 and fzP1 and #fzP0 == 26 and #fzP1 == 26
+    and fzP0[1] == fzWin.model and fzP1[1] == fzWin.model
+    and fzP0[2] == fzWin.config and fzP1[2] == fzWin.config
+    and fzP0[3] == fzP1[3]
+    and event_count("ke_roulette") > 0 and #pick_shows() == 0,
+  string.format("mode=%s stillVote=%s sel=%s phase=%s p0=%s p1=%s roulette=%d pickerShows=%d",
+    fzModeNow, tostring(fzStillVote), tostring(fzSel), state_phase(),
+    tostring(fzP0 and fzP0[1]), tostring(fzP1 and fzP1[1]),
+    event_count("ke_roulette"), #pick_shows()))
+stop_all()
+
+reset_logs()
+start_race()
+local fzNextShows = pick_shows()
+local fzNextPick = #fzNextShows >= 2 and #show_events() == 0
+  and state_phase() == "ready" and state_pick_mode() == "player"
+report("mode_switch_during_vote_applies_next_launch",
+  fzNextPick,
+  string.format("phase=%s mode=%s pickerShows=%d voteShows=%d",
+    state_phase(), state_pick_mode(), #fzNextShows, #show_events()))
+stop_all()
+
+-- Ready-check launch frozen in random mode ignores a switch to vote.
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "random", ready_check_enabled = true })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local fzRaceId = state_text():match('"race_id":"([^"]*)"') or ""
+local fzReadyStart = state_phase() == "ready" and #show_events() == 0
+send_cmd("SET_CAR_PICK_MODE|vote")
+local fzReadyMode = state_pick_mode()
+ke_onReady(0, fzRaceId .. "|1")
+ke_onReady(1, fzRaceId .. "|1")
+report("mode_switch_during_ready_check_keeps_pending_mode",
+  fzReadyStart and fzReadyMode == "vote" and state_phase() == "countdown"
+    and #show_events() == 0 and event_count("ke_roulette") > 0
+    and all_prepare_26({ 0, 1 }),
+  string.format("readyStart=%s mode=%s phase=%s voteShows=%d roulette=%d",
+    tostring(fzReadyStart), fzReadyMode, state_phase(), #show_events(),
+    event_count("ke_roulette")))
+stop_all()
+
+-- Retry in vote mode keeps the winner and skips the vote even after a switch
+-- to random during countdown.
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "vote" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local fzrShow = vote_show_for(0)
+local fzrWin = fzrShow.items[1]
+vote(0, fzrShow.seq, fzrWin.model)
+vote(1, fzrShow.seq, fzrWin.model)
+local fzrPrep = prepare_fields(0)
+local fzrModel, fzrCfg, fzrSeed = fzrPrep[1], fzrPrep[2], fzrPrep[3]
+send_cmd("SET_CAR_PICK_MODE|random")
+local fzrMark = #events
+ke_onSprintUnavailable(0, "100|400")
+local fzrPick = last_event("ke_pick_random_finish")
+local fzrPickOk = fzrPick ~= nil
+if fzrPick then
+  ke_onSendPos(fzrPick.pid, "10.00|20.00|30.00|Mode Switch Retry Finish")
+end
+local fzrP0 = prepare_fields(0, fzrMark)
+local fzrP1 = prepare_fields(1, fzrMark)
+local fzrVoteShows = 0
+for i = fzrMark + 1, #events do
+  local ev = events[i]
+  if ev.event == "ke_car_vote" and tostring(ev.data):sub(1, 5) == "show|" then
+    fzrVoteShows = fzrVoteShows + 1
+  end
+end
+report("retry_after_mode_switch_preserves_vote_winner",
+  fzrPickOk and state_phase() == "countdown" and state_pick_mode() == "random"
+    and fzrP0 and fzrP1 and #fzrP0 == 26 and #fzrP1 == 26
+    and fzrP0[1] == fzrModel and fzrP0[2] == fzrCfg and fzrP0[3] == fzrSeed
+    and fzrP1[1] == fzrModel and fzrP1[2] == fzrCfg and fzrP1[3] == fzrSeed
+    and fzrVoteShows == 0 and #pick_shows() == 0,
+  string.format("pick=%s phase=%s mode=%s p0=%s/%s seed=%s/%s voteShows=%d",
+    tostring(fzrPickOk), state_phase(), state_pick_mode(),
+    tostring(fzrP0 and fzrP0[1]), tostring(fzrP0 and fzrP0[2]),
+    tostring(fzrP0 and fzrP0[3]), tostring(fzrSeed), fzrVoteShows))
+stop_all()
+
+-- clearCarSelection hides and clears an active vote.
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "vote" })
+set_world({ 0, 1 })
+stop_all()
+send_cmd("SET_CAR_PICK_MODE|vote")
+reset_logs()
+start_race()
+local ccShow = vote_show_for(0)
+local ccMark = #events
+KE.clearCarSelection(true)
+local ccStale = vote(0, ccShow.seq, ccShow.items[1].model)
+report("clear_car_selection_clears_vote_and_hides",
+  hide_count(0, ccMark) >= 1 and hide_count(1, ccMark) >= 1
+    and ccStale == false and state_phase() == "ready",
+  string.format("hide=%d/%d stale=%s phase=%s",
+    hide_count(0, ccMark), hide_count(1, ccMark), tostring(ccStale),
+    state_phase()))
+stop_all()
+
+-- Forged vehicle reset/edit events during racing are ignored; real events work.
+write_pool(ten_pool())
+write_settings({ car_pick_mode = "random" })
+set_world({ 0, 1 })
+stop_all()
+reset_logs()
+start_race()
+local vehRacing = to_racing(20)
+advance(13)
+local vehBefore = state_text()
+ke_onVehicleReset(0, "0-0")
+ke_onVehicleEdited(1, "1-0")
+local vehFakeIgnored = state_text() == vehBefore
+  and event_count("ke_disq") == 0
+ke_onVehicleReset(0, "0-0", "")
+ke_onVehicleEdited(1, "1-0", "")
+report("fake_vehicle_events_ignored_real_works",
+  vehRacing and vehFakeIgnored and event_count("ke_disq", 0) >= 1
+    and event_count("ke_disq", 1) >= 1,
+  string.format("racing=%s fakeIgnored=%s disq0=%d disq1=%d",
+    tostring(vehRacing), tostring(vehFakeIgnored),
+    event_count("ke_disq", 0), event_count("ke_disq", 1)))
+stop_all()
+
+end
+
+do
+-- ---------------------------------------------------------------------------
 -- 14. Map change (CLEAR_FINISH) hides an active vote. Kept last because it
 --     clears the saved finish point.
 -- ---------------------------------------------------------------------------

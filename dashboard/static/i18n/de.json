@@ -1044,6 +1044,8 @@
   "Material You 3": "Material You 3",
   "Логотип панели": "Panel-Logo",
   "Файл логотипа": "Logo-Datei",
+  "Выбрать файл": "Datei wählen",
+  "Файл не выбран": "Keine Datei gewählt",
   "Выберите файл изображения.": "Wahlen Sie eine Bilddatei.",
   "Файл больше 2 МБ.": "Datei ist grosser als 2 MB.",
   "Нужен PNG, JPEG или WebP.": "PNG, JPEG oder WebP erforderlich.",
@@ -1349,9 +1351,7 @@
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Nur Lesen: Die Rolle viewer kann Renneinstellungen nicht ändern.",
   "Общие настройки заездов": "Allgemeine Renneinstellungen",
   "Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.": "Globale Einstellungen sind nicht Teil einer Rennkonfiguration: Anwenden, Start und Kalender lassen sie unverändert. Sie werden sofort beim Ändern gespeichert.",
-  "Глобальная настройка: действует для всех заездов и не входит в конфиг.": "Globale Einstellung: gilt für alle Rennen und ist nicht Teil einer Konfiguration.",
-  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется. Глобальная настройка, конфиги её не меняют.": "Spieler bestätigen ihre Bereitschaft innerhalb von 30 Sekunden; nicht Bereite werden entfernt, und wenn weniger als zwei bereit sind, wird das Rennen abgebrochen. Eine globale Einstellung, Konfigurationen ändern sie nicht.",
-  "Глобальная настройка: не входит в конфиг заезда.": "Globale Einstellung: nicht Teil einer Rennkonfiguration.",
+  "Игроки подтверждают готовность в течение 30 секунд; неготовые выбывают, а если готовых меньше двух — заезд отменяется.": "Spieler bestätigen ihre Bereitschaft innerhalb von 30 Sekunden; nicht Bereite werden entfernt, und wenn weniger als zwei bereit sind, wird das Rennen abgebrochen.",
   "Ресеты, ремонт, столкновения и нарушения": "Resets, Reparaturen, Kollisionen und Verstöße",
   "Идёт отсчёт перезапуска. Дождитесь его или нажмите «Отменить» в баннере.": "Der Neustart-Countdown läuft. Warte darauf oder drücke „Abbrechen“ im Banner.",
   "Нет связи с панелью — действие отменено": "Keine Verbindung zum Panel — Aktion abgebrochen",
@@ -1507,7 +1507,6 @@
   "Выбор машины": "Fahrzeugwahl",
   "Случайно из пула": "Zufällig aus dem Pool",
   "Выбор игроком": "Wahl durch Spieler",
-  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Глобальная настройка: конфиги её не меняют.": "Aktive Filter für Klasse, Leistung, Getriebe und Klapperfilter begrenzen die Fahrzeugliste. Globale Einstellung: Konfigurationen ändern sie nicht.",
-  "Голосование": "Abstimmung",
-  "Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Abstimmung: Alle Teilnehmer sehen eine zufällige Fahrzeugliste, die Mehrheit gewinnt, und ein Fahrzeug wird allen zugewiesen. Die Konfiguration ist zufällig und auf der Karte sichtbar."
+  "Активные фильтры классов, мощности, коробок и бомж-фильтр ограничивают список машин. Голосование: все участники видят один случайный список машин, побеждает большинство, и одна машина выдаётся всем. Конфиг случаен и виден в карточке.": "Aktive Filter für Klasse, Leistung, Getriebe und Klapperfilter begrenzen die Fahrzeugliste. Abstimmung: Alle Teilnehmer sehen eine zufällige Fahrzeugliste, die Mehrheit gewinnt, und ein Fahrzeug wird allen zugewiesen. Die Konfiguration ist zufällig und auf der Karte sichtbar.",
+  "Голосование": "Abstimmung"
 }
