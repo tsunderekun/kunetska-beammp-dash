@@ -86,6 +86,12 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 ## Ideas
 
 - **Speed Trap / Speed Zone.** Later, Phase 1 only: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
+- **Third car pick mode — voting.** Later, design not chosen. In addition to `random` and `player`: every player gets the same list of cars and votes for a car; each car's config is still picked randomly. If all selected options have the same number of votes, cars with no votes are dropped, then a fork follows (no decision yet; one or several options can be implemented):
+  1. Keep the cars that received votes and run a second vote.
+     1.1. Roll new random configs to make players question their choice.
+  2. Pick randomly from the remaining options.
+  3. Blind vote.
+  4. Drop the cars that received votes; keep only the ones with no votes.
 
 ## What we do not do
 
