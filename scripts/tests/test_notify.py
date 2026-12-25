@@ -635,11 +635,14 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(cut['color'], notify.COLORS['warning'])
 
     def test_watcher_passes_digest_window_and_incident_race_context(self):
-        with open(os.path.join(os.path.dirname(notify.__file__), 'app.py'), encoding='utf-8') as source:
+        directory = os.path.dirname(notify.__file__)
+        with open(os.path.join(directory, 'app.py'), encoding='utf-8') as source:
             app_source = source.read()
+        with open(os.path.join(directory, 'events_journal.py'), encoding='utf-8') as source:
+            journal_source = source.read()
         self.assertIn("'window_seconds': settings['player_digest_seconds']", app_source)
-        self.assertIn("incident['race_format'] = race['format']", app_source)
-        self.assertIn("incident['race_track'] = race['track']", app_source)
+        self.assertIn("incident['race_format'] = race['format']", journal_source)
+        self.assertIn("incident['race_track'] = race['track']", journal_source)
 
 
 class NotifyApiTests(unittest.TestCase):

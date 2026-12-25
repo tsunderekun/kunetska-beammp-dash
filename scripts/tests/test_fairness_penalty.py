@@ -186,9 +186,11 @@ class FairnessPenaltyLuaTests(unittest.TestCase):
         self.assertNotIn('FAIL', self.text)
 
     def test_dashboard_accepts_drag_incident(self):
-        app = (ROOT / 'dashboard' / 'app.py').read_text(encoding='utf-8')
-        self.assertIn("'drag'", app)
-        self.assertIn("elif kind in ('contact', 'reset', 'dq', 'cut', 'drag', 'incident'):", app)
+        journal = (ROOT / 'dashboard' / 'events_journal.py').read_text(encoding='utf-8')
+        self.assertIn("'drag'", journal)
+        self.assertIn(
+            "_INCIDENT_KINDS = ('contact', 'reset', 'dq', 'cut', 'drag', 'incident')",
+            journal)
         p0 = (ROOT / 'dashboard' / 'static' / 'js' / 'p0.js').read_text(encoding='utf-8')
         self.assertIn("drag: 'Ctrl-драг'", p0)
         html = (ROOT / 'dashboard' / 'templates' / 'index.html').read_text(encoding='utf-8')

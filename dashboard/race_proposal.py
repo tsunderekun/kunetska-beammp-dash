@@ -152,21 +152,32 @@ def process_race_proposal_request(runtime, request_path=None):
         audit_base['config_id'] = race_configs.config_id_string(record)
         audit_base['config_name'] = record['name']
         audit_base['format'] = config.get('race_format', 'sprint')
-        phase = calendar.calendar_phase(runtime)
-        if (phase not in ('idle', 'finished')
-                or calendar.calendar_start_is_pending(runtime)):
-            audit_base['phase'] = phase
-            return _finish(runtime, request_id, 'rejected', 'busy', created,
+
+        def phase_rejection():
+            state = calendar.calendar_events_state(runtime)
+            if not state.server_running:
+                audit_base['phase'] = state.raw_phase
+                return 'server_down'
+            if state.stale_phase or state.phase in (None, 'unknown'):
+                audit_base['phase'] = state.raw_phase
+                return 'state_stale'
+            if (state.phase not in ('idle', 'finished')
+                    or calendar.calendar_start_is_pending(runtime)):
+                audit_base['phase'] = state.phase
+                return 'busy'
+            return None
+
+        rejected = phase_rejection()
+        if rejected:
+            return _finish(runtime, request_id, 'rejected', rejected, created,
                            audit_base)
         if not calendar._CALENDAR_RUN_LOCK.acquire(blocking=False):
             return _finish(runtime, request_id, 'rejected', 'busy', created,
                            audit_base)
         try:
-            phase = calendar.calendar_phase(runtime)
-            if (phase not in ('idle', 'finished')
-                    or calendar.calendar_start_is_pending(runtime)):
-                audit_base['phase'] = phase
-                return _finish(runtime, request_id, 'rejected', 'busy',
+            rejected = phase_rejection()
+            if rejected:
+                return _finish(runtime, request_id, 'rejected', rejected,
                                created, audit_base)
             preset_id = race_configs.preset_id_int(record)
             result, status = calendar.calendar_apply_and_start(
@@ -180,6 +191,8 @@ def process_race_proposal_request(runtime, request_path=None):
         reason = 'apply_failed'
         if isinstance(result, dict) and result.get('stage') == 'start':
             reason = 'start_failed'
+            if result.get('code') in ('server_down', 'state_stale'):
+                reason = result['code']
         if isinstance(result, dict) and result.get('error'):
             audit_base['error'] = str(result.get('error'))[:300]
         audit_base['status'] = status

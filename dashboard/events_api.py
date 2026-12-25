@@ -2171,11 +2171,27 @@ def _events_cmd_line(line):
     return text
 
 
+def _ensure_cmd_append_marker():
+    """Mark the command file as append-only so the plugin switches to the
+    offset/ack reader (never renaming cmd.txt) instead of the legacy rename
+    protocol.  Older plugins simply ignore the marker and keep working.
+    """
+    marker = _dep.EVENTS_CMD_PATH + '.append'
+    try:
+        if not os.path.exists(marker):
+            with open(marker, 'w', encoding='utf-8') as handle:
+                handle.write('v2\n')
+                handle.flush()
+    except OSError:
+        pass
+
+
 def send_events_cmd(line):
     """Append a command for KunetskaEvents and force it to disk.
 
     The lock serialises dashboard writers; flush and fsync make each append
-    durable before the HTTP request returns.
+    durable before the HTTP request returns.  The plugin-side append marker is
+    created before the first append so it never consumes this file by rename.
     """
     text = _events_cmd_line(line)
     if text is None:
@@ -2184,6 +2200,7 @@ def send_events_cmd(line):
         directory = os.path.dirname(_dep.EVENTS_CMD_PATH)
         if directory:
             os.makedirs(directory, exist_ok=True)
+        _ensure_cmd_append_marker()
         with open(_dep.EVENTS_CMD_PATH, 'a', encoding='utf-8') as f:
             f.write(text + '\n')
             f.flush()
@@ -2235,6 +2252,8 @@ def queue_race_selection(data):
     unless that is intended.  A non-empty list that matches no fresh online
     player is rejected instead of silently falling back to everyone.
     """
+    if not _events_server_running():
+        return 'Сервер остановлен — команда не поставлена в очередь'
     ids = data.get('player_ids') if isinstance(data, dict) else None
     if ids == '*':
         _dep.send_events_cmd('SET_RACE_SELECTION|*')
@@ -2861,6 +2880,28 @@ def _choice_action_param(data, key, default, allowed):
     return value if value in allowed else default
 
 
+def _events_server_running():
+    """True when the server process is running (unknown counts as running)."""
+    getter = getattr(_dep, 'get_server_process', None)
+    if not callable(getter):
+        return True
+    try:
+        info = getter()
+    except Exception:
+        return False
+    if isinstance(info, dict):
+        return bool(info.get('running'))
+    return bool(info)
+
+
+def _server_down_response():
+    return jsonify({
+        'success': False,
+        'error': 'Сервер остановлен — команда не поставлена в очередь',
+        'code': 'server_down',
+    }), 409
+
+
 def _queue_events_command(cmd, **extra):
     """Append a command for the plugin to pick up; never claim execution."""
     plugin_main = os.path.join(_dep.SERVER_MODS_DIR, 'KunetskaEvents', 'main.lua')
@@ -2870,6 +2911,8 @@ def _queue_events_command(cmd, **extra):
             'error': 'Серверный мод KunetskaEvents не установлен — команда не будет выполнена',
             'code': 'mod_missing'
         }), 409
+    if not _events_server_running():
+        return _server_down_response()
     try:
         _dep.send_events_cmd(cmd)
     except Exception:

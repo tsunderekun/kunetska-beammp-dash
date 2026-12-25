@@ -69,6 +69,8 @@ KE.files.SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
 KE.files.LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
 KE.files.TELEMETRY_STATS_FILE = runtimePath("telemetry_stats.json", "telemetry_stats.json")
 KE.files.CMD_FILE   = runtimePath("cmd.txt", "events_cmd.txt")
+KE.files.CMD_APPEND_MARKER = KE.files.CMD_FILE .. ".append"
+KE.files.CMD_OFFSET_FILE = KE.files.CMD_FILE .. ".offset"
 KE.files.STATE_FILE = runtimePath("state.json", "events_state.json")
 KE.files.EVENTS_LOG_FILE = runtimePath("events.ndjson", "events.ndjson")
 KE.files.TRACK_VOTES_FILE = runtimePath("track_votes.ndjson", "track_votes.ndjson")
@@ -77,6 +79,7 @@ KE.files.PLAYERS_FILE = runtimePath("players.json", "players.json")
 KE.files.FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 KE.const.NIGHT_TIME = "00:00"
 KE.const.EVENING_TIME = "18:30"
+KE.const.EVENTS_ROTATE_BYTES = 8 * 1024 * 1024
 
 local moduleFlags = {
     core = true,
@@ -476,6 +479,40 @@ KE.io.tmpPathFor = function(target)
     return path
 end
 
+KE.io.rotateEventsLogIfNeeded = function()
+    if state.race_logged_active then return false end
+    local path = KE.files.EVENTS_LOG_FILE
+    local current = io.open(path, "r")
+    if not current then return false end
+    local size = current:seek("end") or 0
+    current:close()
+    if size <= KE.const.EVENTS_ROTATE_BYTES then return false end
+    -- Never overwrite an older generation: the dashboard may not have read
+    -- it yet. The renamed file gets a unique generation name and the panel
+    -- drains it by inode/offset before the new current file.
+    local stamp = tostring(os.time())
+    local target = nil
+    local seq = tonumber(KE.rt.eventsRotationSeq) or 0
+    for _ = 1, 10000 do
+        seq = seq + 1
+        local candidate = path .. "." .. stamp .. "-" .. tostring(seq)
+        local existing = io.open(candidate, "r")
+        if existing then
+            existing:close()
+        else
+            target = candidate
+            break
+        end
+    end
+    if not target then return false end
+    KE.rt.eventsRotationSeq = seq
+    if os.rename(path, target) then
+        print("[KunetskaEvents] Rotated events.ndjson to " .. target:match("[^/\\]+$"))
+        return true
+    end
+    return false
+end
+
 KE.io.logEvent = function(eventType, dataJson)
     pcall(function()
         local payload = string.format('{"ts":%d,"type":"%s","data":%s}\n',
@@ -483,15 +520,7 @@ KE.io.logEvent = function(eventType, dataJson)
         -- Keep a complete race_start/race_end pair in one file. A race is
         -- considered active from race_start until KE.io.logRaceEnd closes it.
         if not state.race_logged_active then
-            local current = io.open(KE.files.EVENTS_LOG_FILE, "r")
-            if current then
-                local size = current:seek("end") or 0
-                current:close()
-                if size > 8 * 1024 * 1024 then
-                    os.remove(KE.files.EVENTS_LOG_FILE .. ".1")
-                    os.rename(KE.files.EVENTS_LOG_FILE, KE.files.EVENTS_LOG_FILE .. ".1")
-                end
-            end
+            KE.io.rotateEventsLogIfNeeded()
         end
         local f = io.open(KE.files.EVENTS_LOG_FILE, "a")
         if not f then return end
@@ -657,15 +686,7 @@ KE.io.logRaceEnd = function(reason)
     -- The end record has now landed beside its start. Rotation is safe after
     -- the pair is closed, even if the race state is still being finalized.
     pcall(function()
-        local path = KE.files.EVENTS_LOG_FILE
-        local f = io.open(path, "r")
-        if not f then return end
-        local size = f:seek("end") or 0
-        f:close()
-        if size > 8 * 1024 * 1024 then
-            os.remove(path .. ".1")
-            os.rename(path, path .. ".1")
-        end
+        KE.io.rotateEventsLogIfNeeded()
     end)
 end
 
@@ -738,6 +759,207 @@ KE.io.logRaceFinish = function(pid, p)
             tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0,
             tonumber(p.cp_progress) or 0, tonumber(p.cp_total) or 0,
             tostring(dnf), tostring(disq)))
+    end)
+end
+
+KE.io.cmdPathExists = function(path)
+    local f = io.open(path, "r")
+    if f then f:close(); return true end
+    return false
+end
+
+KE.io.cmdReadOffset = function()
+    local f = io.open(KE.files.CMD_OFFSET_FILE, "r")
+    if not f then return 0 end
+    local raw = f:read("*a") or ""
+    f:close()
+    local value = tonumber(raw:match("^%s*(%d+)"))
+    return value or 0
+end
+
+KE.io.cmdWriteOffset = function(offset)
+    local tmp = KE.io.tmpPathFor(KE.files.CMD_OFFSET_FILE)
+    if not tmp then return end
+    local f = io.open(tmp, "w")
+    if not f then return end
+    f:write(tostring(offset or 0))
+    f:close()
+    if not os.rename(tmp, KE.files.CMD_OFFSET_FILE) then os.remove(tmp) end
+end
+
+KE.io.cmdArchiveDropped = function(content, reason)
+    if not content or content == "" then return 0 end
+    local count = 0
+    for line in content:gmatch("[^\n]+") do
+        if line:gsub("%s+", "") ~= "" then count = count + 1 end
+    end
+    if count == 0 then return 0 end
+    local stamp = tostring(os.time())
+    local target = KE.files.CMD_FILE .. ".dropped-" .. stamp
+    local n = 0
+    while true do
+        local existing = io.open(target, "r")
+        if not existing then break end
+        existing:close()
+        n = n + 1
+        target = KE.files.CMD_FILE .. ".dropped-" .. stamp .. "-" .. tostring(n)
+    end
+    local out = io.open(target, "w")
+    if out then
+        out:write(content)
+        if content:sub(-1) ~= "\n" then out:write("\n") end
+        out:close()
+    end
+    local label = target:match("[^/\\]+$") or target
+    print("[KunetskaEvents] Dropped " .. tostring(count) .. " stale dashboard command(s) on init (" .. tostring(reason) .. "); saved to " .. label)
+    KE.io.logEvent("cmd_dropped", string.format('{"count":%d,"reason":"%s","file":"%s"}',
+        count, jsonEscape(reason or "server_restart"), jsonEscape(label)))
+    return count
+end
+
+KE.io.cmdInit = function()
+    local path = KE.files.CMD_FILE
+    KE.rt.cmdAppendMode = KE.io.cmdPathExists(KE.files.CMD_APPEND_MARKER)
+    KE.rt.cmdOffset = KE.io.cmdReadOffset()
+    local size = 0
+    local current = io.open(path, "rb")
+    if current then
+        size = current:seek("end") or 0
+        current:close()
+    end
+    local processing = path .. ".processing"
+    local leftover = io.open(processing, "rb")
+    if leftover then
+        local raw = leftover:read("*a") or ""
+        leftover:close()
+        if #raw > 0 then KE.io.cmdArchiveDropped(raw, "server_restart") end
+        os.remove(processing)
+    end
+    if KE.rt.cmdAppendMode then
+        if size < KE.rt.cmdOffset then
+            KE.rt.cmdOffset = 0
+            KE.io.cmdWriteOffset(0)
+        elseif size > KE.rt.cmdOffset then
+            -- Commands queued right before a restart/crash are preserved in
+            -- an archive and logged instead of being silently replayed/lost.
+            local af = io.open(path, "rb")
+            if af then
+                af:seek("set", KE.rt.cmdOffset)
+                local tail = af:read("*a") or ""
+                af:close()
+                KE.io.cmdArchiveDropped(tail, "server_restart")
+            end
+            KE.rt.cmdOffset = size
+            KE.io.cmdWriteOffset(size)
+        end
+    else
+        if size > 0 then
+            local lf = io.open(path, "rb")
+            local raw = lf and (lf:read("*a") or "") or ""
+            if lf then lf:close() end
+            KE.io.cmdArchiveDropped(raw, "server_restart")
+            os.remove(path)
+        end
+    end
+end
+
+KE.io.cmdTick = function(processLine)
+    if not KE.rt.cmdAppendMode then
+        local marker = io.open(KE.files.CMD_APPEND_MARKER, "r")
+        if marker then
+            marker:close()
+            KE.rt.cmdAppendMode = true
+            KE.rt.cmdOffset = KE.io.cmdReadOffset()
+        end
+    end
+    if KE.rt.cmdAppendMode then
+        local path = KE.files.CMD_FILE
+        local f = io.open(path, "rb")
+        if not f then
+            if (KE.rt.cmdOffset or 0) ~= 0 then
+                KE.rt.cmdOffset = 0
+                KE.io.cmdWriteOffset(0)
+            end
+            return
+        end
+        local size = f:seek("end") or 0
+        if size < (KE.rt.cmdOffset or 0) then
+            KE.rt.cmdOffset = 0
+        end
+        f:seek("set", KE.rt.cmdOffset or 0)
+        local content = f:read("*a") or ""
+        f:close()
+        if content ~= "" then
+            local lastNl = content:match(".*()\n")
+            if lastNl then
+                local complete = content:sub(1, lastNl)
+                for line in complete:gmatch("[^\n]+") do
+                    local clean = line:gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    if clean ~= "" and clean:sub(1, 1) ~= "#" then
+                        processLine(clean)
+                    end
+                end
+                KE.rt.cmdOffset = (KE.rt.cmdOffset or 0) + lastNl
+                KE.io.cmdWriteOffset(KE.rt.cmdOffset)
+            end
+        end
+        return
+    end
+    -- Legacy rename protocol for harnesses and older dashboards. New
+    -- dashboards create the .append marker and never rename cmd.txt.
+    local processingFile = KE.files.CMD_FILE .. ".processing"
+    if os.rename(KE.files.CMD_FILE, processingFile) then
+        local f = io.open(processingFile, "r")
+        if f then
+            local content = f:read("*all")
+            f:close()
+            if content and content ~= "" then
+                for line in content:gmatch("[^\n]+") do
+                    processLine(line)
+                end
+            end
+        end
+        os.remove(processingFile)
+    end
+end
+
+KE.io.reconcileOrphanRace = function()
+    pcall(function()
+        local path = KE.files.EVENTS_LOG_FILE
+        local f = io.open(path, "rb")
+        if not f then return end
+        local content = f:read("*a") or ""
+        f:close()
+        local open = {}
+        local order = {}
+        for line in content:gmatch("[^\n]+") do
+            local kind = line:match('"type"%s*:%s*"([^"]+)"')
+            if kind == "race_start" or kind == "race_end" then
+                local rid = line:match('"race_id"%s*:%s*"([^"]*)"')
+                if rid and rid ~= "" then
+                    if kind == "race_start" then
+                        if not open[rid] then
+                            open[rid] = true
+                            order[#order + 1] = rid
+                        end
+                    else
+                        open[rid] = nil
+                    end
+                end
+            end
+        end
+        for _, rid in ipairs(order) do
+            if open[rid] then
+                local payload = string.format(
+                    '{"race_id":"%s","reason":"server_restart","track":"","results":[]}',
+                    jsonEscape(rid))
+                local previous = state.race_logged_active
+                state.race_logged_active = true
+                KE.io.logEvent("race_end", payload)
+                state.race_logged_active = previous
+                print("[KunetskaEvents] Closed orphaned race " .. tostring(rid) .. " (server_restart)")
+            end
+        end
     end)
 end
 
@@ -7583,6 +7805,10 @@ KE.proposal.proposalReasonText = function(reason)
         return T("не удалось запустить заезд", "the race could not be started")
     elseif code == "stale_request" or code == "invalid_request" or code == "invalid_json" then
         return T("запрос устарел или повреждён", "the request is stale or malformed")
+    elseif code == "server_down" then
+        return T("сервер не запущен", "the server is not running")
+    elseif code == "state_stale" then
+        return T("состояние сервера устарело", "the server state is stale")
     end
     return code ~= "" and code or T("неизвестная ошибка", "unknown error")
 end
@@ -11346,22 +11572,9 @@ function ke_onTick(playerID)
         KE.io.writeTelemetryStatsJson()
     end
 
-    -- Check dashboard command file every 500ms. Rename first so a command
-    -- appended by the dashboard right now is not lost by our truncation.
-    local processingFile = KE.files.CMD_FILE .. ".processing"
-    if os.rename(KE.files.CMD_FILE, processingFile) then
-        local f = io.open(processingFile, "r")
-        if f then
-            local content = f:read("*all")
-            f:close()
-            if content and content ~= "" then
-                for line in content:gmatch("[^\n]+") do
-                    processCommandLine(line)
-                end
-            end
-        end
-        os.remove(processingFile)
-    end
+    -- Dashboard commands: append-only offset reader for new dashboards,
+    -- legacy rename protocol for older dashboards/harness fixtures.
+    KE.io.cmdTick(processCommandLine)
 
 
     KE.duel.duelTickInvites()
@@ -11626,9 +11839,11 @@ function ke_onInit()
     loadFinishPoint()
     KE.time.loadTimeState()
     KE.time.loadTimedEventsState()
-    -- A command file left over from the previous process must not replay.
-    os.remove(KE.files.CMD_FILE)
-    os.remove(KE.files.CMD_FILE .. ".processing")
+    -- Close an open race_start left by a crash/restart before any new event.
+    KE.io.reconcileOrphanRace()
+    -- Leftover commands are archived/logged, never silently deleted; the
+    -- append-only protocol resumes from its saved byte offset.
+    KE.io.cmdInit()
     state.map_vote_pending = nil
     state.race_proposal_pending = nil
     MP.RegisterEvent("onPlayerAuth", "ke_onPlayerAuth")

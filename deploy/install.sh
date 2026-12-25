@@ -32,7 +32,7 @@ echo "[2/5] Deploying dashboard to $DASHBOARD_DIR..."
 mkdir -p "$DASHBOARD_DIR/templates" "$DASHBOARD_DIR/static" "$DASHBOARD_DIR/scripts"
 cp "$REPO_DIR/dashboard/app.py" "$DASHBOARD_DIR/app.py"
 cp "$REPO_DIR/dashboard/p0_backend.py" "$DASHBOARD_DIR/p0_backend.py"
-for module in audio_module.py audio_store.py game_admins.py moderation.py notify.py proxy.py metrics.py mod_versions.py prometheus.py track_library.py panel_api.py server_control.py mods_api.py events_api.py track_api.py map_vote.py p0_core.py p0_history.py p0_analytics.py p0_manifest.py p0_backups.py p0_modules.py p0_calendar.py p0_presets.py p0_crash.py p0_mods.py p0_admin.py p0_scheduler.py p0_runtime.py race_configs.py race_proposal.py; do
+for module in audio_module.py audio_store.py game_admins.py moderation.py notify.py proxy.py metrics.py mod_versions.py prometheus.py track_library.py panel_api.py server_control.py mods_api.py events_api.py events_journal.py events_state.py track_api.py map_vote.py p0_core.py p0_history.py p0_analytics.py p0_manifest.py p0_backups.py p0_modules.py p0_calendar.py p0_presets.py p0_crash.py p0_mods.py p0_admin.py p0_scheduler.py p0_runtime.py race_configs.py race_proposal.py; do
   if [ -f "$REPO_DIR/dashboard/$module" ]; then
     cp "$REPO_DIR/dashboard/$module" "$DASHBOARD_DIR/$module"
   fi

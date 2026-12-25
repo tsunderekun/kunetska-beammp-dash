@@ -539,10 +539,13 @@ for _domain in _KE_DOMAIN_MODULES:
 
 def _notify_watch():
     events_path = EVENTS_NDJSON
+    try:
+        from . import events_journal as _events_journal
+    except ImportError:
+        import events_journal as _events_journal
+    journal = _events_journal.JournalNotifications(
+        notifier.emit, event_payload, events_path=events_path)
     previous = None
-    identity = None
-    offset = None
-    races = {}
     joins, leaves = [], []
     digest_since = None
     online, maximum = 0, '?'
@@ -577,53 +580,35 @@ def _notify_watch():
                                                     'online': online, 'max': maximum,
                                                     'window_seconds': settings['player_digest_seconds']})
                 joins, leaves, digest_since = [], [], None
-            stat = os.stat(events_path)
-            current_identity = (stat.st_dev, stat.st_ino)
-            if identity is None:
-                identity, offset = current_identity, stat.st_size
-            else:
-                if identity != current_identity or stat.st_size < offset:
-                    identity, offset = current_identity, 0
-                with open(events_path, 'rb') as source:
-                    source.seek(offset)
-                    while True:
-                        line = source.readline(1024 * 1024)
-                        if not line or not line.endswith(b'\n'):
-                            break
-                        offset = source.tell()
-                        try:
-                            item = json.loads(line)
-                            kind = item.get('type') or item.get('event')
-                            payload = event_payload(item)
-                            if kind == 'race_start':
-                                race_id = payload.get('race_id')
-                                races[race_id] = {key: payload.get(key) for key in ('track', 'format', 'participants', 'car', 'stage')}
-                                # A heat_final heat is a qualifier, not an event
-                                # result; only the final is worth a notification.
-                                if payload.get('stage') != 'heat':
-                                    notifier.emit('race.start', dict(payload, race_id=race_id))
-                            elif kind == 'race_end':
-                                race_id = payload.get('race_id')
-                                info = races.pop(race_id, {})
-                                if info.get('stage') != 'heat':
-                                    notifier.emit('race.finish', dict(info, race_id=race_id,
-                                                                      reason=payload.get('reason'), results=payload.get('results', [])))
-                            elif kind in ('contact', 'reset', 'dq', 'cut', 'drag', 'incident'):
-                                incident = dict(payload)
-                                race = races.get(incident.get('race_id')) or {}
-                                if race.get('format'):
-                                    incident['race_format'] = race['format']
-                                if race.get('track'):
-                                    incident['race_track'] = race['track']
-                                notifier.emit('incident', incident)
-                        except (ValueError, AttributeError):
-                            continue
+            # One shared reader advances both history (SQLite) and the
+            # notification cursor, drains rotated generations and removes
+            # generations that both sides have passed.
+            db_path = os.environ.get(
+                'KUNETSKA_DB_PATH',
+                os.path.join(_DASHBOARD_DIR, 'data', 'kunetska.db'))
+            history_enabled = True
+            try:
+                try:
+                    from . import p0_modules as _modules
+                except ImportError:
+                    import p0_modules as _modules
+                manifest_path = os.environ.get(
+                    'KUNETSKA_MODULES_MANIFEST',
+                    os.path.join(SERVER_MODS_DIR, 'KunetskaEvents', 'modules.json'))
+                history_enabled = _modules._module_flag_enabled(manifest_path, 'history')
+            except Exception:
+                history_enabled = True
+            try:
+                _events_journal.pump(
+                    db_path, events_path, notify_journal=journal,
+                    history=history_enabled)
+            except Exception:
+                app.logger.exception('Event journal pump failed')
         except (OSError, ValueError):
             pass
         time.sleep(5)
 
 
-threading.Thread(target=_notify_watch, daemon=True, name='notify-watcher').start()
 register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     _DASHBOARD_ALLOWED_USERS_ORDERED,
                     apply_race_preset_config=apply_race_preset_config,
@@ -639,6 +624,8 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     restart_scheduler=_scheduled_restart_snapshot,
                     announce_event=announce_calendar_event, notify_emit=notifier.emit,
                     online_count=_fresh_online_count)
+# Start after P0 storage is initialised so the first journal pump can ingest.
+threading.Thread(target=_notify_watch, daemon=True, name='notify-watcher').start()
 
 try:
     from .moderation import register_moderation_routes

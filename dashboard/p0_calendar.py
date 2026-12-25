@@ -11,9 +11,11 @@ from flask import jsonify, request, session
 try:
     from . import p0_core as core
     from . import race_configs
+    from . import events_state as events_state_mod
 except ImportError:
     import p0_core as core
     import race_configs
+    import events_state as events_state_mod
 
 
 _CALENDAR_RUN_LOCK = threading.Lock()
@@ -40,13 +42,34 @@ def calendar_online_count(runtime):
     return value
 
 
+def calendar_events_state(runtime, now=None):
+    """Freshness/process view of state.json shared by calendar and proposals."""
+    return events_state_mod.read_events_state(runtime, now=now)
+
+
 def calendar_phase(runtime):
-    try:
-        with open(runtime.events_state_path, 'r', encoding='utf-8') as source:
-            state = json.load(source)
-        return state.get('phase') if isinstance(state, dict) else None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
+    """Effective race phase; a stale active phase is reported as unknown."""
+    return calendar_events_state(runtime).phase
+
+
+def _calendar_unavailable(runtime):
+    """Return ``(code, message, phase, raw_phase)`` when a race cannot start.
+
+    ``server_down`` and ``state_stale`` are transient: callers must keep the
+    calendar event pending instead of marking it started/error/missed.
+    """
+    state = calendar_events_state(runtime)
+    if not state.server_running:
+        return ('server_down', 'Server is not running', state.phase,
+                state.raw_phase)
+    if state.stale_phase or state.phase in (None, 'unknown'):
+        return ('state_stale',
+                'Server race state is stale or unavailable (phase: unknown)',
+                state.phase, state.raw_phase)
+    if state.phase not in events_state_mod.IDLE_PHASES:
+        return ('busy', 'A race is already active (phase: %s)' % state.phase,
+                state.phase, state.raw_phase)
+    return None
 
 
 def calendar_state_signature(runtime):
@@ -107,9 +130,12 @@ def calendar_apply_and_start(runtime, config, preset_id=None):
     action = 'start_race'
     start_result, start_status = runtime.start_event_action(action)
     if start_status >= 400:
-        return {'success': False, 'stage': 'start',
-                'error': (start_result or {}).get('error', 'Race start failed'),
-                'applied': True, 'config': applied_config}, start_status
+        payload = {'success': False, 'stage': 'start',
+                   'error': (start_result or {}).get('error', 'Race start failed'),
+                   'applied': True, 'config': applied_config}
+        if isinstance(start_result, dict) and start_result.get('code'):
+            payload['code'] = start_result['code']
+        return payload, start_status
     _CALENDAR_START_PENDING_UNTIL = int(time.time()) + 120
     _CALENDAR_START_PENDING_SIGNATURE = (calendar_phase(runtime), calendar_state_signature(runtime))
     return {'success': True, 'queued': True, 'action': action,
@@ -192,18 +218,25 @@ def calendar_start_event(runtime, event, username, source):
             core._audit(conn, username, action_name, detail)
         return {'success': True, 'kind': kind, 'started': True,
                 'announced': announced}, 200
+    unavailable = _calendar_unavailable(runtime)
+    if unavailable is not None:
+        code, message, phase, raw_phase = unavailable
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            detail = {'id': event['id'], 'result': code}
+            if code == 'busy':
+                detail['phase'] = phase
+            else:
+                detail['phase'] = raw_phase
+            core._audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
+                        detail)
+        if code == 'busy':
+            return {'success': False, 'error': message}, 409
+        return {'success': False, 'error': message, 'code': code}, 409
     if calendar_start_is_pending(runtime):
         message = 'A race start is already queued'
         with core._DB_LOCK, core._connect(db_path) as conn:
             core._audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
                         {'id': event['id'], 'result': 'busy', 'error': message})
-        return {'success': False, 'error': message}, 409
-    phase = calendar_phase(runtime)
-    if phase not in ('idle', 'finished'):
-        message = 'A race is already active (phase: %s)' % (phase or 'unknown')
-        with core._DB_LOCK, core._connect(db_path) as conn:
-            core._audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
-                        {'id': event['id'], 'result': 'busy', 'phase': phase})
         return {'success': False, 'error': message}, 409
     try:
         config = calendar_config_for_event(runtime, event)
@@ -220,15 +253,26 @@ def calendar_start_event(runtime, event, username, source):
             core._audit(conn, username, 'calendar.error', {'id': event['id'], 'error': str(exc)[:200]})
         return {'success': False, 'error': str(exc)}, 422
     result, status = calendar_apply_and_start(runtime, config, event.get('preset_id'))
+    transient_code = None
+    if status >= 400 and isinstance(result, dict):
+        if result.get('code') in ('server_down', 'state_stale'):
+            transient_code = result['code']
     with core._DB_LOCK, core._connect(db_path) as conn:
         if status < 400:
             conn.execute("UPDATE race_events SET status='started',started_at=COALESCE(started_at,?),error=NULL WHERE id=?",
                          (int(time.time()), event['id']))
+        elif transient_code:
+            # Server went down between the pre-check and the command: keep
+            # the event pending so it is not lost as a failed/missed start.
+            conn.execute("UPDATE race_events SET error=? WHERE id=? AND status='pending'",
+                         (str(result.get('error', 'Race start failed'))[:300], event['id']))
         else:
             conn.execute("UPDATE race_events SET status='error',error=? WHERE id=?",
                          (str(result.get('error', 'Race start failed'))[:300], event['id']))
+        audit_result = ('started' if status < 400 else
+                        (transient_code or 'error'))
         core._audit(conn, username, 'calendar.' + ('run' if source == 'manual' else 'start'),
-                    {'id': event['id'], 'result': 'started' if status < 400 else 'error',
+                    {'id': event['id'], 'result': audit_result,
                      'action': result.get('action'), 'error': result.get('error'),
                      'auto': bool(event.get('auto_start'))})
     return result, status
@@ -307,8 +351,25 @@ def calendar_tick(runtime, now):
             if event['starts_at'] > now or event['kind'] != 'race':
                 continue
             event_id = event['id']
-            phase = calendar_phase(runtime)
-            if phase not in ('idle', 'finished'):
+            race_state = calendar_events_state(runtime)
+            wait_reason = None
+            if not race_state.server_running:
+                wait_reason = 'server_down'
+            elif race_state.stale_phase or race_state.phase in (None, 'unknown'):
+                wait_reason = 'state_stale'
+            if wait_reason:
+                # The server is down or its snapshot is stale: keep the due
+                # event pending instead of recording a false start/miss.
+                wait_key = 'calendar_wait_%s:%d' % (wait_reason, event_id)
+                with core._DB_LOCK, core._connect(db_path) as conn:
+                    if core._setting(conn, wait_key) != '1':
+                        core._set_setting(conn, wait_key, '1')
+                        core._audit(conn, 'scheduler', 'calendar.wait_server',
+                                    {'id': event_id, 'reason': wait_reason,
+                                     'phase': race_state.raw_phase})
+                break
+            phase = race_state.phase
+            if phase not in events_state_mod.IDLE_PHASES:
                 with core._DB_LOCK, core._connect(db_path) as conn:
                     conn.execute("UPDATE race_events SET status='missed',error=? WHERE id=? AND status='pending'",
                                  ('Server busy at scheduled start (phase: %s)' % (phase or 'unknown'), event_id))
@@ -447,8 +508,9 @@ def register_calendar_routes(app, runtime):
             if not row:
                 return core._response_error('Calendar event not found', 404)
             conn.execute('DELETE FROM race_events WHERE id=?', (event_id,))
-            conn.execute('DELETE FROM settings WHERE key IN (?,?)',
-                         ('calendar_announced:' + str(event_id), 'calendar_wait_players:' + str(event_id)))
+            conn.execute('DELETE FROM settings WHERE key IN (?,?,?,?)',
+                         ('calendar_announced:' + str(event_id), 'calendar_wait_players:' + str(event_id),
+                          'calendar_wait_server:' + str(event_id), 'calendar_wait_state_stale:' + str(event_id)))
             core._audit(conn, session['user'], 'calendar.delete', {'id': event_id, 'title': row['title']})
         return jsonify({'success': True, 'id': event_id})
 
@@ -462,8 +524,9 @@ def register_calendar_routes(app, runtime):
             if row['status'] != 'pending':
                 return core._response_error('Only pending calendar events can be cancelled', 409)
             conn.execute("UPDATE race_events SET status='cancelled',error=NULL WHERE id=?", (event_id,))
-            conn.execute('DELETE FROM settings WHERE key IN (?,?)',
-                         ('calendar_announced:' + str(event_id), 'calendar_wait_players:' + str(event_id)))
+            conn.execute('DELETE FROM settings WHERE key IN (?,?,?,?)',
+                         ('calendar_announced:' + str(event_id), 'calendar_wait_players:' + str(event_id),
+                          'calendar_wait_server:' + str(event_id), 'calendar_wait_state_stale:' + str(event_id)))
             core._audit(conn, session['user'], 'calendar.cancel', {'id': event_id})
         return jsonify({'success': True, 'id': event_id, 'status': 'cancelled'})
 

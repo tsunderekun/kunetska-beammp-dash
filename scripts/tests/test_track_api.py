@@ -853,6 +853,9 @@ class TrackRunEndpointTests(TrackApiBase):
                               {'active_count': 1})),
             mock.patch.object(dashboard, 'write_vehicle_classes',
                               return_value=True),
+            # Commands are queued only while the server process is running.
+            mock.patch.object(dashboard, 'get_server_process',
+                              return_value={'running': True}),
         ]
         for patcher in patches:
             patcher.start()

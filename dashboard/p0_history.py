@@ -1,6 +1,4 @@
 """P0 race history ingest, suspicion detection, player/season APIs."""
-import json
-import os
 import statistics
 import time
 
@@ -224,53 +222,17 @@ def _process_event(conn, event):
 
 
 def _ingest(db_path, events_path):
-    """Consume only complete lines, retaining an unfinished line's byte offset."""
-    if not os.path.isfile(events_path):
-        return {'read': 0, 'offset': None}
-    with core._DB_LOCK, core._connect(db_path) as conn:
-        offset = core._number(core._setting(conn, 'events_offset', '0'), 0, True) or 0
-        try:
-            size = os.path.getsize(events_path)
-            stat = os.stat(events_path)
-            identity = '%s:%s' % (stat.st_dev, stat.st_ino)
-            old_identity = core._setting(conn, 'events_file_identity')
-            marker = events_path + '.migrated'
-            if os.path.isfile(marker):
-                # A cross-filesystem copy changes inode; retain the last committed offset.
-                old_identity = identity
-                core._set_setting(conn, 'events_file_identity', identity)
-                conn.commit()
-                os.remove(marker)
-            if size < offset or (old_identity and old_identity != identity):
-                offset = 0
-        except OSError:
-            return {'read': 0, 'offset': offset}
-        processed = 0
-        try:
-            with open(events_path, 'rb') as source:
-                source.seek(offset)
-                while True:
-                    line_start = source.tell()
-                    raw = source.readline()
-                    if not raw:
-                        break
-                    if not raw.endswith(b'\n'):
-                        source.seek(line_start)
-                        break
-                    offset = source.tell()
-                    try:
-                        event = json.loads(raw.decode('utf-8'))
-                        if isinstance(event, dict) and isinstance(event.get('type'), str):
-                            _process_event(conn, event)
-                            processed += 1
-                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
-                        # Completed malformed records are skipped once, never retried.
-                        continue
-            core._set_setting(conn, 'events_offset', offset)
-            core._set_setting(conn, 'events_file_identity', identity)
-        except OSError:
-            return {'read': processed, 'offset': offset}
-        return {'read': processed, 'offset': offset}
+    """Consume only complete lines, retaining an unfinished line's byte offset.
+
+    Rotation-aware: a renamed generation (new or legacy ``.1``) is drained
+    from the saved cursor before the new current file is read, and the same
+    pass advances the registered notification cursor.  See ``events_journal``.
+    """
+    try:
+        from . import events_journal
+    except ImportError:
+        import events_journal
+    return events_journal.pump(db_path, events_path, _process_event)
 
 
 def register_history_routes(app, runtime):
