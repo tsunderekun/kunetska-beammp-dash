@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { normalizeCarPickModels, cleanCarPickModel, carPickPreviewCandidates } from './carPick.js'
+import { normalizeCarPickModels, cleanCarPickModel, carPickPreviewCandidates, carPickModelsSignature } from './carPick.js'
 
 export function createCarVote(core) {
   const { engineLua, toNumber } = core
@@ -138,7 +138,8 @@ function applyCarVote(payload) {
   const voted = Math.max(0, Math.min(total, clampCarVoteInt(payload.voted, 0, 999)))
   const rawMyVote = cleanCarPickModel(payload.myVote)
   const myVote = rawMyVote && models.some((item) => item.model === rawMyVote) ? rawMyVote : ''
-  if (carVoteSeq.value !== seq) {
+  const sameSeq = carVoteSeq.value === seq
+  if (!sameSeq) {
     carVoteSeq.value = seq
     carVoteDuration.value = seconds
     carVoteImageAttempts.value = {}
@@ -146,6 +147,12 @@ function applyCarVote(payload) {
   } else if (seconds > carVoteDuration.value) {
     carVoteDuration.value = seconds
   }
+  // Same seq/round/models: keep the rendered card array and only refresh the
+  // live counters, vote state and countdown. A new round or model list
+  // rebuilds the cards as before.
+  const reuseModels = sameSeq && carVoteRound.value === round
+    && carVoteModels.value.length === models.length
+    && carPickModelsSignature(carVoteModels.value) === carPickModelsSignature(models)
   carVoteRound.value = round
   carVoteMaxRounds.value = maxRounds
   carVoteBlind.value = blind
@@ -153,31 +160,43 @@ function applyCarVote(payload) {
   carVoteTotal.value = total
   carVoteMyVote.value = myVote
   carVoteCounts.value = normalizeCarVoteCounts(payload.counts, models.length)
-  carVoteModels.value = models
+  if (!reuseModels) carVoteModels.value = models
   carVoteSeconds.value = seconds
   carVoteOpen.value = true
-  // Re-arm on every server packet so the countdown follows the deadline.
-  clearCarVoteTimer()
-  carVoteTimer = setInterval(() => {
-    if (carVoteSeconds.value <= 1) {
-      hideCarVote()
-      return
-    }
-    carVoteSeconds.value -= 1
-  }, 1000)
+  // Keep the running 1 s tick: a new packet only refreshes the remaining
+  // seconds, so we do not restart the interval with the same cadence.
+  if (!carVoteTimer) {
+    carVoteTimer = setInterval(() => {
+      if (carVoteSeconds.value <= 1) {
+        hideCarVote()
+        return
+      }
+      carVoteSeconds.value -= 1
+    }, 1000)
+  }
+}
+
+function applyVoteAck(seq, chosen, ok) {
+  if (!carVoteOpen.value || carVoteSeq.value !== seq) return
+  if (!(ok === true || ok === 1 || ok === 'true' || ok === '1')) return
+  if (!carVoteModels.value.some((item) => item.model === chosen)) return
+  carVoteMyVote.value = chosen
 }
 
 function voteCar(model) {
   if (!carVoteOpen.value) return
+  const seq = carVoteSeq.value
   const chosen = cleanCarPickModel(model)
   if (!chosen) return
   if (!carVoteModels.value.some((item) => item.model === chosen)) return
   // Escape quotes/backslashes so engineLua stays one parseable Lua statement.
   const escaped = chosen.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
-  // The vote is changeable until the deadline; highlight it right away and
-  // let the next live server packet confirm/replace it.
-  carVoteMyVote.value = chosen
-  engineLua(`ke_vote_car('${escaped}')`)
+  // Do not highlight optimistically: ke_vote_car returns true only when Lua
+  // actually sent the vote. A rejected/stale click returns false and the next
+  // server show carries the authoritative myVote.
+  engineLua(`ke_vote_car('${escaped}')`, (ok) => {
+    applyVoteAck(seq, chosen, ok)
+  })
 }
 
 function carVoteKeydown(event, index) {

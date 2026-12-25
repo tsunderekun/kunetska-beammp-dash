@@ -213,6 +213,10 @@ class CarPickClientStaticTests(unittest.TestCase):
             'item.accel',
             'item.torque',
             'item.induction',
+            'class="kcp-class"',
+            'carPickPowerClass(item.hp)',
+            'kcp-stats-primary',
+            'kcp-stats-secondary',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.template)
@@ -236,8 +240,12 @@ class CarPickClientStaticTests(unittest.TestCase):
             "engineLua(`ke_send_car('${escaped}')`)",
             'payload.show === false',
             'carPickTimer = setInterval(',
+            'if (!carPickTimer) {',
             'clearInterval(carPickTimer)',
             'Math.max(0, Math.min(120, Math.round(toNumber(payload.seconds, 0))))',
+            'export function carPickPowerClass(hp) {',
+            'export function carPickModelsSignature(models) {',
+            'carPickModelsSignature(carPickModels.value) === carPickModelsSignature(models)',
             'const carPickActing = ref(false)',
             'const carPickTurnName = ref(\'\')',
             'const carPickCanPick = computed(() => carPickOpen.value && carPickActing.value && !carPickSent.value)',
@@ -268,6 +276,7 @@ class CarPickClientStaticTests(unittest.TestCase):
             '.kcp-panel {', '.kcp-panel.kl-zoom-120 {', '.kcp-list {',
             '.kcp-option:disabled {', '.kcp-sent {', '.kcp-thumb {',
             '.kcp-thumb-img {', '.kcp-window {', '.kcp-turn-mine {',
+            '.kcp-stats-primary {', '.kcp-stats-secondary {', '.kcp-class {',
             'grid-template-columns: repeat(3, minmax(0, 1fr));',
             'grid-auto-rows: 16rem;',
             'max-height: calc(3 * 16rem + 0.8rem + 0.7rem);',
@@ -293,6 +302,63 @@ class CarPickClientStaticTests(unittest.TestCase):
 
     def test_hud_scripts_pass_node_check(self):
         check_node_syntax(self, [('hud/carPick.js', self.car_pick_js)])
+
+    def test_power_class_boundaries_and_model_reuse_in_node(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is required')
+        with tempfile.TemporaryDirectory(prefix='ke-car-pick-') as tmp:
+            root = Path(tmp)
+            (root / 'vue.mjs').write_text(
+                'export const ref = (value) => ({ value })\n'
+                'export const computed = (fn) => ({ get value() { return fn() } })\n',
+                encoding='utf-8')
+            pick = self.car_pick_js.replace("from 'vue'", "from './vue.mjs'")
+            (root / 'carPick.mjs').write_text(pick, encoding='utf-8')
+            (root / 'run.mjs').write_text(
+                "import { createCarPick, carPickPowerClass } from './carPick.mjs'\n"
+                "const hpCases = [0, -5, '', null, 'abc', 1, 100, 101, 200, 201, 300, 301, "
+                "500, 501, 700, 701, 900, 901, 1500]\n"
+                "const classes = hpCases.map((hp) => { const c = carPickPowerClass(hp); "
+                "return c ? c.label + ':' + c.key : '-' })\n"
+                "const pick = createCarPick({ engineLua: () => {}, "
+                "toNumber: (v, f = 0) => { const n = Number(v); return Number.isFinite(n) ? n : f } })\n"
+                "const models = [\n"
+                "  { model: 'a', name: 'Alpha', config: 'c1', hp: 150, preview: '' },\n"
+                "  { model: 'b', name: 'Beta', config: 'c2', hp: 450, preview: '' },\n"
+                "]\n"
+                "pick.applyCarPick({ show: true, seq: '5', seconds: 30, acting: true, "
+                "turnName: 'Alice', baseHp: 150, windowPct: 15, models })\n"
+                "const ref1 = pick.carPickModels.value\n"
+                "const timer1 = pick.carPickTimer\n"
+                "pick.applyCarPick({ show: true, seq: '5', seconds: 28, acting: false, "
+                "turnName: 'Bob', baseHp: 150, windowPct: 15, models })\n"
+                "const reused = pick.carPickModels.value === ref1\n"
+                "const timerSame = pick.carPickTimer === timer1\n"
+                "const actingAfter = pick.carPickActing.value\n"
+                "pick.applyCarPick({ show: true, seq: '5', seconds: 25, acting: true, "
+                "turnName: 'Alice', baseHp: 150, windowPct: 15, "
+                "models: [{ model: 'c', name: 'Gamma', config: 'c3', hp: 300, preview: '' }] })\n"
+                "const replacedOnModels = pick.carPickModels.value !== ref1\n"
+                "const lenAfter = pick.carPickModels.value.length\n"
+                "pick.hideCarPick()\n"
+                "console.log(JSON.stringify({ classes, reused, timerSame, actingAfter, "
+                "replacedOnModels, lenAfter, closed: pick.carPickOpen.value === false, "
+                "timerCleared: pick.carPickTimer === null }))\n",
+                encoding='utf-8')
+            result = subprocess.run([node, str(root / 'run.mjs')],
+                                    capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        out = json.loads(result.stdout.strip())
+        self.assertEqual([
+            '-', '-', '-', '-', '-', 'D:d', 'D:d', 'C:c', 'C:c', 'B:b', 'B:b',
+            'A:a', 'A:a', 'S1:s1', 'S1:s1', 'S2:s2', 'S2:s2', 'X:x', 'X:x',
+        ], out['classes'])
+        self.assertEqual({
+            'reused': True, 'timerSame': True, 'actingAfter': False,
+            'replacedOnModels': True, 'lenAfter': 1, 'closed': True,
+            'timerCleared': True,
+        }, {k: v for k, v in out.items() if k != 'classes'})
 
 
 if __name__ == '__main__':

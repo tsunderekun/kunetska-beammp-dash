@@ -47,11 +47,14 @@ class CarVoteHudStaticTests(unittest.TestCase):
             'function voteCar(model)',
             'function hideCarVote()',
             'function clearCarVoteTimer()',
-            "engineLua(`ke_vote_car('${escaped}')`)",
+            "engineLua(`ke_vote_car('${escaped}')`, (ok) => {",
             "chosen.replace(/\\\\/g, '\\\\\\\\').replace(/'/g, \"\\\\'\")",
             'payload.show === false',
             'carVoteTimer = setInterval(',
+            'if (!carVoteTimer) {',
             'clearInterval(carVoteTimer)',
+            'function applyVoteAck(seq, chosen, ok)',
+            'carPickModelsSignature(carVoteModels.value) === carPickModelsSignature(models)',
             'const carVoteBlind = ref(false)',
             'const carVoteMyVote = ref(\'\')',
             'const carVoteCounts = ref([])',
@@ -111,6 +114,10 @@ class CarVoteHudStaticTests(unittest.TestCase):
             'carPickCardLabel(item)',
             'class="krm-list kcp-list"',
             'class="kcp-card"',
+            'class="kcp-class"',
+            'carPickPowerClass(item.hp)',
+            'kcp-stats-primary',
+            'kcp-stats-secondary',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.vote_block)
@@ -150,6 +157,9 @@ class CarVoteHudStaticTests(unittest.TestCase):
             '.kcp-window {',
             '.kcp-option:focus-visible {',
             '.kcp-list {',
+            '.kcp-stats-primary {',
+            '.kcp-stats-secondary {',
+            '.kcp-class {',
         ):
             with self.subTest(style=marker):
                 self.assertIn(marker, self.style)
@@ -183,7 +193,9 @@ class CarVoteHudStaticTests(unittest.TestCase):
             (root / 'run.mjs').write_text(
                 "import { createCarVote } from './carVote.mjs'\n"
                 "const calls = []\n"
-                "const vote = createCarVote({ engineLua: (src) => calls.push(src), "
+                "const pending = []\n"
+                "const vote = createCarVote({ engineLua: (src, cb) => { calls.push(src); "
+                "if (cb) pending.push(cb) }, "
                 "toNumber: (v, f = 0) => { const n = Number(v); return Number.isFinite(n) ? n : f } })\n"
                 "const models = [\n"
                 "  { model: 'a', name: 'Alpha', config: 'c1', hp: 100, preview: '' },\n"
@@ -192,23 +204,49 @@ class CarVoteHudStaticTests(unittest.TestCase):
                 "]\n"
                 "vote.applyCarVote({ show: true, seq: '1', round: 1, maxRounds: 2, seconds: 20, "
                 "blind: 0, voted: 2, total: 4, myVote: 'b', counts: [0, 2, 1], models })\n"
+                "const ref1 = vote.carVoteModels.value\n"
+                "const timer1 = vote.carVoteTimer\n"
                 "console.log(JSON.stringify({ open: vote.carVoteOpen.value, grid: vote.carVoteGridCols.value, "
                 "my: vote.carVoteMyVote.value, counts: vote.carVoteCounts.value, lead0: vote.carVoteIsLeader(0), "
                 "lead1: vote.carVoteIsLeader(1), lead2: vote.carVoteIsLeader(2), count1: vote.carVoteCount(1), "
                 "bar: vote.carVoteBarPercent.value, voted: vote.carVoteVoted.value, total: vote.carVoteTotal.value }))\n"
+                "vote.applyCarVote({ show: true, seq: '1', round: 1, maxRounds: 2, seconds: 18, "
+                "blind: 0, voted: 3, total: 4, myVote: 'c', counts: [1, 1, 2], models })\n"
+                "console.log(JSON.stringify({ reused: vote.carVoteModels.value === ref1, "
+                "timerSame: vote.carVoteTimer === timer1, my: vote.carVoteMyVote.value, "
+                "counts: vote.carVoteCounts.value, voted: vote.carVoteVoted.value, "
+                "secs: vote.carVoteSeconds.value }))\n"
                 "vote.applyCarVote({ show: true, seq: '1', round: 2, maxRounds: 2, seconds: 15, "
                 "blind: 0, voted: 1, total: 3, myVote: 'zzz', counts: { 1: 0, 2: 0, 3: 1 }, models })\n"
                 "console.log(JSON.stringify({ round: vote.carVoteRound.value, max: vote.carVoteMaxRounds.value, "
                 "my: vote.carVoteMyVote.value, counts: vote.carVoteCounts.value, lead2: vote.carVoteIsLeader(2), "
-                "lead0: vote.carVoteIsLeader(0) }))\n"
+                "lead0: vote.carVoteIsLeader(0), reusedRound: vote.carVoteModels.value === ref1, "
+                "timerSame: vote.carVoteTimer === timer1 }))\n"
                 "vote.applyCarVote({ show: true, seq: '2', round: 1, maxRounds: 2, seconds: 20, "
                 "blind: 1, voted: 1, total: 2, myVote: 'a', counts: [0, 1, 0], models })\n"
+                "const ref2 = vote.carVoteModels.value\n"
                 "console.log(JSON.stringify({ blind: vote.carVoteBlind.value, lead1: vote.carVoteIsLeader(1), "
                 "voted: vote.carVoteVoted.value, total: vote.carVoteTotal.value, my: vote.carVoteMyVote.value }))\n"
                 "vote.voteCar('c')\n"
+                "const beforeAck = vote.carVoteMyVote.value\n"
+                "const cbC = pending.shift()\n"
                 "vote.voteCar('c')\n"
+                "const cbDup = pending.shift()\n"
                 "vote.voteCar('missing')\n"
-                "console.log(JSON.stringify({ calls, my: vote.carVoteMyVote.value }))\n"
+                "const callsAfterClicks = calls.slice()\n"
+                "cbC(true)\n"
+                "const afterAck = vote.carVoteMyVote.value\n"
+                "cbDup(false)\n"
+                "const afterReject = vote.carVoteMyVote.value\n"
+                "console.log(JSON.stringify({ calls: callsAfterClicks, beforeAck, "
+                "afterAck, afterReject }))\n"
+                "vote.voteCar('b')\n"
+                "const cbStale = pending.shift()\n"
+                "vote.applyCarVote({ show: true, seq: '3', round: 1, maxRounds: 2, seconds: 20, "
+                "blind: 0, voted: 0, total: 2, myVote: '', counts: [0, 0, 0], models })\n"
+                "const modelsReplaced = vote.carVoteModels.value !== ref2\n"
+                "cbStale(true)\n"
+                "console.log(JSON.stringify({ modelsReplaced, afterStale: vote.carVoteMyVote.value }))\n"
                 "vote.applyCarVote({ show: false })\n"
                 "console.log(JSON.stringify({ open: vote.carVoteOpen.value, timer: vote.carVoteTimer, "
                 "my: vote.carVoteMyVote.value, models: vote.carVoteModels.value.length }))\n",
@@ -223,18 +261,26 @@ class CarVoteHudStaticTests(unittest.TestCase):
             'bar': 100, 'voted': 2, 'total': 4,
         }, out[0])
         self.assertEqual({
-            'round': 2, 'max': 2, 'my': '', 'counts': [0, 0, 1],
-            'lead2': True, 'lead0': False,
+            'reused': True, 'timerSame': True, 'my': 'c',
+            'counts': [1, 1, 2], 'voted': 3, 'secs': 18,
         }, out[1])
         self.assertEqual({
-            'blind': True, 'lead1': False, 'voted': 1, 'total': 2, 'my': 'a',
+            'round': 2, 'max': 2, 'my': '', 'counts': [0, 0, 1],
+            'lead2': True, 'lead0': False, 'reusedRound': False, 'timerSame': True,
         }, out[2])
         self.assertEqual({
-            'calls': ["ke_vote_car('c')", "ke_vote_car('c')"], 'my': 'c',
+            'blind': True, 'lead1': False, 'voted': 1, 'total': 2, 'my': 'a',
         }, out[3])
         self.assertEqual({
-            'open': False, 'timer': None, 'my': '', 'models': 0,
+            'calls': ["ke_vote_car('c')", "ke_vote_car('c')"],
+            'beforeAck': 'a', 'afterAck': 'c', 'afterReject': 'c',
         }, out[4])
+        self.assertEqual({
+            'modelsReplaced': True, 'afterStale': '',
+        }, out[5])
+        self.assertEqual({
+            'open': False, 'timer': None, 'my': '', 'models': 0,
+        }, out[6])
 
 
 if __name__ == '__main__':

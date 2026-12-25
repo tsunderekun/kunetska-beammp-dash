@@ -29,6 +29,30 @@ export function cleanCarPickModel(value) {
   return model
 }
 
+// Forza-style power class, 1:1 with the dashboard (app-events.js powerClassOf)
+// and the client Lua intro (POWER_CLASSES): D<=100, C<=200, B<=300, A<=500,
+// S1<=700, S2<=900, X>900 hp. Unknown or zero hp has no class badge.
+export function carPickPowerClass(hp) {
+  const n = Number(hp)
+  if (!Number.isFinite(n) || n <= 0) return null
+  if (n <= 100) return { key: 'd', label: 'D' }
+  if (n <= 200) return { key: 'c', label: 'C' }
+  if (n <= 300) return { key: 'b', label: 'B' }
+  if (n <= 500) return { key: 'a', label: 'A' }
+  if (n <= 700) return { key: 's1', label: 'S1' }
+  if (n <= 900) return { key: 's2', label: 'S2' }
+  return { key: 'x', label: 'X' }
+}
+
+// Stable card identity for live updates on the same seq: a vote packet with
+// the same models only refreshes counters/seconds instead of rebuilding the
+// card list.
+export function carPickModelsSignature(models) {
+  return (Array.isArray(models) ? models : [])
+    .map((item) => `${item.model}|${item.config}|${item.preview}`)
+    .join('~')
+}
+
 // The server already strips |~; and newlines; stay defensive anyway. Models
 // with control characters or separators are dropped, texts are clamped and
 // numeric stats are parsed with finite/range checks.
@@ -206,7 +230,8 @@ function applyCarPick(payload) {
   const turnName = cleanCarPickText(payload.turnName, 80)
   const baseHp = roundCarPickStat(clampCarPickNumber(payload.baseHp, 0, 20000), 1)
   const windowPct = roundCarPickStat(clampCarPickNumber(payload.windowPct, 0, 100), 1)
-  if (carPickSeq.value !== seq) {
+  const sameSeq = carPickSeq.value === seq
+  if (!sameSeq) {
     carPickSeq.value = seq
     carPickSent.value = false
     carPickChosen.value = ''
@@ -228,18 +253,25 @@ function applyCarPick(payload) {
   carPickTurnName.value = turnName
   carPickBaseHp.value = baseHp
   carPickWindowPct.value = windowPct
-  carPickModels.value = models
+  // Reuse the previous card array when seq and the rendered fields match, so
+  // the same-seq update does not rebuild every card and preview image.
+  const reuseModels = sameSeq
+    && carPickModels.value.length === models.length
+    && carPickModelsSignature(carPickModels.value) === carPickModelsSignature(models)
+  if (!reuseModels) carPickModels.value = models
   carPickSeconds.value = seconds
   carPickOpen.value = true
-  // Re-arm on every server packet so the countdown follows the deadline.
-  clearCarPickTimer()
-  carPickTimer = setInterval(() => {
-    if (carPickSeconds.value <= 1) {
-      hideCarPick()
-      return
-    }
-    carPickSeconds.value -= 1
-  }, 1000)
+  // Keep the running 1 s tick: a new packet only refreshes the remaining
+  // seconds, so we do not restart the interval with the same cadence.
+  if (!carPickTimer) {
+    carPickTimer = setInterval(() => {
+      if (carPickSeconds.value <= 1) {
+        hideCarPick()
+        return
+      }
+      carPickSeconds.value -= 1
+    }, 1000)
+  }
 }
 
 function pickCar(model) {
@@ -279,5 +311,6 @@ function carPickKeydown(event, index) {
     carPickCanPick, carPickHpWindow, carPickHpMin, carPickHpMax, carPickGridCols,
     carPickTimer, clearCarPickTimer, hideCarPick, normalizeCarPickModels,
     carPickPathVariants, carPickPreviewCandidates, carPickImageSrc, carPickImageError,
-    carPickCardLabel, applyCarPick, pickCar, carPickKeydown }
+    carPickCardLabel, carPickPowerClass, carPickModelsSignature,
+    applyCarPick, pickCar, carPickKeydown }
 }

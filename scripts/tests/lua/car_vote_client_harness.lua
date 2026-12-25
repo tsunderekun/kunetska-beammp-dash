@@ -112,8 +112,9 @@ _G.scenetree = {
 
 local M = dofile("plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua")
 
--- Controllable clocks: the vote stores a deadline from os.time() and throttles
--- its tick with os.clock().
+-- Controllable clocks: the vote stores a monotonic local deadline from
+-- os.clock() and throttles its tick with os.clock(). os.time() is kept as a
+-- decoy to prove the vote TTL no longer depends on the wall clock.
 local now = 2000000
 local clock = 100
 os.time = function() return now end
@@ -177,7 +178,8 @@ report("car_vote_show_parses_fields",
     and hopper.trans == "" and hopper.top == 0 and hopper.accel == 0
     and hopper.torque == 0 and hopper.induction == "super" and hopper.preview == ""
     and st.show == true and st.seq == "7" and st.round == 1 and st.maxRounds == 2
-    and st.seconds == 20 and st.deadline == now + 20 and st.blind == false
+    and st.seconds == 20 and st.localDeadline == clock + 20 and st.deadline == nil
+    and st.blind == false
     and st.voted == 1 and st.total == 3 and st.myVote == "covet"
     and st.counts[1] == 2 and st.counts[2] == 1 and #st.models == 2
     and st.nextCheck == 0,
@@ -240,22 +242,27 @@ M.ke_car_vote(voteShow("11", "1", "2", "999", "0", "999", "-5", "-", "-", { long
 ev = lastVote()
 local c = ev and ev.models and ev.models[1]
 local clampOk = ev ~= nil and ev.show == true and ev.seconds == 120
-  and ev.voted == 255 and ev.total == 0
+  and ev.voted == 0 and ev.total == 0
   and c ~= nil and #c.name == 80 and #c.config == 120
   and c.hp == 0 and c.weight == 100000 and c.top == 1000 and c.accel == 120
   and c.torque == 0 and #c.drive == 24 and #c.trans == 24
   and #c.induction == 32 and #c.preview == 160
+-- voted is clamped to total (9 of 2 -> 2 of 2).
+M.ke_car_vote(voteShow("11", "1", "2", "20", "0", "9", "2", "-", "-", { COVET }))
+ev = lastVote()
+local votedClampOk = ev ~= nil and ev.voted == 2 and ev.total == 2
+  and M._carVote.voted == 2 and M._carVote.total == 2
 M.ke_car_vote(voteShow("12", "1", "2", "0.4", "0", "0", "1", "-", "-",
   { item("covet", "", "", "", "", "", "", "", "", "", "", "/bad/../x.jpg") }))
 ev = lastVote()
 local minOk = ev ~= nil and ev.show == true and ev.seconds == 1
   and ev.models[1].model == "covet" and ev.models[1].name == "covet"
   and ev.models[1].preview == "" and M._carVote.seconds == 1
-  and M._carVote.deadline == now + 1
+  and M._carVote.localDeadline == clock + 1
 report("car_vote_clamps_fields",
-  clampOk and minOk,
-  ev and string.format("sec=%s clamp=%s min=%s", tostring(ev.seconds),
-    tostring(clampOk), tostring(minOk)))
+  clampOk and votedClampOk and minOk,
+  ev and string.format("sec=%s clamp=%s votedClamp=%s min=%s", tostring(ev.seconds),
+    tostring(clampOk), tostring(votedClampOk), tostring(minOk)))
 
 -- 5. hide and invalid/incomplete payloads close the window and emit hide.
 M.ke_car_vote(voteShow("13", "1", "2", "15", "0", "0", "1", "-", "-", { COVET }))
@@ -267,7 +274,7 @@ local hideOk = ev ~= nil and ev.show == false
   and M._carVote.seq == "" and M._carVote.myVote == ""
   and next(M._carVote.counts) == nil and M._carVote.round == 0
   and M._carVote.maxRounds == 0 and M._carVote.seconds == 0
-  and M._carVote.deadline == 0
+  and M._carVote.localDeadline == 0
 carVoteEvents = {}
 M.ke_car_vote(voteShow("bad seq!", "1", "2", "15", "0", "0", "1", "-", "-", { COVET }))
 M.ke_car_vote(voteShow("-1", "1", "2", "15", "0", "0", "1", "-", "-", { COVET }))
@@ -343,7 +350,9 @@ sent = {}
 local afterHide = ke_vote_car("covet")
 local afterHideOk = afterHide == false and #sent == 0 and M._carVote.show == false
 M.ke_car_vote(voteShow("24", "1", "2", "5", "0", "0", "1", "-", "-", { COVET }))
-now = now + 5
+-- Wall-clock skew must not expire the vote; only the monotonic clock does.
+now = now + 9999
+clock = clock + 5
 sent = {}
 carVoteEvents = {}
 local deadlineVote = ke_vote_car("covet")
@@ -360,20 +369,33 @@ report("car_vote_state_hide_and_deadline",
 M.ke_car_vote(voteShow("30", "1", "2", "10", "0", "0", "1", "-", "-", { COVET }))
 sent = {}
 carVoteEvents = {}
-now = now + 11
+now = now + 99999 -- wall-clock jump: the vote is still live locally
+clock = clock + 4
+M._carVoteTick()
+local openAfterSkew = M._carVote.show == true
+clock = clock + 7 -- local deadline passed
 M._carVoteTick()
 local expiredVote = ke_vote_car("covet")
+-- A re-emit after local expiry also closes the state instead of leaving it open.
+M.ke_car_vote(voteShow("31", "1", "2", "5", "0", "0", "1", "-", "-", { COVET }))
+clock = clock + 6
+carVoteEvents = {}
+M._emitCarVote(M._carVote)
+local emitExpiredOk = M._carVote.show == false and M._carVote.localDeadline == 0
+  and lastVote() ~= nil and lastVote().show == false
 report("car_vote_expiry",
-  expiredVote == false and #sent == 0 and M._carVote.show == false
-    and lastVote() ~= nil and lastVote().show == false,
-  string.format("vote=%s sent=%d show=%s events=%d", tostring(expiredVote),
-    #sent, tostring(M._carVote.show), #carVoteEvents))
+  openAfterSkew and expiredVote == false and #sent == 0 and M._carVote.show == false
+    and lastVote() ~= nil and lastVote().show == false and emitExpiredOk,
+  string.format("skewOpen=%s vote=%s sent=%d show=%s events=%d emitExpired=%s",
+    tostring(openAfterSkew), tostring(expiredVote),
+    #sent, tostring(M._carVote.show), #carVoteEvents, tostring(emitExpiredOk)))
 
 -- 9. Late-mounting HUD: ke_uiHudReady re-emits the active vote with the
 -- remaining seconds, round/counters/myVote and models; a closed vote emits
 -- nothing for KunetskaCarVote.
 M.ke_car_vote(voteShow("32", "1", "2", "20", "0", "1", "3", "hopper", "1=2,2=1", { COVET, HOPPER }))
-now = now + 5
+now = now + 5000 -- wall-clock skew does not change the remaining seconds
+clock = clock + 5
 carVoteEvents = {}
 ke_uiHudReady()
 ev = lastVote()

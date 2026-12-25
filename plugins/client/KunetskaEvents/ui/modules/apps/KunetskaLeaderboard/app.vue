@@ -665,13 +665,16 @@
               <span class="kcp-card">
                 <span class="kcp-name">{{ item.name }}</span>
                 <span v-if="item.config" class="kcp-config">{{ item.config }}</span>
-                <span class="kcp-stats">
+                <span v-if="carPickPowerClass(item.hp)" class="kcp-class" :class="'ki-class-' + carPickPowerClass(item.hp).key">{{ carPickPowerClass(item.hp).label }}</span>
+                <span class="kcp-stats kcp-stats-primary">
                   <span v-if="item.hp" class="kcp-stat"><b>{{ item.hp }}</b> {{ t('л.с.', 'hp') }}</span>
+                  <span v-if="item.accel" class="kcp-stat">0–100: <b>{{ item.accel }}</b> {{ t('с', 's') }}</span>
+                  <span v-if="item.top" class="kcp-stat"><b>{{ item.top }}</b> {{ t('км/ч', 'km/h') }}</span>
+                </span>
+                <span class="kcp-stats kcp-stats-secondary">
                   <span v-if="item.weight" class="kcp-stat"><b>{{ item.weight }}</b> {{ t('кг', 'kg') }}</span>
                   <span v-if="item.drive" class="kcp-stat">{{ t('привод', 'drive') }} <b>{{ item.drive }}</b></span>
                   <span v-if="item.trans" class="kcp-stat">{{ t('КПП', 'trans') }} <b>{{ item.trans }}</b></span>
-                  <span v-if="item.top" class="kcp-stat"><b>{{ item.top }}</b> {{ t('км/ч', 'km/h') }}</span>
-                  <span v-if="item.accel" class="kcp-stat">0–100: <b>{{ item.accel }}</b> {{ t('с', 's') }}</span>
                   <span v-if="item.torque" class="kcp-stat"><b>{{ item.torque }}</b> {{ t('Нм', 'Nm') }}</span>
                   <span v-if="item.induction" class="kcp-stat">{{ t('впуск', 'induction') }} <b>{{ item.induction }}</b></span>
                 </span>
@@ -717,13 +720,16 @@
               <span class="kcp-card">
                 <span class="kcp-name">{{ item.name }}</span>
                 <span v-if="item.config" class="kcp-config">{{ item.config }}</span>
-                <span class="kcp-stats">
+                <span v-if="carPickPowerClass(item.hp)" class="kcp-class" :class="'ki-class-' + carPickPowerClass(item.hp).key">{{ carPickPowerClass(item.hp).label }}</span>
+                <span class="kcp-stats kcp-stats-primary">
                   <span v-if="item.hp" class="kcp-stat"><b>{{ item.hp }}</b> {{ t('л.с.', 'hp') }}</span>
+                  <span v-if="item.accel" class="kcp-stat">0–100: <b>{{ item.accel }}</b> {{ t('с', 's') }}</span>
+                  <span v-if="item.top" class="kcp-stat"><b>{{ item.top }}</b> {{ t('км/ч', 'km/h') }}</span>
+                </span>
+                <span class="kcp-stats kcp-stats-secondary">
                   <span v-if="item.weight" class="kcp-stat"><b>{{ item.weight }}</b> {{ t('кг', 'kg') }}</span>
                   <span v-if="item.drive" class="kcp-stat">{{ t('привод', 'drive') }} <b>{{ item.drive }}</b></span>
                   <span v-if="item.trans" class="kcp-stat">{{ t('КПП', 'trans') }} <b>{{ item.trans }}</b></span>
-                  <span v-if="item.top" class="kcp-stat"><b>{{ item.top }}</b> {{ t('км/ч', 'km/h') }}</span>
-                  <span v-if="item.accel" class="kcp-stat">0–100: <b>{{ item.accel }}</b> {{ t('с', 's') }}</span>
                   <span v-if="item.torque" class="kcp-stat"><b>{{ item.torque }}</b> {{ t('Нм', 'Nm') }}</span>
                   <span v-if="item.induction" class="kcp-stat">{{ t('впуск', 'induction') }} <b>{{ item.induction }}</b></span>
                 </span>
@@ -957,7 +963,7 @@ const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
 const { carPickOpen, carPickSeconds, carPickBarPct, carPickBarPercent, carPickModels,
   carPickActing, carPickTurnName, carPickWindowPct, carPickHpWindow, carPickHpMin, carPickHpMax, carPickGridCols,
   carPickSent, carPickChosen, carPickCanPick, carPickImageSrc, carPickImageError,
-  carPickCardLabel, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
+  carPickCardLabel, carPickPowerClass, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
 
 const { carVoteOpen, carVoteRound, carVoteMaxRounds, carVoteSeconds, carVoteBarPct, carVoteBarPercent,
   carVoteModels, carVoteBlind, carVoteVoted, carVoteTotal, carVoteMyVote, carVoteGridCols,

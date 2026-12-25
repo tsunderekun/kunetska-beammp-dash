@@ -11929,7 +11929,7 @@ M._carVote = {
     round = 0,
     maxRounds = 0,
     seconds = 0,
-    deadline = 0,
+    localDeadline = 0,
     blind = false,
     voted = 0,
     total = 0,
@@ -11939,15 +11939,32 @@ M._carVote = {
     nextCheck = 0,
 }
 
+M._resetCarVote = function(st)
+    st = st or M._carVote
+    st.show = false
+    st.seq = ""
+    st.round = 0
+    st.maxRounds = 0
+    st.seconds = 0
+    st.localDeadline = 0
+    st.blind = false
+    st.voted = 0
+    st.total = 0
+    st.myVote = ""
+    st.counts = {}
+    st.models = {}
+    st.nextCheck = 0
+end
+
 M._emitCarVote = function(state)
     local st = state or M._carVote
     local payload = { show = false }
     local models = st.models or {}
     if st.show and #models > 0 then
         local remaining = math.floor(tonumber(st.seconds) or 0)
-        local deadline = tonumber(st.deadline) or 0
-        if deadline > 0 then
-            remaining = math.ceil(deadline - os.time())
+        local localDeadline = tonumber(st.localDeadline) or 0
+        if localDeadline > 0 then
+            remaining = math.ceil(localDeadline - os.clock())
         end
         if remaining > 120 then remaining = 120 end
         if remaining > 0 then
@@ -11964,6 +11981,11 @@ M._emitCarVote = function(state)
                 counts = st.counts or {},
                 models = models,
             }
+        else
+            -- The HUD's local deadline is the monotonic clock too: if the TTL
+            -- already ran out before a re-emit, drop the state so a later
+            -- re-emit does not resurrect a stale window.
+            M._resetCarVote(st)
         end
     end
     pcall(function()
@@ -11975,19 +11997,7 @@ end
 
 M._hideCarVote = function()
     local st = M._carVote
-    st.show = false
-    st.seq = ""
-    st.round = 0
-    st.maxRounds = 0
-    st.seconds = 0
-    st.deadline = 0
-    st.blind = false
-    st.voted = 0
-    st.total = 0
-    st.myVote = ""
-    st.counts = {}
-    st.models = {}
-    st.nextCheck = 0
+    M._resetCarVote(st)
     M._emitCarVote(st)
 end
 
@@ -12093,6 +12103,7 @@ function M.ke_car_vote(raw)
     end
     votedN = math.max(0, math.min(255, math.floor(votedN)))
     totalN = math.max(0, math.min(255, math.floor(totalN)))
+    if votedN > totalN then votedN = totalN end
 
     local entries = {}
     local seen = {}
@@ -12162,7 +12173,7 @@ function M.ke_car_vote(raw)
     st.round = roundN
     st.maxRounds = maxN
     st.seconds = sec
-    st.deadline = os.time() + sec
+    st.localDeadline = os.clock() + sec
     st.blind = blind
     st.voted = votedN
     st.total = totalN
@@ -12179,7 +12190,7 @@ M._carVoteTick = function()
     local clockNow = os.clock()
     if clockNow < (st.nextCheck or 0) then return end
     st.nextCheck = clockNow + 1
-    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+    if (tonumber(st.localDeadline) or 0) > 0 and clockNow >= st.localDeadline then
         M._hideCarVote()
     end
 end
@@ -12191,7 +12202,7 @@ end
 function ke_vote_car(model)
     local st = M._carVote
     if not st or not st.show then return false end
-    if (tonumber(st.deadline) or 0) > 0 and os.time() >= st.deadline then
+    if (tonumber(st.localDeadline) or 0) > 0 and os.clock() >= st.localDeadline then
         M._hideCarVote()
         return false
     end
