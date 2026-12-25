@@ -204,6 +204,7 @@ report("server_helpers_available",
 
 local prepare, wire1, wire2, votePayload, votePayloadPid1, pickPayload, pickPayloadPid1
 local prepareFields, itemFields, voteHeader, voteItems, pickHeader, pickItems
+local goldenRing, goldenDerby, goldenDrag, goldenDuel
 if KE then
   prepare = KE.racePreparePayload(0,
     { x = 1.5, y = 2.5, z = 3.5, dx = 0, dy = 1 },
@@ -215,6 +216,85 @@ if KE then
       and prepareFields[3] == "7" and prepareFields[4] == "Ibishu Covet"
       and prepareFields[18] == "1" and prepareFields[26] == "3",
     "count=" .. tostring(#prepareFields) .. " raw=" .. tostring(prepare))
+
+  -- Golden ke_prepare strings: lock the exact 26-field wire order for
+  -- sprint, ring+repair, derby/no-start, drag and duel modes. Field 9 is a
+  -- legacy repair flag; clients ignore it (the repair mode lives in field 23).
+  report("ke_prepare_golden_sprint",
+    prepare == "covet|cfg_a|7|Ibishu Covet|0.00|0.00|0.00|15.0|0|race|1|1.50|2.50|3.50|0.000|1.000|0|1|off|off|0|0|disq|10|1|3",
+    "raw=" .. tostring(prepare))
+  local stateRef = nil
+  do
+    local i = 1
+    while debug and debug.getupvalue do
+      local name, value = debug.getupvalue(KE.racePreparePayload, i)
+      if not name then break end
+      if name == "state" then stateRef = value; break end
+      i = i + 1
+    end
+  end
+  if stateRef then
+    local saved = {}
+    local keys = {"mode", "race_format", "allow_repair", "repair_mode",
+      "bomzh_filter", "dnf_broken", "auto_dnf_delay", "free_mech_repair",
+      "checkpoints_enabled", "ring_laps", "race_ring_laps", "collision_mode",
+      "powerup_mode", "finish", "finish_radius"}
+    for _, k in ipairs(keys) do saved[k] = stateRef[k] end
+    local function restore_prepare_state()
+      for _, k in ipairs(keys) do stateRef[k] = saved[k] end
+    end
+    local startInfo = { x = 1.5, y = 2.5, z = 3.5, dx = 0, dy = 1 }
+    local covet = { model = "covet", name = "Ibishu Covet", config = "cfg_a", seed = 7 }
+    local hopper = { model = "hopper", name = "SBR Hopper", config = "cfg_b", seed = 9 }
+    stateRef.race_format = "ring"
+    stateRef.checkpoints_enabled = false
+    stateRef.allow_repair = true
+    stateRef.repair_mode = "freeze5"
+    stateRef.bomzh_filter = false
+    stateRef.dnf_broken = false
+    stateRef.auto_dnf_delay = "off"
+    stateRef.free_mech_repair = false
+    stateRef.ring_laps = 4
+    stateRef.race_ring_laps = 4
+    stateRef.collision_mode = "soft"
+    stateRef.powerup_mode = "abilities"
+    goldenRing = KE.racePreparePayload(2, startInfo, covet)
+    report("ke_prepare_golden_ring_repair_freeze5",
+      goldenRing == "covet|cfg_a|7|Ibishu Covet|0.00|0.00|0.00|15.0|1|race|1|1.50|2.50|3.50|0.000|1.000|2|0|soft|abilities|0|1|freeze5|off|0|4",
+      "raw=" .. tostring(goldenRing))
+    restore_prepare_state()
+
+    stateRef.mode = "derby"
+    stateRef.race_format = "derby"
+    stateRef.checkpoints_enabled = true
+    stateRef.repair_mode = "allow"
+    stateRef.allow_repair = true
+    stateRef.auto_dnf_delay = "15"
+    stateRef.free_mech_repair = true
+    goldenDerby = KE.racePreparePayload(0, nil, hopper)
+    report("ke_prepare_golden_derby_no_start",
+      goldenDerby == "hopper|cfg_b|9|SBR Hopper|0.00|0.00|0.00|15.0|1|derby|0|0.00|0.00|0.00|0.000|1.000|0|1|off|off|0|0|allow|15|1|3",
+      "raw=" .. tostring(goldenDerby))
+    restore_prepare_state()
+
+    stateRef.race_format = "drag"
+    stateRef.checkpoints_enabled = true
+    stateRef.powerup_mode = "arcade"
+    stateRef.repair_mode = "penalty"
+    stateRef.allow_repair = false
+    goldenDrag = KE.racePreparePayload(1,
+      { x = 10, y = 20, z = 30, dx = 1, dy = 0 }, covet)
+    report("ke_prepare_golden_drag_penalty",
+      goldenDrag == "covet|cfg_a|7|Ibishu Covet|0.00|0.00|0.00|15.0|0|race|1|10.00|20.00|30.00|1.000|0.000|1|1|off|off|0|0|penalty|10|1|3",
+      "raw=" .. tostring(goldenDrag))
+    restore_prepare_state()
+
+    goldenDuel = KE.duel.duelPreparePayload(1, "covet", "cfg_a", 7,
+      "Ibishu Covet", startInfo, { x = 0, y = 0, z = 0 })
+    report("ke_prepare_golden_duel",
+      goldenDuel == "covet|cfg_a|7|Ibishu Covet|0.00|0.00|0.00|15.0|0|race|1|1.50|2.50|3.50|0.000|1.000|1|1|off|off|0|0|freeze5|10|1|3",
+      "raw=" .. tostring(goldenDuel))
+  end
 
   local opt1 = {
     model = "covet", name = "Ibishu Covet", wireModel = "covet",
@@ -375,6 +455,83 @@ if KE and M then
   report("client_car_pick_acting_false_for_waiting_player",
     pEv1 ~= nil and pEv1.show == true and pEv1.acting == false,
     pEv1 and tostring(pEv1.acting) or "no event")
+
+  -- Golden ke_prepare payloads parse into the same client state; field 9 is
+  -- legacy and ignored, the repair mode is field 23.
+  if goldenRing then
+    M.ke_race_format("ring")
+    local okRing = pcall(M.ke_prepare, goldenRing)
+    -- The harness has no road graph, so the ring route is rejected after
+    -- parsing (M._ringActive returns to false); the prepare fields still parse.
+    report("client_parses_golden_ring_prepare",
+      okRing and M._preparedSlot == 2 and M._prepareSeed == 7
+        and tonumber(M._preparedFinish.radius) == 15
+        and M._race.collisionMode == "soft" and M._race.powerupMode == "abilities"
+        and M._ringLaps == 4 and M._autoDnfDelay == "off"
+        and M._freeMechRepair == false and M._race.lastPreparedMode == "race",
+      "ok=" .. tostring(okRing) .. " slot=" .. tostring(M._preparedSlot)
+        .. " laps=" .. tostring(M._ringLaps)
+        .. " dnf=" .. tostring(M._autoDnfDelay) .. " free=" .. tostring(M._freeMechRepair)
+        .. " collision=" .. tostring(M._race.collisionMode)
+        .. " pu=" .. tostring(M._race.powerupMode)
+        .. " cp=" .. tostring(M._race.checkpointsEnabled)
+        .. " mode=" .. tostring(M._race.lastPreparedMode))
+  end
+  if goldenDerby then
+    M.ke_race_format("derby")
+    local okDerby = pcall(M.ke_prepare, goldenDerby)
+    report("client_parses_golden_derby_prepare",
+      okDerby and M._preparedSlot == 0 and M._prepareSeed == 9
+        and M._race.derbyMode == true and M._race.lastPreparedMode == "derby"
+        and M._race.checkpointsEnabled == false
+        and M._autoDnfDelay == "15" and M._freeMechRepair == true,
+      "slot=" .. tostring(M._preparedSlot) .. " mode=" .. tostring(M._race.lastPreparedMode)
+        .. " cp=" .. tostring(M._race.checkpointsEnabled))
+  end
+  if goldenDrag then
+    M.ke_race_format("drag")
+    local okDrag = pcall(M.ke_prepare, goldenDrag)
+    report("client_parses_golden_drag_prepare",
+      okDrag and M._preparedSlot == 1 and M._prepareSeed == 7
+        and M._race.checkpointsEnabled == false
+        and M._race.powerupMode == "off"
+        and tonumber(M._preparedFinish.x) == 0 and tonumber(M._preparedFinish.radius) == 15,
+      "slot=" .. tostring(M._preparedSlot) .. " pu=" .. tostring(M._race.powerupMode))
+  end
+  if goldenDuel then
+    M.ke_race_format("duel")
+    local okDuel = pcall(M.ke_prepare, goldenDuel)
+    report("client_parses_golden_duel_prepare",
+      okDuel and M._raceFormatKey == "duel" and M._preparedSlot == 1
+        and M._prepareSeed == 7 and M._autoDnfDelay == "10"
+        and M._freeMechRepair == true and M._ringLaps == 3,
+      "slot=" .. tostring(M._preparedSlot) .. " fmt=" .. tostring(M._raceFormatKey)
+        .. " dnf=" .. tostring(M._autoDnfDelay))
+  end
+  M.ke_race_format("sprint")
+  -- Field 9 repairFlag is legacy and must not affect any parsed client state.
+  local f9parts = split(prepare, "|")
+  local field9Changed = join(f9parts, "|", 1, 8) .. "|1|" .. join(f9parts, "|", 10, 26)
+  pcall(M.ke_prepare, prepare)
+  local f9a = {
+    slot = M._preparedSlot, seed = M._prepareSeed, dnf = M._autoDnfDelay,
+    free = M._freeMechRepair, cp = M._race.checkpointsEnabled,
+    collision = M._race.collisionMode, powerup = M._race.powerupMode,
+    mode = M._race.lastPreparedMode,
+  }
+  pcall(M.ke_prepare, field9Changed)
+  local f9b = {
+    slot = M._preparedSlot, seed = M._prepareSeed, dnf = M._autoDnfDelay,
+    free = M._freeMechRepair, cp = M._race.checkpointsEnabled,
+    collision = M._race.collisionMode, powerup = M._race.powerupMode,
+    mode = M._race.lastPreparedMode,
+  }
+  local f9same = #split(field9Changed, "|") == 26 and split(field9Changed, "|")[9] == "1"
+  for k, v in pairs(f9a) do
+    if f9b[k] ~= v then f9same = false end
+  end
+  report("client_ignores_prepare_field9_repair_flag", f9same,
+    "a=" .. tostring(f9a.mode) .. " b=" .. tostring(f9b.mode))
 
   -- Broken wire items: 11 or 13 fields, extra pipe, empty ~.
   local item11 = wire1:match("^(.*)|[^|]*$") or ""

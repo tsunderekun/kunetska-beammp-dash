@@ -283,8 +283,25 @@ def register_preset_routes(app, runtime):
                     'format': race_format, 'result': 'busy'})
             return jsonify({'success': False, 'error': 'Another event is being started'}), 409
         try:
-            phase = calendar.calendar_phase(runtime)
+            events = calendar.calendar_events_state(runtime)
+            phase = events.phase
             pending_start = calendar.calendar_start_is_pending(runtime)
+            if not events.server_running:
+                with core._DB_LOCK, core._connect(db_path) as conn:
+                    core._audit(conn, username, 'race.preset.start', {
+                        'id': record['id'], 'name': record['name'],
+                        'format': race_format, 'result': 'server_down',
+                        'phase': events.raw_phase})
+                return jsonify({'success': False, 'code': 'server_down',
+                                'error': 'The server is not running'}), 409
+            if events.stale_phase:
+                with core._DB_LOCK, core._connect(db_path) as conn:
+                    core._audit(conn, username, 'race.preset.start', {
+                        'id': record['id'], 'name': record['name'],
+                        'format': race_format, 'result': 'state_stale',
+                        'phase': events.raw_phase})
+                return jsonify({'success': False, 'code': 'state_stale',
+                                'error': 'The server state is stale'}), 409
             if phase not in ('idle', 'finished') or pending_start:
                 message = ('A race start is already queued' if pending_start else
                            'A race is already active (phase: %s)' % (phase or 'unknown'))

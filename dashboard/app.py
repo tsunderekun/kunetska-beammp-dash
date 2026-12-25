@@ -26,8 +26,12 @@ from flask import Flask, render_template, request, jsonify, send_from_directory,
 from werkzeug.exceptions import HTTPException, NotFound
 
 try:
+    from . import background as _background
+    from . import fsutil as _fsutil
     from . import mod_versions
 except ImportError:
+    import background as _background
+    import fsutil as _fsutil
     import mod_versions
 
 try:
@@ -159,46 +163,11 @@ def _atomic_write_text(path, text):
     0600 and O_NOFOLLOW (where supported); the runtime directory itself is
     0700, so other local users cannot swap or read them.
     """
-    directory = os.path.dirname(path) or '.'
-    os.makedirs(directory, exist_ok=True)
-    private = _is_runtime_path(path)
-    tmp = os.path.join(directory, '.tmp-%s-%s' % (os.path.basename(path), secrets.token_hex(6)))
-    try:
-        if private:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-            if hasattr(os, 'O_NOFOLLOW'):
-                flags |= os.O_NOFOLLOW
-            fd = os.open(tmp, flags, 0o600)
-            handle = os.fdopen(fd, 'w', encoding='utf-8')
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-        else:
-            handle = open(tmp, 'w', encoding='utf-8')
-        with handle:
-            handle.write(text)
-            handle.flush()
-            try:
-                os.fsync(handle.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, path)
-        if private:
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-    finally:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError:
-            pass
+    _fsutil.atomic_write_text(path, text, private=_is_runtime_path(path))
 
 
 def _atomic_write_json(path, data):
-    _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+    _fsutil.atomic_write_json(path, data, private=_is_runtime_path(path))
 
 
 def _request_json_dict():
@@ -903,7 +872,7 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     announce_event=announce_calendar_event, notify_emit=notifier.emit,
                     online_count=_fresh_online_count)
 # Start after P0 storage is initialised so the first journal pump can ingest.
-threading.Thread(target=_notify_watch, daemon=True, name='notify-watcher').start()
+_background.start_thread('notify-watcher', _notify_watch)
 
 try:
     from .moderation import register_moderation_routes
@@ -985,9 +954,12 @@ _metrics_thread = None
 def _start_metrics_sampler():
     global _metrics_thread
     with _metrics_thread_lock:
-        if _metrics_thread is None or not _metrics_thread.is_alive():
-            _metrics_thread = threading.Thread(target=_metrics_sampler, daemon=True, name='metrics-sampler')
-            _metrics_thread.start()
+        if _metrics_thread is not None and _metrics_thread.is_alive():
+            return
+        if _background.start_thread('metrics-sampler', _metrics_sampler):
+            _metrics_thread = _background.find_thread('metrics-sampler')
+        else:
+            _metrics_thread = _background.find_thread('metrics-sampler')
 
 
 _start_metrics_sampler()

@@ -413,6 +413,7 @@ local reasonCases = {
   { "stale_request", "запрос устарел или повреждён" },
   { "invalid_request", "запрос устарел или повреждён" },
   { "invalid_json", "запрос устарел или повреждён" },
+  { "watcher_recovered", "панель перезапустилась во время обработки запроса" },
   { "weird_code", "weird_code" },
 }
 local reasonsOk, reasonsDetail = true, ""

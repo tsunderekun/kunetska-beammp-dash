@@ -88,9 +88,23 @@ class ProtocolContractsTests(unittest.TestCase):
             'car_pick_personal_acting_flag',
         )
 
+    def test_ke_prepare_golden_examples(self):
+        self._passes(
+            'ke_prepare_golden_sprint',
+            'ke_prepare_golden_ring_repair_freeze5',
+            'ke_prepare_golden_derby_no_start',
+            'ke_prepare_golden_drag_penalty',
+            'ke_prepare_golden_duel',
+        )
+
     def test_client_accepts_generated_payloads(self):
         self._passes(
             'client_accepts_server_prepare',
+            'client_parses_golden_ring_prepare',
+            'client_parses_golden_derby_prepare',
+            'client_parses_golden_drag_prepare',
+            'client_parses_golden_duel_prepare',
+            'client_ignores_prepare_field9_repair_flag',
             'client_accepts_server_car_vote',
             'client_car_vote_personal_my_vote_empty',
             'client_accepts_server_car_pick',

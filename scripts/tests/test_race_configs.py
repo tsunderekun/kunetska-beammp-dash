@@ -701,14 +701,76 @@ class RaceConfigsApiTests(unittest.TestCase):
         old_started = race_proposal._WATCHER_STARTED
         race_proposal._WATCHER_STARTED = False
         try:
-            with mock.patch.object(race_proposal.threading, 'Thread', FakeThread):
-                self.assertTrue(race_proposal.start_background(runtime))
-                self.assertFalse(race_proposal.start_background(runtime))
+            with mock.patch.object(race_proposal._background, 'find_thread',
+                                   return_value=None), \
+                    mock.patch.object(race_proposal.threading, 'Thread', FakeThread):
+                self.assertTrue(race_proposal.start_proposal_watcher(runtime))
+                self.assertFalse(race_proposal.start_proposal_watcher(runtime))
         finally:
             race_proposal._WATCHER_STARTED = old_started
         self.assertEqual(1, len(created))
         self.assertEqual('race-proposal-watcher', created[0]['name'])
         self.assertTrue(created[0]['daemon'])
+
+    def test_watcher_recovers_stale_processing_file(self):
+        runtime = self._ready_runtime()
+        now = int(time.time())
+        self._set_phase('idle')
+        processing = os.path.join(self.temp.name, 'race_request.json.processing')
+        with open(processing, 'w', encoding='utf-8') as handle:
+            json.dump({'id': 'stale-req', 'config_id': 'builtin:sprint',
+                       'created': now}, handle)
+        result = race_proposal.process_race_proposal_request(runtime)
+        self.assertEqual({
+            'id': 'stale-req', 'status': 'rejected',
+            'reason': 'watcher_recovered', 'created': now,
+        }, result)
+        self.assertEqual(result, self._result())
+        self.assertFalse(os.path.exists(processing))
+        self.assertEqual([], self.applied)
+        audits = self._audit('race.proposal.start')
+        self.assertEqual('watcher_recovered', audits[-1]['detail']['detail'])
+
+        # A stale .processing file must not be overwritten by a new request:
+        # the old one is recovered first, then the new request is processed.
+        with open(processing, 'w', encoding='utf-8') as handle:
+            json.dump({'id': 'stale-2', 'config_id': 'builtin:sprint',
+                       'created': now}, handle)
+        self._write_request({
+            'id': 'req-new', 'config_id': 'builtin:sprint',
+            'config_name': 'Спринт', 'format': 'sprint',
+            'proposer': 'Player1', 'yes': 2, 'total': 2, 'created': now,
+        })
+        result2 = race_proposal.process_race_proposal_request(runtime)
+        self.assertEqual('req-new', result2['id'])
+        self.assertEqual('started', result2['status'])
+        reasons = [row['detail']['detail'] for row in
+                   self._audit('race.proposal.start')]
+        self.assertIn('watcher_recovered', reasons)
+        self.assertIn('ok', reasons)
+
+    def test_watcher_start_recovers_processing_before_thread(self):
+        runtime = self._ready_runtime()
+        now = int(time.time())
+        self._set_phase('idle')
+        processing = os.path.join(self.temp.name, 'race_request.json.processing')
+        with open(processing, 'w', encoding='utf-8') as handle:
+            json.dump({'id': 'restart-req', 'config_id': 'builtin:sprint',
+                       'created': now}, handle)
+        old_started = race_proposal._WATCHER_STARTED
+        race_proposal._WATCHER_STARTED = False
+        try:
+            with mock.patch.object(race_proposal._background, 'start_thread',
+                                   return_value=True):
+                self.assertTrue(race_proposal.start_proposal_watcher(runtime))
+        finally:
+            race_proposal._WATCHER_STARTED = old_started
+        self.assertFalse(os.path.exists(processing))
+        self.assertEqual({
+            'id': 'restart-req', 'status': 'rejected',
+            'reason': 'watcher_recovered', 'created': now,
+        }, self._result())
+        self.assertEqual([], self.applied)
 
 
 class ApplyPreservesPoolSelectionTests(unittest.TestCase):

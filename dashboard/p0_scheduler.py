@@ -3,11 +3,13 @@ import threading
 import time
 
 try:
+    from . import background as _background
     from . import p0_core as core
     from . import p0_backups as backups
     from . import p0_manifest as manifest
     from . import p0_crash as crash
 except ImportError:
+    import background as _background
     import p0_core as core
     import p0_backups as backups
     import p0_manifest as manifest
@@ -67,7 +69,12 @@ def scheduler_loop(runtime):
         time.sleep(30)
 
 
-def start_background(runtime):
+def start_scheduler(runtime):
+    """Start the P0 scheduler, manifest warm-up and crash diagnostics once.
+
+    Threads are registered by name in ``dashboard.background``, so a second
+    call (or a re-imported app in the same process) never duplicates them.
+    """
     global _SCHEDULER_STARTED, _DIAGNOSTICS_STARTED, _MANIFEST_WARM_STARTED
     with _SCHEDULER_LOCK:
         if not _MANIFEST_WARM_STARTED:
@@ -79,13 +86,14 @@ def start_background(runtime):
                                                         total_bytes=total)
                 except Exception:
                     runtime.app.logger.exception('Mod manifest warm-up failed')
-            threading.Thread(target=manifest_warmup, name='kunetska-mod-manifest',
-                             daemon=True).start()
-            _MANIFEST_WARM_STARTED = True
+            if _background.start_thread('kunetska-mod-manifest', manifest_warmup) \
+                    or _background.find_thread('kunetska-mod-manifest') is not None:
+                _MANIFEST_WARM_STARTED = True
         if not _SCHEDULER_STARTED:
-            threading.Thread(target=scheduler_loop, args=(runtime,), name='kunetska-p0-scheduler',
-                             daemon=True).start()
-            _SCHEDULER_STARTED = True
+            if _background.start_thread(
+                    'kunetska-p0-scheduler', scheduler_loop, args=(runtime,)) \
+                    or _background.find_thread('kunetska-p0-scheduler') is not None:
+                _SCHEDULER_STARTED = True
         if not _DIAGNOSTICS_STARTED:
             def diagnostics_loop():
                 while True:
@@ -94,5 +102,7 @@ def start_background(runtime):
                         crash.scan_crashes(runtime)
                     except Exception:
                         runtime.app.logger.exception('Crash diagnostics scan failed')
-            threading.Thread(target=diagnostics_loop, name='kunetska-crash-diagnostics', daemon=True).start()
-            _DIAGNOSTICS_STARTED = True
+            if _background.start_thread(
+                    'kunetska-crash-diagnostics', diagnostics_loop) \
+                    or _background.find_thread('kunetska-crash-diagnostics') is not None:
+                _DIAGNOSTICS_STARTED = True

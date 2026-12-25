@@ -4350,6 +4350,8 @@ local function racePreparePayload(slotIdx, startInfo, car)
     local carConfig = car and car.config or state.car_config
     local carSeed = car and car.seed or state.car_seed or 0
     local carName = car and car.name or state.car_name
+    -- Field 9 (repairFlag) is legacy/reserved: kept for wire compatibility,
+    -- clients ignore it; the active repair mode is field 23 (repairMode).
     local repairFlag = state.allow_repair and "1" or "0"
     local bomzhFlag = state.bomzh_filter and "1" or "0"
     local hasStartFlag = startInfo and "1" or "0"
@@ -7904,6 +7906,8 @@ KE.proposal.proposalReasonText = function(reason)
         return T("сервер не запущен", "the server is not running")
     elseif code == "state_stale" then
         return T("состояние сервера устарело", "the server state is stale")
+    elseif code == "watcher_recovered" then
+        return T("панель перезапустилась во время обработки запроса", "the dashboard restarted while handling the request")
     end
     return code ~= "" and code or T("неизвестная ошибка", "unknown error")
 end

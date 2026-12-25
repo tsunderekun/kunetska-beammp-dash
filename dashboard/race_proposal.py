@@ -1,15 +1,18 @@
 """Server race proposal requests: atomic consume, config start, result file."""
 import json
 import os
-import secrets
 import threading
 import time
 
 try:
+    from . import background as _background
+    from . import fsutil as _fsutil
     from . import p0_core as core
     from . import p0_calendar as calendar
     from . import race_configs
 except ImportError:
+    import background as _background
+    import fsutil as _fsutil
     import p0_core as core
     import p0_calendar as calendar
     import race_configs
@@ -18,31 +21,11 @@ except ImportError:
 _WATCHER_LOCK = threading.Lock()
 _WATCHER_STARTED = False
 PROPOSAL_MAX_AGE_SECONDS = 60
+RECOVERED_REASON = 'watcher_recovered'
+PROCESSING_SUFFIX = '.processing'
 
 
-def _atomic_write_json(path, data):
-    directory = os.path.dirname(path) or '.'
-    os.makedirs(directory, exist_ok=True)
-    tmp = os.path.join(directory, '.tmp-%s-%s' % (os.path.basename(path), secrets.token_hex(6)))
-    text = json.dumps(data, ensure_ascii=False, indent=2)
-    try:
-        with open(tmp, 'w', encoding='utf-8') as handle:
-            handle.write(text)
-            handle.flush()
-            try:
-                os.fsync(handle.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, path)
-    finally:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError:
-            pass
-
-
-def _audit(runtime, detail):
+def _proposal_audit(runtime, detail):
     db_path = getattr(runtime, 'db_path', None)
     if not db_path:
         return
@@ -61,7 +44,7 @@ def _finish(runtime, request_id, status, reason, created, audit_extra=None):
         'created': created if isinstance(created, int) and not isinstance(created, bool) else 0,
     }
     try:
-        _atomic_write_json(
+        _fsutil.atomic_write_json(
             runtime.runtime_path('race_request_result.json'), payload)
     except Exception:
         try:
@@ -79,26 +62,75 @@ def _finish(runtime, request_id, status, reason, created, audit_extra=None):
     }
     if isinstance(audit_extra, dict):
         detail.update(audit_extra)
-    _audit(runtime, detail)
+    _proposal_audit(runtime, detail)
     return payload
+
+
+def _recover_processing(runtime, request_path=None):
+    """Resolve a stray ``race_request.json.processing`` left by a crash.
+
+    The Lua side waits for ``race_request_result.json`` matching its request
+    id.  On panel restart the processed request would otherwise disappear
+    silently when the next request overwrites ``.processing``; instead write
+    a rejected result with reason ``watcher_recovered`` and remove the file.
+    """
+    if runtime is None:
+        return None
+    request_path = request_path or runtime.runtime_path('race_request.json')
+    processing_path = request_path + PROCESSING_SUFFIX
+    try:
+        if not os.path.exists(processing_path):
+            return None
+    except OSError:
+        return None
+    request_id = ''
+    created = 0
+    raw = None
+    try:
+        with open(processing_path, 'r', encoding='utf-8') as handle:
+            raw = handle.read()
+    except (OSError, UnicodeDecodeError):
+        raw = None
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            candidate = data.get('id')
+            if (isinstance(candidate, str) and candidate.strip()
+                    and len(candidate) <= 200):
+                request_id = candidate
+            value = data.get('created')
+            if isinstance(value, int) and not isinstance(value, bool):
+                created = value
+    try:
+        return _finish(runtime, request_id, 'rejected', RECOVERED_REASON, created)
+    finally:
+        try:
+            os.remove(processing_path)
+        except OSError:
+            pass
 
 
 def process_race_proposal_request(runtime, request_path=None):
     """Consume one runtime/race_request.json and apply/start its config.
 
-    Returns the result payload when a request file was consumed, else ``None``.
-    Never raises for malformed requests; errors become ``rejected`` results.
+    Returns the result payload when a request file was consumed (or a stale
+    ``.processing`` request was recovered), else ``None``.  Never raises for
+    malformed requests; errors become ``rejected`` results.
     """
     if runtime is None:
         return None
     request_path = request_path or runtime.runtime_path('race_request.json')
-    processing_path = request_path + '.processing'
+    processing_path = request_path + PROCESSING_SUFFIX
+    recovered = _recover_processing(runtime, request_path)
     try:
         os.replace(request_path, processing_path)
     except FileNotFoundError:
-        return None
+        return recovered
     except OSError:
-        return None
+        return recovered
     try:
         try:
             with open(processing_path, 'r', encoding='utf-8') as handle:
@@ -217,18 +249,29 @@ def _watch_loop(runtime):
         time.sleep(1)
 
 
-def start_background(runtime):
+def start_proposal_watcher(runtime):
+    """Start the race proposal watcher once; recover stale ``.processing``."""
     global _WATCHER_STARTED
     with _WATCHER_LOCK:
         if _WATCHER_STARTED:
             return False
         _WATCHER_STARTED = True
     try:
-        threading.Thread(
-            target=_watch_loop, args=(runtime,),
-            name='race-proposal-watcher', daemon=True).start()
+        recovered = _recover_processing(runtime)
+        if recovered is not None:
+            try:
+                runtime.app.logger.warning(
+                    'Recovered stale race proposal processing file (id=%s)',
+                    recovered.get('id') or '')
+            except Exception:
+                pass
+        started = _background.start_thread(
+            'race-proposal-watcher', _watch_loop, args=(runtime,))
     except Exception:
         with _WATCHER_LOCK:
             _WATCHER_STARTED = False
         raise
+    if not started:
+        # A watcher with the same name is already alive in this process.
+        return False
     return True

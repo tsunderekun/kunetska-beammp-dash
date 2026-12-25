@@ -170,8 +170,8 @@ def register_p0_routes(app, beammp_dir, events_settings_path, run_service, allow
     _presets.register_preset_routes(app, runtime)
     runtime.calendar_tick = _calendar.register_calendar_routes(app, runtime)
     if start_background:
-        _scheduler.start_background(runtime)
-        _race_proposal.start_background(runtime)
+        _scheduler.start_scheduler(runtime)
+        _race_proposal.start_proposal_watcher(runtime)
     app.extensions['p0_calendar_tick'] = runtime.calendar_tick
 
 

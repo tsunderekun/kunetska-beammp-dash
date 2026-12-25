@@ -2,7 +2,6 @@
 import json
 import math
 import os
-import tempfile
 import threading
 import time
 import unicodedata
@@ -11,8 +10,12 @@ from collections import deque
 from flask import jsonify, request, session
 
 try:
+    from . import background as _background
+    from . import fsutil as _fsutil
     from .p0_backend import role_at_least
 except ImportError:
+    import background as _background
+    import fsutil as _fsutil
     from p0_backend import role_at_least
 
 
@@ -36,18 +39,8 @@ class ModerationStore:
         self.last_identity_poll_write = 0
 
     def _write(self, data):
-        directory = os.path.dirname(self.path)
-        os.makedirs(directory, exist_ok=True)
-        fd, temp = tempfile.mkstemp(prefix='.moderation-', suffix='.tmp', dir=directory)
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp, self.path)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
+        _fsutil.atomic_write_json(self.path, data, separators=(',', ':'),
+                                  prefix='.moderation-', suffix='.tmp')
 
     def _read(self, now=None):
         empty = {'version': 3, 'whitelist_enabled': False, 'bans': [], 'mutes': [], 'whitelist': [], 'identities': []}
@@ -167,7 +160,7 @@ def register_moderation_routes(app, path, players_reader, role_reader, send_cmd,
                 app.logger.exception('Moderation expiration sweep failed')
 
     if start_sweeper:
-        threading.Thread(target=sweep, daemon=True, name='moderation-sweeper').start()
+        _background.start_thread('moderation-sweeper', sweep)
 
     @app.before_request
     def moderation_rate_limit():

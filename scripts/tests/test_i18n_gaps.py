@@ -11,23 +11,10 @@ I18N = os.path.join(ROOT, 'dashboard', 'static', 'i18n')
 I18N_JS = os.path.join(ROOT, 'dashboard', 'static', 'js', 'i18n.js')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
 LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
-KEYS = (
-    'Язык мода (чат и клиентские сообщения KE)',
-    'Язык чата и клиентских сообщений KE. Интерфейс панели и уведомления Discord/Telegram не меняются.',
-    'Обычный заезд по текущим правилам.', 'тяжёлая', 'Хит+финал',
-    'Место:', 'Игрок:', 'Очки:', 'Модуль:', 'Сторона:', 'Версия:', 'Статус:',
-    'Состояние:', 'Применение:', 'Мод:', 'Изменён:', 'Целостность:', 'Файл:',
-    'Создан:', 'Задача:', 'Интервал:', 'Следующий запуск:', 'Время:',
-    'Пользователь:', 'Действие:', 'Детали:', 'Заездов:', 'Побед:', 'Подиумов:',
-    'Лучшее время:', 'Заезд:', 'Другой игрок:', 'Маркер:', 'Деталь:', 'Снимок:',
-    'Каталог:', 'ID:', 'Роль:', 'Восстановить', 'Откатить', 'Ждёт перезапуска',
-    'активный', 'Активный', 'Всего', 'КБ', 'ГБ', 'Б',
-    'Выбраны все игроки ({value}).', 'Выбрано {value} из {size}.',
-    'Список игроков загружается — старт применится ко всем игрокам ({value}).',
-    'Никто не выбран — старт заблокирован. Отметьте игроков или нажмите «Все».',
-    '{value} свободно',
-)
-IDENTICAL_KEYS = ('SHA-256:', 'ID:', 'КБ', 'ГБ', 'Б')
+CYRILLIC_RE = re.compile(r'[\u0400-\u04ff]')
+# Keys whose non-Russian values are allowed to equal the Russian source key
+# (tokens/names that are written the same in every language).
+SOURCE_IDENTICAL_KEYS = frozenset({'ID:', 'SHA-256:'})
 
 
 def read(path):
@@ -36,19 +23,25 @@ def read(path):
 
 
 class I18nGapTests(unittest.TestCase):
-    def test_all_locales_cover_previously_missing_keys(self):
+    def test_non_russian_locales_do_not_copy_russian_keys(self):
         dictionaries = {}
         for code in LOCALES:
             dictionaries[code] = json.loads(read(os.path.join(I18N, code + '.json')))
         reference = set(dictionaries['en'])
         for code in LOCALES:
             self.assertEqual(reference, set(dictionaries[code]), code)
-        for key in KEYS:
+        copied = []
+        for key in sorted(dictionaries['en']):
+            if not CYRILLIC_RE.search(key):
+                continue
             for code in LOCALES:
+                if code == 'ru':
+                    continue
                 value = dictionaries[code].get(key)
                 self.assertTrue(isinstance(value, str) and value.strip(), (code, key))
-                if code != 'ru' and key not in IDENTICAL_KEYS:
-                    self.assertNotEqual(key, value, (code, key))
+                if value == key and key not in SOURCE_IDENTICAL_KEYS:
+                    copied.append((code, key))
+        self.assertEqual([], copied[:20], 'Russian source keys copied: %r' % (copied[:20],))
 
     def test_english_has_specific_translations(self):
         en = json.loads(read(os.path.join(I18N, 'en.json')))

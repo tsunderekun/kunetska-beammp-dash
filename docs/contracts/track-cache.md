@@ -114,7 +114,7 @@ END
 
 ## Файлы проекции в runtime
 
-Каталог: `Resources/Server/KunetskaEvents/runtime/` (на не-Linux fallback — `/tmp/kunetska_events_runtime`; на сервере это тот же приватный runtime, что и `state.json`).
+Каталог: `Resources/Server/KunetskaEvents/runtime/` (при недоступном runtime — приватный `$XDG_RUNTIME_DIR/kunetska_events_runtime` или `mkdtemp`; на сервере это тот же приватный runtime, что и `state.json`; `/tmp/kunetska_events_runtime` не используется).
 
 ### `current_map.txt`
 

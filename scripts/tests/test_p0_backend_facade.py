@@ -1,6 +1,7 @@
 """Compatibility surface and route completeness for the split p0_backend."""
 import os
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -13,6 +14,7 @@ from dashboard import p0_manifest
 from dashboard import p0_calendar
 from dashboard import p0_backups
 from dashboard import p0_modules
+from dashboard import track_library
 
 FACADE_NAMES = (
     # Roles, validation and shared constants.
@@ -144,6 +146,57 @@ class P0BackendFacadeTests(unittest.TestCase):
         self.assertIn('__all__', facade_dir)
         self.assertIn('ROLES', facade_dir)
         self.assertIn('_connect', facade_dir)
+
+    def test_domain_exports_have_no_conflicting_names(self):
+        """Domain modules must not export different objects under one name.
+
+        Shared stdlib/Flask imports (``os``/``json``/``time``/``request``...)
+        are expected and keep the historic multi-owner ``mock.patch`` targets;
+        dashboard-defined helpers must be unique per module.
+        """
+        owners = {}
+        for domain in p0_backend._DOMAIN_MODULES:
+            for name in dir(domain):
+                if name.startswith('__') or name in p0_backend._INTERNAL_NAMES:
+                    continue
+                owners.setdefault(name, []).append((domain.__name__, getattr(domain, name)))
+
+        def shared_import(value):
+            if isinstance(value, types.ModuleType):
+                return True
+            module = getattr(value, '__module__', None)
+            if isinstance(module, str) and not module.startswith('dashboard'):
+                return True
+            if type(value).__module__.split('.', 1)[0] not in ('builtins',):
+                return True
+            return False
+
+        conflicts = []
+        for name, entries in sorted(owners.items()):
+            if len(entries) < 2:
+                continue
+            values = [value for _owner, value in entries]
+            same = all(value is values[0] for value in values)
+            if same and all(shared_import(value) for value in values):
+                continue
+            conflicts.append((name, [owner for owner, _value in entries]))
+        self.assertEqual([], conflicts)
+
+    def test_shared_db_lock_with_track_library(self):
+        from dashboard import db as shared_db
+        self.assertIs(p0_core._DB_LOCK, track_library._DB_LOCK)
+        self.assertIs(p0_core._DB_LOCK, shared_db.DB_LOCK)
+        self.assertIs(p0_core._ClosingConnection, track_library._ClosingConnection)
+
+    def test_facade_has_no_legacy_colliding_helpers(self):
+        # The former collisions were split into unique names.
+        self.assertFalse(hasattr(p0_backend._scheduler, 'start_background'))
+        self.assertTrue(hasattr(p0_backend._scheduler, 'start_scheduler'))
+        self.assertFalse(hasattr(p0_backend._race_proposal, 'start_background'))
+        self.assertTrue(hasattr(p0_backend._race_proposal, 'start_proposal_watcher'))
+        self.assertFalse(hasattr(p0_backend._race_proposal, '_atomic_write_json'))
+        self.assertFalse(hasattr(p0_backend._race_proposal, '_audit'))
+        self.assertFalse(hasattr(p0_core, 'RACE_PRESET_FIELDS'))
 
     def test_shared_global_patch_updates_every_owner(self):
         modules = (p0_core, p0_calendar, p0_analytics, p0_modules)

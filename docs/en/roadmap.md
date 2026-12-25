@@ -18,7 +18,7 @@ The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. 
 - [x] **Backups, restore, cron, RBAC, audit.** Backups are verified, restore copies through a temporary directory, restart/backup schedules, roles `admin`/`operator`/`viewer`.
 - [x] **JSON bridge.** `state.json`, `events.ndjson`, command file. No log parsing and no external HTTP API.
 - [x] **Race director presets.** Save a rule set, apply it, apply and start.
-- [x] **`events.ndjson` rotation.** 8 MB, `.1`, only between races.
+- [x] **`events.ndjson` rotation.** 8 MB, generations named `events.ndjson.<epoch>-<seq>`; old generations are kept until the history and notification cursors have read them.
 
 ## P0 — remaining
 

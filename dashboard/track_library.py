@@ -29,6 +29,13 @@ import tempfile
 import threading
 import time
 
+try:
+    from . import db as _db
+    from . import fsutil as _fsutil
+except ImportError:
+    import db as _db
+    import fsutil as _fsutil
+
 log = logging.getLogger(__name__)
 
 TRACK_ALGO_VERSION = 'ke-route-v1'
@@ -83,7 +90,9 @@ _MAP_PATH_RE = re.compile(r'/levels/[A-Za-z0-9_.\-]+/info\.json')
 _HEX_RE = re.compile(r'^[0-9a-f]{8,64}$')
 _RACE_ID_RE = re.compile(r'^[A-Za-z0-9_.\-]{1,64}$')
 
-_DB_LOCK = threading.RLock()
+# Shared with p0_core through dashboard.db: both modules write the same
+# kunetska.db file, so they must serialise their transactions on one lock.
+_DB_LOCK = _db.DB_LOCK
 _LOG = log
 _SCHEMA_READY = {}
 _RATINGS_CACHE = {}
@@ -212,24 +221,13 @@ def init_track_tables(conn):
     conn.executescript(TRACK_SCHEMA_SQL)
 
 
-class _ClosingConnection(sqlite3.Connection):
-    """Release the file handle on ``with conn:`` (needed on Windows)."""
-
-    def __exit__(self, exc_type, exc_value, traceback):
-        try:
-            return super().__exit__(exc_type, exc_value, traceback)
-        finally:
-            self.close()
+_ClosingConnection = _db.ClosingConnection
 
 
 def _connect(db_path):
-    directory = os.path.dirname(os.path.abspath(db_path))
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=15, factory=_ClosingConnection)
-    conn.row_factory = sqlite3.Row
-    conn.execute('PRAGMA busy_timeout=15000')
-    return conn
+    # ``ensure_schema``/``init_track_tables`` enable WAL once; hot read paths
+    # do not repeat the journal_mode pragma on every connection.
+    return _db.connect(db_path, wal=False)
 
 
 def _db_file_signature(db_path):
@@ -276,25 +274,7 @@ def ensure_schema(db_path):
 
 
 def _atomic_write_text(path, text):
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    tmp = os.path.join(directory, '.tmp-%s-%s' % (os.path.basename(path),
-                                                  secrets.token_hex(6)))
-    try:
-        with open(tmp, 'w', encoding='utf-8', newline='') as handle:
-            handle.write(text)
-            handle.flush()
-            try:
-                os.fsync(handle.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, path)
-    finally:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError:
-            pass
+    _fsutil.atomic_write_text(path, text, newline='')
 
 
 def _clean_text(value, limit=80, allow_empty=True):

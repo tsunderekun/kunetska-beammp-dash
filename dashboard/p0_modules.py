@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 import threading
 import time
 
@@ -11,8 +10,10 @@ from flask import jsonify, request, session
 
 try:
     from . import p0_core as core
+    from . import fsutil as _fsutil
 except ImportError:
     import p0_core as core
+    import fsutil as _fsutil
 
 
 _MODULE_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
@@ -38,21 +39,8 @@ def _module_revision(raw):
 
 
 def _module_atomic_write(path, text):
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix='.modules-', suffix='.tmp', dir=directory)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            if os.path.exists(temporary):
-                os.remove(temporary)
-        except OSError:
-            pass
+    _fsutil.atomic_write_text(path, text, newline='',
+                              prefix='.modules-', suffix='.tmp')
 
 
 def _module_runtime_path(manifest_path):

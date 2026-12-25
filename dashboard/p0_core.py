@@ -7,16 +7,17 @@ monkeypatches back here.
 import json
 import os
 import sqlite3
-import threading
 import time
 
 from flask import jsonify, request
 from werkzeug.security import check_password_hash
 
 try:
+    from . import db as _db
     from . import track_library
     from . import race_configs
 except ImportError:
+    import db as _db
     import track_library
     import race_configs
 
@@ -37,29 +38,15 @@ def role_at_least(role, minimum):
     return role_rank(role) >= role_rank(minimum)
 
 
-RACE_PRESET_FIELDS = race_configs.RACE_PRESET_FIELDS
-
-_DB_LOCK = threading.RLock()
+# Shared with track_library (and any other dashboard module touching the same
+# kunetska.db file) through dashboard.db.
+_DB_LOCK = _db.DB_LOCK
 _RBAC_DB_PATH = None
-
-
-class _ClosingConnection(sqlite3.Connection):
-    """Make ``with connection`` release the file handle as well as commit."""
-    def __exit__(self, exc_type, exc_value, traceback):
-        try:
-            return super().__exit__(exc_type, exc_value, traceback)
-        finally:
-            self.close()
+_ClosingConnection = _db.ClosingConnection
 
 
 def _connect(db_path):
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=15, factory=_ClosingConnection)
-    conn.row_factory = sqlite3.Row
-    conn.execute('PRAGMA journal_mode=WAL')
-    conn.execute('PRAGMA foreign_keys=ON')
-    conn.execute('PRAGMA busy_timeout=15000')
-    return conn
+    return _db.connect(db_path)
 
 
 def _init_db(db_path):
@@ -299,6 +286,7 @@ def user_role(username):
 
 
 def _audit(conn, username, action, detail):
+    """Write one audit row on an already-open transaction."""
     conn.execute('INSERT INTO audit(ts,user,action,detail) VALUES(?,?,?,?)',
                  (int(time.time()), username, action,
                   json.dumps(detail, ensure_ascii=False, separators=(',', ':'))

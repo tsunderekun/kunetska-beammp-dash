@@ -64,7 +64,7 @@
 - Панель публикует `runtime/race_configs.json` со списком встроенных и пользовательских конфигов (`id`, `name`, `name_en`, `format`, `builtin`, `summary`, `summary_en`). HUD запрашивает список через `ke_proposal_configs_request()` (`ke_proposal_configs_req`), сервер отвечает `ke_proposal_configs` (записи через `~`, поля через `|`), HUD получает `KunetskaProposalConfigs`. В списке HUD всегда есть «Случайный заезд» (`random`).
 - HUD отправляет `ke_propose_race|config_id`; пустой payload, `auto` и `random` означают случайный встроенный конфиг. Неизвестный id или пустой список конфигов отклоняется сообщением в чат до rate limit.
 - Сервер рассылает `ke_race_proposal`: `show|автор|секунды|да|нет|format|config_id|name|name_en|summary|summary_en` или `hide`; клиент требует все 11 полей и известный формат, иначе скрывает окно.
-- После успешного голосования сервер не вызывает `startRace` сам: он пишет `runtime/race_request.json` (`id`, `config_id`, `config_name`, `format`, `proposer`, `yes`, `total`, `created`), ставит `state.race_proposal_pending` на 15 секунд и ждёт `runtime/race_request_result.json` (`id`, `status` `started|rejected`, `reason`, `created`). Watcher панели находит конфиг по `config_id`, применяет правила и пул (все доступные машины + фильтры характеристик) и ставит `START_RACE`. Пока pending активен, новые предложения, смена карты и дуэли заблокированы. При `rejected` сервер пишет причину в чат; применённые настройки остаются активными. Админ для предложения не нужен.
+- После успешного голосования сервер не вызывает `startRace` сам: он пишет `runtime/race_request.json` (`id`, `config_id`, `config_name`, `format`, `proposer`, `yes`, `total`, `created`), ставит `state.race_proposal_pending` на 15 секунд и ждёт `runtime/race_request_result.json` (`id`, `status` `started|rejected`, `reason`, `created`). Watcher панели находит конфиг по `config_id`, применяет правила и пул (все доступные машины + фильтры характеристик) и ставит `START_RACE`. Пока pending активен, новые предложения, смена карты и дуэли заблокированы. При `rejected` сервер пишет причину в чат; применённые настройки остаются активными. Админ для предложения не нужен. Запрос забирается панелью через `os.replace` в `runtime/race_request.json.processing`. Если панель упала/перезапустилась и оставила `.processing`, watcher при старте (и перед следующим запросом) дочитывает его, пишет в результат `{"status":"rejected","reason":"watcher_recovered"}` с исходными `id`/`created` (если они читаемы) и удаляет `.processing`, не перезаписывая его новым запросом; в аудит пишется `race.proposal.start` с `detail="watcher_recovered"`; в чате Lua показывает причину «панель перезапустилась во время обработки запроса» / «the dashboard restarted while handling the request».
 
 ## Cut
 
@@ -78,9 +78,44 @@ Payload как в `incident`: `race_id`, `pid`, `name`, `kind="cut"`, `detail`, 
 - Dashboard уже умеет сбрасывать offset по identity файла; менять формат событий нельзя.
 - Ротацию делать только между заездами или в безопасный момент, чтобы не потерять `race_end`.
 
+## `ke_prepare`: 26 полей
+
+Порядок и число полей — жёсткий wire-контракт: сервер собирает строку в `KE.racePreparePayload` (`main.lua`), клиент разбирает её по индексам в `onPrepare` (`kunetskaEvents.lua`). Дробные поля форматируются `%.2f` (координаты финиша/старта), `%.1f` (радиус финиша), `%.3f` (`dx`/`dy`); `seed`, `slot`, `ringLaps` — целые. Сервер шлёт полный payload для race, late join, recovery, roll и duel; `late join`/`recovery`/`roll` переиспользуют `racePreparePayload`, дуэль — `KE.duel.duelPreparePayload` (`slot` 0/1, `mode=race`, `cp=0`, `collision=off`, `powerup=off`, `repairMode=freeze5`, `autoDnfDelay=10`). Клиент отклоняет payload короче 26 полей.
+
+| № | Поле | Значения / источник | Клиент |
+|---|---|---|---|
+| 1 | `model` | `car.model` (per-pid) или `state.car_model` | модель машины |
+| 2 | `config` | `car.config` или `state.car_config` | конфиг машины |
+| 3 | `seed` | `car.seed` или `state.car_seed` (int) | seed окраски/маршрута |
+| 4 | `name` | `car.name` или `state.car_name` | имя машины |
+| 5 | `finish.x` | `state.finish.x` | координата финиша |
+| 6 | `finish.y` | `state.finish.y` | координата финиша |
+| 7 | `finish.z` | `state.finish.z` | координата финиша |
+| 8 | `finish.radius` | `state.finish.radius` | радиус финиша |
+| 9 | `repairFlag` | `"1"`/`"0"` из `state.allow_repair` | **legacy/резерв**: не читается клиентом; активный режим ремонта — поле 23. Не удалять и не переставлять |
+| 10 | `mode` | `state.mode` (`race`, `derby`, ...) | `race` / `derby` (дуэль тоже `race`) |
+| 11 | `hasStart` | `"1"`/`"0"` (есть `startInfo`) | наличие стартовой точки |
+| 12 | `start.x` | `startInfo.x` | координата старта |
+| 13 | `start.y` | `startInfo.y` | координата старта |
+| 14 | `start.z` | `startInfo.z` | координата старта |
+| 15 | `start.dx` | `startInfo.dx` | направление старта |
+| 16 | `start.dy` | `startInfo.dy` | направление старта |
+| 17 | `slot` | индекс слота решётки (int) | слот решётки |
+| 18 | `bomzhFilter` | `"1"`/`"0"` из `state.bomzh_filter` | фильтр конфигов |
+| 19 | `collisionMode` | `state.collision_mode` или `"off"` | режим коллизий |
+| 20 | `powerupMode` | `off`/`arcade`/`hardcore`/`mixed`/`mystery`/`abilities`; `drag` всегда `off`; при выключенном модуле `powerups` — `off` | режим сфер/способностей |
+| 21 | `dnfBroken` | `"1"`/`"0"` из `state.dnf_broken` | авто-DNF при поломке |
+| 22 | `checkpointsEnabled` | `"1"`/`"0"` из `state.checkpoints_enabled`; `drag`/`derby` принудительно `0`, `ring` принудительно `1` | чекпоинты |
+| 23 | `repairMode` | `allow`/`penalty`/`freeze5`/`checkpoint`/`disq`; неизвестное → по `state.allow_repair` (`allow`/`disq`); дуэль — `freeze5` | режим ремонта и текст prepare-сообщения |
+| 24 | `autoDnfDelay` | `0`/`5`/`10`/`15`/`off`; неизвестное → `10` | задержка авто-DNF |
+| 25 | `freeMechRepair` | `"1"`/`"0"` из `state.free_mech_repair` | бесплатный ремонт после поломки |
+| 26 | `ringLaps` | `state.race_ring_laps or state.ring_laps`, clamp 2..5, дефолт 3 (int) | круги `ring` |
+
+Golden-примеры строк и клиентский разбор зафиксированы в `scripts/tests/lua/protocol_contracts_harness.lua` (`ke_prepare_golden_*`, `client_parses_golden_*`, `client_ignores_prepare_field9_repair_flag`).
+
 ## Совместимость
 
-- `ke_prepare` состоит из 26 полей; сервер шлёт полный payload для race, late join, recovery, roll и duel, клиент отклоняет более короткий payload.
+- `ke_prepare` состоит из 26 полей (таблица выше); сервер шлёт полный payload для race, late join, recovery, roll и duel, клиент отклоняет более короткий payload.
 - `ke_race_proposal` (`show`) всегда 11 полей, `ke_send_drag` — 10 обязательных полей плюс необязательный 11-й `seq=N` (только если сервер прислал `seq=N` в запросе пикера); короткие устаревшие форматы не поддерживаются. Сервер принимает ответы пикеров без `seq` (старый клиент) и игнорирует ответ с несовпавшим `seq` без сброса pending.
 - Отклонённый финиш сервер сообщает игроку необязательным событием `ke_finish_rejected|reason` (`too_fast`, `checkpoints`, `cut`, `invalid`); клиент сбрасывает локальный финиш/заморозку/преждевременный результат, клиент без обработчика события его игнорирует.
 - Существующие `ke_prepare`, `ke_countdown`, `ke_stop`, `ke_standings` не переименовывать.
