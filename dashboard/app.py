@@ -537,11 +537,31 @@ def dashboard_guard():
 _CACHEABLE_PREVIEW_ENDPOINTS = frozenset({'api_mods_preview', 'api_maps_preview'})
 
 
+# Phase 1 CSP: blocks plugins/objects, foreign script/style/image/fetch
+# origins and framing. Inline scripts/styles stay allowed for now because the
+# dashboard templates and JS still use inline bootstrap and handlers; a nonce
+# pass can tighten script-src/style-src later without changing the rest.
+_DASHBOARD_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "media-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+
+
 @app.after_request
 def dashboard_security_headers(resp):
     resp.headers.setdefault('X-Frame-Options', 'DENY')
     resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
     resp.headers.setdefault('Referrer-Policy', 'same-origin')
+    resp.headers.setdefault('Content-Security-Policy', _DASHBOARD_CSP)
     if request.path.startswith('/api/') or request.path in ('/login', '/logout'):
         # Successful preview images keep their own immutable Cache-Control;
         # preview errors (404/500) must not be cached heuristically.
