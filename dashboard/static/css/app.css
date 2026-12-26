@@ -661,7 +661,7 @@
     .status-rail {
       display: grid;
       grid-template-columns: 1fr;
-      background: var(--card-bg);
+      background: var(--card-inner);
       border: 1px solid var(--card-border);
       margin-bottom: 18px;
     }
@@ -673,9 +673,18 @@
       align-items: center;
       gap: 10px 18px;
       padding: 18px 22px;
-      background: var(--card-inner);
+      background: transparent;
       min-width: 0;
     }
+
+    .status-rail > .p0-metrics {
+      margin: 0;
+      padding: 16px 22px 18px;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .status-rail > .p0-metrics:focus-visible { outline-offset: -2px; }
 
     .status-hero-state {
       display: flex;
@@ -2205,6 +2214,7 @@
       #pane-status { min-width: 0; }
       #pane-status > * { min-width: 0; }
       .status-hero { flex-direction: column; align-items: flex-start; padding: 18px; }
+      .status-rail > .p0-metrics { padding: 14px 16px 16px; }
       .status-hero-state { font-size: 28px; overflow-wrap: anywhere; }
       .status-hero-note { overflow-wrap: anywhere; flex-basis: auto; }
       .status-hero .status-power-actions { width: 100%; margin-left: 0; }

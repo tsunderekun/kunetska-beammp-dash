@@ -183,13 +183,12 @@
               <button class="btn btn-danger-ghost" id="status-stop-action" onclick="serverAction('stop', this)" disabled>Остановить</button>
             </div>
           </div>
+          <section class="p0-metrics" id="p0-metrics" tabindex="0" aria-labelledby="p0-metrics-title">
+            <div class="card-title"><span id="p0-metrics-title">Нагрузка</span></div>
+            <div id="p0-metrics-content"><div class="p0-note">Загрузка…</div></div>
+            <div class="p0-note is-error" id="p0-metrics-note" role="status" hidden></div>
+          </section>
         </div>
-
-        <section class="card p0-metrics" id="p0-metrics" tabindex="0" aria-labelledby="p0-metrics-title">
-          <div class="card-title"><span id="p0-metrics-title">Нагрузка</span></div>
-          <div id="p0-metrics-content"><div class="p0-note">Загрузка…</div></div>
-          <div class="p0-note is-error" id="p0-metrics-note" role="status" hidden></div>
-        </section>
         <div class="card p0-live-players" id="p0-live-players">
           <div class="card-title"><span>Игроки</span></div>
           <div id="p0-live-list" class="p0-users-list">Нет данных о игроках</div>

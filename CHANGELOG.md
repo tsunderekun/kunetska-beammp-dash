@@ -22,7 +22,7 @@ Detailed notes: [English](docs/en/releases/v1.8.6.md) · [Russian](docs/releases
 
 - Idle/finished time refresh in `state.json`; checkpoint matching and `ke_cp_realign` on self-overlapping tracks; `self_overlap` and `ring_overlap` route rejection; ring overlap helper compatible with BeamNG `vec3` userdata.
 - Unified calm race-config chips (neutral source badge, accent only for applied config) and single desktop scroll container in the content pane (second page scrollbar removed).
-- Status page cleared of visual duplicates: sr-only H1, no default sidebar logo or server address, redundant Players/Map/Race tower removed, compact single-row status rail; port removed from the rail, uptime label shown instead of “running”, and green status dots on Online, LIVE and the mobile ONLINE badge removed.
+- Status page cleared of visual duplicates: sr-only H1, no default sidebar logo or server address, redundant Players/Map/Race tower removed, compact single-row status rail; port removed from the rail, uptime label shown instead of “running”, green status dots on Online, LIVE and the mobile ONLINE badge removed, and the status header plus Load graphs merged into one block using the top strip colour.
 
 ## [v1.8.5] - 2026-12-25
 
