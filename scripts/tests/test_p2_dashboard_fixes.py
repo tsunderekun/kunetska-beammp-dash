@@ -39,8 +39,7 @@ class ReadyPhaseUiTests(unittest.TestCase):
         for marker in (
                 "ready: 'Проверка готовности'", "ready: 'Готовность'",
                 "ready: 'Подтвердите готовность в игре — отсчёт до старта'",
-                '.ev-phase[data-phase="ready"]',
-                '.tower-row--race[data-phase="ready"]'):
+                '.ev-phase[data-phase="ready"]'):
             self.assertIn(marker, self.html)
         self.assertIn("phase === 'ready' || phase === 'countdown'", self.script)
         self.assertIn("phase === 'ready' || phase === 'countdown'\n        || phase === 'racing' || phase === 'intermission'", self.script)
@@ -65,12 +64,6 @@ class ReadyPhaseUiTests(unittest.TestCase):
         self.assertNotIn('ev-manual-xyz', self.html)
 
     def test_ready_timer_uses_state_fields(self):
-        status_start = self.script.index('function updateStatusRace(race, serverNow)')
-        status_end = self.script.index('function applyFeatureAvailability', status_start)
-        status_body = self.script[status_start:status_end]
-        for marker in ("phase === 'ready'", 'st.ready_deadline', 'st.ready_total', 'st.ready_count'):
-            self.assertIn(marker, status_body)
-
         events_start = self.script.index('async function fetchEventsStatus()')
         events_end = self.script.index('setInterval(', events_start)
         events_body = self.script[events_start:events_end]

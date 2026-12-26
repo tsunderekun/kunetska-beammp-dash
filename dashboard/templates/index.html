@@ -27,18 +27,11 @@
     <!-- LEFT SIDEBAR -->
     <aside class="sidebar" id="mainSidebar">
       <div class="sidebar-brand">
-        <div class="brand-icon" aria-hidden="true">
-          {% if brand_logo_url %}
-          <img class="brand-logo-img" src="{{ brand_logo_url }}" alt="">
-          {% else %}
-          <svg class="icon icon-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8"></rect><rect x="2" y="14" width="20" height="8"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
-          {% endif %}
+        <div class="brand-icon" id="sidebar-brand-logo" aria-hidden="true"{% if not brand_logo_url %} hidden{% endif %}>
+          {% if brand_logo_url %}<img class="brand-logo-img" src="{{ brand_logo_url }}" alt="">{% endif %}
         </div>
         <div class="brand-info">
           <div id="header-server-name" class="brand-name">Kunetska BeamMP</div>
-          <div class="brand-sub">
-            <span id="sidebar-server-addr">localhost:30814</span>
-          </div>
         </div>
         <button class="sidebar-toggle-btn" id="sidebar-toggle-btn" title="Свернуть/развернуть панель" aria-label="Свернуть/развернуть панель" onclick="toggleSidebar()">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
@@ -178,7 +171,7 @@
 
       <!-- ================= TAB: STATUS (MAIN / DEFAULT) ================= -->
       <section id="pane-status" class="tab-pane active" role="tabpanel" aria-labelledby="nav-tab-status" aria-hidden="false">
-        <h1 class="page-title">Статус сервера</h1>
+        <h1 class="page-title sr-only">Статус сервера</h1>
         <div class="status-rail" id="status-rail" data-state="offline">
           <div class="status-hero">
             <h2 class="status-hero-state" id="status-state-text">Остановлен</h2>
@@ -190,24 +183,6 @@
             <div class="status-power-actions" data-admin-only>
               <button class="btn btn-primary status-primary-btn" id="status-primary-action" onclick="statusPrimaryAction(this)" disabled>Запустить сервер</button>
               <button class="btn btn-danger-ghost" id="status-stop-action" onclick="serverAction('stop', this)" disabled>Остановить</button>
-            </div>
-          </div>
-
-          <div class="status-tower">
-            <div class="tower-row">
-              <span class="tower-key">Игроки</span>
-              <span class="tower-val" id="overview-players">0 / 10</span>
-              <span class="tower-note" id="status-players-note">состав скрыт</span>
-            </div>
-            <div class="tower-row">
-              <span class="tower-key">Карта</span>
-              <span class="tower-val tower-val--text" id="overview-map">Загрузка…</span>
-              <span class="tower-note" id="overview-map-sub">/levels/…</span>
-            </div>
-            <div class="tower-row tower-row--race" id="status-race-row" data-phase="idle">
-              <span class="tower-key">Гонка</span>
-              <span class="tower-val" id="status-race-phase">Ожидание</span>
-              <span class="tower-note" id="status-race-timer">—</span>
             </div>
           </div>
         </div>

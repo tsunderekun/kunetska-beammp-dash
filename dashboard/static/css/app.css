@@ -163,6 +163,7 @@
       color: var(--accent);
       flex-shrink: 0;
     }
+    .sidebar-brand .brand-icon[hidden] { display: none; }
 
     .brand-info .brand-name {
       font-size: 15px;
@@ -661,7 +662,7 @@
     /* ===== Status: one status rail, then a flat action strip ===== */
     .status-rail {
       display: grid;
-      grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.4fr);
+      grid-template-columns: 1fr;
       background: var(--card-bg);
       border: 1px solid var(--card-border);
       margin-bottom: 18px;
@@ -669,10 +670,11 @@
 
     .status-hero {
       display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 22px 24px;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 18px;
+      padding: 18px 22px;
       background: var(--card-inner);
       min-width: 0;
     }
@@ -701,87 +703,26 @@
 
     .status-hero-note {
       display: flex;
+      flex: 1 1 220px;
       flex-wrap: wrap;
       align-items: baseline;
       gap: 3px 8px;
+      min-width: 0;
       font-family: var(--mono);
       font-size: 12px;
       color: var(--text-muted);
     }
     .status-hero-note .sep { color: var(--text-dim); }
 
+    .status-hero .status-power-actions {
+      margin-left: auto;
+      flex: 0 0 auto;
+    }
+
     .status-hero .btn {
-      margin-top: auto;
-      min-width: 190px;
+      margin-top: 0;
+      min-width: 150px;
     }
-
-    .status-tower {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      padding: 10px 0;
-      min-width: 0;
-    }
-
-    .tower-row {
-      display: grid;
-      grid-template-columns: 86px minmax(0, 1fr) auto;
-      align-items: baseline;
-      gap: 14px;
-      padding: 12px 24px;
-    }
-
-    .tower-key {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-muted);
-    }
-
-    .tower-val {
-      font-family: var(--mono);
-      font-size: 28px;
-      font-weight: 700;
-      line-height: 1.05;
-      letter-spacing: -0.6px;
-      font-variant-numeric: tabular-nums;
-      min-width: 0;
-    }
-
-    .tower-val--text {
-      font-family: var(--font);
-      font-size: 17px;
-      font-weight: 600;
-      letter-spacing: -0.2px;
-      color: var(--accent-text);
-      overflow-wrap: break-word;
-    }
-
-    .tower-note {
-      font-family: var(--mono);
-      font-size: 12px;
-      color: var(--text-dim);
-      text-align: right;
-      overflow-wrap: anywhere;
-    }
-
-    .tower-row--race .tower-val {
-      font-family: var(--font);
-      font-size: 18px;
-      font-weight: 600;
-      letter-spacing: -0.2px;
-    }
-    .tower-row--race .tower-note {
-      font-size: 18px;
-      font-weight: 700;
-      color: var(--accent-text);
-      font-variant-numeric: tabular-nums;
-    }
-    .tower-row--race[data-phase="ready"] .tower-val { color: var(--warning-text); }
-    .tower-row--race[data-phase="countdown"] .tower-val { color: var(--warning-text); }
-    .tower-row--race[data-phase="racing"] .tower-val { color: var(--success-text); }
-    .tower-row--race[data-phase="intermission"] .tower-val { color: var(--warning-text); }
-    .tower-row--race[data-phase="finished"] .tower-val { color: var(--accent-text); }
-    .tower-row--race[data-phase="idle"] .tower-note { color: var(--text-dim); }
 
     .panel-head {
       display: flex;
@@ -2274,17 +2215,12 @@
       .status-rail { grid-template-columns: 1fr; }
       #pane-status { min-width: 0; }
       #pane-status > * { min-width: 0; }
-      .status-hero { padding: 18px; }
+      .status-hero { flex-direction: column; align-items: flex-start; padding: 18px; }
       .status-hero-state { font-size: 28px; overflow-wrap: anywhere; }
-      .status-hero-note { overflow-wrap: anywhere; }
+      .status-hero-note { overflow-wrap: anywhere; flex-basis: auto; }
+      .status-hero .status-power-actions { width: 100%; margin-left: 0; }
       .status-hero .btn { width: 100%; margin-top: 6px; min-height: 44px; }
       .status-power-actions .btn { flex: 1 1 100%; }
-      .status-tower { padding: 6px 0; }
-      .tower-row {
-        grid-template-columns: 70px minmax(0, 1fr);
-        padding: 10px 18px;
-      }
-      .tower-note { grid-column: 2; text-align: left; }
       .status-log-panel { min-width: 0; }
       .status-log-panel .panel-head { align-items: flex-start; }
       .status-log-panel .log-tools { width: 100%; }
@@ -2488,8 +2424,6 @@
 
     @media (max-width: 640px) {
       .time-presets-grid { grid-template-columns: 1fr; }
-      .tower-val { font-size: 22px; }
-      .tower-note { font-size: 12px; }
       .logs-composer { flex-direction: column; align-items: stretch; }
       .logs-composer .btn { width: 100%; }
       .ev-phase { padding: 14px; gap: 12px; }
@@ -2698,12 +2632,8 @@
     .toast-warning { border-left: 4px solid var(--warning-text); }
 
     @media (max-width: 1200px) and (min-width: 901px) {
-      /* Two-column status rail gets too narrow on small laptops/tablets:
-         stack the hero above the tower so map names and paths have room. */
       .status-rail { grid-template-columns: 1fr; }
       .status-hero { padding: 18px 20px; }
-      .tower-row { grid-template-columns: 78px minmax(0, 1fr) auto; padding: 12px 20px; gap: 6px 12px; }
-      .tower-val--text { overflow-wrap: break-word; }
     }
 
     @media (max-width: 900px) {

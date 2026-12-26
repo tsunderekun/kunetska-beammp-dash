@@ -288,7 +288,12 @@ class BrandLogoApiTests(unittest.TestCase):
         before_index = admin.get('/')
         self.assertEqual(200, before_index.status_code)
         html = before_index.get_data(as_text=True)
-        self.assertIn('<div class="brand-icon" aria-hidden="true">', html)
+        sidebar = html[html.index('<div class="sidebar-brand">'):
+                       html.index('<div class="sidebar-actions')]
+        self.assertIn('<div class="brand-icon" id="sidebar-brand-logo" aria-hidden="true" hidden>', sidebar)
+        self.assertNotIn('brand-logo-img', sidebar)
+        self.assertNotIn('sidebar-server-addr', sidebar)
+        self.assertIn('id="p0-brand-logo-preview"', html)
         self.assertNotIn('<img class="brand-logo-img"', html)
         self.assertNotIn('id="brand-favicon"', html)
         before_login = anon.get('/login')
@@ -303,8 +308,9 @@ class BrandLogoApiTests(unittest.TestCase):
         after_index = admin.get('/').get_data(as_text=True)
         sidebar = after_index[after_index.index('<div class="sidebar-brand">'):
                                after_index.index('<div class="sidebar-actions')]
+        self.assertIn('<div class="brand-icon" id="sidebar-brand-logo" aria-hidden="true">', sidebar)
+        self.assertNotIn('hidden>', sidebar)
         self.assertIn('<img class="brand-logo-img" src="%s" alt="">' % url, sidebar)
-        self.assertNotIn('<svg class="icon icon-lg" viewBox="0 0 24 24">', sidebar)
         preview_start = after_index.index('id="p0-brand-logo-preview"')
         preview = after_index[preview_start:after_index.index('class="p0-logo-body"', preview_start)]
         self.assertIn('class="brand-logo-img"', preview)
@@ -486,10 +492,11 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                     page.wait_for_selector('#p0-interface-card', state='attached')
                     page.evaluate("switchNavTab('system')")
                     page.wait_for_selector('#p0-brand-logo-file')
-                    # Default: SVG, square geometry in graphite.
-                    self.assertEqual(1, page.locator('.sidebar-brand .brand-icon svg').count())
+                    # Without a custom logo the sidebar header shows only the server name; the stock SVG lives in the admin preview.
+                    self.assertFalse(page.locator('.sidebar-brand .brand-icon').is_visible())
+                    self.assertEqual(1, page.locator('#p0-brand-logo-preview svg').count())
                     radius = page.evaluate(
-                        "getComputedStyle(document.querySelector('.sidebar-brand .brand-icon')).borderTopLeftRadius")
+                        "getComputedStyle(document.querySelector('#p0-brand-logo-preview')).borderTopLeftRadius")
                     self.assertEqual('0px', radius)
                     self.assertTrue(page.locator('#p0-brand-logo-reset').is_disabled())
 
@@ -502,7 +509,8 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                     self.assertEqual('PNG, JPEG or WebP is required.',
                                      page.locator('#p0-brand-logo-status').inner_text().strip())
                     self.assertEqual([], [n for n in os.listdir(self.logo_dir) if not n.startswith('.tmp-')])
-                    self.assertEqual(1, page.locator('.sidebar-brand .brand-icon svg').count())
+                    self.assertEqual(1, page.locator('#p0-brand-logo-preview svg').count())
+                    self.assertFalse(page.locator('.sidebar-brand .brand-icon').is_visible())
 
                     page.set_input_files('#p0-brand-logo-file', png_path)
                     page.click('#p0-brand-logo-upload')
@@ -513,6 +521,7 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                         " return i && i.complete && i.naturalWidth > 0; }")
                     src = page.locator('.sidebar-brand .brand-icon img').get_attribute('src')
                     self.assertIn('/branding/logo?v=', src)
+                    self.assertTrue(page.locator('.sidebar-brand .brand-icon').is_visible())
                     self.assertFalse(page.locator('#p0-brand-logo-reset').is_disabled())
                     self.assertIn('1', page.locator('#p0-brand-logo-block').get_attribute('data-custom-logo'))
                     self.assertEqual(['brand_logo.png'], [
@@ -531,7 +540,7 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                     self.assertNotEqual('0px', radius)
                     login_ctx.close()
 
-                    # Rounded themes keep the brand tile round on desktop, collapsed and mobile.
+                    # Rounded themes keep the uploaded logo tile round on desktop, collapsed and mobile.
                     for theme in ('liquid-glass', 'material'):
                         ctx, pg = self._new_context(browser, base, theme=theme)
                         pg.goto(base + '/', wait_until='domcontentloaded')
@@ -543,7 +552,7 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                         preview = pg.evaluate(
                             "getComputedStyle(document.querySelector('#p0-brand-logo-preview')).borderTopLeftRadius")
                         self.assertNotEqual('0px', preview, theme)
-                        # Collapsed sidebar: 36px brand tile, still rounded, no overflow.
+                        # Collapsed sidebar: 36px logo tile, still rounded, no overflow.
                         pg.evaluate("document.getElementById('mainSidebar').classList.add('collapsed')")
                         pg.wait_for_timeout(150)
                         box = pg.evaluate(
@@ -558,7 +567,7 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                         self.assertLessEqual(box['overflow'], 2, theme)
                         ctx.close()
 
-                    # Mobile drawer at 390x844: logo visible and rounded.
+                    # Mobile drawer at 390x844: uploaded logo is visible next to the server name and rounded.
                     actx, apg = self._new_context(browser, base, theme='liquid-glass', width=390, height=844)
                     apg.goto(base + '/', wait_until='domcontentloaded')
                     apg.wait_for_selector('.sidebar-brand .brand-icon img')
@@ -576,12 +585,13 @@ class BrandLogoPlaywrightTests(unittest.TestCase):
                     self.assertLessEqual(info['overflow'], 2)
                     actx.close()
 
-                    # Reset returns the stock SVG in the sidebar, preview and login page.
+                    # Reset returns the stock SVG in the preview and login page; the sidebar logo disappears again.
                     page.evaluate("switchNavTab('system')")
                     page.wait_for_selector('#p0-brand-logo-reset:not([disabled])')
                     page.click('#p0-brand-logo-reset')
-                    page.wait_for_selector('.sidebar-brand .brand-icon svg')
                     page.wait_for_selector('#p0-brand-logo-preview svg')
+                    self.assertEqual(0, page.locator('#p0-brand-logo-preview img').count())
+                    self.assertFalse(page.locator('.sidebar-brand .brand-icon').is_visible())
                     self.assertEqual(0, page.locator('.sidebar-brand .brand-icon img').count())
                     self.assertTrue(page.locator('#p0-brand-logo-reset').is_disabled())
                     self.assertIn('0', page.locator('#p0-brand-logo-block').get_attribute('data-custom-logo'))

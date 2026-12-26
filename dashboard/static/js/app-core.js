@@ -534,44 +534,6 @@
       return serverAction(currentServerOnline ? 'restart' : 'start', btn);
     }
 
-    function updateStatusRace(race, serverNow) {
-      const row = document.getElementById('status-race-row');
-      const phaseEl = document.getElementById('status-race-phase');
-      const timerEl = document.getElementById('status-race-timer');
-      if (!row || !phaseEl || !timerEl) return;
-
-      const st = race || {};
-      const phase = st.phase || 'idle';
-      row.dataset.phase = phase;
-      phaseEl.textContent = EVENT_PHASE_LABELS[phase] || 'Ожидание';
-
-      if (phase === 'ready') {
-        const deadline = Number(st.ready_deadline) || 0;
-        if (deadline > 0) {
-          const nowSec = Number(serverNow) > 0 ? Number(serverNow) : Date.now() / 1000;
-          timerEl.textContent = formatRaceClock(Math.max(0, Math.ceil(deadline - nowSec)));
-          timerEl.title = 'До старта';
-        } else {
-          const total = Number(st.ready_total) || 0;
-          timerEl.textContent = total > 0
-            ? `${Number(st.ready_count) || 0}/${total}` : '—';
-          timerEl.title = 'Проверка готовности';
-        }
-      } else if (phase === 'countdown') {
-        timerEl.textContent = formatRaceClock(Math.ceil((Number(st.countdown) || 0) / 2));
-        timerEl.title = 'До старта';
-      } else if (phase === 'racing') {
-        timerEl.textContent = formatRaceClock(st.elapsed);
-        timerEl.title = 'Время заезда';
-      } else if (phase === 'finished') {
-        timerEl.textContent = st.elapsed ? formatRaceClock(st.elapsed) : '—';
-        timerEl.title = 'Заезд завершён';
-      } else {
-        timerEl.textContent = '—';
-        timerEl.title = '';
-      }
-    }
-
     function applyFeatureAvailability(features) {
       const availability = {
         events: !features || features.events !== false,
@@ -603,7 +565,6 @@
         currentServerOnline = !!d.online;
         currentServerPlayers = Number(d.players) || 0;
         currentServerStale = false;
-        document.getElementById('status-players-note').textContent = d.online ? 'онлайн · состав скрыт' : 'сервер остановлен';
         currentServerPhase = (d.race && d.race.phase) || 'idle';
         if (typeof renderTelemetryAvailability === 'function') renderTelemetryAvailability();
 
@@ -622,9 +583,8 @@
         // Power controls: only actions that make sense for the real state.
         setPowerControlsState(currentServerOnline);
 
-        // Server name & players
+        // Server name
         document.getElementById('header-server-name').innerText = d.server_name;
-        document.getElementById('overview-players').innerText = `${d.players} / ${d.max_players}`;
 
         const addrEl = document.getElementById('status-hero-addr');
         if (addrEl) addrEl.innerText = `порт ${d.port}`;
@@ -633,11 +593,6 @@
           const up = String(d.uptime || '0m').replace('h', ' ч').replace('m', ' мин');
           upEl.innerText = d.online ? (window.ki18n ? window.ki18n.t('работает {value}') : 'работает {value}').replace('{value}', window.ki18n && document.documentElement.lang !== 'ru' ? String(d.uptime || '0m').replace('h', ' h ').replace('m', ' min') : up) : 'сервер не запущен';
         }
-
-        // Map
-        const mapName = formatMapName(d.map);
-        document.getElementById('overview-map').innerText = mapName;
-        document.getElementById('overview-map-sub').innerText = d.map;
 
         // Time of day is owned by the sidebar badge and the Time screen.
         // A missing/stale time value from the mod is shown as unknown, not 12:00.
@@ -689,8 +644,6 @@
             if (preview) preview.innerText = `${panelT('Выбрано:')} ${d.time}`;
           }
         }
-
-        updateStatusRace(d.race, d.updated_at_ts);
 
         // Nav badges come from the global status poll, so they stay current
         // even when the Events tab is not open.
@@ -746,8 +699,6 @@
         const upEl = document.getElementById('status-hero-uptime');
         if (upEl) upEl.innerText = 'данные устарели';
         setPowerControlsState(currentServerOnline);
-        document.getElementById('status-players-note').textContent = 'данные устарели';
-        ['overview-players', 'overview-map', 'overview-map-sub', 'status-race-phase', 'status-race-timer'].forEach(id => { document.getElementById(id).textContent = '—'; });
       } finally {
         statusInFlight = false;
       }

@@ -114,9 +114,6 @@
       }
     }, 2500);
 
-    // Dynamic server address
-    (function() { const el = document.getElementById('sidebar-server-addr'); if (el && window.location.hostname) el.textContent = window.location.hostname + ':30814'; })();
-
     document.addEventListener('ki18n:change', () => {
       const feed = document.getElementById('chatFeed');
       if (feed) delete feed.dataset.renderSig;
@@ -183,8 +180,13 @@
     }
     function applyBrandLogo(url) {
       currentBrandLogoUrl = url || '';
-      setBrandIconContent(document.querySelector('.sidebar-brand .brand-icon'), currentBrandLogoUrl);
       setBrandIconContent(document.getElementById('p0-brand-logo-preview'), currentBrandLogoUrl);
+      const sidebarIcon = document.getElementById('sidebar-brand-logo');
+      if (sidebarIcon) {
+        sidebarIcon.hidden = !currentBrandLogoUrl;
+        if (currentBrandLogoUrl) setBrandIconContent(sidebarIcon, currentBrandLogoUrl);
+        else sidebarIcon.textContent = '';
+      }
       setBrandFavicon(currentBrandLogoUrl);
       const resetBtn = document.getElementById('p0-brand-logo-reset');
       if (resetBtn) resetBtn.disabled = !currentBrandLogoUrl;
@@ -276,8 +278,7 @@
     }
     (function initBrandLogoControls() {
       const previewImg = document.querySelector('#p0-brand-logo-preview img');
-      const sidebarImg = document.querySelector('.sidebar-brand .brand-icon img');
-      currentBrandLogoUrl = (previewImg && previewImg.getAttribute('src')) || (sidebarImg && sidebarImg.getAttribute('src')) || '';
+      currentBrandLogoUrl = (previewImg && previewImg.getAttribute('src')) || '';
       const uploadBtn = document.getElementById('p0-brand-logo-upload');
       const resetBtn = document.getElementById('p0-brand-logo-reset');
       const fileInput = document.getElementById('p0-brand-logo-file');
