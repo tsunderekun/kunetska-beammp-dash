@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & KunetskaEvents
 
-[![Version](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
+[![Version](https://img.shields.io/badge/version-v1.8.6-3B82F6)](docs/en/releases/v1.8.6.md)
 [![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
 [![License](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
@@ -44,7 +44,7 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 - [Races, derby and spheres](docs/en/events.md) · [Client mod and HUD](docs/en/client-mod.md) · [In-game commands](docs/en/commands.md)
 - [Notifications](docs/en/notifications.md) · [Roadmap](docs/en/roadmap.md) · [UI audit](docs/en/ui-audit.md) · [Game smoke test](docs/en/game-smoke.md)
 - [Architecture](docs/architecture/modules.md) (Russian) · [Contracts](docs/README.md#architecture-and-contracts) (Russian)
-- [Release notes v1.8.5](docs/en/releases/v1.8.5.md) · [Changelog](CHANGELOG.md)
+- [Release notes v1.8.6](docs/en/releases/v1.8.6.md) · [Changelog](CHANGELOG.md)
 
 English documentation is canonical; the Russian docs in `docs/` are the original source. Architecture notes and protocol contracts are Russian-only. The non-English READMEs are community translations.
 

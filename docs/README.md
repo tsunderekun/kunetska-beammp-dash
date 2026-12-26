@@ -46,6 +46,7 @@ Diagrams for these notes live in [`diagrams/`](diagrams/): runtime files and own
 
 ## Releases
 
+- [v1.8.6, English](en/releases/v1.8.6.md) · [v1.8.6, Russian](releases/v1.8.6.md)
 - [v1.8.5, English](en/releases/v1.8.5.md) · [v1.8.5, Russian](releases/v1.8.5.md)
 - [v1.8.4, English](en/releases/v1.8.4.md) · [v1.8.4, Russian](releases/v1.8.4.md)
 - [v1.8.3, English](en/releases/v1.8.3.md) · [v1.8.3, Russian](releases/v1.8.3.md)

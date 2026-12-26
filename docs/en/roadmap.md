@@ -2,9 +2,9 @@
 
 # Roadmap
 
-Updated: 2026-12-25.
+Updated: 2026-12-26.
 
-Release `v1.8.5`: P0, P1 and P2 are closed. P3 is closed. What went into the release (vote stabilization, command queue and journal reliability, dashboard security, refreshed UI and docs; the live server receives the `vote` mode with it for the first time) is in [releases/v1.8.5.md](releases/v1.8.5.md) (previous — [releases/v1.8.4.md](releases/v1.8.4.md)).
+Release `v1.8.6`: P0, P1 and P2 are closed. P3 is closed. What went into the release (mod power estimation and `ke_car_stats`, Liquid Glass/Material themes, panel accessibility and motion, P2 panel, Linux installer, documentation cleanup) is in [releases/v1.8.6.md](releases/v1.8.6.md) (previous — [releases/v1.8.5.md](releases/v1.8.5.md)).
 
 The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. Other BeamMP mods are not the foundation. Everything external is optional and comes last.
 

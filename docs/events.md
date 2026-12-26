@@ -306,4 +306,4 @@ BeamNG позволяет тянуть машину за узлы через `Ct
 - [Команды в игре](commands.md)
 - [Веб-панель](dashboard.md)
 - [Контракты форматов](contracts/race-formats.md)
-- [Релиз v1.8.5](releases/v1.8.5.md)
+- [Релиз v1.8.6](releases/v1.8.6.md)

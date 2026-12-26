@@ -2,6 +2,23 @@
 
 All notable changes to Kunetska BeamMP Dashboard & KunetskaEvents are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the repository tags. Detailed notes for recent releases are in `docs/releases/` and `docs/en/releases/`.
 
+## [v1.8.6] - 2026-12-26
+
+Detailed notes: [English](docs/en/releases/v1.8.6.md) · [Russian](docs/releases/v1.8.6.md).
+
+### Added
+
+- Estimated mod vehicle stats from `.pc` and jbeam torque curves (`power_source='jbeam_config'`), Gazelle classified as `pickup_van`; power filters work for M0 Platform and Gazelle Next NN.
+- Optional `ke_car_stats` event for HUD race-intro power/class for mods without `Power` in `info_*.json`.
+- Default dashboard theme BeamNG Classic; polished Liquid Glass and Material You 3 themes; theme picker with `optgroup` and swatch.
+- Panel accessibility/motion wave 1 and P2: skip-link, unified `page-title`/H1, DOM visual order without CSS `order`, compact sidebar with scroll fade, calm live regions/inline errors, animated modals/chat with immediate focus return, sr-only table labels, System sub-tabs, compact Races with collapsible rules/pool, notification groups/chips, chat announcement labels, palette moved to `tokens.css`.
+- Linux-only BeamMP Server asset selection by `/etc/os-release` and architecture in `install_beammp_server.sh` and Dockerfile; Windows is planned only.
+- Open-source docs cleanup: README rewrite, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, issue/PR templates, release notes v1.4+ kept, private data removed.
+
+### Fixed
+
+- Idle/finished time refresh in `state.json`; checkpoint matching and `ke_cp_realign` on self-overlapping tracks; `self_overlap` and `ring_overlap` route rejection; ring overlap helper compatible with BeamNG `vec3` userdata; per-lap sphere refresh in ring races; fresh rally library fallback selecting a new car.
+
 ## [v1.8.5] - 2026-12-25
 
 Detailed notes: [English](docs/en/releases/v1.8.5.md) · [Russian](docs/releases/v1.8.5.md).
@@ -10,7 +27,6 @@ Detailed notes: [English](docs/en/releases/v1.8.5.md) · [Russian](docs/releases
 
 - Car vote mode (`car_pick_mode=vote`) stabilization: monotonic vote deadline, acknowledged "Your vote", reused cards for the same `seq`, clear picker/vote overlay separation.
 - Power class and two-row stats on picker and vote cards; readable cards outside the active turn.
-- Optional `ke_car_stats` event for HUD race-intro power and class, including mods with estimated `jbeam_config` stats.
 - Diagram set `docs/diagrams/` (runtime files, race lifecycle, car vote) and RU/EN documentation sync tests.
 
 ### Changed
@@ -18,11 +34,11 @@ Detailed notes: [English](docs/en/releases/v1.8.5.md) · [Russian](docs/releases
 - Frozen `car_pick_mode` per race; late join and retry behavior aligned across `random`, `player` and `vote`.
 - Hardened built-in BeamMP event guards, `cmd.txt.append` queue, `events.ndjson.<epoch>-<seq>` rotation, `events_state` freshness checks, shared event journal reader.
 - Dashboard security: phase 1 CSP, CSRF checks on `Origin`/`Sec-Fetch-Site`, right-most `X-Forwarded-For` hop, bounded login-failure table, SSRF validation for notification URLs, private runtime fallback.
-- UI refresh: sentence case headings, primary only on the applied config, single `<h1>` per tab, compact action buttons, refreshed screenshots, default dashboard theme BeamNG Classic.
+- UI refresh: sentence case headings, primary only on the applied config, compact action buttons, refreshed screenshots.
 
 ### Fixed
 
-- Idle/finished clock refresh in `state.json`; checkpoint matching and `ke_cp_realign` on self-overlapping tracks; `self_overlap` rejection for out-and-back routes; `ring_overlap` validation for narrow ring loops; per-lap sphere refresh in ring races; fresh rally library fallback selecting a new car; mod power estimation (`power_source=jbeam_config`); HUD race-intro power for mods without `Power`.
+- Vote/picker UI reliability and server event guards; post-release hotfixes are listed in v1.8.6.
 
 ## [v1.8.4] - 2026-12-25
 

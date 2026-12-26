@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & KunetskaEvents
 
-[![Версия](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/releases/v1.8.5.md)
+[![Версия](https://img.shields.io/badge/version-v1.8.6-3B82F6)](docs/releases/v1.8.6.md)
 [![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
 [![Лицензия](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
@@ -44,7 +44,7 @@ sudo systemctl restart beammp
 - [Заезды, дерби и сферы](docs/events.md) · [Клиентский мод и HUD](docs/client-mod.md) · [Команды в игре](docs/commands.md)
 - [Уведомления](docs/notifications.md) · [Планы](docs/roadmap.md) · [UI-аудит](docs/ui-audit.md) · [Игровой smoke-прогон](docs/game-smoke.md)
 - [Архитектура](docs/architecture/modules.md) · [Контракты](docs/README.md#architecture-and-contracts)
-- [Заметки релиза v1.8.5](docs/releases/v1.8.5.md) · [История изменений](CHANGELOG.md)
+- [Заметки релиза v1.8.6](docs/releases/v1.8.6.md) · [История изменений](CHANGELOG.md)
 
 Английская документация — канон, русские файлы в `docs/` — исходный текст. Архитектура и контракты существуют только на русском. Остальные README — переводы сообщества.
 

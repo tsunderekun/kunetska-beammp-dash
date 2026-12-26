@@ -2,7 +2,7 @@
 
 # Kunetska BeamMP Dashboard & KunetskaEvents
 
-[![Version](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
+[![Version](https://img.shields.io/badge/version-v1.8.6-3B82F6)](docs/en/releases/v1.8.6.md)
 [![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
 [![Licence](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
@@ -38,7 +38,7 @@ Après l'installation, le panneau s'ouvre sur `http://<server-ip>:8080`. Les com
 - [Installation](docs/en/installation.md) · [Docker](docs/en/docker.md) · [Tableau de bord web](docs/en/dashboard.md)
 - [Courses, derby et sphères](docs/en/events.md) · [Mod client et HUD](docs/en/client-mod.md) · [Commandes en jeu](docs/en/commands.md)
 - [Notifications](docs/en/notifications.md) · [Roadmap](docs/en/roadmap.md) · [Audit UI](docs/en/ui-audit.md) · [Smoke test en jeu](docs/en/game-smoke.md)
-- [Notes de version v1.8.5](docs/en/releases/v1.8.5.md) · [Changelog](CHANGELOG.md)
+- [Notes de version v1.8.6](docs/en/releases/v1.8.6.md) · [Changelog](CHANGELOG.md)
 
 La documentation anglaise fait référence ; l'architecture et les contrats sont uniquement en russe. Ceci est une traduction communautaire abrégée.
 

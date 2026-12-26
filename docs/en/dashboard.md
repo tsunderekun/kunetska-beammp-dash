@@ -197,5 +197,5 @@ The Python side is split into domain modules around the thin `dashboard/app.py` 
 - [Installation and authorization](installation.md)
 - [Races, derby and spheres](events.md)
 - [UI audit](ui-audit.md)
-- [Release v1.8.5](../releases/v1.8.5.md) (Russian)
+- [Release v1.8.6](../releases/v1.8.6.md) (Russian)
 - [Roadmap](roadmap.md)

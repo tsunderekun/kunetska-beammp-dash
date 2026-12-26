@@ -306,4 +306,4 @@ The vote runs 30 seconds and passes only with 100% agreement of all online playe
 - [In-game commands](commands.md)
 - [Web dashboard](dashboard.md)
 - [Format contracts](../contracts/race-formats.md) (Russian)
-- [Release v1.8.5](../releases/v1.8.5.md) (Russian)
+- [Release v1.8.6](../releases/v1.8.6.md) (Russian)
