@@ -369,13 +369,45 @@ report("ring_rejects_dead_end_out_and_back", M._buildRingRoute(vec(250, 0, 0)) =
 do
 -- Narrow folded loop: opposite straights 25 m apart are normal on a race
 -- park (infield loops, pit lanes) and must not be rejected as parallel
--- branches. Old 60 m branch rule refused such loops.
+-- branches. Old 60 m branch rule refused such loops. The real overlap check
+-- must accept 25 m as well (ring threshold is 18 m).
 reset()
 buildLoopMap(325, 25, 25)
 local rNarrow, lNarrow = M._buildRingRoute(vec(150, 0, 0))
+M._routeSelfOverlapIssue = _G.__realRouteSelfOverlapIssue
+reset()
+buildLoopMap(325, 25, 25)
+local rNarrowReal, lNarrowReal = M._buildRingRoute(vec(150, 0, 0))
 report("ring_accepts_parallel_track_branches",
-  rNarrow ~= nil and lNarrow ~= nil and lNarrow >= 600 and lNarrow <= 2000,
-  string.format("len=%s", tostring(lNarrow)))
+  rNarrow ~= nil and lNarrow ~= nil and lNarrow >= 600 and lNarrow <= 2000
+    and rNarrowReal ~= nil and lNarrowReal ~= nil and lNarrowReal >= 600 and lNarrowReal <= 2000,
+  string.format("stub=%s real=%s", tostring(lNarrow), tostring(lNarrowReal)))
+
+-- Same layout 10 m apart is an out-and-back along one road: the matcher would
+-- snap to the return leg and the server would charge route-jump cuts.
+reset()
+buildLoopMap(325, 10, 25)
+local rOutBack = M._buildRingRoute(vec(150, 0, 0))
+-- A library ring track with that geometry must also fail validation.
+_G.getMissionFilename = function() return "levels/river_highway/info.json" end
+local badTrack = {
+  algo = "ke-route-v1", format = "ring",
+  map_path = "/levels/river_highway/info.json",
+  finish = { x = 150, y = 0, z = 0 },
+  start = { x = 150, y = 0, z = 0 }, length = 670, total_length = 670,
+  route = {},
+}
+for x = 0, 325, 25 do badTrack.route[#badTrack.route + 1] = { x = x, y = 0, z = 0 } end
+for x = 325, 0, -25 do badTrack.route[#badTrack.route + 1] = { x = x, y = 10, z = 0 } end
+local badTrackOk = M._trackValidateForPrepare(
+  badTrack, "ring", 150, 0, 0, 150, 0, 0, true, 15)
+local badReason = M._trackValidateReason
+_G.getMissionFilename = nil
+M._routeSelfOverlapIssue = function() return nil end
+report("ring_rejects_out_and_back_parallel_branches",
+  rOutBack == nil and badTrackOk == false and badReason == "ring_overlap",
+  string.format("build=%s valid=%s reason=%s", tostring(rOutBack),
+    tostring(badTrackOk), tostring(badReason)))
 end
 
 do

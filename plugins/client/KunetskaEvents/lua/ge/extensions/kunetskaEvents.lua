@@ -3801,6 +3801,7 @@ M._buildRingRoute = function(finishPos, skipRefine)
             local p = entry.pts[i]
             route[i] = { pos = vec3(p.x, p.y, p.z), dist = total }
         end
+        if M._ringOverlapIssue and M._ringOverlapIssue(route) then return nil end
         local fp = entry.finishPos or entry.pts[1]
         route.finishPos = route[1] and route[1].pos or vec3(fp.x, fp.y, fp.z)
         route.shifted = entry.shifted
@@ -3837,18 +3838,25 @@ M._buildRingRoute = function(finishPos, skipRefine)
             local denseLen = M._ringLength(dense)
             local denseOk = M._ringGeometryValid(dense)
             -- Refinement is cosmetic: keep the raw graph loop when the denser
-            -- client-side route would leave the 600..2000 m bounds.
-            if denseOk and denseLen >= 600 and denseLen <= 2000 then
+            -- client-side route would leave the 600..2000 m bounds or turn
+            -- into an out-and-back parallel branch.
+            if denseOk and denseLen >= 600 and denseLen <= 2000
+                and not (M._ringOverlapIssue and M._ringOverlapIssue(dense)) then
                 finalPts = dense
             end
         end
         local total = 0
         for i = 2, #finalPts do total = total + finalPts[i]:distance(finalPts[i - 1]) end
         if total < 600 or total > 2000 then return nil end
+        if M._ringOverlapIssue and M._ringOverlapIssue(finalPts) then return nil end
         return finalPts, total
     end
     local cached = cacheGet(wantKey)
-    if cached then return copyEntry(cached) end
+    if cached then
+        local cRoute, cLen = copyEntry(cached)
+        if cRoute then return cRoute, cLen end
+        rcache.entries[wantKey] = nil
+    end
     local baseEntry = (not skipRefine) and cacheGet(baseKey) or nil
     if baseEntry then
         local finalPts, total = refineFinal(baseEntry.pts)
@@ -3985,6 +3993,7 @@ M._buildRingRoute = function(finishPos, skipRefine)
         if len < 600 or len > 2000 then return end
         local ok = M._ringGeometryValid(cleaned)
         if not ok then return end
+        if M._ringOverlapIssue and M._ringOverlapIssue(cleaned) then return end
         local angle, straight, hairpin = M._ringStartMetrics(cleaned)
         local outside = (len < 800 and (800 - len) or 0) + (len > 1500 and (len - 1500) or 0)
         local score = math.abs(len - 1000) + 4 * outside
@@ -4039,7 +4048,8 @@ M._buildRingRoute = function(finishPos, skipRefine)
             local cut = M._ringCutClosed(best.pts, off)
             if cut and #cut >= 4 then
                 local len = M._ringLength(cut)
-                if len >= 600 and len <= 2000 and M._ringGeometryValid(cut) then
+                if len >= 600 and len <= 2000 and M._ringGeometryValid(cut)
+                    and not (M._ringOverlapIssue and M._ringOverlapIssue(cut)) then
                     local angle, straight, hairpin = M._ringStartMetrics(cut)
                     if angle <= 20 and straight >= 60 and not hairpin then
                         if not shiftedBest or math.abs(off) < math.abs(shiftedBest.off) then
@@ -4315,10 +4325,11 @@ end
 -- checkpoint radius, opposite directions, at the same height. On such routes
 -- the matcher can stick to the parallel leg and the checkpoints of one leg sit
 -- inside the trigger radius of the other.
-M._routeSelfOverlapIssue = function(route, routeLen)
+M._routeSelfOverlapIssue = function(route, routeLen, gapLimit)
     if not route or #route < 16 then return nil end
     local total = tonumber(routeLen) or tonumber(route[#route] and route[#route].dist) or 0
     if total < 250 then return nil end
+    local maxGap = tonumber(gapLimit) or 36
     local stride = math.max(1, math.ceil(#route / 500))
     local samples = {}
     for i = 1, #route, stride do
@@ -4347,7 +4358,7 @@ M._routeSelfOverlapIssue = function(route, routeLen)
             if sep > 250 then
                 local dx, dy = A.x - B.x, A.y - B.y
                 local h2 = dx * dx + dy * dy
-                if h2 <= 36 * 36 and math.abs(A.z - B.z) <= 7
+                if h2 <= maxGap * maxGap and math.abs(A.z - B.z) <= 7
                     and A.nx * B.nx + A.ny * B.ny < -0.5 then
                     hits = hits + 1
                     if hits >= 3 then
@@ -4358,6 +4369,42 @@ M._routeSelfOverlapIssue = function(route, routeLen)
         end
     end
     return nil
+end
+
+-- Ring loops must not double back along a single road (parallel carriageways
+-- or a U-turn loop 7-12 m apart): the matcher snaps onto the opposite leg and
+-- the server sees route jumps as cuts. 18 m is below the 25 m parallel
+-- branches of normal race-park loops, so those stay eligible.
+M._ringOverlapIssue = function(points)
+    if not points or #points < 16 then return nil end
+    local route, total = {}, 0
+    local prev = nil
+    for i = 1, #points do
+        local item = points[i]
+        local p = item and (item.pos or item) or nil
+        if p and p.x and p.y and p.z then
+            if prev then
+                local dx, dy, dz = p.x - prev.x, p.y - prev.y, p.z - prev.z
+                total = total + math.sqrt(dx * dx + dy * dy + dz * dz)
+            end
+            route[#route + 1] = { pos = p, dist = total }
+            prev = p
+        end
+    end
+    if #route < 16 then return nil end
+    local first, last = route[1], route[#route]
+    if first and last then
+        local dx = first.pos.x - last.pos.x
+        local dy = first.pos.y - last.pos.y
+        local dz = first.pos.z - last.pos.z
+        local closeDist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if closeDist > 0.5 then
+            total = total + closeDist
+            route[#route + 1] = { pos = first.pos, dist = total }
+        end
+    end
+    if not M._routeSelfOverlapIssue then return nil end
+    return M._routeSelfOverlapIssue(route, total, 18)
 end
 
 -- Shared rally stage check: hard length 1.2-6 km, detour factor <=3, a
@@ -7983,6 +8030,9 @@ M._trackValidateForPrepare = function(track, fmtKey, fx, fy, fz, sx, sy, sz, has
         local total = tonumber(track.total_length) or tonumber(track.length) or 0
         if total < 600 - 0.01 or total > 2000 + 0.01 then return fail("ring_length") end
         if #(track.route or {}) < 4 then return fail("ring_route") end
+        if M._ringOverlapIssue and M._ringOverlapIssue(track.route) then
+            return fail("ring_overlap")
+        end
     elseif track.format == "drag" then
         local hx, hy = track.finish.x - track.start.x, track.finish.y - track.start.y
         local hdist = math.sqrt(hx * hx + hy * hy)
