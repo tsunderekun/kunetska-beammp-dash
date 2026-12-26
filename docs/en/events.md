@@ -119,7 +119,7 @@ By default (`car_pick_mode=random`) the server picks one random car for everyone
 
 The pool consists of mod cars in `Resources/Client/*.zip` and 42 stock vehicles, including trucks and buses. The "stock / beaten only" checkbox removes drag, race and powerful tunes.
 
-If an active zip mod adds configs to a stock model (`vehicles/<model>/*.pc`), they join that car's pool entry instead of becoming a duplicate mod. Power, transmission and the other specs (weight, drivetrain, top speed, 0–100, torque, induction) plus the config preview filename come from the mod's `info_<config>.json` and zip files; for stock cars the same data lives in `dashboard/vanilla_stats.json` (generator `scripts/generate_vanilla_stats.py`). Without data the usual filter rules apply and the picker card shows only what is known.
+If an active zip mod adds configs to a stock model (`vehicles/<model>/*.pc`), they join that car's pool entry instead of becoming a duplicate mod. Power, transmission and the other specs (weight, drivetrain, top speed, 0–100, torque, induction) plus the config preview filename come from the mod's `info_<config>.json` and zip files; for stock cars the same data lives in `dashboard/vanilla_stats.json` (generator `scripts/generate_vanilla_stats.py`). If a mod's `info_<config>.json` has no `Power` (or there are no info files at all), power is estimated from the engine torque curve in `jbeam` (the `.pc` points to the engine part; an ECU with an explicit power rating wins when it is higher), and missing transmission, drivetrain, torque and induction type are filled from `.pc`/`jbeam`. Such power is marked `power_source=jbeam_config` and shown as an estimate in the UI; exact `info_<config>.json` data always takes precedence. Mod class comes from `info.json` and the model/display name (for example `GAZelle` maps to pickups and vans). Without data the usual filter rules apply and the picker card shows only what is known.
 
 ### Winter tyres
 
@@ -141,7 +141,7 @@ Dashboard filters:
 - power: minimum and maximum from the set 100, 200, 300, 500, 700, 900 hp;
 - transmission: automatic, manual, CVT, DCT, sequential, other.
 
-Data comes from `info_<config>.json`. If a car has no power data, the maximum filter keeps it and the minimum filter excludes it. Configs without transmission data are not filtered.
+Data comes from `info_<config>.json`, and for mods without `Power` from the `jbeam` torque-curve estimate (see "Car pool"). If a car has no power data, the maximum filter keeps it and the minimum filter excludes it. Configs without transmission data are not filtered.
 
 ## The race
 

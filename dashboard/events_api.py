@@ -177,7 +177,8 @@ def classify_mod_vehicle(model, vehicle_type='', name=''):
             'semi', 'truck', 'lorry', 'tanker', 'dump', 'tipper', 'cargo',
             'flatbed', 'percheron')):
         return 'truck'
-    if any(word in text for word in ('pickup', 'van', 'minivan')):
+    if any(word in text for word in ('pickup', 'van', 'minivan', 'gazelle',
+                                     'газель')):
         return 'pickup_van'
     if any(word in text for word in (
             'offroad', 'off-road', 'suv', '4x4', 'crawler', 'rock', 'atv',
@@ -447,6 +448,395 @@ def _config_stats_from_info(info):
     if lowered.get('induction type'):
         raw['induction'] = lowered.get('induction type')
     return _normalize_stats_entry(raw)
+
+
+# --- Mod stats derived from .pc configs + jbeam engine curves -------------
+# Many mods ship .pc configs and jbeam engine parts without Power in
+# info_<config>.json, or without info files at all.  Peak power can still be
+# estimated from the engine torque curve: P(kW) = M(Nm) * n(rpm) * 2*pi / 60000.
+# Such values are marked with power_source='jbeam_config' and shown as an
+# estimate in the UI, never as exact info-file data.  An explicit power rating
+# in an ECU name/key (e.g. "TCe 90 ECU", "dCi 95 ECU") wins when it is higher.
+_JB_POWER_SOURCE = 'jbeam_config'
+_JB_ECU_NAME_RE = re.compile(
+    r'\b(?:tce|dci|tsi|tdi|cdi|gdi|blue(?:tec)?)\s+(?:blue\s+)?(\d{2,4})\b',
+    re.IGNORECASE)
+_JB_ECU_KEY_SUFFIX_RE = re.compile(r'_(\d{2,4})$')
+_JB_ECU_SKIP_WORDS = ('stock', 'stage', 'rally', 'speed', 'limiter',
+                      'electric', 'adjustable')
+_JB_NUM_PAIR_RE = re.compile(
+    r'\[\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*\]')
+_JB_DERIVED_CACHE = {}
+_JB_DERIVED_CACHE_LOCK = threading.Lock()
+_JB_DERIVED_CACHE_MAX = 8
+
+
+def _jbeam_strip_comments(text):
+    """Drop // and /* */ comments from jbeam text, keeping strings intact."""
+    out = []
+    i = 0
+    n = len(text)
+    in_str = False
+    esc = False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == '\\':
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            while i < n and text[i] != '\n':
+                i += 1
+            out.append('\n')
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            i += 2
+            while i + 1 < n and not (text[i] == '*' and text[i + 1] == '/'):
+                i += 1
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def _jbeam_matching_brace(text, start, opener='{', closer='}'):
+    """Index right after the bracket matching text[start], or -1."""
+    depth = 0
+    in_str = False
+    esc = False
+    i = start
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == '\\':
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+        elif c == opener:
+            depth += 1
+        elif c == closer:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
+
+
+def _jbeam_part_blocks(text):
+    """Yield (part_name, block_text) for top-level jbeam object members.
+
+    Handles comments, trailing/missing commas and concatenated root objects.
+    Malformed input yields whatever complete blocks could be read.
+    """
+    n = len(text)
+    pos = 0
+    while pos < n:
+        root = text.find('{', pos)
+        if root < 0:
+            return
+        root_end = _jbeam_matching_brace(text, root)
+        if root_end < 0:
+            return
+        i = root + 1
+        while i < root_end - 1:
+            c = text[i]
+            if c != '"':
+                i += 1
+                continue
+            j = i + 1
+            chars = []
+            while j < root_end:
+                ch = text[j]
+                if ch == '\\' and j + 1 < root_end:
+                    chars.append(text[j:j + 2])
+                    j += 2
+                    continue
+                if ch == '"':
+                    break
+                chars.append(ch)
+                j += 1
+            key = ''.join(chars)
+            k = j + 1
+            while k < root_end and text[k] in ' \t\r\n':
+                k += 1
+            if k >= root_end or text[k] != ':':
+                i = j + 1
+                continue
+            k += 1
+            while k < root_end and text[k] in ' \t\r\n':
+                k += 1
+            if k < root_end and text[k] == '{':
+                block_end = _jbeam_matching_brace(text, k)
+                if block_end < 0 or block_end > root_end:
+                    i = j + 1
+                    continue
+                yield key, text[k:block_end]
+                i = block_end
+                continue
+            i = j + 1
+        pos = root_end
+
+
+def _jbeam_torque_curve(block):
+    """Return [(rpm, Nm), ...] from the first "torque": [...] in a block."""
+    match = re.search(r'"torque"\s*:\s*\[', block)
+    if not match:
+        return None
+    start = match.end() - 1
+    end = _jbeam_matching_brace(block, start, '[', ']')
+    if end < 0:
+        return None
+    pairs = []
+    for pair in _JB_NUM_PAIR_RE.finditer(block[start:end]):
+        rpm = float(pair.group(1))
+        torque = float(pair.group(2))
+        if 0 <= rpm <= 30000 and 0 <= torque <= 5000:
+            pairs.append((rpm, torque))
+    return pairs or None
+
+
+def _jbeam_ecu_power_ps(part_key, block):
+    """Explicit power rating (PS) encoded in an ECU part name/key, or None."""
+    match = re.search(r'"name"\s*:\s*"([^"]+)"', block[:400])
+    name = match.group(1) if match else ''
+    rating = _JB_ECU_NAME_RE.search(name)
+    if rating:
+        value = int(rating.group(1))
+        if 40 <= value <= 1500:
+            return value
+    low = name.lower()
+    if 'ecu' in low and not any(w in low for w in _JB_ECU_SKIP_WORDS):
+        suffix = _JB_ECU_KEY_SUFFIX_RE.search(str(part_key or ''))
+        if suffix:
+            value = int(suffix.group(1))
+            if 40 <= value <= 1500:
+                return value
+    return None
+
+
+def _jbeam_engine_index(zf, jbeam_names):
+    """Parse engine torque curves, turbo parts and ECU ratings from jbeam."""
+    engines = {}
+    turbo_parts = set()
+    ecu_hp = {}
+    for name in jbeam_names:
+        try:
+            raw = zf.read(name).decode('utf-8', errors='ignore')
+        except Exception:
+            continue
+        if '"torque"' not in raw and '"turbocharger"' not in raw:
+            continue
+        text = _jbeam_strip_comments(raw)
+        for key, block in _jbeam_part_blocks(text):
+            if '"torque"' in block:
+                curve = _jbeam_torque_curve(block)
+                if curve:
+                    best_kw = 0.0
+                    max_torque = 0.0
+                    for rpm, torque in curve:
+                        kw = torque * rpm * 2.0 * math.pi / 60000.0
+                        if kw > best_kw:
+                            best_kw = kw
+                        if torque > max_torque:
+                            max_torque = torque
+                    hp = _ps_to_hp(best_kw * 1.35962)
+                    if hp and max_torque > 0:
+                        engines[key] = {
+                            'hp': hp,
+                            'torque': int(round(max_torque)),
+                            'electric': '"electricMotor"' in block,
+                        }
+            if '"turbocharger"' in block:
+                turbo_parts.add(key)
+            if 'ecu' in key.lower():
+                rating_ps = _jbeam_ecu_power_ps(key, block)
+                if rating_ps:
+                    hp = _ps_to_hp(rating_ps)
+                    if hp:
+                        ecu_hp[key] = hp
+    return engines, turbo_parts, ecu_hp
+
+
+def _pc_transmission(parts):
+    """Normalized transmission type from .pc transmission/transaxle parts."""
+    for key, value in parts.items():
+        if not isinstance(value, str):
+            continue
+        low_key = str(key).lower()
+        low_val = value.lower()
+        if (not any(w in low_key for w in ('transmission', 'transaxle', 'gearbox'))
+                and 'transmission' not in low_val
+                and 'transaxle' not in low_val):
+            continue
+        if 'cvt' in low_val:
+            return 'cvt'
+        if 'dct' in low_val or 'dsg' in low_val:
+            return 'dct'
+        if 'sequential' in low_val:
+            return 'sequential'
+        if (re.search(r'(?:^|[_\-\s])(?:\d)?m(?:[_\-\s]|$)', low_val)
+                or 'manual' in low_val):
+            return 'manual'
+        if (re.search(r'(?:^|[_\-\s])(?:\d)?a(?:[_\-\s]|$)', low_val)
+                or 'automatic' in low_val or 'auto' in low_val):
+            return 'automatic'
+    return None
+
+
+def _pc_drive(parts):
+    """Drivetrain layout from .pc transfer case part, or None."""
+    for key, value in parts.items():
+        if not isinstance(value, str):
+            continue
+        low_key = str(key).lower()
+        low_val = value.lower()
+        if ('transfer_case' not in low_key and 'transfer_case' not in low_val
+                and 'transfercase' not in low_val):
+            continue
+        if 'awd' in low_val or '4wd' in low_val or '4x4' in low_val:
+            return 'AWD'
+        if 'rwd' in low_val:
+            return 'RWD'
+        if 'fwd' in low_val:
+            return 'FWD'
+    return None
+
+
+def _pc_config_stats(pc, engines, turbo_parts, ecu_hp):
+    """Derive one config's stats from its .pc parts and jbeam engine index."""
+    if not isinstance(pc, dict):
+        return {}
+    parts = pc.get('parts')
+    if not isinstance(parts, dict):
+        return {}
+    values = [value for value in parts.values() if isinstance(value, str)]
+    engine_key = None
+    for key, value in parts.items():
+        if not isinstance(value, str) or value not in engines:
+            continue
+        if any(word in str(key).lower() for word in ('engine', 'motor')):
+            engine_key = value
+            break
+        if engine_key is None:
+            engine_key = value
+    if engine_key is None:
+        return {}
+    engine = engines[engine_key]
+    hp = engine['hp']
+    for value in values:
+        rating = ecu_hp.get(value)
+        if rating and rating > hp:
+            hp = rating
+    stats = {'hp': hp, 'torque': engine['torque']}
+    if engine.get('electric'):
+        stats['induction'] = 'Electric'
+    elif any(value in turbo_parts for value in values):
+        stats['induction'] = 'Turbo'
+    else:
+        stats['induction'] = 'NA'
+    transmission = _pc_transmission(parts)
+    if transmission:
+        stats['trans'] = transmission
+    drive = _pc_drive(parts)
+    if drive:
+        stats['drive'] = drive
+    return stats
+
+
+def _derive_mod_zip_stats(zf, fpath, names, vehicles):
+    """Per-config estimate for mods lacking Power in info_<config>.json.
+
+    Returns {model: {config: stats}} for configs missing an exact power
+    value.  Results are cached per zip (path, mtime, size) so the 10s scan
+    cache refresh does not re-read .pc/jbeam files from large archives.
+    """
+    needed = {}
+    for model, v_data in vehicles.items():
+        pcs = v_data.get('pcs') or []
+        if not pcs:
+            continue
+        info_power = v_data.get('config_power_info') or {}
+        missing = {cfg for cfg in pcs if cfg not in info_power}
+        if missing:
+            needed[model] = missing
+    if not needed:
+        return {}
+    try:
+        stat = os.stat(fpath)
+        signature = (os.path.abspath(fpath), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        signature = None
+    if signature is not None:
+        with _JB_DERIVED_CACHE_LOCK:
+            cached = _JB_DERIVED_CACHE.get(signature)
+        if cached is not None:
+            return {
+                model: {cfg: stats for cfg, stats in cfg_map.items()
+                        if cfg in needed.get(model, ())}
+                for model, cfg_map in cached.items()
+                if model in needed
+            }
+    result = {}
+    low_names = [(name, name.lower()) for name in names]
+    for model, wanted in needed.items():
+        low_prefix = f'vehicles/{model.lower()}/'
+        pc_names = [
+            name for name, low in low_names
+            if low.startswith(low_prefix) and low.count('/') == 2
+            and low.endswith('.pc')
+            and not low.rsplit('/', 1)[-1].startswith('.')
+        ]
+        if not pc_names:
+            continue
+        jbeam_names = [
+            name for name, low in low_names
+            if low.startswith(low_prefix) and low.endswith('.jbeam')
+        ]
+        engines, turbo_parts, ecu_hp = _jbeam_engine_index(zf, jbeam_names)
+        if not engines:
+            continue
+        cfg_stats = {}
+        for pc_name in pc_names:
+            cfg_name = pc_name.rsplit('/', 1)[-1][:-3]
+            if cfg_name not in wanted:
+                continue
+            try:
+                raw = zf.read(pc_name).decode('utf-8', errors='ignore')
+            except Exception:
+                continue
+            pc = _json_loads_tolerant(raw)
+            if not isinstance(pc, dict):
+                continue
+            stats = _pc_config_stats(pc, engines, turbo_parts, ecu_hp)
+            if stats:
+                cfg_stats[cfg_name] = stats
+        if cfg_stats:
+            result[model] = cfg_stats
+    if signature is not None:
+        with _JB_DERIVED_CACHE_LOCK:
+            _JB_DERIVED_CACHE[signature] = result
+            while len(_JB_DERIVED_CACHE) > _JB_DERIVED_CACHE_MAX:
+                _JB_DERIVED_CACHE.pop(next(iter(_JB_DERIVED_CACHE)))
+    return result
 
 
 def _load_vanilla_stats():
@@ -834,14 +1224,18 @@ def _merge_vanilla_config_overlay(overlay, model, v_data, zip_name):
     previews = entry.setdefault('previews', {})
     _merge_preview_map(previews, v_data.get('previews'))
     info_power = v_data.get('config_power_info') or {}
+    derived_power = v_data.get('config_power_derived') or {}
     info_transmission = v_data.get('config_transmission') or {}
     info_stats = v_data.get('config_stats') or {}
-    power_rank = {'info_config': 2, 'config_name': 1}
+    power_rank = {'info_config': 3, _JB_POWER_SOURCE: 2, 'config_name': 1}
     for cfg_name in sorted(v_data.get('pcs') or ()):
         if not cfg_name:
             continue
         hp = info_power.get(cfg_name)
         source = 'info_config' if hp else None
+        if hp is None:
+            hp = derived_power.get(cfg_name)
+            source = _JB_POWER_SOURCE if hp else None
         if hp is None:
             hp = _config_power_hp(cfg_name)
             source = 'config_name' if hp else None
@@ -1030,7 +1424,9 @@ def _scan_modded_vehicles_uncached():
                             vehicles[v] = {'pcs': [], 'info': None, 'brand': '', 'type': '',
                                            'has_info': False, 'has_root_jbeam': False,
                                            'power_hp': None, 'power_source': None,
-                                           'config_power_info': {}, 'config_transmission': {},
+                                           'config_power_info': {},
+                                           'config_power_derived': {},
+                                           'config_transmission': {},
                                            'config_stats': {}, 'previews': {}}
                         if n.lower().endswith('.pc') and len(parts) == 3 and not parts[2].startswith('.'):
                             vehicles[v]['pcs'].append(parts[2][:-3])
@@ -1076,6 +1472,28 @@ def _scan_modded_vehicles_uncached():
                         elif len(parts) == 3 and parts[2]:
                             _merge_preview_file(
                                 vehicles[v]['previews'], parts[2])
+                try:
+                    derived_map = _derive_mod_zip_stats(
+                        z, fpath, names, vehicles)
+                except Exception:
+                    derived_map = {}
+                for v_model, derived_stats in derived_map.items():
+                    v_data = vehicles.get(v_model)
+                    if not v_data:
+                        continue
+                    for cfg_name, stats in derived_stats.items():
+                        if not isinstance(stats, dict) or not stats:
+                            continue
+                        target = v_data['config_stats'].setdefault(cfg_name, {})
+                        _merge_stats_into(target, stats)
+                        hp = stats.get('hp')
+                        if hp and cfg_name not in v_data['config_power_info']:
+                            v_data['config_power_derived'][cfg_name] = hp
+                        transmission = _normalize_transmission(
+                            stats.get('trans'))
+                        if (transmission
+                                and cfg_name not in v_data['config_transmission']):
+                            v_data['config_transmission'][cfg_name] = transmission
                 vanilla_keys = {m.lower() for m in ROULETTE_VANILLA_MODELS} | {'shipping_container'}
                 for v_model, v_data in vehicles.items():
                     if v_model.lower() in ROULETTE_VANILLA_MODELS_LOWER:
@@ -1100,6 +1518,11 @@ def _scan_modded_vehicles_uncached():
                         hp = _config_power_hp(cfg_name)
                         if hp:
                             config_power[cfg_name] = hp
+                    # Estimate from the jbeam engine torque curve.
+                    derived_power = v_data.get('config_power_derived') or {}
+                    for cfg_name, hp in derived_power.items():
+                        if hp:
+                            config_power[cfg_name] = hp
                     # Highest confidence: BeamNG's own info_<config>.json.
                     info_power = v_data.get('config_power_info') or {}
                     for cfg_name, hp in info_power.items():
@@ -1107,9 +1530,12 @@ def _scan_modded_vehicles_uncached():
                             config_power[cfg_name] = hp
                     power_hp = v_data['power_hp']
                     power_source = v_data['power_source']
-                    if info_power:
-                        power_hp = max(hp for hp in info_power.values() if hp)
-                        power_source = 'info_config'
+                    if info_power or derived_power:
+                        values = [hp for hp in config_power.values() if hp]
+                        power_hp = max(values) if values else None
+                        power_source = (
+                            'info_config' if info_power and not derived_power
+                            else _JB_POWER_SOURCE)
                     elif power_hp is None and config_power:
                         # Not necessarily the vehicle's maximum: it is the
                         # highest figure explicitly encoded in a config name.
@@ -2505,6 +2931,8 @@ def api_events_pool():
                 f'Фильтр мощности {window} л.с. использует данные BeamNG из '
                 'info_<config>.json (Power в PS → л.с.): точные значения для '
                 'стоковых машин и для модов, которые поставляют info-файлы. '
+                'Для модов без Power оценка берётся по кривой момента '
+                'двигателя из jbeam и помечается как оценка. '
                 + unknown_note
             )
         else:
