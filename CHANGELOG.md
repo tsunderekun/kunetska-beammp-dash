@@ -14,7 +14,7 @@ Detailed notes: [English](docs/en/releases/v1.8.6.md) · [Russian](docs/releases
 - Panel accessibility/motion wave 1 and P2: skip-link, unified `page-title`/H1, DOM visual order without CSS `order`, compact sidebar with scroll fade, calm live regions/inline errors, animated modals/chat with immediate focus return, sr-only table labels, System sub-tabs, compact Races with collapsible rules/pool, notification groups/chips, chat announcement labels, palette moved to `tokens.css`.
 - Linux-only BeamMP Server asset selection by `/etc/os-release` and architecture in `install_beammp_server.sh` and Dockerfile; Windows is planned only.
 - Open-source docs cleanup: README rewrite, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, issue/PR templates, release notes v1.4+ kept, private data removed.
-- PAM allowlist defaults: installer adds the installing user; without `DASHBOARD_ALLOWED_USERS` the panel allows its process user instead of hardcoded `ladmin`.
+- PAM allowlist defaults: installer adds the installing user; without `DASHBOARD_ALLOWED_USERS` the panel allows its process user instead of hardcoded `ladmin`; `sudo` installs restore directory ownership to the service user.
 
 ### Fixed
 

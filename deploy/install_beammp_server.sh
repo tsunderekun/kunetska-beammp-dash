@@ -143,6 +143,13 @@ else
   echo "Existing $CFG_PATH preserved."
 fi
 
+# Running the installer through sudo leaves files owned by root; the service
+# itself runs as $USER_NAME, so restore ownership before starting it.
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+  OWNER_GROUP="$(id -gn "$USER_NAME" 2>/dev/null || echo "$USER_NAME")"
+  chown -R "$USER_NAME:$OWNER_GROUP" "$BEAMMP_DIR"
+fi
+
 echo "[4/5] Creating systemd service $BEAMMP_SERVICE.service (running in screen)..."
 cat <<EOF | sudo tee "/etc/systemd/system/$BEAMMP_SERVICE.service" >/dev/null
 [Unit]

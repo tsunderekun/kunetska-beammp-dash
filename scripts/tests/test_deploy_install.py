@@ -46,6 +46,12 @@ class DeployInstallTests(unittest.TestCase):
         self.assertIn('Environment=DASHBOARD_ALLOWED_USERS=YOUR_USER', service)
         self.assertIn('SUDO_USER', text)
 
+    def test_sudo_install_restores_ownership_for_service_user(self):
+        for path in (INSTALL_SH, BARE_SH):
+            text = path.read_text(encoding='utf-8')
+            self.assertIn('if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then', text)
+            self.assertIn('chown -R "$USER_NAME:$OWNER_GROUP"', text)
+
     def test_linux_server_asset_selection_matches_os_and_arch(self):
         text = BARE_SH.read_text(encoding='utf-8')
         self.assertIn('/etc/os-release', text)

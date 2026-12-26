@@ -167,6 +167,15 @@ else
   done
 fi
 
+# When the installer is launched through sudo, its file operations run as
+# root while the service runs as the invoking user ($USER_NAME). Restore
+# ownership before starting the dashboard, otherwise Python/PAM runtime files
+# under the user directories are unreadable/unwritable for the service.
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+  OWNER_GROUP="$(id -gn "$USER_NAME" 2>/dev/null || echo "$USER_NAME")"
+  chown -R "$USER_NAME:$OWNER_GROUP" "$DASHBOARD_DIR" "$BEAMMP_DIR"
+fi
+
 echo "[4/5] Configuring passwordless sudo for systemctl $BEAMMP_SERVICE..."
 SUDOERS_FILE="/etc/sudoers.d/beammp-dashboard"
 echo "$USER_NAME ALL=(ALL) NOPASSWD: /bin/systemctl start $BEAMMP_SERVICE, /bin/systemctl stop $BEAMMP_SERVICE, /bin/systemctl restart $BEAMMP_SERVICE, /usr/bin/systemctl start $BEAMMP_SERVICE, /usr/bin/systemctl stop $BEAMMP_SERVICE, /usr/bin/systemctl restart $BEAMMP_SERVICE" | sudo tee "$SUDOERS_FILE" >/dev/null
