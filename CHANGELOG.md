@@ -18,7 +18,8 @@ Detailed notes: [English](docs/en/releases/v1.8.6.md) · [Russian](docs/releases
 
 ### Fixed
 
-- Idle/finished time refresh in `state.json`; checkpoint matching and `ke_cp_realign` on self-overlapping tracks; `self_overlap` and `ring_overlap` route rejection; ring overlap helper compatible with BeamNG `vec3` userdata; per-lap sphere refresh in ring races; fresh rally library fallback selecting a new car.
+- Idle/finished time refresh in `state.json`; checkpoint matching and `ke_cp_realign` on self-overlapping tracks; `self_overlap` and `ring_overlap` route rejection; ring overlap helper compatible with BeamNG `vec3` userdata.
+- Unified calm race-config chips (neutral source badge, accent only for applied config) and single desktop scroll container in the content pane (second page scrollbar removed).
 
 ## [v1.8.5] - 2026-12-25
 
