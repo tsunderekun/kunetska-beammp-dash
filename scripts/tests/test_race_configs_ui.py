@@ -97,11 +97,47 @@ class UnifiedRaceConfigTests(unittest.TestCase):
             self.assertNotIn(marker, self.app_events)
             self.assertNotIn(marker, self.inline)
 
-    def test_rule_editor_is_always_visible(self):
+    def test_rule_editor_is_present_inside_collapsible_rules(self):
         self.assertIn('id="ev-custom-rules" class="ev-custom-rules">', self.html)
         self.assertNotIn('id="ev-custom-rules" class="ev-custom-rules" hidden', self.html)
         self.assertIn('Тонкая настройка правил', self.html)
         self.assertEqual(4, self.html.count('<details class="ev-rule">'))
+        self.assertIn('<details class="card ev-rules-card ev-fold" id="ev-rules-card">', self.html)
+        self.assertIn('id="ev-custom-rules"', self.html)
+
+    def test_rules_duels_and_pool_are_collapsible_details(self):
+        events = self.html[self.html.index('<section id="pane-events"'):]
+        events = events[:events.index('</section>')]
+        for marker in (
+                '<details class="card ev-rules-card ev-fold" id="ev-rules-card">',
+                '<summary class="ev-fold-head">',
+                '<details class="card ev-fold" id="ev-duels-card">',
+                '<details class="card ev-pool-fold ev-fold" id="ev-pool-card">',
+                'id="ev-player-list"', 'id="ev-custom-rules"',
+                'id="ev-participants-box"', 'id="ev-allow-empty"',
+                'id="ev-save-pool-btn"', 'id="ev-mods-grid"',
+                'id="ev-vanilla-grid"', 'Дуэли 1×1',
+                'Пул машин для рулетки ('):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, events)
+        # Phase and compact configs stay above the collapsible blocks.
+        positions = [events.index(marker) for marker in (
+            'id="ev-phase-block"', 'id="ev-start-btn"', 'id="ev-stop-btn"',
+            'id="race-preset-panel"', 'id="ev-rules-card"',
+            'id="ev-duels-card"', 'id="ev-pool-card"')]
+        self.assertEqual(sorted(positions), positions)
+        # Details toggles instantly; only the chevron may transition and it
+        # respects reduced motion.
+        css = read(P0_CSS)
+        fold = css[css.index('/* Collapsible Races sections'):css.index('/* Event settings and infrequent tools')]
+        self.assertIn('.ev-fold.card { padding: 0; }', fold)
+        self.assertIn('.ev-fold > .ev-fold-head {', fold)
+        self.assertIn('min-height: 44px;', fold)
+        self.assertIn('.ev-fold > .ev-fold-head::-webkit-details-marker { display: none; }', fold)
+        self.assertIn('.ev-fold[open] > .ev-fold-head::before { transform: rotate(45deg); }', fold)
+        self.assertNotRegex(fold, r'transition:\s*[^;]*(?:height|max-height)')
+        self.assertIn('@media (prefers-reduced-motion: reduce)', fold)
+        self.assertIn('.ev-fold > .ev-fold-head::before { transition: none; }', fold)
 
     def test_builtin_cards_are_read_only_and_support_copy(self):
         card = function_block(self.script, 'p0RenderRacePresetCard', 'p0RenderRacePresets')
@@ -121,14 +157,22 @@ class UnifiedRaceConfigTests(unittest.TestCase):
         for marker in (
                 'class="btn btn-sm" data-p0-action="preset-apply"',
                 'class="btn btn-sm\' + (applied ? \' btn-primary\' : \'\') + \'" data-p0-action="preset-apply-start"',
-                'class="btn btn-sm" data-p0-action="preset-copy"',
-                'class="btn btn-sm" data-p0-action="preset-overwrite"',
-                'class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete"',
+                'class="btn btn-sm btn-icon" data-p0-action="preset-copy"',
+                'class="btn btn-sm btn-icon" data-p0-action="preset-overwrite"',
+                'class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete"',
                 'class="btn-label">',
                 'P0_ICON_CHECK', 'P0_ICON_PLAY', 'P0_ICON_COPY', 'P0_ICON_SAVE',
                 'P0_ICON_TRASH'):
             self.assertIn(marker, card)
-        self.assertNotIn('btn-icon', card)
+        # Primary actions stay labelled; secondary actions are compact icon
+        # buttons that carry aria-label and title from the dictionary.
+        self.assertIn("aria-label=\"' + p0Esc(p0T('Сохранить копию')) + '\"", card)
+        self.assertIn("aria-label=\"' + p0Esc(p0T('Перезаписать')) + '\"", card)
+        self.assertIn("aria-label=\"' + p0Esc(p0T('Удалить')) + '\"", card)
+        self.assertIn("p0T('Сохранить копию')", card)
+        self.assertIn("p0T('Перезаписать')", card)
+        self.assertIn("p0T('Удалить')", card)
+        self.assertEqual(3, card.count('btn-icon'))
 
     def test_copy_uses_prompt_default_and_posts_config(self):
         copy = function_block(self.script, 'p0CopyRacePresetById', 'p0OverwriteRacePresetById')

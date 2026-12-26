@@ -181,6 +181,7 @@ ALLOWED_IDENTICAL_EN = {
     'up to 500 hp',
     '0 mods · 0 MB',
     '1800 — normal',
+    'BeamNG',
     'BeamNG Legacy',
     'BeamNG Modern',
     'Configuration',
@@ -193,8 +194,6 @@ ALLOWED_IDENTICAL_EN = {
     '(in game: button',
     'Checkpoints: {v}',
     'Disqualification',
-    'Restart in 1 min',
-    'Restart in 5 min',
     'disqualification',
     'In-game permissions',
     'loading server.log…',
@@ -229,6 +228,7 @@ ALLOWED_IDENTICAL_EN = {
 # Russian values that are intentionally identical to English (names/tokens).
 ALLOWED_RU_IDENTICAL_EN = {
     'BeamMP ID',
+    'BeamNG',
     'DQ',
     'ID:',
     'Liquid Glass',

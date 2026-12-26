@@ -1,5 +1,6 @@
 """Game chat is a floating bottom-right widget, not a full sidebar tab."""
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -91,6 +92,35 @@ class ChatLayoutTests(unittest.TestCase):
             'html[data-theme="material"] .chat-widget-panel {',
             self.tokens)
         self.assertIn('.chat-widget-panel, .table-container', self.tokens)
+
+    def test_quick_restart_buttons_are_explicit_announcements(self):
+        panel = self.html[self.html.index('class="chat-widget-presets"'):self.html.index('chat-widget-compose')]
+        self.assertIn('>Анонс: рестарт через 5 мин</button>', panel)
+        self.assertIn('>Анонс: рестарт через 1 мин</button>', panel)
+        self.assertNotIn('>Рестарт 5 мин</button>', panel)
+        self.assertNotIn('>Рестарт 1 мин</button>', panel)
+        # Existing handlers and explanatory tooltips stay in place.
+        self.assertIn("sendQuickChat('Сервер перезагрузится через 5 минут!')", panel)
+        self.assertIn("sendQuickChat('Сервер перезагрузится через 1 минуту!')", panel)
+        self.assertIn('title="Объявление в чат: рестарт через 5 минут. Сервер не перезапускается."', panel)
+        self.assertIn('title="Объявление в чат: рестарт через 1 минуту. Сервер не перезапускается."', panel)
+        locales = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
+        i18n_dir = ROOT / 'dashboard' / 'static' / 'i18n'
+        dicts = {code: json.loads((i18n_dir / (code + '.json')).read_text(encoding='utf-8'))
+                 for code in locales}
+        for key in ('Анонс: рестарт через 5 мин', 'Анонс: рестарт через 1 мин'):
+            for code in locales:
+                value = dicts[code].get(key)
+                self.assertIsInstance(value, str, (code, key))
+                self.assertTrue(value.strip(), (code, key))
+                if code != 'ru':
+                    self.assertNotEqual(key, value, (code, key))
+                if code not in ('en', 'ru'):
+                    self.assertNotEqual(dicts['en'][key], value, (code, key))
+            self.assertNotIn('Рестарт 5 мин', dicts['en'])
+            self.assertNotIn('Рестарт 1 мин', dicts['en'])
+        self.assertEqual('Announce: restart in 5 min', dicts['en']['Анонс: рестарт через 5 мин'])
+        self.assertEqual('Announce: restart in 1 min', dicts['en']['Анонс: рестарт через 1 мин'])
 
 
 if __name__ == '__main__':

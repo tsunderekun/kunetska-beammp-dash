@@ -614,7 +614,7 @@
                     <span id="syncCurrentFile">Передача...</span>
                     <span id="syncProgressStats">0%</span>
                   </div>
-                  <div style="height: 6px; background: var(--vital-bar-bg);"><div id="syncProgressFill" style="height: 100%; background: var(--action-bg); width: 0%;"></div></div>
+                  <div style="height: 6px; background: var(--vital-bar-bg);"><div id="syncProgressFill" style="height: 100%; background: var(--action-bg); width: 100%; transform-origin: left center; transform: scaleX(0); transition: transform 200ms var(--ease-out);"></div></div>
                 </div>
 
                 <div class="table-container" style="max-height: 200px; overflow-y: auto;" role="region" aria-label="Файлы для синхронизации" tabindex="0">
@@ -826,7 +826,11 @@
           <p id="race-presets-note" class="p0-note" hidden></p>
         </div>
 
-        <div class="card ev-rules-card">
+        <details class="card ev-rules-card ev-fold" id="ev-rules-card">
+          <summary class="ev-fold-head">
+            <span class="ev-fold-title" data-i18n="Тонкая настройка правил">Тонкая настройка правил</span>
+          </summary>
+          <div class="ev-fold-body">
           <div class="ev-filter-block" style="margin-bottom: 14px;">
             <span class="ev-filter-label">Участники заезда</span>
             <div id="ev-player-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"></div>
@@ -839,7 +843,7 @@
 
           <div id="ev-custom-rules" class="ev-custom-rules">
             <div class="ev-custom-rules-head">
-              <div class="ev-rules-title">Тонкая настройка правил</div>
+              <div class="ev-rules-title sr-only">Тонкая настройка правил</div>
               <p class="ev-custom-rules-note">Текущие правила заезда. Кнопка «Сохранить текущий конфиг» сохранит их вместе с характеристиками пула.</p>
             </div>
             <div class="ev-rules-global-note">
@@ -1066,27 +1070,31 @@
             <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Участники и результаты:</div>
             <div id="ev-participants-list" data-i18n-skip style="display:flex; flex-direction:column; gap:4px; font-size:13px;"></div>
           </div>
-        </div>
-
-        <div class="card" style="margin-bottom: 16px;">
-          <div class="card-title">
-            <span>Дуэли 1×1</span>
           </div>
-          <div style="font-size:12px; color:var(--text-muted); line-height:1.5; margin-top:8px;">
+        </details>
+
+        <details class="card ev-fold" id="ev-duels-card">
+          <summary class="ev-fold-head">
+            <span class="ev-fold-title" data-i18n="Дуэли 1×1">Дуэли 1×1</span>
+          </summary>
+          <div class="ev-fold-body">
+          <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
             <strong>Дуэли 1×1</strong> (в игре: кнопка <code>Дуэль</code> в HUD или <code>/duel Ник</code> → <code>/accept</code>): короткая ровная прямая для двоих на одинаковых машинах, телепорт на общую решётку, отсчёт 3-2-1 и гонка до финиша без чекпоинтов; не мешает остальным на сервере.
           </div>
-        </div>
+          </div>
+        </details>
 
-        <div class="card">
-          <div class="card-title">
-            <span>Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано / в пуле <span id="ev-pool-in-pool">—</span>)</span>
-            <div class="ev-pool-actions">
-              <label class="ev-check" style="font-size:12px; color:var(--text-muted);" title="Разрешает сохранить пул без машин. Заезд без машин запускается только после отдельного подтверждения.">
-                <input type="checkbox" id="ev-allow-empty" class="custom-check" onchange="onAllowEmptyChange(this)">
-                <span>Разрешить пустой пул</span>
-              </label>
-              <button class="btn btn-sm" id="ev-save-pool-btn" data-ev-action onclick="saveEventsPool(false, this)">Сохранить пул</button>
-            </div>
+        <details class="card ev-pool-fold ev-fold" id="ev-pool-card">
+          <summary class="ev-fold-head">
+            <span class="ev-fold-title">Пул машин для рулетки (<span id="ev-pool-count">0</span> выбрано / в пуле <span id="ev-pool-in-pool">—</span>)</span>
+          </summary>
+          <div class="ev-fold-body">
+          <div class="ev-pool-actions">
+            <label class="ev-check" style="font-size:12px; color:var(--text-muted);" title="Разрешает сохранить пул без машин. Заезд без машин запускается только после отдельного подтверждения.">
+              <input type="checkbox" id="ev-allow-empty" class="custom-check" onchange="onAllowEmptyChange(this)">
+              <span>Разрешить пустой пул</span>
+            </label>
+            <button class="btn btn-sm" id="ev-save-pool-btn" data-ev-action onclick="saveEventsPool(false, this)">Сохранить пул</button>
           </div>
           <p style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
             Выбери классы машин и галочками — какие модовые и стоковые машины могут выпадать в рулетке.
@@ -1165,7 +1173,8 @@
             </div>
             <div id="ev-vanilla-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap:8px;"></div>
           </div>
-        </div>
+          </div>
+        </details>
       </section>
 
       <!-- ================= TAB: RACE SETTINGS ================= -->
@@ -1645,12 +1654,13 @@
       <!-- ================= TAB: SYSTEM / MODS / BACKUPS / RBAC ================= -->
       <section id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-system" aria-hidden="true">
         <div class="p0-system-heading"><h1 class="page-title">Система и доступ</h1><button type="button" class="btn btn-sm btn-icon" id="p0-system-refresh" aria-label="Обновить всё" title="Обновить всё"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></div>
-        <nav class="p0-section-nav" aria-label="Разделы системы">
-          <button type="button" class="p0-jump-link" data-p0-jump="p0-interface-card" aria-controls="p0-interface-card">Интерфейс</button>
-          <button type="button" class="p0-jump-link" data-p0-jump="p0-group-state" aria-controls="p0-group-state">Состояние</button>
-          <button type="button" class="p0-jump-link" data-p0-jump="p0-group-files" aria-controls="p0-group-files">Релизы и файлы</button>
-          <button type="button" class="p0-jump-link" data-p0-jump="p0-group-access" aria-controls="p0-group-access">Доступ</button>
+        <nav class="p0-section-nav p0-system-tabs" role="tablist" aria-label="Разделы системы" data-i18n-aria="Разделы системы">
+          <button type="button" class="p0-jump-link p0-system-tab" role="tab" id="p0-system-tab-interface" data-system-tab="interface" aria-selected="true" aria-controls="p0-system-panel-interface" tabindex="0" data-p0-jump="p0-interface-card"><span data-i18n="Интерфейс">Интерфейс</span></button>
+          <button type="button" class="p0-jump-link p0-system-tab" role="tab" id="p0-system-tab-state" data-system-tab="state" aria-selected="false" aria-controls="p0-system-panel-state" tabindex="-1" data-p0-jump="p0-group-state"><span data-i18n="Состояние и уведомления">Состояние и уведомления</span></button>
+          <button type="button" class="p0-jump-link p0-system-tab" role="tab" id="p0-system-tab-files" data-system-tab="files" aria-selected="false" aria-controls="p0-system-panel-files" tabindex="-1" data-p0-jump="p0-group-files"><span data-i18n="Релизы и файлы">Релизы и файлы</span></button>
+          <button type="button" class="p0-jump-link p0-system-tab" role="tab" id="p0-system-tab-access" data-system-tab="access" aria-selected="false" aria-controls="p0-system-panel-access" tabindex="-1" data-p0-jump="p0-group-access"><span data-i18n="Доступ">Доступ</span></button>
         </nav>
+        <div id="p0-system-panel-interface" class="p0-system-panel" role="tabpanel" aria-labelledby="p0-system-tab-interface" tabindex="0">
         <div class="card p0-system-interface" id="p0-interface-card">
           <div class="card-title"><span data-i18n="Интерфейс">Интерфейс</span></div>
           <div class="p0-interface-grid">
@@ -1663,18 +1673,30 @@
             <label class="p0-field p0-interface-field" for="dashboard-theme">
               <span data-i18n="Тема оформления">Тема оформления</span>
               <select id="dashboard-theme" class="input-field" aria-label="Тема оформления" data-i18n-aria="Тема оформления">
-                <option value="graphite" data-i18n="Графит">Графит</option>
-                <option value="ocean" data-i18n="Океан">Океан</option>
-                <option value="emerald" data-i18n="Изумруд">Изумруд</option>
-                <option value="motorsport" data-i18n="Мотоспорт">Мотоспорт</option>
-                <option value="violet" data-i18n="Фиолетовая">Фиолетовая</option>
-                <option value="liquid-glass" data-i18n="Liquid Glass">Liquid Glass</option>
-                <option value="material" data-i18n="Material You 3">Material You 3</option>
-                <option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>
-                <option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>
-                <option value="beamng-legacy" data-i18n="BeamNG Legacy">BeamNG Legacy</option>
+                <optgroup label="BeamNG" data-i18n-label="BeamNG">
+                  <option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>
+                  <option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>
+                  <option value="beamng-legacy" data-i18n="BeamNG Legacy">BeamNG Legacy</option>
+                </optgroup>
+                <optgroup label="Полные темы" data-i18n-label="Полные темы">
+                  <option value="liquid-glass" data-i18n="Liquid Glass">Liquid Glass</option>
+                  <option value="material" data-i18n="Material You 3">Material You 3</option>
+                </optgroup>
+                <optgroup label="Цветовые схемы" data-i18n-label="Цветовые схемы">
+                  <option value="graphite" data-i18n="Графит">Графит</option>
+                  <option value="ocean" data-i18n="Океан">Океан</option>
+                  <option value="emerald" data-i18n="Изумруд">Изумруд</option>
+                  <option value="motorsport" data-i18n="Мотоспорт">Мотоспорт</option>
+                  <option value="violet" data-i18n="Фиолетовая">Фиолетовая</option>
+                </optgroup>
               </select>
             </label>
+            <div class="p0-theme-swatch" id="p0-theme-swatch" role="img" aria-label="Предпросмотр темы" data-i18n-aria="Предпросмотр темы">
+              <span class="p0-theme-swatch-chip p0-theme-swatch-chip--bg" aria-hidden="true"></span>
+              <span class="p0-theme-swatch-chip p0-theme-swatch-chip--card" aria-hidden="true"></span>
+              <span class="p0-theme-swatch-chip p0-theme-swatch-chip--accent" aria-hidden="true"></span>
+              <span class="p0-theme-swatch-text" aria-hidden="true">Aa</span>
+            </div>
           </div>
           <div class="p0-interface-logo" id="p0-brand-logo-block" data-admin-only data-custom-logo="{% if brand_logo_url %}1{% else %}0{% endif %}">
             <div class="brand-icon p0-logo-preview" id="p0-brand-logo-preview" aria-hidden="true">
@@ -1698,7 +1720,9 @@
             </div>
           </div>
         </div>
-        <h2 class="p0-system-group p0-group-state" id="p0-group-state">Состояние</h2>
+        </div>
+        <div id="p0-system-panel-state" class="p0-system-panel" role="tabpanel" aria-labelledby="p0-system-tab-state" tabindex="0" hidden>
+        <h2 class="p0-system-group p0-group-state sr-only" id="p0-group-state">Состояние и уведомления</h2>
         <div class="card p0-system-crash" id="p0-crash-card">
           <div class="card-title">
             <span>Сбои сервера</span>
@@ -1875,28 +1899,75 @@
             </section>
             <fieldset class="p0-notify-events">
               <legend class="p0-notify-events-title">События</legend>
-              <div class="p0-notify-events-grid">
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.kick" data-p0-min-role="admin" disabled> Кик игрока</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.ban" data-p0-min-role="admin" disabled> Бан игрока</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.mute" data-p0-min-role="admin" disabled> Мут игрока</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unban" data-p0-min-role="admin" disabled> Снятие бана</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unmute" data-p0-min-role="admin" disabled> Снятие мута</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> Запуск сервера</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> Остановка сервера</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> Перезапуск сервера</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> Краш сервера</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> Вход игрока</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> Выход игрока</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> Старт заезда</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> Финиш заезда</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> Бэкап</label>
-                <label class="p0-notify-option"><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> Инцидент</label>
+              <div class="p0-notify-events-head">
+                <span class="p0-note p0-notify-events-count" id="p0-notify-events-count" aria-live="polite" data-i18n-skip>Включено 0 из 15</span>
+              </div>
+              <div class="p0-notify-events-groups">
+                <section class="p0-notify-event-group" data-notify-group="players" aria-labelledby="p0-notify-group-players-title">
+                  <div class="p0-notify-event-group-head">
+                    <span class="p0-notify-event-group-title" id="p0-notify-group-players-title" data-i18n="Игроки">Игроки</span>
+                    <label class="p0-notify-check p0-notify-event-group-toggle" title="Включить или выключить всю группу">
+                      <input type="checkbox" id="p0-notify-group-players-toggle" data-notify-group-toggle="players" data-p0-min-role="admin" disabled>
+                      <span data-i18n="Все">Все</span>
+                    </label>
+                  </div>
+                  <div class="p0-notify-events-grid">
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.kick" data-p0-min-role="admin" disabled> Кик игрока</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.ban" data-p0-min-role="admin" disabled> Бан игрока</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.mute" data-p0-min-role="admin" disabled> Мут игрока</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unban" data-p0-min-role="admin" disabled> Снятие бана</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.unmute" data-p0-min-role="admin" disabled> Снятие мута</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.join" data-p0-min-role="admin" disabled> Вход игрока</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="player.leave" data-p0-min-role="admin" disabled> Выход игрока</label>
+                  </div>
+                </section>
+                <section class="p0-notify-event-group" data-notify-group="server" aria-labelledby="p0-notify-group-server-title">
+                  <div class="p0-notify-event-group-head">
+                    <span class="p0-notify-event-group-title" id="p0-notify-group-server-title" data-i18n="Сервер">Сервер</span>
+                    <label class="p0-notify-check p0-notify-event-group-toggle" title="Включить или выключить всю группу">
+                      <input type="checkbox" id="p0-notify-group-server-toggle" data-notify-group-toggle="server" data-p0-min-role="admin" disabled>
+                      <span data-i18n="Все">Все</span>
+                    </label>
+                  </div>
+                  <div class="p0-notify-events-grid">
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.start" data-p0-min-role="admin" disabled> Запуск сервера</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.stop" data-p0-min-role="admin" disabled> Остановка сервера</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.restart" data-p0-min-role="admin" disabled> Перезапуск сервера</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="server.crash" data-p0-min-role="admin" disabled> Краш сервера</label>
+                  </div>
+                </section>
+                <section class="p0-notify-event-group" data-notify-group="races" aria-labelledby="p0-notify-group-races-title">
+                  <div class="p0-notify-event-group-head">
+                    <span class="p0-notify-event-group-title" id="p0-notify-group-races-title" data-i18n="Заезды">Заезды</span>
+                    <label class="p0-notify-check p0-notify-event-group-toggle" title="Включить или выключить всю группу">
+                      <input type="checkbox" id="p0-notify-group-races-toggle" data-notify-group-toggle="races" data-p0-min-role="admin" disabled>
+                      <span data-i18n="Все">Все</span>
+                    </label>
+                  </div>
+                  <div class="p0-notify-events-grid">
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.start" data-p0-min-role="admin" disabled> Старт заезда</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="race.finish" data-p0-min-role="admin" disabled> Финиш заезда</label>
+                  </div>
+                </section>
+                <section class="p0-notify-event-group" data-notify-group="system" aria-labelledby="p0-notify-group-system-title">
+                  <div class="p0-notify-event-group-head">
+                    <span class="p0-notify-event-group-title" id="p0-notify-group-system-title" data-i18n="Система">Система</span>
+                    <label class="p0-notify-check p0-notify-event-group-toggle" title="Включить или выключить всю группу">
+                      <input type="checkbox" id="p0-notify-group-system-toggle" data-notify-group-toggle="system" data-p0-min-role="admin" disabled>
+                      <span data-i18n="Все">Все</span>
+                    </label>
+                  </div>
+                  <div class="p0-notify-events-grid">
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="backup" data-p0-min-role="admin" disabled> Бэкап</label>
+                      <label class="p0-notify-option"><input type="checkbox" data-notify-event="incident" data-p0-min-role="admin" disabled> Инцидент</label>
+                  </div>
+                </section>
               </div>
             </fieldset>
             <p class="p0-note p0-notify-events-note">Финиш заезда отправляет одно сообщение с результатами; вход и выход игроков используют дайджест.</p>
             <div class="p0-toolbar"><button id="p0-notify-save" type="submit" class="btn btn-primary btn-sm" data-p0-min-role="admin" disabled>Сохранить</button><button id="p0-notify-test" type="button" class="btn btn-sm btn-icon" data-p0-min-role="admin" disabled aria-label="Проверить" title="Проверить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button></div>
           </form>
-          <div id="p0-notify-status" class="p0-note" data-i18n-skip></div><div id="p0-notify-error" class="p0-note is-error" data-i18n-skip></div><div id="p0-notify-note" class="p0-note" role="status" aria-live="polite" data-i18n-skip hidden></div>
+          <div id="p0-stat-list" class="p0-note p0-stat-list" role="status" aria-live="polite" data-i18n-skip></div><div id="p0-notify-error" class="p0-note is-error" data-i18n-skip></div><div id="p0-notify-note" class="p0-note" role="status" aria-live="polite" data-i18n-skip hidden></div>
         </div>
         <div class="card p0-system-schedules" data-admin-only>
           <div class="card-title">
@@ -1935,7 +2006,9 @@
           </div>
           <div class="p0-note" id="p0-schedules-note" hidden></div>
         </div>
-        <h2 class="p0-system-group p0-group-files" id="p0-group-files">Релизы и файлы</h2>
+        </div>
+        <div id="p0-system-panel-files" class="p0-system-panel" role="tabpanel" aria-labelledby="p0-system-tab-files" tabindex="0" hidden>
+        <h2 class="p0-system-group p0-group-files sr-only" id="p0-group-files">Релизы и файлы</h2>
         <div class="card p0-system-bundle" id="p0-bundle-card" data-admin-only>
           <div class="card-title">
             <span>KunetskaEvents: snapshot и откат</span>
@@ -1990,7 +2063,9 @@
           <div class="p0-note" id="p0-integrity-note" hidden></div>
           <span class="p0-total" id="p0-integrity-total"></span>
         </div>
-        <h2 class="p0-system-group p0-group-access" id="p0-group-access">Доступ</h2>
+        </div>
+        <div id="p0-system-panel-access" class="p0-system-panel" role="tabpanel" aria-labelledby="p0-system-tab-access" tabindex="0" hidden>
+        <h2 class="p0-system-group p0-group-access sr-only" id="p0-group-access">Доступ</h2>
         <div class="card p0-system-roles">
           <div class="card-title">
             <span>Роли пользователей</span>
@@ -2064,6 +2139,7 @@
           </div>
           <div class="p0-note" id="p0-audit-note" hidden></div>
         </div>
+        </div>
       </section>
 
       <!-- Quick navigation: primary operator screens on a phone. -->
@@ -2110,8 +2186,8 @@
         <button class="chat-new-btn" id="chatNewBtn" type="button" hidden onclick="scrollChatToBottom()" aria-label="Новые сообщения" title="Новые сообщения"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></button>
       </div>
       <div class="chat-widget-presets">
-        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')" title="Объявление в чат: рестарт через 5 минут. Сервер не перезапускается.">Рестарт 5 мин</button>
-        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')" title="Объявление в чат: рестарт через 1 минуту. Сервер не перезапускается.">Рестарт 1 мин</button>
+        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Сервер перезагрузится через 5 минут!')" title="Объявление в чат: рестарт через 5 минут. Сервер не перезапускается.">Анонс: рестарт через 5 мин</button>
+        <button class="btn btn-sm" type="button" onclick="sendQuickChat('Сервер перезагрузится через 1 минуту!')" title="Объявление в чат: рестарт через 1 минуту. Сервер не перезапускается.">Анонс: рестарт через 1 мин</button>
         <button class="btn btn-sm" type="button" onclick="sendQuickChat('Добро пожаловать на сервер!')" title="Приветствие в игровой чат">Приветствие</button>
       </div>
       <div class="chat-compose-row chat-widget-compose">

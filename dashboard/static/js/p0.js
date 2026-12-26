@@ -56,6 +56,7 @@
     racePresets: [],
     racePresetsError: false,
     appliedPresetId: '',
+    systemTab: 'interface',
     calendarError: false,
     busy: {}
   };
@@ -393,6 +394,7 @@
     p0LiveRender();
     if (state.roleKnown && p0Can('operator') && !live.moderation && p0LiveVisible()) p0LiveModeration();
     if (state.roleKnown && state.role === 'admin' && $('p0-moderation-details') && $('p0-moderation-details').open && !live.identitiesLoaded) p0IdentitiesLoad();
+    p0SyncSystemTabs();
     p0ApplyReadOnlySurfaces();
   }
 
@@ -1946,7 +1948,7 @@
     var poolSummary = p0PresetPoolSummary(cfg);
     var meta = poolSummary ? '<span class="race-preset-pool">' + p0Esc(poolSummary) + '</span>' : '';
     var allChips = p0PresetRuleChips(cfg);
-    var chips = allChips.slice(0, 5).map(function (chip) {
+    var chips = allChips.slice(0, 3).map(function (chip) {
       return '<span class="race-preset-chip">' + p0Esc(chip) + '</span>';
     }).join('');
     var operator = p0Can('operator');
@@ -1964,21 +1966,18 @@
         ' aria-label="' + p0Esc(p0T('Запустить')) + '" title="' + p0Esc(operator ? startTitle : opTitle) + '"' +
         (operator ? '' : ' disabled') + '>' + P0_ICON_PLAY +
         '<span class="btn-label">' + p0Esc(p0T('Запустить')) + '</span></button>' +
-      '<button type="button" class="btn btn-sm" data-p0-action="preset-copy" data-id="' + id + '"' +
+      '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-copy" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Сохранить копию')) + '" title="' + p0Esc(operator ? copyTitle : opTitle) + '"' +
-        (operator ? '' : ' disabled') + '>' + P0_ICON_COPY +
-        '<span class="btn-label">' + p0Esc(p0T('Сохранить копию')) + '</span></button>';
+        (operator ? '' : ' disabled') + '>' + P0_ICON_COPY + '</button>';
     if (!builtin && preset.can_edit) {
-      actions += '<button type="button" class="btn btn-sm" data-p0-action="preset-overwrite" data-id="' + id + '"' +
+      actions += '<button type="button" class="btn btn-sm btn-icon" data-p0-action="preset-overwrite" data-id="' + id + '"' +
         ' aria-label="' + p0Esc(p0T('Перезаписать')) + '" title="' +
         p0Esc(operator ? p0T('Перезаписать конфиг текущими настройками из формы') : opTitle) + '"' +
-        (operator ? '' : ' disabled') + '>' + P0_ICON_SAVE +
-        '<span class="btn-label">' + p0Esc(p0T('Перезаписать')) + '</span></button>';
+        (operator ? '' : ' disabled') + '>' + P0_ICON_SAVE + '</button>';
     }
     if (canDelete) {
-      actions += '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="preset-delete" data-id="' + id + '"' +
-        ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH +
-        '<span class="btn-label">' + p0Esc(p0T('Удалить')) + '</span></button>';
+      actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="preset-delete" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '">' + P0_ICON_TRASH + '</button>';
     }
     return '<article class="race-preset-card" data-preset-id="' + id + '" data-preset-kind="' + (builtin ? 'builtin' : 'user') + '"' + (applied ? ' data-applied="1"' : '') + '>' +
       '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(displayName) + '</h3>' +
@@ -5273,9 +5272,59 @@
   }
   function p0NotifyStatus(status) {
     notifyStatus = status || {};
-    $('p0-notify-status').textContent = p0T('Очередь') + ': ' + (notifyStatus.queue_size || 0) + ' · ' + p0T('Отправлено') + ': ' + (notifyStatus.sent || 0) + ' · ' + p0T('Ошибок') + ': ' + (notifyStatus.failed || 0) + ' · ' + p0T('Последняя отправка') + ': ' + p0Date(notifyStatus.last_success);
-    Object.keys(notifyStatus.targets || {}).forEach(function (name) { var t = notifyStatus.targets[name]; $('p0-notify-status').textContent += ' · ' + name + ': ' + p0Date(t.last_success) + (t.last_error ? ' / ' + t.last_error : ''); });
+    var root = $('p0-stat-list');
+    if (!root) return;
+    function chip(kind, label, value, tone) {
+      return '<span class="p0-stat-chip' + (tone ? ' is-' + tone : '') + '">'
+        + '<span class="p0-stat-chip-label">' + p0Esc(label) + '</span>'
+        + '<strong class="p0-stat-chip-value">' + p0Esc(value) + '</strong></span>';
+    }
+    var html = '';
+    html += chip('queue', p0T('Очередь'), String(notifyStatus.queue_size || 0));
+    html += chip('sent', p0T('Отправлено'), String(notifyStatus.sent || 0), 'ok');
+    var failed = notifyStatus.failed || 0;
+    html += chip('failed', p0T('Ошибок'), String(failed), failed > 0 ? 'danger' : '');
+    html += chip('last', p0T('Последняя отправка'), p0Date(notifyStatus.last_success));
+    var targetNames = Object.keys(notifyStatus.targets || {});
+    if (targetNames.length) {
+      html += '<span class="p0-stat-targets">';
+      targetNames.forEach(function (name) {
+        var t = notifyStatus.targets[name] || {};
+        var value = p0Date(t.last_success) + (t.last_error ? ' / ' + t.last_error : '');
+        html += '<span class="p0-stat-chip p0-stat-chip--target' + (t.last_error ? ' is-danger' : '') + '" data-notify-target="' + p0Esc(name) + '">'
+          + '<span class="p0-stat-chip-label">' + p0Esc(name) + '</span>'
+          + '<span class="p0-stat-chip-value">' + p0Esc(value) + '</span></span>';
+      });
+      html += '</span>';
+    }
+    root.innerHTML = html;
     $('p0-notify-error').textContent = p0T('Последняя ошибка') + ': ' + (notifyStatus.last_error || '—');
+  }
+  function p0NotifyUpdateEventsMeta() {
+    var inputs = Array.prototype.slice.call(document.querySelectorAll('[data-notify-event]'));
+    var enabled = inputs.filter(function (el) { return el.checked; }).length;
+    var counter = $('p0-notify-events-count');
+    if (counter) counter.textContent = p0T('Включено {value} из 15').replace('{value}', String(enabled));
+    document.querySelectorAll('[data-notify-group-toggle]').forEach(function (toggle) {
+      var group = toggle.closest('[data-notify-group]');
+      var members = group ? Array.prototype.slice.call(group.querySelectorAll('[data-notify-event]')) : [];
+      var checked = members.filter(function (el) { return el.checked; }).length;
+      toggle.checked = members.length > 0 && checked === members.length;
+      toggle.indeterminate = checked > 0 && checked < members.length;
+    });
+  }
+  function p0NotifyBindEvents() {
+    document.querySelectorAll('[data-notify-event]').forEach(function (el) {
+      el.addEventListener('change', p0NotifyUpdateEventsMeta);
+    });
+    document.querySelectorAll('[data-notify-group-toggle]').forEach(function (toggle) {
+      toggle.addEventListener('change', function () {
+        var group = toggle.closest('[data-notify-group]');
+        if (!group) return;
+        group.querySelectorAll('[data-notify-event]').forEach(function (el) { el.checked = toggle.checked; });
+        p0NotifyUpdateEventsMeta();
+      });
+    });
   }
   function p0NotifyRender(data) {
     var s = data.settings, g = s.targets.generic, d = s.targets.discord, t = s.targets.telegram;
@@ -5303,6 +5352,7 @@
     $('p0-notify-timeout').value = s.timeout == null ? '' : s.timeout;
     $('p0-notify-interval').value = s.min_interval == null ? '' : s.min_interval;
     document.querySelectorAll('[data-notify-event]').forEach(function (el) { el.checked = !!(s.events || {})[el.dataset.notifyEvent]; });
+    p0NotifyUpdateEventsMeta();
     p0NotifyStatus(data.status);
   }
   function p0NotifyLoad() {
@@ -5354,6 +5404,9 @@
     });
     $('p0-notify-form').addEventListener('submit', function (event) { event.preventDefault(); if (this.reportValidity()) p0NotifyAction('/api/notify/settings', p0NotifyBody(), $('p0-notify-save')); });
     $('p0-notify-test').addEventListener('click', function () { p0NotifyAction('/api/notify/test', {}, this); });
+    p0NotifyBindEvents();
+    p0NotifyUpdateEventsMeta();
+    p0NotifyStatus(notifyStatus || {});
   }
 
   function p0OnShowModules() {
@@ -5370,10 +5423,116 @@
     return p0LoadRacePresets().then(p0LoadCalendar);
   }
 
+  /* ---------------------------------------------------------- system tabs */
+
+  function p0SystemTablist() {
+    return document.querySelector('.p0-system-tabs[role="tablist"]');
+  }
+
+  function p0SystemTabs() {
+    var list = p0SystemTablist();
+    if (!list) return [];
+    return Array.prototype.slice.call(list.querySelectorAll('[role="tab"][data-system-tab]'));
+  }
+
+  function p0SystemTabAvailable(tab) {
+    if (!tab || tab.hidden || tab.disabled || tab.getAttribute('aria-hidden') === 'true') return false;
+    var minRole = tab.getAttribute('data-p0-tab-min-role');
+    return !minRole || p0Can(minRole);
+  }
+
+  function p0SystemVisibleTabs() {
+    return p0SystemTabs().filter(p0SystemTabAvailable);
+  }
+
+  function p0SystemSwitchTab(key, focusTab) {
+    var tabs = p0SystemTabs();
+    if (!tabs.length) return '';
+    var visible = tabs.filter(p0SystemTabAvailable);
+    var target = null;
+    for (var i = 0; i < visible.length; i++) {
+      if (visible[i].getAttribute('data-system-tab') === key) { target = visible[i]; break; }
+    }
+    if (!target) target = visible[0] || null;
+    if (!target) return '';
+    var activeKey = target.getAttribute('data-system-tab') || '';
+    tabs.forEach(function (tab) {
+      var active = tab === target;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.tabIndex = active ? 0 : -1;
+      var panel = document.getElementById(tab.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !active;
+    });
+    state.systemTab = activeKey;
+    if (focusTab && typeof target.focus === 'function') target.focus();
+    return activeKey;
+  }
+
+  function p0SyncSystemTabs() {
+    var tabs = p0SystemTabs();
+    if (!tabs.length) return;
+    tabs.forEach(function (tab) {
+      var minRole = tab.getAttribute('data-p0-tab-min-role');
+      if (!minRole) return;
+      var allowed = p0Can(minRole);
+      tab.hidden = !allowed;
+      tab.disabled = !allowed;
+      tab.setAttribute('aria-hidden', allowed ? 'false' : 'true');
+    });
+    var available = p0SystemVisibleTabs();
+    if (!available.length) return;
+    var active = state.systemTab || '';
+    var exists = available.some(function (tab) { return tab.getAttribute('data-system-tab') === active; });
+    p0SystemSwitchTab(exists ? active : available[0].getAttribute('data-system-tab'), false);
+  }
+
+  function p0InitSystemTabs() {
+    var list = p0SystemTablist();
+    if (!list) return;
+    list.addEventListener('click', function (event) {
+      var target = event.target && event.target.closest
+        ? event.target.closest('[role="tab"][data-system-tab]') : null;
+      if (!target || !list.contains(target)) return;
+      p0SystemSwitchTab(target.getAttribute('data-system-tab'), false);
+    });
+    list.addEventListener('keydown', function (event) {
+      var keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+      if (keys.indexOf(event.key) < 0) return;
+      var tabs = p0SystemVisibleTabs();
+      var current = tabs.indexOf(document.activeElement);
+      if (current === -1) return;
+      event.preventDefault();
+      var next = current;
+      if (event.key === 'ArrowRight') {
+        next = current + 1;
+        if (next >= tabs.length) return;
+      } else if (event.key === 'ArrowLeft') {
+        next = current - 1;
+        if (next < 0) return;
+      } else if (event.key === 'Home') {
+        next = 0;
+      } else if (event.key === 'End') {
+        next = tabs.length - 1;
+      }
+      var target = tabs[next];
+      if (!target || target === document.activeElement) return;
+      tabs.forEach(function (tab) { tab.tabIndex = -1; });
+      target.tabIndex = 0;
+      target.focus();
+    });
+    p0SyncSystemTabs();
+  }
+
   function p0JumpTo(targetId) {
     if (!targetId) return;
     var target = document.getElementById(targetId);
     if (!target) return;
+    // Jump targets inside a hidden System sub-tab panel reveal that panel first.
+    var systemPanel = target.closest ? target.closest('.p0-system-panel') : null;
+    if (systemPanel && systemPanel.hidden && systemPanel.id) {
+      var ownerTab = document.querySelector('.p0-system-tab[aria-controls="' + systemPanel.id + '"]');
+      if (ownerTab) p0SystemSwitchTab(ownerTab.getAttribute('data-system-tab'), false);
+    }
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
     // Move focus to sections/cards too (tabindex=-1 gives them a focus target
@@ -5394,9 +5553,11 @@
       }
     });
     p0MobileLabels();
+    p0InitSystemTabs();
     p0BindEvents();
     p0CalendarKindChanged();
     document.querySelectorAll('[data-p0-jump]').forEach(function (btn) {
+      if (btn.hasAttribute('data-system-tab')) return;
       btn.addEventListener('click', function () { p0JumpTo(btn.getAttribute('data-p0-jump')); });
     });
     window.addEventListener('resize', p0CalendarApplyResponsive);
@@ -5451,6 +5612,7 @@
     p0UpdateBadgeState(modsUpdate.state);
     p0MetricsRender();
     if (notifyStatus) p0NotifyStatus(notifyStatus);
+    p0NotifyUpdateEventsMeta();
     p0LiveRender();
     p0RenderUsers();
     p0RenderRoleBadge();

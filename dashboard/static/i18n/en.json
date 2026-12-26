@@ -602,6 +602,7 @@
   "Сортировать по имени файла": "Sort by file name",
   "Сортировать по размеру": "Sort by size",
   "Состояние": "State",
+  "Состояние и уведомления": "Status and notifications",
   "Сохранить и перезагрузить": "Save and restart",
   "Сохранить изменения": "Save changes",
   "Сохранить пресет": "Save preset",
@@ -1273,8 +1274,6 @@
   "Нет игроков с BeamMP ID": "No players with a BeamMP ID",
   "Добавить выбранного": "Add selected",
   "загрузка server.log…": "loading server.log…",
-  "Рестарт 5 мин": "Restart in 5 min",
-  "Рестарт 1 мин": "Restart in 1 min",
   "Отсчёт…": "Countdown…",
   "Загрузка конфигурации… ": "Loading configuration…",
   "Тайминги уведомлений": "Notification timings",
@@ -1537,5 +1536,14 @@
   "попытка в": "next try at",
   "сообщений: {value} · последние из server.log": "messages: {value} · latest from server.log",
   "Последние результаты": "Recent results",
-  "Сервер не перезапустился.": "The server did not restart."
+  "Сервер не перезапустился.": "The server did not restart.",
+  "BeamNG": "BeamNG",
+  "Полные темы": "Full themes",
+  "Цветовые схемы": "Colour schemes",
+  "Предпросмотр темы": "Theme preview",
+  "Анонс: рестарт через 5 мин": "Announce: restart in 5 min",
+  "Анонс: рестарт через 1 мин": "Announce: restart in 1 min",
+  "Система": "System",
+  "Включить или выключить всю группу": "Enable or disable the whole group",
+  "Включено {value} из 15": "Enabled {value} of 15"
 }

@@ -151,6 +151,7 @@
         ['placeholder', 'title', 'aria-label'].forEach(function (name) {
           if (node.hasAttribute(name)) translate(node, name);
         });
+        if (node.tagName === 'OPTGROUP' && node.hasAttribute('label')) translate(node, 'label');
         if (node.matches('input[type=button], input[type=submit], input[type=reset]') && node.hasAttribute('value')) translate(node, 'value');
       }
       Array.from(node.childNodes).forEach(visit);

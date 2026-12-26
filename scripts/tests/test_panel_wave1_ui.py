@@ -185,19 +185,47 @@ class DomOrderTests(unittest.TestCase):
         )
         positions = [self.html.index(marker) for marker in markers]
         self.assertEqual(sorted(positions), positions)
-        # Jump targets stay in the same order as their sections.
-        nav = self.html[self.html.index('aria-label="Разделы системы"'):]
-        nav = nav[:nav.index('</nav>')]
+        # The System tablist still carries the legacy jump targets in order.
+        nav_start = self.html.rindex('<nav', 0, self.html.index('aria-label="Разделы системы"'))
+        nav = self.html[nav_start:self.html.index('</nav>', nav_start)]
+        self.assertIn('role="tablist"', nav)
         jumps = re.findall(r'data-p0-jump="([^"]+)"', nav)
         self.assertEqual(['p0-interface-card', 'p0-group-state',
                           'p0-group-files', 'p0-group-access'], jumps)
+        self.assertEqual(['interface', 'state', 'files', 'access'],
+                         re.findall(r'data-system-tab="([^"]+)"', nav))
+        self.assertEqual(4, nav.count('role="tab"'))
+        self.assertEqual(4, nav.count('aria-controls="p0-system-panel-'))
+        self.assertEqual(1, nav.count('aria-selected="true"'))
         for target in jumps:
             self.assertEqual(1, self.html.count('id="%s"' % target))
-        # Existing theme/brand logo marker slice stays intact.
+        # Four panels in the same order; Interface is the default open panel.
+        panels = re.findall(
+            r'<div id="(p0-system-panel-[^"]+)" class="p0-system-panel" '
+            r'role="tabpanel" aria-labelledby="([^"]+)" tabindex="0"( hidden)?>',
+            self.html)
+        self.assertEqual(
+            [('p0-system-panel-interface', 'p0-system-tab-interface', ''),
+             ('p0-system-panel-state', 'p0-system-tab-state', ' hidden'),
+             ('p0-system-panel-files', 'p0-system-tab-files', ' hidden'),
+             ('p0-system-panel-access', 'p0-system-tab-access', ' hidden')],
+            panels)
+        panel_positions = []
+        for panel_id, tab_id, _ in panels:
+            start = self.html.index('id="%s"' % panel_id)
+            panel_positions.append(start)
+            with self.subTest(panel=panel_id):
+                own_tab = self.html[self.html.index('id="%s"' % tab_id):]
+                own_tab = own_tab[:own_tab.index('>')]
+                self.assertIn('aria-controls="%s"' % panel_id, own_tab)
+        self.assertEqual(sorted(panel_positions), panel_positions)
+        # Existing theme/brand logo marker slice stays intact and lives in the
+        # default Interface panel, before the other panels.
         start = self.html.index('id="p0-interface-card"')
-        end = self.html.index('<h2 class="p0-system-group p0-group-state"', start)
+        end = self.html.index('id="p0-system-panel-state"', start)
         self.assertIn('id="dashboard-theme"', self.html[start:end])
         self.assertIn('id="p0-brand-logo-block"', self.html[start:end])
+        self.assertLess(end, self.html.index('id="p0-group-state"', start))
 
     def test_time_pane_has_one_dom_order_on_all_widths(self):
         start = self.html.index('<section id="pane-time"')

@@ -707,19 +707,19 @@
         const sbCpuText = document.getElementById('sb-cpu-text');
         const sbCpuBar = document.getElementById('sb-cpu-bar');
         if (sbCpuText) sbCpuText.innerText = `${d.cpu}%`;
-        if (sbCpuBar) sbCpuBar.style.width = `${Math.min(d.cpu, 100)}%`;
+        if (sbCpuBar) sbCpuBar.style.transform = `scaleX(${Math.min(Math.max(d.cpu, 0), 100) / 100})`;
 
         const sbRamText = document.getElementById('sb-ram-text');
         const sbRamBar = document.getElementById('sb-ram-bar');
         if (sbRamText) sbRamText.innerText = `${d.memory_mb} MB`;
-        if (sbRamBar) sbRamBar.style.width = `${Math.min((d.memory_mb / 2048) * 100, 100)}%`;
+        if (sbRamBar) sbRamBar.style.transform = `scaleX(${Math.min(Math.max((d.memory_mb / 2048) * 100, 0), 100) / 100})`;
 
         if (d.disk) {
           const sbDiskText = document.getElementById('sb-disk-text');
           const sbDiskBar = document.getElementById('sb-disk-bar');
           if (sbDiskText) sbDiskText.innerText = `${d.disk.free_str} свободно`;
           if (sbDiskBar) {
-            sbDiskBar.style.width = `${d.disk.percent}%`;
+            sbDiskBar.style.transform = `scaleX(${Math.min(Math.max(d.disk.percent, 0), 100) / 100})`;
             sbDiskBar.className = 'vital-fill'
               + (d.disk.percent > 85 ? ' danger' : d.disk.percent > 70 ? ' warning' : '');
           }

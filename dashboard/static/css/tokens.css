@@ -197,9 +197,9 @@
   --rc-shadow-panel: 0 18px 40px rgba(0, 0, 0, 0.45);
   --rc-shadow-sticky: 0 -8px 24px rgba(0, 0, 0, 0.35);
 
-  --rc-transition-fast: 120ms ease;
-  --rc-transition: 160ms ease;
-  --rc-transition-slow: 240ms ease;
+  --rc-transition-fast: 120ms var(--ease-out);
+  --rc-transition: 160ms var(--ease-out);
+  --rc-transition-slow: 240ms var(--ease-out);
 
   /* Layout */
   --rc-form-max: 1040px;
@@ -227,6 +227,27 @@
    the full themes (liquid-glass, material) round corners.
    ========================================================================== */
 :root {
+  /* Legacy aliases (Graphite default). Moved here from app.css so both the
+     dashboard and login share one palette source instead of drifting copies. */
+  --bg: #0b0c0f;
+  --sidebar-bg: #111317;
+  --card-bg: #15171d;
+  --card-inner: #101116;
+  --card-border: #242731;
+  --card-border-light: #2f3340;
+  --surface-hover: #1c1e26;
+  --surface-active: #242732;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --text: #f4f4f6;
+  --text-muted: #9a9eac;
+  --text-dim: #8a919e;
+  --success: #22c55e;
+  --danger: #ef4444;
+  --warning: #f59e0b;
+  --font: var(--rc-font-sans);
+  --mono: var(--rc-font-mono);
+
   /* Radius scale and component roles (graphite: square) */
   --radius-xs: 0px;
   --radius-sm: 0px;
@@ -249,7 +270,6 @@
   /* Motion */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --theme-transition: 180ms var(--ease-out);
 
   /* Channel helpers (overridden by each theme) */
   --accent-rgb: 59, 130, 246;
@@ -3605,11 +3625,13 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
 
 :where(.meter-fill) {
   display: block;
-  width: 0;
+  width: 100%;
   height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: var(--rc-radius);
   background: var(--rc-accent);
-  transition: width var(--rc-transition-slow);
+  transition: transform var(--rc-transition-slow);
 }
 
 :where(.meter-fill.is-ok) {

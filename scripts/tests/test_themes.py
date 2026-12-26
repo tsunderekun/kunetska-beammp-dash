@@ -35,7 +35,8 @@ FULL_THEMES = ('liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'b
 LOCALES = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
 THEME_I18N_KEYS = ('Тема оформления', 'Графит', 'Океан', 'Изумруд', 'Мотоспорт',
                    'Фиолетовая', 'Liquid Glass', 'Material You 3',
-                   'BeamNG Classic', 'BeamNG Modern', 'BeamNG Legacy')
+                   'BeamNG Classic', 'BeamNG Modern', 'BeamNG Legacy',
+                   'BeamNG', 'Полные темы', 'Цветовые схемы', 'Предпросмотр темы')
 GRAPHITE_LEGACY = {
     '--bg': '#0b0c0f', '--sidebar-bg': '#111317', '--card-bg': '#15171d',
     '--card-inner': '#101116', '--card-border': '#242731', '--card-border-light': '#2f3340',
@@ -252,22 +253,34 @@ class ThemeStructureTests(unittest.TestCase):
     def test_default_theme_is_beamng_classic_and_keeps_original_tokens(self):
         self.assertIn('<html lang="ru" data-theme="beamng-classic">', self.index)
         self.assertIn('<html lang="ru" data-theme="beamng-classic">', self.login)
-        root = declarations(first_block(self.style, ':root'))
-        for name, value in GRAPHITE_LEGACY.items():
-            self.assertEqual(value, root.get(name), name)
-        login_root = declarations(first_block(inline_style(self.login), ':root'))
-        for name in ('--bg', '--sidebar-bg', '--card-bg', '--card-inner',
-                     '--card-border', '--card-border-light', '--text-dim'):
-            self.assertEqual(root[name], login_root.get(name), name)
         tokens_root = {}
         for block in all_blocks(self.tokens, ':root'):
             tokens_root.update(declarations(block))
+        # The legacy Graphite aliases now live in tokens.css, not app.css.
+        for name, value in GRAPHITE_LEGACY.items():
+            self.assertEqual(value, tokens_root.get(name), name)
+        for name in ('--font', '--mono'):
+            self.assertIn(name, tokens_root, name)
+        app_root = declarations(first_block(self.style, ':root'))
+        for name in ('--bg', '--sidebar-bg', '--card-bg', '--card-inner',
+                     '--card-border', '--accent', '--text', '--text-muted',
+                     '--font', '--mono'):
+            self.assertNotIn(name, app_root, 'palette duplicate in app.css: %s' % name)
+        self.assertIn('--mobile-quicknav-height: 56px;', first_block(self.style, ':root'))
+        # login.html keeps an explicit sync'd fallback for when tokens.css fails.
+        login_root = declarations(first_block(inline_style(self.login), ':root'))
+        for name in ('--bg', '--sidebar-bg', '--card-bg', '--card-inner',
+                     '--card-border', '--card-border-light', '--text',
+                     '--text-muted', '--text-dim', '--danger'):
+            self.assertEqual(tokens_root[name], login_root.get(name), name)
         for name, value in GRAPHITE_RC.items():
             self.assertEqual(value, tokens_root.get(name), name)
         for name in ('--rc-bg', '--rc-surface-1', '--rc-surface-2', '--rc-accent', '--rc-text'):
             self.assertEqual(GRAPHITE_RC[name], tokens_root.get(name), name)
         # No theme block may override graphite.
         self.assertNotIn('html[data-theme="graphite"] {', self.tokens)
+        # The unused theme-transition helper is gone instead of sitting dead.
+        self.assertNotIn('--theme-transition', self.tokens)
 
     def test_every_theme_has_a_token_block(self):
         required = ('--bg', '--sidebar-bg', '--card-bg', '--card-inner', '--card-border',
@@ -877,7 +890,7 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertEqual(1, self.index.count('id="dashboard-theme"'))
         self.assertEqual(1, self.index.count('id="dashboard-language"'))
         pane_start = self.index.index('id="p0-interface-card"')
-        pane = self.index[pane_start:self.index.index('<h2 class="p0-system-group p0-group-state"', pane_start)]
+        pane = self.index[pane_start:self.index.index('id="p0-group-state"', pane_start)]
         self.assertIn('id="dashboard-theme"', pane)
         self.assertIn('for="dashboard-theme"', pane)
         self.assertIn('data-i18n="Тема оформления"', pane)
@@ -890,6 +903,33 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertIn('<option value="beamng-classic" data-i18n="BeamNG Classic">BeamNG Classic</option>', pane)
         self.assertIn('<option value="beamng-modern" data-i18n="BeamNG Modern">BeamNG Modern</option>', pane)
         self.assertIn('<option value="beamng-legacy" data-i18n="BeamNG Legacy">BeamNG Legacy</option>', pane)
+        # Option groups: BeamNG first (Classic default first), full themes, colour schemes.
+        groups = (
+            ('BeamNG', ('beamng-classic', 'beamng-modern', 'beamng-legacy')),
+            ('Полные темы', ('liquid-glass', 'material')),
+            ('Цветовые схемы', ('graphite', 'ocean', 'emerald', 'motorsport', 'violet')),
+        )
+        positions = [pane.index('<optgroup label="%s"' % label) for label, _ in groups]
+        self.assertEqual(sorted(positions), positions)
+        for label, values in groups:
+            start = pane.index('<optgroup label="%s"' % label)
+            end = pane.index('</optgroup>', start)
+            block = pane[start:end]
+            self.assertIn('data-i18n-label="%s"' % label, block)
+            option_positions = [block.index('<option value="%s"' % value) for value in values]
+            self.assertEqual(sorted(option_positions), option_positions)
+        self.assertLess(pane.index('beamng-classic'), pane.index('beamng-modern'))
+        # Static swatch uses live CSS variables (no hardcoded colours here).
+        self.assertIn('id="p0-theme-swatch"', pane)
+        self.assertIn('p0-theme-swatch-chip--bg', pane)
+        p0_css = read(P0_CSS)
+        swatch_css = p0_css[p0_css.index('.p0-theme-swatch {'):]
+        swatch_css = swatch_css[:swatch_css.index('.p0-interface-logo {')] if '.p0-interface-logo {' in swatch_css else swatch_css
+        for token in ('var(--bg)', 'var(--card-bg)', 'var(--accent)', 'var(--radius-input)', 'var(--text)'):
+            self.assertIn(token, swatch_css, token)
+        self.assertNotRegex(swatch_css, r'#[0-9a-fA-F]{3,8}\b|\brgba?\(')
+        # i18n translates optgroup labels through i18n.js.
+        self.assertIn("node.tagName === 'OPTGROUP'", read(ROOT / 'dashboard' / 'static' / 'js' / 'i18n.js'))
 
     def test_main_script_persists_and_syncs_theme(self):
         main = self.index.split('<script>', 1)[1].split('</script>', 1)[0]
@@ -927,6 +967,12 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         self.assertEqual('BeamNG Classic', en['BeamNG Classic'])
         self.assertEqual('BeamNG Modern', en['BeamNG Modern'])
         self.assertEqual('BeamNG Legacy', en['BeamNG Legacy'])
+        self.assertEqual('BeamNG', en['BeamNG'])
+        self.assertEqual('Full themes', en['Полные темы'])
+        self.assertEqual('Полные темы', ru['Полные темы'])
+        self.assertEqual('Colour schemes', en['Цветовые схемы'])
+        self.assertEqual('Цветовые схемы', ru['Цветовые схемы'])
+        self.assertEqual('Theme preview', en['Предпросмотр темы'])
         self.assertEqual('BeamNG: классика', ru['BeamNG Classic'])
         self.assertEqual('BeamNG: современный', ru['BeamNG Modern'])
         self.assertEqual('BeamNG: старый интерфейс', ru['BeamNG Legacy'])

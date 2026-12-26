@@ -325,7 +325,7 @@ class BrandLogoUiAndCssTests(unittest.TestCase):
 
     def test_interface_card_contains_admin_logo_controls(self):
         start = self.index.index('id="p0-interface-card"')
-        end = self.index.index('<h2 class="p0-system-group p0-group-state"', start)
+        end = self.index.index('id="p0-group-state"', start)
         card = self.index[start:end]
         for marker in ('id="p0-brand-logo-block"', 'data-admin-only', 'id="p0-brand-logo-preview"',
                        'id="p0-brand-logo-file"', 'accept="image/png,image/jpeg,image/webp"',

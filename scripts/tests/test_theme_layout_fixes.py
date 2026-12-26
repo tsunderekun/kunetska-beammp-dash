@@ -10,6 +10,7 @@ from scripts.dashboard_assets import bundle_index
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INDEX = os.path.join(ROOT, 'dashboard', 'templates', 'index.html')
 P0_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'p0.css')
+APP_CSS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'app.css')
 TOKENS = os.path.join(ROOT, 'dashboard', 'static', 'css', 'tokens.css')
 
 
@@ -22,6 +23,7 @@ class ThemeLayoutFixTests(unittest.TestCase):
     def setUp(self):
         self.index = bundle_index()
         self.p0 = read(P0_CSS)
+        self.app = read(APP_CSS)
         self.tokens = read(TOKENS)
 
     def test_events_action_bar_aligns_groups_and_wraps_right_side(self):
@@ -132,13 +134,47 @@ class ThemeLayoutFixTests(unittest.TestCase):
 
     def test_notifications_form_has_compact_wide_grid(self):
         media = self.p0[self.p0.index('@media (min-width: 1360px)'):]
-        media = media[:media.index('#p0-notify-status')]
+        media = media[:media.index('#p0-stat-list')]
         self.assertIn('#p0-notify-form {', media)
         self.assertIn('display: grid', media)
         self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', media)
         self.assertIn('#p0-notify-form > .p0-notify-core,', media)
-        self.assertIn('#p0-notify-form .p0-notify-events-grid { grid-template-columns: repeat(5, minmax(0, 1fr))', media)
+        self.assertIn('#p0-notify-form .p0-notify-events-groups { grid-template-columns: repeat(4, minmax(0, 1fr))', media)
+        self.assertIn('#p0-notify-form .p0-notify-events-grid { grid-template-columns: minmax(0, 1fr)', media)
         self.assertIn('#p0-notify-form .p0-notify-grid--timings { grid-template-columns: repeat(2, minmax(0, 1fr))', media)
+
+
+    def test_motion_and_layout_shift_guards(self):
+        # Action hint reserves its line instead of toggling display:none.
+        hint = re.search(r'\.ev-action-hint\s*\{([^}]*)\}', self.app)
+        self.assertIsNotNone(hint)
+        self.assertIn('min-height: 17px;', hint.group(1))
+        self.assertNotIn('.ev-action-hint:empty { display: none; }', self.app)
+        # Mobile toasts keep one bottom anchor while chat opens/closes.
+        self.assertNotIn('body.chat-open #toast-container', self.app)
+        # Progress bars animate transform, not width.
+        vital = re.search(r'\.vital-fill\s*\{([^}]*)\}', self.app)
+        self.assertIsNotNone(vital)
+        self.assertIn('transform-origin: left center;', vital.group(1))
+        self.assertIn('transition: transform 200ms var(--ease-out);', vital.group(1))
+        self.assertNotIn('transition: width', self.app)
+        self.assertNotIn('transition: width', self.tokens)
+        meter = self.tokens[self.tokens.index(':where(.meter-fill) {'):]
+        meter = meter[:meter.index('}')]
+        self.assertIn('transform-origin: left center;', meter)
+        self.assertIn('transition: transform var(--rc-transition-slow);', meter)
+        core = read(os.path.join(ROOT, 'dashboard', 'static', 'js', 'app-core.js'))
+        mods = read(os.path.join(ROOT, 'dashboard', 'static', 'js', 'app-mods.js'))
+        self.assertIn('sbCpuBar.style.transform = `scaleX(', core)
+        self.assertIn('sbRamBar.style.transform = `scaleX(', core)
+        self.assertIn('sbDiskBar.style.transform = `scaleX(', core)
+        self.assertNotIn(".style.width = `${pct}%`", mods)
+        self.assertIn("syncProgressFill').style.transform = `scaleX(${pct / 100})`", mods)
+        self.assertIn("syncProgressFill').style.transform = 'scaleX(1)'", mods)
+        # Legacy timing curves use the shared ease-out.
+        self.assertNotIn('cubic-bezier(0.32, 0.72, 0, 1)', self.app)
+        self.assertNotIn('transition: transform 0.15s ease', self.p0)
+        self.assertNotIn('transition: color 0.15s ease', self.p0)
 
 
 if __name__ == '__main__':

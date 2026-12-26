@@ -1,4 +1,5 @@
 """Static layout and contract checks for the notifications form."""
+import json
 import re
 import shutil
 import subprocess
@@ -18,11 +19,14 @@ VOID_TAGS = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link',
              'meta', 'param', 'source', 'track', 'wbr'}
 
 SERVICE_IDS = ('p0-notify-generic', 'p0-notify-discord', 'p0-notify-telegram')
-EVENT_KEYS = (
-    'player.kick', 'player.ban', 'player.mute', 'player.unban', 'player.unmute',
-    'server.start', 'server.stop', 'server.restart', 'server.crash',
-    'player.join', 'player.leave', 'race.start', 'race.finish', 'backup', 'incident',
+EVENT_GROUPS = (
+    ('players', ('player.kick', 'player.ban', 'player.mute', 'player.unban',
+                 'player.unmute', 'player.join', 'player.leave')),
+    ('server', ('server.start', 'server.stop', 'server.restart', 'server.crash')),
+    ('races', ('race.start', 'race.finish')),
+    ('system', ('backup', 'incident')),
 )
+EVENT_KEYS = tuple(key for _, keys in EVENT_GROUPS for key in keys)
 HINT_FIELDS = (
     ('p0-notify-url', 'p0-notify-url-hint'),
     ('p0-notify-secret', 'p0-notify-secret-hint'),
@@ -103,7 +107,7 @@ def notify_form_html(html):
 
 def notify_css(css):
     start = css.index('/* Notifications form')
-    end = css.index('#p0-notify-status, #p0-notify-error, #p0-notify-note', start)
+    end = css.index('#p0-stat-list, #p0-notify-error, #p0-notify-note', start)
     return css[start:css.index('\n', end)]
 
 
@@ -154,6 +158,26 @@ class NotifyLayoutMarkupTests(unittest.TestCase):
         self.assertTrue(fieldset.has_class('p0-notify-events'))
         self.assertIsNotNone(next((n for n in fieldset.iter_nodes()
                                    if n.has_class('p0-notify-events-grid')), None))
+        # The 15 switches are grouped into four semantic sections with a
+        # per-group master toggle and a live counter.
+        groups = [n for n in fieldset.iter_nodes()
+                  if n.tag == 'section' and n.has_class('p0-notify-event-group')]
+        self.assertEqual([key for key, _ in EVENT_GROUPS],
+                         [g.attrs.get('data-notify-group') for g in groups])
+        for group, (key, expected_keys) in zip(groups, EVENT_GROUPS):
+            title = group.find_id('p0-notify-group-%s-title' % key)
+            self.assertIsNotNone(title, key)
+            self.assertIn('aria-labelledby', group.attrs)
+            toggle = group.find_id('p0-notify-group-%s-toggle' % key)
+            self.assertIsNotNone(toggle, key)
+            self.assertEqual('checkbox', toggle.attrs.get('type'))
+            self.assertEqual(key, toggle.attrs.get('data-notify-group-toggle'))
+            members = [n.attrs.get('data-notify-event') for n in group.iter_nodes()
+                       if n.tag == 'input' and 'data-notify-event' in n.attrs]
+            self.assertEqual(list(expected_keys), members, key)
+            self.assertIsNotNone(next((n for n in group.iter_nodes()
+                                       if n.has_class('p0-notify-events-grid')), None), key)
+        self.assertIsNotNone(fieldset.find_id('p0-notify-events-count'))
 
     def test_service_checkboxes_are_group_headers(self):
         for section_id, title in (('p0-notify-generic', 'Generic webhook'),
@@ -204,12 +228,20 @@ class NotifyLayoutMarkupTests(unittest.TestCase):
             meta = label.closest(lambda n: n.has_class('p0-notify-field-meta'))
             self.assertIsNotNone(meta, clear_id)
             self.assertIsNotNone(meta.closest(lambda n: n.has_class('p0-field')))
-        # Activity options all use .p0-notify-option.
+        # Activity options all use .p0-notify-option; group masters use their own class.
         events = next(n for n in self.tree.iter_nodes() if n.tag == 'fieldset')
-        event_labels = [n for n in events.iter_nodes() if n.tag == 'label']
+        event_labels = [n for n in events.iter_nodes()
+                        if n.tag == 'label' and n.has_class('p0-notify-option')]
         self.assertEqual(15, len(event_labels))
         for label in event_labels:
             self.assertTrue(label.has_class('p0-notify-option'))
+        group_labels = [n for n in events.iter_nodes()
+                        if n.tag == 'label' and n.has_class('p0-notify-event-group-toggle')]
+        self.assertEqual(4, len(group_labels))
+        for label in group_labels:
+            input_node = next((n for n in label.iter_nodes() if n.tag == 'input'), None)
+            self.assertIsNotNone(input_node)
+            self.assertIn('data-notify-group-toggle', input_node.attrs)
 
     def test_hints_live_inside_their_fields(self):
         labels_by_for = {}
@@ -379,8 +411,57 @@ class NotifyLayoutCssTests(unittest.TestCase):
         self.assertIn('display: flex', switch)
         self.assertIn('align-items: center', switch)
 
+    def test_grouped_events_and_status_chips_use_tokens(self):
+        for selector in ('.p0-notify-events-head {', '.p0-notify-events-groups {',
+                         '.p0-notify-event-group {', '.p0-notify-event-group-head {',
+                         '.p0-notify-event-group-title {'):
+            self.assertIn(selector, self.block, selector)
+        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))',
+                      rule_body(self.block, '.p0-notify-event-group .p0-notify-events-grid {'))
+        status = self.css[self.css.index('.p0-stat-list {'):]
+        status = status[:status.index('\n.p0-empty-banner {')]
+        for selector in ('.p0-stat-list {', '.p0-stat-chip {',
+                         '.p0-stat-chip-label {', '.p0-stat-chip-value {',
+                         '.p0-stat-targets {'):
+            self.assertIn(selector, status, selector)
+        self.assertIn('var(--radius-chip)', status)
+        self.assertIn('var(--rc-surface-inset)', status)
+        self.assertNotRegex(status, r'#[0-9a-fA-F]{3,8}\b|\brgba?\(')
+
 
 class NotifyLayoutScriptTests(unittest.TestCase):
+    def test_group_toggles_and_status_chips_are_wired(self):
+        js = read(P0_JS)
+        for marker in (
+                'function p0NotifyUpdateEventsMeta()',
+                'function p0NotifyBindEvents()',
+                "querySelectorAll('[data-notify-group-toggle]')",
+                "p0T('Включено {value} из 15').replace('{value}', String(enabled))",
+                'toggle.indeterminate = checked > 0 && checked < members.length;',
+                "p0NotifyUpdateEventsMeta();",
+                "function chip(kind, label, value, tone)",
+                'p0-stat-chip-label',
+                'p0-stat-chip-value',
+                'data-notify-target='):
+            self.assertIn(marker, js, marker)
+        # Saving/loading still reads the same [data-notify-event] contract.
+        self.assertIn("querySelectorAll('[data-notify-event]').forEach(function (el) { events[el.dataset.notifyEvent] = el.checked; });", js)
+        # New notification strings exist in every locale.
+        locales = ('en', 'ru', 'de', 'es', 'fr', 'pl', 'pt-br')
+        keys = ('Игроки', 'Сервер', 'Заезды', 'Система', 'Все',
+                'Включить или выключить всю группу', 'Включено {value} из 15')
+        dictionaries = {}
+        for code in locales:
+            data = json.loads((P0_JS.parents[1] / 'i18n' / (code + '.json')).read_text(encoding='utf-8'))
+            dictionaries[code] = data
+            for key in keys:
+                self.assertIn(key, data, (code, key))
+                self.assertTrue(isinstance(data[key], str) and data[key].strip(), (code, key))
+        self.assertEqual('Enabled {value} of 15', dictionaries['en']['Включено {value} из 15'])
+        self.assertEqual('Включено {value} из 15', dictionaries['ru']['Включено {value} из 15'])
+        self.assertNotEqual(dictionaries['de']['Включено {value} из 15'],
+                            dictionaries['en']['Включено {value} из 15'])
+
     def test_inline_script_and_p0_js_pass_node_check(self):
         node = shutil.which('node')
         if not node:

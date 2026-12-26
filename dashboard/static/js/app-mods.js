@@ -582,7 +582,7 @@
 
         document.getElementById('syncCurrentFile').innerText = `[${i + 1}/${total}] ${item.name} (${item.size_str})`;
         const pct = Math.round((i / total) * 100);
-        document.getElementById('syncProgressFill').style.width = `${pct}%`;
+        document.getElementById('syncProgressFill').style.transform = `scaleX(${pct / 100})`;
         document.getElementById('syncProgressStats').innerText = `${pct}%`;
 
         const formData = new FormData();
@@ -599,7 +599,7 @@
         }
       }
 
-      document.getElementById('syncProgressFill').style.width = '100%';
+      document.getElementById('syncProgressFill').style.transform = 'scaleX(1)';
       document.getElementById('syncProgressStats').innerText = '100%';
       let restartError = '';
       if (uploaded) {
