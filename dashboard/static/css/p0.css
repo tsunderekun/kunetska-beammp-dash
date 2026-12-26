@@ -916,7 +916,7 @@
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 .race-preset-card-title {
   margin: 0;
@@ -927,22 +927,25 @@
   overflow-wrap: anywhere;
 }
 .race-preset-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  padding: 1px 7px;
-  border: 1px solid var(--rc-border);
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--rc-radius-sm);
   background: var(--rc-surface-2);
-  color: var(--rc-text-secondary);
-  font-size: 12px;
+  color: var(--rc-text-muted);
+  font-family: var(--font);
+  font-size: var(--rc-fs-12);
   font-weight: var(--rc-fw-semibold);
-  line-height: 1.5;
+  line-height: 1;
   white-space: nowrap;
 }
 .race-preset-badge[data-kind="builtin"] {
-  border-color: var(--preset-active-border);
-  background: var(--preset-active-bg);
-  color: var(--preset-active-text);
-  box-shadow: inset 2px 0 0 var(--preset-active-accent);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-muted);
 }
 .race-preset-summary {
   margin: 0;
@@ -974,7 +977,6 @@
   line-height: 1.45;
 }
 .race-preset-applied {
-  border-color: var(--preset-active-border);
   background: var(--preset-active-bg);
   color: var(--preset-active-text);
 }

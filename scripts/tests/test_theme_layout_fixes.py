@@ -47,8 +47,9 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('.race-preset-badge[data-kind="builtin"] {', self.p0)
         badge = self.p0[self.p0.index('.race-preset-badge[data-kind="builtin"]'):]
         badge = badge[:badge.index('}')]
-        self.assertIn('color: var(--preset-active-text)', badge)
+        self.assertIn('color: var(--rc-text-muted)', badge)
         self.assertNotIn('var(--rc-ok)', badge)
+        self.assertNotIn('inset 2px', badge)
         for theme in ('ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass',
                       'beamng-classic', 'beamng-modern', 'beamng-legacy'):
             block = re.search(r'html\[data-theme="%s"\]\s*\{(.*?)\n\}' % theme, self.tokens, re.S)

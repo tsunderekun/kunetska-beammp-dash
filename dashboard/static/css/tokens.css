@@ -2103,11 +2103,6 @@ html[data-theme="material"] .race-preset-chip {
   background: var(--md-surface-container-high);
   color: var(--md-on-surface-variant);
 }
-html[data-theme="material"] .race-preset-badge:not([data-kind="builtin"]) {
-  border-color: transparent;
-  background: var(--md-surface-container-high);
-  color: var(--md-on-surface-variant);
-}
 
 /* Lists inside cards are flat rows separated by a divider, not cards in cards. */
 html[data-theme="material"] .p0-users-list { gap: 0; }
