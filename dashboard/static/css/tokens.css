@@ -1285,12 +1285,9 @@ html[data-theme="liquid-glass"] :is(.card, .modal-card, .sidebar, .status-rail, 
   -webkit-backdrop-filter: none;
 }
 
-html[data-theme="liquid-glass"] .status-rail {
-  background-color: var(--glass-fill-inset);
-}
 html[data-theme="liquid-glass"] .status-hero {
-  background-color: transparent;
-  box-shadow: none;
+  background-color: var(--glass-fill-inset);
+  box-shadow: inset 0 1px 0 var(--glass-highlight-soft);
 }
 
 /* Buttons and fields: specular top edge, accent glint on focus/hover. */
@@ -2058,12 +2055,12 @@ html[data-theme="material"] .stat-card {
   box-shadow: none;
 }
 html[data-theme="material"] .status-rail {
-  background: var(--md-surface-container-low);
+  background: var(--md-surface-container);
   border-color: transparent;
   box-shadow: none;
   overflow: hidden;
 }
-html[data-theme="material"] .status-hero { background: transparent; }
+html[data-theme="material"] .status-hero { background: var(--md-surface-container-low); }
 html[data-theme="material"] .chat-widget-panel {
   background: var(--md-surface-container-high);
   border-color: transparent;

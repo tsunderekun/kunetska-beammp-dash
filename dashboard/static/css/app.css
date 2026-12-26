@@ -661,7 +661,7 @@
     .status-rail {
       display: grid;
       grid-template-columns: 1fr;
-      background: var(--card-inner);
+      background: var(--card-bg);
       border: 1px solid var(--card-border);
       margin-bottom: 18px;
     }
@@ -673,7 +673,8 @@
       align-items: center;
       gap: 10px 18px;
       padding: 18px 22px;
-      background: transparent;
+      background: var(--card-inner);
+      border-bottom: 1px solid var(--card-border);
       min-width: 0;
     }
 
