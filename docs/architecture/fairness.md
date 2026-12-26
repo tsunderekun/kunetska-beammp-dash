@@ -70,7 +70,7 @@
 - **Repair:** текущие `repair_mode` (disq/penalty/freeze5/checkpoint/allow) сохраняются. Reset-limit — отдельное правило, объявляется рядом; не считать штатный DQ ремонта вторым нарушением.
 - **Proposal:** после принятого голосования запуск проходит ready-check. Отмена/истечение proposal очищает ready state; одновременно proposal и active ready-check запрещены.
 
-Флаги будущего `fairness` capability: `ready_check`, `reset_limit`, `ghosting`, `blue_flags`, `auto_dq_cut`, `auto_dq_contact`, `appeal_log`. Отдельного модуля `fairness` пока нет: правила живут в `race` и включаются настройками заезда, а `modules.runtime` сейчас гейтит только `powerups` и `history`. `core`/`race` обязательны; журнал событий — core/history contract и не выключается флагом отдельного HUD. Отключение UI оставляет серверные правила.
+Флаги будущего `fairness` capability: `ready_check`, `reset_limit`, `ghosting`, `blue_flags`, `auto_dq_cut`, `auto_dq_contact`, `appeal_log`. Отдельного модуля `fairness` пока нет: правила живут в `race` и включаются настройками заезда, а `modules.runtime` гейтит `powerups`, `history`, `time` и `hud` (`core`, `race`, `admin` обязательны). `core`/`race` обязательны; журнал событий — core/history contract и не выключается флагом отдельного HUD. Отключение UI оставляет серверные правила.
 
 ## План, размер и приёмка
 

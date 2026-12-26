@@ -402,8 +402,9 @@
   --hint-text: #b6c2d9;
 
   /* Glass (only active in liquid-glass) */
-  --glass-blur: 22px;
-  --glass-saturate: 160%;
+  --glass-blur: 24px;
+  --glass-saturate: 180%;
+  --glass-brightness: 1.08;
   --glass-highlight: rgba(var(--tint-rgb), 0.18);
 }
 
@@ -940,9 +941,14 @@ html[data-theme="violet"] {
 /* ==========================================================================
    Liquid Glass — translucent layers over a deep aurora backdrop
    --------------------------------------------------------------------------
+   Inspired by iOS 26 Liquid Glass (Glisse): each pane carries a thin light
+   rim and a soft inner glow, nested panes drop the second blur and switch to
+   a recessed or raised tint so glass-on-glass layers stay distinct, corners
+   upgrade to superellipses where supported, and opaque fallbacks cover
+   reduced transparency, forced contrast and missing backdrop-filter.
    Every glass surface keeps a dark translucent fill so text contrast stays
-   AA even over the brightest gradient stop. Browsers without backdrop-filter
-   fall back to dense opaque surfaces in the @supports block below.
+   AA even over the brightest gradient stop. Blur is limited to top-level
+   surfaces; table rows, controls and nested panes get light and rim only.
    ========================================================================== */
 html[data-theme="liquid-glass"] {
   color-scheme: dark;
@@ -987,10 +993,10 @@ html[data-theme="liquid-glass"] {
   --sidebar-bg: rgba(14, 20, 32, 0.62);
   --card-bg: rgba(22, 29, 44, 0.58);
   --card-inner: rgba(10, 15, 25, 0.52);
-  --card-border: rgba(255, 255, 255, 0.14);
-  --card-border-light: rgba(255, 255, 255, 0.26);
-  --surface-hover: rgba(255, 255, 255, 0.09);
-  --surface-active: rgba(255, 255, 255, 0.15);
+  --card-border: rgba(255, 255, 255, 0.16);
+  --card-border-light: rgba(255, 255, 255, 0.32);
+  --surface-hover: rgba(255, 255, 255, 0.1);
+  --surface-active: rgba(255, 255, 255, 0.16);
   --accent: #64d2ff;
   --accent-hover: #0b5db8;
   --text: #f5f8ff;
@@ -1006,19 +1012,19 @@ html[data-theme="liquid-glass"] {
   --sidebar-footer-bg: rgba(10, 15, 25, 0.5);
   --brand-icon-bg: rgba(255, 255, 255, 0.08);
   --surface-raised: rgba(255, 255, 255, 0.1);
-  --nav-active-bg: rgba(255, 255, 255, 0.12);
+  --nav-active-bg: rgba(100, 210, 255, 0.16);
   --nav-badge-bg: rgba(255, 255, 255, 0.1);
   --vital-bar-bg: rgba(255, 255, 255, 0.12);
   --table-bg: rgba(12, 18, 30, 0.5);
   --table-head-bg: rgba(255, 255, 255, 0.05);
   --table-th-hover-bg: rgba(255, 255, 255, 0.1);
   --table-th-active-bg: rgba(255, 255, 255, 0.14);
-  --table-row-hover-bg: rgba(255, 255, 255, 0.05);
+  --table-row-hover-bg: rgba(255, 255, 255, 0.06);
   --table-row-border: rgba(255, 255, 255, 0.06);
   --bulk-bar-bg: rgba(255, 255, 255, 0.06);
-  --filter-active-bg: rgba(255, 255, 255, 0.14);
+  --filter-active-bg: rgba(100, 210, 255, 0.18);
   --time-phase-bg: rgba(255, 255, 255, 0.08);
-  --time-preset-hover-bg: rgba(255, 255, 255, 0.1);
+  --time-preset-hover-bg: rgba(255, 255, 255, 0.11);
   --terminal-bg: rgba(4, 7, 13, 0.78);
   --terminal-scroll-track: rgba(4, 7, 13, 0.6);
   --terminal-scroll-thumb: rgba(255, 255, 255, 0.22);
@@ -1061,11 +1067,32 @@ html[data-theme="liquid-glass"] {
   --log-err: #fda4af;
   --log-cmd: #e8f0ff;
   --focus-outline: #9be0ff;
-  --glass-blur: 22px;
-  --glass-saturate: 160%;
-  --glass-highlight: rgba(255, 255, 255, 0.18);
-  --shadow-toast: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-highlight);
-  --shadow-modal: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 var(--glass-highlight);
+
+  /* Glass material — blur, saturation and brightness; rim light; depth */
+  --glass-blur: 24px;
+  --glass-blur-panel: 14px;
+  --glass-saturate: 180%;
+  --glass-brightness: 1.08;
+  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
+  --glass-filter-panel: blur(var(--glass-blur-panel)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
+  --glass-filter-overlay: blur(10px) saturate(130%);
+  --glass-highlight: rgba(255, 255, 255, 0.3);
+  --glass-highlight-strong: rgba(255, 255, 255, 0.48);
+  --glass-highlight-soft: rgba(255, 255, 255, 0.12);
+  --glass-line: rgba(255, 255, 255, 0.16);
+  --glass-line-strong: rgba(255, 255, 255, 0.32);
+  --glass-shade: rgba(0, 0, 0, 0.32);
+  --glass-inner-glow: rgba(255, 255, 255, 0.055);
+  --glass-accent: rgba(var(--accent-rgb), 0.52);
+  --glass-accent-soft: rgba(var(--accent-rgb), 0.18);
+  --glass-fill-inset: rgba(7, 11, 20, 0.44);
+  --glass-fill-raise: rgba(255, 255, 255, 0.07);
+  --glass-fill-control: rgba(6, 10, 18, 0.52);
+  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 96px);
+  --glass-sheen-control: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02) 55%, rgba(0, 0, 0, 0.08));
+  --glass-sheen-control-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.05) 55%, rgba(0, 0, 0, 0.04));
+  --shadow-toast: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-highlight), inset 0 1px 18px var(--glass-inner-glow);
+  --shadow-modal: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 var(--glass-highlight-strong), inset 0 1px 24px var(--glass-inner-glow);
   --shadow-floating: 0 12px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 var(--glass-highlight);
   --shadow-drawer: 16px 0 48px rgba(0, 0, 0, 0.5);
   --shadow-quicknav: 0 -12px 32px rgba(0, 0, 0, 0.4);
@@ -1081,8 +1108,8 @@ html[data-theme="liquid-glass"] {
   --rc-surface-active: rgba(255, 255, 255, 0.15);
   --rc-surface-scrim: rgba(3, 6, 12, 0.6);
   --rc-border-subtle: rgba(255, 255, 255, 0.08);
-  --rc-border: rgba(255, 255, 255, 0.14);
-  --rc-border-strong: rgba(255, 255, 255, 0.26);
+  --rc-border: rgba(255, 255, 255, 0.16);
+  --rc-border-strong: rgba(255, 255, 255, 0.3);
   --rc-border-field: #869ab8;
   --rc-border-field-hover: #b9c9df;
   --rc-text: #f5f8ff;
@@ -1128,6 +1155,7 @@ html[data-theme="liquid-glass"] body {
   background-repeat: no-repeat;
 }
 
+/* Top-level glass: blur + saturation + brightness and a light rim. */
 html[data-theme="liquid-glass"] .sidebar,
 html[data-theme="liquid-glass"] .card,
 html[data-theme="liquid-glass"] .stat-card,
@@ -1139,35 +1167,34 @@ html[data-theme="liquid-glass"] .table-container,
 html[data-theme="liquid-glass"] .terminal,
 html[data-theme="liquid-glass"] .time-hero,
 html[data-theme="liquid-glass"] .time-slider-wrap,
-html[data-theme="liquid-glass"] .time-preset-card,
-html[data-theme="liquid-glass"] .time-control-block,
 html[data-theme="liquid-glass"] .ev-phase,
-html[data-theme="liquid-glass"] .ev-info-card,
-html[data-theme="liquid-glass"] .ev-fieldset,
-html[data-theme="liquid-glass"] .ev-pool-filters,
-html[data-theme="liquid-glass"] .ev-preset-card,
-html[data-theme="liquid-glass"] .ev-rule,
 html[data-theme="liquid-glass"] .filter-tabs,
 html[data-theme="liquid-glass"] .bulk-actions-bar,
 html[data-theme="liquid-glass"] .tools-strip,
 html[data-theme="liquid-glass"] .sync-tools,
-html[data-theme="liquid-glass"] .p0-notify-group,
-html[data-theme="liquid-glass"] .p0-notify-events,
-html[data-theme="liquid-glass"] .p0-inline-form,
-html[data-theme="liquid-glass"] .p0-calendar-card,
-html[data-theme="liquid-glass"] .p0-kpi,
-html[data-theme="liquid-glass"] .p0-card-fact,
-html[data-theme="liquid-glass"] .p0-user-row,
-html[data-theme="liquid-glass"] .race-preset-card,
 html[data-theme="liquid-glass"] .restart-countdown,
 html[data-theme="liquid-glass"] .login-card,
 html[data-theme="liquid-glass"] .mobile-topbar,
 html[data-theme="liquid-glass"] .mobile-quicknav,
 html[data-theme="liquid-glass"] .modal-overlay {
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
 }
 
+/* Large scrollable canvases: a lighter frost keeps scrolling cheap. */
+html[data-theme="liquid-glass"] .table-container,
+html[data-theme="liquid-glass"] .terminal {
+  backdrop-filter: var(--glass-filter-panel);
+  -webkit-backdrop-filter: var(--glass-filter-panel);
+}
+
+html[data-theme="liquid-glass"] .modal-overlay {
+  background: rgba(2, 4, 10, 0.58);
+  backdrop-filter: var(--glass-filter-overlay);
+  -webkit-backdrop-filter: var(--glass-filter-overlay);
+}
+
+/* Rim light on panels and cards: bright top line, inner glow, soft drop. */
 html[data-theme="liquid-glass"] .card,
 html[data-theme="liquid-glass"] .stat-card,
 html[data-theme="liquid-glass"] .status-rail,
@@ -1176,18 +1203,21 @@ html[data-theme="liquid-glass"] .table-container,
 html[data-theme="liquid-glass"] .time-hero,
 html[data-theme="liquid-glass"] .time-slider-wrap,
 html[data-theme="liquid-glass"] .ev-phase,
-html[data-theme="liquid-glass"] .ev-pool-filters,
-html[data-theme="liquid-glass"] .p0-notify-group,
-html[data-theme="liquid-glass"] .p0-notify-events,
-html[data-theme="liquid-glass"] .p0-inline-form,
 html[data-theme="liquid-glass"] .restart-countdown {
   border-color: var(--card-border);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 18px 44px rgba(0, 0, 0, 0.32);
+  border-top-color: var(--glass-highlight);
+  background-image: var(--glass-sheen);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 1px 18px var(--glass-inner-glow),
+    0 18px 44px rgba(0, 0, 0, 0.34);
 }
 
 html[data-theme="liquid-glass"] .modal-card,
 html[data-theme="liquid-glass"] .login-card {
   border-color: var(--card-border-light);
+  border-top-color: var(--glass-highlight-strong);
+  background-image: var(--glass-sheen);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
@@ -1195,7 +1225,6 @@ html[data-theme="liquid-glass"] .login-card {
 html[data-theme="liquid-glass"] .status-rail { overflow: hidden; }
 html[data-theme="liquid-glass"] .toast { box-shadow: var(--shadow-toast); }
 html[data-theme="liquid-glass"] .modal-footer { background: var(--modal-footer-bg); }
-html[data-theme="liquid-glass"] .modal-overlay { background: rgba(2, 4, 10, 0.58); }
 
 html[data-theme="liquid-glass"] .nav-item {
   margin: 2px 10px;
@@ -1204,11 +1233,144 @@ html[data-theme="liquid-glass"] .nav-item {
 }
 html[data-theme="liquid-glass"] .sidebar.collapsed .nav-item { width: calc(100% - 20px); }
 
-html[data-theme="liquid-glass"] .input-field {
-  background: rgba(8, 12, 20, 0.55);
+/* Glass on glass: nested panes drop the second blur and switch to a recessed
+   well or a raised tint so they read as separate layers, not as one slab. */
+html[data-theme="liquid-glass"] :is(.card, .modal-card, .sidebar, .status-rail, .chat-widget-panel, .login-card) :is(
+  .ev-fieldset,
+  .ev-rule,
+  .ev-pool-filters,
+  .p0-notify-group,
+  .p0-notify-events,
+  .p0-inline-form,
+  .table-container,
+  .terminal,
+  .filter-tabs
+) {
+  background-color: var(--glass-fill-inset);
+  background-image: none;
+  border-color: var(--glass-line);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.24),
+    inset 0 -1px 0 var(--glass-highlight-soft);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-html[data-theme="liquid-glass"] .input-field:focus {
-  box-shadow: 0 0 0 3px rgba(100, 210, 255, 0.22);
+
+html[data-theme="liquid-glass"] :is(.card, .modal-card, .sidebar, .status-rail, .chat-widget-panel, .login-card) :is(
+  .ev-info-card,
+  .ev-preset-card,
+  .race-preset-card,
+  .time-preset-card,
+  .time-control-block,
+  .p0-calendar-card,
+  .p0-kpi,
+  .p0-card-fact,
+  .p0-user-row
+) {
+  background-color: var(--glass-fill-raise);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 72px);
+  border-color: var(--glass-line);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight-soft),
+    inset 0 1px 14px var(--glass-inner-glow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-theme="liquid-glass"] .status-hero {
+  background-color: var(--glass-fill-inset);
+  box-shadow: inset 0 1px 0 var(--glass-highlight-soft);
+}
+
+/* Buttons and fields: specular top edge, accent glint on focus/hover. */
+html[data-theme="liquid-glass"] .btn {
+  background-image: var(--glass-sheen-control);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 var(--glass-shade),
+    0 2px 6px rgba(0, 0, 0, 0.22);
+}
+html[data-theme="liquid-glass"] .btn.btn-icon {
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight-soft),
+    inset 0 -1px 0 var(--glass-shade);
+}
+html[data-theme="liquid-glass"] .btn.btn-ghost,
+html[data-theme="liquid-glass"] .btn.btn-danger-ghost,
+html[data-theme="liquid-glass"] .btn.ev-stop-btn,
+html[data-theme="liquid-glass"] .btn.bulk-delete,
+html[data-theme="liquid-glass"] .btn.row-action--danger {
+  background-image: none;
+  box-shadow: inset 0 1px 0 var(--glass-highlight-soft);
+}
+html[data-theme="liquid-glass"] .btn.btn-primary {
+  background-image: radial-gradient(120% 140% at 50% 0%, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.05) 48%, rgba(0, 0, 0, 0.1));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(var(--accent-rgb), 0.2),
+    0 8px 22px rgba(10, 82, 158, 0.36);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.24);
+}
+html[data-theme="liquid-glass"] .btn.btn-success,
+html[data-theme="liquid-glass"] .btn.btn-warning,
+html[data-theme="liquid-glass"] .btn.btn-danger {
+  background-image: var(--glass-sheen-control);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight-strong),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.3),
+    0 4px 14px rgba(0, 0, 0, 0.26);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.26);
+}
+html[data-theme="liquid-glass"] .btn.btn-ghost:hover:not(:disabled),
+html[data-theme="liquid-glass"] .btn.btn-danger-ghost:hover:not(:disabled),
+html[data-theme="liquid-glass"] .btn.ev-stop-btn:hover:not(:disabled) {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 70%);
+}
+
+html[data-theme="liquid-glass"] .input-field,
+html[data-theme="liquid-glass"] select.input-field,
+html[data-theme="liquid-glass"] .lang-select,
+html[data-theme="liquid-glass"] .login-card input {
+  background-color: var(--glass-fill-control);
+  background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.03));
+  border-color: var(--border-field);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.36),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+}
+html[data-theme="liquid-glass"] .input-field:focus,
+html[data-theme="liquid-glass"] .lang-select:focus,
+html[data-theme="liquid-glass"] .login-card input:focus {
+  border-color: var(--accent);
+  background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.2), rgba(var(--accent-rgb), 0.05));
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.3),
+    inset 0 -1px 0 rgba(var(--accent-rgb), 0.55),
+    0 0 0 3px rgba(var(--accent-rgb), 0.22),
+    0 0 18px rgba(var(--accent-rgb), 0.14);
+}
+
+html[data-theme="liquid-glass"] .nav-item.active {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 78%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 0 0 1px var(--glass-accent-soft),
+    0 6px 18px rgba(0, 0, 0, 0.24);
+}
+html[data-theme="liquid-glass"] .nav-item:hover:not(.active) {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 80%);
+  box-shadow: inset 0 1px 0 var(--glass-highlight-soft);
+}
+html[data-theme="liquid-glass"] .filter-btn.active {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 80%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 0 0 1px var(--glass-accent-soft);
+}
+html[data-theme="liquid-glass"] .filter-btn:hover:not(.active) {
+  box-shadow: inset 0 1px 0 var(--glass-highlight-soft);
 }
 
 html[data-theme="liquid-glass"] .btn,
@@ -1231,6 +1393,7 @@ html[data-theme="liquid-glass"] .btn:active:not(:disabled),
 html[data-theme="liquid-glass"] .filter-btn:active:not(:disabled),
 html[data-theme="liquid-glass"] .nav-item:active {
   transform: scale(0.97);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.32);
 }
 
 html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
@@ -1239,12 +1402,43 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
 }
 
 @media (hover: hover) and (pointer: fine) {
+  html[data-theme="liquid-glass"] .btn:hover:not(:disabled) {
+    background-image: var(--glass-sheen-control-hover);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight-strong),
+      inset 0 -1px 0 var(--glass-shade),
+      0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  html[data-theme="liquid-glass"] .btn.btn-primary:hover:not(:disabled) {
+    background-image: radial-gradient(120% 140% at 50% 0%, rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0.08) 50%, rgba(0, 0, 0, 0.04));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.68),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+      0 0 0 1px rgba(var(--accent-rgb), 0.44),
+      0 10px 26px rgba(var(--accent-rgb), 0.22);
+  }
+  html[data-theme="liquid-glass"] .input-field:hover,
+  html[data-theme="liquid-glass"] .lang-select:hover,
+  html[data-theme="liquid-glass"] .login-card input:hover {
+    border-color: var(--border-field-hover);
+  }
   html[data-theme="liquid-glass"] .ev-preset-card:hover,
   html[data-theme="liquid-glass"] .race-preset-card:hover,
   html[data-theme="liquid-glass"] .p0-calendar-card:hover,
   html[data-theme="liquid-glass"] .time-preset-card:hover {
     border-color: var(--card-border-light);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 22px 52px rgba(0, 0, 0, 0.38);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight-strong),
+      inset 0 1px 18px var(--glass-inner-glow),
+      0 22px 52px rgba(0, 0, 0, 0.4),
+      0 0 24px rgba(var(--accent-rgb), 0.08);
+  }
+  html[data-theme="liquid-glass"] .ev-preset-card.is-active,
+  html[data-theme="liquid-glass"] .race-preset-card.is-active {
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      inset 0 0 18px var(--glass-accent-soft),
+      0 0 0 1px var(--glass-accent-soft);
   }
 }
 
@@ -1254,8 +1448,79 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
     height: calc(100vh - 24px);
     height: calc(100dvh - 24px);
     border: 1px solid var(--card-border);
+    border-top-color: var(--glass-highlight);
     border-radius: var(--radius-xl);
-    box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 60px rgba(0, 0, 0, 0.4);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 140px);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      inset 0 1px 22px var(--glass-inner-glow),
+      0 24px 60px rgba(0, 0, 0, 0.4);
+  }
+}
+
+/* Progressive corner upgrade: superellipse corners on browsers that have
+   corner-shape; older browsers keep the plain border-radius fallback. */
+@supports (corner-shape: squircle) {
+  html[data-theme="liquid-glass"] :where(
+    .sidebar,
+    .card,
+    .stat-card,
+    .status-rail,
+    .chat-widget-panel,
+    .modal-card,
+    .toast,
+    .table-container,
+    .terminal,
+    .time-hero,
+    .time-slider-wrap,
+    .ev-phase,
+    .ev-info-card,
+    .ev-fieldset,
+    .ev-preset-card,
+    .ev-rule,
+    .ev-pool-filters,
+    .filter-tabs,
+    .bulk-actions-bar,
+    .tools-strip,
+    .sync-tools,
+    .p0-notify-group,
+    .p0-notify-events,
+    .p0-inline-form,
+    .p0-calendar-card,
+    .p0-kpi,
+    .p0-card-fact,
+    .p0-user-row,
+    .race-preset-card,
+    .restart-countdown,
+    .time-preset-card,
+    .time-control-block,
+    .input-field,
+    .lang-select,
+    .login-card input,
+    .mobile-topbar,
+    .mobile-quicknav
+  ) {
+    corner-shape: squircle;
+  }
+}
+
+/* Phones: lighter blur and slightly denser fills keep text crisp and scroll
+   smooth; large scrolling canvases and the hidden drawer skip backdrop blur. */
+@media (max-width: 900px) {
+  html[data-theme="liquid-glass"] {
+    --glass-blur: 14px;
+    --glass-blur-panel: 8px;
+    --glass-filter-panel: none;
+    --glass-brightness: 1.05;
+    --card-bg: rgba(18, 26, 41, 0.68);
+    --sidebar-bg: rgba(12, 18, 30, 0.86);
+    --table-bg: rgba(9, 14, 24, 0.72);
+    --terminal-bg: rgba(4, 7, 13, 0.86);
+    --glass-fill-inset: rgba(7, 11, 20, 0.5);
+  }
+  html[data-theme="liquid-glass"] .sidebar:not(.mobile-open) {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 
@@ -1271,7 +1536,7 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
     --sidebar-footer-bg: #0b111c;
     --brand-icon-bg: #1b2638;
     --surface-raised: #1b2638;
-    --nav-active-bg: #1f2e46;
+    --nav-active-bg: #172a44;
     --nav-badge-bg: #1e2b41;
     --vital-bar-bg: #1c2940;
     --table-bg: #0d1422;
@@ -1281,7 +1546,7 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
     --table-row-hover-bg: #111a2a;
     --table-row-border: #172236;
     --bulk-bar-bg: #131c2d;
-    --filter-active-bg: #1e2b41;
+    --filter-active-bg: #17314a;
     --time-phase-bg: #152033;
     --time-preset-hover-bg: #162134;
     --terminal-bg: #070b13;
@@ -1289,6 +1554,20 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
     --terminal-scroll-thumb: #2a3a55;
     --modal-footer-bg: #0d131f;
     --toast-bg: #141c2c;
+    --glass-fill-inset: #0c121e;
+    --glass-fill-raise: #172235;
+    --glass-fill-control: #070b13;
+    --glass-line: #243349;
+    --glass-highlight: rgba(255, 255, 255, 0.2);
+    --glass-highlight-soft: rgba(255, 255, 255, 0.08);
+    --glass-highlight-strong: rgba(255, 255, 255, 0.28);
+    --glass-inner-glow: transparent;
+    --glass-filter: none;
+    --glass-filter-panel: none;
+    --glass-filter-overlay: none;
+    --glass-sheen: none;
+    --glass-sheen-control: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06));
+    --glass-sheen-control-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.04));
     --rc-surface-1: #0d131f;
     --rc-surface-2: #121a29;
     --rc-surface-3: #182133;
@@ -1325,6 +1604,143 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
   html[data-theme="liquid-glass"] .nav-item:active {
     transform: none;
   }
+  html[data-theme="liquid-glass"] .modal-card {
+    animation: none;
+  }
+}
+
+/* Reduced transparency: solid, dense surfaces, no blur or translucent fill. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="liquid-glass"] {
+    --sidebar-bg: #0d131f;
+    --card-bg: #121a29;
+    --card-inner: #0c121e;
+    --surface-hover: #1b2436;
+    --surface-active: #243049;
+    --sidebar-brand-bg: #111827;
+    --sidebar-actions-bg: #0f1624;
+    --sidebar-footer-bg: #0b111c;
+    --brand-icon-bg: #1b2638;
+    --surface-raised: #1b2638;
+    --nav-active-bg: #172a44;
+    --nav-badge-bg: #1e2b41;
+    --vital-bar-bg: #1c2940;
+    --table-bg: #0d1422;
+    --table-head-bg: #141d2e;
+    --table-th-hover-bg: #1b273b;
+    --table-th-active-bg: #1f2e46;
+    --table-row-hover-bg: #111a2a;
+    --table-row-border: #172236;
+    --bulk-bar-bg: #131c2d;
+    --filter-active-bg: #17314a;
+    --time-phase-bg: #152033;
+    --time-preset-hover-bg: #162134;
+    --terminal-bg: #070b13;
+    --terminal-scroll-track: #0a0f19;
+    --terminal-scroll-thumb: #2a3a55;
+    --modal-footer-bg: #0d131f;
+    --toast-bg: #141c2c;
+    --glass-fill-inset: #0c121e;
+    --glass-fill-raise: #172235;
+    --glass-fill-control: #070b13;
+    --glass-line: #243349;
+    --glass-highlight: rgba(255, 255, 255, 0.2);
+    --glass-highlight-soft: rgba(255, 255, 255, 0.08);
+    --glass-highlight-strong: rgba(255, 255, 255, 0.28);
+    --glass-inner-glow: transparent;
+    --glass-filter: none;
+    --glass-filter-panel: none;
+    --glass-filter-overlay: none;
+    --glass-sheen: none;
+    --glass-sheen-control: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06));
+    --glass-sheen-control-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.04));
+    --rc-surface-1: #0d131f;
+    --rc-surface-2: #121a29;
+    --rc-surface-3: #182133;
+    --rc-surface-inset: #0c121e;
+    --rc-surface-hover: #1b2436;
+    --rc-surface-active: #243049;
+    --rc-border-subtle: #1a2538;
+    --rc-border: #2c3a50;
+    --rc-border-strong: #44587a;
+  }
+  html[data-theme="liquid-glass"] .modal-overlay {
+    background: rgba(2, 4, 10, 0.82);
+  }
+}
+
+/* Forced contrast: denser glass, bright rims and borders, no blur. */
+@media (prefers-contrast: more) {
+  html[data-theme="liquid-glass"] {
+    --card-bg: rgba(12, 18, 30, 0.92);
+    --sidebar-bg: rgba(10, 15, 25, 0.94);
+    --card-inner: rgba(6, 10, 18, 0.9);
+    --card-border: rgba(255, 255, 255, 0.58);
+    --card-border-light: rgba(255, 255, 255, 0.82);
+    --glass-line: rgba(255, 255, 255, 0.48);
+    --glass-line-strong: rgba(255, 255, 255, 0.76);
+    --glass-highlight: rgba(255, 255, 255, 0.72);
+    --glass-highlight-strong: rgba(255, 255, 255, 0.9);
+    --glass-inner-glow: transparent;
+    --glass-fill-inset: rgba(4, 7, 13, 0.92);
+    --glass-fill-raise: rgba(22, 31, 48, 0.92);
+    --glass-fill-control: #070b13;
+    --glass-filter: none;
+    --glass-filter-panel: none;
+    --glass-filter-overlay: none;
+    --glass-sheen: none;
+    --surface-hover: #26344b;
+    --surface-active: #31405c;
+    --surface-raised: #1b2638;
+    --sidebar-brand-bg: #111827;
+    --sidebar-actions-bg: #0f1624;
+    --sidebar-footer-bg: #0b111c;
+    --brand-icon-bg: #1b2638;
+    --nav-active-bg: #17314a;
+    --nav-badge-bg: #1e2b41;
+    --vital-bar-bg: #1c2940;
+    --table-head-bg: #131c2c;
+    --table-th-hover-bg: #1b273b;
+    --table-th-active-bg: #1f2e46;
+    --table-row-hover-bg: #111a2a;
+    --table-row-border: #2a3a52;
+    --bulk-bar-bg: #131c2d;
+    --time-phase-bg: #152033;
+    --time-preset-hover-bg: #162134;
+    --table-bg: #0a101c;
+    --table-head-bg: #131c2c;
+    --terminal-bg: #05080f;
+    --toast-bg: #141c2c;
+    --modal-footer-bg: #0d131f;
+    --filter-active-bg: #17314a;
+    --rc-surface-1: #0d131f;
+    --rc-surface-2: #121a29;
+    --rc-surface-3: #182133;
+    --rc-surface-inset: #0c121e;
+    --rc-border-subtle: rgba(255, 255, 255, 0.36);
+    --rc-border: rgba(255, 255, 255, 0.52);
+    --rc-border-strong: rgba(255, 255, 255, 0.78);
+    --rc-border-field: #c9d6e8;
+    --rc-border-field-hover: #f2f7ff;
+    --border-field: #c9d6e8;
+    --border-field-hover: #f2f7ff;
+    --text-muted: #e6eefb;
+    --text-dim: #d5e0f2;
+    --rc-text-muted: #e6eefb;
+    --rc-text-dim: #d5e0f2;
+    --accent-text: #c4ecff;
+    --focus-outline: #ffffff;
+  }
+  html[data-theme="liquid-glass"] body {
+    background-image: none;
+  }
+  html[data-theme="liquid-glass"] .modal-overlay {
+    background: rgba(2, 4, 10, 0.86);
+  }
+  html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
+    outline: 3px solid var(--focus-outline);
+    outline-offset: 2px;
+  }
 }
 
 /* ==========================================================================
@@ -1333,7 +1749,10 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
 html[data-theme="material"] {
   color-scheme: dark;
 
-  /* Shape scale: extra-small 4 / small 8 / medium 12 / large 16 / extra-large 28 */
+  /* Shape scale: extra-small 4 / small 8 / medium 12 / large 16 / extra-large 28.
+     Each component family keeps its own M3 shape: full for buttons and nav
+     indicators, small for chips/badges, medium for repeated cards, large for
+     top-level panels, extra-large for dialogs, extra-small for fields. */
   --radius-xs: 4px;
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -1342,7 +1761,7 @@ html[data-theme="material"] {
   --radius-pill: 999px;
   --radius-button: var(--radius-pill);
   --radius-chip: var(--radius-sm);
-  --radius-card: var(--radius-lg);
+  --radius-card: var(--radius-md);
   --radius-panel: var(--radius-lg);
   --radius-modal: var(--radius-xl);
   --radius-input: var(--radius-xs);
@@ -1393,11 +1812,19 @@ html[data-theme="material"] {
   --preset-active-bg: var(--md-primary-container);
   --preset-active-text: var(--md-on-primary-container);
 
-  /* M3 state layers and elevation */
+  /* M3 state layers and elevation. Hover 8%, focus/pressed 10%, drag 16%.
+     Filled primary keeps its label and darkens by the on-primary state layer
+     instead of swapping to a different container role on hover. */
   --md-state-hover: rgba(230, 224, 233, 0.08);
   --md-state-focus: rgba(230, 224, 233, 0.1);
   --md-state-pressed: rgba(230, 224, 233, 0.1);
+  --md-state-drag: rgba(230, 224, 233, 0.16);
   --md-state-primary-hover: rgba(208, 188, 255, 0.12);
+  --md-state-selected-hover: #574f65;
+  --md-primary-hover: #c4aff4;
+  --md-primary-pressed: #c1acf1;
+  --md-disabled-container: rgba(230, 224, 233, 0.12);
+  --md-disabled-content: rgba(230, 224, 233, 0.38);
   --md-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
   --md-elevation-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px 2px rgba(0, 0, 0, 0.15);
   --md-elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -1457,8 +1884,10 @@ html[data-theme="material"] {
   --terminal-bg: #0f0d13;
   --terminal-scroll-track: #0f0d13;
   --terminal-scroll-thumb: #49454f;
-  --modal-footer-bg: #1d1b20;
-  --toast-bg: #2b2930;
+  --modal-footer-bg: #2b2930;
+  --toast-bg: #e6e0e9;
+  --mobile-chrome-bg: #1d1b20;
+  --mobile-quicknav-bg: #1d1b20;
   --text-strong: #f4eff7;
   --text-heading: #e6e0e9;
   --text-chat: #e0dae4;
@@ -1552,62 +1981,139 @@ html[data-theme="material"] {
 
 html[data-theme="material"] body {
   background-color: var(--md-surface);
+  background-image: none;
   color: var(--md-on-surface);
 }
 
+/* Navigation drawer: one surface role, a secondary-container indicator for
+   the active destination, and state layers instead of borders. */
 html[data-theme="material"] .sidebar {
   background: var(--md-surface-container-low);
+  background-image: none;
   border-right-color: var(--md-outline-variant);
 }
-html[data-theme="material"] .sidebar-brand { background: var(--md-surface-container); }
-html[data-theme="material"] .sidebar-actions { background: var(--md-surface-container-low); }
-html[data-theme="material"] .sidebar-footer { background: var(--md-surface-container-lowest); }
-
+html[data-theme="material"] .sidebar-brand,
+html[data-theme="material"] .sidebar-actions,
+html[data-theme="material"] .sidebar-footer {
+  background: transparent;
+}
 html[data-theme="material"] .nav-item {
   margin: 2px 10px;
   width: calc(100% - 20px);
   border-left-width: 0;
   border-radius: var(--radius-nav);
+  color: var(--md-on-surface-variant);
   transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);
 }
 html[data-theme="material"] .nav-item:hover { background: var(--md-state-hover); color: var(--md-on-surface); }
+html[data-theme="material"] .nav-item:active { background: var(--md-state-pressed); }
 html[data-theme="material"] .nav-item.active {
   background: var(--md-secondary-container);
   color: var(--md-on-secondary-container);
   border-left-color: transparent;
 }
-html[data-theme="material"] .nav-item.active:hover { background: #564e64; }
+html[data-theme="material"] .nav-item.active:hover {
+  background: var(--md-state-selected-hover);
+  color: var(--md-on-secondary-container);
+}
 html[data-theme="material"] .sidebar.collapsed .nav-item { width: calc(100% - 20px); }
+html[data-theme="material"] .nav-badge {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+}
 
+/* Surfaces use tonal roles. Stationary cards have no outline and no shadow;
+   shadow elevation is reserved for overlays that actually cover content. */
 html[data-theme="material"] .card {
   background: var(--md-surface-container);
-  border-color: var(--md-outline-variant);
-  box-shadow: var(--md-elevation-1);
+  border-color: transparent;
+  box-shadow: none;
 }
 html[data-theme="material"] .stat-card {
   background: var(--md-surface-container-high);
-  border-color: var(--md-outline-variant);
-  box-shadow: var(--md-elevation-1);
+  border-color: transparent;
+  box-shadow: none;
 }
 html[data-theme="material"] .status-rail {
   background: var(--md-surface-container);
-  border-color: var(--md-outline-variant);
-  box-shadow: var(--md-elevation-1);
+  border-color: transparent;
+  box-shadow: none;
   overflow: hidden;
 }
 html[data-theme="material"] .status-hero { background: var(--md-surface-container-low); }
-html[data-theme="material"] .chat-widget-panel { background: var(--md-surface-container); border-color: var(--md-outline-variant); }
-html[data-theme="material"] .table-container { border-color: var(--md-outline-variant); }
-html[data-theme="material"] .terminal { border-color: var(--md-outline-variant); }
+html[data-theme="material"] .chat-widget-panel {
+  background: var(--md-surface-container-high);
+  border-color: transparent;
+  box-shadow: var(--md-elevation-3);
+}
+html[data-theme="material"] .table-container {
+  background: var(--md-surface-container-low);
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-theme="material"] .terminal {
+  background: var(--md-surface-container-lowest);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Nested wells inside cards: tonal separation only, never a second outline. */
+html[data-theme="material"] .p0-kpi,
+html[data-theme="material"] .p0-card-fact,
+html[data-theme="material"] .p0-notify-group,
+html[data-theme="material"] .p0-notify-events,
+html[data-theme="material"] .ev-fieldset,
+html[data-theme="material"] .ev-info-card,
+html[data-theme="material"] .ev-rule,
+html[data-theme="material"] .time-control-block,
+html[data-theme="material"] .telemetry-stat-row,
+html[data-theme="material"] .p0-inline-form {
+  background: var(--md-surface-container-low);
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-theme="material"] .ev-phase {
+  background: var(--md-surface-container-low);
+  border-top-color: transparent;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+}
+html[data-theme="material"] .race-preset-chip {
+  border-color: transparent;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+}
+html[data-theme="material"] .race-preset-badge:not([data-kind="builtin"]) {
+  border-color: transparent;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+}
+
+/* Lists inside cards are flat rows separated by a divider, not cards in cards. */
+html[data-theme="material"] .p0-users-list { gap: 0; }
+html[data-theme="material"] .p0-users-list > .p0-user-row {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--md-outline-variant);
+  border-radius: 0;
+}
+html[data-theme="material"] .p0-users-list > .p0-user-row:first-child { border-top-color: transparent; }
 
 html[data-theme="material"] .modal-card {
   background: var(--md-surface-container-high);
-  border-color: var(--md-outline-variant);
+  border-color: transparent;
   box-shadow: var(--md-elevation-3);
   overflow: hidden;
 }
-html[data-theme="material"] .modal-header { border-bottom-color: var(--md-outline-variant); }
-html[data-theme="material"] .modal-footer { background: var(--md-surface-container-high); border-top-color: var(--md-outline-variant); }
+html[data-theme="material"] .modal-header {
+  border-bottom-color: var(--md-outline-variant);
+  text-transform: none;
+  letter-spacing: 0;
+}
+html[data-theme="material"] .modal-footer {
+  background: var(--md-surface-container-high);
+  border-top-color: var(--md-outline-variant);
+}
 html[data-theme="material"] .modal-overlay { background: rgba(0, 0, 0, 0.55); }
 
 html[data-theme="material"] .toast {
@@ -1618,13 +2124,16 @@ html[data-theme="material"] .toast {
 }
 html[data-theme="material"] .toast .toast-close { color: inherit; }
 html[data-theme="material"] .login-card {
-  background: var(--md-surface-container);
-  border-color: var(--md-outline-variant);
-  box-shadow: var(--md-elevation-3);
+  background: var(--md-surface-container-high);
+  border-color: transparent;
+  box-shadow: none;
   overflow: hidden;
 }
 html[data-theme="material"] .brand { background: var(--md-surface-container-low); border-bottom-color: var(--md-outline-variant); }
 
+/* Buttons: outlined is the default .btn, filled is .btn-primary, tonal/ghost
+   actions stay flat. Filled buttons keep their label and gain an on-primary
+   state layer on hover/press. */
 html[data-theme="material"] .btn {
   background: transparent;
   border-color: var(--md-outline);
@@ -1632,7 +2141,7 @@ html[data-theme="material"] .btn {
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), transform 140ms var(--ease-out);
 }
 html[data-theme="material"] .btn:hover:not(:disabled) {
-  background: var(--md-state-hover);
+  background: var(--md-state-primary-hover);
   border-color: var(--md-primary);
   color: var(--md-primary);
 }
@@ -1646,23 +2155,29 @@ html[data-theme="material"] .btn-primary {
   color: var(--md-on-primary);
 }
 html[data-theme="material"] .btn-primary:hover:not(:disabled) {
-  background: var(--md-primary-container);
-  border-color: var(--md-primary-container);
-  color: var(--md-on-primary-container);
+  background: var(--md-primary-hover);
+  border-color: var(--md-primary-hover);
+  color: var(--md-on-primary);
 }
 html[data-theme="material"] .btn-primary:active:not(:disabled) {
-  background: #bda7f5;
-  border-color: #bda7f5;
+  background: var(--md-primary-pressed);
+  border-color: var(--md-primary-pressed);
   color: var(--md-on-primary);
 }
 html[data-theme="material"] .btn-success,
 html[data-theme="material"] .btn-warning,
 html[data-theme="material"] .btn-danger { color: #ffffff; }
-html[data-theme="material"] .btn-success:hover:not(:disabled),
-html[data-theme="material"] .btn-warning:hover:not(:disabled),
-html[data-theme="material"] .btn-danger:hover:not(:disabled) { color: #ffffff; }
+html[data-theme="material"] .btn-success { background: var(--btn-success-bg); border-color: var(--btn-success-border); }
+html[data-theme="material"] .btn-warning { background: var(--btn-warning-bg); border-color: var(--btn-warning-border); }
+html[data-theme="material"] .btn-danger { background: var(--btn-danger-bg); border-color: var(--btn-danger-border); }
+html[data-theme="material"] .btn-success:hover:not(:disabled) { background: var(--btn-success-hover); border-color: var(--btn-success-border); color: #ffffff; }
+html[data-theme="material"] .btn-warning:hover:not(:disabled) { background: var(--btn-warning-hover); border-color: var(--btn-warning-border); color: #ffffff; }
+html[data-theme="material"] .btn-danger:hover:not(:disabled) { background: var(--btn-danger-hover); border-color: var(--btn-danger-border); color: #ffffff; }
+html[data-theme="material"] .btn-success:active:not(:disabled) { background: var(--btn-success-hover); }
+html[data-theme="material"] .btn-warning:active:not(:disabled) { background: var(--btn-warning-hover); }
+html[data-theme="material"] .btn-danger:active:not(:disabled) { background: var(--btn-danger-hover); }
 html[data-theme="material"] .btn.btn-ghost { border-color: transparent; color: var(--md-primary); }
-html[data-theme="material"] .btn.btn-ghost:hover:not(:disabled) { background: var(--md-state-hover); border-color: transparent; color: var(--md-primary); }
+html[data-theme="material"] .btn.btn-ghost:hover:not(:disabled) { background: var(--md-state-primary-hover); border-color: transparent; color: var(--md-primary); }
 html[data-theme="material"] .btn.btn-danger-ghost {
   background: transparent;
   border-color: var(--rc-danger-border);
@@ -1673,21 +2188,36 @@ html[data-theme="material"] .btn.btn-danger-ghost:hover:not(:disabled) {
   border-color: var(--md-error);
   color: var(--md-error);
 }
-html[data-theme="material"] .btn:disabled:hover,
-html[data-theme="material"] .btn[disabled]:hover { background: transparent; border-color: var(--md-outline); }
-html[data-theme="material"] .btn-primary:disabled:hover,
-html[data-theme="material"] .btn-primary[disabled]:hover { background: var(--md-primary); border-color: var(--md-primary); }
-html[data-theme="material"] .btn-success:disabled:hover,
-html[data-theme="material"] .btn-success[disabled]:hover { background: var(--btn-success-bg); border-color: var(--btn-success-border); }
-html[data-theme="material"] .btn-warning:disabled:hover,
-html[data-theme="material"] .btn-warning[disabled]:hover { background: var(--btn-warning-bg); border-color: var(--btn-warning-border); }
-html[data-theme="material"] .btn-danger:disabled:hover,
-html[data-theme="material"] .btn-danger[disabled]:hover { background: var(--btn-danger-bg); border-color: var(--btn-danger-border); }
+html[data-theme="material"] .btn:disabled,
+html[data-theme="material"] .btn[disabled] {
+  opacity: 1;
+  background: transparent;
+  border-color: var(--md-disabled-container);
+  color: var(--md-disabled-content);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+html[data-theme="material"] .btn-primary:disabled,
+html[data-theme="material"] .btn-primary[disabled],
+html[data-theme="material"] .btn-success:disabled,
+html[data-theme="material"] .btn-success[disabled],
+html[data-theme="material"] .btn-warning:disabled,
+html[data-theme="material"] .btn-warning[disabled],
+html[data-theme="material"] .btn-danger:disabled,
+html[data-theme="material"] .btn-danger[disabled] {
+  background: var(--md-disabled-container);
+  border-color: transparent;
+  color: var(--md-disabled-content);
+}
 
+/* Outlined fields: 1px outline that becomes a 2px primary focus stroke without
+   changing box dimensions. Invalid fields use the error role. */
 html[data-theme="material"] .input-field {
   background: var(--md-surface-container-low);
   border-color: var(--md-outline);
   color: var(--md-on-surface);
+  caret-color: var(--md-primary);
   transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), background-color 160ms var(--ease-out);
 }
 html[data-theme="material"] .input-field:hover { border-color: var(--md-on-surface-variant); }
@@ -1695,21 +2225,59 @@ html[data-theme="material"] .input-field:focus {
   border-color: var(--md-primary);
   box-shadow: inset 0 0 0 1px var(--md-primary);
 }
+html[data-theme="material"] .input-field:focus-visible {
+  outline: none;
+  border-color: var(--md-primary);
+  box-shadow: inset 0 0 0 1px var(--md-primary);
+}
+html[data-theme="material"] .input-field[aria-invalid="true"],
+html[data-theme="material"] .input-field.is-invalid { border-color: var(--md-error); }
 html[data-theme="material"] select.input-field { background-color: var(--md-surface-container-low); }
+html[data-theme="material"] input[type="checkbox"],
+html[data-theme="material"] input[type="radio"],
+html[data-theme="material"] input[type="range"],
+html[data-theme="material"] progress { accent-color: var(--md-primary); }
 
+/* Filter chips use the small shape, not the full button shape. */
 html[data-theme="material"] .filter-btn {
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-chip);
   color: var(--md-on-surface-variant);
   transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
 }
 html[data-theme="material"] .filter-btn:hover { background: var(--md-state-hover); color: var(--md-on-surface); }
+html[data-theme="material"] .filter-btn:active { background: var(--md-state-pressed); }
 html[data-theme="material"] .filter-btn.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+html[data-theme="material"] .filter-btn.active:hover {
+  background: var(--md-state-selected-hover);
+  color: var(--md-on-secondary-container);
+}
 html[data-theme="material"] .filter-tabs { border-color: var(--md-outline-variant); background: var(--md-surface-container-low); }
 
+/* Preset actions: filled tonal for Apply, outlined for Start, text for Save
+   copy, so each config card keeps one clear emphasis instead of three peers. */
+html[data-theme="material"] .race-preset-actions .btn[data-p0-action="preset-apply"]:not(:disabled) {
+  background: var(--md-secondary-container);
+  border-color: transparent;
+  color: var(--md-on-secondary-container);
+}
+html[data-theme="material"] .race-preset-actions .btn[data-p0-action="preset-apply"]:hover:not(:disabled) {
+  background: var(--md-state-selected-hover);
+  border-color: transparent;
+  color: var(--md-on-secondary-container);
+}
+html[data-theme="material"] .race-preset-actions .btn[data-p0-action="preset-copy"]:not(:disabled),
+html[data-theme="material"] .race-preset-actions .btn[data-p0-action="preset-copy"]:hover:not(:disabled) {
+  border-color: transparent;
+}
+
+/* Selectable cards and presets: medium shape, tonal fill, no outline. */
 html[data-theme="material"] .ev-preset-card,
 html[data-theme="material"] .race-preset-card,
 html[data-theme="material"] .p0-calendar-card,
 html[data-theme="material"] .time-preset-card {
+  background: var(--md-surface-container-low);
+  border-color: transparent;
+  box-shadow: none;
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
 }
 html[data-theme="material"] .ev-preset-card:hover,
@@ -1717,13 +2285,18 @@ html[data-theme="material"] .race-preset-card:hover,
 html[data-theme="material"] .p0-calendar-card:hover,
 html[data-theme="material"] .time-preset-card:hover {
   background: var(--md-surface-container-high);
-  border-color: var(--md-outline);
+  border-color: transparent;
 }
-html[data-theme="material"] .ev-preset-card.is-active {
+html[data-theme="material"] .p0-calendar-card[data-status="started"] { border-left-color: var(--success); }
+html[data-theme="material"] .p0-calendar-card[data-status="error"] { border-left-color: var(--danger); }
+html[data-theme="material"] .ev-preset-card.is-active,
+html[data-theme="material"] .race-preset-card.is-active {
   background: var(--md-primary-container);
-  border-color: var(--md-primary);
+  border-color: transparent;
   color: var(--md-on-primary-container);
 }
+html[data-theme="material"] .ev-preset-card.is-active:hover,
+html[data-theme="material"] .race-preset-card.is-active:hover { background: var(--md-primary-container); }
 html[data-theme="material"] .ev-preset-card.is-active .ev-preset-title { color: var(--md-on-primary-container); }
 html[data-theme="material"] .ev-preset-card.is-active .ev-preset-desc { color: #d9ccf2; }
 html[data-theme="material"] .ev-preset-card.is-active .ev-preset-check { color: var(--md-on-primary-container); }
@@ -1731,6 +2304,56 @@ html[data-theme="material"] .ev-preset-card.is-active .ev-preset-check { color: 
 html[data-theme="material"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), .nav-item):focus-visible {
   outline: 3px solid var(--md-primary);
   outline-offset: 2px;
+}
+
+/* Mobile chrome: opaque surfaces, no backdrop blur, M3 navigation indicator. */
+html[data-theme="material"] .mobile-topbar {
+  background: var(--md-surface-container);
+  border-bottom-color: var(--md-outline-variant);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+html[data-theme="material"] .mobile-quicknav {
+  background: var(--md-surface-container);
+  border-top-color: var(--md-outline-variant);
+  box-shadow: none;
+}
+html[data-theme="material"] .mobile-quicknav-btn {
+  margin: 4px;
+  min-height: 48px;
+  border-top: 0;
+  border-radius: var(--radius-nav);
+  color: var(--md-on-surface-variant);
+}
+html[data-theme="material"] .mobile-quicknav-btn.active {
+  background: var(--md-secondary-container);
+  border-top-color: transparent;
+  color: var(--md-on-secondary-container);
+}
+
+@media (max-width: 900px) {
+  html[data-theme="material"] .btn,
+  html[data-theme="material"] .filter-btn,
+  html[data-theme="material"] .input-field,
+  html[data-theme="material"] .nav-item,
+  html[data-theme="material"] #pane-events .btn,
+  html[data-theme="material"] #pane-events .ev-pool-card,
+  html[data-theme="material"] #pane-events .ev-class-chip,
+  html[data-theme="material"] #pane-events .ev-power-select,
+  html[data-theme="material"] #pane-race-settings .ev-check,
+  html[data-theme="material"] #pane-logs .btn,
+  html[data-theme="material"] #pane-logs .filter-btn,
+  html[data-theme="material"] #pane-logs .input-field,
+  html[data-theme="material"] .sidebar-actions .btn { min-height: 48px; }
+  html[data-theme="material"] .mobile-menu-btn,
+  html[data-theme="material"] .chat-new-btn,
+  html[data-theme="material"] .toast-close {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+  }
 }
 
 /* Rounded badges need horizontal breathing room so text never touches the

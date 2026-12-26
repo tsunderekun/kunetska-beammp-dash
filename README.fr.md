@@ -1,28 +1,25 @@
 [English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | **Français** | [Polski](README.pl.md)
 
-# Kunetska BeamMP Dashboard & Kunetska Race
+# Kunetska BeamMP Dashboard & KunetskaEvents
 
 [![Version](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
-![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
-![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
-![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
-![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
-[![Licence](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+[![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
+[![Licence](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-Un tableau de bord Flask pour un serveur BeamMP et les mods `KunetskaEvents` pour les courses, le derby et les sphères. Le tableau de bord affiche l'état, l'alimentation, les logs, le chat, les cartes, l'heure et les mods. Le mod ajoute des tracés, des checkpoints, des mini-jeux et un leaderboard dans le HUD.
+Un tableau de bord web auto-hébergé et une suite de mods d'événements de course pour un serveur BeamMP privé dans BeamNG.drive : état et alimentation du serveur, logs et chat, cartes et heure du jour, configurations de course et calendrier, bibliothèque de tracés, RBAC et notifications, ainsi que les mods serveur et client `KunetskaEvents` pour les courses, le derby, les sphères et les duels.
 
-Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Le port `8080` n'a pas besoin d'être exposé.
+Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Ne publiez pas le port `8080` sur Internet sans TLS et proxy inverse.
 
-Version actuelle : `v1.8.5` — le mode de choix de voiture `vote` et une vague de stabilisation (classe de puissance et deux rangées de statistiques dans le HUD, cartes de sélection lisibles, protections des événements serveur et `car_pick_mode` figé, file de commandes et rotation du journal fiables, CSP et renforcement de la sécurité du panneau, interface et captures rafraîchies). Changements et mise à jour : [docs/en/releases/v1.8.5.md](docs/en/releases/v1.8.5.md).
+## Fonctionnalités
 
-Cette page est une traduction communautaire. La documentation anglaise fait référence.
-
-![État du serveur](docs/screenshots/status.png)
+- **Tableau de bord web :** état et alimentation, logs et console, chat, cartes et heure, historique, saisons, analytique et télémétrie, modules et mods, modération, sauvegardes, notifications, Prometheus `/metrics`, rôles et accès. Dix thèmes avec BeamNG Classic par défaut, logo personnalisé et affichage mobile.
+- **Mod serveur :** formats `sprint`, `rally`, `ring`, `drag`, `derby` et `heat_final`, configurations de course unifiées et calendrier, propositions de course par configuration, validation du tracé avant le compte à rebours, checkpoints, ready-check, ghosting, réparation et DNF, sphères et capacités de classe, duels, notation des tracés, cache des tracés et synchronisation de l'heure.
+- **Choix de voiture et HUD :** `car_pick_mode` avec `random`, `player` et `vote`, sélecteur de voiture dans le HUD avec configuration fixe, aperçus, classe de puissance et deux lignes de statistiques, vote en direct avec départage, leaderboard, sélecteurs de résultats et de tracés, musique, boost, récupération, capacités et marqueurs.
+- **Musique optionnelle :** la musique de course est un module optionnel du panneau (`dashboard/audio_module.py`, `dashboard/static/js/audio.js`). Avec `KUNETSKA_AUDIO=0` ou sans `audio_module.py`, le reste du panneau fonctionne et `/api/audio/*` répond 404.
 
 ## Démarrage rapide
 
-Si BeamMP Server est déjà installé :
+Si BeamMP Server est déjà installé sous Linux (les installateurs Debian/Ubuntu utilisent `apt-get`, `systemd` et `screen`) :
 
 ```bash
 git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
@@ -31,46 +28,24 @@ bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
 
-Installation depuis zéro, PAM, variables d'environnement et mise à jour : [docs/en/installation.md](docs/en/installation.md).
+Installation depuis zéro, PAM, variables d'environnement et mise à jour : [docs/en/installation.md](docs/en/installation.md). Docker : [docs/en/docker.md](docs/en/docker.md).
 
-Après l'installation, le tableau de bord s'ouvre sur `http://<ip-du-serveur>:8080`. Les comptes système se connectent via PAM. Un admin peut aussi créer des utilisateurs locaux avec rôles : Système → Accès → Utilisateurs.
+Après l'installation, le panneau s'ouvre sur `http://<server-ip>:8080`. Les comptes Linux se connectent via PAM ; un administrateur peut créer des utilisateurs locaux du panneau avec des rôles.
 
 ## Documentation
 
-| Section | Contenu |
-|---|---|
-| [Installation](docs/en/installation.md) | Prérequis, installation, PAM, variables d'environnement, mise à jour |
-| [Docker](docs/en/docker.md) | BeamMP et le tableau de bord dans un conteneur |
-| [Tableau de bord web](docs/en/dashboard.md) | État, alimentation, logs, chat, cartes, heure, mods, télémétrie |
-| [Courses, derby et sphères](docs/en/events.md) | Modes, parc de voitures, checkpoints, arrivée, réparation, sphères, mini-jeux |
-| [Mod client et HUD](docs/en/client-mod.md) | Leaderboard, musique, boost, vote, LuaJIT |
-| [Commandes en jeu](docs/en/commands.md) | Commandes de chat pour courses et mini-jeux |
-| [Audit UI](docs/en/ui-audit.md) | Vérification Playwright de la mise en page et de l'accessibilité |
-| [Roadmap](docs/en/roadmap.md) | P0–P3 : stack propre, priorités et ce que nous ne faisons pas |
-| [Release v1.8.3](docs/en/releases/v1.8.3.md) | Checkpoint route matching fix |
-| [Release v1.8.2](docs/en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
-| [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
-| [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
-| [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
-| [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
-| [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
-| [Release v1.6.0](docs/en/releases/v1.6.0.md) | Configurations de course unifiées et propositions par configuration |
-| [Release v1.5.8](docs/en/releases/v1.5.8.md) | FPS de Dynasty et volume des pistes d'événement |
-| [Release v1.5.7](docs/en/releases/v1.5.7.md) | Tracé de circuit partagé et checkpoints fiables |
-| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Checkpoints de circuit depuis la grille de départ |
-| [Release v1.5.5](docs/en/releases/v1.5.5.md) | Direction d'arrivée en drag, dégagement rallye et sélecteur de circuit |
-| [Release v1.5.4](docs/en/releases/v1.5.4.md) | Direction d'arrivée en duel et correctif de duel bloqué |
-| [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalisation des graphes de carte unilatéraux pour circuit/rallye |
-| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Sélecteurs circuit/rallye sur cartes de parc, remplissage de la bibliothèque de pistes |
-| [Release v1.5.1](docs/en/releases/v1.5.1.md) | Découpage du backend P0, correctifs installateur/Docker, nettoyage du graphe |
-| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Chat flottant, tracés nommés, palette du HUD, nettoyage, nouvelles captures |
+- [Index de la documentation](docs/README.md) — guides utilisateur, notes de développement, architecture et contrats.
+- [Installation](docs/en/installation.md) · [Docker](docs/en/docker.md) · [Tableau de bord web](docs/en/dashboard.md)
+- [Courses, derby et sphères](docs/en/events.md) · [Mod client et HUD](docs/en/client-mod.md) · [Commandes en jeu](docs/en/commands.md)
+- [Notifications](docs/en/notifications.md) · [Roadmap](docs/en/roadmap.md) · [Audit UI](docs/en/ui-audit.md) · [Smoke test en jeu](docs/en/game-smoke.md)
+- [Notes de version v1.8.5](docs/en/releases/v1.8.5.md) · [Changelog](CHANGELOG.md)
 
-## Important
+La documentation anglaise fait référence ; l'architecture et les contrats sont uniquement en russe. Ceci est une traduction communautaire abrégée.
 
-- Ne publie pas `8080` sur internet sans TLS et proxy.
-- Après une mise à jour du mod client, redémarre `beammp` et demande aux joueurs de se reconnecter.
-- Le Lua client a des limites LuaJIT : 200 `local` de premier niveau et 60 upvalues par fonction. Détails : [docs/en/client-mod.md](docs/en/client-mod.md).
+## Contribution et sécurité
+
+Les contributions sont bienvenues : voir [CONTRIBUTING.md](CONTRIBUTING.md). Signalez les vulnérabilités en privé selon [SECURITY.md](SECURITY.md). L'historique complet est dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 
-MIT. Le code peut être repris, modifié et réutilisé dans tes projets si le copyright et le texte de la licence sont conservés. Texte complet : [LICENSE](LICENSE).
+MIT, voir [LICENSE](LICENSE).

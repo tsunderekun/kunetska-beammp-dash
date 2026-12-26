@@ -1,40 +1,30 @@
-[English](README.md) | **Русский** | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | [Polski](README.pl.md)
+[English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | [Polski](README.pl.md)
 
-# Kunetska BeamMP Dashboard & Kunetska Race
+# Kunetska BeamMP Dashboard & KunetskaEvents
 
 [![Версия](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/releases/v1.8.5.md)
+[![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
+[![Лицензия](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
 ![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
 ![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
-[![Лицензия](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
 
-Панель управления BeamMP-сервером на Flask и моды `KunetskaEvents` для заездов, дерби и сфер. Панель держит статус, питание, логи, чат, карты, время, моды, темы и свой логотип. Мод добавляет трассы, чекпоинты, единые конфиги заезда, предложение заезда по конфигам и HUD-лидерборд.
+Веб-панель для приватного BeamMP-сервера в BeamNG.drive и моды `KunetskaEvents` для заездов, дерби, сфер и дуэлей: статус и питание сервера, логи и чат, карты и время суток, конфиги заездов и календарь, библиотека трасс, RBAC, уведомления, а также серверный и клиентский моды.
 
-Панель рассчитана на локальную сеть и закрыта входом: системные аккаунты через Linux PAM плюс необязательные локальные пользователи панели с ролями. Порт `8080` наружу публиковать не нужно.
+Панель рассчитана на локальную сеть и закрыта входом: системные учётные записи Linux через PAM и опциональные локальные пользователи панели с ролями. Не публикуй порт `8080` в интернет без TLS-прокси.
 
-Текущая версия — `v1.8.5`: режим выбора машины голосованием (`vote`) и волна стабилизации (класс мощности и два ряда характеристик в HUD, читаемые карточки пикера, guard'ы серверных событий и заморозка `car_pick_mode`, надёжная очередь команд и ротация журнала, CSP и усиление безопасности панели, обновлённый UI и скриншоты). Что изменилось и как обновляться — в [docs/releases/v1.8.5.md](docs/releases/v1.8.5.md).
+## Возможности
 
-Английская документация — каноническая. Русские файлы в `docs/` — исходники; остальные языки — переводы сообщества.
-
-![Статус сервера](docs/screenshots/status.png)
-
-## Что внутри
-
-- Веб-панель: статус сервера, старт и стоп, логи и консоль, чат, карты, время суток, история и сезоны, аналитика, модули, моды, модерация, уведомления, бэкапы, роли, телеметрия, статистика и метрики Prometheus `/metrics`. Отдельная вкладка «Настройки заездов» хранит глобальные настройки, которые не входят в конфиги заезда (отсчёт, ready-check, язык мода, зимние шины, библиотека трасс). Десять тем (Графит, Океан, Изумруд, Мотоспорт, Фиолетовая, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern и BeamNG Legacy), свой логотип панели и мобильная раскладка с нижней навигацией для статуса, заездов и логов.
-- Серверный мод: заезды `sprint`, `rally`, `ring` (2–5 кругов по петле дорожного графа), `drag`, `derby` и `heat_final`, единые конфиги заезда (правила и характеристики пула), снимки в календаре, предложение заезда по конфигам, проверка маршрута до отсчёта с переходом на библиотечную трассу, swept-проверка чекпоинтов, глобальные отсчёт перед стартом и ready-check, временный гостинг на 12 секунд на старте и после восстановления, бесплатный ремонт при механической поломке, авто-старт календаря при 2+ игроках онлайн, пул машин, рандом-финиш, чекпоинты, сферы и классовые способности, столкновения, свой time sync.
-- Клиентский мод: HUD-лидерборд с двухстрочной шапкой и компактным режимом, изолированные таймеры кольца/заезда, прогресс ready-check и голосований, выбор машины игроком и голосование за общую машину, таймеры способностей/буста, фильтруемые пикеры итогов и трасс, группы настроек `/ke`, прозрачность/масштаб HUD и положение панели способностей, гоночная музыка, заряды буста, голосование за заезд, дуэли, звуки и маркеры.
-
-Библиотека музыки заездов — опциональный модуль панели (`dashboard/audio_module.py` и `dashboard/static/js/audio.js`). По умолчанию он включён; с `KUNETSKA_AUDIO=0` или без `audio_module.py` остальная панель работает, а `/api/audio/*` отвечает 404.
-
-## Темы
-
-Тема выбирается в «Система и доступ» → «Интерфейс»: Графит (по умолчанию), Океан, Изумруд, Мотоспорт, Фиолетовая, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern или BeamNG Legacy. Выбор хранится в браузере и применяется на странице входа до первой отрисовки. Графит и цветные схемы остаются квадратными; Liquid Glass добавляет полупрозрачные поверхности с blur и светлыми кромками, Material You 3 — тональные поверхности, state layers и приподнятые карточки, обе темы скругляют углы. BeamNG Classic повторяет плотный интерфейс BeamNG.drive до 0.39 с углами 2–6 px и оранжевыми акцентами; BeamNG Modern повторяет стиль 0.39+ — угольные поверхности, мягкие скругления 4–12 px, лёгкие тени и яркий оранжевый BeamNG на кнопках; BeamNG Legacy — светлый старый интерфейс с сине-серой шапкой, белыми панелями, оранжевыми кнопками и углами 0–2 px. Администратор может загрузить в ту же карточку PNG, JPEG или WebP до 2 МБ — картинка заменяет стандартную иконку в сайдбаре и на входе и лежит в `dashboard/data/`.
+- **Веб-панель:** статус и питание сервера, логи и консоль, плавающий чат, карты и время суток, история, сезоны, аналитика и телеметрия, модули и моды, модерация, бэкапы, уведомления, Prometheus `/metrics`, роли и доступ. Десять тем (по умолчанию BeamNG Classic), свой логотип панели и мобильная версия с нижней навигацией.
+- **Серверный мод (`KunetskaEvents`):** форматы `sprint`, `rally`, `ring`, `drag`, `derby` и `heat_final`, единые конфиги заезда и снимки календаря, предложение заезда по конфигу, проверка маршрута до отсчёта с fallback на библиотеку, swept-чекпоинты, ready-check, отсчёт, временный гостинг на 12 секунд, ремонт и DNF, сферы и классовые способности, дуэли, оценка трасс, кэш трасс, синхронизация времени.
+- **Выбор машины и HUD:** режим `car_pick_mode` с тремя вариантами (`random`, `player`, `vote`), HUD-пикер с фиксированным конфигом, превью, классом мощности, двумя рядами характеристик и ходами по 30 секунд, живое голосование за машину с перегоном при ничье, лидерборд, пикеры итогов и трасс, музыка, буст, восстановление, способности, звуки и маркеры.
+- **Опциональная музыка:** библиотека музыки заездов — отдельный модуль панели (`dashboard/audio_module.py`, `dashboard/static/js/audio.js`). Он включён по умолчанию; с `KUNETSKA_AUDIO=0` или без `audio_module.py` остальная панель работает, а `/api/audio/*` отвечает 404.
 
 ## Быстрый старт
 
-Если BeamMP Server уже установлен:
+Если BeamMP Server уже установлен на Linux (установщики рассчитаны на Debian/Ubuntu и используют `apt-get`, `systemd` и `screen`):
 
 ```bash
 git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
@@ -43,43 +33,38 @@ bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
 
-Установка с нуля, PAM, переменные окружения и обновление описаны в [docs/installation.md](docs/installation.md).
+Установка с нуля, PAM, переменные окружения и обновление описаны в [docs/installation.md](docs/installation.md). Docker-развёртывание — в [docs/docker.md](docs/docker.md).
 
-После установки панель открывается на `http://<ip-сервера>:8080`. Системные аккаунты Linux входят через PAM. Администратор также может создавать локальных пользователей панели с ролями: «Система» → «Доступ» → «Пользователи».
+После установки панель открывается на `http://<ip-сервера>:8080`. Системные учётные записи Linux входят через PAM. Администратор может создать локальных пользователей панели с ролями в «Система» → «Доступ» → «Пользователи».
 
 ## Документация
 
-| Раздел | О чём |
+- [Индекс документации](docs/README.md) — пользовательские руководства, заметки для разработчиков, архитектура и контракты.
+- [Установка](docs/installation.md) · [Docker](docs/docker.md) · [Веб-панель](docs/dashboard.md)
+- [Заезды, дерби и сферы](docs/events.md) · [Клиентский мод и HUD](docs/client-mod.md) · [Команды в игре](docs/commands.md)
+- [Уведомления](docs/notifications.md) · [Планы](docs/roadmap.md) · [UI-аудит](docs/ui-audit.md) · [Игровой smoke-прогон](docs/game-smoke.md)
+- [Архитектура](docs/architecture/modules.md) · [Контракты](docs/README.md#architecture-and-contracts)
+- [Заметки релиза v1.8.5](docs/releases/v1.8.5.md) · [История изменений](CHANGELOG.md)
+
+Английская документация — канон, русские файлы в `docs/` — исходный текст. Архитектура и контракты существуют только на русском. Остальные README — переводы сообщества.
+
+## Скриншоты
+
+![Статус сервера](docs/screenshots/status.png)
+
+| Заезды | Настройки заездов | История |
+|---|---|---|
+| ![Заезды](docs/screenshots/events.png) | ![Настройки заездов](docs/screenshots/race-settings.png) | ![История](docs/screenshots/history.png) |
+
+| Океан | Liquid Glass | Material You 3 |
+|---|---|---|
+| ![Океан](docs/screenshots/theme-ocean.png) | ![Liquid Glass](docs/screenshots/theme-liquid-glass.png) | ![Material You 3](docs/screenshots/theme-material.png) |
+
+| Пикер машины | Голосование за машину |
 |---|---|
-| [Установка](docs/installation.md) | Требования, установка, PAM, переменные окружения, обновление |
-| [Docker](docs/docker.md) | BeamMP и панель в одном контейнере |
-| [Веб-панель](docs/dashboard.md) | Статус, питание, логи, чат, карты, время, моды, темы, логотип, телеметрия |
-| [Заезды, дерби и сферы](docs/events.md) | Конфиги, календарь, пул, чекпоинты, финиш, ремонт, сферы, предложение заезда |
-| [Клиентский мод и HUD](docs/client-mod.md) | Лидерборд, музыка, буст, голосование, LuaJIT |
-| [Команды в игре](docs/commands.md) | Чат-команды заездов и дуэлей |
-| [UI-аудит](docs/ui-audit.md) | Playwright-проверка вёрстки и доступности |
-| [Архитектура](docs/architecture/modules.md) | Модули, границы и toggle-модель |
-| [Планы](docs/roadmap.md) | P0–P3: свой стек, приоритеты и что не делаем |
-| [Релиз v1.8.5](docs/releases/v1.8.5.md) | Стабилизация vote, надёжность, безопасность и обновлённый UI |
-| [Релиз v1.8.4](docs/releases/v1.8.4.md) | Третий режим выбора машины — голосование |
-| [Релиз v1.8.3](docs/releases/v1.8.3.md) | Фикс регистрации чекпоинтов на самопересекающихся трассах |
-| [Релиз v1.8.2](docs/releases/v1.8.2.md) | Громкость звуков сфер и новый плейлист заездов |
-| [Релиз v1.8.1](docs/releases/v1.8.1.md) | Сетка пикера 3×3 со сжатием и скроллом |
-| [Релиз v1.8.0](docs/releases/v1.8.0.md) | Выбор машины с фиксированным конфигом, характеристиками, превью и очерёдностью |
-| [Релиз v1.7.0](docs/releases/v1.7.0.md) | Оценка трасс, выбор машины игроком и чистота уведомлений |
-| [Релиз v1.6.2](docs/releases/v1.6.2.md) | Надёжность пикеров, финиши и запас LuaJIT |
-| [Релиз v1.6.1](docs/releases/v1.6.1.md) | Настройки заездов, надёжность форматов и ночной smoke |
-| [Релиз v1.6.0](docs/releases/v1.6.0.md) | Единые конфиги заезда и предложение по конфигам |
-| [Релиз v1.5.8](docs/releases/v1.5.8.md) | FPS «Династии» и громкость ночных треков |
-| [Релиз v1.5.7](docs/releases/v1.5.7.md) | Общий маршрут кольца и надёжные чекпоинты |
-| [Релиз v1.5.6](docs/releases/v1.5.6.md) | Чекпоинты кольца со старта с решётки |
-| [Релиз v1.5.5](docs/releases/v1.5.5.md) | Направление финиша драга, выкат ралли и поиск кольца |
-| [Релиз v1.5.4](docs/releases/v1.5.4.md) | Направление финиша дуэли и фикс зависшей дуэли |
-| [Релиз v1.5.3](docs/releases/v1.5.3.md) | Нормализация одностороннего графа карт для кольца/ралли |
-| [Релиз v1.5.2](docs/releases/v1.5.2.md) | Кольцо/ралли на мотопарках, наполнение библиотеки трасс |
-| [Релиз v1.5.1](docs/releases/v1.5.1.md) | Распил P0-бэкенда, фиксы установщика/Docker, чистка графа |
-| [Релиз v1.5.0](docs/releases/v1.5.0.md) | Плавающий чат, именованные трассы, палитра HUD, чистка, свежие скриншоты |
-| [Анкета настроек](docs/friend-settings.md) | Опросник для игроков: режимы, правила, пул |
+| ![Пикер машины](docs/screenshots/car-picker-3.png) | ![Голосование за машину](docs/screenshots/car-vote.png) |
+
+Остальные скриншоты — модули, система, время, моды, чат, уведомления, темы и мобильные экраны — перечислены в [docs/README.md](docs/README.md).
 
 ## Архитектура
 
@@ -87,93 +72,58 @@ sudo systemctl restart beammp
 
 *Источники: `plugins/server/KunetskaEvents/main.lua`, `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua`, `dashboard/events_api.py`, `dashboard/p0_core.py`, `docs/contracts/p0.md`.*
 
-## Скриншоты
+Серверный мод и панель обмениваются состоянием, командами и журналом событий через `Resources/Server/KunetskaEvents/runtime` (права `0700`) с приватным fallback, если каталог runtime недоступен. Детали протоколов — в [docs/contracts/](docs/README.md#architecture-and-contracts), проектные заметки — в [docs/architecture/](docs/README.md#architecture-and-contracts).
 
-![Настройки заездов](docs/screenshots/race-settings.png)
-
-| Статус | Заезды |
-|---|---|
-| ![Статус](docs/screenshots/status.png) | ![Заезды](docs/screenshots/events.png) |
-
-| История и аналитика | Модули |
-|---|---|
-| ![История](docs/screenshots/history.png) | ![Модули](docs/screenshots/modules.png) |
-
-| Система и доступ | Время суток |
-|---|---|
-| ![Система](docs/screenshots/system.png) | ![Время](docs/screenshots/time.png) |
-
-| Моды | Чат |
-|---|---|
-| ![Моды](docs/screenshots/mods.png) | ![Чат](docs/screenshots/chat.png) |
-
-| Статус на телефоне | Заезды на телефоне | История на телефоне |
-|---|---|---|
-| ![Мобильный статус](docs/screenshots/status-mobile.png) | ![Заезды на телефоне](docs/screenshots/events-mobile.png) | ![История на телефоне](docs/screenshots/history-mobile.png) |
-
-| Океан | Liquid Glass | Material You 3 |
-|---|---|---|
-| ![Океан](docs/screenshots/theme-ocean.png) | ![Liquid Glass](docs/screenshots/theme-liquid-glass.png) | ![Material You 3](docs/screenshots/theme-material.png) |
-
-| BeamNG Classic | BeamNG Modern | BeamNG Legacy |
-|---|---|---|
-| ![BeamNG Classic](docs/screenshots/theme-beamng-classic.png) | ![BeamNG Modern](docs/screenshots/theme-beamng-modern.png) | ![BeamNG Legacy](docs/screenshots/theme-beamng-legacy.png) |
-
-![Форма уведомлений](docs/screenshots/notifications.png)
-
-### HUD: выбор машины и голосование
-
-| 3 модели → 3 колонки | 12 моделей → 3×3 со скроллом |
-| --- | --- |
-| ![3 модели](docs/screenshots/car-picker-3.png) | ![12 моделей](docs/screenshots/car-picker-12-scroll.png) |
-
-![2 модели → 2 колонки](docs/screenshots/car-picker-2.png)
-
-![Голосование за машину → живой счёт](docs/screenshots/car-vote.png)
-
-## Структура
+## Структура репозитория
 
 ```text
-├── dashboard/
-│   ├── app.py                       # точка входа Flask, общие маршруты и фоновые потоки
+├── dashboard/                       # Flask-панель
+│   ├── app.py                       # точка входа, безопасность, общие пути, фоновые потоки
 │   ├── panel_api.py, server_control.py, mods_api.py, events_api.py,
-│   │   track_api.py, map_vote.py    # доменные API-модули
-│   ├── race_configs.py, race_proposal.py  # единые конфиги заезда и watcher предложений
+│   │   events_journal.py, events_state.py, track_api.py, map_vote.py
+│   ├── race_configs.py, race_proposal.py
 │   ├── p0_backend.py                # фасад совместимости над p0_*.py
-│   ├── p0_*.py                      # SQLite/RBAC/аудит, история, аналитика, бэкапы, модули,
-│   │                                # календарь, пресеты, crash, моды, админ, планировщик, runtime
-│   ├── audio_module.py, audio_store.py, notify.py, proxy.py, moderation.py,
-│   │   game_admins.py, metrics.py, prometheus.py, mod_versions.py, track_library.py
-│   ├── vanilla_power_ps.json, vanilla_transmission.json, vendor/
-│   ├── requirements.txt
-│   ├── static/                      # токены, темы, JS-модули, i18n, превью/плейсхолдеры
-│   └── templates/                   # панель и PAM-логин
-├── deploy/                          # установщики, пример systemd-юнита, Docker
-├── docs/                            # документация, контракты, релизы, схемы, скриншоты
+│   ├── p0_*.py                      # core, history, analytics, manifest, backups, modules, calendar,
+│   │                                # presets, crash, mods, admin, scheduler, runtime
+│   ├── audio_module.py, audio_store.py, background.py, db.py, fsutil.py,
+│   │   game_admins.py, metrics.py, mod_versions.py, moderation.py, notify.py,
+│   │   prometheus.py, proxy.py, track_library.py
+│   ├── vanilla_stats.json, vanilla_power_ps.json, vanilla_transmission.json, vendor/
+│   ├── static/                      # CSS-токены/темы, JS-модули, i18n, превью/плейсхолдеры
+│   ├── templates/                   # панель и вход PAM
+│   └── requirements.txt
+├── deploy/                          # установщики Linux, пример systemd, Docker
+├── docs/                            # пользовательские доки, контракты, архитектура, релизы, схемы, скриншоты
 ├── plugins/
 │   ├── server/KunetskaEvents/       # main.lua, modules.json
 │   └── client/KunetskaEvents/       # Lua-клиент, HUD, звуки, input maps
-├── scripts/                         # проверка LuaJIT, сборка ассетов, UI-аудит, игровой smoke, тесты, паки
-├── .github/workflows/checks.yml     # CI-проверки
-├── AGENTS.md                        # рабочая память для агентов
+├── scripts/                         # проверка LuaJIT, сборка ассетов, UI-аудит, game smoke, тесты
+├── .github/                         # CI, шаблоны issue и PR
+├── AGENTS.md                        # инструкции для AI-агентов в репозитории
+├── CHANGELOG.md, CONTRIBUTING.md, SECURITY.md
 └── README.md
 ```
 
-## Важное
+## Эксплуатационные заметки
 
-- Не публикуй `8080` в интернет без TLS и прокси.
-- Кнопки питания работают через sudoers, правило создаёт установщик.
+- Не публикуй порт `8080` в интернет без TLS-прокси; см. [SECURITY.md](SECURITY.md).
+- Кнопки питания работают через sudoers; правило создаёт `deploy/install.sh`.
 - После обновления клиентского мода перезапусти `beammp` и попроси игроков переподключиться.
-- Клиентский Lua упирается в лимиты LuaJIT: 200 верхнеуровневых `local` и 60 upvalue на функцию. Подробности — в [docs/client-mod.md](docs/client-mod.md).
-- Превью модов и карт кэшируются в `dashboard/cache/previews/` и не коммитятся.
-- Логотип панели лежит в `dashboard/data/`, выбор темы — в `localStorage` браузера.
+- Клиентский Lua живёт в лимитах LuaJIT: 200 верхнеуровневых `local` и 60 upvalue на функцию. Подробности — в [docs/client-mod.md](docs/client-mod.md).
+- Превью модов и карт кэшируются в `dashboard/cache/previews/` и не коммитятся. Логотип панели лежит в `dashboard/data/`; выбранная тема — в `localStorage` браузера.
+- Опциональные внешние интеграции (вебхуки Telegram/Discord, Prometheus, Docker, музыка) не нужны ядру.
+
+## Участие и безопасность
+
+Мы рады вкладу: прочитай [CONTRIBUTING.md](CONTRIBUTING.md) о настройке разработки, проверках и правилах документации. Об уязвимостях сообщай приватно по [SECURITY.md](SECURITY.md); не открывай публичный issue для секретов и эксплойтов. История релизов — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Языки документации
 
-- Английский: [`docs/en/`](docs/en/installation.md), [README.md](README.md).
-- Русский: [`docs/`](docs/installation.md), этот файл.
+- Английский: [`docs/en/`](docs/en/installation.md), этот README — [README.md](README.md).
+- Русский: [`docs/`](docs/installation.md) и этот файл.
 - Индекс: [docs/README.md](docs/README.md).
+- Переводы сообщества: [Deutsch](README.de.md), [Español](README.es.md), [Português (BR)](README.pt-BR.md), [Français](README.fr.md), [Polski](README.pl.md).
 
 ## Лицензия
 
-MIT. Код можно брать, менять и использовать в своих проектах, если сохраняется копирайт и текст лицензии. Полный текст — в [LICENSE](LICENSE).
+MIT. Код можно брать, менять и использовать в своих проектах при сохранении копирайта и текста лицензии. Полный текст — в [LICENSE](LICENSE).

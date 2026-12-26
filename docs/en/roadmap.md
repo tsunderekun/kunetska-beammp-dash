@@ -13,11 +13,11 @@ The principle: own stack only. BeamMP Server + our Lua + Flask + Python stdlib. 
 - [x] **Own time sync instead of ChronosMP.** Server clock with `base_todo/base_epoch/day_length/frozen`, freeze/unfreeze, day length 900/1800/7200/86400, sync on join and map change, persistence. The client sets the time, `play` and `dayLength`. ChronosMP is removed from the core.
 - [x] **SQLite + profiles + seasons + history.** Race history, PB, player profiles, season tables and incidents in the dashboard. There is no separate public site yet.
 - [x] **Race formats.** `sprint`, `rally`, `ring`, `drag`, `derby` and `heat_final` (heat + final) work.
-- [x] **Incident log.** Contact, reset, DQ and cut are written to NDJSON and SQLite. Cut is based on a client signal on a finish attempt without checkpoints, once per race.
+- [x] **Incident log.** Contact, reset, DQ and cut are written to NDJSON and SQLite. The server detects cuts from missed checkpoints and route checks; penalties, limits and DQ are configured in the dashboard.
 - [x] **Mod manifest.** SHA-256, size, version, status and total volume. No third-party mod manager.
 - [x] **Backups, restore, cron, RBAC, audit.** Backups are verified, restore copies through a temporary directory, restart/backup schedules, roles `admin`/`operator`/`viewer`.
 - [x] **JSON bridge.** `state.json`, `events.ndjson`, command file. No log parsing and no external HTTP API.
-- [x] **Race director presets.** Save a rule set, apply it, apply and start.
+- [x] **Race configs.** Built-in and custom configs for rules and pool: save, apply, apply and start.
 - [x] **`events.ndjson` rotation.** 8 MB, generations named `events.ndjson.<epoch>-<seq>`; old generations are kept until the history and notification cursors have read them.
 
 ## P0 — remaining
@@ -40,11 +40,11 @@ P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map ro
 - [x] **Temporary ghosting.** 12 seconds after `GO`, car recovery and a checkpoint/start return: cars pass through each other, the server ignores contacts with ghosts and sends `ke_ghost`.
 - [x] **Ready-check before the start.** 30 seconds, those not ready are dropped, otherwise cancelled. Off by default, enabled in the dashboard.
 - [x] **Extended incident log.** Contact, reset, cut and DQ with a reason; fields for appeals.
-- [x] **Server-side checkpoint evidence.** The client sends `ke_cp`, the server checks the order and writes `cut` on a gap. The finish is not blocked yet, auto-DQ for cutting is the next step.
+- [x] **Server-side checkpoint evidence.** The client sends `ke_cp`, the server checks the order, writes `cut` on a gap, applies penalties and DQ by `cut_mode`/limit, and rejects a finish until all checkpoints are closed; `ke_offroute`, sector and forward-route-jump checks work.
 - [x] **Crash-loop detection and pre-crash snapshot.** The dashboard sees repeated crashes, writes events and saves the config, mod list and log tail.
 - [x] **Mod integrity check.** Baseline by SHA-256 and size, statuses ok/changed/missing/unknown.
 - [x] **Own mod update/rollback.** Manual snapshot/rollback for `main.lua`, `modules.json`, `settings.txt` and the client zip. No automatic downloads from GitHub: releases have no ready assets.
-- [x] **Player moderation.** Kick with a reason, temporary or permanent ban by BeamMP ID or IP, whitelist, admin-only controls and audit. The server plugin enforces bans and the whitelist in `onPlayerAuth`.
+- [x] **Player moderation.** Kick with a reason, temporary or permanent ban by BeamMP ID or IP, whitelist, audit. `operator` and `admin` can kick/ban/mute, whitelist is `admin`-only. The server plugin enforces bans and the whitelist in `onPlayerAuth`.
 
 Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Temporary 12-second ghosting already works. BeamMP does not provide server physics, and client messages are evidence, not proof.
 
@@ -68,11 +68,11 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## UI dashboard
 
-- [x] "Events": status → start → rules → presets/calendar.
+- [x] "Events": status → start → rules → configs/calendar.
 - [x] "History": merged incidents, analytics under "Details", empty season.
 - [x] "Modules": bundle version, human-readable statuses, fewer columns, bulk.
 - [x] "System": groups "State / Releases and files / Access", merged mods and integrity.
-- [x] "Status / Time / Maps / Telemetry / Jokes": P0 time, power, error/retry, stale/offline.
+- [x] "Status / Time / Maps / Telemetry": P0 time, power, error/retry, stale/offline.
 - [x] "Mods / Plugins / Config": select-all, core protection, TOML validation, backup, restart confirmation.
 - [x] "Chat / Logs / Login": floating chat widget on every tab, message parsing, search and history, PAM/allowlist, mobile sizes.
 

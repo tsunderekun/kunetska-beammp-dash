@@ -1,3 +1,5 @@
+**Русский** | [English](en/game-smoke.md)
+
 # Игровой smoke-прогон
 
 `scripts/game_smoke.py` запускает заезды в настоящем BeamNG.drive и проверяет всю цепочку: подключение к тестовому BeamMP-серверу, `race_start`, отсчёт/GO, чекпоинты `ke_cp`, финиш (`ke_arrived` или `ke_lap` у кольца) и события `race_finish` / `race_end`. Формат выбирается флагом `--format` (`--scenario`), число заездов подряд — флагом `--repeat`.

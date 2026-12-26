@@ -1,28 +1,25 @@
 [English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | **Polski**
 
-# Kunetska BeamMP Dashboard & Kunetska Race
+# Kunetska BeamMP Dashboard & KunetskaEvents
 
 [![Wersja](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
-![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
-![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
-![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
-![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
-[![Licencja](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+[![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
+[![Licencja](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-Panel Flask dla serwera BeamMP i mody `KunetskaEvents` do wyścigów, derby i sfer. Panel pokazuje status, zasilanie, logi, czat, mapy, czas i mody. Mod dodaje trasy, checkpointy, minigry i leaderboard w HUD.
+Samodzielnie hostowany panel webowy i pakiet modów wyścigowych dla prywatnego serwera BeamMP w BeamNG.drive: status i zasilanie serwera, logi i czat, mapy i pora dnia, konfiguracje wyścigów i kalendarz, biblioteka tras, RBAC i powiadomienia oraz mody serwera i klienta `KunetskaEvents` do wyścigów, derby, sfer i pojedynków.
 
-Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy z rolami. Portu `8080` nie trzeba publikować na zewnątrz.
+Panel jest przeznaczony do sieci lokalnej i zabezpieczony logowaniem: konta Linux przez PAM oraz opcjonalni lokalni użytkownicy panelu z rolami. Nie publikuj portu `8080` w internecie bez TLS i reverse proxy.
 
-Bieżąca wersja: `v1.8.5` — tryb wyboru samochodu `vote` oraz fala stabilizacji (klasa mocy i dwa rzędy statystyk w HUD, czytelne karty wyboru, zabezpieczenia zdarzeń serwera i zamrożony `car_pick_mode`, niezawodna kolejka poleceń i rotacja dziennika, CSP i utwardzenie bezpieczeństwa panelu, odświeżony interfejs i zrzuty ekranu). Zmiany i aktualizacja: [docs/en/releases/v1.8.5.md](docs/en/releases/v1.8.5.md).
+## Funkcje
 
-To tłumaczenie społeczności. Dokumentacja angielska jest kanoniczna.
-
-![Status serwera](docs/screenshots/status.png)
+- **Panel webowy:** status i zasilanie, logi i konsola, czat, mapy i czas, historia, sezony, analityka i telemetria, moduły i mody, moderacja, kopie zapasowe, powiadomienia, Prometheus `/metrics`, role i dostęp. Dziesięć motywów z BeamNG Classic domyślnie, własne logo panelu i widok mobilny.
+- **Mod serwera:** formaty `sprint`, `rally`, `ring`, `drag`, `derby` i `heat_final`, ujednolicone konfiguracje wyścigów i kalendarz, propozycje wyścigu według konfiguracji, walidacja trasy przed odliczaniem, checkpointy, ready-check, ghosting, naprawa i DNF, sfery i zdolności klasowe, pojedynki, oceny tras, cache tras i synchronizacja czasu.
+- **Wybór samochodu i HUD:** `car_pick_mode` z `random`, `player` i `vote`, wybór samochodu w HUD z ustaloną konfiguracją, podglądami, klasą mocy i dwoma rzędami statystyk, głosowanie na żywo z dogrywką, leaderboard, wybór wyników i tras, muzyka, boost, odzyskiwanie, zdolności i znaczniki.
+- **Opcjonalna muzyka:** muzyka wyścigów to opcjonalny moduł panelu (`dashboard/audio_module.py`, `dashboard/static/js/audio.js`). Z `KUNETSKA_AUDIO=0` lub bez `audio_module.py` reszta panelu działa, a `/api/audio/*` zwraca 404.
 
 ## Szybki start
 
-Jeśli BeamMP Server jest już zainstalowany:
+Jeśli BeamMP Server jest już zainstalowany na Linux (instalatory Debian/Ubuntu używają `apt-get`, `systemd` i `screen`):
 
 ```bash
 git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
@@ -31,46 +28,24 @@ bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
 
-Instalacja od zera, PAM, zmienne środowiskowe i aktualizacja: [docs/en/installation.md](docs/en/installation.md).
+Instalacja od zera, PAM, zmienne środowiskowe i aktualizacja: [docs/en/installation.md](docs/en/installation.md). Docker: [docs/en/docker.md](docs/en/docker.md).
 
-Po instalacji panel otwiera się pod `http://<ip-serwera>:8080`. Konta systemowe logują się przez PAM. Admin może też tworzyć lokalnych użytkowników z rolami: System → Dostęp → Użytkownicy.
+Po instalacji panel otwiera się pod `http://<server-ip>:8080`. Konta Linux logują się przez PAM; administrator może utworzyć lokalnych użytkowników panelu z rolami.
 
 ## Dokumentacja
 
-| Sekcja | Zawartość |
-|---|---|
-| [Instalacja](docs/en/installation.md) | Wymagania, instalacja, PAM, zmienne środowiskowe, aktualizacja |
-| [Docker](docs/en/docker.md) | BeamMP i panel w jednym kontenerze |
-| [Panel webowy](docs/en/dashboard.md) | Status, zasilanie, logi, czat, mapy, czas, mody, telemetria |
-| [Wyścigi, derby i sfery](docs/en/events.md) | Tryby, pula aut, checkpointy, meta, naprawa, sfery, minigry |
-| [Mod klienta i HUD](docs/en/client-mod.md) | Leaderboard, muzyka, boost, głosowanie, LuaJIT |
-| [Komendy w grze](docs/en/commands.md) | Komendy czatu do wyścigów i minigier |
-| [Audyt UI](docs/en/ui-audit.md) | Sprawdzenie Playwright układu i dostępności |
-| [Roadmap](docs/en/roadmap.md) | P0–P3: własny stack, priorytety i czego nie budujemy |
-| [Release v1.8.3](docs/en/releases/v1.8.3.md) | Checkpoint route matching fix |
-| [Release v1.8.2](docs/en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
-| [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
-| [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
-| [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
-| [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
-| [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
-| [Release v1.6.0](docs/en/releases/v1.6.0.md) | Ujednolicone konfiguracje wyścigów i propozycje według konfiguracji |
-| [Release v1.5.8](docs/en/releases/v1.5.8.md) | FPS Dynasty i głośność ścieżek wydarzeń |
-| [Release v1.5.7](docs/en/releases/v1.5.7.md) | Wspólna trasa pętli i niezawodne checkpointy |
-| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Checkpointy toru od startu z pola |
-| [Release v1.5.5](docs/en/releases/v1.5.5.md) | Kierunek mety drag, strefa wyhamowania rajdu i wybór toru |
-| [Release v1.5.4](docs/en/releases/v1.5.4.md) | Kierunek mety w pojedynku i poprawka zawieszonego pojedynku |
-| [Release v1.5.3](docs/en/releases/v1.5.3.md) | Normalizacja jednostronnych grafów map dla toru/rajdu |
-| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Selektory toru/rajdu na mapach parków, zapełnianie biblioteki tras |
-| [Release v1.5.1](docs/en/releases/v1.5.1.md) | Podział backendu P0, poprawki instalatora/Dockera, porządki w grafie |
-| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Pływający czat, nazwane trasy, paleta HUD, porządki, nowe zrzuty |
+- [Indeks dokumentacji](docs/README.md) — poradniki użytkownika, notatki deweloperskie, architektura i kontrakty.
+- [Instalacja](docs/en/installation.md) · [Docker](docs/en/docker.md) · [Panel webowy](docs/en/dashboard.md)
+- [Wyścigi, derby i sfery](docs/en/events.md) · [Mod klienta i HUD](docs/en/client-mod.md) · [Komendy w grze](docs/en/commands.md)
+- [Powiadomienia](docs/en/notifications.md) · [Roadmap](docs/en/roadmap.md) · [Audyt UI](docs/en/ui-audit.md) · [Smoke test w grze](docs/en/game-smoke.md)
+- [Notatki wydania v1.8.5](docs/en/releases/v1.8.5.md) · [Changelog](CHANGELOG.md)
 
-## Ważne
+Dokumentacja angielska jest kanoniczna; architektura i kontrakty są tylko po rosyjsku. To skrócone tłumaczenie społeczności.
 
-- Nie publikuj `8080` w internecie bez TLS i proxy.
-- Po aktualizacji moda klienta zrestartuj `beammp` i poproś graczy o ponowne połączenie.
-- Lua klienta ma limity LuaJIT: 200 `local` najwyższego poziomu i 60 upvalue na funkcję. Szczegóły: [docs/en/client-mod.md](docs/en/client-mod.md).
+## Współpraca i bezpieczeństwo
+
+Wkład jest mile widziany: patrz [CONTRIBUTING.md](CONTRIBUTING.md). Luki bezpieczeństwa zgłaszaj prywatnie zgodnie z [SECURITY.md](SECURITY.md). Pełna historia jest w [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencja
 
-MIT. Kod można brać, zmieniać i używać we własnych projektach, jeśli zostaną zachowane copyright i tekst licencji. Pełny tekst: [LICENSE](LICENSE).
+MIT, patrz [LICENSE](LICENSE).

@@ -1,3 +1,5 @@
+**English** | [Русский](../docker.md)
+
 # Docker: BeamMP and dashboard
 
 Use this container only on a trusted LAN. The dashboard uses HTTP without TLS, and container processes run as root for PAM and server control. Do not expose it to the internet.

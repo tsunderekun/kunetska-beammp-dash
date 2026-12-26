@@ -1,40 +1,30 @@
-**English** | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | [Polski](README.pl.md)
+[English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | [Polski](README.pl.md)
 
-# Kunetska BeamMP Dashboard & Kunetska Race
+# Kunetska BeamMP Dashboard & KunetskaEvents
 
 [![Version](https://img.shields.io/badge/version-v1.8.5-3B82F6)](docs/en/releases/v1.8.5.md)
+[![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
+[![License](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Flask](https://img.shields.io/badge/Flask-3.x-0B7285)
 ![BeamMP](https://img.shields.io/badge/BeamMP-Server-F97316)
 ![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
 ![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
-[![License](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
 
-A Flask dashboard for a BeamMP server and the `KunetskaEvents` mods for races, derby and spheres. The dashboard holds status, power, logs, chat, maps, time, mods, themes and a custom panel logo. The mod adds tracks, checkpoints, unified race configs, config-based race proposals and a HUD leaderboard.
+A self-hosted web dashboard and race-event mod suite for a private BeamMP server in BeamNG.drive: server status and power, logs and chat, maps and time of day, race configs and calendar, track library, RBAC, notifications, plus the `KunetskaEvents` server and client mods for races, derby, spheres and duels.
 
-The dashboard is built for a local network and locked behind login: Linux PAM accounts plus optional panel-only users with roles. There is no need to publish port `8080`.
+The dashboard is built for a local network and protected by login: Linux PAM accounts and optional panel-only users with roles. Do not publish port `8080` to the internet without TLS and a reverse proxy.
 
-The current version is `v1.8.5`: the `vote` car-pick mode plus a stabilization wave (power class and two-row HUD stats, readable picker cards, server event guards and frozen `car_pick_mode`, reliable command queue and journal rotation, dashboard CSP/security hardening, refreshed UI and screenshots). What changed and how to update: [docs/en/releases/v1.8.5.md](docs/en/releases/v1.8.5.md).
+## Features
 
-English documentation is canonical. The Russian docs are the original source; other languages are community translations.
-
-![Server status](docs/screenshots/status.png)
-
-## What is inside
-
-- Web dashboard: server status, start and stop, logs and console, chat, maps, time of day, history and seasons, analytics, modules, mods, moderation, notifications, backups, roles, telemetry, statistics and Prometheus `/metrics`. A separate "Race settings" tab holds global race options that never go into race configs (countdown, ready-check, mod language, winter tyres, track library). Ten themes (Graphite, Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern and BeamNG Legacy), a custom panel logo, and a phone layout with bottom navigation for Status, Races and Logs.
-- Server mod: `sprint`, `rally`, `ring` (2–5 laps over a road-graph loop), `drag`, `derby` and `heat_final` races, unified race configs (rules and pool characteristics), calendar snapshots, config-based race proposals, pre-countdown route validation with library fallback, swept checkpoint detection, global start countdown and ready-check, temporary 12-second ghosting at the start and after recovery, free repair after a mechanical breakdown, calendar auto-start with 2+ players online, car pool, random finish, checkpoints, spheres and class abilities, collisions, own time sync.
-- Client mod: HUD leaderboard with a two-line race header and compact mode, isolated ring/elapsed timers, ready-check and vote progress, ability/boost timers, filterable result and track pickers, `/ke` settings groups, HUD opacity/scale and ability-bar position, race music, boost charges, race voting, duels, sounds and markers.
-
-The race music library is an optional panel module (`dashboard/audio_module.py` and `dashboard/static/js/audio.js`). It is enabled by default; set `KUNETSKA_AUDIO=0` or omit `audio_module.py` and the rest of the panel keeps working with `/api/audio/*` returning 404.
-
-## Themes
-
-Pick a theme in System → Interface: Graphite (default), Ocean, Emerald, Motorsport, Violet, Liquid Glass, Material You 3, BeamNG Classic, BeamNG Modern or BeamNG Legacy. The choice is stored in the browser and applied to the login screen before the first paint. Graphite and the colour schemes keep square corners; Liquid Glass adds translucent surfaces with blur and light edges, Material You 3 uses tonal surfaces, state layers and raised cards, and both round the corners. BeamNG Classic follows the dense pre-0.39 BeamNG interface with tight 2–6 px corners and orange accents; BeamNG Modern follows the 0.39+ look with charcoal surfaces, soft 4–12 px rounding, light elevation and bright BeamNG orange on buttons; BeamNG Legacy is the light old BeamNG look with a blue-grey header, white panels, orange buttons and 0–2 px corners. Admins can upload a PNG, JPEG or WebP logo (up to 2 MB) in the same card; it replaces the stock icon in the sidebar and on the login screen and is stored in `dashboard/data/`.
+- **Web dashboard:** server status and power, logs and console, floating chat, maps and time of day, history, seasons, analytics and telemetry, modules and mods, moderation, backups, notifications, Prometheus `/metrics`, roles and access. Ten themes with BeamNG Classic by default, a custom panel logo, and a phone layout with bottom navigation.
+- **Server mod (`KunetskaEvents`):** `sprint`, `rally`, `ring`, `drag`, `derby` and `heat_final` races, unified race configs and calendar snapshots, config-based race proposals, pre-countdown route validation with library fallback, swept checkpoints, ready-check, countdown, temporary 12-second ghosting, repair and DNF rules, spheres and class abilities, duels, track ratings and cache, time sync.
+- **Car choice and HUD:** `car_pick_mode` with three modes (`random`, `player`, `vote`), a HUD car picker with fixed configs, previews, power class, two-row stats and 30-second turns, a live car vote with a tie rerun, HUD leaderboard, result and track pickers, music, boost, recovery, abilities, sounds and markers.
+- **Optional music module:** the race music library is an optional panel module (`dashboard/audio_module.py`, `dashboard/static/js/audio.js`). It is enabled by default; set `KUNETSKA_AUDIO=0` or omit `audio_module.py` and the rest of the panel keeps working with `/api/audio/*` returning 404.
 
 ## Quick start
 
-If BeamMP Server is already installed:
+If BeamMP Server is already installed on Linux (Debian/Ubuntu installers use `apt-get`, `systemd` and `screen`):
 
 ```bash
 git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
@@ -43,43 +33,38 @@ bash deploy/install.sh ~/beammp ~/beammp-dashboard
 sudo systemctl restart beammp
 ```
 
-Installation from scratch, PAM, environment variables and updates are described in [docs/en/installation.md](docs/en/installation.md).
+Installation from scratch, PAM setup, environment variables and updates are described in [docs/en/installation.md](docs/en/installation.md). Docker deployment is described in [docs/en/docker.md](docs/en/docker.md).
 
 After installation the dashboard opens at `http://<server-ip>:8080`. System Linux accounts sign in through PAM. An admin can also create panel-only users with roles at System → Access → Users.
 
 ## Documentation
 
-| Section | What it covers |
+- [Documentation index](docs/README.md) — all user guides, development notes, architecture and contracts.
+- [Installation](docs/en/installation.md) · [Docker](docs/en/docker.md) · [Web dashboard](docs/en/dashboard.md)
+- [Races, derby and spheres](docs/en/events.md) · [Client mod and HUD](docs/en/client-mod.md) · [In-game commands](docs/en/commands.md)
+- [Notifications](docs/en/notifications.md) · [Roadmap](docs/en/roadmap.md) · [UI audit](docs/en/ui-audit.md) · [Game smoke test](docs/en/game-smoke.md)
+- [Architecture](docs/architecture/modules.md) (Russian) · [Contracts](docs/README.md#architecture-and-contracts) (Russian)
+- [Release notes v1.8.5](docs/en/releases/v1.8.5.md) · [Changelog](CHANGELOG.md)
+
+English documentation is canonical; the Russian docs in `docs/` are the original source. Architecture notes and protocol contracts are Russian-only. The non-English READMEs are community translations.
+
+## Screenshots
+
+![Server status](docs/screenshots/status.png)
+
+| Races | Race settings | History |
+|---|---|---|
+| ![Races](docs/screenshots/events.png) | ![Race settings](docs/screenshots/race-settings.png) | ![History](docs/screenshots/history.png) |
+
+| Ocean | Liquid Glass | Material You 3 |
+|---|---|---|
+| ![Ocean](docs/screenshots/theme-ocean.png) | ![Liquid Glass](docs/screenshots/theme-liquid-glass.png) | ![Material You 3](docs/screenshots/theme-material.png) |
+
+| Car picker | Car vote |
 |---|---|
-| [Installation](docs/en/installation.md) | Requirements, install, PAM, environment variables, update |
-| [Docker](docs/en/docker.md) | BeamMP and the dashboard in one container |
-| [Web dashboard](docs/en/dashboard.md) | Status, power, logs, chat, maps, time, mods, themes, logo, telemetry |
-| [Races, derby and spheres](docs/en/events.md) | Configs, calendar, pool, checkpoints, finish, repair, spheres, race proposals |
-| [Client mod and HUD](docs/en/client-mod.md) | Leaderboard, music, boost, voting, LuaJIT |
-| [In-game commands](docs/en/commands.md) | Chat commands for races and duels |
-| [UI audit](docs/en/ui-audit.md) | Playwright layout and accessibility check |
-| [Architecture](docs/architecture/modules.md) | Modules, boundaries and the toggle model (Russian) |
-| [Roadmap](docs/en/roadmap.md) | P0–P3: own stack, priorities and what we do not build |
-| [Release v1.8.5](docs/en/releases/v1.8.5.md) | Vote stabilization, reliability, security and refreshed UI |
-| [Release v1.8.4](docs/en/releases/v1.8.4.md) | Third car pick mode: voting |
-| [Release v1.8.3](docs/en/releases/v1.8.3.md) | Checkpoint route matching fix |
-| [Release v1.8.2](docs/en/releases/v1.8.2.md) | Sphere sounds volume and new race playlist |
-| [Release v1.8.1](docs/en/releases/v1.8.1.md) | 3x3 car picker grid with shrink and scroll |
-| [Release v1.8.0](docs/en/releases/v1.8.0.md) | Car picker with fixed configs, specs, previews and turns |
-| [Release v1.7.0](docs/en/releases/v1.7.0.md) | Track ratings, player car choice and notification cleanup |
-| [Release v1.6.2](docs/en/releases/v1.6.2.md) | Picker reliability, finish handling and LuaJIT headroom |
-| [Release v1.6.1](docs/en/releases/v1.6.1.md) | Race settings, format reliability and nightly smoke |
-| [Release v1.6.0](docs/en/releases/v1.6.0.md) | Unified race configs and config-based proposals |
-| [Release v1.5.8](docs/en/releases/v1.5.8.md) | Dynasty FPS and event track loudness |
-| [Release v1.5.7](docs/en/releases/v1.5.7.md) | Shared ring route and reliable checkpoints |
-| [Release v1.5.6](docs/en/releases/v1.5.6.md) | Ring checkpoints from the grid start |
-| [Release v1.5.5](docs/en/releases/v1.5.5.md) | Drag finish direction, rally runoff and ring picker fixes |
-| [Release v1.5.4](docs/en/releases/v1.5.4.md) | Duel finish direction and stuck-duel fix |
-| [Release v1.5.3](docs/en/releases/v1.5.3.md) | Single-sided map graph normalization for ring/rally |
-| [Release v1.5.2](docs/en/releases/v1.5.2.md) | Ring/rally pickers on race-park maps, track library fill |
-| [Release v1.5.1](docs/en/releases/v1.5.1.md) | P0 backend split, installer/Docker fixes, graph cleanup |
-| [Release v1.5.0](docs/en/releases/v1.5.0.md) | Floating chat, named tracks, HUD palette, cleanup, fresh screenshots |
-| [Friend settings](docs/friend-settings.md) | Player questionnaire: modes, rules, pool (Russian) |
+| ![Car picker](docs/screenshots/car-picker-3.png) | ![Car vote](docs/screenshots/car-vote.png) |
+
+More screenshots of modules, system, time, mods, chat, notifications, themes and mobile layouts are listed in [docs/README.md](docs/README.md).
 
 ## Architecture
 
@@ -87,92 +72,57 @@ After installation the dashboard opens at `http://<server-ip>:8080`. System Linu
 
 *Sources: `plugins/server/KunetskaEvents/main.lua`, `plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua`, `dashboard/events_api.py`, `dashboard/p0_core.py`, `docs/contracts/p0.md`.*
 
-## Screenshots
+The server mod and dashboard exchange state, commands and the event journal through `Resources/Server/KunetskaEvents/runtime` (mode `0700`) with a private fallback when the runtime directory is unavailable. Protocol details live in [docs/contracts/](docs/README.md#architecture-and-contracts); design notes live in [docs/architecture/](docs/README.md#architecture-and-contracts).
 
-![Race settings](docs/screenshots/race-settings.png)
-
-| Status | Races |
-|---|---|
-| ![Status](docs/screenshots/status.png) | ![Races](docs/screenshots/events.png) |
-
-| History and analytics | Modules |
-|---|---|
-| ![History](docs/screenshots/history.png) | ![Modules](docs/screenshots/modules.png) |
-
-| System and access | Time of day |
-|---|---|
-| ![System](docs/screenshots/system.png) | ![Time](docs/screenshots/time.png) |
-
-| Mods | Chat |
-|---|---|
-| ![Mods](docs/screenshots/mods.png) | ![Chat](docs/screenshots/chat.png) |
-
-| Status on a phone | Races on a phone | History on a phone |
-|---|---|---|
-| ![Mobile status](docs/screenshots/status-mobile.png) | ![Races on a phone](docs/screenshots/events-mobile.png) | ![History on a phone](docs/screenshots/history-mobile.png) |
-
-| Ocean | Liquid Glass | Material You 3 |
-|---|---|---|
-| ![Ocean](docs/screenshots/theme-ocean.png) | ![Liquid Glass](docs/screenshots/theme-liquid-glass.png) | ![Material You 3](docs/screenshots/theme-material.png) |
-
-| BeamNG Classic | BeamNG Modern | BeamNG Legacy |
-|---|---|---|
-| ![BeamNG Classic](docs/screenshots/theme-beamng-classic.png) | ![BeamNG Modern](docs/screenshots/theme-beamng-modern.png) | ![BeamNG Legacy](docs/screenshots/theme-beamng-legacy.png) |
-
-![Notifications form](docs/screenshots/notifications.png)
-
-### HUD car picker and vote
-
-| 3 models → 3 columns | 12 models → 3×3 with scroll |
-| --- | --- |
-| ![3 models](docs/screenshots/car-picker-3.png) | ![12 models](docs/screenshots/car-picker-12-scroll.png) |
-
-![2 models → 2 columns](docs/screenshots/car-picker-2.png)
-
-![Car vote → live counters](docs/screenshots/car-vote.png)
-
-## Structure
+## Repository structure
 
 ```text
-├── dashboard/
-│   ├── app.py                       # Flask entry point, shared routes and background threads
+├── dashboard/                       # Flask dashboard
+│   ├── app.py                       # entry point, security, shared paths, background threads
 │   ├── panel_api.py, server_control.py, mods_api.py, events_api.py,
-│   │   track_api.py, map_vote.py    # domain API modules
-│   ├── race_configs.py, race_proposal.py  # unified race configs and proposal watcher
+│   │   events_journal.py, events_state.py, track_api.py, map_vote.py
+│   ├── race_configs.py, race_proposal.py
 │   ├── p0_backend.py                # compatibility facade over p0_*.py
-│   ├── p0_*.py                      # SQLite/RBAC/audit, history, analytics, backups, modules,
-│   │                                # calendar, presets, crash, mods, admin, scheduler, runtime
-│   ├── audio_module.py, audio_store.py, notify.py, proxy.py, moderation.py,
-│   │   game_admins.py, metrics.py, prometheus.py, mod_versions.py, track_library.py
-│   ├── vanilla_power_ps.json, vanilla_transmission.json, vendor/
-│   ├── requirements.txt
-│   ├── static/                      # tokens, themes, JS modules, i18n, previews/placeholders
-│   └── templates/                   # dashboard and PAM login
-├── deploy/                          # installers, systemd example, Docker
-├── docs/                            # docs, contracts, releases, diagrams, screenshots
+│   ├── p0_*.py                      # core, history, analytics, manifest, backups, modules, calendar,
+│   │                                # presets, crash, mods, admin, scheduler, runtime
+│   ├── audio_module.py, audio_store.py, background.py, db.py, fsutil.py,
+│   │   game_admins.py, metrics.py, mod_versions.py, moderation.py, notify.py,
+│   │   prometheus.py, proxy.py, track_library.py
+│   ├── vanilla_stats.json, vanilla_power_ps.json, vanilla_transmission.json, vendor/
+│   ├── static/                      # CSS tokens/themes, JS modules, i18n, previews/placeholders
+│   ├── templates/                   # dashboard and PAM login
+│   └── requirements.txt
+├── deploy/                          # Linux installers, systemd example, Docker
+├── docs/                            # user docs, contracts, architecture, releases, diagrams, screenshots
 ├── plugins/
 │   ├── server/KunetskaEvents/       # main.lua, modules.json
 │   └── client/KunetskaEvents/       # Lua client, HUD app, sounds, input maps
-├── scripts/                         # LuaJIT check, asset builders, UI audit, game smoke, tests, pack builders
-├── .github/workflows/checks.yml     # CI checks
-├── AGENTS.md                        # working memory for agents
+├── scripts/                         # LuaJIT check, asset builders, UI audit, game smoke, tests
+├── .github/                         # CI, issue and PR templates
+├── AGENTS.md                        # instructions for AI agents working in the repository
+├── CHANGELOG.md, CONTRIBUTING.md, SECURITY.md
 └── README.md
 ```
 
-## Important
+## Operational notes
 
-- Do not publish `8080` to the internet without TLS and a proxy.
-- Power buttons work through sudoers; the installer creates the rule.
+- Do not publish port `8080` to the internet without TLS and a reverse proxy; see [SECURITY.md](SECURITY.md).
+- Power buttons work through sudoers; `deploy/install.sh` creates the rule.
 - After a client mod update, restart `beammp` and ask players to reconnect.
 - Client Lua runs into LuaJIT limits: 200 top-level `local` declarations and 60 upvalues per function. Details in [docs/en/client-mod.md](docs/en/client-mod.md).
-- Mod and map previews are cached in `dashboard/cache/previews/` and are not committed.
-- The panel logo is kept in `dashboard/data/`; the theme choice lives in the browser's `localStorage`.
+- Mod and map previews are cached in `dashboard/cache/previews/` and are not committed. The panel logo is kept in `dashboard/data/`; the theme choice lives in the browser's `localStorage`.
+- Optional external integrations (Telegram/Discord webhooks, Prometheus, Docker, music) are not required by the core.
+
+## Contributing and security
+
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, checks and documentation rules. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md); do not open a public issue for secrets or exploits. Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation languages
 
 - English: [`docs/en/`](docs/en/installation.md), this README.
 - Russian: [`docs/`](docs/installation.md) and [README.ru.md](README.ru.md).
 - Index: [docs/README.md](docs/README.md).
+- Community translations: [Deutsch](README.de.md), [Español](README.es.md), [Português (BR)](README.pt-BR.md), [Français](README.fr.md), [Polski](README.pl.md).
 
 ## License
 

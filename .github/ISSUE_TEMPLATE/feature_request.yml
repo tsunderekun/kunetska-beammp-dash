@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest an improvement or a new capability for the dashboard or KunetskaEvents.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the roadmap (docs/en/roadmap.md) first. Some areas are intentionally out of scope: anti-cheat, server-side physics, AI grid, video clips, Pterodactyl and third-party mods in the core.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Dashboard (Flask panel)
+        - Server mod (KunetskaEvents)
+        - Client mod / HUD
+        - Installer / Docker
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I checked the documentation and roadmap for existing behavior or decisions.
+          required: true
+        - label: I am not requesting anti-cheat or server-side physics.
+          required: true

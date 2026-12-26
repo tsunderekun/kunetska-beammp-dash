@@ -1,3 +1,5 @@
+**English** | [Русский](../game-smoke.md)
+
 # In-game smoke test
 
 `scripts/game_smoke.py` runs races in real BeamNG.drive and checks the whole chain: joining the test BeamMP server, `race_start`, countdown/GO, `ke_cp` checkpoints, finish (`ke_arrived`, or `ke_lap` for ring) and `race_finish` / `race_end` events. The format is selected with `--format` (`--scenario`); `--repeat` runs several races in one session.

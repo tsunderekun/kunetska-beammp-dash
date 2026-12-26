@@ -118,6 +118,18 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('.p0-metric svg { display: block; width: 100%; height: 48px; margin: auto 0 2px;', self.p0)
         self.assertIn('html[data-theme="liquid-glass"] .p0-metric svg { height: 56px; margin: auto 0 4px; }', self.p0)
 
+    def test_liquid_glass_keeps_radius_badge_and_preset_markers(self):
+        glass = re.search(r'html\[data-theme="liquid-glass"\]\s*\{(.*?)\n\}', self.tokens, re.S)
+        self.assertIsNotNone(glass)
+        body = glass.group(1)
+        self.assertIn('--radius-panel: var(--radius-lg)', body)
+        self.assertIn('--radius-input: var(--radius-md)', body)
+        self.assertIn('--preset-active-accent: var(--rc-accent)', body)
+        self.assertIn('html[data-theme="liquid-glass"] .status-badge', self.tokens)
+        self.assertIn('corner-shape: squircle', self.tokens)
+        self.assertIn('prefers-reduced-transparency: reduce', self.tokens)
+        self.assertIn('prefers-contrast: more', self.tokens)
+
     def test_notifications_form_has_compact_wide_grid(self):
         media = self.p0[self.p0.index('@media (min-width: 1360px)'):]
         media = media[:media.index('#p0-notify-status')]

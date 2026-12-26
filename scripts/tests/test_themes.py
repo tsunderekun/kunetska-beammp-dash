@@ -357,9 +357,16 @@ class ThemeStructureTests(unittest.TestCase):
     def test_liquid_glass_uses_backdrop_filter_with_fallback(self):
         block = first_block(self.tokens, 'html[data-theme="liquid-glass"] {')
         data = declarations(block)
-        self.assertIn('backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));', self.tokens)
-        self.assertIn('-webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));', self.tokens)
-        self.assertEqual('22px', data.get('--glass-blur'))
+        self.assertIn('--glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));', self.tokens)
+        self.assertIn('--glass-filter-panel: blur(var(--glass-blur-panel)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));', self.tokens)
+        self.assertIn('--glass-filter-overlay: blur(10px) saturate(130%);', self.tokens)
+        self.assertIn('backdrop-filter: var(--glass-filter);', self.tokens)
+        self.assertIn('-webkit-backdrop-filter: var(--glass-filter);', self.tokens)
+        self.assertIn('backdrop-filter: var(--glass-filter-panel);', self.tokens)
+        self.assertEqual('24px', data.get('--glass-blur'))
+        self.assertEqual('14px', data.get('--glass-blur-panel'))
+        self.assertEqual('180%', data.get('--glass-saturate'))
+        self.assertEqual('1.08', data.get('--glass-brightness'))
         self.assertTrue(data['--card-bg'].startswith('rgba('))
         self.assertTrue(data['--sidebar-bg'].startswith('rgba('))
         self.assertIn('@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))', self.tokens)
@@ -368,6 +375,9 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertIn('--card-bg: #121a29;', fallback)
         self.assertIn('--sidebar-bg: #0d131f;', fallback)
         self.assertIn('background-image: none;', fallback)
+        self.assertIn('--glass-filter: none;', fallback)
+        self.assertIn('--glass-filter-panel: none;', fallback)
+        self.assertIn('--glass-fill-inset: #0c121e;', fallback)
         # Reduced motion disables transitions, never the backdrop blur itself.
         reduced_marker = '@media (prefers-reduced-motion: reduce)'
         reduced_parts = []
@@ -389,6 +399,100 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertIn('transition: none;', glass_reduced[0])
         self.assertNotIn('backdrop-filter', glass_reduced[0])
         self.assertNotIn('filter: none', glass_reduced[0])
+
+    def test_liquid_glass_edge_light_and_nested_separation(self):
+        block = first_block(self.tokens, 'html[data-theme="liquid-glass"] {')
+        data = declarations(block)
+        for name in ('--glass-highlight', '--glass-highlight-strong', '--glass-highlight-soft',
+                     '--glass-line', '--glass-line-strong', '--glass-shade',
+                     '--glass-inner-glow', '--glass-accent', '--glass-accent-soft',
+                     '--glass-fill-inset', '--glass-fill-raise', '--glass-fill-control',
+                     '--glass-sheen', '--glass-sheen-control', '--glass-sheen-control-hover'):
+            self.assertIn(name, data, name)
+        # Top-level panes carry a bright top rim and a soft inner glow.
+        self.assertIn('border-top-color: var(--glass-highlight);', self.tokens)
+        self.assertIn('inset 0 1px 0 var(--glass-highlight),', self.tokens)
+        self.assertIn('inset 0 1px 18px var(--glass-inner-glow),', self.tokens)
+        self.assertIn('background-image: var(--glass-sheen);', self.tokens)
+        # Buttons and fields get a specular edge; focus adds an accent glint.
+        self.assertIn('html[data-theme="liquid-glass"] .btn {', self.tokens)
+        self.assertIn('background-image: var(--glass-sheen-control);', self.tokens)
+        self.assertIn('html[data-theme="liquid-glass"] .btn.btn-primary {', self.tokens)
+        self.assertIn('html[data-theme="liquid-glass"] .input-field:focus,', self.tokens)
+        self.assertIn('inset 0 -1px 0 rgba(var(--accent-rgb), 0.55),', self.tokens)
+        # Nested glass drops the second blur and switches tint.
+        self.assertIn('/* Glass on glass:', self.tokens)
+        nested = self.tokens[self.tokens.index('/* Glass on glass:'):self.tokens.index('/* Buttons and fields:')]
+        self.assertIn('background-color: var(--glass-fill-inset);', nested)
+        self.assertIn('background-color: var(--glass-fill-raise);', nested)
+        self.assertIn('backdrop-filter: none;', nested)
+        self.assertIn('-webkit-backdrop-filter: none;', nested)
+        for nested_sel in ('.ev-fieldset', '.ev-preset-card', '.race-preset-card',
+                           '.p0-calendar-card', '.p0-notify-group', '.table-container',
+                           '.terminal', '.time-preset-card'):
+            self.assertIn(nested_sel, nested, nested_sel)
+        outer = self.tokens[self.tokens.index('/* Top-level glass:'):self.tokens.index('/* Rim light on panels')]
+        for nested_sel in ('.ev-preset-card', '.race-preset-card', '.p0-notify-group',
+                           '.p0-calendar-card', '.time-preset-card', '.ev-fieldset'):
+            self.assertNotIn(nested_sel, outer, nested_sel)
+        self.assertIn('backdrop-filter: var(--glass-filter-panel);', outer)
+        # No blur is attached to table rows or cells.
+        for row_selector in ('liquid-glass"] tr', 'liquid-glass"] td', 'liquid-glass"] th'):
+            self.assertNotIn(row_selector, self.tokens, row_selector)
+
+    def test_liquid_glass_corner_shape_progressive_enhancement(self):
+        marker = '@supports (corner-shape: squircle)'
+        self.assertIn(marker, self.tokens)
+        block = block_after(self.tokens, marker)
+        self.assertIn('corner-shape: squircle;', block)
+        for selector in ('.sidebar', '.card', '.modal-card', '.login-card', '.input-field',
+                         '.table-container', '.toast'):
+            self.assertIn(selector, block, selector)
+        # Plain border-radius tokens remain the fallback outside @supports.
+        layer = self.tokens[self.tokens.index('Radius layer'):]
+        self.assertIn('border-radius: var(--radius-panel);', layer)
+        self.assertIn('border-radius: var(--radius-input);', layer)
+
+    def test_liquid_glass_accessibility_fallbacks(self):
+        self.assertIn('@media (prefers-reduced-transparency: reduce)', self.tokens)
+        self.assertIn('@media (prefers-contrast: more)', self.tokens)
+        reduced = block_after(self.tokens, '@media (prefers-reduced-transparency: reduce)')
+        self.assertIn('html[data-theme="liquid-glass"] {', reduced)
+        self.assertIn('--card-bg: #121a29;', reduced)
+        self.assertIn('--sidebar-bg: #0d131f;', reduced)
+        self.assertIn('--glass-fill-inset: #0c121e;', reduced)
+        self.assertIn('--glass-fill-control: #070b13;', reduced)
+        self.assertIn('--glass-inner-glow: transparent;', reduced)
+        for token in ('--glass-filter: none;', '--glass-filter-panel: none;',
+                      '--glass-filter-overlay: none;'):
+            self.assertIn(token, reduced, token)
+        contrast = block_after(self.tokens, '@media (prefers-contrast: more)')
+        self.assertIn('--card-border: rgba(255, 255, 255, 0.58);', contrast)
+        self.assertIn('--glass-fill-control: #070b13;', contrast)
+        self.assertIn('--glass-filter: none;', contrast)
+        self.assertIn('background-image: none;', contrast)
+        self.assertIn('--focus-outline: #ffffff;', contrast)
+        self.assertIn('--border-field: #c9d6e8;', contrast)
+        self.assertIn('outline: 3px solid var(--focus-outline);', contrast)
+        self.assertIn('html[data-theme="liquid-glass"] .modal-overlay {', contrast)
+
+    def test_liquid_glass_mobile_and_scroll_performance(self):
+        self.assertIn('*/\n@media (max-width: 900px) {\n  html[data-theme="liquid-glass"] {', self.tokens)
+        mobile = block_after(self.tokens, '/* Phones: lighter blur')
+        self.assertIn('--glass-blur: 14px;', mobile)
+        self.assertIn('--glass-filter-panel: none;', mobile)
+        self.assertIn('--card-bg: rgba(18, 26, 41, 0.68);', mobile)
+        self.assertIn('.sidebar:not(.mobile-open)', mobile)
+        self.assertIn('backdrop-filter: none;', mobile)
+        # Phone media comes before the opaque no-backdrop / preference fallbacks
+        # so the accessible fallbacks still win on older or constrained setups.
+        phones = self.tokens.index('/* Phones: lighter blur')
+        supports = self.tokens.index('@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))')
+        reduced = self.tokens.index('@media (prefers-reduced-transparency: reduce)')
+        contrast = self.tokens.index('@media (prefers-contrast: more)')
+        self.assertLess(phones, supports)
+        self.assertLess(phones, reduced)
+        self.assertLess(phones, contrast)
 
     def test_beamng_themes_use_sampled_palettes_and_components(self):
         classic = declarations(first_block(self.tokens, 'html[data-theme="beamng-classic"] {'))
@@ -461,17 +565,28 @@ class ThemeStructureTests(unittest.TestCase):
                        'html[data-theme="beamng-legacy"] .btn,\nhtml[data-theme="beamng-legacy"] .filter-btn,'):
             self.assertIn(marker, rules, marker)
 
+    def material_section(self):
+        start = self.tokens.index('Material You 3 — dark M3 tonal scheme')
+        end = self.tokens.index('BeamNG Classic — the old BeamNG.drive interface', start)
+        return self.tokens[start:end]
+
     def test_material_you_3_roles_state_layers_and_elevation(self):
         block = first_block(self.tokens, 'html[data-theme="material"] {')
         data = declarations(block)
         for name in ('--md-primary', '--md-on-primary', '--md-primary-container',
                      '--md-on-primary-container', '--md-secondary', '--md-on-secondary',
                      '--md-secondary-container', '--md-on-secondary-container',
-                     '--md-tertiary', '--md-tertiary-container', '--md-surface',
-                     '--md-surface-container-low', '--md-surface-container',
-                     '--md-surface-container-high', '--md-surface-container-highest',
-                     '--md-outline', '--md-outline-variant',
+                     '--md-tertiary', '--md-on-tertiary', '--md-tertiary-container',
+                     '--md-on-tertiary-container', '--md-error', '--md-on-error',
+                     '--md-error-container', '--md-on-error-container',
+                     '--md-surface', '--md-on-surface', '--md-on-surface-variant',
+                     '--md-surface-container-lowest', '--md-surface-container-low',
+                     '--md-surface-container', '--md-surface-container-high',
+                     '--md-surface-container-highest', '--md-inverse-surface',
+                     '--md-inverse-on-surface', '--md-outline', '--md-outline-variant',
                      '--md-state-hover', '--md-state-focus', '--md-state-pressed',
+                     '--md-state-selected-hover', '--md-primary-hover', '--md-primary-pressed',
+                     '--md-disabled-container', '--md-disabled-content',
                      '--md-elevation-1', '--md-elevation-2', '--md-elevation-3', '--md-elevation-4'):
             self.assertIn(name, data, name)
         self.assertEqual('#d0bcff', data['--md-primary'])
@@ -480,12 +595,173 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertEqual('#eaddff', data['--md-on-primary-container'])
         self.assertEqual('#211f26', data['--md-surface-container'])
         self.assertEqual('#313033', data.get('--toast-text'))
-        material_rules = self.tokens[self.tokens.index('html[data-theme="material"] body {'):]
-        for marker in ('var(--md-surface-container)', 'var(--md-elevation-1)',
+        self.assertEqual('#e6e0e9', data.get('--toast-bg'))
+        self.assertEqual('rgba(230, 224, 233, 0.08)', data['--md-state-hover'])
+        self.assertEqual('rgba(230, 224, 233, 0.1)', data['--md-state-pressed'])
+        # Mobile chrome is opaque Material surface, never translucent.
+        self.assertEqual('#1d1b20', data.get('--mobile-chrome-bg'))
+        self.assertEqual('#1d1b20', data.get('--mobile-quicknav-bg'))
+        self.assertEqual('#211f26', data.get('--card-bg'))
+        self.assertEqual('#1d1b20', data.get('--sidebar-bg'))
+
+        material_rules = self.material_section()
+        for marker in ('var(--md-surface-container)', 'var(--md-elevation-3)',
                        'var(--md-secondary-container)', 'var(--md-state-hover)',
                        'var(--md-state-pressed)', 'var(--md-primary-container)',
+                       'var(--md-primary-hover)', 'var(--md-primary-pressed)',
+                       'var(--md-error)', 'var(--md-tertiary-container)',
                        'outline: 3px solid var(--md-primary);'):
             self.assertIn(marker, material_rules, marker)
+
+    def test_material_shape_families_are_distinct(self):
+        data = declarations(first_block(self.tokens, 'html[data-theme="material"] {'))
+        # M3 shape families: full for buttons/nav, small chips, medium cards,
+        # large panels, extra-large dialogs, extra-small fields.
+        self.assertEqual('var(--radius-pill)', data['--radius-button'])
+        self.assertEqual('var(--radius-pill)', data['--radius-nav'])
+        self.assertEqual('var(--radius-sm)', data['--radius-chip'])
+        self.assertEqual('var(--radius-md)', data['--radius-card'])
+        self.assertEqual('var(--radius-lg)', data['--radius-panel'])
+        self.assertEqual('var(--radius-xl)', data['--radius-modal'])
+        self.assertEqual('var(--radius-xs)', data['--radius-input'])
+        material_rules = self.material_section()
+        self.assertIn('html[data-theme="material"] .filter-btn {\n  border-radius: var(--radius-chip);', material_rules)
+        self.assertNotIn('html[data-theme="material"] .filter-btn {\n  border-radius: var(--radius-pill);', material_rules)
+
+    def test_material_surfaces_use_tonal_roles_without_glass_or_decoration(self):
+        material_rules = self.material_section()
+        block = first_block(self.tokens, 'html[data-theme="material"] {')
+        # No glass, blur, sheen or gradient in the Material block.
+        for forbidden in ('backdrop-filter: blur', 'linear-gradient', 'radial-gradient',
+                          '--glass-', '#564e64'):
+            self.assertNotIn(forbidden, block, forbidden)
+        for forbidden in ('backdrop-filter: blur', 'linear-gradient', 'radial-gradient',
+                          '--glass-', '#564e64', 'var(--md-elevation-1)'):
+            self.assertNotIn(forbidden, material_rules, forbidden)
+        # Opaque surfaces are declared with plain hex roles.
+        for name in ('--bg', '--sidebar-bg', '--card-bg', '--card-inner', '--toast-bg'):
+            self.assertRegex(declarations(block)[name], r'^#[0-9a-f]{6}$', name)
+        # Stationary cards are tonal: no outline, no shadow.
+        for selector in ('.card', '.stat-card', '.status-rail'):
+            rule = first_block(material_rules, 'html[data-theme="material"] %s {' % selector)
+            self.assertIn('box-shadow: none;', rule, selector)
+            self.assertIn('border-color: transparent;', rule, selector)
+        self.assertIn('background: var(--md-surface-container);', first_block(material_rules, 'html[data-theme="material"] .card {'))
+        self.assertIn('background: var(--md-surface-container-high);', first_block(material_rules, 'html[data-theme="material"] .stat-card {'))
+        self.assertIn('background: var(--md-surface-container-lowest);', first_block(material_rules, 'html[data-theme="material"] .terminal {'))
+        # Shadow elevation only on overlays that cover content.
+        for selector in ('.modal-card', '.chat-widget-panel', '.toast'):
+            rule = first_block(material_rules, 'html[data-theme="material"] %s {' % selector)
+            self.assertIn('box-shadow: var(--md-elevation-3);', rule, selector)
+        self.assertIn('background: var(--md-inverse-surface);', first_block(material_rules, 'html[data-theme="material"] .toast {'))
+        # Nested list rows are flat dividers, not cards in cards.
+        self.assertIn('html[data-theme="material"] .p0-users-list { gap: 0; }', material_rules)
+        rows = first_block(material_rules, 'html[data-theme="material"] .p0-users-list > .p0-user-row {')
+        self.assertIn('background: transparent;', rows)
+        self.assertIn('border-top: 1px solid var(--md-outline-variant);', rows)
+        # Mobile chrome drops the shared backdrop blur.
+        topbar = first_block(material_rules, 'html[data-theme="material"] .mobile-topbar {')
+        self.assertIn('backdrop-filter: none;', topbar)
+        self.assertIn('-webkit-backdrop-filter: none;', topbar)
+        self.assertIn('background: var(--md-surface-container);', topbar)
+        self.assertIn('box-shadow: none;', first_block(material_rules, 'html[data-theme="material"] .mobile-quicknav {'))
+
+    def test_material_states_and_controls(self):
+        material_rules = self.material_section()
+        # Filled primary keeps on-primary and darkens by the state layer.
+        hover = first_block(material_rules, 'html[data-theme="material"] .btn-primary:hover:not(:disabled) {')
+        self.assertIn('background: var(--md-primary-hover);', hover)
+        self.assertIn('color: var(--md-on-primary);', hover)
+        self.assertNotIn('var(--md-primary-container)', hover)
+        # Outlined default button uses primary state layer on hover.
+        self.assertIn('background: var(--md-state-primary-hover);',
+                      first_block(material_rules, 'html[data-theme="material"] .btn:hover:not(:disabled) {'))
+        # Status buttons keep their semantic fills (higher-specificity .btn no longer wipes them).
+        self.assertIn('html[data-theme="material"] .btn-success { background: var(--btn-success-bg); border-color: var(--btn-success-border); }', material_rules)
+        self.assertIn('html[data-theme="material"] .btn-warning { background: var(--btn-warning-bg); border-color: var(--btn-warning-border); }', material_rules)
+        self.assertIn('html[data-theme="material"] .btn-danger { background: var(--btn-danger-bg); border-color: var(--btn-danger-border); }', material_rules)
+        for tone in ('success', 'warning', 'danger'):
+            self.assertIn('html[data-theme="material"] .btn-%s:hover:not(:disabled)' % tone, material_rules, tone)
+        # Disabled buttons are explicit tonal states, not dimmed brand fills.
+        disabled = first_block(material_rules, 'html[data-theme="material"] .btn:disabled,\nhtml[data-theme="material"] .btn[disabled] {')
+        self.assertIn('opacity: 1;', disabled)
+        self.assertIn('color: var(--md-disabled-content);', disabled)
+        primary_disabled = first_block(material_rules, 'html[data-theme="material"] .btn-primary:disabled,')
+        self.assertIn('background: var(--md-disabled-container);', primary_disabled)
+        # Fields focus visibly without layout shift and flag invalid state with error role.
+        focus = first_block(material_rules, 'html[data-theme="material"] .input-field:focus {')
+        self.assertIn('border-color: var(--md-primary);', focus)
+        self.assertIn('box-shadow: inset 0 0 0 1px var(--md-primary);', focus)
+        self.assertIn('html[data-theme="material"] .input-field:focus-visible {', material_rules)
+        self.assertIn('border-color: var(--md-error);',
+                      first_block(material_rules, 'html[data-theme="material"] .input-field[aria-invalid="true"],\nhtml[data-theme="material"] .input-field.is-invalid {'))
+        self.assertIn('caret-color: var(--md-primary);', material_rules)
+        self.assertIn('accent-color: var(--md-primary);', material_rules)
+        # Selected navigation/chips use secondary-container and a layered hover token.
+        self.assertIn('background: var(--md-state-selected-hover);',
+                      first_block(material_rules, 'html[data-theme="material"] .nav-item.active:hover {'))
+        self.assertIn('background: var(--md-state-selected-hover);',
+                      first_block(material_rules, 'html[data-theme="material"] .filter-btn.active:hover {'))
+        # Active preset uses primary-container, not a border accent.
+        active = first_block(material_rules, 'html[data-theme="material"] .ev-preset-card.is-active,')
+        self.assertIn('background: var(--md-primary-container);', active)
+        self.assertIn('border-color: transparent;', active)
+        # Preset actions carry distinct M3 emphasis.
+        self.assertIn('html[data-theme="material"] .race-preset-actions .btn[data-p0-action="preset-apply"]:not(:disabled) {', material_rules)
+        self.assertIn('background: var(--md-secondary-container);',
+                      first_block(material_rules, 'html[data-theme="material"] .race-preset-actions .btn[data-p0-action="preset-apply"]:not(:disabled) {'))
+        # 48px touch targets on compact widths and reduced-motion handling.
+        mobile = material_rules[material_rules.index('@media (max-width: 900px) {'):]
+        self.assertIn('html[data-theme="material"] .btn,', mobile)
+        self.assertIn('min-height: 48px;', mobile)
+        self.assertIn('#pane-events .btn', mobile)
+        self.assertIn('width: 48px;', mobile)
+        reduced = material_rules[material_rules.index('@media (prefers-reduced-motion: reduce) {'):]
+        for selector in ('.btn', '.nav-item', '.filter-btn', '.input-field', '.ev-preset-card',
+                         '.race-preset-card', '.p0-calendar-card', '.time-preset-card'):
+            self.assertIn('html[data-theme="material"] %s' % selector, reduced, selector)
+        self.assertIn('transition: none;', reduced)
+        self.assertIn('html[data-theme="material"] .btn:active:not(:disabled) { transform: none; }', reduced)
+
+    def test_material_role_pairs_meet_contrast(self):
+        tokens = parse_theme_tokens()['material']
+        pairs = (
+            ('--md-on-primary', '--md-primary', 4.5),
+            ('--md-on-primary', '--md-primary-hover', 4.5),
+            ('--md-on-primary', '--md-primary-pressed', 4.5),
+            ('--md-on-primary-container', '--md-primary-container', 4.5),
+            ('--md-on-secondary', '--md-secondary', 4.5),
+            ('--md-on-secondary-container', '--md-secondary-container', 4.5),
+            ('--md-on-secondary-container', '--md-state-selected-hover', 4.5),
+            ('--md-on-tertiary', '--md-tertiary', 4.5),
+            ('--md-on-tertiary-container', '--md-tertiary-container', 4.5),
+            ('--md-on-error', '--md-error', 4.5),
+            ('--md-on-error-container', '--md-error-container', 4.5),
+            ('--md-inverse-on-surface', '--md-inverse-surface', 4.5),
+        )
+        for fg_name, bg_name, threshold in pairs:
+            fg = parse_color(tokens, fg_name)
+            bg = parse_color(tokens, bg_name)
+            self.assertIsNotNone(fg, fg_name)
+            self.assertIsNotNone(bg, bg_name)
+            ratio = contrast(composite(fg, bg), bg)
+            self.assertGreaterEqual(ratio, threshold, '%s on %s is %.2f' % (fg_name, bg_name, ratio))
+        for fg_name in ('--md-on-surface', '--md-on-surface-variant'):
+            fg = parse_color(tokens, fg_name)
+            for surface_name in ('--md-surface', '--md-surface-container-lowest',
+                                 '--md-surface-container-low', '--md-surface-container',
+                                 '--md-surface-container-high', '--md-surface-container-highest'):
+                surface = parse_color(tokens, surface_name)
+                ratio = contrast(composite(fg, surface), surface)
+                self.assertGreaterEqual(ratio, 4.5, '%s on %s is %.2f' % (fg_name, surface_name, ratio))
+        # Non-text roles: focus primary and outline boundaries reach 3:1.
+        for role, surface_name in (('--md-primary', '--md-surface'), ('--md-primary', '--md-surface-container'),
+                                   ('--md-outline', '--md-surface-container-low'),
+                                   ('--md-outline', '--md-surface-container')):
+            fg = parse_color(tokens, role)
+            surface = parse_color(tokens, surface_name)
+            ratio = contrast(composite(fg, surface), surface)
+            self.assertGreaterEqual(ratio, 3.0, '%s on %s is %.2f' % (role, surface_name, ratio))
 
 
 class ThemeBootAndSelectorTests(unittest.TestCase):
