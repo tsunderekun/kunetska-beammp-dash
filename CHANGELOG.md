@@ -15,11 +15,14 @@ Detailed notes: [English](docs/en/releases/v1.8.6.md) · [Russian](docs/releases
 - Linux-only BeamMP Server asset selection by `/etc/os-release` and architecture in `install_beammp_server.sh` and Dockerfile; Windows is planned only.
 - Open-source docs cleanup: README rewrite, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, issue/PR templates, release notes v1.4+ kept, private data removed.
 - PAM allowlist defaults: installer adds the installing user; without `DASHBOARD_ALLOWED_USERS` the panel allows its process user instead of hardcoded `ladmin`; `sudo` installs restore directory ownership to the service user.
+- New Kunetska logo (`docs/logo.svg`, 512×512 `docs/logo.png`) at the top of every README; custom panel logo appears next to the server name in the sidebar only after upload, keeps theme-based rounding and hides again on reset.
+- Open-source positioning for all BeamMP servers (private, community or public) in README translations and project docs; refreshed docs screenshots and repository social preview; `marketing/` ignored by git.
 
 ### Fixed
 
 - Idle/finished time refresh in `state.json`; checkpoint matching and `ke_cp_realign` on self-overlapping tracks; `self_overlap` and `ring_overlap` route rejection; ring overlap helper compatible with BeamNG `vec3` userdata.
 - Unified calm race-config chips (neutral source badge, accent only for applied config) and single desktop scroll container in the content pane (second page scrollbar removed).
+- Status page cleared of visual duplicates: sr-only H1, no default sidebar logo or server address, redundant Players/Map/Race tower removed, compact single-row status rail.
 
 ## [v1.8.5] - 2026-12-25
 
